@@ -25,24 +25,7 @@ Contents:
 
 ## Motion
 
-Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views).
-
-### Transitions on every change
-
-- **`tr` eases every change of a node's style**, from logic, `update_view` or data, not only hover: `transition`, `transition-colors|opacity|transform|all`, `duration-…`, `ease-…`, `delay-…`. `transition-all` also eases size.
-- **`layout`** (a class): when the node's place or size changes between two drawings, it moves there over its `tr` (300 ms, loom's spring, without one), as FLIP does on the web. IR: `tr.props` has `"layout"`.
-- **Springs and curves.** `ease-spring` is loom's spring; `ease-[spring(170,26)]` is a spring of that stiffness and damping (mass 1), which runs until it settles (2 s at most) whatever `duration` says; `ease-[cubic-bezier(.2,.8,.2,1)]` is that curve. IR easings: `linear`, `in`, `out`, `in-out`, `spring`, `{"spring": [k, c]}`, `{"bezier": [x1, y1, x2, y2]}`.
-
-### Entering and leaving
-
-- **`enter`** gains `rotate`, `blur` and `delay`: `animate-in fade-in zoom-in-95 slide-in-from-bottom-2 spin-in-12 blur-in delay-150`.
-- **`stagger-N`** on a box delays each child's entrance N ms after the one before it (the instance adds it to each child's `enter.delay`), so a view assembles piece by piece.
-- **`exit`**: `animate-out fade-out zoom-out-95 slide-out-to-top-2 spin-out-12`. When a node leaves the tree, the app keeps drawing it where it last was, over the rest, easing to its exit, then drops it. IR: `exit`, as `enter`.
-
-### Keyframes
-
-- Keyframes animate, besides `opacity`, `scale`, `rotate`, `translate`, the colours and the size: `rx` and `ry` (3D turns, degrees), `blur`, `hue` (turns every colour the node paints by degrees), the paints `bg`, `fill` and `stroke` as gradients too (stop by stop, when the two have as many stops), and in drawings `d` (a path's shape: [morphing](#morphing)) and `draw` (how much of a stroke is drawn, 0 to 1).
-- New built-in animations: `animate-draw` (a stroke draws itself in once, 800 ms), `animate-pop` (springs in from small), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake`, `animate-twinkle` (a star's flicker) and `animate-spin-slow`. `animate-[name_3s_ease-in-out_infinite]` and `style="animation: …"` play a view's own, with `animation-delay` and `animation-direction`.
+Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views); transitions, `layout`, springs, entrances, exits, `stagger`, `key` and keyframes on boxes in [weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion).
 
 ### Motion inside drawings
 
@@ -59,7 +42,7 @@ Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, 
 
 ### Reduced motion and off screen
 
-Everything above holds still when the system asks for less motion: entrances and exits show their end at once, keyframes hold at their first frame, frames from logic still run (the view's state moves) but particles don't. Nothing moves, ticks or plays off screen: the apps stop drawing a view that isn't seen, and the instance runs no frames or timers for it.
+Motion inside drawings holds still with less motion and off screen, as on boxes ([weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion)).
 
 ## Drawing
 

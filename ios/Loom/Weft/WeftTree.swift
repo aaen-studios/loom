@@ -465,33 +465,82 @@ indirect enum WTrack: Equatable, Sendable {
     }
 }
 
-/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`; or a spring, `[k, c, ms]`: its
+/// stiffness and damping (mass 1) and how long it takes to settle.
 struct WEase: Equatable, Sendable {
     var x1, y1, x2, y2: Double
+    var spring: [Double]? = nil
 
     static let linear = WEase(x1: 0, y1: 0, x2: 1, y2: 1)
     /// CSS's `ease`, what a transition or an animation without one has.
     static let ease = WEase(x1: 0.25, y1: 0.1, x2: 0.25, y2: 1)
     static let easeOut = WEase(x1: 0, y1: 0, x2: 0.58, y2: 1)
+    static let easeIn = WEase(x1: 0.42, y1: 0, x2: 1, y2: 1)
+    static let easeInOut = WEase(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
 
-    /// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
-    static func of(_ v: JSON, or: WEase) -> WEase {
-        switch v["ease"].string {
+    /// A node's easing (docs/weft-ir.md, "Style"), or `or`.
+    static func of(_ v: JSON, or: WEase) -> WEase { named(v["ease"], or: or) }
+
+    /// An easing in the tree: a name, `{"bezier": [x1, y1, x2, y2]}` or `{"spring": [k,
+    /// c]}`; or `or`.
+    static func named(_ e: JSON, or: WEase) -> WEase {
+        if case .object = e {
+            let b = e["bezier"].array.compactMap(\.double)
+            let s = e["spring"].array.compactMap(\.double)
+            if b.count == 4 && (0...1).contains(b[0]) && (0...1).contains(b[2]) {
+                return WEase(x1: b[0], y1: b[1], x2: b[2], y2: b[3])
+            }
+            return s.count == 2 ? .spring(s[0], s[1]) : or
+        }
+        switch e.string {
         case "linear": return .linear
-        case "in", "ease-in": return WEase(x1: 0.42, y1: 0, x2: 1, y2: 1)
+        case "in", "ease-in": return .easeIn
         case "out", "ease-out": return .easeOut
-        case "in-out", "ease-in-out": return WEase(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
+        case "in-out", "ease-in-out": return .easeInOut
         case "spring": return WEase(x1: 0.34, y1: 1.56, x2: 0.64, y2: 1)
         case "ease": return .ease
         default: return or
         }
     }
 
+    /// A spring of stiffness `k` and damping `c`, mass 1.
+    static func spring(_ k: Double, _ c: Double) -> WEase {
+        let (k, c) = (min(max(k, 0.001), 2000), min(max(c, 0), 200))
+        return WEase(x1: 0, y1: 0, x2: 1, y2: 1, spring: [k, c, settles(k, c)])
+    }
+
+    /// Where a spring of stiffness `k` and damping `c`, let go from 0 towards 1, is `t`
+    /// seconds on.
+    static func springAt(_ k: Double, _ c: Double, _ t: Double) -> Double {
+        let w = max(k, 1e-6).squareRoot()
+        let z = max(c, 0) / (2 * w)
+        if z < 1 {
+            let wd = w * (1 - z * z).squareRoot()
+            return 1 - exp(-z * w * t) * (cos(wd * t) + (z * w / wd) * sin(wd * t))
+        }
+        if z == 1 { return 1 - exp(-w * t) * (1 + w * t) }
+        let s = (z * z - 1).squareRoot()
+        let (r1, r2) = (-w * (z - s), -w * (z + s))
+        return 1 - (r2 * exp(r1 * t) - r1 * exp(r2 * t)) / (r2 - r1)
+    }
+
+    /// How long a spring takes to settle within a thousandth of where it ends, in ms, 2 s
+    /// at most, as design/weft.js and the desktop work it out.
+    static func settles(_ k: Double, _ c: Double) -> Double {
+        var ms = 1
+        for t in 1...2000 where abs(1 - springAt(k, c, Double(t) / 1000)) >= 0.001 { ms = t + 1 }
+        return Double(min(ms, 2000))
+    }
+
+    /// How long something easing by it takes, given `ms`: a spring takes its own time.
+    func lasting(_ ms: Double) -> Double { spring?[2] ?? ms }
+
     /// How far it has got at `t`, from 0 to 1 (more or less, for a spring), as
     /// desktop/src/weft/mod.rs's `eased`.
     func at(_ t: Double) -> Double {
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
+        if let s = spring { return WEase.springAt(s[0], s[1], t * s[2] / 1000) }
         if self == .linear { return t }
         func curve(_ a: Double, _ b: Double, _ s: Double) -> Double {
             let r = 1 - s
@@ -644,6 +693,10 @@ struct WTr: Equatable, Sendable {
     var colors: Bool
     var opacity: Bool
     var transform: Bool
+    /// Its width and height, where both are pixels, or both fractions.
+    var size = false
+    /// Its place, when what's around it moves it (`layout`).
+    var layout = false
     var ms: Double
     var ease: WEase
     var delay: Double
@@ -654,9 +707,20 @@ struct WTr: Equatable, Sendable {
         colors = props.contains("colors")
         opacity = props.contains("opacity")
         transform = props.contains("transform")
-        ms = max(v["ms"].double ?? 150, 0)
+        size = props.contains("size")
+        layout = props.contains("layout")
         ease = WEase.of(v, or: .ease)
+        ms = ease.lasting(max(v["ms"].double ?? 150, 0))
         delay = max(v["delay"].double ?? 0, 0)
+    }
+
+    /// Whether it eases anything a change to the style moves.
+    var changes: Bool { colors || opacity || transform || size }
+
+    /// How far through it is `ms` after it started, eased, and whether it's still going.
+    func k(_ ms: Double) -> (Double, Bool) {
+        let raw = self.ms > 0 ? (ms - delay) / self.ms : 1
+        return raw >= 1 ? (1, false) : (ease.at(max(raw, 0)), true)
     }
 }
 
@@ -673,8 +737,8 @@ struct WAnim: Equatable, Sendable {
     init?(_ v: JSON) {
         guard let n = v["name"].string else { return nil }
         name = n
-        ms = max(v["ms"].double ?? 1000, 0)
         ease = WEase.of(v, or: .ease)
+        ms = ease.lasting(max(v["ms"].double ?? 1000, 0))
         delay = v["delay"].double ?? 0
         switch v["iter"] {
         case .string("inf"): iter = .infinity
@@ -684,11 +748,13 @@ struct WAnim: Equatable, Sendable {
         dir = v["dir"].text
     }
 
-    /// Where it is `at` ms after it started, as a fraction of its keyframes, or none
-    /// while it waits out its delay and once it's done.
+    /// Where it is `at` ms after it started, as a fraction of its keyframes: at its first
+    /// frame while it waits out its delay, as CSS's `backwards` holds it, and none once
+    /// it's done, when the node is as its style says.
     func phase(_ at: Double) -> Double? {
         let t = at - delay
-        if t < 0 || ms <= 0 { return nil }
+        if ms <= 0 { return nil }
+        if t < 0 { return dir == "reverse" || dir == "alternate-reverse" ? 1 : 0 }
         let n = t / ms
         if n >= iter { return nil }
         let k = n.rounded(.down), f = n - k
@@ -707,23 +773,42 @@ struct WAnim: Equatable, Sendable {
     }
 }
 
-/// An entrance, played once when the node first shows: from these to its own style.
+/// An entrance, played each time the node comes into the tree, from these to its own
+/// style, after `delay`; or an exit, played as it leaves, from its own to these.
 struct WEnter: Equatable, Sendable {
     var fade: Double
     var x: Double
     var y: Double
     var scale: Double
+    /// A turn, in degrees, and a blur, in pixels.
+    var rotate: Double
+    var blur: Double
     var ms: Double
     var ease: WEase
+    var delay: Double
 
-    init?(_ v: JSON) {
+    init?(_ v: JSON) { self.init(v, ms: 200, or: .easeOut) }
+
+    static func exit(_ v: JSON) -> WEnter? { WEnter(v, ms: 150, or: .easeIn) }
+
+    init?(_ v: JSON, ms: Double, or: WEase) {
         guard case .object = v else { return nil }
         fade = min(max(v["fade"].double ?? 1, 0), 1)
         x = v["x"].double ?? 0
         y = v["y"].double ?? 0
         scale = v["scale"].double ?? 1
-        ms = max(v["ms"].double ?? 200, 0)
-        ease = WEase.of(v, or: .easeOut)
+        rotate = v["rotate"].double ?? 0
+        blur = max(v["blur"].double ?? 0, 0)
+        ease = WEase.of(v, or: or)
+        self.ms = ease.lasting(max(v["ms"].double ?? ms, 0))
+        delay = max(v["delay"].double ?? 0, 0)
+    }
+
+    /// How far through it is `ms` after it started, before its easing: below 0 while it
+    /// waits out its delay.
+    func raw(_ ms: Double) -> Double {
+        if self.ms <= 0 { return ms < delay ? -1 : 1 }
+        return (ms - delay) / self.ms
     }
 }
 
@@ -740,17 +825,25 @@ struct WKey: Equatable, Sendable {
     var rx: Double?
     var ry: Double?
     var tz: Double?
-    var bg: WColor?
+    /// A paint: a colour, or a gradient that eases to the next frame's stop by stop.
+    var bg: WPaint?
     var fg: WColor?
     var bc: WColor?
     var ease: WEase?
+    /// Every colour the node paints turned round the colour wheel, in degrees; a blur, in
+    /// pixels; and in a drawing, how much of a stroke is drawn, 0 to 1.
+    var hue: Double?
+    var blur: Double?
+    var draw: Double?
 
-    init(at: Double, opacity: Double? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, ease: WEase? = nil) {
+    init(at: Double, opacity: Double? = nil, tx: [Double]? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, draw: Double? = nil, ease: WEase? = nil) {
         self.at = at
         self.opacity = opacity
+        self.tx = tx
         self.ty = ty
         self.rotate = rotate
         self.scale = scale
+        self.draw = draw
         self.ease = ease
     }
 
@@ -773,10 +866,13 @@ struct WKey: Equatable, Sendable {
         rx = has("rx") ? tf.rx : nil
         ry = has("ry") ? tf.ry : nil
         tz = has("tz") ? tf.tz : nil
-        bg = WColor(s["bg"])
+        bg = WPaint(s["bg"])
         fg = WColor(s["fg"])
         bc = WColor(s["bc"])
-        ease = nil
+        ease = s["ease"].isNull ? nil : WEase.named(s["ease"], or: .ease)
+        hue = s["hue"].double
+        blur = s["blur"].double
+        draw = s["draw"].double.map { min(max($0, 0), 1) }
     }
 
     /// The view's own keyframes, by name, each in order.
@@ -792,8 +888,15 @@ struct WKey: Equatable, Sendable {
     /// loom's own animations, as Weft's web renderer has them (design/weft.js).
     static func own(_ name: String) -> [WKey]? {
         switch name {
-        case "spin": return [WKey(at: 1, rotate: 360)]
+        case "spin", "spin-slow": return [WKey(at: 1, rotate: 360)]
         case "pulse": return [WKey(at: 0.5, opacity: 0.5)]
+        case "pop": return [WKey(at: 0, opacity: 0, scale: [0.5, 0.5]), WKey(at: 1, opacity: 1, scale: [1, 1])]
+        case "float": return [WKey(at: 0, ty: [0, 0]), WKey(at: 0.5, ty: [-6, 0]), WKey(at: 1, ty: [0, 0])]
+        case "wiggle": return [WKey(at: 0, rotate: -3), WKey(at: 0.5, rotate: 3), WKey(at: 1, rotate: -3)]
+        case "shake": return [0, -4, 4, -4, 4, 0].enumerated().map { WKey(at: Double($0.offset) / 5, tx: [$0.element, 0]) }
+        case "twinkle":
+            return [WKey(at: 0, opacity: 1, scale: [1, 1]), WKey(at: 0.5, opacity: 0.35, scale: [0.85, 0.85]), WKey(at: 1, opacity: 1, scale: [1, 1])]
+        case "draw": return [WKey(at: 0, draw: 0), WKey(at: 1, draw: 1)]
         case "bounce":
             return [WKey(at: 0, ty: [0, -0.25], ease: WEase(x1: 0.8, y1: 0, x2: 1, y2: 1)),
                     WKey(at: 0.5, ty: [0, 0], ease: WEase(x1: 0, y1: 0, x2: 0.2, y2: 1)),
@@ -879,6 +982,10 @@ struct WStyle: Equatable, Sendable {
     var tr: WTr?
     var anim: WAnim?
     var enter: WEnter?
+    /// What it eases to as it leaves the tree.
+    var exit: WEnter?
+    /// Every colour it and what's in it paint turned round the colour wheel, in degrees.
+    var hue: Double?
     var size: Double?
     var weight: Double?
     var mono: Bool?
@@ -963,6 +1070,8 @@ struct WStyle: Equatable, Sendable {
         tr = WTr(v["tr"])
         anim = WAnim(v["anim"])
         enter = WEnter(v["enter"])
+        exit = WEnter.exit(v["exit"])
+        hue = v["hue"].double
         size = v["size"].double
         weight = v["weight"].double
         mono = s("font").map { $0 == "mono" }
@@ -994,6 +1103,7 @@ struct WStyle: Equatable, Sendable {
         over(\.p); over(\.m); over(\.overflow); over(\.bg); over(\.fg); over(\.bw); over(\.bc)
         over(\.bs); over(\.r); over(\.ring); over(\.shadow); over(\.opacity); over(\.blur)
         over(\.bblur); over(\.filter); over(\.tf); over(\.tr); over(\.anim); over(\.enter)
+        over(\.exit); over(\.hue)
         over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
         over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
         over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)

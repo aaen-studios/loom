@@ -460,6 +460,7 @@ struct Was {
 /// A node that left the tree, drawn where it was until its exit has played.
 struct Ghost {
     node: Node,
+    exit: Enter,
     at: Bounds<Pixels>,
     fg: Hsla,
     size: f32,
@@ -949,8 +950,12 @@ fn changed_tree(ui: &Entity<Ui>, view: &Arc<View>, cx: &mut App) -> u64 {
                 let (Some(at), Some(fg)) = (was.at.get(), was.fg.get()) else {
                     continue;
                 };
+                let Some(exit) = n.s.exit.clone() else {
+                    continue;
+                };
                 u.leaving.push(Ghost {
                     node: ghostly(n),
+                    exit,
                     at,
                     fg,
                     size: was.size.get(),
@@ -4575,20 +4580,16 @@ impl Draw {
     fn ghosts(&self, ctx: &Ctx, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let now = Instant::now();
         let still = cx.reduce_motion();
-        let going: Vec<(Node, Bounds<Pixels>, Hsla, f32, f32)> = self.ui.update(cx, |u, _| {
-            u.leaving.retain(|g| {
-                g.node
-                    .s
-                    .exit
-                    .as_ref()
-                    .is_some_and(|e| e.raw(since_ms(g.start, now)) < 1.0)
-            });
+        type Going = (Node, Enter, Bounds<Pixels>, Hsla, f32, f32);
+        let going: Vec<Going> = self.ui.update(cx, |u, _| {
+            u.leaving
+                .retain(|g| g.exit.raw(since_ms(g.start, now)) < 1.0);
             u.leaving
                 .iter()
-                .filter_map(|g| {
-                    let e = g.node.s.exit.as_ref()?;
+                .map(|g| {
+                    let e = &g.exit;
                     let k = eased(e.ease, e.raw(since_ms(g.start, now)).clamp(0.0, 1.0));
-                    Some((g.node.clone(), g.at, g.fg, g.size, k))
+                    (g.node.clone(), e.clone(), g.at, g.fg, g.size, k)
                 })
                 .collect()
         });
@@ -4598,8 +4599,7 @@ impl Draw {
         self.moving.set(true);
         going
             .into_iter()
-            .filter_map(|(mut node, at, fg, size, k)| {
-                let e = node.s.exit.take()?;
+            .map(|(mut node, e, at, fg, size, k)| {
                 let s = &mut node.s;
                 s.w = Some(Len::Full);
                 s.h = Some(Len::Full);
@@ -4618,16 +4618,14 @@ impl Draw {
                     ..ctx.clone()
                 };
                 let el = self.node(&node, &inner, window, cx);
-                Some(
-                    div()
-                        .absolute()
-                        .left(at.origin.x)
-                        .top(at.origin.y)
-                        .w(at.size.width)
-                        .h(at.size.height)
-                        .child(el)
-                        .into_any_element(),
-                )
+                div()
+                    .absolute()
+                    .left(at.origin.x)
+                    .top(at.origin.y)
+                    .w(at.size.width)
+                    .h(at.size.height)
+                    .child(el)
+                    .into_any_element()
             })
             .collect()
     }

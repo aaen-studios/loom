@@ -66,11 +66,16 @@ struct WeftBlock: View {
         var ctx = WCtx(theme: WTheme(dark: dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
         ctx.key = key
         ctx.heads = heads
+        // A change of the tree: what left with an exit starts to leave.
+        ctx.turn = ui.changed(view.tree, rev: view.rev)
         var root = WItem(ctx.style(view.tree))
         if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             WeftFitLayout(fit: view.width != .fill) {
                 WNodeView(node: view.tree, ctx: ctx)
+                    .coordinateSpace(.named(WCtx.root))
+                    // What's leaving is drawn over the rest, where it was.
+                    .overlay(alignment: .topLeading) { WGhosts(ctx: ctx) }
                     .layoutValue(key: WItemKey.self, value: root)
             }
             .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
@@ -216,6 +221,14 @@ struct WCtx {
     /// heard now, which `current` lights.
     var key = ""
     var heads: [String: Int] = [:]
+    /// How many times the view's tree has changed, and the space a node that moves with
+    /// `layout` measures its place in: the nearest box around it with `layout`, or the
+    /// view's (`root`).
+    var turn = 0
+    var space = WCtx.root
+
+    static let root = "weft-root"
+    static func space(_ id: String) -> String { "weft-layout-\(id)" }
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -329,6 +342,7 @@ struct WCtx {
         c.text = text.with(s, theme)
         c.persp = s.tf?.persp ?? 0
         c.depth = depth + 1
+        if s.tr?.layout == true { c.space = WCtx.space(n.id) }
         let grid = s.display == "grid"
         let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
         c.column = !(grid || row)
@@ -346,6 +360,17 @@ struct WCtx {
             if it.h == nil { it.h = .px(side) }
         }
         return it
+    }
+
+    /// The item a node is in the box it's in at `now`, its width and height as its `tr`
+    /// eases them, and whether they're still easing.
+    func item(_ n: WNode, at now: Date) -> (WItem, Bool) {
+        var it = item(n)
+        guard let tr = style(n).tr, tr.size else { return (it, false) }
+        let (wh, going) = ui.sizing(n.id, [it.w, it.h], tr, still: still).at(now, still: still)
+        it.w = wh[0]
+        it.h = wh[1]
+        return (it, going)
     }
 
     /// A press of `n`: the particles it bursts throw theirs at once, here, and then its
@@ -456,21 +481,48 @@ struct WFace: View {
     var body: some View {
         let s = ctx.style(node, pressed: pressed, checked: checked, open: open)
         let keys = s.anim.flatMap { ctx.keyframes[$0.name] ?? WKey.own($0.name) } ?? []
+        let plays = s.anim != nil && !ctx.still && !keys.isEmpty
+        // A change to its style, from logic, update_view, its data or a press, eases
+        // first, under its animation.
+        let tween = s.tr.flatMap { $0.changes ? ctx.ui.tween(node.id, WSnap(s, ctx), $0, still: ctx.still) : nil }
         Group {
-            if let a = s.anim, !ctx.still, !keys.isEmpty {
-                let start = ctx.ui.firstSeen("\(node.id)/\(a.name)", entrance: false)
-                TimelineView(.animation(paused: !a.going(Date.now.timeIntervalSince(start) * 1000))) { tl in
-                    let ms = tl.date.timeIntervalSince(start) * 1000
-                    face(a.phase(ms).map { keyed(s, keys, $0, a.ease) } ?? s)
+            if plays || tween != nil {
+                let _ = ctx.ui.settled
+                let start = s.anim.map { ctx.ui.firstSeen("\(node.id)/\($0.name)", entrance: false) } ?? .now
+                let moving = going(s, tween, start, .now)
+                TimelineView(.animation(paused: !moving)) { tl in
+                    face(shown(s, tween, keys, start, tl.date, wasGoing: moving))
                 }
             } else {
                 face(s)
             }
         }
-        .modifier(WEnterEffect(enter: ctx.still ? nil : s.enter, played: ctx.ui.entered[node.id] != nil) {
+        .modifier(WEnterEffect(enter: s.enter, still: ctx.still, played: ctx.ui.entered[node.id] != nil) {
             _ = ctx.ui.firstSeen(node.id, entrance: true)
         })
-        .animation(s.tr.map { .timingCurve($0.ease.x1, $0.ease.y1, $0.ease.x2, $0.ease.y2, duration: $0.ms / 1000).delay($0.delay / 1000) }, value: pressed)
+        .modifier(WMoved(node: node, s: s, ctx: ctx))
+    }
+
+    /// Whether its change or its animation moves it at `now`.
+    private func going(_ s: WStyle, _ tween: WTween?, _ start: Date, _ now: Date) -> Bool {
+        if tween?.at(now, still: ctx.still).1 == true { return true }
+        guard let a = s.anim, !ctx.still else { return false }
+        return a.going(now.timeIntervalSince(start) * 1000)
+    }
+
+    /// Its style as it shows at `now`: its change eased, then its animation; once neither
+    /// moves it, the view is drawn again to stop drawing it each frame.
+    private func shown(_ s: WStyle, _ tween: WTween?, _ keys: [WKey], _ start: Date, _ now: Date, wasGoing: Bool) -> WStyle {
+        var out = s
+        if let t = tween {
+            let (snap, easing) = t.at(now, still: ctx.still)
+            if easing { snap.apply(&out, t.tr) }
+        }
+        if let a = s.anim, !ctx.still, !keys.isEmpty, let p = a.phase(now.timeIntervalSince(start) * 1000) {
+            out = keyed(out, keys, p, a.ease)
+        }
+        if wasGoing && !going(s, tween, start, now) { ctx.ui.rest() }
+        return out
     }
 
     private var checked: Bool {
@@ -508,17 +560,39 @@ struct WFace: View {
         if let v = keyTrack(keys, { $0.ry }, own: own.ry, p, e, lerp) { tf.ry = v; moved = true }
         if let v = keyTrack(keys, { $0.tz }, own: own.tz, p, e, lerp) { tf.tz = v; moved = true }
         if moved { s.tf = tf }
+        if let h = keyTrack(keys, { $0.hue }, own: s.hue ?? 0, p, e, lerp) { s.hue = h }
+        if let b = keyTrack(keys, { $0.blur }, own: s.blur ?? 0, p, e, lerp) { s.blur = b }
         let ink = { (c: WColor?) -> [Double]? in c.map { rgba(ctx.theme.color($0, ctx.text.fg), dark: ctx.theme.dark) } }
-        let ownBg: [Double]? = { if case .color(let c)? = s.bg { return ink(c) } else { return [0, 0, 0, 0] } }()
-        if let c = keyTrack(keys, { ink($0.bg) }, own: ownBg, p, e, mixRGBA) { s.bg = .color(.rgba(packed(c))) }
+        if let paint = keyTrack(keys, { $0.bg }, own: s.bg ?? .color(.transparent), p, e, { a, b, k in mixPaint(a, b, k, ink) }) { s.bg = paint }
         if let c = keyTrack(keys, { ink($0.fg) }, own: ink(s.fg) ?? rgba(ctx.text.fg, dark: ctx.theme.dark), p, e, mixRGBA) { s.fg = .rgba(packed(c)) }
         if let c = keyTrack(keys, { ink($0.bc) }, own: ink(s.bc) ?? [0, 0, 0, 0], p, e, mixRGBA) { s.bc = .rgba(packed(c)) }
         return s
     }
 }
 
+/// Paint `a` `k` of the way to `b`, its colours as `ink` has them: colour to colour, and
+/// gradient to gradient of the same kind and stops, stop by stop; anything else changes
+/// halfway.
+func mixPaint(_ a: WPaint, _ b: WPaint, _ k: Double, _ ink: (WColor?) -> [Double]?) -> WPaint {
+    let clear = [0.0, 0, 0, 0]
+    func color(_ x: WColor, _ y: WColor) -> WColor { .rgba(packed(mixRGBA(ink(x) ?? clear, ink(y) ?? clear, k))) }
+    func stops(_ x: [WStop], _ y: [WStop]) -> [WStop] {
+        zip(x, y).map { WStop(at: lerp($0.at, $1.at, k), color: color($0.color, $1.color)) }
+    }
+    switch (a, b) {
+    case (.color(let x), .color(let y)): return .color(color(x, y))
+    case (.linear(let x, let xs), .linear(let y, let ys)) where xs.count == ys.count:
+        return .linear(lerp(x, y, k), stops(xs, ys))
+    case (.radial(let x0, let x1, let xs), .radial(let y0, let y1, let ys)) where xs.count == ys.count:
+        return .radial(lerp(x0, y0, k), lerp(x1, y1, k), stops(xs, ys))
+    case (.conic(let x0, let x1, let x2, let xs), .conic(let y0, let y1, let y2, let ys)) where xs.count == ys.count:
+        return .conic(lerp(x0, y0, k), lerp(x1, y1, k), lerp(x2, y2, k), stops(xs, ys))
+    default: return k < 0.5 ? a : b
+    }
+}
+
 /// A colour's channels in sRGB, from 0 to 1, in the light or the dark.
-private func rgba(_ c: Color, dark: Bool) -> [Double] {
+func rgba(_ c: Color, dark: Bool) -> [Double] {
     let ui = UIColor(c).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
     var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
     ui.getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -527,21 +601,23 @@ private func rgba(_ c: Color, dark: Bool) -> [Double] {
 
 /// `a` `k` of the way to `b`, as CSS mixes colours: by how opaque each is, so a fade from
 /// nothing doesn't pass through black.
-private func mixRGBA(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
+func mixRGBA(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
     let alpha = a[3] + (b[3] - a[3]) * k
     if alpha <= 0 { return [0, 0, 0, 0] }
     let ch = { (i: Int) in (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * k) / alpha }
     return [ch(0), ch(1), ch(2), alpha]
 }
 
-private func packed(_ c: [Double]) -> UInt32 {
+func packed(_ c: [Double]) -> UInt32 {
     let byte = { (v: Double) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
     return byte(c[0]) << 24 | byte(c[1]) << 16 | byte(c[2]) << 8 | byte(c[3])
 }
 
-/// A node played in once when it first shows, from its entrance's look to its own.
+/// A node played in when it comes into the tree, from its entrance's look to its own,
+/// after its delay: with less motion, only its fade.
 struct WEnterEffect: ViewModifier {
     var enter: WEnter?
+    var still: Bool
     var played: Bool
     var seen: () -> Void
     @State private var shown: Bool?
@@ -549,15 +625,18 @@ struct WEnterEffect: ViewModifier {
     func body(content: Content) -> some View {
         if let e = enter {
             let on = shown ?? played
+            let moves = !still && !on
             content
                 .opacity(on ? 1 : e.fade)
-                .offset(x: on ? 0 : e.x, y: on ? 0 : e.y)
-                .scaleEffect(on ? 1 : e.scale)
+                .blur(radius: moves ? e.blur : 0)
+                .rotationEffect(.degrees(moves ? e.rotate : 0))
+                .scaleEffect(moves ? e.scale : 1)
+                .offset(x: moves ? e.x : 0, y: moves ? e.y : 0)
                 .onAppear {
                     guard !on else { return }
                     seen()
                     shown = false
-                    withAnimation(.timingCurve(e.ease.x1, e.ease.y1, e.ease.x2, e.ease.y2, duration: e.ms / 1000)) { shown = true }
+                    withAnimation(e.ease.animation(e.ms).delay(e.delay / 1000)) { shown = true }
                 }
         } else {
             content
@@ -604,6 +683,7 @@ struct WChrome: ViewModifier {
             .grayscale(s.filter?.grayscale ?? 0)
             .brightness((s.filter?.brightness ?? 1) - 1)
             .modifier(WInvert(on: (s.filter?.invert ?? 0) >= 0.5))
+            .modifier(WHue(degrees: s.hue ?? 0))
             .modifier(WTransformEffect(tf: s.tf ?? WTf(), persp: persp))
             .modifier(WTipModifier(id: id, tip: tip, ui: ui))
     }
@@ -614,6 +694,15 @@ struct WInvert: ViewModifier {
 
     func body(content: Content) -> some View {
         if on { content.colorInvert() } else { content }
+    }
+}
+
+/// Every colour a node and what's in it paint turned round the colour wheel.
+struct WHue: ViewModifier {
+    var degrees: Double
+
+    func body(content: Content) -> some View {
+        if degrees != 0 { content.hueRotation(.degrees(degrees)) } else { content }
     }
 }
 
@@ -900,18 +989,36 @@ struct WBoxView: View {
 
     var body: some View {
         let shown = node.c.filter { $0.s.display != "none" }
+        // What's in it whose width and height ease as they change is laid out again each
+        // frame while they do.
+        if shown.contains(where: { ctx.style($0).tr?.size == true }) {
+            let _ = ctx.ui.settled
+            let moving = shown.contains { ctx.item($0, at: .now).1 }
+            TimelineView(.animation(paused: !moving)) { tl in
+                laid(shown, at: tl.date, wasMoving: moving)
+            }
+        } else {
+            laid(shown, at: nil, wasMoving: false)
+        }
+    }
+
+    /// What's in it, laid out as it is at `now`.
+    @ViewBuilder
+    private func laid(_ shown: [WNode], at now: Date?, wasMoving: Bool) -> some View {
         // A press asking first in this row: the row is the question, Cancel and the
         // action, until it's answered.
         let asking = ctx.column ? nil : shown.first { k in ctx.ui.asking?.id == k.id }
+        let items = shown.map { now.map { at in ctx.item($0, at: at) } ?? (ctx.item($0), false) }
+        let _ = wasMoving && !items.contains(where: \.1) ? ctx.ui.rest() : ()
         let layout = WeftBoxLayout(box: WBox(s)) {
             if let k = asking {
                 WAsking(node: k, words: ctx.ui.asking?.words ?? "", ctx: ctx)
                     .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.w = .full; return it }())
             } else {
-                ForEach(shown) { k in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, k in
                     WNodeView(node: k, ctx: ctx)
                         .zIndex(k.s.z ?? 0)
-                        .layoutValue(key: WItemKey.self, value: ctx.item(k))
+                        .layoutValue(key: WItemKey.self, value: items[i].0)
                 }
             }
         }

@@ -265,6 +265,20 @@ final class WeftUi {
     @ObservationIgnored var fx: [String: WParticles] = [:]
     /// Goes on when a press bursts particles or they stop, so they're drawn again.
     var fxTurn = 0
+    /// What moves its nodes when its tree changes (WeftTween.swift): each node's change
+    /// easing, each width and height easing, where each node with `layout` was, where
+    /// each that leaves with an exit was drawn last, what's leaving, and the tree drawn
+    /// last and how many times it has changed.
+    @ObservationIgnored var tweens: [String: WTween] = [:]
+    @ObservationIgnored var sizings: [String: WSizing] = [:]
+    @ObservationIgnored var flips: [String: WFlip] = [:]
+    @ObservationIgnored var exits: [String: WWas] = [:]
+    @ObservationIgnored var leaving: [WGhost] = []
+    @ObservationIgnored var last: (rev: Int, tree: WNode)?
+    @ObservationIgnored var turn = 0
+    /// Goes on when something that moved stops, so it's drawn again and stops being drawn
+    /// each frame.
+    var settled = 0
 
     func firstSeen(_ key: String, entrance: Bool) -> Date {
         if entrance {
