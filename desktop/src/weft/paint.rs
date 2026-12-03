@@ -1114,8 +1114,9 @@ pub fn chart(
         return;
     };
     let mut anchor_x = x0 + w / 2.0;
-    // Its box at the top, or for bars across just under the row.
-    let mut tip_top = b.origin.y.f() + 2.0;
+    // Its box at the top, or for bars across off its row (tip_across).
+    let tip_top = b.origin.y.f() + 2.0;
+    let mut row = None;
     if across {
         if let Some(at) = tip.at {
             let y = fy(at);
@@ -1123,8 +1124,7 @@ pub fn chart(
                 Bounds::new(point(px(x0), px(y)), size(px(w), px(1.0))),
                 with_alpha(p.ink_3, 0.6),
             ));
-            let rows = (tip.values.len() + 1) as f32 * 18.0 + 12.0;
-            tip_top = (y + 10.0).min(y0 + h - rows).max(b.origin.y.f() + 2.0);
+            row = Some(row_of(ch, at, fx, fy));
         }
     } else if !round {
         if let Some(at) = tip.at {
@@ -1181,12 +1181,25 @@ pub fn chart(
         .map(|(l, c)| width_of(l, 12.0, window) + if c.is_some() { 14.0 } else { 0.0 })
         .fold(0.0, f32::max);
     let (bw, bh) = (widest + 20.0, lines.len() as f32 * 18.0 + 12.0);
-    let mut left = anchor_x + 10.0;
-    if left + bw > b.origin.x.f() + b.size.width.f() {
-        left = anchor_x - 10.0 - bw;
-    }
-    let left = left.max(b.origin.x.f());
-    let top = tip_top;
+    let (left, top) = match row {
+        Some(r) => {
+            let (ox, oy) = (b.origin.x.f(), b.origin.y.f());
+            let (l, t) = tip_across(
+                r.offset(-ox, -oy),
+                (bw, bh),
+                (b.size.width.f(), b.size.height.f()),
+                anchor_x - ox,
+            );
+            (l + ox, t + oy)
+        }
+        None => {
+            let mut left = anchor_x + 10.0;
+            if left + bw > b.origin.x.f() + b.size.width.f() {
+                left = anchor_x - 10.0 - bw;
+            }
+            (left.max(b.origin.x.f()), tip_top)
+        }
+    };
     window.paint_quad(
         fill(
             Bounds::new(point(px(left), px(top)), size(px(bw), px(bh))),
@@ -1217,6 +1230,85 @@ pub fn chart(
         words(
             line, x, y, 12.0, weight, false, color, 0.0, false, window, cx,
         );
+    }
+}
+
+/// A row of bars across, in pixels: its top and bottom, and where its bars start and
+/// end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub top: f32,
+    pub bottom: f32,
+    pub start: f32,
+    pub end: f32,
+}
+
+impl Row {
+    fn offset(self, dx: f32, dy: f32) -> Row {
+        Row {
+            top: self.top + dy,
+            bottom: self.bottom + dy,
+            start: self.start + dx,
+            end: self.end + dx,
+        }
+    }
+}
+
+/// The row of `ch`'s bars across at `at`, a fraction up its plot, placed by `fx` and `fy`.
+pub fn row_of(ch: &Chart, at: f32, fx: impl Fn(f32) -> f32, fy: impl Fn(f32) -> f32) -> Row {
+    let (mut lo, mut hi) = (at, at);
+    let (mut start, mut end) = (f32::INFINITY, f32::NEG_INFINITY);
+    for q in ch
+        .series
+        .iter()
+        .filter(|s| s.mark == "bar")
+        .flat_map(|s| s.bars.iter())
+        .filter(|q| at >= q[2] - 1e-6 && at <= q[3] + 1e-6)
+    {
+        lo = lo.min(q[2]);
+        hi = hi.max(q[3]);
+        start = start.min(q[0]);
+        end = end.max(q[1]);
+    }
+    if !start.is_finite() {
+        (start, end) = (0.0, 0.0);
+    }
+    Row {
+        top: fy(hi),
+        bottom: fy(lo),
+        start: fx(start),
+        end: fx(end),
+    }
+}
+
+/// Where a tip `size` big goes in a chart `room` big, from its top left, so it never
+/// covers the row of bars across it's for: under the row where it fits, else over it,
+/// beside `anchor`; else level with the row, beside its bars' end, or before their start.
+/// As design/weft.js's `tipAcross`.
+pub fn tip_across(row: Row, size: (f32, f32), room: (f32, f32), anchor: f32) -> (f32, f32) {
+    let ((bw, bh), (w, h)) = (size, room);
+    let beside = |x: f32| {
+        if x + 10.0 + bw <= w {
+            x + 10.0
+        } else {
+            (x - 10.0 - bw).max(0.0)
+        }
+    };
+    if row.bottom + 6.0 + bh <= h {
+        return (beside(anchor), row.bottom + 6.0);
+    }
+    if row.top - 6.0 - bh >= 0.0 {
+        return (beside(anchor), row.top - 6.0 - bh);
+    }
+    let top = ((row.top + row.bottom - bh) / 2.0).min(h - bh).max(0.0);
+    if row.end + 10.0 + bw <= w {
+        (row.end + 10.0, top)
+    } else if row.start - 10.0 - bw >= 0.0 {
+        (row.start - 10.0 - bw, top)
+    } else if w - row.end >= row.start {
+        ((w - bw).max(0.0), top)
+    } else {
+        (0.0, top)
     }
 }
 
@@ -1360,7 +1452,56 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
 
 #[cfg(test)]
 mod tests {
-    use super::cover;
+    use super::{cover, tip_across, Row};
+
+    /// Whether a tip at `at`, `size` big, covers any of `row`.
+    fn covers(at: (f32, f32), size: (f32, f32), row: Row) -> bool {
+        at.1 < row.bottom && at.1 + size.1 > row.top && at.0 < row.end && at.0 + size.0 > row.start
+    }
+
+    #[test]
+    fn a_tip_never_covers_its_row_of_bars_across() {
+        // A phone's narrow chart, 300 by 220, with four rows: the top row's tip goes under
+        // it, the bottom row's over it, as LOO-618's "+ vanilla cache" was covered.
+        let (size, room, anchor) = ((150.0, 48.0), (300.0, 220.0), 180.0);
+        let top = Row {
+            top: 20.0,
+            bottom: 52.0,
+            start: 120.0,
+            end: 290.0,
+        };
+        let at = tip_across(top, size, room, anchor);
+        assert_eq!(at.1, 58.0);
+        assert!(!covers(at, size, top));
+        let bottom = Row {
+            top: 158.0,
+            bottom: 190.0,
+            start: 120.0,
+            end: 150.0,
+        };
+        let at = tip_across(bottom, size, room, anchor);
+        assert_eq!(at.1, 158.0 - 6.0 - 48.0);
+        assert!(!covers(at, size, bottom));
+        // A chart of one tall row: beside its bars' end where there's room, else before
+        // their start.
+        let only = Row {
+            top: 10.0,
+            bottom: 60.0,
+            start: 40.0,
+            end: 90.0,
+        };
+        let at = tip_across(only, size, (300.0, 70.0), anchor);
+        assert_eq!(at.0, 100.0);
+        assert!(!covers(at, size, only));
+        let long = Row {
+            end: 260.0,
+            start: 200.0,
+            ..only
+        };
+        let at = tip_across(long, size, (300.0, 70.0), anchor);
+        assert_eq!(at.0, 40.0);
+        assert!(!covers(at, size, long));
+    }
 
     #[test]
     fn a_canvas_picture_covers_its_rect() {

@@ -20,10 +20,14 @@ pub const SCRIPT: str = ###"
 //     what it heard: a pointer's {x, y, id, kind, buttons, shift, alt, ctrl, meta}, a
 //     wheel's {x, y, dx, dy, …}, a key's {key, code, shift, alt, ctrl, meta, repeat}, or
 //     null when a hover leaves. Moves, hovers and wheels come at most once a frame.
+//     A range being dragged keeps its drag through the view drawn again.
 //     opts.drums  where loom's drums are (design/sounds/weft/): a folder's address, or
 //       {kick: url, …}. Without it a view's drums are silent.
 //     opts.sound  false: the view plays no sound.
 //     opts.message  the message the view is in, which its `view.sound` frames name.
+//   weft.frame(root, frame)  draws a view.frame over the view drawn in `root`: its whole
+//     tree, or its changes (`ops`) to the tree at `base`. False when it was left, as one
+//     older than what's drawn or changes to a tree it doesn't have.
 //   weft.sound(frame)  a `view.sound` frame (protocol.md, "Views"): a sound played or stopped.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 //   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
@@ -944,8 +948,10 @@ pub const SCRIPT: str = ###"
   }
 
   // What a field's handler hears as it changes, or, for a field a view keeps, what the
-  // instance is sent to keep: text at most every 50 ms.
+  // instance is sent to keep: text at most every 50 ms. A field kept through a redraw
+  // (transplant) sends to the handler the newest tree names, and nothing once it names none.
   function onChange(n, cx) {
+    cx.state.fields[n.id] = typeof n.on === "string" && n.on ? n.on : null;
     let timer = 0, last = 0;
     return (value, now) => {
       cx.state.values[n.id] = value;
@@ -954,7 +960,12 @@ pub const SCRIPT: str = ###"
       const send = () => {
         last = Date.now();
         timer = 0;
-        emit(cx, press, cx.state.values[n.id], n.id);
+        if (press.handler) {
+          const h = cx.state.fields[n.id];
+          if (h === null) return;
+          if (typeof h === "string") press.handler = h;
+        }
+        emit(cx.state.cx || cx, press, cx.state.values[n.id], n.id);
       };
       clearTimeout(timer);
       if (now || Date.now() - last >= 50) send();
@@ -999,7 +1010,10 @@ pub const SCRIPT: str = ###"
       });
     } else {
       f.value = String(now);
-      if (kind === "range") f.style.accentColor = "var(--weft-accent)";
+      if (kind === "range") {
+        f.style.accentColor = "var(--weft-accent)";
+        f.addEventListener("pointerdown", () => hold(cx.state, n.id));
+      }
       if (kind === "color") f.style.cssText = "width:28px;height:24px;padding:0;border:0;background:none";
       // A slider's logic hears it as it slides, at most every 50 ms and always where it
       // was left; a colour as it's picked.
@@ -1654,11 +1668,12 @@ pub const SCRIPT: str = ###"
     if (!tip) return;
     let anchor = P.x + P.w / 2;
     let tipTop = 2;
+    let row = null;
     if (across && typeof tip.at === "number") {
-      // A line along its row, and the box just under it.
+      // A line along its row; the box goes off the row (tipAcross).
       const y = fy(tip.at);
       add("rect", { x: P.x, y, width: P.w, height: 1 }, "fill:var(--ink-3);fill-opacity:.6");
-      tipTop = y + 10;
+      row = rowOf(series, tip.at, fx, fy);
     } else if (!round && typeof tip.at === "number") {
       anchor = fx(tip.at);
       add("rect", { x: anchor, y: P.y, width: 1, height: P.h }, "fill:var(--ink-3);fill-opacity:.6");
@@ -1687,11 +1702,48 @@ pub const SCRIPT: str = ###"
       box.appendChild(line);
     });
     surface.appendChild(box);
-    const bw = box.offsetWidth;
+    const bw = box.offsetWidth, bh = box.offsetHeight;
+    if (row) {
+      const [l, t] = tipAcross(row, bw, bh, W, H, anchor);
+      box.style.left = l + "px";
+      box.style.top = t + "px";
+      return;
+    }
     let left = anchor + 10;
     if (left + bw > W) left = anchor - 10 - bw;
     box.style.left = Math.max(0, left) + "px";
-    box.style.top = Math.max(2, Math.min(tipTop, P.y + P.h - box.offsetHeight)) + "px";
+    box.style.top = Math.max(2, Math.min(tipTop, P.y + P.h - bh)) + "px";
+  }
+
+  // The row of bars across at `at`, a fraction up the plot, in pixels: its top and
+  // bottom, and where its bars start and end.
+  function rowOf(series, at, fx, fy) {
+    let lo = at, hi = at, start = Infinity, end = -Infinity;
+    for (const s of series) {
+      if (!s || s.mark !== "bar" || !Array.isArray(s.bars)) continue;
+      for (const q of s.bars) {
+        if (!Array.isArray(q) || at < q[2] - 1e-6 || at > q[3] + 1e-6) continue;
+        lo = Math.min(lo, q[2]);
+        hi = Math.max(hi, q[3]);
+        start = Math.min(start, q[0]);
+        end = Math.max(end, q[1]);
+      }
+    }
+    if (start === Infinity) start = end = 0;
+    return { top: fy(hi), bottom: fy(lo), start: fx(start), end: fx(end) };
+  }
+
+  // Where a tip `bw` by `bh` goes in a chart `W` by `H` so it never covers the row of bars
+  // across it's for: under the row where it fits, else over it, beside `anchor`; else
+  // level with the row, beside its bars' end, or before their start.
+  function tipAcross(row, bw, bh, W, H, anchor) {
+    const beside = (x) => Math.max(0, x + 10 + bw <= W ? x + 10 : x - 10 - bw);
+    if (row.bottom + 6 + bh <= H) return [beside(anchor), row.bottom + 6];
+    if (row.top - 6 - bh >= 0) return [beside(anchor), row.top - 6 - bh];
+    const top = Math.max(0, Math.min(H - bh, (row.top + row.bottom - bh) / 2));
+    if (row.end + 10 + bw <= W) return [row.end + 10, top];
+    if (row.start - 10 - bw >= 0) return [row.start - 10 - bw, top];
+    return [W - row.end >= row.start ? Math.max(0, W - bw) : 0, top];
   }
 
   // ---- Pressing and tips.
@@ -1917,6 +1969,8 @@ pub const SCRIPT: str = ###"
   // elsewhere or press Escape: to the node pressed last with a key handler, or its
   // nearest one above. The page keeps its own shortcuts, and typing in a field.
   function keyable(container, state) {
+    if (container.__weftKeys) return;
+    container.__weftKeys = true;
     container.addEventListener(
       "pointerdown",
       (e) => {
@@ -2476,8 +2530,9 @@ pub const SCRIPT: str = ###"
         if (r.next >= (seq.steps || 16)) r.next = 0;
       }
     }
+    // A container kept through a drag (transplant) has its listener already.
+    if (d.container !== container) container.addEventListener("pointerdown", () => pressed(d), true);
     d.container = container;
-    container.addEventListener("pointerdown", () => pressed(d), true);
     if (d.watch) d.watch.disconnect();
     if (typeof IntersectionObserver === "function") {
       d.watch = new IntersectionObserver((es) => {
@@ -2568,6 +2623,112 @@ pub const SCRIPT: str = ###"
     return (w >= 420 ? 1 : 0) + (w >= 600 ? 1 : 0) + (w >= 800 ? 1 : 0);
   }
 
+  // ---- A range held through a redraw.
+
+  // A range pressed is held until the pointer lets go.
+  // A let-go that never reaches the page, as when its window loses focus mid-drag, lets go
+  // at the next press anywhere or the window's blur.
+  function hold(state, id) {
+    state.held = id;
+    const ends = ["pointerup", "pointercancel", "pointerdown"];
+    const go = () => {
+      if (state.held === id) state.held = null;
+      for (const e of ends) window.removeEventListener(e, go, true);
+      window.removeEventListener("blur", go);
+    };
+    for (const e of ends) window.addEventListener(e, go, true);
+    // The window's own blur, not its elements' (which don't bubble).
+    window.addEventListener("blur", go);
+  }
+
+  // The range held in the view drawn in `root`, and the view's element, or null.
+  function heldField(root, state) {
+    if (state.held === null || state.held === undefined) return null;
+    const container = root.querySelector(":scope > .weft-view");
+    const field = container && container.querySelector(`[data-weft="${cssId(state.held)}"] input[type="range"]`);
+    return field ? { container, field } : null;
+  }
+
+  // The new drawing, `container`, put into the old one around the held range, which stays
+  // where it is in the page, so the browser keeps its drag: each element from the view down
+  // to the range takes the new one's attributes and, beside the next one down, its
+  // children. False when the range isn't in the new drawing at the same depth.
+  function transplant(held, container, id) {
+    const fresh = container.querySelector(`[data-weft="${cssId(id)}"] input[type="range"]`);
+    const chain = (top, el) => {
+      const out = [];
+      for (let e = el; e; e = e.parentElement) {
+        out.unshift(e);
+        if (e === top) return out;
+      }
+      return null;
+    };
+    const had = chain(held.container, held.field), now = fresh && chain(container, fresh);
+    if (!had || !now || had.length !== now.length || had.some((e, i) => e.tagName !== now[i].tagName)) return false;
+    for (let i = 0; i < had.length; i++) {
+      const last = i === had.length - 1;
+      for (const a of [...had[i].attributes]) if (!now[i].hasAttribute(a.name)) had[i].removeAttribute(a.name);
+      for (const a of [...now[i].attributes]) if (!(last && a.name === "value") && had[i].getAttribute(a.name) !== a.value) had[i].setAttribute(a.name, a.value);
+      if (last) break;
+      const keep = had[i + 1], kids = [...now[i].childNodes], at = kids.indexOf(now[i + 1]);
+      for (const c of [...had[i].childNodes]) if (c !== keep) c.remove();
+      keep.before(...kids.slice(0, at));
+      keep.after(...kids.slice(at + 1));
+    }
+    return true;
+  }
+
+  // ---- Frames.
+
+  // `tree` with a view.frame's changes (docs/weft-ir.md, "Changes"), by node id, in order:
+  // `set` a node whole, `style` its style and variants, `runs` a text's words, `draw` a
+  // drawing's ops.
+  function withChanges(tree, ops) {
+    const out = JSON.parse(JSON.stringify(tree));
+    const byId = new Map();
+    const index = (v) => {
+      if (Array.isArray(v)) return v.forEach(index);
+      if (!v || typeof v !== "object") return;
+      if (typeof v.id === "string" && typeof v.t === "string") byId.set(v.id, v);
+      for (const [k, x] of Object.entries(v)) if (k !== "ops" && k !== "runs" && k !== "s" && k !== "v") index(x);
+    };
+    index(out);
+    for (const op of ops) {
+      const n = op && byId.get(op.id);
+      if (!n) continue;
+      if (op.op === "set" && op.node && typeof op.node === "object") {
+        for (const k of Object.keys(n)) delete n[k];
+        Object.assign(n, JSON.parse(JSON.stringify(op.node)));
+        index(n);
+      } else if (op.op === "style") {
+        for (const k of ["s", "v"]) {
+          if (op[k] === null || op[k] === undefined) delete n[k];
+          else n[k] = op[k];
+        }
+      } else if (op.op === "runs") n.runs = op.runs;
+      else if (op.op === "draw") n.ops = op.ops;
+    }
+    return out;
+  }
+
+  // A view.frame (protocol.md, "Views") drawn in `root`, over the view drawn there: its
+  // whole tree, or its changes to the tree at `base`, at its `rev`. One older than what's
+  // drawn, or changes to a tree it doesn't have, are left for the next whole one. True
+  // when it was drawn.
+  function frame(root, f) {
+    const kept = root && root.__weft;
+    if (!kept || !kept.view || !f || typeof f !== "object") return false;
+    const had = kept.view, at = typeof had.rev === "number" ? had.rev : 0;
+    const rev = typeof f.rev === "number" ? f.rev : at;
+    if (rev < at) return false;
+    let tree;
+    if (f.tree && typeof f.tree === "object") tree = f.tree;
+    else if (Array.isArray(f.ops) && f.base === at) tree = withChanges(had.tree, f.ops);
+    else return false;
+    render(Object.assign({}, had, { tree, rev }), root, kept.opts);
+    return true;
+  }
+
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
@@ -2575,10 +2736,14 @@ pub const SCRIPT: str = ###"
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
     const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null };
-    // What the tree drawn now has: the nodes that hear pointers and keys, by id.
+    // What the tree drawn now has: the nodes that hear pointers and keys, and the
+    // fields' handlers, by id.
     state.pointed = {};
     state.keyed = {};
+    state.fields = {};
     state.root = root;
+    // A range the pointer holds keeps its element, so its drag goes on (transplant).
+    const held = prev && prev.state === state ? heldField(root, state) : null;
     const uid = (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
     const container = div("weft-view");
     container.setAttribute("data-weft-view", uid);
@@ -2604,7 +2769,18 @@ pub const SCRIPT: str = ###"
     }
     // The keys stay with a view drawn again while they come to it.
     const keyed = state.keyTo !== null && document.activeElement && root.contains(document.activeElement) && document.activeElement.hasAttribute("data-weft-view");
-    root.replaceChildren(container);
+    // While a range is held the new drawing is laid out beside the old, out of sight, and
+    // moved into it around the range.
+    let aside = null;
+    if (held) {
+      // One left by a drawing that failed goes first.
+      for (const old of root.querySelectorAll(":scope > [data-weft-aside]")) old.remove();
+      aside = div();
+      aside.setAttribute("data-weft-aside", "");
+      aside.style.cssText = `position:absolute;left:0;top:0;width:${room}px;visibility:hidden;pointer-events:none`;
+      aside.appendChild(container);
+      root.appendChild(aside);
+    } else root.replaceChildren(container);
     const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
     const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
     state.cx = cx;
@@ -2648,8 +2824,16 @@ pub const SCRIPT: str = ###"
       if (keyed) container.focus({ preventScroll: true });
     } else state.keyTo = null;
     for (const f of cx.after) f();
-    syncSound(view, container, cx);
-    const kept = { id: view.id, state, watch: null };
+    if (aside) {
+      if (transplant(held, container, state.held)) {
+        cx.container = held.container;
+        aside.remove();
+        // The kept view hears keys once it has nodes that take them.
+        if (Object.keys(state.keyed).length) keyable(held.container, state);
+      } else root.replaceChildren(container);
+    }
+    syncSound(view, cx.container, cx);
+    const kept = { id: view.id, state, watch: null, view, opts };
     root.__weft = kept;
     if (typeof ResizeObserver === "function" && view.width !== "fit") {
       const band = bands(width);
@@ -3052,6 +3236,6 @@ pub const SCRIPT: str = ###"
     }
   }
 
-  window.weft = { render, lint, copy, sound };
+  window.weft = { render, frame, lint, copy, sound };
 })();
 "###

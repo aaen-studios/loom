@@ -4,8 +4,9 @@ module tests.protocol.views_logic
 // on, a view whose content is a <script> is drawn by a Worker of its own in
 // the instance's Deno, which it fetches the first time. The calculator and
 // the game from the gallery change with view.event; pixel art paints with a
-// press and a drag, none of its moves dropped, and update_view's theme draws
-// it light; the countdown ticks with
+// press and a drag, none of its moves dropped, a drag on screen comes back as
+// view.frame with view.changed at most once a second, and update_view's theme
+// draws it light; the countdown ticks with
 // view.changed while a session watches it (view.watch), and stops ticking once
 // none does; a handler stuck in a loop is stopped, and the view says why,
 // while the others go on; a script has no network; an act() the view didn't
@@ -24,7 +25,7 @@ import std.http.server.{Response, Server}
 import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
-import std.thread.{Task}
+import std.thread.{Task, sleep}
 import std.time.{Instant}
 import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
@@ -370,6 +371,64 @@ fn run(i: Instance, pictures: String) ! Error {
         tries += 1
     }
     try see(last, "and the drag's last move paints its cell", "{tries} changes")
+
+    // --- Pixel art on screen: a drag's moves draw as frames ---
+    // Watched by this session, which takes view.frame, a drag down a column
+    // comes back as frames, each move's at once, the newest always, with
+    // view.changed at most once a second, and its letting go as view.changed
+    // with the last cell painted.
+    _ = try app.cmd("w_0", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", pixel_message.copy()).s("view", pixel_id.copy()).done()])).done())
+    let up = ptr_in(at(pixel.copy(), "tree"), "up")
+    let from = app.frames.len()
+    let dragged = unsafe { Instant.now() }
+    k = 0
+    while k < 40 {
+        let row = k * 9 / 39
+        _ = try event(mut app, mut n, pixel_message.copy(), pixel_id.copy(), drag.copy(), pointer(36.0, 12.0 + 24.0 * f64(row)))
+        unsafe { sleep(16000000) }
+        k += 1
+    }
+    let drag_took = unsafe { Instant.now() }.nanos_since(dragged) / 1000000000 + 1
+    _ = frames_in(mut app, pixel_id.copy(), 300)
+    var drag_frames: i64 = 0
+    var drag_changes: i64 = 0
+    var revs = List<i64>()
+    for f in app.frames[from..] {
+        if str_at(f.copy(), "view") != some(pixel_id.copy()) { continue }
+        let t = str_at(f.copy(), "t") ?? String()
+        if t == "view.frame" {
+            drag_frames += 1
+            revs.push(int_at(f, "rev") ?? -1)
+        } else if t == "event" and str_at(f.copy(), "kind") == some(String("view.changed")) {
+            drag_changes += 1
+        }
+    }
+    // A Worker slowed by a busy computer draws fewer moves, as the newest
+    // waiting takes the place of the rest, so only a few frames are sure.
+    try see(drag_frames >= 3 and drag_changes <= i64.wrap(drag_took) + 1, "a drag's moves on screen come back as view.frame, with view.changed at most once a second", "{drag_frames} frames, {drag_changes} view.changed in {drag_took} s")
+    var rising = true
+    var ri: usize = 1
+    while ri < revs.len() {
+        if revs[ri] <= revs[ri - 1] { rising = false }
+        ri += 1
+    }
+    try see(rising, "each frame a rev on from the one before", "{revs}")
+    if up.len() > 0 { _ = try event(mut app, mut n, pixel_message.copy(), pixel_id.copy(), up.copy(), pointer(36.0, 228.0)) }
+    // The newest view.changed catches up with the newest frame, within a second.
+    var newest = Json.Null
+    for f in app.frames[from..] {
+        if str_at(f.copy(), "t") == some(String("event")) and str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f.copy(), "view") == some(pixel_id.copy()) { newest = f.copy() }
+    }
+    let framed_rev = if revs.len() > 0 { revs[revs.len() - 1] } else { -1 }
+    if (int_at(newest.copy(), "rev") ?? -1) < framed_rev {
+        newest = match changed(mut app, pixel_id.copy(), 2500) {
+            ok(e) => e,
+            err(_) => newest,
+        }
+    }
+    let column = match at(at(newest.copy(), "state"), "cells").at(100) { some(cell) => cell.as_str() == some("#e893c9"), none => false }
+    try see(column and (int_at(newest.copy(), "rev") ?? -1) >= framed_rev, "and view.changed brings the drag's last cell within a second", "rev {int_at(newest, "rev") ?? -1}, framed {framed_rev}")
+    _ = try app.cmd("w_00", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
 
     // --- A view's theme, from update_view ---
     try app.send(Obj.new().s("t", String("send")).s("cid", String("m_21")).s("conversation", chat.copy()).s("text", "/mcp update_view {Obj.new().s("id", pixel_id.copy()).s("theme", String("light")).done()}").done())

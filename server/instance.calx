@@ -16139,6 +16139,7 @@ impl Instance {
         x.view = at(app, "view")
         x.running = false
         x.waiting = 0
+        x.moves = List<(i64, u32)>()
         x.dirty = false
         x.unsent = false
         let watched = x.watchers.len() > 0
@@ -17455,6 +17456,7 @@ impl Instance {
         for l in mut i.views_live.values() {
             l.running = false
             l.waiting = 0
+            l.moves = List<(i64, u32)>()
             l.held = Json.Null
         }
         // A view_call under way is lost with it: its agent can call again.
@@ -17519,9 +17521,16 @@ impl Instance {
         let had = l.view.copy()
         let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"), try i.weft_saved(l.user.copy()))
         let event = at(m.copy(), "id") != Json.Null
+        let id = int_at(m.copy(), "id") ?? -1
+        // The session a move came from, when this answers one.
+        var moved: u32? = none
         // Its last event answered, the newest move that waited on it goes now.
         if let x = mut i.views_live.find(key.copy()) {
             if event and x.waiting > 0 { x.waiting -= 1 }
+            if let k = x.moves.position(|e| e.0 == id) {
+                let (_, from) = x.moves.remove(k)
+                if event { moved = some(from) }
+            }
             if made.problems.len() == 0 { x.fast = view_host.fast_of(at(made.view.copy(), "tree")) }
         }
         if made.problems.len() == 0 { try i.view_held_go(key.copy(), now()) }
@@ -17536,32 +17545,55 @@ impl Instance {
         _ = try i.keep_view_pictures(l.user.copy(), l.agent.copy(), made.view.copy(), false)
         i.fetch_live_pictures(key.copy(), l.user.copy(), made.view.copy())
         let drawn = views.with_pictures(made.view.copy(), i.view_pictures_of(l.user.copy(), l.agent.copy()))
-        if at(drawn.copy(), "tree") == at(had.copy(), "tree") and at(drawn.copy(), "state") == at(had.copy(), "state") { return }
-        try i.live_changed(key, had, drawn, event, tick)
+        if at(drawn.copy(), "tree") == at(had.copy(), "tree") and at(drawn.copy(), "state") == at(had.copy(), "state") {
+            // A press or a letting go that changes nothing sends what its moves drew
+            // as frames, now.
+            if event and moved == none and l.unsent { try i.view_send(key) }
+            return
+        }
+        let mover: u32? = match moved {
+            some(from) => if i.frames_for(l.copy(), from, had.copy(), drawn.copy()) { some(from) } else { none },
+            none => none,
+        }
+        try i.live_changed(key, had, drawn, event and mover == none, tick, mover)
+    }
+
+    // Whether what a pointer move, hover or wheel from `session` drew, `drawn`,
+    // goes as view.frame (docs/weft-spec.md, "Logic"): that session watches the
+    // view and takes frames, and it changes only what the view's nodes draw
+    // (views.only_drawn). An app's goes as app.changed, which reaches every
+    // place it's open.
+    fn frames_for(i: Instance, l: view_host.Live, session: u32, had: Json, drawn: Json) -> bool {
+        if l.app.len() > 0 or not l.watchers.contains(session) { return false }
+        let s = i.sessions.find(session) else return false
+        if not s.live or s.user != l.user or not s.frames { return false }
+        return views.only_drawn(had, drawn)
     }
 
     // A view with logic, `had`, as it's drawn now: one rev on, kept, its
     // pictures taken again, and sent: what the person did (`event`) at once,
-    // what frames and timers drew (`tick`) as view.frame and as view.changed
-    // at most every tick_gap, the rest at most every view_host.SEND_MS
-    // (views_due sends one held back).
-    fn live_changed(i: mut Instance, key: String, had: Json, drawn: Json, event: bool, tick: bool) ! Error {
+    // what frames and timers drew (`tick`) and what a move drew that changes
+    // only what's drawn (`mover`, the session the move came from, which has
+    // it at once) as view.frame and as view.changed at most every tick_gap,
+    // the rest at most every view_host.SEND_MS (views_due sends one held back).
+    fn live_changed(i: mut Instance, key: String, had: Json, drawn: Json, event: bool, tick: bool, mover: u32?) ! Error {
         let l = i.live_of(key.copy()) else return
         let t = now()
         let gap = i.tick_gap(l.watchers)
+        let framed = tick or mover != none
         var send = false
         if let x = mut i.views_live.find(key.copy()) {
             x.view = merge(drawn, Obj.new().i("rev", (int_at(had, "rev") ?? 0) + 1).done())
             x.dirty = true
             x.unsent = true
             x.shot_due = true
-            if not tick { x.soon = true }
+            if not framed { x.soon = true }
             send = event or t - x.sent >= (if x.soon { view_host.SEND_MS } else { gap })
         }
         if send {
             try i.view_send(key)
-        } else if tick {
-            try i.view_frames(key, t)
+        } else if framed {
+            try i.view_frames(key, t, mover)
         }
     }
 
@@ -17569,7 +17601,9 @@ impl Instance {
     // it as view.frame (protocol.md, "Views"): the newest, at most every
     // FRAME_HERE_MS to one on the instance's own computer and FRAME_AWAY_MS to
     // others, a session sent one too lately getting it once its time comes.
-    fn view_frames(i: mut Instance, key: String, t: i64) ! Error {
+    // The session whose move it answers (`mover`) has it at once: its
+    // moves come at most once a frame.
+    fn view_frames(i: mut Instance, key: String, t: i64, mover: u32?) ! Error {
         let l = i.live_of(key.copy()) else return
         let rev = int_at(l.view.copy(), "rev") ?? 0
         let tree = at(l.view.copy(), "tree")
@@ -17591,7 +17625,7 @@ impl Instance {
             let s = i.sessions.find(o.session) else continue
             if not s.live or s.user != l.user or not s.frames { continue }
             o.gap = if s.here { view_host.FRAME_HERE_MS } else { view_host.FRAME_AWAY_MS }
-            if t - o.at < o.gap {
+            if t - o.at < o.gap and mover != some(o.session) {
                 o.due = true
                 continue
             }
@@ -17625,7 +17659,7 @@ impl Instance {
             if l.outs.any(|o| o.due and t - o.at >= o.gap) { due.push(key.copy()) }
         }
         for key in due {
-            try i.view_frames(key, t)
+            try i.view_frames(key, t, none)
         }
     }
 
@@ -17651,7 +17685,7 @@ impl Instance {
         let had = l.view.copy()
         let drawn = views.with_pictures(had.copy(), i.view_pictures_of(l.user.copy(), l.agent.copy()))
         if drawn == had { return }
-        try i.live_changed(key, had, drawn, false, false)
+        try i.live_changed(key, had, drawn, false, false, none)
     }
 
     // The run whose reply is the message `message`, while it's being written.
@@ -17800,6 +17834,7 @@ impl Instance {
             if str_at(l.view.copy(), "stopped") != none { return }
             l.running = false
             l.waiting = 0
+            l.moves = List<(i64, u32)>()
             l.held = Json.Null
             l.view = views.stopped(l.view.copy(), why.copy())
             l.dirty = true
@@ -18099,7 +18134,7 @@ impl Instance {
             // "Input"). Past 30 a second, anything else is dropped.
             if l.fast.contains(handler.copy()) and (l.waiting > 0 or not l.takes(handler.copy(), t)) {
                 l.device = device.copy()
-                l.held = view_host.with_held(l.held.copy(), handler.copy(), value.copy())
+                l.held = view_host.with_held(l.held.copy(), handler.copy(), value.copy(), session)
                 return Answer.Value(Obj.new().b("ok", true).done())
             }
             if not l.fast.contains(handler.copy()) and not l.takes(handler.copy(), t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
@@ -18121,8 +18156,8 @@ impl Instance {
             }
         }
         try i.view_running(key.copy())
-        for h in held { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
-        try i.view_event_line(key, handler, value)
+        for h in held { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h.copy(), "value"), view_host.held_session(h)) }
+        try i.view_event_line(key, handler, value, session)
         return Answer.Value(Obj.new().b("ok", true).done())
     }
 
@@ -18143,12 +18178,17 @@ impl Instance {
                 }
             }
         }
-        for h in go { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
+        for h in go { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h.copy(), "value"), view_host.held_session(h)) }
     }
 
-    // Sends a view's Worker what its handler heard.
-    fn view_event_line(i: mut Instance, key: String, handler: String, value: Json) ! Error {
+    // Sends a view's Worker what its handler heard, from `session`.
+    fn view_event_line(i: mut Instance, key: String, handler: String, value: Json, session: u32) ! Error {
         i.next_view_event += 1
+        // A move's drawing may go as a frame to the session it came from
+        // (live_changed).
+        if let l = mut i.views_live.find(key.copy()) {
+            if l.fast.contains(handler.copy()) { l.moves.push((i.next_view_event, session)) }
+        }
         let line = view_host.event_line(key, handler, value, i.next_view_event)
         try i.view_host_line(line)
     }

@@ -525,6 +525,43 @@ struct WeftInputTests {
         #expect(WeftInput.local(CGPoint(x: 10.333, y: 4), CGSize(width: 100, height: 100), drawing: nil) == (10.33, 4))
     }
 
+    @Test func aHoverStaysQuietWhileAPressIsHeld() {
+        let ui = WeftUi()
+        var sent: [WAct] = []
+        ui.act = { sent.append($0) }
+        // An iPad's trackpad drag that leaves the node: neither its moves nor its leaving go.
+        ui.press(true)
+        ui.hover("n1", "h1", WeftInput.pointer((1, 2), id: 1, kind: "mouse", pressed: false, mods: []))
+        ui.hover("n1", "h1", nil)
+        #expect(sent.isEmpty)
+        ui.press(false)
+        ui.hover("n1", "h1", nil)
+        #expect(sent == [WAct.event("n1", "h1", .null)])
+        // Let go more often than pressed, it's still heard.
+        ui.press(false)
+        #expect(ui.pressing == 0)
+    }
+
+    @Test func anHbarTipNeverCoversItsRow() {
+        func covers(_ at: (Double, Double), _ w: Double, _ h: Double, _ r: WPlot.Row) -> Bool {
+            at.1 < r.bottom && at.1 + h > r.top && at.0 < r.end && at.0 + w > r.start
+        }
+        // The phone's narrow chart: the bottom row's tip goes over it, the top row's under it.
+        let bottom = WPlot.Row(top: 158, bottom: 190, start: 120, end: 150)
+        let low = WPlot.tipAcross(bottom, 150, 48, 300, 220, 180)
+        #expect(low.1 == 104)
+        #expect(!covers(low, 150, 48, bottom))
+        let top = WPlot.Row(top: 20, bottom: 52, start: 120, end: 290)
+        let high = WPlot.tipAcross(top, 150, 48, 300, 220, 180)
+        #expect(high.1 == 58)
+        #expect(!covers(high, 150, 48, top))
+        // One tall row: beside its bars' end.
+        let only = WPlot.Row(top: 10, bottom: 60, start: 40, end: 90)
+        let beside = WPlot.tipAcross(only, 150, 48, 300, 70, 180)
+        #expect(beside.0 == 100)
+        #expect(!covers(beside, 150, 48, only))
+    }
+
     @Test func valuesAreNamedAsTheWebsAre() {
         let p = WeftInput.pointer((3, 4), id: 2, kind: "touch", pressed: true, mods: [.shift])
         #expect(p["id"] == 2)

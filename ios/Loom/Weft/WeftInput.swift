@@ -131,6 +131,8 @@ struct WTouchPad: UIViewRepresentable {
     var tapped: (() -> Void)?
     /// A touch on it, which sends the view's keys to its node.
     var touched: () -> Void
+    /// A finger down on it (true) or lifted, so the view's hovers stay quiet meanwhile.
+    var held: (Bool) -> Void = { _ in }
 
     func makeUIView(context: Context) -> WTouchView { WTouchView() }
 
@@ -140,6 +142,12 @@ struct WTouchPad: UIViewRepresentable {
         v.send = send
         v.tapped = tapped
         v.touched = touched
+        v.held = held
+    }
+
+    /// Gone with a finger still down: it lets go.
+    static func dismantleUIView(_ v: WTouchView, coordinator: ()) {
+        v.letGo()
     }
 }
 
@@ -149,6 +157,7 @@ final class WTouchView: UIView {
     var send: (String, JSON, Bool) -> Void = { _, _, _ in }
     var tapped: (() -> Void)?
     var touched: () -> Void = {}
+    var held: (Bool) -> Void = { _ in }
     /// Each finger down, by the touch, with its id and where it started.
     private var fingers: [ObjectIdentifier: (id: Int, from: CGPoint)] = [:]
     private var nextFinger = 1
@@ -184,6 +193,7 @@ final class WTouchView: UIView {
         for t in touches {
             fingers[ObjectIdentifier(t)] = (nextFinger, t.location(in: self))
             nextFinger += 1
+            held(true)
             if let h = ptr?.down { send(h, value(t, event, pressed: true), false) }
         }
     }
@@ -204,6 +214,7 @@ final class WTouchView: UIView {
     private func lift(_ touches: Set<UITouch>, _ event: UIEvent?, tap: Bool) {
         for t in touches {
             let from = fingers[ObjectIdentifier(t)]?.from
+            if from != nil { held(false) }
             if let h = ptr?.up { send(h, value(t, event, pressed: false), false) }
             fingers[ObjectIdentifier(t)] = nil
             if tap, let from, let tapped, hypot(t.location(in: self).x - from.x, t.location(in: self).y - from.y) < 10 { tapped() }
@@ -212,5 +223,14 @@ final class WTouchView: UIView {
             for s in stopped { s.panGestureRecognizer.isEnabled = true }
             stopped = []
         }
+    }
+
+    /// Each finger still down let go without a word to the view, and the chat's
+    /// scrolling back.
+    func letGo() {
+        for _ in fingers { held(false) }
+        fingers = [:]
+        for s in stopped { s.panGestureRecognizer.isEnabled = true }
+        stopped = []
     }
 }

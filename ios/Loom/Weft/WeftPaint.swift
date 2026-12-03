@@ -501,6 +501,44 @@ enum WPlot {
         }
         return ((p.x - plot.minX) / max(plot.width, 1), 1 - (p.y - plot.minY) / max(plot.height, 1))
     }
+
+    /// A row of bars across, in points: its top and bottom, and where its bars start and end.
+    struct Row: Equatable {
+        var top: Double
+        var bottom: Double
+        var start: Double
+        var end: Double
+    }
+
+    /// The row of `ch`'s bars across at `at`, a fraction up its plot, placed by `fx` and `fy`.
+    static func row(_ ch: WChart, _ at: Double, _ fx: (Double) -> Double, _ fy: (Double) -> Double) -> Row {
+        var (lo, hi) = (at, at)
+        var (start, end) = (Double.infinity, -Double.infinity)
+        for s in ch.series where s.mark == "bar" {
+            for q in s.bars where at >= q[2] - 1e-6 && at <= q[3] + 1e-6 {
+                lo = min(lo, q[2])
+                hi = max(hi, q[3])
+                start = min(start, q[0])
+                end = max(end, q[1])
+            }
+        }
+        if !start.isFinite { (start, end) = (0, 0) }
+        return Row(top: fy(hi), bottom: fy(lo), start: fx(start), end: fx(end))
+    }
+
+    /// Where a tip `bw` by `bh` goes in a chart `w` by `h` so it never covers the row of bars
+    /// across it's for: under the row where it fits, else over it, beside `anchor`; else level
+    /// with the row, beside its bars' end, or before their start. As design/weft.js's
+    /// `tipAcross`.
+    static func tipAcross(_ row: Row, _ bw: Double, _ bh: Double, _ w: Double, _ h: Double, _ anchor: Double) -> (Double, Double) {
+        func beside(_ x: Double) -> Double { x + 10 + bw <= w ? x + 10 : max(0, x - 10 - bw) }
+        if row.bottom + 6 + bh <= h { return (beside(anchor), row.bottom + 6) }
+        if row.top - 6 - bh >= 0 { return (beside(anchor), row.top - 6 - bh) }
+        let top = max(0, min(h - bh, (row.top + row.bottom - bh) / 2))
+        if row.end + 10 + bw <= w { return (row.end + 10, top) }
+        if row.start - 10 - bw >= 0 { return (row.start - 10 - bw, top) }
+        return (w - row.end >= row.start ? max(0, w - bw) : 0, top)
+    }
 }
 
 /// A chart's plot, with the tip `hover` shown.
@@ -638,12 +676,16 @@ struct WChartPlot: View {
             guard let k = hover, k < ch.tips.count else { return }
             let tip = ch.tips[k]
             var anchorX = x0 + w / 2
-            var tipTop: Double = 2
+            let tipTop: Double = 2
+            var row: WPlot.Row?
             if across, let at = tip.at {
-                // A line along its row, and the box just under it.
+                // A line along its row; the box goes off the row (WPlot.tipAcross), by
+                // the bars' end, as there's no pointer to go by.
                 let y = fy(at)
                 g.fill(Path(CGRect(x: x0, y: y, width: w, height: 1)), with: .color(P.ink3.opacity(0.6)))
-                tipTop = y + 10
+                let r = WPlot.row(ch, at, fx, fy)
+                row = r
+                anchorX = r.end
             } else if !ch.round, let at = tip.at {
                 anchorX = fx(at)
                 g.fill(Path(CGRect(x: anchorX, y: y0, width: 1, height: h)), with: .color(P.ink3.opacity(0.6)))
@@ -668,7 +710,12 @@ struct WChartPlot: View {
             var left = anchorX + 10
             if left + bw > size.width { left = anchorX - 10 - bw }
             left = max(left, 0)
-            let top = max(2, min(tipTop, y0 + h - bh))
+            var top = max(2, min(tipTop, y0 + h - bh))
+            if let row {
+                let at = WPlot.tipAcross(row, bw, bh, size.width, size.height, anchorX)
+                left = at.0
+                top = at.1
+            }
             let box = CGRect(x: left, y: top, width: bw, height: bh)
             g.fill(RoundedRectangle(cornerRadius: 8).path(in: box), with: .color(P.raised))
             g.stroke(RoundedRectangle(cornerRadius: 8).path(in: box.insetBy(dx: 0.5, dy: 0.5)), with: .color(P.line), lineWidth: 1)

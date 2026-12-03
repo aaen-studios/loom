@@ -623,16 +623,17 @@ struct WPointer: ViewModifier {
             let send = { (h: String, v: JSON, soon: Bool) in
                 if soon { ctx.ui.soon(node.id, h, v) } else { ctx.ui.now(node.id, h, v) }
             }
+            let held = { (down: Bool) in ctx.ui.press(down) }
             // A node holding presses or fields of its own leaves its touches to them,
             // and hears one finger beside them.
             let shared = node.c.contains(where: WPointer.takesTouches)
             content
                 .overlay {
                     if let ptr = node.ptr, ptr.holds, !shared {
-                        WTouchPad(ptr: ptr, place: place, send: send, tapped: node.press != nil || node.burst != nil ? { ctx.pressed(node) } : nil, touched: keys)
+                        WTouchPad(ptr: ptr, place: place, send: send, tapped: node.press != nil || node.burst != nil ? { ctx.pressed(node) } : nil, touched: keys, held: held)
                     }
                 }
-                .modifier(WDragPointer(ptr: shared ? node.ptr : nil, place: place, send: send, touched: keys))
+                .modifier(WDragPointer(ptr: shared ? node.ptr : nil, place: place, send: send, touched: keys, held: held))
                 .modifier(WHover(node: node, ctx: ctx, place: place))
                 .simultaneousGesture(TapGesture().onEnded { keys() }, including: node.keys != nil && node.ptr?.holds != true ? .all : .subviews)
         }
@@ -656,19 +657,30 @@ struct WDragPointer: ViewModifier {
     let place: (CGPoint, CGSize) -> (Double, Double)
     let send: (String, JSON, Bool) -> Void
     let touched: () -> Void
+    /// A press held (true) or let go.
+    let held: (Bool) -> Void
     @State private var size = CGSize.zero
-    @State private var held = false
+    @State private var down = false
+    /// Whether the gesture goes on, which SwiftUI resets when it's cancelled too.
+    @GestureState private var active = false
 
     func body(content: Content) -> some View {
         if let ptr, ptr.holds {
             content
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                // A drag the system cancels, or a node gone mid-press, lets go too.
+                .onChange(of: active) { _, now in
+                    if !now && down { down = false; held(false) }
+                }
+                .onDisappear { if down { down = false; held(false) } }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($active) { _, a, _ in a = true }
                         .onChanged { g in
                             let v = WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: true, mods: [])
-                            if !held {
-                                held = true
+                            if !down {
+                                down = true
+                                held(true)
                                 touched()
                                 if let h = ptr.down { send(h, v, false) }
                             } else if let h = ptr.move {
@@ -676,7 +688,7 @@ struct WDragPointer: ViewModifier {
                             }
                         }
                         .onEnded { g in
-                            held = false
+                            if down { down = false; held(false) }
                             if let h = ptr.up { send(h, WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: false, mods: []), false) }
                         }
                 )
@@ -701,9 +713,9 @@ struct WHover: ViewModifier {
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let p):
-                        ctx.ui.soon(node.id, h, WeftInput.pointer(place(p, size), id: 1, kind: "mouse", pressed: false, mods: []))
+                        ctx.ui.hover(node.id, h, WeftInput.pointer(place(p, size), id: 1, kind: "mouse", pressed: false, mods: []))
                     case .ended:
-                        ctx.ui.now(node.id, h, .null)
+                        ctx.ui.hover(node.id, h, nil)
                     }
                 }
         } else {
@@ -1429,6 +1441,36 @@ struct WSelectView: View {
     }
 }
 
+/// The system's switch in loom's button colours, as the desktop draws its own: ticked, its
+/// track in the button colour, and its knob in the button's ink, so a ticked one shows
+/// in the dark too, a dark knob on a light track.
+struct WSwitch: UIViewRepresentable {
+    var on: Bool
+    var flip: (Bool) -> Void
+
+    func makeUIView(context: Context) -> UISwitch {
+        let s = UISwitch()
+        s.onTintColor = UIColor(P.button)
+        s.thumbTintColor = UIColor(P.buttonInk)
+        s.isOn = on
+        s.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return s
+    }
+
+    func updateUIView(_ s: UISwitch, context: Context) {
+        context.coordinator.flip = flip
+        if s.isOn != on { s.setOn(on, animated: true) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(flip) }
+
+    @MainActor final class Coordinator: NSObject {
+        var flip: (Bool) -> Void
+        init(_ flip: @escaping (Bool) -> Void) { self.flip = flip }
+        @objc func changed(_ s: UISwitch) { flip(s.isOn) }
+    }
+}
+
 /// A switch, the app's own as Settings has it, with its words.
 struct WToggleView: View {
     let node: WNode
@@ -1442,9 +1484,7 @@ struct WToggleView: View {
         let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil, keep: node.keep) })
         WeftLeafLayout(least: 51) {
             HStack(spacing: 10) {
-                Toggle(isOn: flip) { EmptyView() }
-                    .labelsHidden()
-                    .tint(P.button)
+                WSwitch(on: on) { flip.wrappedValue = $0 }
                     .fixedSize()
                 if !runs.isEmpty {
                     WWords(runs: runs, s: WStyle(), t: ctx.text, theme: ctx.theme)

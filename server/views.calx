@@ -358,6 +358,17 @@ fn node_changes(had: Json, now: Json, out: mut List<Json>) -> bool {
     return true
 }
 
+// Whether `now`, a view with logic drawn again, differs from `had` only in
+// what its nodes draw: their style, their words and their drawings, besides
+// its state. A pointer move's drawing like that goes as view.frame
+// (docs/weft-spec.md, "Logic"); one that adds, takes away or otherwise changes
+// a node goes as view.changed.
+pub fn only_drawn(had: Json, now: Json) -> bool {
+    if without(without(had.copy(), "tree"), "state") != without(without(now.copy(), "tree"), "state") { return false }
+    let ops = changes(at(had, "tree"), at(now, "tree")) else return false
+    return not ops.any(|o| str_at(o.copy(), "op") == some(String("set")))
+}
+
 // `view` stopped, saying why, one rev on: it keeps its last tree.
 pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
@@ -1602,4 +1613,20 @@ fn play_reaches_the_apps_as_a_sound() {
     assert(str_at(halted ?? Json.Null, "op") == some(String("stop")))
     let (gone, why) = sound_frame(view, String("msg_1"), String("view_2"), Obj.new().s("op", String("play")).s("sound", String("nope")).done())
     assert(gone == none and (why ?? String()).contains("no <sound name=\"nope\">"))
+}
+
+@test
+fn a_move_that_changes_only_what_s_drawn_is_told_apart() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[{"op":"rect","x":0,"y":0,"w":5,"h":5,"fill":"@raised-2"}]},{"t":"text","id":"n2","runs":[{"text":"0"}]}]}"#))!
+    let had = Obj.new().s("id", String("v")).i("rev", 3).j("tree", tree.copy()).j("state", Obj.new().i("n", 0).done()).done()
+    // A cell painted and a count: its drawing, its words and its state.
+    let painted = parse(String(##"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[{"op":"rect","x":0,"y":0,"w":5,"h":5,"fill":"#e893c9"}]},{"t":"text","id":"n2","s":{"fg":"@pink"},"runs":[{"text":"1"}]}]}"##))!
+    assert(only_drawn(had.copy(), merge(had.copy(), Obj.new().j("tree", painted).j("state", Obj.new().i("n", 1).done()).done())))
+    // A node more, a field's value or a new title is more than what's drawn.
+    let grown = parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"text","id":"n2","runs":[{"text":"0"}]},{"t":"text","id":"n3","runs":[{"text":"!"}]}]}"#))!
+    assert(not only_drawn(had.copy(), merge(had.copy(), Obj.new().j("tree", grown).done())))
+    let valued = parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"input","id":"n2","value":"2"}]}"#))!
+    let field = merge(had.copy(), Obj.new().j("tree", parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"input","id":"n2","value":"1"}]}"#))!).done())
+    assert(not only_drawn(field.copy(), merge(field, Obj.new().j("tree", valued).done())))
+    assert(not only_drawn(had.copy(), merge(had.copy(), Obj.new().s("title", String("New")).done())))
 }
