@@ -774,7 +774,9 @@ pub fn picture(
         let ts = matrix(&gm);
         let unit = unit_of(&gm);
         match op {
-            Op::Push { m: own, alpha, fx } => {
+            Op::Push {
+                m: own, alpha, fx, ..
+            } => {
                 let inner = times(&gm, own);
                 if fx.any() {
                     targets.push(Target {
@@ -995,6 +997,7 @@ fn draw_op(
             round_cap,
             round_join,
             even,
+            draw,
             ..
         } => {
             let Some(path) = path_of(d) else {
@@ -1010,7 +1013,13 @@ fn draw_op(
                     round_cap: *round_cap,
                     round_join: *round_join,
                 };
-                put(dst, &path, ink, Some(&line), false, alpha, blend, ts, color);
+                // A stroke drawing in is as much of the path's length as it says.
+                let part = (*draw < 1.0).then(|| path_of(&super::motion::trimmed(d, *draw)));
+                match part {
+                    Some(Some(p)) => put(dst, &p, ink, Some(&line), false, alpha, blend, ts, color),
+                    Some(None) => {}
+                    None => put(dst, &path, ink, Some(&line), false, alpha, blend, ts, color),
+                }
             }
         }
         Op::Dots {
@@ -1339,6 +1348,7 @@ mod tests {
             even: false,
             alpha: 1.0,
             fx: Fx::default(),
+            draw: 1.0,
         }
     }
 
@@ -1407,6 +1417,7 @@ mod tests {
                         blur: 2.0,
                         ..Fx::default()
                     },
+                    motion: None,
                 },
                 word("a", 10.0, 20.0, 0x000000ff),
                 Op::Pop,
@@ -1428,6 +1439,7 @@ mod tests {
                         blend: Blend::Multiply,
                         ..Fx::default()
                     },
+                    motion: None,
                 },
                 word("a", 10.0, 20.0, 0x808080ff),
                 Op::Pop,
@@ -1538,6 +1550,7 @@ mod tests {
             even: false,
             alpha: 1.0,
             fx: Fx::default(),
+            draw: 1.0,
         };
         let ops = vec![
             square(0x808080ff),
@@ -1548,6 +1561,7 @@ mod tests {
                     blend: Blend::Multiply,
                     ..Fx::default()
                 },
+                motion: None,
             },
             square(0x808080ff),
             Op::Pop,

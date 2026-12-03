@@ -880,6 +880,7 @@ fn ops_onto(
                 round_cap,
                 round_join,
                 alpha,
+                draw,
                 ..
             } => {
                 let a = group_alpha * alpha;
@@ -888,7 +889,15 @@ fn ops_onto(
                         window.paint_path(cut_path(p, cut), background(t, ink, current, a, &m));
                     }
                 }
-                if let Some(ink) = stroke {
+                // A stroke drawing in is as much of the path's length as it says.
+                let part;
+                let d = if *draw < 1.0 {
+                    part = super::motion::trimmed(d, *draw);
+                    &part
+                } else {
+                    d
+                };
+                if let Some(ink) = stroke.as_ref().filter(|_| !d.is_empty()) {
                     let mut builder = PathBuilder::stroke(px((sw * scale).max(0.5)));
                     if !dash.is_empty() {
                         let scaled: Vec<Pixels> = dash.iter().map(|d| px(d * scale)).collect();
@@ -1913,6 +1922,7 @@ mod tests {
                 m: [1.0, 0.0, 0.0, 1.0, -40.0, -20.0],
                 alpha: 1.0,
                 fx: Fx::default(),
+                motion: None,
             },
             image(40.0, 20.0),
             Op::Pop,

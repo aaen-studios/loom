@@ -24,13 +24,14 @@ use chrono::{Datelike as _, Timelike as _};
 use super::dates;
 use super::input::{self, Mods};
 use super::logic::{self, Follow, Push, Throttle};
+use super::motion::Clock;
 use super::paint::F as _;
 use super::particles::{self, System};
 use super::picks::{self, Picked};
 use super::{
-    eased, files_said, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color,
-    Ease, Enter, FilesTo, Form, Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf,
-    Tr, Track, View, Width,
+    eased, files_said, lerp, motion, own_keys, paint, reply_lines, track, track_num, track_pair,
+    Color, Ease, Enter, FilesTo, Form, Key, Keys, Kind, Len, Motion, Node, Op, Paint, Press, Ptr,
+    Run, Style, Tf, Tr, Track, View, Width,
 };
 use crate::app::Palette;
 use gpui_kit::assets::IconName as Ico;
@@ -426,6 +427,12 @@ pub struct Ui {
     /// Each table's cells the person changes, by their field's node, column and row,
     /// in order, for the keys between them.
     grids: HashMap<String, Vec<(String, usize, usize)>>,
+    /// Each moving drawing group's transform, by node and group: the one it eases to,
+    /// the one it eases from, and since when, while it eases.
+    eased: HashMap<String, (Tf, Tf, Option<Instant>)>,
+    /// Each moving drawing as it was drawn last, by node: the ops it came from, whether
+    /// it had settled, and what it was.
+    frames: HashMap<String, (usize, bool, Arc<Vec<Op>>)>,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -623,6 +630,16 @@ impl Ui {
             self.menu = None;
         }
         open
+    }
+
+    /// Forgets the clocks of drawing `node`'s groups (`{node}#{group}`, and
+    /// `{node}#{group}/{animation}`) but those in `seen`.
+    fn forget_groups(&mut self, node: &str, seen: &HashSet<String>) {
+        let at = format!("{node}#");
+        let keep = |k: &String| !k.starts_with(&at) || seen.contains(k);
+        self.started.retain(|k, _| keep(k));
+        self.entered.retain(|k, _| keep(k));
+        self.eased.retain(|k, _| keep(k));
     }
 }
 
@@ -2499,6 +2516,90 @@ impl Draw {
         })
     }
 
+    /// A drawing whose groups move, as it is now (`motion::frame`): each group's
+    /// animation and entrance timed from when it first showed, and what its transition
+    /// eases from kept from the drawing before. One that has settled keeps the ops it
+    /// had, so its picture on the CPU isn't drawn again.
+    fn framed(
+        &self,
+        n: &Node,
+        ops: &Arc<Vec<Op>>,
+        vb: [f32; 4],
+        persp: f32,
+        fg: Hsla,
+        cx: &mut App,
+    ) -> Arc<Vec<Op>> {
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        let t = self.t;
+        let shade = |c: &Color| {
+            let r: Rgba = t.color(c, fg).into();
+            [r.r, r.g, r.b, r.a]
+        };
+        // The clocks this frame asks for: the rest of this drawing's are its groups'
+        // that have gone, forgotten after it, so one that comes back starts again.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut clock = |m: &Motion| {
+            let key = format!("{}#{}", n.id, m.id);
+            let anim = m.anim.as_ref().map_or(0.0, |a| {
+                let at = format!("{key}/{}", a.name);
+                let since = since_ms(self.first_seen(false, &at, now, cx), now);
+                seen.insert(at);
+                since
+            });
+            let enter = if m.enter.is_some() {
+                seen.insert(key.clone());
+                since_ms(self.first_seen(true, &key, now, cx), now)
+            } else {
+                0.0
+            };
+            let from = m.tr.as_ref().and_then(|tr| {
+                seen.insert(key.clone());
+                self.ui.update(cx, |u, _| {
+                    let e = u.eased.entry(key).or_insert((m.tf, m.tf, None));
+                    let k = |since: Option<Instant>| match since {
+                        Some(at) if tr.ms > 0.0 => {
+                            ((since_ms(at, now) - tr.delay) / tr.ms).clamp(0.0, 1.0)
+                        }
+                        _ => 1.0,
+                    };
+                    if e.0 != m.tf {
+                        // From where it shows now, partway through the last one.
+                        let shown = e.1.mix(&e.0, eased(tr.ease, k(e.2)));
+                        *e = (m.tf, shown, Some(now));
+                    }
+                    Some((e.1, k(e.2)))
+                })
+            });
+            Clock { anim, enter, from }
+        };
+        let eye = [vb[0] + vb[2] / 2.0, vb[1] + vb[3] / 2.0];
+        let f = motion::frame(
+            ops,
+            &self.view.keyframes,
+            persp,
+            eye,
+            still,
+            &shade,
+            &mut clock,
+        );
+        if f.moving {
+            self.moving.set(true);
+        }
+        let src = Arc::as_ptr(ops) as usize;
+        self.ui.update(cx, |u, _| {
+            u.forget_groups(&n.id, &seen);
+            if let Some((was, true, kept)) = u.frames.get(&n.id) {
+                if *was == src && !f.moving {
+                    return kept.clone();
+                }
+            }
+            let out = Arc::new(f.ops);
+            u.frames.insert(n.id.clone(), (src, !f.moving, out.clone()));
+            out
+        })
+    }
+
     #[inline(never)]
     fn drawn(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
         let Kind::Draw {
@@ -2508,11 +2609,25 @@ impl Draw {
             icon,
             size: icon_size,
             rich,
+            moves,
         } = &n.kind
         else {
             return div().into_any_element();
         };
-        let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
+        let (vb, fill, t, fg) = (*vb, *fill, self.t, l.inner.fg);
+        // A drawing whose groups move is drawn as it is at this frame.
+        let ops = if *moves {
+            let persp = l.base.tf.map(|tf| tf.persp).unwrap_or(0.0);
+            self.framed(n, ops, vb, persp, fg, cx)
+        } else {
+            // Its groups that moved are gone: each starts again if it comes back.
+            self.ui.update(cx, |u, _| {
+                if u.frames.remove(&n.id).is_some() {
+                    u.forget_groups(&n.id, &HashSet::new());
+                }
+            });
+            ops.clone()
+        };
         // Where a canvas's pictures are, each of the person's files that's here.
         let paths: HashMap<String, String> = ops
             .iter()
@@ -6794,7 +6909,7 @@ fn words_in(n: &Node) -> String {
 mod tests {
     use super::{
         entered_by, ghostly, gone_with_exits, hue_rotated, paint, staggered, Color, Enter, Flip,
-        Len, Node, Palette, Snap, Style, Theme, Tween, Ui, View,
+        Len, Node, Palette, Snap, Style, Tf, Theme, Tween, Ui, View,
     };
     use crate::weft::paint::F as _;
     use gpui_kit::{point, px, rgb, Hsla, Point, Rgba};
@@ -7031,5 +7146,33 @@ mod tests {
         assert!(u.pics_drawn.is_empty());
         assert_eq!(u.undrawn_pics().len(), 1);
         assert!(u.pics.is_empty());
+    }
+
+    #[test]
+    fn a_drawings_groups_that_went_lose_their_clocks() {
+        let now = Instant::now();
+        let mut u = Ui::default();
+        for k in ["n1#g0/draw", "n1#g1/spin", "n1/spin", "n2#g0/draw"] {
+            u.started.insert(k.into(), now);
+        }
+        for k in ["n1#g0", "n1#g1", "n1"] {
+            u.entered.insert(k.into(), now);
+        }
+        u.eased
+            .insert("n1#g1".into(), (Tf::default(), Tf::default(), None));
+        let seen: HashSet<String> = ["n1#g0/draw", "n1#g0"].map(String::from).into();
+        u.forget_groups("n1", &seen);
+        // The group still drawn keeps its clocks; the one that went loses them, and
+        // the node's own and other drawings' are left alone.
+        let mut started: Vec<_> = u.started.keys().cloned().collect();
+        started.sort();
+        assert_eq!(started, ["n1#g0/draw", "n1/spin", "n2#g0/draw"]);
+        let mut entered: Vec<_> = u.entered.keys().cloned().collect();
+        entered.sort();
+        assert_eq!(entered, ["n1", "n1#g0"]);
+        assert!(u.eased.is_empty());
+        // A drawing with nothing moving left forgets them all.
+        u.forget_groups("n1", &HashSet::new());
+        assert!(!u.started.contains_key("n1#g0/draw") && u.started.contains_key("n1/spin"));
     }
 }
