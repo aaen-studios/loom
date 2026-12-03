@@ -89,7 +89,8 @@ impl Loom {
     /// The perf build's look at them without the keys, which can't be sent to a window
     /// that isn't focused (`LOOM_OPEN=switcher` or `shortcuts`): opened once, as soon as
     /// a chat shows. `shop` opens Spools' Shop tab, `shop:AUTHOR/NAME` that package in it
-    /// and `publish` Publish… over it, as their clicks would.
+    /// and `publish` Publish… over it, as their clicks would, and `chat-apps` Settings ›
+    /// Chat apps.
     pub(super) fn sample_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !cfg!(feature = "perf") || self.keys_sampled || !self.keys_work() {
             return;
@@ -105,6 +106,7 @@ impl Loom {
             "switcher" => self.toggle_switcher(window, cx),
             "shortcuts" => self.toggle_keys(window, cx),
             "shop" => self.open(Screen::Shop, cx),
+            "chat-apps" => self.open(Screen::ChatApps, cx),
             "publish" => {
                 self.open(Screen::Shop, cx);
                 self.open_publish(cx);

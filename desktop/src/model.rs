@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub mod acta;
 pub mod attached;
+pub mod chat;
 pub mod computer;
 pub mod context;
 pub mod draft_card;
@@ -2325,6 +2326,9 @@ pub struct Block {
     pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
     /// The app a reply saved (`app` block, protocol.md "Apps"), which opens it.
     pub app: Option<std::sync::Arc<crate::weft::AppChip>>,
+    /// Someone else's ask from a chat app, a `loom` message's `chat` block
+    /// (`model/chat.rs`).
+    pub chat: Option<std::sync::Arc<chat::ChatLine>>,
 }
 
 /// What a view's script copied from a press on this device (protocol.md, "Views",
@@ -2382,6 +2386,7 @@ impl Block {
             view: None,
             picked: None,
             app: None,
+            chat: None,
         }
     }
 
@@ -2431,6 +2436,7 @@ impl Block {
             } else {
                 None
             },
+            chat: (kind == "chat").then(|| std::sync::Arc::new(chat::ChatLine::of(b))),
             kind,
         }
     }
@@ -3804,6 +3810,10 @@ pub struct Message {
     /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
     /// on its card").
     pub answers: bool,
+    /// For the person's message asked from a chat app, where (protocol.md, "Chat apps").
+    pub via: Option<chat::Via>,
+    /// For a reply that went back to the chat app it was asked from, where.
+    pub sent_to: Option<chat::Via>,
 }
 
 /// A note or a fix to a skill that an agent kept or proposed from a reply, as the reply
@@ -5353,6 +5363,8 @@ mod card_tests {
                 routed: None,
                 learned: Vec::new(),
                 answers: false,
+                via: None,
+                sent_to: None,
             }
         };
         m.messages.push(message("m_old", now - CARD_FRESH_MS));
@@ -7571,6 +7583,8 @@ pub struct Model {
     pub spool_sign_ins: Vec<String>,
     /// The person's watches, and the cards their lines show (`model/watch.rs`).
     pub watch: watch::Watches,
+    /// Chat apps: the person's Discord bot and the places it answers in (`chat`).
+    pub chat: chat::ChatApps,
     /// The files sent or received lately in the person's chats, newest first, for the
     /// composer's + menu.
     pub recent_files: Vec<RecentFile>,
@@ -8812,6 +8826,8 @@ impl Model {
                         .map(|a| a.name.clone())
                         .unwrap_or_else(|| "Another agent".into())
                 }),
+            via: chat::Via::of(m.get("via")),
+            sent_to: chat::Via::of(m.get("sent_to")),
         }
     }
 
@@ -9286,6 +9302,7 @@ impl Model {
                 "proposal" => self.proposals_stale = true,
                 "shop" => self.shop.stale = true,
                 "watch" => self.watches_changed(),
+                "chat" => self.chat_changed(),
                 "plugin" if kind != "plugin.data" => self.plugins_stale = true,
                 "user" | "people" if self.people_open => self.people_stale = true,
                 _ => {}
@@ -9500,6 +9517,7 @@ impl Model {
                 self.routines_stale = true;
             }
             "watch" => self.watch_event(&kind, f),
+            "chat" if kind == "chat.updated" => self.chat_event(f),
             "proposal" => {
                 self.proposals_stale = true;
             }
@@ -9878,6 +9896,9 @@ impl Model {
             return;
         }
         if self.take_watch_answer(&id, f) {
+            return;
+        }
+        if self.take_chat_answer(&id, f) {
             return;
         }
         // The tree for a view's filters and sorts; a refusal shows nothing new.
@@ -11403,6 +11424,8 @@ impl Model {
                     sources: Vec::new(),
                     learned: Vec::new(),
                     answers: false,
+                    via: None,
+                    sent_to: None,
                     links: HashMap::new(),
                     cards: Default::default(),
                     threads: Default::default(),
@@ -11472,6 +11495,8 @@ impl Model {
                 sources: Vec::new(),
                 learned: Vec::new(),
                 answers: false,
+                via: None,
+                sent_to: None,
                 links: HashMap::new(),
                 cards: Default::default(),
                 threads: Default::default(),
@@ -15476,6 +15501,8 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16101,6 +16128,8 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16148,6 +16177,8 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),

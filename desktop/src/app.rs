@@ -47,6 +47,10 @@ mod rules;
 mod acta_ui;
 #[path = "apps_ui.rs"]
 mod apps_ui;
+#[path = "chat_app_view.rs"]
+mod chat_app_view;
+#[path = "chat_apps.rs"]
+mod chat_apps;
 #[path = "learned.rs"]
 mod learned;
 #[path = "room_view.rs"]
@@ -433,6 +437,9 @@ enum Screen {
     Installed,
     /// Settings › Voice: dictation and speech.
     Voice,
+    /// Settings › Chat apps: the person's Discord bot and the places it answers in
+    /// (chat_apps.rs).
+    ChatApps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -705,6 +712,8 @@ pub struct Loom {
     list_ui: list_page::ListUi,
     /// Spools' search and the boxes of the form in its pane (spools.rs).
     spools_ui: spools::SpoolsUi,
+    /// Chat apps' token field and each place's field to add someone (chat_apps.rs).
+    chat_ui: chat_apps::ChatUi,
     /// The Shop tab's search, Report…'s reason and Publish…'s fields (shop_ui.rs).
     shop_ui: shop_ui::ShopUi,
     vault_ui: vault_ui::VaultUi,
@@ -1598,6 +1607,7 @@ impl Loom {
         let t3_ui = t3_view::T3Ui::new(window, cx);
         let list_ui = list_page::ListUi::new(window, cx);
         let spools_ui = spools::SpoolsUi::new(window, cx);
+        let chat_ui = chat_apps::ChatUi::new(window, cx);
         let shop_ui = shop_ui::ShopUi::new(window, cx);
         let vault_ui = vault_ui::VaultUi::new(window, cx);
         let task_prompt_in = cx.new(|cx| {
@@ -2101,6 +2111,7 @@ ACTA_KEY=secret:ACTA_KEY",
             settings_last: Screen::Profile,
             list_ui,
             spools_ui,
+            chat_ui,
             shop_ui,
             vault_ui,
             update_over: (false, false),
@@ -2787,6 +2798,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 let f = self.model.voice.load();
                 self.send(f);
             }
+            Screen::ChatApps => {
+                for f in self.model.open_chat_apps() {
+                    self.send(f);
+                }
+            }
             Screen::Spools | Screen::Installed => {
                 for f in self.model.open_spools(None) {
                     self.send(f);
@@ -3464,6 +3480,9 @@ ACTA_KEY=secret:ACTA_KEY",
             self.core.send(&f.to_string());
         }
         for f in self.model.watch_fetches() {
+            self.core.send(&f.to_string());
+        }
+        for f in self.model.chat_fetches() {
             self.core.send(&f.to_string());
         }
     }
@@ -4831,6 +4850,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::Shop => self.shop_page(cx),
             Screen::Installed => self.installed_page(cx),
             Screen::Voice => self.voice_page(cx),
+            Screen::ChatApps => self.chat_apps_page(cx),
             Screen::AddServer => self.add_server_page(cx),
             _ => div(),
         };
@@ -32061,6 +32081,7 @@ impl Render for Loom {
         self.take_voice(window, cx);
         self.tick_heard(window, cx);
         self.take_live(cx);
+        self.sample_chat();
         self.sample_keys(window, cx);
         let signed_out = self.model.conn == Some(Conn::SignedOut);
         // The opening weave plays once the app knows it's signed in. Signed out, the
@@ -33457,6 +33478,7 @@ mod row_tests {
             view: None,
             picked: None,
             app: None,
+            chat: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {
@@ -33481,6 +33503,8 @@ mod row_tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -34605,6 +34629,13 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     } {
         return watch_view::update_line(p, line.0, line.1, joined, column, time_line, i.line_cut);
     }
+    // Someone else's ask from a chat app: its line, drawn as a watch's (chat_app_view.rs).
+    if let Some((m, line)) = match &row {
+        Row::Message(m) => model::chat::line_of(m).map(|l| (m, l)),
+        _ => None,
+    } {
+        return chat_app_view::line_row(p, m, line, joined, column, time_line, this);
+    }
     // A routine that turned off on its own: its card, to turn it on (routine_off_view.rs).
     if let Some((m, card)) = match &row {
         Row::Message(m) => model::routine_off::card_of(m).map(|c| (m, c)),
@@ -34841,6 +34872,12 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         Row::Message(m) if !m.deleted => acta_ui::made_pills(p, m),
         _ => None,
     };
+    // Under it, where a message asked from a chat app came from, or where a reply went
+    // (chat_app_view.rs).
+    let chat_app = match &row {
+        Row::Message(m) => chat_app_view::asked_in(p, m).or_else(|| chat_app_view::sent_to(p, m)),
+        _ => None,
+    };
     // To a screen reader, a message is an item in the chat, named by who said
     // what.
     let (row_id, said) = match row {
@@ -34885,6 +34922,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                 .rounded(px(radius::BUBBLE))
                 .when(lit, |d| d.bg(tint.opacity(if p.dark { 0.16 } else { 0.1 })))
                 .child(inner)
+                .children(chat_app)
                 .children(made)
                 .child(links)
                 // Over the message, where it's in the corner.

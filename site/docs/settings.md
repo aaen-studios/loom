@@ -3,7 +3,7 @@
 The gear at the bottom of the sidebar opens Settings, as a popup over the chat. Its pages are down the left, under three headings:
 
 - **You**: About you, Appearance, Chat, App & notifications, and Voice.
-- **Agents**: Defaults, Brains, Skills, Spools, Secrets and Plugins.
+- **Agents**: Defaults, Brains, Skills, Spools, Chat apps, Secrets and Plugins.
 - **Work**: Routines and Tasks.
 
 Some things are on the page they belong with:
@@ -18,7 +18,7 @@ While something agents propose waits for you, Skills and About you show how many
 
 Click outside the popup, or press Esc, to close it. Drag its bottom-right corner to make it bigger or smaller, and it opens at that size next time.
 
-Brains, Skills, Spools' Installed and Routines list theirs down the left, with the one you pick beside them. What you change in one stays, with a dot on its row, until you **Save** or **Cancel**, even if you pick another or close Settings. A new name in an MCP server's or a skill's form renames it.
+Brains, Skills, Spools' Installed, Chat apps and Routines list theirs down the left, with the one you pick beside them. What you change in one stays, with a dot on its row, until you **Save** or **Cancel**, even if you pick another or close Settings. A new name in an MCP server's or a skill's form renames it.
 
 The search at the top finds a page by its name or by what's on it: "dark" finds Appearance, and "steer" or "group chats" finds Defaults. The names of pages that moved find where they went: "rules" finds Defaults, "emoji" Appearance, "import" About you, "proposals" Skills and About you, and "mcp" Spools.
 
@@ -133,6 +133,27 @@ Under **Live**, for live mode, which the black button at the end of the message 
 - **Show what's said**: the words show under the thread as they're said. On.
 
 An agent can set these up for you: its card in the reply has the same tile and rows, and asks for a key there when the service needs one it doesn't have. Agents never see a key.
+
+## Chat apps
+
+Chat apps lets you ask your agents from Discord, through a bot of your own, and they answer there as themselves. Until it's connected, the page has four steps:
+
+1. **Make a bot**: **Open Discord** opens Discord's developer portal. Make an application, give it a bot, and turn on its Message Content Intent.
+2. **Its token**: paste the bot's token and press **Connect**. It's kept with your secrets on the instance, sealed.
+3. **Add it to a server**: **Invite** adds the bot to a server of yours.
+4. **Link your account**: send the bot the words shown, such as `link 482177`, in a direct message. That Discord account is then yours. The code lasts 10 minutes.
+
+**Copy prompt** copies a prompt for one of your agents to walk you through it.
+
+Once it's connected, the page lists the channels your agents answer in, and **Direct messages** once you've added them. **Add** lists your servers' channels that aren't there yet. Pick one to set:
+
+- **Agents**: the agents that answer there, each reached by its name, such as `@Minecraft`. **@loom goes to** is the one `@loom` reaches, or **Whoever fits**.
+- **Who can ask**: you, once your account is linked, and the people you add by their Discord id. **Everyone else** either **Reads along**, where their messages are read as the thread's context, or is **Ignored**.
+- **Others' asks**: **Tokens a day**, how much other people's asks may use there in a day, with what they've used today.
+
+The **Discord** row at the top of the list has the steps again, with **Unlink** and **Disconnect**.
+
+In an agent's chat, what you ask from Discord is your message, with "in #mc-admins" under it, and the reply sent back says "Sent to #mc-admins". Someone else's ask is one line: who asked, what, and how it stands (Working, Waiting on you, Answered, Failed or Over today's limit). Click it to open the thread it went in.
 
 ## Routines
 
