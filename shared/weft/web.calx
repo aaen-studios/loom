@@ -1086,6 +1086,8 @@ pub const SCRIPT: str = ###"
     }
     el.style.display = "flex";
     el.style.flexDirection = "column";
+    // With no style of its own, a field's box, as an input has and the apps draw one.
+    if (!n.s || !Object.keys(n.s).length) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
     apply(el, decls(s, cx));
     const wrap = div();
     wrap.style.cssText = "position:relative;display:flex;align-items:center;flex:1 1 auto;min-height:0";

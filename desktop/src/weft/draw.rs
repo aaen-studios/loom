@@ -3204,18 +3204,29 @@ impl Draw {
             .as_ref()
             .filter(|m| m.id == id)
             .map(|m| (m.at, m.scroll.clone()));
-        // Where the field is, its border and all, for its list to open against.
+        // Where the field is, its border and all, for its list to open against. The list
+        // closes once the field moves, as the chat scrolls or what's around it changes,
+        // as a system's closes as its page scrolls.
         let bw = base.bw.unwrap_or([0.0; 4]).map(|b| b * self.scale);
-        let at = field.clone();
+        let (at, moved_ui, moved_id) = (field.clone(), self.ui.clone(), id.clone());
         let measure = canvas(
-            move |b, _, _| {
-                at.set(Bounds::new(
+            move |b, _, cx| {
+                let now = Bounds::new(
                     point(b.origin.x - px(bw[3]), b.origin.y - px(bw[0])),
                     size(
                         b.size.width + px(bw[1] + bw[3]),
                         b.size.height + px(bw[0] + bw[2]),
                     ),
-                ))
+                );
+                let was = at.replace(now);
+                let d = was.origin - now.origin;
+                if was != Bounds::default() && (d.x.abs() > px(0.5) || d.y.abs() > px(0.5)) {
+                    moved_ui.update(cx, |u, cx| {
+                        if u.close_menu(&moved_id) {
+                            cx.notify();
+                        }
+                    });
+                }
             },
             |_, _, _, _| {},
         )
@@ -3228,6 +3239,7 @@ impl Draw {
         let d = d
             .cursor_pointer()
             .track_focus(&focus)
+            .debug_selector(|| format!("weft-select-{id}"))
             .focus_visible(move |s| s.border_color(p.ink_3))
             .child(
                 div()
@@ -3346,7 +3358,7 @@ impl Draw {
     /// A select's open list: over everything in the chat, under its field, or over it
     /// where there's more room there, and kept in the window. As the app's menus look,
     /// the option picked ticked, and the one the keys or the pointer are on lit. A
-    /// press outside it or a wheel turned outside it closes it.
+    /// press outside it closes it, and so does its field moving (`select_body`).
     #[allow(clippy::too_many_arguments)]
     fn select_list(
         &self,
@@ -3381,6 +3393,7 @@ impl Draw {
             rows = rows.child(
                 div()
                     .id(ElementId::Name(format!("{}-{}-o{i}", self.key, n.id).into()))
+                    .debug_selector(|| format!("weft-option-{}-{i}", n.id))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -3411,29 +3424,10 @@ impl Draw {
                     .on_click(move |_, _, cx| pick(i, cx)),
             );
         }
-        // Where the list is, for a wheel turned outside it.
-        let (wheel_ui, wheel_id) = (self.ui.clone(), n.id.clone());
-        let watch = canvas(
-            |_, _, _| (),
-            move |b, _, window, _| {
-                let (ui, id) = (wheel_ui.clone(), wheel_id.clone());
-                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && !b.contains(&e.position) {
-                        ui.update(cx, |u, cx| {
-                            if u.close_menu(&id) {
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0();
         let (out_ui, out_id) = (self.ui.clone(), n.id.clone());
         let list = div()
+            .debug_selector(|| format!("weft-list-{}", n.id))
             .occlude()
-            .relative()
             .min_w(field.size.width)
             .max_w(field.size.width.max(px(360.0 * s)))
             .p(px(space::XS))
@@ -3445,7 +3439,6 @@ impl Draw {
             .rounded(px(radius::CARD))
             .shadow_lg()
             .child(rows)
-            .child(watch)
             // A press outside it closes it; on its own field, the field does.
             .on_mouse_down_out(move |e: &MouseDownEvent, _, cx| {
                 if field.contains(&e.position) {
