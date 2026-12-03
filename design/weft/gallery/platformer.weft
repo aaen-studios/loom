@@ -1,4 +1,4 @@
-<view title="Lantern run" width="fit">
+<view title="Lantern run">
 <script>
   // The art, each 16 pixels a tile: the hero's frames (standing, two running, jumping),
   // and eight tiles (ground, earth, stone, a plank, a crystal, a mushroom, grass and
@@ -138,13 +138,13 @@
 
   export default function View() {
     return (
-      <col class="w-fit gap-3 p-4 rounded-2xl bg-raised border border-line" onKeyDown={key(true)} onKeyUp={key(false)}>
+      <col class="w-full max-w-[512px] gap-3 p-4 rounded-2xl bg-raised border border-line" onKeyDown={key(true)} onKeyUp={key(false)}>
         <row class="items-center gap-2">
           <h3 class="text-[15px] font-semibold">Lantern run</h3>
           <spacer />
           <text class="text-xs text-ink-3 tabular-nums">{state.got.length} of {CRYSTALS.length} crystals</text>
         </row>
-        <canvas viewBox="0 0 320 192" class="w-[480px] max-w-full rounded-xl" draw={draw} />
+        <canvas viewBox="0 0 320 192" class="w-full rounded-xl" draw={draw} />
         {state.lit
           ? <row class="items-center gap-2">
               <text class="text-sm">The lantern is lit</text>
