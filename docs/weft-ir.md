@@ -89,7 +89,7 @@ A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields:
 
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
 
-An `input` with `kind` `range` is the app's slider, its `on` hearing it as it slides, at most every 50 ms and always where it's left. One with `color` has a `#rrggbb` `value`: the iPhone's picker is the system's, the web's the browser's, and the desktop's a field for its `#rrggbb` beside a swatch of it. One with `checkbox` has `true` or `false`, and a form sends it as either.
+An `input` with `kind` `range` is the app's slider, its `on` hearing it as it slides, at most every 50 ms and always where it's left. One with `color` has a `#rrggbb` `value` and no `s`, its look the app's own: the iPhone's picker is the system's and the web's the browser's. The desktop's is a swatch that opens a popover above it with a shade area, a hue bar, loom's twelve colours, its `#rrggbb` and an eyedropper; while it's dragged, its `on` hears the colour at most once a frame. One with `checkbox` has `true` or `false`, and a form sends it as either.
 
 A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
 

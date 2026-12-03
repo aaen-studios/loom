@@ -9,6 +9,7 @@ mod app;
 mod autoscroll;
 mod core;
 mod emoji;
+mod eyedropper;
 mod inline_page;
 #[cfg(test)]
 mod key_select_tests;
@@ -487,7 +488,9 @@ gpui_kit::assets::icon_assets!(
         Minimize2,
         // The chat header's chip while a view plays, and muted (app.rs, sound_chip).
         Volume2,
-        VolumeX
+        VolumeX,
+        // A view's colour, picked from the screen (weft/draw/colour.rs).
+        Pipette
     ]
 );
 
