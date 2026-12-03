@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 51)
+        #expect(all.count == 52)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -152,6 +152,20 @@ struct WeftTreeTests {
         // Still, every group is as its own style says.
         let still = weftFrame(ops, keyframes: keys, persp: 0, eye: [50, 50], still: true, shade: shade) { _ in WGroupClock(anim: 250) }
         #expect(!still.moving && still.ops[0] == .push(m: [1, 0, 0, 1, 0, 0], clip: nil, alpha: 1, fx: WFx()))
+    }
+
+    @Test func aCanvasDrawsSpritesAndTiles() throws {
+        let part: JSON = [16, 0, 16, 16]
+        let sprite: JSON = ["op": "image", "file": "ab", "x": 10, "y": 20, "w": 32, "h": 32, "src": part, "flip": "x", "smooth": false, "alpha": .number(0.5)]
+        let cells: JSON = [0, 1, -1, 2]
+        let map: JSON = ["op": "tiles", "file": "cd", "tw": 16, "th": 8, "cols": 2, "rows": 2, "cells": cells]
+        let short: JSON = ["op": "tiles", "file": "cd", "tw": 16, "th": 8, "cols": 3, "rows": 2, "cells": cells]
+        let ops = try #require(WOp.all(.array([sprite, map, short])))
+        #expect(ops.count == 2)
+        guard case .image(let i) = ops[0], case .tiles(let t) = ops[1] else { Issue.record("not an image and tiles"); return }
+        #expect(i.src == [16, 0, 16, 16] && i.flipX && !i.flipY && !i.smooth && i.alpha == 0.5)
+        // Tiles at their own size where the box isn't given, sharp.
+        #expect(t.at == [0, 0, 32, 16] && t.cells == [0, 1, -1, 2] && !t.smooth)
     }
 
     @Test func aDrawingTurnedIn3DIsProjectedAndHidesItsBack() throws {

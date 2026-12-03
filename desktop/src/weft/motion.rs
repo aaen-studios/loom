@@ -611,9 +611,39 @@ fn projected(op: Op, m: &M4) -> Vec<Op> {
                 shape_path(d, ink, alpha, fx.clone(), m)
             })
             .collect(),
-        Op::Image { file, r } => vec![Op::Image {
+        Op::Image {
+            file,
+            r,
+            src,
+            flip,
+            smooth,
+            alpha,
+        } => vec![Op::Image {
             file,
             r: bounds(m, r),
+            src,
+            flip,
+            smooth,
+            alpha,
+        }],
+        Op::Tiles {
+            file,
+            tile,
+            at,
+            cols,
+            rows,
+            cells,
+            smooth,
+            alpha,
+        } => vec![Op::Tiles {
+            file,
+            tile,
+            at: bounds(m, at),
+            cols,
+            rows,
+            cells,
+            smooth,
+            alpha,
         }],
         Op::Pixels {
             at,

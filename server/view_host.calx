@@ -174,7 +174,9 @@ function view() {
         path: (d, o) => put({ op: "path", d: String(d) }, o),
         poly: (points, closed, o) => put({ op: "poly", points, closed: closed !== false }, typeof closed === "object" ? closed : o),
         text: (x, y, text, o) => put({ op: "text", x, y, text: String(text) }, o),
-        image: (file, x, y, w, h) => put({ op: "image", file, x, y, w, h }),
+        // A picture takes only alpha of the look; a group around it can have the rest.
+        image: (file, x, y, w, h, o) => step(Object.assign({ op: "image", file, x, y, w, h }, "alpha" in look ? { alpha: look.alpha } : {}, o && typeof o === "object" ? o : {})),
+        tiles: (file, o) => step(Object.assign({ op: "tiles", file }, "alpha" in look ? { alpha: look.alpha } : {}, o && typeof o === "object" ? o : {}, { cells: o && o.cells ? Array.from(o.cells, (r) => (Array.isArray(r) || ArrayBuffer.isView(r) ? Array.from(r) : r)) : [] })),
         dots: (xyr, fills, o) => put(Array.isArray(fills) ? { op: "dots", xyr: Array.from(xyr), fills } : { op: "dots", xyr: Array.from(xyr) }, Array.isArray(fills) ? o : fills),
         rects: (xywh, fills, o) => put(Array.isArray(fills) ? { op: "rects", xywh: Array.from(xywh), fills } : { op: "rects", xywh: Array.from(xywh) }, Array.isArray(fills) ? o : fills),
         pixels: (x, y, w, h, cols, rows, palette, cells, o) => {

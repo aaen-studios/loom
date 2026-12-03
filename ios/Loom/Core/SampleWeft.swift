@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // The sample core's views: the gallery's (design/weft/gallery), as an instance draws
@@ -13,6 +14,23 @@ extension Sample {
               let all = try? JSON(parsing: data)
         else { return [] }
         return all.array.map { ($0["name"].text, $0["view"]) }
+    }()
+
+    /// The pictures the gallery's views give as `data:` pictures in their scripts, as the
+    /// instance kept each, by its SHA-256, written out where `picture` finds them.
+    static let galleryFiles: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "SampleViews", withExtension: "json"),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              let found = try? NSRegularExpression(pattern: "data:image/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)")
+        else { return [:] }
+        var out: [String: String] = [:]
+        for m in found.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let r = Range(m.range(at: 1), in: text), let data = Data(base64Encoded: String(text[r])) else { continue }
+            let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha)").path
+            if out[sha] == nil, FileManager.default.createFile(atPath: path, contents: data) { out[sha] = path }
+        }
+        return out
     }()
 
     /// What the gallery's moving views change to once pressed, by name: each the tree and

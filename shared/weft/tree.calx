@@ -34,7 +34,7 @@ const MOST_DEPTH: usize = 64
 const MOST_IMAGES: usize = 30
 // The most bytes an img's `data:` address may be: the instance keeps it as the
 // person's file, as it keeps a picture it fetched.
-pub const DATA_PICTURE_MOST: usize = 150000
+pub const DATA_PICTURE_MOST: usize = draw.DATA_PICTURE_MOST
 pub const ACTIONS: str = "reply agent open copy rows routine export"
 
 // What `build` gives: the view, or what's wrong with it.
@@ -1673,6 +1673,18 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let drawn = draw.canvas(commands, class_draw_style, b.keyframes.copy())
         for p in drawn.problems {
             b.problem(el.copy(), p)
+        }
+        // Its pictures by path or address are a view's pictures, as an img's are.
+        for o in drawn.ops {
+            let Json.Object(m) = o else continue
+            let u = m.find(String("url")) else continue
+            let src = u.as_str() ?? String()
+            if b.images.contains(src.copy()) { continue }
+            if b.images.len() >= MOST_IMAGES {
+                b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+                break
+            }
+            b.images.push(src)
         }
         var vb = Json.Array([Json.Int(0), Json.Int(0), Json.Int(100), Json.Int(100)])
         if let v = a_str(el.copy(), "viewBox") {

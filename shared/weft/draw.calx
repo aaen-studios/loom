@@ -8,6 +8,7 @@ import std.json.{Json, parse as parse_json}
 import std.math
 import std.bytes.{from_base64}
 import shared.obj.{Obj, str_at}
+import shared.files.{is_sha}
 import shared.weft.colors.{class_color, css_color, alpha_hex}
 import shared.weft.classes.{num, css_px, Styles, apply, finish}
 import shared.weft.parse.{parse as parse_weft}
@@ -15,6 +16,8 @@ import shared.weft.parse.{parse as parse_weft}
 // The most ops a drawing has, and a pixels op's most cells a side (docs/weft-ir.md, "Limits").
 pub const MOST_OPS: usize = 20000
 const MOST_SIDE: i64 = 256
+// The most bytes a `data:` picture may be, as an img's (docs/weft-spec.md, "Media and small pieces").
+pub const DATA_PICTURE_MOST: usize = 150000
 // What a pixels op's cells name: the palette's colours by place.
 const CELLS: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
 // How an op or group mixes with what's under it.
@@ -873,7 +876,7 @@ fn box_of(ops: List<Json>) -> List<f64>? {
                 xy.extend([x, y, x + w, y + h])
                 k += 4
             }
-        } else if op == "image" or op == "pixels" {
+        } else if op == "image" or op == "pixels" or op == "tiles" {
             let (x, y) = (n_at(o.copy(), "x"), n_at(o.copy(), "y"))
             let at: List<f64> = [x, y, x + n_at(o.copy(), "w"), y + n_at(o, "h")]
             xy = at
@@ -1348,6 +1351,139 @@ fn pixels_op(c: Json, i: usize, problems: mut List<String>) -> Json? {
     return some(effects(c, out, i, mut problems).done())
 }
 
+// The picture an `image` or `tiles` command draws (its `file`), as an `img`'s
+// `src` takes one: one of the person's files, `loom:file/<sha256>` (or the SHA
+// alone), as `file`; or a path in the agent's folder, an https address or a
+// `data:` picture, as `url`, which the instance keeps as the person's file when
+// the view is shown, as it does an `img`'s.
+fn picture_of(c: Json, op: str, i: usize, problems: mut List<String>) -> Obj? {
+    let src = (str_at(c.copy(), "file") ?? String()).trim().copy()
+    let out = Obj.new().s("op", String(op))
+    if src.len() == 0 {
+        problems.push("command {i}: {op} needs file, the picture: a path in your folder (\"sprites/hero.png\"), an https address, a data: picture or a loom file")
+        return none
+    }
+    let bare = src.trim_prefix("loom:file/").to_lower_root().copy()
+    if is_sha(bare.copy()) { return some(out.s("file", bare)) }
+    if src.starts_with("loom:file/") and not src[10..].contains("/") {
+        problems.push("command {i}: file \"{src}\" isn't a loom file: loom:file/ takes a file of your person's by its SHA-256. For a file in your folder, give its path, as \"sprites/hero.png\"")
+        return none
+    }
+    if src.starts_with("data:") {
+        let head = src[..src.find(",") ?? src.len()].to_lower_root()
+        let kind = head.trim_prefix("data:").trim_suffix(";base64").copy()
+        if not head.ends_with(";base64") or not " image/png image/jpeg image/gif image/webp ".contains(" {kind} ") {
+            problems.push("command {i}: file \"{head},…\" isn't a picture loom draws: a data: picture is a PNG, a JPEG, a GIF or a WebP in base64 (data:image/png;base64,…)")
+            return none
+        }
+        if src.len() > DATA_PICTURE_MOST {
+            problems.push("command {i}: file \"{head},…\" is {src.len() / 1000} KB, and a data: picture is {DATA_PICTURE_MOST / 1000} KB at most: write it to a file in your folder and give its path")
+            return none
+        }
+        return some(out.s("url", src))
+    }
+    let colon = src.find(":") ?? 0
+    let scheme = if colon < 2 { String() } else { src[..colon].to_lower_root().copy() }
+    // A drive's letter (`C:\…`) is a path, as is anything with no scheme.
+    var in_folder = colon < 2 or src.starts_with("loom:file/")
+    for r in scheme.runes() {
+        if not ((r >= 'a' and r <= 'z') or (r >= '0' and r <= '9') or r == '+' or r == '-' or r == '.') { in_folder = true }
+    }
+    if in_folder or scheme == "https" or scheme == "http" { return some(out.s("url", src)) }
+    problems.push("command {i}: file \"{src}\" isn't a picture loom can draw: give a path in your folder (\"sprites/hero.png\"), an https address, a data: picture or a loom file (loom:file/<sha256>)")
+    return none
+}
+
+// An image: its picture in the box `x, y, w, h`, cut to fill it unless `sx`,
+// `sy`, `sw` and `sh` give the part of the picture to stretch over it (`src`),
+// mirrored by `flip` (`x`, `y` or `xy`), sharp when `smooth` is false, `alpha`
+// see-through.
+fn image_op(c: Json, i: usize, problems: mut List<String>) -> Json? {
+    var out = picture_of(c.copy(), "image", i, mut problems) else return none
+    let part = c.get(String("sw")) != none or c.get(String("sh")) != none or c.get(String("sx")) != none or c.get(String("sy")) != none
+    let (sx, sy, sw, sh) = (n_at(c.copy(), "sx"), n_at(c.copy(), "sy"), n_at(c.copy(), "sw"), n_at(c.copy(), "sh"))
+    if part and (sw <= 0.0 or sh <= 0.0 or sx < 0.0 or sy < 0.0) {
+        problems.push("command {i}: an image's part of its picture is sx, sy, sw and sh, in the picture's pixels: sx and sy 0 or more, sw and sh more than 0")
+        return none
+    }
+    // A part left without a box is drawn at its own size.
+    let w = if c.get(String("w")) == none and part { sw } else { n_at(c.copy(), "w") }
+    let h = if c.get(String("h")) == none and part { sh } else { n_at(c.copy(), "h") }
+    if w <= 0.0 or h <= 0.0 {
+        problems.push("command {i}: an image needs w and h, the size of its box")
+        return none
+    }
+    out = out.j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(w)).j("h", p(h))
+    if part { out = out.j("src", Json.Array([p(sx), p(sy), p(sw), p(sh)])) }
+    if let flip = str_at(c.copy(), "flip") {
+        if flip == "x" or flip == "y" or flip == "xy" {
+            out = out.s("flip", flip)
+        } else if flip != "none" and flip.len() > 0 {
+            problems.push("command {i}: flip \"{flip}\" isn't one: x, y or xy")
+        }
+    }
+    if c.get(String("smooth")) == some(Json.Bool(false)) { out = out.b("smooth", false) }
+    if let a = (c.get(String("alpha")) ?? Json.Null).as_f64() {
+        if a < 1.0 { out = out.j("alpha", num(a.max(0.0))) }
+    }
+    return some(out.done())
+}
+
+// Tiles: a grid of `cols` × `rows` tiles over the box `x, y, w, h` (the tiles at
+// their own size where it's left out), each cell a tile of the tile set `file`,
+// `tw` by `th` of its pixels, numbered from its top left, row by row; −1 is none.
+// `cells` is a list of numbers, row by row, or a list of rows. Sharp unless
+// `smooth`; `alpha` see-through.
+fn tiles_op(c: Json, i: usize, problems: mut List<String>) -> Json? {
+    var out = picture_of(c.copy(), "tiles", i, mut problems) else return none
+    let (tw, th) = (n_at(c.copy(), "tw"), n_at(c.copy(), "th"))
+    if tw <= 0.0 or th <= 0.0 {
+        problems.push("command {i}: tiles needs tw and th, a tile's size in its picture's pixels")
+        return none
+    }
+    let cols = (c.get(String("cols")) ?? Json.Null).as_i64() ?? 0
+    let rows = (c.get(String("rows")) ?? Json.Null).as_i64() ?? 0
+    if cols < 1 or rows < 1 or cols > MOST_SIDE or rows > MOST_SIDE {
+        problems.push("command {i}: tiles has cols and rows from 1 to {MOST_SIDE}")
+        return none
+    }
+    let given = c.get(String("cells")) ?? Json.Null
+    var cells = List<Json>()
+    var k = 0usize
+    while let v = given.at(k) {
+        k += 1
+        // A row of them.
+        if let Json.Array(row) = v.copy() {
+            for t in row {
+                cells.push(t.copy())
+            }
+            continue
+        }
+        cells.push(v)
+    }
+    if i64.wrap(u64(cells.len())) != cols * rows {
+        problems.push("command {i}: tiles' cells has {cells.len()} tiles; {cols} × {rows} is {cols * rows}")
+        return none
+    }
+    var list = List<Json>()
+    for t in cells {
+        let n = t.as_f64() ?? -2.0
+        if n < -1.0 or n != f64.nearest(i64.round(n)) {
+            problems.push("command {i}: tiles' cells are tile numbers from 0, or -1 for none, not {t}")
+            return none
+        }
+        list.push(Json.Int(i64.round(n)))
+    }
+    let w = if c.get(String("w")) != none { n_at(c.copy(), "w") } else { tw * f64.nearest(cols) }
+    let h = if c.get(String("h")) != none { n_at(c.copy(), "h") } else { th * f64.nearest(rows) }
+    out = out.j("tw", p(tw)).j("th", p(th)).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(w)).j("h", p(h)).i("cols", cols).i("rows", rows).j("cells", Json.Array(list))
+    if c.get(String("smooth")) == some(Json.Bool(true)) { out = out.b("smooth", true) }
+    if let a = (c.get(String("alpha")) ?? Json.Null).as_f64() {
+        if a < 1.0 { out = out.j("alpha", num(a.max(0.0))) }
+    }
+    return some(out.done())
+}
+
 // A canvas's commands (docs/weft-spec.md, "Canvas") as ops. `classes` resolves a
 // group's `class`, for its motion, and `keyframes` are the view's, for the shapes
 // whose `d` they morph.
@@ -1446,10 +1582,11 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
             ops.push(effects(c, t, n, mut problems).done())
             continue
         } else if op == "image" {
-            let file = (str_at(c.copy(), "file") ?? String()).trim_prefix("loom:file/")
-            // A picture has no effects of its own; a group around it can.
-            let img = Obj.new().s("op", String("image")).s("file", file).j("x", p(n_at(c.copy(), "x"))).j("y", p(n_at(c.copy(), "y"))).j("w", p(n_at(c.copy(), "w"))).j("h", p(n_at(c.copy(), "h")))
-            ops.push(img.done())
+            // A picture has no effects of its own but alpha; a group around it can.
+            if let img = image_op(c, n, mut problems) { ops.push(img) }
+            continue
+        } else if op == "tiles" {
+            if let t = tiles_op(c, n, mut problems) { ops.push(t) }
             continue
         } else if op == "dots" or op == "rects" {
             let key = if op == "dots" { "xyr" } else { "xywh" }
@@ -1545,7 +1682,7 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
             }
             continue
         } else {
-            problems.push("command {n}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, dots, rects, pixels, group, save, restore, translate, rotate, scale, alpha and clip")
+            problems.push("command {n}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, tiles, dots, rects, pixels, group, save, restore, translate, rotate, scale, alpha and clip")
             continue
         }
         let fitted = fit(d, look.playing.copy(), look.keyframes.copy(), mut problems, "command {n}")
@@ -1592,7 +1729,7 @@ pub fn weight_of(ops: Json) -> (usize, i64) {
             shapes += (o.get(String("xyr")) ?? Json.Null).len() / 3
         } else if op == "rects" {
             shapes += (o.get(String("xywh")) ?? Json.Null).len() / 4
-        } else if op == "pixels" {
+        } else if op == "pixels" or op == "tiles" {
             cells += ((o.get(String("cols")) ?? Json.Null).as_i64() ?? 0) * ((o.get(String("rows")) ?? Json.Null).as_i64() ?? 0)
         }
     }
@@ -1605,7 +1742,9 @@ pub fn needs_v2(ops: Json) -> bool {
     while let o = ops.at(i) {
         i += 1
         let op = str_at(o, "op") ?? String()
-        if op == "dots" or op == "rects" or op == "pixels" { return true }
+        if op == "dots" or op == "rects" or op == "pixels" or op == "tiles" { return true }
+        // An image of part of its picture, mirrored, sharp or see-through.
+        if op == "image" and (o.get(String("src")) != none or o.get(String("flip")) != none or o.get(String("smooth")) != none or o.get(String("alpha")) != none) { return true }
     }
     return false
 }
@@ -1702,6 +1841,40 @@ fn svg_parts_have_effects() {
     assert(text.contains(##""fill":{"linear":[10,20,10,80],"stops""##) and text.contains(##""blur":3"##), text)
     assert(not text.contains(##""alpha":0.5,"blur""##), text)
     assert(text.contains(##""blend":"multiply""##), text)
+}
+
+@test
+fn draws_sprites_and_tiles() {
+    let sha = "ab".repeat(32)
+    let d = canvas_of(String(##"
+[{"op": "image", "file": "sprites/hero.png", "x": 10, "y": 20, "sx": 16, "sy": 0, "sw": 16, "sh": 16, "flip": "x", "smooth": false, "alpha": 0.5},
+ {"op": "image", "file": "loom:file/SHA", "x": 0, "y": 0, "w": 8, "h": 8},
+ {"op": "tiles", "file": "https://example.org/tiles.png", "tw": 16, "th": 16, "cols": 3, "rows": 2, "cells": [[0, 1, -1], [2, 3, 4]]}]
+"##).replace("SHA", sha.copy()))
+    assert(d.problems.len() == 0, "{d.problems}")
+    let one = "{d.ops[0]}"
+    assert(one == "\{\"op\":\"image\",\"url\":\"sprites/hero.png\",\"x\":10,\"y\":20,\"w\":16,\"h\":16,\"src\":[16,0,16,16],\"flip\":\"x\",\"smooth\":false,\"alpha\":0.5\}", one)
+    assert(str_at(d.ops[1].copy(), "file") == some(sha.copy()), "{d.ops[1]}")
+    let t = "{d.ops[2]}"
+    assert(t == "\{\"op\":\"tiles\",\"url\":\"https://example.org/tiles.png\",\"tw\":16,\"th\":16,\"x\":0,\"y\":0,\"w\":48,\"h\":32,\"cols\":3,\"rows\":2,\"cells\":[0,1,-1,2,3,4]\}", t)
+    // Part of a picture, a mirrored or sharp one, and tiles are Weft 2's; a whole picture isn't.
+    assert(needs_v2(Json.Array(d.ops.copy())))
+    assert(not needs_v2(Json.Array([d.ops[1].copy()].to_list())))
+    let (_, cells) = weight_of(Json.Array(d.ops.copy()))
+    assert(cells == 6, "{cells}")
+    let bad = canvas_of(String(##"
+[{"op": "image", "x": 0, "y": 0, "w": 1, "h": 1},
+ {"op": "image", "file": "ftp://example.org/a.png", "sw": 1, "sh": 1},
+ {"op": "image", "file": "a.png", "sx": 0, "sw": 0, "sh": 4},
+ {"op": "image", "file": "a.png", "w": 1, "h": 1, "flip": "z"},
+ {"op": "image", "file": "a.png", "x": 4},
+ {"op": "tiles", "file": "a.png", "tw": 8, "th": 8, "cols": 2, "rows": 2, "cells": [0, 1, 2]},
+ {"op": "tiles", "file": "a.png", "tw": 8, "th": 8, "cols": 1, "rows": 1, "cells": [1.5]},
+ {"op": "tiles", "file": "a.png", "cols": 1, "rows": 1, "cells": [0]}]
+"##))
+    assert(bad.problems.len() == 8, "{bad.problems}")
+    assert(bad.problems[0].contains("needs file") and bad.problems[1].contains("ftp://") and bad.problems[2].contains("sw and sh") and bad.problems[3].contains("\"z\""), "{bad.problems}")
+    assert(bad.problems[4].contains("w and h") and bad.problems[5].contains("3 tiles") and bad.problems[6].contains("1.5") and bad.problems[7].contains("tw and th"), "{bad.problems}")
 }
 
 // A canvas's commands, given as JSON, drawn with no classes or keyframes.

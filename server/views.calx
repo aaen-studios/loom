@@ -676,11 +676,24 @@ fn gather_urls(j: Json, kind: str, out: mut List<String>) {
     })
 }
 
-// An `img` node's address, when it has no file yet.
+// Whether `x` draws a picture by its `file`, or its `url` until it has one: an
+// `img` node, or a drawing's `image` or `tiles` op.
+fn draws_picture(x: Json) -> bool {
+    let Json.Object(m) = x else return false
+    return picture_node(m)
+}
+
+fn picture_node(m: LinkedMap<String, Json>) -> bool {
+    if let t = m.find(String("t")) { return t.as_str() == some(String("img")) }
+    let op = m.find(String("op")) else return false
+    let name = op.as_str() ?? String()
+    return name == "image" or name == "tiles"
+}
+
+// An `img` node's address, or a drawing's picture's, when it has no file yet.
 fn waiting_url(x: Json) -> String? {
     let Json.Object(m) = x else return none
-    let t = m.find(String("t")) else return none
-    if t.as_str() != some(String("img")) { return none }
+    if not picture_node(m) { return none }
     if let f = m.find(String("file")) {
         if f.as_str() != none { return none }
     }
@@ -734,7 +747,7 @@ pub fn picture_key(url: String) -> String {
 fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
+            if draws_picture(j.copy()) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
                     if let k = kept.find(picture_key(u)) {
                         swapped = true
@@ -883,7 +896,7 @@ pub fn marked(view: Json, given: Map<String, String>, whys: Map<String, String>)
 fn mark_missing(j: Json, given: Map<String, String>, whys: Map<String, String>) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) {
+            if draws_picture(j.copy()) {
                 if let file = str_at(j.copy(), "file") {
                     if given.contains(file.copy()) { return j.copy() }
                     let why = if let w = whys.find("file:{file}") { w.copy() } else { String("it couldn't be read") }
@@ -926,7 +939,7 @@ fn gather_files(j: Json, out: mut List<String>) {
     match j {
         Json.Object(m) => {
             let kind = str_at(j.copy(), if str_at(j.copy(), "op") != none { "op" } else { "t" }) ?? String()
-            if kind == "img" or kind == "image" {
+            if kind == "img" or kind == "image" or kind == "tiles" {
                 if let f = str_at(j.copy(), "file") {
                     if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
                 }
@@ -1518,6 +1531,27 @@ fn each_kind_of_picture_source_is_taken_in_its_own_way() {
     whys.insert("file:{sha}", String("it isn't one of your person's files"))
     let page_tree = "{at(marked(m.view, Map<String, String>(), whys), "tree")}"
     assert(page_tree.contains(#""src":"https://x.no/a.jpg","why":"it hadn't been fetched yet"#) and page_tree.contains(#""src":"data:image/gif;base64,…","why":"it couldn't be read""#) and page_tree.contains("\"src\":\"loom:file/{sha}\",\"why\":\"it isn't one of your person's files\""), page_tree)
+}
+
+@test
+fn a_canvas_draws_pictures_by_path_and_address_as_an_img_does() {
+    let canvas = #"<view><canvas viewBox="0 0 64 32" draw={[{"op": "image", "file": "sprites/hero.png", "x": 0, "y": 0, "w": 32, "h": 32, "sx": 16, "sw": 16, "sh": 16}, {"op": "tiles", "file": "https://x.no/tiles.png", "tw": 16, "th": 16, "x": 32, "cols": 2, "rows": 2, "cells": [0, 1, 2, -1]}]} /></view>"#
+    let m = made(Obj.new().s("source", String(canvas)).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(int_at(m.view.copy(), "v") == some(2), "{m.view}")
+    assert(path_urls(m.view.copy()) == [String("sprites/hero.png")] and picture_urls(m.view.copy()) == [String("https://x.no/tiles.png")])
+    // Each kept as the person's file takes its address's place, for every app to draw.
+    var kept = Map<String, Json>()
+    kept.insert(String("sprites/hero.png"), Obj.new().s("file", String("cd").repeat(32)).i("iw", 64).i("ih", 16).done())
+    kept.insert(String("https://x.no/tiles.png"), Obj.new().s("file", String("ef").repeat(32)).i("iw", 64).i("ih", 64).done())
+    let v = with_pictures(m.view.copy(), kept)
+    assert(path_urls(v.copy()).len() == 0 and picture_urls(v.copy()).len() == 0, "{v}")
+    assert(picture_files(v.copy()) == [String("cd").repeat(32), String("ef").repeat(32)], "{v}")
+    let tree = "{at(v, "tree")}"
+    assert(tree.contains("\"src\":[16,0,16,16]") and not tree.contains("\"url\""), tree)
+    // One that can't be had says so in the page.
+    let page_tree = "{at(marked(m.view, Map<String, String>(), Map<String, String>()), "tree")}"
+    assert(page_tree.contains(#""missing":{"src":"sprites/hero.png","why":"it couldn't be read"}"#), page_tree)
 }
 
 @test
