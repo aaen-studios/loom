@@ -983,10 +983,66 @@ impl Default for ProjectiveTransform {
     }
 }
 
+/// loom: a clip in a plane other than a primitive's own: the content mask between two
+/// transforms, in the outer one's plane, which clips what's drawn inside the inner one
+/// exactly, turned as that plane is, where the window's clip is only the box around it. Its
+/// edges are smoothed over a window's pixel. One that doesn't clip (`clipped` is 0) lets
+/// everything show.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct PlaneClip {
+    /// From the window, in scaled pixels, to the plane the clip is in.
+    pub inverse: ProjectiveTransform,
+    /// 1 when it clips.
+    pub clipped: u32,
+    /// Aligns `bounds` to 8 bytes.
+    pub pad: [u32; 2],
+    /// The clip, in its plane's scaled pixels.
+    pub bounds: Bounds<ScaledPixels>,
+}
+
+impl Default for PlaneClip {
+    fn default() -> Self {
+        Self {
+            inverse: ProjectiveTransform::identity(),
+            clipped: 0,
+            pad: [0; 2],
+            bounds: Bounds::default(),
+        }
+    }
+}
+
+impl PlaneClip {
+    /// `bounds`, in the plane `inverse` takes the window to.
+    pub fn new(inverse: ProjectiveTransform, bounds: Bounds<ScaledPixels>) -> Self {
+        Self {
+            inverse,
+            clipped: 1,
+            pad: [0; 2],
+            bounds,
+        }
+    }
+
+    /// Whether `position` on the window, in scaled pixels, is inside it.
+    pub fn contains(&self, position: Point<ScaledPixels>) -> bool {
+        if self.clipped == 0 {
+            return true;
+        }
+        self.inverse
+            .apply_xy(position.x.0, position.y.0)
+            .is_some_and(|(x, y)| {
+                self.bounds
+                    .contains(&point(ScaledPixels(x), ScaledPixels(y)))
+            })
+    }
+}
+
 /// loom: how a primitive is projected onto the window. Its own bounds, content mask and
 /// corners are in its own plane; `transform` takes that plane to the window, in scaled
 /// pixels, and `clip` is what clips it there, as the content mask did where the transform
-/// was pushed. A primitive that isn't projected (`projected` is 0) is drawn as GPUI draws it.
+/// was pushed, with `outer` the content mask between it and a transform outside it,
+/// exactly. Its content mask and `outer` are smoothed over a window's pixel. A primitive that
+/// isn't projected (`projected` is 0) is drawn as GPUI draws it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Projection {
@@ -998,6 +1054,8 @@ pub struct Projection {
     pub pad: [u32; 2],
     /// What clips it on the window, in scaled pixels.
     pub clip: Bounds<ScaledPixels>,
+    /// What clips it in the plane of a transform outside its own.
+    pub outer: PlaneClip,
 }
 
 impl Default for Projection {
@@ -1007,18 +1065,25 @@ impl Default for Projection {
             projected: 0,
             pad: [0; 2],
             clip: Bounds::default(),
+            outer: PlaneClip::default(),
         }
     }
 }
 
 impl Projection {
-    /// A primitive projected by `transform` and clipped to `clip` on the window.
-    pub fn new(transform: ProjectiveTransform, clip: Bounds<ScaledPixels>) -> Self {
+    /// A primitive projected by `transform` and clipped to `clip` on the window, and by
+    /// `outer` in the plane of a transform outside it.
+    pub fn new(
+        transform: ProjectiveTransform,
+        clip: Bounds<ScaledPixels>,
+        outer: PlaneClip,
+    ) -> Self {
         Self {
             transform,
             projected: 1,
             pad: [0; 2],
             clip,
+            outer,
         }
     }
 
@@ -1126,6 +1191,50 @@ impl From<PaintSurface> for Primitive {
 #[expect(missing_docs)]
 pub struct PathId(pub usize);
 
+/// loom: the plane a path was laid out in, for what its fragments work out there: its
+/// gradient across its own bounds, its content mask, the rounded corners it's cut to
+/// (`Path::clip_corners`) and the clip in the plane of a transform outside it. A path moved by
+/// a transform (`projected` is 1) is rasterised where it shows, and each of its fragments is
+/// taken back to this plane by `inverse`; one that isn't is laid out where it shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct PathPlane {
+    /// From the window, in scaled pixels, back to the path's own plane.
+    pub inverse: ProjectiveTransform,
+    /// 1 when it's moved by a transform.
+    pub projected: u32,
+    /// 1 when it's cut to `clip`, rounded by `radii`.
+    pub rounded: u32,
+    /// Aligns `bounds` to 8 bytes.
+    pub pad: u32,
+    /// Its bounds in its own plane, inside its content mask, which its gradient spans.
+    pub bounds: Bounds<ScaledPixels>,
+    /// Its content mask in its own plane.
+    pub mask: Bounds<ScaledPixels>,
+    /// What it's cut to, in its own plane, when it's `rounded`.
+    pub clip: Bounds<ScaledPixels>,
+    /// `clip`'s corners.
+    pub radii: Corners<ScaledPixels>,
+    /// What clips it in the plane of a transform outside its own.
+    pub outer: PlaneClip,
+}
+
+impl Default for PathPlane {
+    fn default() -> Self {
+        Self {
+            inverse: ProjectiveTransform::identity(),
+            projected: 0,
+            rounded: 0,
+            pad: 0,
+            bounds: Bounds::default(),
+            mask: Bounds::default(),
+            clip: Bounds::default(),
+            radii: Corners::default(),
+            outer: PlaneClip::default(),
+        }
+    }
+}
+
 /// A line made up of a series of vertices and control points.
 #[derive(Clone, Debug)]
 #[expect(missing_docs)]
@@ -1136,6 +1245,10 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
     pub content_mask: ContentMask<P>,
     pub vertices: Vec<PathVertex<P>>,
     pub color: Background,
+    /// loom: the rounded rectangle it's cut to, in the plane it's laid out in.
+    pub corners: Option<(Bounds<P>, Corners<P>)>,
+    /// loom: the plane it was laid out in, once it's painted.
+    pub plane: PathPlane,
     start: Point<P>,
     current: Point<P>,
     contour_count: usize,
@@ -1156,8 +1269,18 @@ impl Path<Pixels> {
             },
             content_mask: Default::default(),
             color: Default::default(),
+            corners: None,
+            plane: PathPlane::default(),
             contour_count: 0,
         }
+    }
+
+    /// loom: cuts the path to `bounds` with its corners rounded by `radii`, in the plane it's
+    /// laid out in, as a rounded box's `overflow: hidden` cuts what's in it; the cut's edges
+    /// are smoothed.
+    pub fn clip_corners(mut self, bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Self {
+        self.corners = Some((bounds, radii));
+        self
     }
 
     /// Scale this path by the given factor.
@@ -1176,6 +1299,10 @@ impl Path<Pixels> {
             current: self.current.scale(factor),
             contour_count: self.contour_count,
             color: self.color,
+            corners: self
+                .corners
+                .map(|(bounds, radii)| (bounds.scale(factor), radii.scale(factor))),
+            plane: self.plane,
         }
     }
 
@@ -1266,11 +1393,40 @@ where
 }
 
 impl Path<ScaledPixels> {
+    /// loom: notes the plane the path is laid out in (`PathPlane`), where it shows until it's
+    /// projected: its bounds and content mask, and the rounded corners it's cut to.
+    pub fn lay_plane(&mut self) {
+        let (clip, radii, rounded) = match self.corners {
+            Some((bounds, radii)) => (bounds, radii, 1),
+            None => (Bounds::default(), Corners::default(), 0),
+        };
+        self.plane = PathPlane {
+            inverse: ProjectiveTransform::identity(),
+            projected: 0,
+            rounded,
+            pad: 0,
+            bounds: self.clipped_bounds(),
+            mask: self.content_mask.bounds,
+            clip,
+            radii,
+            outer: PlaneClip::default(),
+        };
+    }
+
     /// loom: the path moved by `projection` on the CPU, before it's rasterised. Its content
-    /// mask becomes the box the mask shows as, inside the projection's clip. False when part
-    /// of it goes at or behind the eye, and then it isn't drawn.
+    /// mask becomes the box the mask shows as, a pixel larger for its edges' smoothing,
+    /// inside the projection's clip; its fragments are taken back to the plane it was laid out
+    /// in (`lay_plane`), where its gradient, its mask and its corners are worked out. False
+    /// when part of it goes at or behind the eye, or the transform flattens it, and then it
+    /// isn't drawn.
     pub fn project(&mut self, projection: &Projection) -> bool {
         let transform = &projection.transform;
+        let Some(inverse) = transform.inverse() else {
+            return false;
+        };
+        self.plane.inverse = inverse;
+        self.plane.projected = 1;
+        self.plane.outer = projection.outer;
         let mut min = (f32::INFINITY, f32::INFINITY);
         let mut max = (f32::NEG_INFINITY, f32::NEG_INFINITY);
         for vertex in &mut self.vertices {
@@ -1290,7 +1446,11 @@ impl Path<ScaledPixels> {
         }
         let mask = transform
             .transform_scaled_bounds(self.content_mask.bounds)
-            .map_or(projection.clip, |shown| shown.intersect(&projection.clip));
+            .map_or(projection.clip, |shown| {
+                shown
+                    .dilate(ScaledPixels(1.0))
+                    .intersect(&projection.clip)
+            });
         self.content_mask = ContentMask { bounds: mask };
         true
     }

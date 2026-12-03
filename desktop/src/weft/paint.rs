@@ -395,8 +395,142 @@ fn background(t: Theme, ink: &Ink, current: Hsla, alpha: f32, m: &[f32; 6]) -> B
     }
 }
 
-/// Dots and rects on GPUI's paths: each a quad, rounded, where nothing turns them, and
-/// a path where something does. `round` is a dot's, `r` a rect's corners.
+/// The rounded box a drawing is cut to, as the web's `svg` with rounded corners cuts what's
+/// in it: its paths are cut by GPUI, and a quad that reaches a corner is drawn as a path.
+#[derive(Clone, Copy)]
+pub struct Cut {
+    pub b: Bounds<Pixels>,
+    pub r: Corners<Pixels>,
+}
+
+impl Cut {
+    /// The squares at its corners its rounding cuts into, as `x0, y0, x1, y1`.
+    fn corners(&self) -> [[f32; 4]; 4] {
+        let (x0, y0) = (self.b.origin.x.f(), self.b.origin.y.f());
+        let (x1, y1) = (x0 + self.b.size.width.f(), y0 + self.b.size.height.f());
+        let r = [
+            self.r.top_left.f(),
+            self.r.top_right.f(),
+            self.r.bottom_right.f(),
+            self.r.bottom_left.f(),
+        ];
+        [
+            [x0, y0, x0 + r[0], y0 + r[0]],
+            [x1 - r[1], y0, x1, y0 + r[1]],
+            [x1 - r[2], y1 - r[2], x1, y1],
+            [x0, y1 - r[3], x0 + r[3], y1],
+        ]
+    }
+
+    /// Whether the box `x0, y0, x1, y1` reaches into a corner it rounds.
+    pub fn touches(&self, [x0, y0, x1, y1]: [f32; 4]) -> bool {
+        self.corners()
+            .iter()
+            .any(|c| c[2] > c[0] && x0 < c[2] && x1 > c[0] && y0 < c[3] && y1 > c[1])
+    }
+
+    fn path(&self, p: Path<Pixels>) -> Path<Pixels> {
+        p.clip_corners(self.b, self.r)
+    }
+}
+
+/// `p`, cut to `cut` when it has one.
+fn cut_path(p: Path<Pixels>, cut: Option<&Cut>) -> Path<Pixels> {
+    match cut {
+        Some(c) => c.path(p),
+        None => p,
+    }
+}
+
+/// The box around `r` (`x, y, w, h`) once `m` moves it, as `x0, y0, x1, y1`.
+fn box_through(m: &[f32; 6], r: [f32; 4]) -> [f32; 4] {
+    let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for (x, y) in [
+        (r[0], r[1]),
+        (r[0] + r[2], r[1]),
+        (r[0], r[1] + r[3]),
+        (r[0] + r[2], r[1] + r[3]),
+    ] {
+        let p = at(m, x, y);
+        out = [
+            out[0].min(p.x.f()),
+            out[1].min(p.y.f()),
+            out[2].max(p.x.f()),
+            out[3].max(p.y.f()),
+        ];
+    }
+    out
+}
+
+/// Where a drawing's `vb` goes in `b`, keeping its shape unless `fill`, as an affine
+/// matrix as SVG's.
+fn fit(vb: [f32; 4], fill: bool, b: Bounds<Pixels>) -> [f32; 6] {
+    let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
+    let (bw, bh) = (b.size.width.f(), b.size.height.f());
+    let (sx, sy) = if fill {
+        (bw / vw, bh / vh)
+    } else {
+        let s = (bw / vw).min(bh / vh);
+        (s, s)
+    };
+    [
+        sx,
+        0.0,
+        0.0,
+        sy,
+        b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
+        b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
+    ]
+}
+
+/// Whether a picture or words in a drawing in `b` reach into a corner `cut` rounds: GPUI
+/// can cut its paths and quads to a rounded corner but not those, so such a drawing is
+/// drawn on the CPU (`picture`), which cuts it whole. Words are taken as wide as they could
+/// be.
+pub fn reaches_corners(ops: &[Op], vb: [f32; 4], fill: bool, cut: &Cut) -> bool {
+    let mut stack = vec![fit(vb, fill, cut.b)];
+    for op in ops {
+        let m = *stack.last().unwrap_or(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let r = match op {
+            Op::Push { m: own, .. } => {
+                stack.push(times(&m, own));
+                continue;
+            }
+            Op::Pop => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+                continue;
+            }
+            Op::Image { r, .. } => *r,
+            Op::Text {
+                x,
+                y,
+                text,
+                size,
+                anchor,
+                ..
+            } => {
+                let w = text.chars().count() as f32 * size * 0.7;
+                let back = match anchor.as_str() {
+                    "middle" => 0.5,
+                    "end" => 1.0,
+                    _ => 0.0,
+                };
+                [x - back * w, y - size, w, size * 2.0]
+            }
+            _ => continue,
+        };
+        if cut.touches(box_through(&m, r)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Dots and rects on GPUI's paths: each a quad, rounded, where nothing turns them nor
+/// reaches a corner `cut` rounds, and a path otherwise. `round` is a dot's, `r` a rect's
+/// corners.
 #[allow(clippy::too_many_arguments)]
 fn shapes(
     list: &[f32],
@@ -406,6 +540,7 @@ fn shapes(
     fills: &[Color],
     alpha: f32,
     m: &[f32; 6],
+    cut: Option<&Cut>,
     t: Theme,
     current: Hsla,
     window: &mut Window,
@@ -425,7 +560,8 @@ fn shapes(
         if w <= 0.0 || h <= 0.0 {
             continue;
         }
-        if flat {
+        let cornered = cut.is_some_and(|c| c.touches(box_through(m, [x, y, w, h])));
+        if flat && !cornered {
             let (a, b) = (at(m, x, y), at(m, x + w, y + h));
             let (l, top) = (a.x.min(b.x), a.y.min(b.y));
             let size_ = size((a.x - b.x).abs(), (a.y - b.y).abs());
@@ -440,7 +576,7 @@ fn shapes(
                 rect_segs(x, y, w, h, corner)
             };
             if let Some(p) = path_of(&d, m, PathBuilder::fill()) {
-                window.paint_path(p, bg);
+                window.paint_path(cut_path(p, cut), bg);
             }
         }
     }
@@ -588,37 +724,56 @@ fn width_of(text: &str, size: f32, window: &mut Window) -> f32 {
 
 /// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`, and
 /// turned, scaled or skewed by `tf`, the node's transform, when it has one. `paths`
-/// are where its pictures' files are, by SHA-256; one not there yet is left out.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// are where its pictures' files are, by SHA-256; one not there yet is left out. With
+/// `cut`, the rounded corners of its box, it's cut to its box with those corners, as the
+/// web's `svg` cuts what's in it.
+#[allow(clippy::too_many_arguments)]
 pub fn drawing(
     ops: &[Op],
     vb: [f32; 4],
     fill: bool,
     tf: Option<[f32; 6]>,
     b: Bounds<Pixels>,
+    cut: Option<Corners<Pixels>>,
     t: Theme,
     current: Hsla,
     paths: &HashMap<String, String>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
-    let (bw, bh) = (b.size.width.f(), b.size.height.f());
-    let (sx, sy) = if fill {
-        (bw / vw, bh / vh)
-    } else {
-        let s = (bw / vw).min(bh / vh);
-        (s, s)
-    };
-    let (ox, oy) = (
-        b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
-        b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
-    );
-    let fit = [sx, 0.0, 0.0, sy, ox, oy];
+    let fit = fit(vb, fill, b);
     let m = match tf {
         Some(tf) => times(&tf, &fit),
         None => fit,
     };
+    let rounded = cut.filter(|r| {
+        [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+            .iter()
+            .any(|c| c.f() > 0.0)
+    });
+    match rounded {
+        Some(r) => {
+            let cut = Cut { b, r };
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                ops_onto(ops, m, Some(&cut), t, current, paths, window, cx)
+            })
+        }
+        None => ops_onto(ops, m, None, t, current, paths, window, cx),
+    }
+}
+
+/// A drawing's ops on GPUI's paths, `m` putting its space in the window, cut to `cut`.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn ops_onto(
+    ops: &[Op],
+    m: [f32; 6],
+    cut: Option<&Cut>,
+    t: Theme,
+    current: Hsla,
+    paths: &HashMap<String, String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let mut stack: Vec<([f32; 6], f32)> = vec![(m, 1.0)];
     for op in ops {
         let (m, group_alpha) = *stack
@@ -641,6 +796,7 @@ pub fn drawing(
                 fills,
                 group_alpha * alpha,
                 &m,
+                cut,
                 t,
                 current,
                 window,
@@ -660,6 +816,7 @@ pub fn drawing(
                 fills,
                 group_alpha * alpha,
                 &m,
+                cut,
                 t,
                 current,
                 window,
@@ -685,7 +842,7 @@ pub fn drawing(
                 let a = group_alpha * alpha;
                 if let Some(ink) = fill {
                     if let Some(p) = path_of(d, &m, PathBuilder::fill()) {
-                        window.paint_path(p, background(t, ink, current, a, &m));
+                        window.paint_path(cut_path(p, cut), background(t, ink, current, a, &m));
                     }
                 }
                 if let Some(ink) = stroke {
@@ -695,13 +852,24 @@ pub fn drawing(
                         builder = builder.dash_array(&scaled);
                     }
                     if let Some(p) = path_of(d, &m, builder) {
-                        window.paint_path(p, background(t, ink, current, a, &m));
+                        window.paint_path(cut_path(p, cut), background(t, ink, current, a, &m));
                     }
                     if *round_cap || *round_join {
                         if let Ink::Color(c) = ink {
                             let color = with_alpha(t.color(c, current), a);
                             for p in rounds(d, &m, *round_cap, *round_join) {
                                 let r = (sw * scale / 2.0).max(0.25);
+                                let (x, y) = (p.x.f(), p.y.f());
+                                // One in a corner the drawing is cut to, as a path, cut.
+                                let near = [x - r, y - r, x + r, y + r];
+                                if let Some(c) = cut.filter(|c| c.touches(near)) {
+                                    let dot = ellipse_segs(x, y, r);
+                                    let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                                    if let Some(p) = path_of(&dot, &id, PathBuilder::fill()) {
+                                        window.paint_path(c.path(p), color);
+                                    }
+                                    continue;
+                                }
                                 window.paint_quad(
                                     gpui_kit::fill(
                                         Bounds::new(
@@ -1587,7 +1755,9 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
 
 #[cfg(test)]
 mod tests {
-    use super::{cover, tip_across, turn_of, Row};
+    use super::{cover, reaches_corners, tip_across, turn_of, Cut, Row};
+    use crate::weft::{Fx, Op};
+    use gpui_kit::{point, px, size, Bounds, Corners};
 
     /// Whether a tip at `at`, `size` big, covers any of `row`.
     fn covers(at: (f32, f32), size: (f32, f32), row: Row) -> bool {
@@ -1636,6 +1806,78 @@ mod tests {
         let at = tip_across(long, size, (300.0, 70.0), anchor);
         assert_eq!(at.0, 40.0);
         assert!(!covers(at, size, long));
+    }
+
+    fn cut(r: f32) -> Cut {
+        Cut {
+            b: Bounds::new(point(px(10.0), px(20.0)), size(px(100.0), px(50.0))),
+            r: Corners {
+                top_left: px(r),
+                top_right: px(r),
+                bottom_right: px(r),
+                bottom_left: px(r),
+            },
+        }
+    }
+
+    #[test]
+    fn a_rounded_box_cuts_what_reaches_its_corners() {
+        let c = cut(8.0);
+        // In the middle, along an edge between corners, and outside the box: not cut.
+        assert!(!c.touches([40.0, 30.0, 60.0, 50.0]));
+        assert!(!c.touches([30.0, 20.0, 80.0, 24.0]));
+        assert!(!c.touches([200.0, 0.0, 220.0, 10.0]));
+        // Over the top left corner, and into the bottom right one: cut.
+        assert!(c.touches([5.0, 15.0, 12.0, 22.0]));
+        assert!(c.touches([100.0, 60.0, 120.0, 80.0]));
+        // Square corners cut nothing.
+        assert!(!cut(0.0).touches([5.0, 15.0, 12.0, 22.0]));
+    }
+
+    #[test]
+    fn a_picture_or_words_in_a_corner_send_a_drawing_to_the_cpu() {
+        let image = |x: f32, y: f32| Op::Image {
+            file: "a".into(),
+            r: [x, y, 20.0, 10.0],
+        };
+        let words = |x: f32, anchor: &str| Op::Text {
+            x,
+            y: 25.0,
+            text: "hi".into(),
+            size: 10.0,
+            weight: 400.0,
+            mono: false,
+            fill: None,
+            anchor: anchor.into(),
+            base: "middle".into(),
+            alpha: 1.0,
+            fx: Fx::default(),
+        };
+        // A viewBox as big as the box, so the drawing's units are its pixels, from (10, 20).
+        let vb = [0.0, 0.0, 100.0, 50.0];
+        let c = cut(8.0);
+        assert!(!reaches_corners(&[image(40.0, 20.0)], vb, false, &c));
+        assert!(reaches_corners(&[image(0.0, 0.0)], vb, false, &c));
+        // Moved there by its group.
+        let moved = [
+            Op::Push {
+                m: [1.0, 0.0, 0.0, 1.0, -40.0, -20.0],
+                alpha: 1.0,
+                fx: Fx::default(),
+            },
+            image(40.0, 20.0),
+            Op::Pop,
+        ];
+        assert!(reaches_corners(&moved, vb, false, &c));
+        // Words by their anchor: centred in the box they reach no corner, and from its left
+        // edge they reach a big one.
+        assert!(!reaches_corners(&[words(50.0, "middle")], vb, false, &c));
+        assert!(reaches_corners(
+            &[words(0.0, "start")],
+            vb,
+            false,
+            &cut(30.0)
+        ));
     }
 
     #[test]

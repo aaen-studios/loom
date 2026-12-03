@@ -3973,7 +3973,10 @@ mod tests {
         // Pressed over hovered over its own, each with its part.
         let pressed = Style::of(&json!({"tf": {"ty": -2}}));
         let tf = own.with(&hover).with(&pressed).tf.unwrap();
-        assert_eq!((tf.rotate, tf.scale, tf.ty), (12.0, [1.1, 1.1], [-2.0, 0.0]));
+        assert_eq!(
+            (tf.rotate, tf.scale, tf.ty),
+            (12.0, [1.1, 1.1], [-2.0, 0.0])
+        );
         // With no transform of its own, a state's is taken as it is.
         let tf = Style::default().with(&hover).tf.unwrap();
         assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
@@ -3984,13 +3987,15 @@ mod tests {
     #[test]
     fn primitives_keep_the_shaders_sizes() {
         use std::mem::size_of;
-        assert_eq!(size_of::<gpui::Projection>(), 64);
-        assert_eq!(size_of::<gpui::Quad>(), 224);
-        assert_eq!(size_of::<gpui::Shadow>(), 176);
-        assert_eq!(size_of::<gpui::Underline>(), 128);
-        assert_eq!(size_of::<gpui::MonochromeSprite>(), 176);
-        assert_eq!(size_of::<gpui::SubpixelSprite>(), 176);
-        assert_eq!(size_of::<gpui::PolychromeSprite>(), 184);
+        assert_eq!(size_of::<gpui::PlaneClip>(), 64);
+        assert_eq!(size_of::<gpui::Projection>(), 128);
+        assert_eq!(size_of::<gpui::PathPlane>(), 176);
+        assert_eq!(size_of::<gpui::Quad>(), 288);
+        assert_eq!(size_of::<gpui::Shadow>(), 240);
+        assert_eq!(size_of::<gpui::Underline>(), 192);
+        assert_eq!(size_of::<gpui::MonochromeSprite>(), 240);
+        assert_eq!(size_of::<gpui::SubpixelSprite>(), 240);
+        assert_eq!(size_of::<gpui::PolychromeSprite>(), 248);
     }
 
     #[test]

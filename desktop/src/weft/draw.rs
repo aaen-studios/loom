@@ -711,6 +711,7 @@ pub fn icon_mark(ops: Arc<Vec<super::Op>>, size: f32, ink: Hsla, p: Palette) -> 
                     false,
                     None,
                     b,
+                    None,
                     t,
                     ink,
                     &HashMap::new(),
@@ -2403,8 +2404,6 @@ impl Draw {
                 _ => None,
             })
             .collect();
-        // What GPUI's paths can't draw is drawn on the CPU into a picture, kept.
-        let kept = rich.then(|| self.pic(&n.id, "draw", cx));
         // Its corners as the box's, as the web clips it.
         let r = l.base.r.unwrap_or([0.0; 4]).map(|c| px(c * self.scale));
         let radii = Corners {
@@ -2413,14 +2412,30 @@ impl Draw {
             bottom_right: r[2],
             bottom_left: r[3],
         };
+        let rounded = !*icon && r.iter().any(|c| c.f() > 0.0);
+        // What GPUI's paths can't draw is drawn on the CPU into a picture, kept: and a
+        // picture or words GPUI can't cut to the box's rounded corners, should they reach one.
+        let uncut = rounded
+            && ops
+                .iter()
+                .any(|op| matches!(op, Op::Image { .. } | Op::Text { .. }));
+        let kept = (*rich || uncut).then(|| self.pic(&n.id, "draw", cx));
+        let rich = *rich;
         // Its transform turns it with the node it's in (`Moved`).
         let picture = canvas(
             |_, _, _| (),
-            move |b, _, window, cx| match &kept {
-                Some(kept) => {
-                    paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window)
+            move |b, _, window, cx| {
+                let cut = paint::Cut { b, r: radii };
+                let on_cpu = rich || (uncut && paint::reaches_corners(&ops, vb, fill, &cut));
+                match kept.as_ref().filter(|_| on_cpu) {
+                    Some(kept) => {
+                        paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window)
+                    }
+                    None => {
+                        let cut = rounded.then_some(radii);
+                        paint::drawing(&ops, vb, fill, None, b, cut, t, fg, &paths, window, cx)
+                    }
                 }
-                None => paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx),
             },
         )
         .size_full();
@@ -5624,8 +5639,10 @@ mod tests {
     fn a_picture_not_drawn_in_a_frame_is_let_go() {
         let mut u = Ui::default();
         for (key, n) in [("a/draw", 1), ("b/bg", 2), ("c/draw", 3)] {
-            u.pics
-                .insert(key.into(), Rc::new(RefCell::new(Some(paint::Pic::blank(n)))));
+            u.pics.insert(
+                key.into(),
+                Rc::new(RefCell::new(Some(paint::Pic::blank(n)))),
+            );
         }
         u.pics_drawn.insert("b/bg".into());
         let mut gone: Vec<u64> = u.undrawn_pics().iter().map(paint::Pic::key).collect();

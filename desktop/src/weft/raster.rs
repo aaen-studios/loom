@@ -51,7 +51,14 @@ pub struct Picture {
 /// Where words start on their baseline from the point they're put at, upright, in
 /// device pixels: back by their width as their `anchor` says, and down to the baseline
 /// from their middle or their top as `base` says, as the web's SVG puts them.
-pub fn start(width: f32, ascent: f32, descent: f32, size: f32, anchor: &str, base: &str) -> (f32, f32) {
+pub fn start(
+    width: f32,
+    ascent: f32,
+    descent: f32,
+    size: f32,
+    anchor: &str,
+    base: &str,
+) -> (f32, f32) {
     let back = match anchor {
         "middle" => 0.5,
         "end" => 1.0,
@@ -1363,14 +1370,20 @@ mod tests {
     fn words_are_drawn_in_their_place_among_the_rest() {
         // A word, then a square over it: the square shows. The other way, the word.
         let under = draw(
-            &[word("ab", 2.0, 12.0, 0xff0000ff), square(0x0000ffff, 0.0, 0.0, 20.0)],
+            &[
+                word("ab", 2.0, 12.0, 0xff0000ff),
+                square(0x0000ffff, 0.0, 0.0, 20.0),
+            ],
             ONE,
             20,
             20,
         );
         assert_eq!(at(&under, 4, 8), [0, 0, 255, 255]);
         let over = draw(
-            &[square(0x0000ffff, 0.0, 0.0, 20.0), word("ab", 2.0, 12.0, 0xff0000ff)],
+            &[
+                square(0x0000ffff, 0.0, 0.0, 20.0),
+                word("ab", 2.0, 12.0, 0xff0000ff),
+            ],
             ONE,
             20,
             20,
@@ -1438,9 +1451,15 @@ mod tests {
         // Across 15 px and 8 px up from its baseline: turned, 15 down and 8 to the right.
         assert!(at(&pix, 22, 10)[3] > 200, "{:?}", at(&pix, 22, 10));
         assert_eq!(at(&pix, 10, 2)[3], 0);
-        assert_eq!(start(30.0, 8.0, 2.0, 10.0, "middle", "middle"), (-15.0, 3.0));
+        assert_eq!(
+            start(30.0, 8.0, 2.0, 10.0, "middle", "middle"),
+            (-15.0, 3.0)
+        );
         assert_eq!(start(30.0, 8.0, 2.0, 10.0, "end", "hanging"), (-30.0, 7.0));
-        assert_eq!(start(30.0, 8.0, 2.0, 10.0, "start", "alphabetic"), (0.0, 0.0));
+        assert_eq!(
+            start(30.0, 8.0, 2.0, 10.0, "start", "alphabetic"),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
