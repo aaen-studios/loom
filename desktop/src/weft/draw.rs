@@ -2425,13 +2425,27 @@ impl Draw {
         let picture = canvas(
             |_, _, _| (),
             move |b, _, window, cx| {
+                // No rounder than the box, as a `rounded-full` one is.
+                let radii = radii.clamp_radii_for_quad_size(b.size);
                 let cut = paint::Cut { b, r: radii };
-                let on_cpu = rich || (uncut && paint::reaches_corners(&ops, vb, fill, &cut));
-                match kept.as_ref().filter(|_| on_cpu) {
-                    Some(kept) => {
+                let on_cpu = rich
+                    || (uncut
+                        && paint::reaches_corners(
+                            &ops,
+                            vb,
+                            fill,
+                            &cut,
+                            &mut |s, size, w, mono| paint::words_width(s, size, w, mono, window),
+                        ));
+                match kept.as_ref() {
+                    Some(kept) if on_cpu => {
                         paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window)
                     }
-                    None => {
+                    _ => {
+                        // A picture kept from a frame that needed one isn't needed now.
+                        if let Some(p) = kept.as_ref().and_then(|k| k.borrow_mut().take()) {
+                            paint::let_go(p, window);
+                        }
                         let cut = rounded.then_some(radii);
                         paint::drawing(&ops, vb, fill, None, b, cut, t, fg, &paths, window, cx)
                     }

@@ -5005,7 +5005,20 @@ impl Window {
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
             accessed_entities: FxHashSet::default(),
-            transforms: self.transform_stack.clone(),
+            // loom: moved as what it was made in is moved, but clipped by none of its masks,
+            // as a deferred draw outside a transform is drawn over everything.
+            transforms: self
+                .transform_stack
+                .iter()
+                .map(|active| ActiveTransform {
+                    matrix: active.matrix,
+                    clip: Bounds::from_corners(
+                        point(px(-UNBOUNDED_MASK), px(-UNBOUNDED_MASK)),
+                        point(px(UNBOUNDED_MASK), px(UNBOUNDED_MASK)),
+                    ),
+                    outer: None,
+                })
+                .collect(),
         });
     }
 

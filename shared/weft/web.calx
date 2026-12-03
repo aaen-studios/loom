@@ -506,13 +506,14 @@ pub const SCRIPT: str = ###"
         } else states.push([st, n.v[k]]);
       }
     }
-    // A state's transform is over the box's own, and a press's over its hover's too,
-    // as the desktop and the iPhone put them.
-    const hover = states.find(([st]) => st.length === 1 && st[0] === "hover");
+    // A state's transform is over the box's own, and a press's over its hover's too (every
+    // hover that holds, `dark+hover` in the dark too, in order), as the desktop and the
+    // iPhone put them.
+    const hovers = states.filter(([st]) => st.length === 1 && st[0] === "hover");
     const over = states.map(([st, s]) => {
       if (!s || !s.tf) return [st, s];
       let own = base.tf;
-      if (st.includes("pressed") && hover && hover[1] !== s) own = tfOver(own, hover[1].tf);
+      if (st.includes("pressed")) for (const [, h] of hovers) if (h !== s) own = tfOver(own, h.tf);
       return [st, Object.assign({}, s, { tf: tfOver(own, s.tf) })];
     });
     return { base, states: over };

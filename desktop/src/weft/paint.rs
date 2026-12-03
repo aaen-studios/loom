@@ -241,7 +241,7 @@ pub fn picture(
     ] {
         c.map(f32::to_bits).hash(&mut hash);
     }
-    // The app's fonts and their sizes, which the person can change.
+    // The fonts its words are drawn in, the mono one the person's choice.
     (crate::prefs::mono_font(), crate::tokens::font::UI).hash(&mut hash);
     let key = hash.finish();
     let fonts = AppFonts {
@@ -485,13 +485,20 @@ fn fit(vb: [f32; 4], fill: bool, b: Bounds<Pixels>) -> [f32; 6] {
 
 /// Whether a picture or words in a drawing in `b` reach into a corner `cut` rounds: GPUI
 /// can cut its paths and quads to a rounded corner but not those, so such a drawing is
-/// drawn on the CPU (`picture`), which cuts it whole. Words are taken as wide as they could
-/// be.
-pub fn reaches_corners(ops: &[Op], vb: [f32; 4], fill: bool, cut: &Cut) -> bool {
+/// drawn on the CPU (`picture`), which cuts it whole. Words are placed as `ops_onto` draws
+/// them, `width` giving how wide they are: their text, size in pixels, weight and whether
+/// they're mono.
+pub fn reaches_corners(
+    ops: &[Op],
+    vb: [f32; 4],
+    fill: bool,
+    cut: &Cut,
+    width: &mut dyn FnMut(&str, f32, f32, bool) -> f32,
+) -> bool {
     let mut stack = vec![fit(vb, fill, cut.b)];
     for op in ops {
         let m = *stack.last().unwrap_or(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-        let r = match op {
+        let shown = match op {
             Op::Push { m: own, .. } => {
                 stack.push(times(&m, own));
                 continue;
@@ -502,26 +509,40 @@ pub fn reaches_corners(ops: &[Op], vb: [f32; 4], fill: bool, cut: &Cut) -> bool 
                 }
                 continue;
             }
-            Op::Image { r, .. } => *r,
+            Op::Image { r, .. } => box_through(&m, *r),
             Op::Text {
                 x,
                 y,
                 text,
                 size,
+                weight,
+                mono,
                 anchor,
+                base,
                 ..
             } => {
-                let w = text.chars().count() as f32 * size * 0.7;
+                let p = at(&m, *x, *y);
+                let scale =
+                    ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
+                let size = size * scale;
+                let w = width(&text.replace('\n', " "), size, *weight, *mono);
                 let back = match anchor.as_str() {
                     "middle" => 0.5,
                     "end" => 1.0,
                     _ => 0.0,
                 };
-                [x - back * w, y - size, w, size * 2.0]
+                let x0 = p.x.f() - back * w;
+                // As tall as `words` lays them out, about their middle or their baseline.
+                let (top, bottom) = match base.as_str() {
+                    "middle" => (p.y.f() - size * 0.625, p.y.f() + size * 0.625),
+                    "hanging" => (p.y.f() - size * 0.225, p.y.f() + size * 1.025),
+                    _ => (p.y.f() - size, p.y.f() + size * 0.3),
+                };
+                [x0, top, x0 + w, bottom]
             }
             _ => continue,
         };
-        if cut.touches(box_through(&m, r)) {
+        if cut.touches(shown) {
             return true;
         }
     }
@@ -665,25 +686,7 @@ pub fn words(
     if text.is_empty() {
         return 0.0;
     }
-    let family = if mono {
-        crate::prefs::mono_font()
-    } else {
-        crate::tokens::font::UI
-    };
-    let run = TextRun {
-        len: text.len(),
-        font: Font {
-            weight: FontWeight(weight),
-            ..font(family)
-        },
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(SharedString::from(text), px(size), &[run], None);
+    let line = shaped(text, size, weight, mono, color, window);
     let w = line.width.f();
     let h = size * 1.25;
     let top = if baseline {
@@ -700,6 +703,46 @@ pub fn words(
         cx,
     );
     w
+}
+
+/// `text` laid out on a line as `words` paints it.
+fn shaped(
+    text: String,
+    size: f32,
+    weight: f32,
+    mono: bool,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
+    let family = if mono {
+        crate::prefs::mono_font()
+    } else {
+        crate::tokens::font::UI
+    };
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            weight: FontWeight(weight),
+            ..font(family)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text), px(size), &[run], None)
+}
+
+/// How wide `words` paints `text` at `size` pixels, with its weight, mono or not.
+pub fn words_width(text: &str, size: f32, weight: f32, mono: bool, window: &mut Window) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    shaped(text.to_string(), size, weight, mono, black(), window)
+        .width
+        .f()
 }
 
 /// How wide `text` is, at `size`.
@@ -1856,8 +1899,14 @@ mod tests {
         // A viewBox as big as the box, so the drawing's units are its pixels, from (10, 20).
         let vb = [0.0, 0.0, 100.0, 50.0];
         let c = cut(8.0);
-        assert!(!reaches_corners(&[image(40.0, 20.0)], vb, false, &c));
-        assert!(reaches_corners(&[image(0.0, 0.0)], vb, false, &c));
+        // Words 0.6 of their size wide a letter.
+        let reaches = |ops: &[Op], c: &Cut| {
+            reaches_corners(ops, vb, false, c, &mut |s, size, _, _| {
+                s.chars().count() as f32 * size * 0.6
+            })
+        };
+        assert!(!reaches(&[image(40.0, 20.0)], &c));
+        assert!(reaches(&[image(0.0, 0.0)], &c));
         // Moved there by its group.
         let moved = [
             Op::Push {
@@ -1868,16 +1917,12 @@ mod tests {
             image(40.0, 20.0),
             Op::Pop,
         ];
-        assert!(reaches_corners(&moved, vb, false, &c));
-        // Words by their anchor: centred in the box they reach no corner, and from its left
-        // edge they reach a big one.
-        assert!(!reaches_corners(&[words(50.0, "middle")], vb, false, &c));
-        assert!(reaches_corners(
-            &[words(0.0, "start")],
-            vb,
-            false,
-            &cut(30.0)
-        ));
+        assert!(reaches(&moved, &c));
+        // Words by their anchor and their width: centred in the box, or ending at its right
+        // edge halfway down, they reach no corner, and from its left edge they reach a big one.
+        assert!(!reaches(&[words(50.0, "middle")], &c));
+        assert!(!reaches(&[words(100.0, "end")], &c));
+        assert!(reaches(&[words(0.0, "start")], &cut(30.0)));
     }
 
     #[test]

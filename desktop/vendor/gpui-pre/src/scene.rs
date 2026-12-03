@@ -1280,9 +1280,9 @@ impl Path<Pixels> {
 
     /// loom: cuts the path to `bounds` with its corners rounded by `radii`, in the plane it's
     /// laid out in, as a rounded box's `overflow: hidden` cuts what's in it; the cut's edges
-    /// are smoothed.
+    /// are smoothed. Corners rounder than half the box are rounded by half of it.
     pub fn clip_corners(mut self, bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Self {
-        self.corners = Some((bounds, radii));
+        self.corners = Some((bounds, radii.clamp_radii_for_quad_size(bounds.size)));
         self
     }
 
