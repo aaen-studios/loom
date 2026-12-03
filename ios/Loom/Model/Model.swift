@@ -2086,6 +2086,8 @@ final class Model {
     var passwordError: String?
     /// What's new: the releases the person hasn't seen, and the sheet (Model/WhatsNew.swift).
     var whatsNew = WhatsNewState()
+    /// Free up space: the server's disk and the images loom no longer needs (Model/Space.swift).
+    var space = SpaceState()
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2702,7 +2704,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text

@@ -5264,8 +5264,213 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(g) = self.self_update_group(cx) {
             groups.push(g);
         }
+        if let Some(g) = self.storage_group(cx) {
+            groups.push(g);
+        }
         groups.push(self.scripts_group(cx));
+        let popup = (self.model.space_open).then(|| self.space_popup(cx));
         self.settings_page("server-page", "This server", None, groups)
+            .relative()
+            .children(popup)
+    }
+
+    /// For an owner or admin: how full the server's disk is, and Free up space, which
+    /// opens a popup of what it would remove (PLAN.md, "Room on the disk").
+    fn storage_group(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.model.updates.as_ref().is_some_and(|u| u.may) {
+            return None;
+        }
+        let p = self.p;
+        let space = self.model.space.clone().unwrap_or_default();
+        let title = match (space.disk_free, space.disk_total) {
+            (Some(free), Some(total)) => format!(
+                "{} free of {}",
+                model::size_text(free),
+                model::size_text(total)
+            ),
+            _ => "Storage".to_string(),
+        };
+        let used = match (space.disk_free, space.disk_total) {
+            (Some(free), Some(total)) if total > 0 => {
+                Some(((total - free) as f32 / total as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        };
+        let button = self
+            .small_button("free-up-space", "Free up space", false)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let f = this.model.open_space();
+                this.send(f);
+                cx.notify();
+            }));
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS + 2.0))
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .text_color(p.ink)
+                    .truncate()
+                    .child(title),
+            )
+            .when_some(used, |d, used| {
+                d.child(
+                    div()
+                        .h(px(6.0))
+                        .w_full()
+                        .rounded(px(3.0))
+                        .bg(p.raised_2)
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(used)).rounded(px(3.0)).bg(p.ink)),
+                )
+            });
+        let row = div()
+            .min_h(px(control::ROW))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(space::L))
+            .py(px(space::S + 2.0))
+            .child(self.tile(Ico::HardDrive))
+            .child(words)
+            .child(div().flex_none().child(button));
+        Some(self.group(Some("Storage"), vec![row.into_any_element()]))
+    }
+
+    /// Free up space's popup: what goes, on the server and on this computer, each with
+    /// the room it frees, then Cancel and Remove; after, what that freed.
+    fn space_popup(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let space = self.model.space.clone().unwrap_or_default();
+        let busy = self.model.space_busy;
+        let close = cx.listener(|this, _, _, cx| {
+            this.model.space_open = false;
+            cx.notify();
+        });
+        let (server, here) = space.lines();
+        let total = space.total();
+        let heading = if let Some(freed) = space.freed {
+            format!("Freed {}", model::size_text(freed))
+        } else if busy && space.images.is_empty() && space.downloads.is_empty() {
+            "Looking…".to_string()
+        } else if total == 0 {
+            "Nothing to remove".to_string()
+        } else {
+            format!("Free up {}", model::size_text(total))
+        };
+        let part = |title: &str, lines: Vec<(String, i64)>| {
+            let mut d = div().flex().flex_col().gap(px(2.0)).child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(title.to_string()),
+            );
+            for (what, n) in lines {
+                d = d.child(
+                    div()
+                        .flex()
+                        .gap(px(space::M))
+                        .py(px(3.0))
+                        .text_size(px(size::SMALL))
+                        .child(div().flex_1().min_w_0().text_color(p.ink).child(what))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(p.ink_3)
+                                .child(model::size_text(n)),
+                        ),
+                );
+            }
+            d
+        };
+        let mut card = div()
+            .id("space-popup")
+            .occlude()
+            .w(px(360.0))
+            .p(px(space::L - 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.model.space_busy {
+                    this.model.space_open = false;
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(heading),
+            );
+        let removing = space.freed.is_none() && total > 0;
+        if removing {
+            if !server.is_empty() {
+                card = card.child(part("On the server", server));
+            }
+            if !here.is_empty() {
+                card = card.child(part("On this computer", here));
+            }
+        }
+        if !space.error.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_2)
+                    .child(space.error.clone()),
+            );
+        }
+        let mut foot = div().flex().justify_end().gap(px(space::S));
+        if removing {
+            foot = foot
+                .child(
+                    self.small_button("space-cancel", "Cancel", false)
+                        .on_click(close),
+                )
+                .child(
+                    self.small_button(
+                        "space-remove",
+                        if busy { "Removing…" } else { "Remove" },
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.model.space_busy {
+                            let f = this.model.load_space(true);
+                            this.send(f);
+                            cx.notify();
+                        }
+                    })),
+                );
+        } else {
+            foot = foot.child(
+                self.small_button("space-done", "Done", true)
+                    .on_click(close),
+            );
+        }
+        card = card.child(foot);
+        let dim: Hsla = rgb(0x000000).into();
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .pt(px(space::XL + control::BUTTON + space::XL))
+            .bg(dim.opacity(if p.dark { 0.5 } else { 0.18 }))
+            .child(div().child(card))
+            .into_any_element()
     }
 
     /// The server's version in a line, as quiet as the rest of the row, and what the

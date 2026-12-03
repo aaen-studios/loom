@@ -35,7 +35,7 @@ import core.login.{Kind, Outcome, Pending, address, request_body}
 import core.link
 import core.relay
 import core.pushbox
-import core.update.{Updater}
+import core.update.{Updater, downloads_json, remove_downloads}
 import core.updates.{Hub}
 import shared.release.{newer}
 import shared.stop.{Stop}
@@ -62,6 +62,8 @@ const MAKING: str = "core.conversation:"
 // The ids of the commands the core sends about its instance's updates.
 const UPDATES: str = "core.updates:"
 const UPDATING: str = "core.update:"
+// The id of the instance.space the core sends for the app's `space`.
+const SPACING: str = "core.space:"
 // The id of the messages.list the core sends for a conversation's older messages,
 // before the conversation's id, and how many it asks for at a time.
 const FILLING: str = "core.fill:"
@@ -223,6 +225,7 @@ pub struct Conn {
     why: String           // and why not, when it can't
     update: Json          // its update under way, as instance.update last said it
     asked: bool           // instance.updates was asked on this connection
+    spacing: List<(String, Json)>    // instance.space asks sent for the app's `space`, by their id, with what the core said of this app's own downloads
     restarting: Instant?  // when the instance said it was restarting for an update
     pub hub: Hub?         // what's behind across the app, in the first core (core/updates.calx)
     emojis: emoji.Table   // the built-in emoji, for the composer's shortcodes and the picker
@@ -303,6 +306,7 @@ impl Conn {
             me: String(),
             latest: String(),
             local: false,
+            spacing: List<(String, Json)>(),
             may: false,
             can: true,
             why: String(),
@@ -1248,6 +1252,10 @@ impl Conn {
                 self.update_answer(id.starts_with(UPDATES), f)
                 return
             }
+            if id.starts_with(SPACING) {
+                self.space_answer(id, f)
+                return
+            }
             if id.starts_with(FILLING) {
                 self.filled(id[FILLING.len()..].copy(), f)
                 return
@@ -1542,6 +1550,10 @@ impl Conn {
         if t == "send" {
             self.send(m)
             self.own_sound("sent", true)
+            return true
+        }
+        if t == "space" {
+            self.space(str_at(m.copy(), "id"), bool_at(m, "free") ?? false)
             return true
         }
         if t == "update.check" {
@@ -2171,6 +2183,49 @@ impl Conn {
             self.update = v
         }
         self.tell_server()
+    }
+
+    // --- Room on the disk (PLAN.md, "Room on the disk") ---
+
+    /// The app's `space`: what this app's old downloads are (the core with the updater
+    /// alone has any) and what the instance's old images are, or with `free`, their
+    /// removal. The app hears `core.space` once the instance has said.
+    fn space(mut self, id: String?, free: bool) {
+        var frame = Obj.new().s("t", String("core.space")).maybe("id", id).b("free", free)
+        var downloads = List<Json>()
+        var total: i64 = 0
+        var freed: i64 = 0
+        if let u = self.updater {
+            let gone = u.downloads()
+            downloads = downloads_json(gone.copy())
+            for d in gone.copy() { total += d.size }
+            if free {
+                let (_, f) = remove_downloads(gone)
+                freed = f
+            }
+        }
+        frame = frame.j("downloads", Json.Array(downloads)).i("downloads_total", total)
+        if free { frame = frame.i("downloads_freed", freed) }
+        let cmd_id = "{SPACING}{self.random.below(1000000000)}"
+        let cmd = Obj.new().s("t", String("cmd")).s("id", cmd_id.copy()).s("name", String("instance.space")).j("args", Obj.new().b("free", free).done()).done()
+        if self.state == State.Live and self.put("{cmd}") {
+            self.spacing.push((cmd_id, frame.done()))
+            return
+        }
+        self.tell(frame.s("images_error", String("The server isn't connected, so its images can't be looked at.")).done())
+    }
+
+    /// The instance's answer to a `space`'s instance.space: its images join what the core
+    /// said of the app's downloads. One this person may not ask has none.
+    fn space_answer(mut self, id: String, f: Json) {
+        let k = self.spacing.position(|s| s.0 == id) else return
+        let (_, said) = self.spacing.remove(k)
+        let e = at(f.copy(), "error")
+        var extra = at(f, "value")
+        if e != Json.Null {
+            extra = if str_at(e.copy(), "code") == some(String("not_allowed")) { Obj.new().done() } else { Obj.new().s("images_error", str_at(e, "message") ?? String()).done() }
+        }
+        self.tell(merge(said, extra))
     }
 
     /// Tells the app what's behind across it, when that changed: the first core alone.
