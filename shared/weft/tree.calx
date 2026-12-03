@@ -11,7 +11,7 @@ module shared.weft.tree
 import std.json.{Json}
 import shared.obj.{Obj}
 import shared.files.{is_sha}
-import shared.weft.parse.{parse}
+import shared.weft.parse.{parse, quoted_literal}
 import shared.weft.classes.{Styles, Flat, apply, finish, num}
 import shared.weft.css
 import shared.weft.colors.{class_color, css_color}
@@ -2866,9 +2866,11 @@ fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         b.problem(el, "<{name}> uses components more than 16 deep")
         return List<Json>()
     }
-    // Its props, with what each is when it isn't given.
+    // Its props, with what each is when it isn't given. A template's list or
+    // object given in quotes is read as one (LOO-674).
     var env = LinkedMap<String, Json>()
     let given = attrs(el.copy())
+    let template = " {templates.NAMES} ".contains(" {name} ")
     for p in (a_str(def.copy(), "props") ?? String()).split_whitespace() {
         var prop = p.copy()
         var fallback = Json.Null
@@ -2884,6 +2886,11 @@ fn expand(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         }
         var v = given.get(prop.copy()) ?? Json.Null
         if v == Json.Str(String()) or v == Json.Null { v = fallback.copy() }
+        if template {
+            if let Json.Str(said) = v.copy() {
+                if let read = quoted_literal(said) { v = read }
+            }
+        }
         if v == Json.Null and not optional { b.problem(el.copy(), "<{name}> needs {prop}") }
         env.insert(prop, v)
     }
@@ -3401,6 +3408,14 @@ fn templates_take_props_as_agents_write_them() {
     let drawn = "{steps.view}"
     assert(drawn.contains("Lint") and drawn.contains("Desktop build") and drawn.contains("loader-circle") and drawn.contains("\"check\""), drawn)
     assert(place_of(Json.Int(2), 3) == some(2) and place_of(Json.Int(3), 3) == none and place_of(Json.Str(String("Train")), 3) == none)
+    // A list in quotes, as Codex wrote a build's steps (LOO-674); words in brackets stay words.
+    let quoted = build(String(#"<view><Steps items="[{title:'Lint',state:'done',meta:'0:48'},{title:'Protocol tests',state:'failed',meta:'views_live, apps_open'}]" /></view>"#), Json.Null, Json.Null)
+    assert(quoted.problems.len() == 0, "{quoted.problems}")
+    let quoted_text = "{quoted.view}"
+    assert(quoted_text.contains("Protocol tests") and quoted_text.contains("views_live, apps_open") and quoted_text.contains("\"check\""), quoted_text)
+    assert(quoted_literal(String("[draft]")) == none and quoted_literal(String("Lint")) == none)
+    let stat = build(String(#"<view><Stat label="[draft]" value="3" /></view>"#), Json.Null, Json.Null)
+    assert("{stat.view}".contains("[draft]"), "{stat.view}")
 }
 
 @test

@@ -359,6 +359,25 @@ fn attr_value(p: mut P, name: String) -> Json {
     return Json.Str(p.src[start..p.i])
 }
 
+// A list or an object written in quotes, as agents sometimes give a template's
+// prop (`items="[{title:'Lint', state:'done'}]"`, LOO-674), read as `{…}` is: as
+// JSON, or as JavaScript. None for any other text, so words stay words.
+pub fn quoted_literal(text: String) -> Json? {
+    let t = text.trim().copy()
+    if not ((t.starts_with("[") and t.ends_with("]")) or (t.starts_with("\{") and t.ends_with("\}"))) { return none }
+    var parsed = Json.Null
+    if let ok(j) = json.parse(t.copy()) {
+        parsed = j
+    } else if let loose = as_json(t.copy()) {
+        if let ok(j) = json.parse(loose) { parsed = j }
+    }
+    return match parsed {
+        Json.Array(_) => some(parsed),
+        Json.Object(_) => some(parsed),
+        _ => none,
+    }
+}
+
 // A JavaScript object or array literal, as agents often write a prop
 // (`[{title: 'Lint', state: "done"},]`), as JSON text: its bare keys quoted, its
 // single-quoted strings in double quotes and its trailing commas left out
