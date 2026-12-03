@@ -1208,14 +1208,70 @@ enum WPress: Equatable, Sendable {
     case handler(String)
     /// Sends the form it's in.
     case submit
+    /// Opens the view's sheet of that name, here (docs/weft-ir.md, "Menus and sheets").
+    case sheet(String)
 
     init?(_ v: JSON) {
         guard case .object = v else { return nil }
         if v["submit"].bool == true { self = .submit; return }
+        if let s = v["sheet"].string { self = .sheet(s); return }
         if let h = v["handler"].string { self = .handler(h); return }
         guard let a = v["action"].string else { return nil }
         self = .action(a, v["value"], confirm: v["confirm"].string)
     }
+}
+
+/// A node's menu (docs/weft-ir.md, "Menus and sheets"): opened by a press of the node,
+/// or with `context` by a long press on it, its items before the view's own.
+struct WMenu: Equatable, Sendable {
+    var context: Bool
+    var items: [WMenuItem]
+
+    init?(_ v: JSON) {
+        let items = WMenuItem.all(v["items"], depth: 0)
+        guard !items.isEmpty else { return nil }
+        context = v["on"].string == "context"
+        self.items = items
+    }
+}
+
+/// One of a menu's items, or a line between two groups of them.
+enum WMenuItem: Equatable, Sendable {
+    case divider
+    case item(WEntry)
+
+    static func all(_ v: JSON, depth: Int) -> [WMenuItem] {
+        v.array.compactMap { i in
+            if i["divider"].bool == true { return .divider }
+            guard let label = i["label"].string, !label.isEmpty else { return nil }
+            return .item(WEntry(
+                label: label,
+                icon: i["icon"].string,
+                ops: WOp.all(i["ops"]) ?? [],
+                checked: i["checked"].bool,
+                disabled: i["disabled"].bool == true,
+                danger: i["danger"].bool == true,
+                press: WPress(i["press"]),
+                confirm: i["press"]["confirm"].string.flatMap { $0.isEmpty ? nil : $0 },
+                // One level deep, as the instance has them.
+                items: depth == 0 ? all(i["items"], depth: 1) : []))
+        }
+    }
+}
+
+/// A menu item: its words and icon, whether it's ticked, locked or in red, what pressing
+/// it does (asked first with `confirm`), and its submenu. Its keys show on the desktop
+/// and the web only.
+struct WEntry: Equatable, Sendable {
+    var label: String
+    var icon: String?
+    var ops: [WOp]
+    var checked: Bool?
+    var disabled: Bool
+    var danger: Bool
+    var press: WPress?
+    var confirm: String?
+    var items: [WMenuItem]
 }
 
 /// A field of a form: its node, the name its value goes back by, and what it starts as.
@@ -1647,6 +1703,9 @@ enum WKind: Equatable, Sendable {
     case particles(WEmit, burst: String?, spill: Double)
     /// A web page in a view, which isn't on yet: drawn as its box.
     case web
+    /// Part of the view in the system's sheet while it's open: by a press naming it, or
+    /// `open` from logic, with the handler its closing goes to.
+    case sheet(name: String?, title: String, open: Bool?, close: String?)
     /// What this app doesn't know.
     case other
 }
@@ -1690,6 +1749,8 @@ struct WNode: Equatable, Sendable, Identifiable {
     var drop: WDrop?
     /// What it changes in a table's cell, or the row it deletes.
     var edit: WEdit?
+    /// Its menu, by its press or a long press on it.
+    var menu: WMenu?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1783,6 +1844,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             kind = .particles(WEmit(v["emit"]), burst: v["burst"].isNull ? nil : plain(v["burst"]), spill: min(max(v["spill"].double ?? 0, 0), WEmit.spillMost))
         case "web":
             kind = .web
+        case "sheet":
+            kind = .sheet(name: v["name"].string.flatMap { $0.isEmpty ? nil : $0 }, title: v["title"].text, open: v["open"].bool, close: v["close"].string.flatMap { $0.isEmpty ? nil : $0 })
         default:
             kind = .other
         }
@@ -1795,7 +1858,7 @@ struct WNode: Equatable, Sendable, Identifiable {
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
                      burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]),
-                     edit: WEdit(v["edit"]))
+                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.

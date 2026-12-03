@@ -258,6 +258,12 @@ final class WeftUi {
     @ObservationIgnored var refused = 0
     /// The table cell's field open for typing, by its node.
     var cell: String?
+    /// The sheets open by their names, and those from logic the person closed while
+    /// their `open` stays true (docs/weft-spec.md, "Menus and sheets").
+    var sheets: Set<String> = []
+    var shutSheets: Set<String> = []
+    /// A menu item asking first: the node its menu is on, and the item.
+    var confirming: (node: String, entry: WEntry)?
 
     /// What each field's tree said last, as words, so a change from the instance shows.
     @ObservationIgnored var seen: [String: String] = [:]

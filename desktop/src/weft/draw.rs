@@ -36,6 +36,11 @@ use crate::app::Palette;
 use gpui_kit::assets::IconName as Ico;
 
 mod colour;
+mod menus;
+mod sheet;
+
+pub use menus::{in_submenu, take_context, Context, Done as MenuDone};
+pub use sheet::{asked as loom_asked, asks as loom_asks};
 
 /// The kinds of field drawn as a date or a time, with a picker.
 const DATED: [&str; 4] = ["date", "time", "datetime", "month"];
@@ -383,6 +388,9 @@ pub struct Ui {
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Its colour inputs' swatches, and the popover open over one.
     colours: colour::Colours,
+    /// What's open of its menus, and its sheets (docs/weft-spec.md, "Menus and sheets").
+    menus: menus::State,
+    sheets: sheet::Sheets,
     /// Each node whose changes ease (`tr`): how its style has it, and what it eases
     /// from, since when.
     tweens: HashMap<String, Tween>,
@@ -852,6 +860,8 @@ struct Draw {
     groups: RefCell<HashSet<SharedString>>,
     /// The fields of a refused form that aren't right yet, with their words.
     errors: HashMap<String, String>,
+    /// What's open of its menus as it's drawn.
+    menus: menus::State,
 }
 
 impl RenderOnce for WeftView {
@@ -937,6 +947,11 @@ impl RenderOnce for WeftView {
             }
         }
         let turn = changed_tree(&ui, &self.view, cx);
+        let has_right = self.on_right.is_some();
+        let menus = ui.update(cx, |u, _| {
+            u.menus.has_right = has_right;
+            u.menus.clone()
+        });
         let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
         let d = Draw {
             view: self.view.clone(),
@@ -955,6 +970,7 @@ impl RenderOnce for WeftView {
             turn,
             groups: RefCell::default(),
             errors,
+            menus,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -1154,6 +1170,7 @@ fn ghostly(n: &Node) -> Node {
     g.keys = None;
     g.tip = None;
     g.burst = None;
+    g.menu = None;
     g.c = g.c.iter().map(ghostly).collect();
     g
 }
@@ -1685,6 +1702,7 @@ impl Draw {
             turn: self.turn,
             groups: RefCell::default(),
             errors: self.errors.clone(),
+            menus: self.menus.clone(),
         }
     }
 
@@ -1707,6 +1725,7 @@ impl Draw {
             Kind::Md { .. } => self.md(n, l, cx),
             Kind::Code { .. } => self.code(n, l),
             Kind::Particles { .. } => self.particles(n, l, cx),
+            Kind::Sheet { .. } => self.sheet(n, l, window, cx),
             Kind::Other => {
                 let d = self.start(&l);
                 self.done(d, n, l)
@@ -2211,6 +2230,10 @@ impl Draw {
             inner,
             follow,
         } = *l;
+        let d = match &n.menu {
+            Some(m) => self.menu_on(d, n, m),
+            None => d,
+        };
         let el = self.finish(d, n, &base, states, &outer, follow);
         self.moved(n, el, &base, &outer, &inner)
     }
@@ -6310,6 +6333,7 @@ impl Draw {
                     on_act(Act::action(action, value.clone(), &id), cx)
                 }
                 Press::Handler(h) => on_act(Act::event(&id, h, Value::Null), cx),
+                Press::Sheet(name) => sheet::open(&ui, name, cx),
                 Press::Submit => {
                     let Some(form) = &form else {
                         return;
@@ -6328,9 +6352,11 @@ impl Draw {
                         Press::Handler(h) => {
                             Act::event(&form.node, h, Value::Object(values.into_iter().collect()))
                         }
-                        Press::Submit => return,
+                        Press::Submit | Press::Sheet(_) => return,
                     };
                     on_act(act, cx);
+                    // A form sent from a sheet opened by its name closes it.
+                    sheet::shut_named(&ui, cx);
                 }
             });
         }

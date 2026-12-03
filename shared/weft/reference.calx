@@ -90,7 +90,7 @@ pub const REFERENCE: str = ##"
 
 ### Refused
 
-`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
+`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` (use `sheet`) are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
 
 ## Classes
 
@@ -176,6 +176,32 @@ Your person can give a view their files: a photo, a receipt, their bank's CSV.
   }
 </script>
 </view>
+```
+
+## Menus and sheets
+
+- `<menu>` in a `button` opens under it from its press; `<menu context>` in any element opens from a right click (a long press on the iPhone), its items first in the message's menu. A button with a menu has no `onClick`, `action` or `sheet` of its own.
+- `<item>` is its words: `icon` (Lucide's), `keys` (words at its end), `checked`, `disabled`, `danger`, and what it does, `onClick`, `action` and `value`, or `sheet`. `confirm="Delete it?"` asks first. Items inside an item make a submenu, one level deep. `<divider />` goes between items. Only words and icons, 40 items at most.
+- `<sheet name="add" title="New recipe">` is drawn over the chat, not in the view: `<button sheet="add">` opens it, and a form sent in it closes it. With a script, `open={…}` and `onClose={…}` instead. It needs a `title`; its top row is yours and the view's title, which it can't draw over.
+- A sheet opens only from your person's press. A drawing from a timer, a frame or data changing that opens one is shut.
+- A view with a menu or a sheet is Weft 2's.
+
+```html
+<button variant="ghost" aria-label="More">
+  <icon name="ellipsis" />
+  <menu>
+    <item icon="pencil" onClick={() => (state.renaming = r.id)}>Rename</item>
+    <divider />
+    <item icon="trash-2" danger confirm={`Delete ${r.name}?`} onClick={() => remove(r.id)}>Delete</item>
+  </menu>
+</button>
+<button sheet="add"><icon name="plus" />Add</button>
+<sheet name="add" title="New recipe">
+  <form onSubmit={add}>
+    <label>Name<input name="name" /></label>
+    <button type="submit" variant="primary">Add</button>
+  </form>
+</sheet>
 ```
 
 ## Interaction
