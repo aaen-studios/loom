@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 48)
+        #expect(all.count == 49)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -608,6 +608,36 @@ struct WeftModelTests {
         let refused = m.exportView(message: "m_1", view: "v", scheme: "light", .copy)
         m.take(["t": "result", "id": refused["id"], "ok": false, "error": ["code": "export", "message": "the browser didn't start"]])
         #expect(m.notice == "The picture couldn't be made: the browser didn't start")
+    }
+
+    @Test func aViewWithRemindersListsThemInItsMenuAndStopsOne() throws {
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        // 14:35 in Oslo on Thursday 3 December 2026.
+        let at = Int(try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 35))).timeIntervalSince1970 * 1000)
+        let v: JSON = ["id": "pomo", "title": "Pomodoro", "tree": ["t": "box", "id": "n0"],
+                       "reminders": [["id": "break", "at": .number(Double(at)), "every": "", "text": "Break's over"],
+                                     ["id": "plan", "at": .number(Double(at)), "every": "weekday", "text": "Plan the day"]]]
+        let w = try #require(WeftView(v))
+        #expect(ViewItem.items(w) == [.copyPicture, .savePicture, nil, .reminders])
+        #expect(w.reminders.map(\.text) == ["Break's over", "Plan the day"])
+        let today = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 9)))
+        #expect(w.reminders[0].when(now: today, calendar: oslo) == "Today 14:35")
+        #expect(w.reminders[1].when(now: today, calendar: oslo) == "Every weekday 14:35")
+        let before = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 9)))
+        #expect(w.reminders[0].when(now: before, calendar: oslo) == "Tomorrow 14:35")
+        var weekly = w.reminders[0]
+        weekly.every = "week"
+        #expect(weekly.when(now: today, calendar: oslo) == "Every Thursday 14:35")
+        // A change of its reminders says all of them; one without keeps them.
+        #expect(try #require(w.changed(["view": "pomo", "rev": 1, "tree": ["t": "box", "id": "n0"]])).reminders.count == 2)
+        let none = try #require(w.changed(["view": "pomo", "rev": 0, "reminders": []]))
+        #expect(none.reminders.isEmpty && ViewItem.items(none) == [.copyPicture, .savePicture])
+        // A tap stops one: view.unremind.
+        let m = opened()
+        let stop = m.unremind(message: "m_1", view: "pomo", reminder: "break")
+        #expect(stop["name"] == "view.unremind")
+        #expect(stop["args"] == ["message": "m_1", "view": "pomo", "id": "break"])
     }
 
     @Test func aViewSaysWhatItKeepsAndWhatItsDataFromOutsideWaitsOn() throws {

@@ -900,7 +900,15 @@ impl Conn {
         var body = String()
         var agent_id = String()
         var tag = String()
+        // What pressing it opens besides its chat: a view's reminder's view, in
+        // its reply, or the app it's of.
+        var opens = Obj.new()
         if kind == "notify" {
+            for k in ["message", "view", "app"] {
+                if let v = str_at(e.copy(), k) {
+                    if v.len() > 0 { opens = opens.s(k, v) }
+                }
+            }
             agent_id = str_at(e.copy(), "agent") ?? String()
             n.about = str_at(e.copy(), "about") ?? String()
             n.conversation = str_at(e.copy(), "conversation") ?? String()
@@ -961,7 +969,9 @@ impl Conn {
             self.shown.push(Shown { tag: tag.copy(), conversation: n.conversation.copy(), at: if kind == "approval.needed" { 0 } else { n.at } })
             if self.shown.len() > notices.MOST { _ = self.shown.remove(0) }
         }
-        self.tell(Obj.new().s("t", String("core.notify")).s("title", title).s("body", emoji.as_names(body)).s("agent", agent_id).s("conversation", n.conversation.copy()).s("kind", kind).s("tag", tag).s("sound", sound).j("volume", volume).done())
+        var told = Obj.new().s("t", String("core.notify")).s("title", title).s("body", emoji.as_names(body)).s("agent", agent_id).s("conversation", n.conversation.copy()).s("kind", kind).s("tag", tag).s("sound", sound).j("volume", volume)
+        for (k, v) in opens.m { told.m.insert(k.copy(), v.copy()) }
+        self.tell(told.done())
         return true
     }
 

@@ -88,6 +88,7 @@ import server.discord
 import server.acta_panels
 import server.links
 import server.outside
+import server.reminders
 import server.reach
 import server.servermark
 import server.oauth
@@ -925,6 +926,7 @@ pub struct Instance {
     view_played: Map<String, i64>    // "view key\nagent" -> when the view last woke that agent
     file_reads: Map<String, (String, i64)>    // act("file") reads of a picture's pixels on the picture thread, by their key: the view's key and the act's id
     files_clean: Map<String, String>    // a file given to a view, by "user sha", and its copy without its place (itself when it had none), so it's cleaned once
+    reminded: Map<String, i64>    // "user place" -> when a view's reminder last notified (server/reminders.calx)
     link_previews: Map<String, List<(String, Waiter)>>    // a page pasted in the composer being looked up -> each (user, link.preview) waiting on it
     acta_at: String    // a test's fake Acta, whose MCP server counts as Acta's, or ""
     call_to: Sender<mcpcall.Job>    // the thread that calls MCP servers' tools as their person (server/mcpcall.calx)
@@ -1161,6 +1163,20 @@ enum ViewChange {
     Live(Json)    // its live view's badge, as server/live.calx gives it
 }
 
+// Whether a view's kept reminders have one by `id`.
+fn ids_have(kept: List<Json>, id: String) -> bool {
+    for r in kept {
+        if str_at(r, "id") == some(id.copy()) { return true }
+    }
+    return false
+}
+
+// A view with its reminders as the apps' menus show them, or without any.
+fn with_reminders(view: Json, list: Json) -> Json {
+    if list == Json.Array(List<Json>()) or list == Json.Null { return without(view, "reminders") }
+    return merge(view, Obj.new().j("reminders", list).done())
+}
+
 // `had` as `how` changes it, built again with the person's `saved` components
 // where it changes its source, data or state.
 fn view_changed(had: Json, how: ViewChange, saved: Json) -> views.Made {
@@ -1171,10 +1187,13 @@ fn view_changed(had: Json, how: ViewChange, saved: Json) -> views.Made {
         ViewChange.Set(v) => views.Made { view: v.copy(), problems: List<String>(), warnings: List<String>() },
         ViewChange.Live(b) => views.Made { view: merge(had.copy(), Obj.new().j("live", b.copy()).done()), problems: List<String>(), warnings: List<String>() },
     }
-    // A live view stays live whatever changes it.
+    // A live view stays live whatever changes it, and its reminders stay its own.
+    var view = m.view.copy()
+    let reminded = at(had.copy(), "reminders")
+    if reminded != Json.Null and at(view.copy(), "reminders") == Json.Null { view = merge(view, Obj.new().j("reminders", reminded).done()) }
     let tag = at(had, "live")
-    if tag == Json.Null or at(m.view.copy(), "live") != Json.Null { return m }
-    return views.Made { view: merge(m.view.copy(), Obj.new().j("live", tag).done()), problems: m.problems.copy(), warnings: m.warnings.copy() }
+    if tag != Json.Null and at(view.copy(), "live") == Json.Null { view = merge(view, Obj.new().j("live", tag).done()) }
+    return views.Made { view: view, problems: m.problems.copy(), warnings: m.warnings.copy() }
 }
 
 // Whether a change of `how` takes the view's pictures again: not for its own
@@ -4058,7 +4077,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -8568,7 +8587,14 @@ impl Instance {
             let conversation = str_at(fields.copy(), "conversation") ?? String()
             // A routine's post in a chat someone is looking at was read as it came.
             if str_at(fields.copy(), "about") == some(String("routine.posted")) and i.looked_at(user.copy(), conversation.copy()) { return }
-            let body = push.payload(str_at(fields.copy(), "title") ?? String(), i.agent_name(user.copy(), agent.copy()), str_at(fields.copy(), "body") ?? String(), conversation.copy(), String(), Obj.new().s("kind", String("notify")).s("agent", agent.copy()).maybe("conversation", if conversation.len() > 0 { some(conversation) } else { none }).done())
+            // A view's reminder opens its view when it's pressed: in its reply, or the app on its own.
+            var opens = Obj.new().s("kind", String("notify")).s("agent", agent.copy()).maybe("conversation", if conversation.len() > 0 { some(conversation.copy()) } else { none })
+            for k in ["message", "view", "app"] {
+                if let v = str_at(fields.copy(), k) {
+                    if v.len() > 0 { opens = opens.s(k, v) }
+                }
+            }
+            let body = push.payload(str_at(fields.copy(), "title") ?? String(), i.agent_name(user.copy(), agent.copy()), str_at(fields.copy(), "body") ?? String(), conversation.copy(), String(), opens.done())
             let cue = sounds.cue_of(String("notify"), str_at(fields, "about") ?? String(), String(), false) ?? String("reply")
             i.send_push(user, body, String(), cue, agent)
             return
@@ -13643,6 +13669,8 @@ impl Instance {
         i.paused_now(t)
         // Drafts whose time has come.
         i.drafts_now(t)
+        // Views' reminders whose time has come.
+        if let err(e) = i.reminders_due(t) { eprintln("loom: views' reminders: {e}") }
         let due = match i.store.due_routines(t) {
             ok(d) => d,
             err(e) => {
@@ -16682,6 +16710,8 @@ impl Instance {
         // The view it was saved from is the app now, and its Worker the app's.
         _ = try i.change_view(w.copy(), ViewChange.Set(at(app.copy(), "view")))
         try i.view_to_app(old_key, g.user.copy(), app.copy())
+        // Its reminders are the app's now.
+        try i.reminders_moved(g.user.copy(), reminders.place_of(String(), message.copy(), id.copy()), reminders.place_of(app_id.copy(), String(), String()))
         // The app's block in the reply, which the apps draw as a chip that opens it.
         var mark = String()
         if run.len() > 0 {
@@ -17097,7 +17127,9 @@ impl Instance {
         let id = str_at(app.copy(), "id") ?? String()
         let view = merge(next, Obj.new().j("app", saved_apps.badge(app.copy())).done())
         try i.app_keep(user.copy(), merge(app, Obj.new().j("view", view).done()), true)
-        try i.app_reset(user, id)
+        try i.app_reset(user.copy(), id.copy())
+        // Its reminders show in it again.
+        try i.reminders_again(user, reminders.place_of(id, String(), String()))
     }
 
     // A table one of the app's views binds changed: its view read again, once
@@ -17171,6 +17203,8 @@ impl Instance {
         }
         for k in gone_views { _ = i.app_views.remove(k) }
         try i.store.delete_weft_app(user.copy(), id.copy())
+        // Its reminders go with it.
+        try i.store.delete_reminders(user.copy(), reminders.place_of(id.copy(), String(), String()))
         var messages = List<String>()
         for (m, _) in saved_apps.places(app.copy()) {
             if not messages.contains(m.copy()) { messages.push(m.copy()) }
@@ -18935,6 +18969,28 @@ impl Instance {
             try i.view_file_read(key, id, view, user, value)
             return
         }
+        // Reminders, declared as remind: set only from the person's press, and
+        // stopped and listed any time (docs/weft-spec.md, "Reminders").
+        if action == "remind" or action == "unremind" or action == "reminders" {
+            let place = reminders.place_of(l.app.copy(), message.copy(), view_id.copy())
+            var answer = Answer.Value(Json.Null)
+            if not views.declares(view.copy(), String("remind")) {
+                answer = Answer.Refused(String("bad_request"), String("The view didn't declare \"remind\": add it to <view actions=\"…\">."))
+            } else if action == "reminders" {
+                answer = Answer.Value(try i.reminders_of(user.copy(), place.copy()))
+            } else if action == "unremind" {
+                answer = try i.unremind(user.copy(), place.copy(), value.copy())
+            } else if not press {
+                answer = Answer.Refused(String("forbidden"), String("A reminder is set only from your person's press, not a timer."))
+            } else {
+                answer = try i.remind(user.copy(), place.copy(), agent.copy(), conversation.copy(), message.copy(), view_id.copy(), l.app.copy(), str_at(view.copy(), "title") ?? String(), l.tz.copy(), value.copy())
+            }
+            match answer {
+                Answer.Value(v) => try i.view_host_line(view_host.acted_line(key, id, v, String())),
+                Answer.Refused(_, why) => try i.view_host_line(view_host.acted_line(key, id, Json.Null, why)),
+            }
+            return
+        }
         if action == "agent" and named.len() > 0 {
             // Each agent it names, once a second at most each, whatever it declared.
             let why = try i.view_wakes(key.copy(), named, value.copy())
@@ -19062,6 +19118,189 @@ impl Instance {
         }
         let run_id = try i.store.new_id("run")
         try i.person_says(user, conversation, device, message_id, run_id, text, List<Json>(), Json.Null, answer, Json.Null, false)
+    }
+
+    // --- Views' reminders (docs/weft-spec.md, "Reminders"; server/reminders.calx) ---
+
+    // Sets a reminder of the view at `place` (its app, or its message and id) as
+    // `value` asks, on the clock `tz` ("" for the person's newest device's):
+    // kept, shown in the view's menu, and given as the view sees it.
+    fn remind(i: mut Instance, user: String, place: String, agent: String, conversation: String, message: String, view_id: String, app: String, title: String, tz: String, value: Json) -> Answer ! Error {
+        var zone = tz.copy()
+        if zone.len() == 0 { zone = (try i.store.user_clock(user.copy())).0 }
+        if zone.len() == 0 { zone = String("UTC") }
+        let had = try i.store.reminders(user.copy(), place.copy())
+        // An id of its own when it gives none: r1, r2, …
+        var n = had.len() + 1
+        var made = "r{n}"
+        while ids_have(had.copy(), made.copy()) {
+            n += 1
+            made = "r{n}"
+        }
+        let t = now()
+        let a = match reminders.asked(value, t, zone.copy(), made) {
+            ok(a) => a,
+            err(e) => return Answer.Refused(String("bad_request"), "{e}."),
+        }
+        let moving = ids_have(had.copy(), a.id.copy())
+        if not moving and had.len() >= reminders.VIEW_MOST { return Answer.Refused(String("limit"), "A view has {reminders.VIEW_MOST} reminders at most: stop one with unremind first.") }
+        if not moving and try i.store.reminder_count(user.copy()) >= reminders.PERSON_MOST { return Answer.Refused(String("limit"), "Your person has {reminders.PERSON_MOST} reminders already, the most there can be.") }
+        let kept = merge(reminders.kept(a.copy(), zone, t), Obj.new().s("agent", agent).s("conversation", conversation).s("message", message).s("view", view_id).s("app", app).s("title", title).done())
+        try i.store.put_reminder(user.copy(), place.copy(), a.id.copy(), a.at, kept.copy())
+        try i.reminders_shown(user, place)
+        return Answer.Value(reminders.shown(kept))
+    }
+
+    // Stops the reminder `value` names (its id, or {id}) of the view at `place`:
+    // whether there was one.
+    fn unremind(i: mut Instance, user: String, place: String, value: Json) -> Answer ! Error {
+        let id = (value.as_str() ?? str_at(value, "id") ?? String()).trim().copy()
+        if id.len() == 0 { return Answer.Refused(String("bad_request"), String("unremind takes the reminder's id: act(\"unremind\", \"pomodoro\").")) }
+        let gone = try i.store.delete_reminder(user.copy(), place.copy(), id)
+        if gone { try i.reminders_shown(user, place) }
+        return Answer.Value(Json.Bool(gone))
+    }
+
+    // The reminders of the view at `place`, soonest first, as it sees them.
+    fn reminders_of(i: Instance, user: String, place: String) -> Json ! Error {
+        var out = List<Json>()
+        for r in try i.store.reminders(user, place) { out.push(reminders.shown(r)) }
+        return Json.Array(out)
+    }
+
+    // A view's reminders changed: it says so, in its `reminders`, for the apps'
+    // menus, wherever it's kept and open (docs/weft-ir.md, "The view").
+    fn reminders_shown(i: mut Instance, user: String, place: String) ! Error {
+        let list = try i.reminders_of(user.copy(), place.copy())
+        if place.starts_with("app ") {
+            let app = try i.store.weft_app(user.copy(), place["app ".len()..].copy()) else return
+            let view = with_reminders(i.app_view_now(user.copy(), app.copy()), list)
+            try i.app_keep(user, merge(app, Obj.new().j("view", view).done()), true)
+            return
+        }
+        let (message, id) = place.split_once(" ") else return
+        let (view, _, _, run_id) = try i.view_where(user.copy(), message.copy(), id.copy())
+        if view == Json.Null { return }
+        if run_id.len() > 0 {
+            var frame = Json.Null
+            if let r = mut i.runs.find(run_id) {
+                var k: usize = 0
+                while k < r.blocks.len() {
+                    if r.blocks[k].kind == "view" and str_at(r.blocks[k].card.copy(), "id") == some(id.copy()) {
+                        r.blocks[k].card = with_reminders(r.blocks[k].card.copy(), list.copy())
+                        frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(k))).j("view", r.blocks[k].card.copy()).done()
+                        break
+                    }
+                    k += 1
+                }
+            }
+            if frame != Json.Null { i.publish(user, frame) }
+            return
+        }
+        let msg = try i.store.message(user.copy(), message.copy()) else return
+        var blocks = views.blocks_of(msg.copy())
+        var j: usize = 0
+        while j < blocks.len() {
+            if views.is_view(blocks[j].copy(), id.copy()) { blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", with_reminders(at(blocks[j].copy(), "view"), list.copy())).done()) }
+            j += 1
+        }
+        try i.store.put_message(user.copy(), merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done()))
+        // At the rev it has now: its Worker's, while it runs.
+        var rev = int_at(view, "rev") ?? 0
+        if let l = i.live_of(view_host.key_of(user.copy(), message.copy(), id.copy())) { rev = int_at(l.view.copy(), "rev") ?? rev }
+        try i.event(user, "view.changed", Obj.new().s("message", message.copy()).s("view", id.copy()).i("rev", rev).j("reminders", list).done())
+    }
+
+    // After a view or an app was changed whole, its reminders show in it again.
+    fn reminders_again(i: mut Instance, user: String, place: String) ! Error {
+        if (try i.store.reminders(user.copy(), place.copy())).len() > 0 { try i.reminders_shown(user, place) }
+    }
+
+    // A view's reminders go with it as it becomes an app.
+    fn reminders_moved(i: mut Instance, user: String, from: String, to: String) ! Error {
+        let had = try i.store.reminders(user.copy(), from.copy())
+        if had.len() == 0 { return }
+        for r in had {
+            let id = str_at(r.copy(), "id") ?? String()
+            let app = if to.starts_with("app ") { to["app ".len()..].copy() } else { String() }
+            try i.store.put_reminder(user.copy(), to.copy(), id, int_at(r.copy(), "at") ?? 0, merge(r, Obj.new().s("app", app).done()))
+        }
+        try i.store.delete_reminders(user.copy(), from)
+        try i.reminders_shown(user, to)
+    }
+
+    // The views' reminders that are due: each notifies its person as an agent's
+    // notify does, comes again when it's one that does, and runs its view's
+    // onReminder, a few each pass.
+    fn reminders_due(i: mut Instance, t: i64) ! Error {
+        for (user, place, r) in try i.store.due_reminders(t, 20) {
+            try i.reminder_came(user, place, r, t)
+        }
+    }
+
+    fn reminder_came(i: mut Instance, user: String, place: String, r: Json, t: i64) ! Error {
+        let id = str_at(r.copy(), "id") ?? String()
+        var view = Json.Null
+        var agent = str_at(r.copy(), "agent") ?? String()
+        var conversation = str_at(r.copy(), "conversation") ?? String()
+        var message = String()
+        var view_id = String()
+        var app_id = String()
+        if place.starts_with("app ") {
+            app_id = place["app ".len()..].copy()
+            if let app = try i.store.weft_app(user.copy(), app_id.copy()) {
+                view = i.app_view_now(user.copy(), app.copy())
+                agent = str_at(app.copy(), "agent") ?? agent
+                conversation = str_at(app.copy(), "conversation") ?? conversation
+                message = str_at(app.copy(), "message") ?? String()
+                view_id = str_at(view.copy(), "id") ?? String()
+            }
+        } else if let (m, v) = place.split_once(" ") {
+            message = m.copy()
+            view_id = v.copy()
+            let (found, a, c, _) = try i.view_where(user.copy(), message.copy(), view_id.copy())
+            view = found
+            if a.len() > 0 { agent = a }
+            if c.len() > 0 { conversation = c }
+        }
+        // A view that's gone, or an app removed, takes its reminders with it.
+        if view == Json.Null {
+            try i.store.delete_reminders(user, place)
+            return
+        }
+        // A view notifies at most once a minute (a test's minutes are shorter):
+        // one due sooner waits its turn.
+        let who = "{user} {place}"
+        let gap = reminders.GAP_MS * i.minute_ms / 60000
+        if let last = i.reminded.find(who.copy()) {
+            if t - last < gap {
+                try i.store.put_reminder(user, place, id, last + gap, r)
+                return
+            }
+        }
+        if i.reminded.len() > 10000 { i.reminded = Map<String, i64>() }
+        i.reminded.insert(who, t)
+        let text = str_at(r.copy(), "text") ?? String()
+        let title = str_at(view.copy(), "title") ?? String("A view")
+        i.log(user.copy(), agent.copy(), "notify", "Reminded you: {text}", agent.copy())
+        try i.event(user.copy(), "notify", Obj.new().s("agent", agent).s("title", title).s("body", text).s("about", String("view.reminder")).s("conversation", conversation).s("message", message.copy()).s("view", view_id.copy()).maybe("app", if app_id.len() > 0 { some(app_id.copy()) } else { none }).done())
+        // Once, or again at its next time.
+        let came = reminders.shown(r.copy())
+        if let next = reminders.again(r.copy(), t) {
+            try i.store.put_reminder(user.copy(), place.copy(), id, next, merge(r, Obj.new().i("at", next).done()))
+        } else {
+            _ = try i.store.delete_reminder(user.copy(), place.copy(), id)
+        }
+        try i.reminders_shown(user.copy(), place.copy())
+        // Its view moves on, in a Worker started for it, though no one has it on screen.
+        if not views.is_logic(view.copy()) or not (str_at(view, "source") ?? String()).contains("onReminder") { return }
+        let key = if app_id.len() > 0 { try i.app_live(user.copy(), app_id) } else { try i.view_live(user.copy(), message, view_id) }
+        let k = key else return
+        if let x = mut i.views_live.find(k.copy()) {
+            if x.watchers.len() == 0 { x.unwatched = t }
+        }
+        try i.view_running(k.copy())
+        try i.view_host_line(view_host.reminder_line(k, came))
     }
 
     // The view with logic `id` in `user`'s message `message`, kept by its key
@@ -33525,6 +33764,13 @@ impl Instance {
                     try i.view_reply(user, chat.copy(), device, text, Json.Null)
                     return Answer.Value(Obj.new().s("conversation", chat).done())
                 }
+                // A reminder, on the clock of the device that pressed.
+                if action == "remind" {
+                    let app_id = str_at(app.copy(), "id") ?? String()
+                    let place = reminders.place_of(app_id.copy(), String(), String())
+                    let (tz, _) = try i.store.device_clock(device.copy())
+                    return try i.remind(user.copy(), place, agent, str_at(app.copy(), "conversation") ?? String(), str_at(app, "message") ?? String(), str_at(view.copy(), "id") ?? String(), app_id, str_at(view, "title") ?? String(), tz, at(args, "value"))
+                }
                 if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
                 if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that made it is gone.")) }
                 // A form's file fields, or a drop box's files, checked as in a
@@ -33559,6 +33805,14 @@ impl Instance {
             if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
             // rows changes a table it binds with write, as its agent.
             if action == "rows" { return try i.view_rows_pressed(user, str_at(m, "agent") ?? String(), view, args) }
+            // A reminder, on the clock of the device that pressed: an app's, when
+            // the view is open from one.
+            if action == "remind" {
+                let app_id = saved_apps.of_view(view.copy())
+                let place = reminders.place_of(app_id.copy(), message_id.copy(), view_id.copy())
+                let (tz, _) = try i.store.device_clock(device.copy())
+                return try i.remind(user.copy(), place, str_at(m.copy(), "agent") ?? String(), str_at(m, "conversation") ?? String(), message_id, view_id, app_id, str_at(view, "title") ?? String(), tz, at(args, "value"))
+            }
             if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
             let agent = str_at(m.copy(), "agent") ?? String()
             if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
@@ -33602,6 +33856,21 @@ impl Instance {
             i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(m, "conversation") ?? String(), came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false, files: taken })
             try i.wakes_waited()
             return Answer.Value(Obj.new().b("ok", true).done())
+        }
+        // The person stops one of a view's reminders from its menu, whatever the view
+        // declares (docs/weft-spec.md, "Reminders"): an app's, or a view's in a reply.
+        if name == "view.unremind" {
+            let reminder = Json.Str(str_at(args.copy(), "id") ?? String())
+            let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+            if app_asked.len() > 0 {
+                let app = try i.app_named(user.copy(), app_asked.copy()) else return Answer.Refused(String("not_found"), "There's no app {app_asked}.")
+                return try i.unremind(user, reminders.place_of(str_at(app, "id") ?? String(), String(), String()), reminder)
+            }
+            let message_id = str_at(args.copy(), "message") ?? String()
+            let view_id = str_at(args, "view") ?? String()
+            let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
+            let view = views.find(m, view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
+            return try i.unremind(user, reminders.place_of(saved_apps.of_view(view), message_id, view_id), reminder)
         }
         if name == "routine.delete" or name == "routine.run" {
             let id = str_at(args, "id") ?? String()

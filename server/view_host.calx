@@ -11,7 +11,8 @@ module server.view_host
 // components a script draws by name; `watched`; `tz` and `locale`, the
 // person's clock and language), `data` (`data`, its bound
 // tables' new rows), `event` (`handler`, `value`,
-// `id`), `watch` (`on`), `clock` (`tz`, `locale`: another device has it now), `acted` (`id`, `ok`, `value` or `error`), `call` (`id`,
+// `id`), `watch` (`on`), `clock` (`tz`, `locale`: another device has it now),
+// `reminder` (`reminder`, one that came, for its onReminder), `acted` (`id`, `ok`, `value` or `error`), `call` (`id`,
 // `fn`, `args`, `agent`: an agent's view_call), `took` (the instance has taken
 // its last drawing from a frame or a timer) and `stop`.
 // The host sends `tree` (`tree`, the elements View() gave; `state`; `id`, the
@@ -545,6 +546,11 @@ function view() {
       // draws again on that clock and in that language.
       setClock(m.tz, m.locale);
       turn(() => {});
+    } else if (m.t === "reminder") {
+      // One of its reminders came: onReminder runs once, with the 100 ms an
+      // event has, though no one has it on screen.
+      if (stopped || !mod || typeof mod.onReminder !== "function") return;
+      turn(() => mod.onReminder(m.reminder));
     } else if (m.t === "data") {
       // Its bound tables changed: it draws again with their rows.
       globalThis.data = Object.freeze(m.data ?? {});
@@ -708,6 +714,12 @@ pub fn start_line(key: String, script: String, state: Json, data: Json, props: J
 // The line that gives `key`'s Worker another clock and language.
 pub fn clock_line(key: String, tz: String, locale: String) -> String {
     return line_of(Obj.new().s("t", String("clock")).s("view", key).s("tz", tz).s("locale", locale))
+}
+
+// The line that runs `key`'s onReminder with `reminder`, {id, at, every, text},
+// which just came.
+pub fn reminder_line(key: String, reminder: Json) -> String {
+    return line_of(Obj.new().s("t", String("reminder")).s("view", key).j("reminder", reminder))
 }
 
 pub fn event_line(key: String, handler: String, value: Json, id: i64) -> String {

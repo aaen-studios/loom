@@ -42,6 +42,8 @@ enum Notifications {
         content.sound = Sounds.notification(f["sound"].text)
         content.threadIdentifier = f["agent"].text
         var info: [String: String] = ["agent": f["agent"].text, "conversation": f["conversation"].text]
+        // A view's reminder: the reply it's in, or the app it's of, which a tap opens.
+        for k in ["message", "view", "app"] where !f[k].text.isEmpty { info[k] = f[k].text }
         if f["kind"].text == "approval.needed", let call = f["call"].string {
             content.categoryIdentifier = approvalCategory
             info["call"] = call

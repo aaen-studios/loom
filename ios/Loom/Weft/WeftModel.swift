@@ -117,6 +117,13 @@ extension Model {
         return ["t": "cmd", "id": JSON(id("app.view_allow")), "name": "view.allow", "args": args]
     }
 
+    /// The person stops one of a view's reminders from its menu (protocol.md, "Views"):
+    /// `view.unremind`. The view says its reminders again once it has.
+    func unremind(message: String, view: String, reminder: String) -> JSON {
+        let args: JSON = ["message": JSON(message), "view": JSON(view), "id": JSON(reminder)]
+        return ["t": "cmd", "id": JSON(id("app.unremind")), "name": "view.unremind", "args": args]
+    }
+
     // MARK: Filters and sorts
 
     /// A filter or a sort picked in a view: kept, and the `view.filter` to send for it, or
@@ -458,6 +465,9 @@ extension Session {
             WeftAudio.shared.mute([WeftAudio.key(message, view)], item == .mute)
         case .live(let live, let id):
             send(model.liveCommand(live, id))
+        case .reminders:
+            // A submenu of its own, whose rows stop them (`unremind`).
+            break
         }
     }
 
@@ -467,6 +477,11 @@ extension Session {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         send(model.saveApp(message: message, view: view, name: name))
+    }
+
+    /// One of a view's reminders stopped from its menu's Reminders.
+    func unremind(message: String, view: String, reminder: String) {
+        send(model.unremind(message: message, view: view, reminder: reminder))
     }
 
     /// What a view's script copied from a press here (`view.copy`): words, or a picture
