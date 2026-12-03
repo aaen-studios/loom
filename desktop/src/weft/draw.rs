@@ -33,6 +33,8 @@ use crate::app::Palette;
 use gpui_kit::assets::IconName as Ico;
 
 mod colour;
+mod players;
+pub use players::leave_full_screen;
 
 /// loom's colours and the agent's, for a view's tokens.
 #[derive(Clone, Copy)]
@@ -795,6 +797,10 @@ struct Draw {
     /// The groups a node inside follows the hover of, noted as the nodes inside are
     /// built, before the group's own box is finished.
     groups: RefCell<HashSet<SharedString>>,
+    /// What its players go by: its sounds' key, or one of its own outside a message.
+    media: String,
+    /// The players drawn in it this frame, by node.
+    drawn_media: RefCell<Vec<String>>,
 }
 
 impl RenderOnce for WeftView {
@@ -874,6 +880,14 @@ impl RenderOnce for WeftView {
         }
         let turn = changed_tree(&ui, &self.view, cx);
         let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
+        // Its players: outside a message they go by the view's own key, and it's on
+        // screen while it's drawn.
+        let media = sound
+            .clone()
+            .unwrap_or_else(|| super::audio::key(&self.key, &self.view.id));
+        if sound.is_none() && players::any(&self.view.tree) {
+            super::audio::seen(&media);
+        }
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
@@ -890,6 +904,8 @@ impl RenderOnce for WeftView {
             origin: origin.clone(),
             turn,
             groups: RefCell::default(),
+            media,
+            drawn_media: RefCell::default(),
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -904,6 +920,7 @@ impl RenderOnce for WeftView {
         ui.update(cx, |u, _| u.pics_drawn.clear());
         let root = d.node(&self.view.tree, &ctx, window, cx);
         let ghosts = d.ghosts(&ctx, window, cx);
+        players::keep(&d.media, &d.drawn_media.borrow(), window);
         if d.moving.get() {
             window.request_animation_frame();
         }
@@ -1638,6 +1655,7 @@ impl Draw {
             Kind::Md { .. } => self.md(n, l, cx),
             Kind::Code { .. } => self.code(n, l),
             Kind::Particles { .. } => self.particles(n, l, cx),
+            Kind::Media { .. } => self.media(n, l, window, cx),
             Kind::Other => {
                 let d = self.start(&l);
                 self.done(d, n, l)

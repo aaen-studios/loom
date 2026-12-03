@@ -12395,9 +12395,12 @@ impl Model {
         for b in &blocks {
             let picked = b.picked.as_ref().and_then(|p| p.tree.as_ref());
             for v in b.view.iter().chain(picked) {
+                // A sound or a video by its own name, which its player's decoder needs.
+                let named = v.media_names();
                 for sha in v.pictures() {
                     if !whole.iter().any(|(s, _)| *s == sha) {
-                        whole.push((sha, "picture".to_string()));
+                        let name = named.get(&sha).cloned();
+                        whole.push((sha, name.unwrap_or_else(|| "picture".to_string())));
                     }
                 }
             }

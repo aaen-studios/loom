@@ -10,7 +10,7 @@ Contents:
 2. [Motion](#motion)
 3. [Drawing](#drawing)
 4. [Input](#input)
-5. [Sound](weft-spec.md#sound), in the spec now, but for [audio and video](#audio-and-video)
+5. [Sound](weft-spec.md#sound), with [audio and video](weft-spec.md#audio-and-video), in the spec now
 6. [Saved apps](#saved-apps)
 7. [Limits](#limits)
 8. [The scenes](#the-scenes)
@@ -53,10 +53,6 @@ Particles have landed: [weft-spec.md, "Particles"](weft-spec.md#particles).
 ## Input
 
 Pointers, wheels and keys, the range, the colour with the desktop's own picker, the check box, and a drag's redraws as `view.frame` are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [weft-ir.md, "Input"](weft-ir.md#input) now.
-
-## Audio and video
-
-`<audio src="loom:file/…" loop>` and `<video src="loom:file/…" loop muted poster="loom:file/…">` play a person's file in the view, with loom's own player (picked 8B): a sound as a round play button, its waveform as the scrubber (the played part in ink) and the time; a video with a bar under its picture, never over it, of play, a scrubber, the time, volume and full screen, the same on the iPhone. IR: `{"t": "media", "kind": "audio" | "video", "file", "name", "poster", "controls", "loop", "muted"}` (v2). A video plays muted until its volume is pressed, and only on screen. It follows the rest of Sound, in its own pull request.
 
 ## Saved apps
 

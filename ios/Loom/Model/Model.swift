@@ -3509,12 +3509,15 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
-        // The pictures views show, whole, and the app open on its own.
-        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).union(apps.view?.pictures ?? []) {
+        // The pictures views show, whole, and the app open on its own; a sound's or a
+        // video's file by its own name, so its player knows its kind.
+        let viewBlocks = shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)
+        let names = weftMediaNames(viewBlocks.compactMap(\.view) + [apps.view].compactMap { $0 })
+        for sha in weftPictures(viewBlocks).union(apps.view?.pictures ?? []) {
             if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
             let id = id("app.get")
             getting[id] = (sha, false)
-            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "picture"])
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": JSON(names[sha] ?? "picture")])
         }
         // And each view's tree for what was picked in it, again where it changed.
         out += weftSettle()

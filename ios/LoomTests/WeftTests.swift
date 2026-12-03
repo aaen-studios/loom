@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 45)
+        #expect(all.count == 47)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -474,6 +474,37 @@ struct WeftModelTests {
         #expect(WPicture.icon(40) == 16)
         #expect(WPicture.icon(120) == 24)
         #expect(WPicture.icon(20) == 12)
+    }
+
+    /// A view's sound and video are the person's files, fetched whole by their own names,
+    /// with the video's poster, and played by loom's own players.
+    @Test func aViewsSoundsAndVideosAreFetchedByTheirNames() throws {
+        let m = opened()
+        let song: JSON = ["t": "media", "id": "n1", "kind": "audio", "file": "ab12", "name": "tune.m4a", "loop": true]
+        let clip: JSON = ["t": "media", "id": "n2", "kind": "video", "file": "cd34", "name": "voss.mp4", "poster": "ef56",
+                          "autoplay": true, "controls": false, "fit": "cover", "aspect": .number(1.5)]
+        came(m, [reply("m_1", view(box("n0", [song, clip])))])
+        let v = try #require(m.shown.first?.blocks.first?.view)
+        #expect(v.pictures == ["ab12", "cd34", "ef56"])
+        #expect(v.mediaNames == ["ab12": "tune.m4a", "cd34": "voss.mp4"])
+        #expect(v.hasMedia)
+        guard case .media(let a) = v.tree.c[0].kind, case .media(let b) = v.tree.c[1].kind else {
+            Issue.record("not media")
+            return
+        }
+        #expect(!a.video && a.looped && a.controls && a.fit == "contain" && abs(a.aspect - 16.0 / 9.0) < 0.001)
+        #expect(b.video && b.autoplay && !b.controls && b.fit == "cover" && b.aspect == 1.5 && b.poster == "ef56")
+        let gets = m.fetches().filter { $0["t"] == "file.get" }
+        #expect(gets.first { $0["file"] == "ab12" }?["name"] == "tune.m4a")
+        #expect(gets.first { $0["file"] == "cd34" }?["name"] == "voss.mp4")
+        #expect(gets.first { $0["file"] == "ef56" }?["name"] == "picture")
+        // The players say a time as m:ss, and a waveform's bars are each the loudest of
+        // their part of the file, a bar each five points.
+        #expect(WPlayers.clock(0) == "0:00" && WPlayers.clock(42.9) == "0:42" && WPlayers.clock(135) == "2:15" && WPlayers.clock(.nan) == "0:00")
+        let bars = WPlayers.bars([0.1, 0.9, 0.2, 0.3, 0.4, 0.5, 1, 0], 38)
+        #expect(bars.count == 8 && bars[1] == 0.9)
+        #expect(WPlayers.bars([0.1, 0.9, 0.2, 0.3, 0.4, 0.5, 1, 0], 198).count == 40)
+        #expect(WPlayers.bars([], 100).allSatisfy { $0 == 0 })
     }
 
     @Test func pressesGoAsTheirCommands() throws {
