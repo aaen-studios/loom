@@ -565,6 +565,9 @@ pub enum Color {
     Rgba(u32),
     Transparent,
     Current,
+    /// A fixed one as it shows already, turned this many degrees round the colour
+    /// wheel: what a change or an animation eases to, worked out as it's drawn.
+    Shown(u32, f32),
 }
 
 impl Color {
@@ -907,27 +910,105 @@ pub struct Style {
     pub tr: Option<Tr>,
     pub anim: Option<Anim>,
     pub enter: Option<Enter>,
+    /// What it eases to as it leaves the tree.
+    pub exit: Option<Enter>,
+    /// Every colour it and what's in it paint turned round the colour wheel, in degrees.
+    pub hue: Option<f32>,
 }
 
-/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`; or a spring, `[-1, k, c, 0]`
+/// (`spring`), which no curve can be as its x1 is never below 0.
 pub type Ease = [f32; 4];
 
 pub const LINEAR: Ease = [0.0, 0.0, 1.0, 1.0];
 /// CSS's `ease`, what a transition or an animation without one has.
 pub const EASE: Ease = [0.25, 0.1, 0.25, 1.0];
 pub const EASE_OUT: Ease = [0.0, 0.0, 0.58, 1.0];
+pub const EASE_IN: Ease = [0.42, 0.0, 1.0, 1.0];
+pub const EASE_IN_OUT: Ease = [0.42, 0.0, 0.58, 1.0];
 
-/// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
-fn ease(v: &Value, or: Ease) -> Ease {
-    match v.get("ease").and_then(Value::as_str) {
-        Some("linear") => LINEAR,
-        Some("in") | Some("ease-in") => [0.42, 0.0, 1.0, 1.0],
-        Some("out") | Some("ease-out") => EASE_OUT,
-        Some("in-out") | Some("ease-in-out") => [0.42, 0.0, 0.58, 1.0],
-        Some("spring") => [0.34, 1.56, 0.64, 1.0],
-        Some("ease") => EASE,
-        _ => or,
+/// A spring of stiffness `k` and damping `c` (mass 1), as an easing.
+pub fn spring(k: f32, c: f32) -> Ease {
+    [-1.0, k.clamp(0.001, 2000.0), c.clamp(0.0, 200.0), 0.0]
+}
+
+/// Where a spring `e` let go from 0 towards 1, at rest, is `t` seconds on.
+fn spring_at(e: Ease, t: f32) -> f32 {
+    let (k, c, t) = (e[1] as f64, e[2] as f64, t as f64);
+    let w = k.max(1e-6).sqrt();
+    let z = c.max(0.0) / (2.0 * w);
+    let x = if z < 1.0 {
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * t).exp() * ((wd * t).cos() + (z * w / wd) * (wd * t).sin())
+    } else if z == 1.0 {
+        1.0 - (-w * t).exp() * (1.0 + w * t)
+    } else {
+        let s = (z * z - 1.0).sqrt();
+        let (r1, r2) = (-w * (z - s), -w * (z + s));
+        1.0 - (r2 * (r1 * t).exp() - r1 * (r2 * t).exp()) / (r2 - r1)
+    };
+    x as f32
+}
+
+/// How long a spring takes to settle within a thousandth of where it ends, in ms, 2 s at
+/// most, whatever the transition it eases says; none for a curve. As design/weft.js
+/// works it out.
+pub fn spring_ms(e: Ease) -> Option<f32> {
+    if e[0] >= 0.0 {
+        return None;
     }
+    thread_local! {
+        static SETTLED: std::cell::RefCell<HashMap<(u32, u32), f32>> = Default::default();
+    }
+    let key = (e[1].to_bits(), e[2].to_bits());
+    Some(SETTLED.with(|m| {
+        *m.borrow_mut().entry(key).or_insert_with(|| {
+            let mut ms = 1;
+            for t in 1..=2000 {
+                if (1.0 - spring_at(e, t as f32 / 1000.0)).abs() >= 0.001 {
+                    ms = t + 1;
+                }
+            }
+            ms.min(2000) as f32
+        })
+    }))
+}
+
+/// An easing in the tree (docs/weft-ir.md, "Style"): a name, `{"bezier": [x1, y1, x2,
+/// y2]}` or `{"spring": [k, c]}`; or `or`.
+fn ease_of(v: Option<&Value>, or: Ease) -> Ease {
+    match v {
+        Some(Value::String(s)) => match s.as_str() {
+            "linear" => LINEAR,
+            "in" | "ease-in" => EASE_IN,
+            "out" | "ease-out" => EASE_OUT,
+            "in-out" | "ease-in-out" => EASE_IN_OUT,
+            "spring" => [0.34, 1.56, 0.64, 1.0],
+            "ease" => EASE,
+            _ => or,
+        },
+        Some(o) => {
+            let b = nums(o.get("bezier"));
+            let s = nums(o.get("spring"));
+            if b.len() == 4 && (0.0..=1.0).contains(&b[0]) && (0.0..=1.0).contains(&b[2]) {
+                [b[0], b[1], b[2], b[3]]
+            } else if s.len() == 2 {
+                spring(s[0], s[1])
+            } else {
+                or
+            }
+        }
+        None => or,
+    }
+}
+
+fn ease(v: &Value, or: Ease) -> Ease {
+    ease_of(v.get("ease"), or)
+}
+
+/// How long something easing by `e` takes, given `ms`: a spring takes its own time.
+fn lasting(e: Ease, ms: f32) -> f32 {
+    spring_ms(e).unwrap_or(ms)
 }
 
 /// How far an easing has got at `t`, from 0 to 1 (more or less, for a spring).
@@ -940,6 +1021,9 @@ pub fn eased(e: Ease, t: f32) -> f32 {
     }
     if e == LINEAR {
         return t;
+    }
+    if let Some(ms) = spring_ms(e) {
+        return spring_at(e, t * ms / 1000.0);
     }
     let [x1, y1, x2, y2] = e;
     let curve = |a: f32, b: f32, s: f32| {
@@ -1266,6 +1350,10 @@ pub struct Tr {
     pub colors: bool,
     pub opacity: bool,
     pub transform: bool,
+    /// Its width and height, where both are in pixels, or both fractions.
+    pub size: bool,
+    /// Its place, when what's around it moves it (`layout`).
+    pub layout: bool,
     pub ms: f32,
     pub ease: Ease,
     pub delay: f32,
@@ -1280,14 +1368,22 @@ impl Tr {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
             _ => vec!["colors"],
         };
+        let ease = ease(v, EASE);
         Some(Tr {
             colors: props.contains(&"colors"),
             opacity: props.contains(&"opacity"),
             transform: props.contains(&"transform"),
-            ms: num(v, "ms").unwrap_or(150.0).max(0.0),
-            ease: ease(v, EASE),
+            size: props.contains(&"size"),
+            layout: props.contains(&"layout"),
+            ms: lasting(ease, num(v, "ms").unwrap_or(150.0).max(0.0)),
+            ease,
             delay: num(v, "delay").unwrap_or(0.0).max(0.0),
         })
+    }
+
+    /// Whether it eases anything a change to the style moves.
+    pub fn changes(&self) -> bool {
+        self.colors || self.opacity || self.transform || self.size
     }
 }
 
@@ -1305,10 +1401,11 @@ pub struct Anim {
 
 impl Anim {
     fn of(v: &Value) -> Option<Anim> {
+        let ease = ease(v, EASE);
         Some(Anim {
             name: v.get("name")?.as_str()?.to_string(),
-            ms: num(v, "ms").unwrap_or(1000.0).max(0.0),
-            ease: ease(v, EASE),
+            ms: lasting(ease, num(v, "ms").unwrap_or(1000.0).max(0.0)),
+            ease,
             delay: num(v, "delay").unwrap_or(0.0),
             iter: match v.get("iter") {
                 Some(Value::String(s)) if s == "inf" => f32::INFINITY,
@@ -1319,12 +1416,19 @@ impl Anim {
         })
     }
 
-    /// Where it is `ms` after it started, as a fraction of its keyframes, or none while
-    /// it waits out its delay and once it's done, when the node is as its style says.
+    /// Where it is `ms` after it started, as a fraction of its keyframes: at its first
+    /// frame while it waits out its delay, as CSS's `backwards` holds it, and none once
+    /// it's done, when the node is as its style says.
     pub fn phase(&self, ms: f32) -> Option<f32> {
         let t = ms - self.delay;
-        if t < 0.0 || self.ms <= 0.0 {
+        if self.ms <= 0.0 {
             return None;
+        }
+        if t < 0.0 {
+            return Some(match self.dir.as_str() {
+                "reverse" | "alternate-reverse" => 1.0,
+                _ => 0.0,
+            });
         }
         let n = t / self.ms;
         if n >= self.iter {
@@ -1346,30 +1450,61 @@ impl Anim {
     }
 }
 
-/// An entrance, played once when the node first shows: from these to its own style.
+/// An entrance, played once each time the node comes into the tree, from these to its
+/// own style, after `delay`; or an exit (`exit`), played as it leaves, from its own
+/// style to these.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Enter {
     pub fade: f32,
     pub x: f32,
     pub y: f32,
     pub scale: f32,
+    /// A turn, in degrees.
+    pub rotate: f32,
+    /// A blur, in pixels, which the desktop doesn't draw on a box.
+    pub blur: f32,
     pub ms: f32,
     pub ease: Ease,
+    pub delay: f32,
+    /// How long after each sibling that enters with it it starts, in ms (`stagger`).
+    pub stagger: f32,
 }
 
 impl Enter {
     fn of(v: &Value) -> Option<Enter> {
+        Enter::with(v, 200.0, EASE_OUT)
+    }
+
+    fn exit(v: &Value) -> Option<Enter> {
+        Enter::with(v, 150.0, EASE_IN)
+    }
+
+    fn with(v: &Value, ms: f32, or: Ease) -> Option<Enter> {
         if !v.is_object() {
             return None;
         }
+        let ease = ease(v, or);
         Some(Enter {
             fade: num(v, "fade").unwrap_or(1.0).clamp(0.0, 1.0),
             x: num(v, "x").unwrap_or(0.0),
             y: num(v, "y").unwrap_or(0.0),
             scale: num(v, "scale").unwrap_or(1.0),
-            ms: num(v, "ms").unwrap_or(200.0).max(0.0),
-            ease: ease(v, EASE_OUT),
+            rotate: num(v, "rotate").unwrap_or(0.0),
+            blur: num(v, "blur").unwrap_or(0.0).max(0.0),
+            ms: lasting(ease, num(v, "ms").unwrap_or(ms).max(0.0)),
+            ease,
+            delay: num(v, "delay").unwrap_or(0.0).max(0.0),
+            stagger: num(v, "stagger").unwrap_or(0.0).max(0.0),
         })
+    }
+
+    /// How far through it is `ms` after it started, before its easing: below 0 while it
+    /// waits out its delay.
+    pub fn raw(&self, ms: f32) -> f32 {
+        if self.ms <= 0.0 {
+            return if ms < self.delay { -1.0 } else { 1.0 };
+        }
+        (ms - self.delay) / self.ms
     }
 }
 
@@ -1384,12 +1519,23 @@ pub struct Key {
     pub rotate: Option<f32>,
     pub scale: Option<[f32; 2]>,
     pub skew: Option<[f32; 2]>,
-    pub bg: Option<Color>,
+    /// A paint: a colour, or a gradient that eases to the next frame's stop by stop.
+    pub bg: Option<Paint>,
     pub fg: Option<Color>,
     pub bc: Option<Color>,
     pub w: Option<f32>,
     pub h: Option<f32>,
     pub ease: Option<Ease>,
+    /// Turns about x and y (degrees), and a move toward the eye.
+    pub rx: Option<f32>,
+    pub ry: Option<f32>,
+    pub tz: Option<f32>,
+    /// Every colour the node paints turned round the colour wheel, in degrees.
+    pub hue: Option<f32>,
+    /// A blur, in pixels, which the desktop doesn't draw on a box.
+    pub blur: Option<f32>,
+    /// In a drawing: how much of a stroke is drawn, 0 to 1.
+    pub draw: Option<f32>,
 }
 
 const KEY: Key = Key {
@@ -1406,6 +1552,12 @@ const KEY: Key = Key {
     w: None,
     h: None,
     ease: None,
+    rx: None,
+    ry: None,
+    tz: None,
+    hue: None,
+    blur: None,
+    draw: None,
 };
 
 /// loom's own animations, as Weft's web renderer has them (design/weft.js).
@@ -1471,14 +1623,134 @@ const SHIMMER: [Key; 3] = [
     },
 ];
 
+const POP: [Key; 2] = [
+    Key {
+        at: 0.0,
+        scale: Some([0.5, 0.5]),
+        opacity: Some(0.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        scale: Some([1.0, 1.0]),
+        opacity: Some(1.0),
+        ..KEY
+    },
+];
+const FLOAT: [Key; 3] = [
+    Key {
+        at: 0.0,
+        ty: Some([0.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        ty: Some([-6.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        ty: Some([0.0, 0.0]),
+        ..KEY
+    },
+];
+const WIGGLE: [Key; 3] = [
+    Key {
+        at: 0.0,
+        rotate: Some(-3.0),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        rotate: Some(3.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        rotate: Some(-3.0),
+        ..KEY
+    },
+];
+const SHAKE: [Key; 6] = [
+    Key {
+        at: 0.0,
+        tx: Some([0.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.2,
+        tx: Some([-4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.4,
+        tx: Some([4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.6,
+        tx: Some([-4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.8,
+        tx: Some([4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        tx: Some([0.0, 0.0]),
+        ..KEY
+    },
+];
+const TWINKLE: [Key; 3] = [
+    Key {
+        at: 0.0,
+        opacity: Some(1.0),
+        scale: Some([1.0, 1.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        opacity: Some(0.35),
+        scale: Some([0.85, 0.85]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        opacity: Some(1.0),
+        scale: Some([1.0, 1.0]),
+        ..KEY
+    },
+];
+/// A stroke drawing itself in.
+const DRAW: [Key; 2] = [
+    Key {
+        at: 0.0,
+        draw: Some(0.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        draw: Some(1.0),
+        ..KEY
+    },
+];
+
 /// loom's own keyframes by name.
 pub fn own_keys(name: &str) -> Option<&'static [Key]> {
     Some(match name {
-        "spin" => &SPIN,
+        "spin" | "spin-slow" => &SPIN,
         "pulse" => &PULSE,
         "bounce" => &BOUNCE,
         "ping" => &PING,
         "shimmer" => &SHIMMER,
+        "pop" => &POP,
+        "float" => &FLOAT,
+        "wiggle" => &WIGGLE,
+        "shake" => &SHAKE,
+        "twinkle" => &TWINKLE,
+        "draw" => &DRAW,
         _ => return None,
     })
 }
@@ -1508,12 +1780,18 @@ impl Key {
             rotate: has("rotate").then_some(tf.rotate),
             scale: has("scale").then_some(tf.scale),
             skew: has("skew").then_some(tf.skew),
-            bg: color("bg"),
+            bg: s.get("bg").and_then(Paint::of),
             fg: color("fg"),
             bc: color("bc"),
             w: px("w"),
             h: px("h"),
-            ease: None,
+            ease: s.get("ease").map(|e| ease_of(Some(e), EASE)),
+            rx: has("rx").then_some(tf.rx),
+            ry: has("ry").then_some(tf.ry),
+            tz: has("tz").then_some(tf.tz),
+            hue: num(s, "hue"),
+            blur: num(s, "blur"),
+            draw: num(s, "draw").map(|d| d.clamp(0.0, 1.0)),
         })
     }
 }
@@ -1700,6 +1978,8 @@ impl Style {
             tr: v.get("tr").and_then(Tr::of),
             anim: v.get("anim").and_then(Anim::of),
             enter: v.get("enter").and_then(Enter::of),
+            exit: v.get("exit").and_then(Enter::exit),
+            hue: num(v, "hue"),
         }
     }
 
@@ -1709,7 +1989,7 @@ impl Style {
         over!(a, b; display, dir, wrap, gap, align, justify, self_align, content, grow, shrink,
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
-            lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter);
+            lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter, exit, hue);
         // `b`'s transform leaves the perspective this one gives and whether its back
         // shows, unless it sets them, as CSS's `perspective` and `backface-visibility`
         // stay under a state that changes `transform`.
@@ -2890,7 +3170,10 @@ mod tests {
         assert_eq!(k[1].opacity, None);
         assert_eq!(k[1].scale, Some([1.2, 1.2]));
         assert_eq!(k[1].rotate, None);
-        assert_eq!(k[1].bg, Some(Color::Token("accent".into(), 1.0)));
+        assert_eq!(
+            k[1].bg,
+            Some(Paint::Color(Color::Token("accent".into(), 1.0)))
+        );
         // A style without them has none.
         let plain = Style::of(&json!({"opacity": 0.5}));
         assert!(plain.tf.is_none() && plain.tr.is_none() && plain.anim.is_none());
@@ -2900,7 +3183,7 @@ mod tests {
     #[test]
     fn plays_an_animation() {
         let a = Anim::of(&json!({"name": "spin", "ms": 1000, "iter": 2, "delay": 100})).unwrap();
-        assert_eq!(a.phase(50.0), None);
+        assert_eq!(a.phase(50.0), Some(0.0));
         assert_eq!(a.phase(600.0), Some(0.5));
         assert_eq!(a.phase(2200.0), None);
         assert!(a.going(2000.0) && !a.going(2200.0));
@@ -2938,6 +3221,150 @@ mod tests {
         // A spring overshoots.
         let spring = [0.34, 1.56, 0.64, 1.0];
         assert!(eased(spring, 0.6) > 1.0);
+    }
+
+    #[test]
+    fn a_spring_takes_its_own_time() {
+        // As design/weft.js and the iPhone work it out.
+        let s = spring(170.0, 26.0);
+        assert_eq!(spring_ms(s), Some(SPRING_170_26_MS));
+        assert_eq!(spring_ms(EASE), None);
+        assert_eq!((eased(s, 0.0), eased(s, 1.0)), (0.0, 1.0));
+        assert!((eased(s, 0.99) - 1.0).abs() < 0.01);
+        // A loose one overshoots and comes back; a critically damped one doesn't.
+        let loose = spring(300.0, 8.0);
+        assert!((1..100).any(|i| eased(loose, i as f32 / 100.0) > 1.05));
+        let calm = spring(100.0, 20.0);
+        assert!((1..100).all(|i| eased(calm, i as f32 / 100.0) <= 1.0));
+        // Overdamped, it's slower still and doesn't overshoot either.
+        let slow = spring(100.0, 60.0);
+        assert!((1..100).all(|i| eased(slow, i as f32 / 100.0) <= 1.0));
+        assert!(spring_ms(slow) > spring_ms(calm));
+        // 2 s at most, however loose.
+        assert_eq!(spring_ms(spring(1.0, 0.0)), Some(2000.0));
+    }
+
+    /// How long `spring(170, 26)` takes to settle, in every app.
+    const SPRING_170_26_MS: f32 = 702.0;
+
+    #[test]
+    fn reads_the_rest_of_motion() {
+        let s = Style::of(&json!({
+            "tr": {"props": ["size", "layout"], "ms": 999, "ease": {"spring": [170, 26]}},
+            "enter": {"fade": 0, "rotate": -90, "blur": 4, "delay": 120,
+                "ease": {"bezier": [0.2, 0, 0, 1]}},
+            "exit": {"fade": 0, "scale": 0.95, "y": 8},
+            "hue": 45}));
+        let tr = s.tr.as_ref().unwrap();
+        assert!(tr.size && tr.layout && !tr.colors && tr.changes());
+        // A spring takes its own time, whatever `ms` says.
+        assert_eq!(tr.ms, SPRING_170_26_MS);
+        let layout = Style::of(&json!({"tr": {"props": ["layout"]}}));
+        assert!(!layout.tr.unwrap().changes());
+        let e = s.enter.as_ref().unwrap();
+        assert_eq!(
+            (e.rotate, e.blur, e.delay, e.ms),
+            (-90.0, 4.0, 120.0, 200.0)
+        );
+        assert_eq!(e.ease, [0.2, 0.0, 0.0, 1.0]);
+        assert!(e.raw(60.0) < 0.0);
+        assert_eq!(e.raw(220.0), 0.5);
+        let x = s.exit.as_ref().unwrap();
+        assert_eq!(
+            (x.fade, x.scale, x.y, x.ms, x.ease),
+            (0.0, 0.95, 8.0, 150.0, EASE_IN)
+        );
+        assert_eq!(s.hue, Some(45.0));
+        // A curve that isn't one, and a name that isn't, are as it'd be without them.
+        for bad in [
+            json!({"bezier": [2, 0, 0, 1]}),
+            json!("wobbly"),
+            json!({"spring": [1]}),
+        ] {
+            let s = Style::of(&json!({"tr": {"ease": bad}}));
+            assert_eq!(s.tr.unwrap().ease, EASE);
+        }
+        for (name, e) in [
+            ("in", EASE_IN),
+            ("out", EASE_OUT),
+            ("in-out", EASE_IN_OUT),
+            ("linear", LINEAR),
+        ] {
+            assert_eq!(
+                Style::of(&json!({"tr": {"ease": name}})).tr.unwrap().ease,
+                e
+            );
+        }
+        // An entrance with nothing to wait out and no time is done at once.
+        let now = Enter::of(&json!({"ms": 0})).unwrap();
+        assert_eq!(now.raw(0.0), 1.0);
+        let later = Enter::of(&json!({"ms": 0, "delay": 50})).unwrap();
+        assert!(later.raw(10.0) < 0.0 && later.raw(60.0) == 1.0);
+    }
+
+    #[test]
+    fn keyframes_turn_paint_and_draw() {
+        let v = View::of(&json!({"keyframes": {"glow": [
+                [0, {"rx": 10, "ry": -20, "hue": 0,
+                    "bg": {"linear": 90, "stops": [[0, "#ff0000"], [1, "#0000ff"]]}}],
+                [1, {"tf": {"rx": 0}, "tz": 12, "hue": 180, "blur": 2, "draw": 1.5,
+                    "bg": {"linear": 180, "stops": [[0, "#00ff00"], [1, "#0000ff"]]}}]]},
+            "tree": {"t": "box", "id": "n0"}}))
+        .unwrap();
+        let k = &v.keyframes["glow"];
+        assert_eq!((k[0].rx, k[0].ry, k[0].tz), (Some(10.0), Some(-20.0), None));
+        assert_eq!((k[1].rx, k[1].ry, k[1].tz), (Some(0.0), None, Some(12.0)));
+        assert_eq!((k[0].hue, k[1].hue), (Some(0.0), Some(180.0)));
+        assert_eq!((k[1].blur, k[1].draw), (Some(2.0), Some(1.0)));
+        assert!(matches!(k[1].bg, Some(Paint::Linear(a, ref s)) if a == 180.0 && s.len() == 2));
+        assert_eq!(track_num(k, |k| k.hue, Some(0.0), 0.5, LINEAR), Some(90.0));
+        assert_eq!(track_num(k, |k| k.rx, Some(0.0), 0.25, LINEAR), Some(7.5));
+    }
+
+    #[test]
+    fn plays_loom_s_own_animations() {
+        for name in [
+            "spin",
+            "spin-slow",
+            "pulse",
+            "bounce",
+            "ping",
+            "shimmer",
+            "pop",
+            "float",
+            "wiggle",
+            "shake",
+            "twinkle",
+            "draw",
+        ] {
+            assert!(own_keys(name).is_some(), "{name}");
+        }
+        assert!(own_keys("jiggle").is_none());
+        let at = |name, get: fn(&Key) -> Option<f32>, own, p| {
+            track_num(own_keys(name).unwrap(), get, Some(own), p, LINEAR)
+        };
+        // Pop grows in from half its size, faded out.
+        assert_eq!(at("pop", |k| k.opacity, 1.0, 0.0), Some(0.0));
+        assert_eq!(at("pop", |k| k.scale.map(|s| s[0]), 1.0, 0.5), Some(0.75));
+        // Float rises 6px and comes back.
+        assert_eq!(at("float", |k| k.ty.map(|t| t[0]), 0.0, 0.5), Some(-6.0));
+        assert_eq!(at("float", |k| k.ty.map(|t| t[0]), 0.0, 1.0), Some(0.0));
+        // Wiggle turns 3° either way; shake moves 4px either way and stops where it was.
+        assert_eq!(at("wiggle", |k| k.rotate, 0.0, 0.5), Some(3.0));
+        assert_eq!(at("shake", |k| k.tx.map(|t| t[0]), 0.0, 0.2), Some(-4.0));
+        assert_eq!(at("shake", |k| k.tx.map(|t| t[0]), 0.0, 1.0), Some(0.0));
+        // Twinkle dims and shrinks a little halfway.
+        assert!((at("twinkle", |k| k.opacity, 1.0, 0.5).unwrap() - 0.35).abs() < 1e-5);
+        // Draw draws a stroke in.
+        assert_eq!(at("draw", |k| k.draw, 1.0, 0.25), Some(0.25));
+        // During its delay, an animation shows its first frame, or its last when it
+        // plays backwards.
+        let a = Anim::of(&json!({"name": "pop", "ms": 400, "delay": 300})).unwrap();
+        assert_eq!(a.phase(100.0), Some(0.0));
+        let back =
+            Anim::of(&json!({"name": "pop", "ms": 400, "delay": 300, "dir": "reverse"})).unwrap();
+        assert_eq!(back.phase(100.0), Some(1.0));
+        assert_eq!(back.phase(400.0), Some(0.75));
     }
 
     #[test]
@@ -3195,11 +3622,20 @@ mod tests {
 
     #[test]
     fn draws_nothing_past_its_limits() {
-        let mut deep = json!({"t": "box", "id": "n"});
-        for _ in 0..70 {
-            deep = json!({"t": "box", "id": "n", "c": [deep]});
-        }
-        assert!(View::of(&json!({"tree": deep})).is_none());
+        // On as much stack as the app's main thread has (build.rs): a test's own 2 MB is
+        // short for an unoptimised build's frames, 64 nodes deep.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                let mut deep = json!({"t": "box", "id": "n"});
+                for _ in 0..70 {
+                    deep = json!({"t": "box", "id": "n", "c": [deep]});
+                }
+                assert!(View::of(&json!({"tree": deep})).is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

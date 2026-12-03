@@ -15,6 +15,20 @@ extension Sample {
         return all.array.map { ($0["name"].text, $0["view"]) }
     }()
 
+    /// What the gallery's moving views change to once pressed, by name: each the tree and
+    /// state their script drew, and how long after the one before, in ms.
+    static let thens: [String: [(after: Double, tree: JSON, state: JSON)]] = {
+        guard let url = Bundle.main.url(forResource: "SampleViews", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let all = try? JSON(parsing: data)
+        else { return [:] }
+        var out: [String: [(after: Double, tree: JSON, state: JSON)]] = [:]
+        for v in all.array where !v["then"].array.isEmpty {
+            out[v["name"].text] = v["then"].array.map { ($0["after"].double ?? 1000, $0["tree"], $0["state"]) }
+        }
+        return out
+    }()
+
     /// `-weft name`'s turn in the Builder's chat: the person asking for a view of the
     /// gallery's, and the reply that shows it; or every view, a reply each, for `-weft`
     /// alone. With `-weftPlaying`, their sequencers play.
@@ -90,6 +104,23 @@ extension Sample {
 }
 
 extension SampleCore {
+    /// `-weftThen`: once on screen, the view `-weft name` shows changes as its script drew
+    /// it once pressed, each change after the last, as `view.changed`, for recordings of its
+    /// motion.
+    func playThen(_ name: String) {
+        guard let view = Sample.views.first(where: { $0.name == name })?.view["id"].string else { return }
+        var at = 0.0
+        for step in Sample.thens[name] ?? [] {
+            at += step.after / 1000
+            later(at) { [self] in
+                changeView("msg_weft_0", view) { v in
+                    v["tree"] = step.tree
+                    v["state"] = step.state
+                }
+            }
+        }
+    }
+
     /// What the instance answers a view's commands with, if it's one of them.
     func weftCmd(_ f: JSON) -> Bool {
         func ok(_ value: JSON) { tell(["t": "result", "id": f["id"], "ok": true, "value": value]) }
@@ -122,6 +153,10 @@ extension SampleCore {
             ok(["ok": true])
         case "view.watch":
             ok(["watching": JSON(a["views"].array.count)])
+            if let name = weftThen, a["views"].array.contains(where: { $0["message"].text == "msg_weft_0" }) {
+                weftThen = nil
+                playThen(name)
+            }
         case "view.filter":
             // The instance filters a view's kept data; the sample has none, so its tree
             // comes back as it is: a view in a message, or an app open on its own.

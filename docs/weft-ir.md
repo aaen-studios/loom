@@ -35,7 +35,7 @@ A view with logic has `"logic": true`, and its `tree` is what its script last dr
 
 ## Nodes
 
-Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `fx`, what a press does at once in the app: `burst`, a particles node to burst ([Particles](#particles)), `sound`, one of the view's sounds, and `haptic`, the iPhone's tap; `ptr` and `keys`, its pointer and key handlers ([Input](#input)); `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); `ref`, the `id` its element was given, which an export names it by; and `step`, the sequencer and step it lights with `current` (`["beat", 3]`, from 0).
+Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), kept across changes for what stayed. A node whose element has a `key` is `k` and the key (`kwool_socks`: letters, digits, `-` and `_`, anything else `_`, 48 at most), and the nodes in it are that and their place (`kwool_socks.0`), wherever it moves, so the nodes after it keep theirs; a key used twice is, the second time, an id by its place as any other node's. It may have `s`, its style; `v`, its style under variants; `c`, its children; `tip`, words shown under the pointer; `press`, what a press does; `fx`, what a press does at once in the app: `burst`, a particles node to burst ([Particles](#particles)), `sound`, one of the view's sounds, and `haptic`, the iPhone's tap; `ptr` and `keys`, its pointer and key handlers ([Input](#input)); `label`, what a screen reader says; `disabled`, true for one locked ([Pressing](#pressing)); `ref`, the `id` its element was given, which an export names it by; and `step`, the sequencer and step it lights with `current` (`["beat", 3]`, from 0).
 
 | `t` | Its own fields | Children |
 |---|---|---|
@@ -147,9 +147,11 @@ A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's na
 | `blur`, `bblur` | A blur of the box, or of what's behind it, in pixels |
 | `filter` | `{"grayscale", "brightness", "invert"}`, each 0 to 1 (brightness to 2) |
 | `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box), in 3D `"rx"`, `"ry"` (degrees), `"tz"` (pixels toward the eye), `"persp"` (the perspective a box gives its children, in pixels, 0 for none) and `"backface": false` (its back hidden)`}`. In order: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed, all about `origin`; `persp` is seen from in front of the box's middle |
-| `tr` | A transition: `{"props": ["colors", "opacity", "transform", "size"], "ms", "ease", "delay"}` |
-| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `pulse`, `bounce`, `ping`, `shimmer` |
-| `enter` | Played once when the node first shows: `{"fade": 0 to 1, "y", "x", "scale", "ms", "ease"}`, from those to its own |
+| `hue` | Every colour it and what's in it paint turned round the colour wheel, in degrees, as CSS's `hue-rotate` |
+| `tr` | A transition, which eases every change to its style, whatever made it: `{"props": ["colors", "opacity", "transform", "size", "layout"], "ms", "ease", "delay"}`. `size` eases its `w` and `h` when the old and the new are both pixels or both percentages; `layout` eases its place when what's around it moves it, measured in the nearest node around it with `layout`, or the view |
+| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`, `alternate-reverse`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `spin-slow`, `pulse`, `bounce`, `ping`, `shimmer`, `pop`, `float`, `wiggle`, `shake`, `twinkle`, `draw`. Through its delay it shows its first frame |
+| `enter` | Played when the node shows, and again when it leaves the tree and comes back: `{"fade": 0 to 1, "y", "x", "scale", "rotate"` (degrees), `"blur"` (pixels), `"ms"` (200), `"ease"` (`out`), `"delay"`, `"stagger"` (ms after each sibling before it that shows with it, from its parent's `stagger-N`)}`, from those to its own |
+| `exit` | Played as the node leaves the tree, from its own to these, as `enter` (150 ms, `in`): the app keeps drawing it where it last was, over the rest, until it has played, and what's in it goes with it |
 | `size`, `weight` | The text's size, and weight (400 to 700) |
 | `font` | `sans` or `mono` |
 | `italic` | true |
@@ -164,7 +166,9 @@ A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's na
 | `wbreak` | `words` or `all` |
 | `select` | false when its text can't be selected |
 
-The text fields (`fg`, `size`, `weight`, `font`, `italic`, `lh`, `lhpx`, `track`, `talign`, `case`, `deco`, `num`, `ws`, `wbreak`, `select`) are inherited by what's inside, as in CSS. Easings are `linear`, `in`, `out`, `in-out` and `spring`.
+The text fields (`fg`, `size`, `weight`, `font`, `italic`, `lh`, `lhpx`, `track`, `talign`, `case`, `deco`, `num`, `ws`, `wbreak`, `select`) are inherited by what's inside, as in CSS. Easings are `linear`, `in`, `out`, `in-out`, `spring` (loom's, the curve `[0.34, 1.56, 0.64, 1]`), `{"bezier": [x1, y1, x2, y2]}` (CSS's `cubic-bezier`, `x1` and `x2` from 0 to 1) and `{"spring": [k, c]}`, a spring of stiffness `k` and damping `c` with a mass of 1, let go from 0 towards 1. A spring takes its own time, whatever `ms` says: until it stays within a thousandth of 1, found by stepping its position each millisecond, 2000 ms at most (702 ms for `[170, 26]`). Every app works it out the same way.
+
+With less motion, as the person's system asks, a `tr` eases only colours and opacity, an `enter` and an `exit` only fade, and an `anim` doesn't play. Nothing moves off screen.
 
 A **length** is a number of pixels, `"50%"` of the box it's in, `"fit"` (as big as what's in it), `"auto"` or `"full"` (all of it, as `100%`).
 

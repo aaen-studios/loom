@@ -12,9 +12,9 @@ import std.json.{Json}
 import shared.obj.{Obj}
 import shared.files.{is_sha}
 import shared.weft.parse.{parse, quoted_literal}
-import shared.weft.classes.{Styles, Flat, apply, finish, num}
+import shared.weft.classes.{Styles, Flat, apply, finish, num, easing}
 import shared.weft.css
-import shared.weft.colors.{class_color, css_color}
+import shared.weft.colors.{class_color, css_color, css_gradient}
 import shared.weft.draw
 import shared.weft.chart
 import shared.weft.templates
@@ -84,10 +84,12 @@ struct B {
     seqs: LinkedMap<String, Json>
     plays: List<String>
     steps: List<Json>
+    // The ids `key` gave, so a key used twice is given once.
+    keyed: LinkedMap<String, bool>
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>() }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>() }
 }
 
 impl B {
@@ -1621,6 +1623,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if let s = (f.get(String("sound")) ?? Json.Null).as_str() { b.plays.push(s) }
         built = set_field(built, "fx", f)
     }
+    // `key`: an id of its own, kept from one drawing to the next wherever it
+    // moves, so what changes, moves or leaves is the node it was (finish_tree).
+    if let key = a_str(el.copy(), "key") { built = set_field(built, "_key", Json.Str(key)) }
     return [built]
 }
 
@@ -2997,6 +3002,29 @@ fn gather_saved(b: mut B, saved: Json) {
 
 // Ids for every node, its size checked, and what's only for building taken out.
 fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
+    return finish_in(n, mut next, depth, mut b, String("n"))
+}
+
+// A node with a `key` is "k" and its key, the first time that key comes, and
+// the nodes in it are its id, a dot and their place in it, so they keep their
+// ids wherever it moves and the nodes after it keep theirs when it goes. Each
+// other node is `prefix` and its place (n0, n1, …).
+fn key_id(n: Json, b: mut B) -> String? {
+    let key = (n.get(String("_key")) ?? Json.Null).as_str() else return none
+    if n.get(String("_id")) != none { return none }
+    var clean = String()
+    for r in key.runes() {
+        if clean.len() >= 48 { break }
+        let plain = (r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '-' or r == '_'
+        clean.push(if plain { r } else { '_' })
+    }
+    let id = "k{clean}"
+    if b.keyed.contains(id.copy()) { return none }
+    b.keyed.insert(id.copy(), true)
+    return some(id)
+}
+
+fn finish_in(n: Json, next: mut i64, depth: usize, b: mut B, prefix: String) -> Json {
     if depth > MOST_DEPTH {
         if b.problems.len() < 30 { b.problems.push("the view is more than {MOST_DEPTH} elements deep") }
         return Json.Null
@@ -3004,22 +3032,38 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
     var out = LinkedMap<String, Json>()
     out.insert(String("t"), n.get(String("t")) ?? Json.Str(String("box")))
     // A table keeps an id of its own (t0, t1, …), the same whatever its rows.
-    out.insert(String("id"), n.get(String("_id")) ?? Json.Str("n{next}"))
-    next += 1
+    let keyed = key_id(n.copy(), mut b)
+    var inside = 0i64
+    if let id = keyed.copy() {
+        out.insert(String("id"), Json.Str(id))
+    } else {
+        out.insert(String("id"), n.get(String("_id")) ?? Json.Str("{prefix}{next}"))
+        next += 1
+    }
+    let kid_prefix = if let id = keyed.copy() { "{id}." } else { prefix.copy() }
+    // `stagger-N`: each child that enters does so N ms after the one before that
+    // enters with it, which the apps count, as they know what's new.
+    let stagger = ((n.get(String("s")) ?? Json.Null).get(String("stagger")) ?? Json.Null).as_f64() ?? 0.0
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
-            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" { continue }
+            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" or k == "_key" { continue }
             if k == "c" {
                 var kids = List<Json>()
                 if let Json.Array(xs) = v.copy() {
                     // The labels laid in rows here line their fields up.
                     let lead = lead_width(xs)
                     for x in xs {
-                        let f = if lead > 0 { finish_tree(lined(x.copy(), lead), mut next, depth + 1, mut b) } else { finish_tree(x, mut next, depth + 1, mut b) }
+                        var kid = if lead > 0 { lined(x.copy(), lead) } else { x.copy() }
+                        if stagger > 0.0 {
+                            if let later = staggered(kid.copy(), stagger) { kid = later }
+                        }
+                        let f = if keyed != none { finish_in(kid, mut inside, depth + 1, mut b, kid_prefix.copy()) } else { finish_in(kid, mut next, depth + 1, mut b, kid_prefix.copy()) }
                         if f != Json.Null { kids.push(f) }
                     }
                 }
                 out.insert(String("c"), Json.Array(kids))
+            } else if k == "s" and stagger > 0.0 {
+                out.insert(k.copy(), without(v.copy(), "stagger"))
             } else if k == "rows" and (n.get(String("t")) ?? Json.Null).as_str() == some(String("table")) {
                 var rows = List<Json>()
                 if let Json.Array(rs) = v.copy() {
@@ -3030,7 +3074,7 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
                                 var kids = List<Json>()
                                 if let Json.Array(xs) = c.get(String("c")) ?? Json.Null {
                                     for x in xs {
-                                        let f = finish_tree(x, mut next, depth + 2, mut b)
+                                        let f = if keyed != none { finish_in(x, mut inside, depth + 2, mut b, kid_prefix.copy()) } else { finish_in(x, mut next, depth + 2, mut b, kid_prefix.copy()) }
                                         if f != Json.Null { kids.push(f) }
                                     }
                                 }
@@ -3047,6 +3091,26 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
         }
     }
     return Json.Object(out)
+}
+
+// `o` without its field `k`.
+fn without(o: Json, k: str) -> Json {
+    var kept = LinkedMap<String, Json>()
+    if let Json.Object(fields) = o {
+        for (fk, fv) in fields {
+            if fk != k { kept.insert(fk.copy(), fv.copy()) }
+        }
+    }
+    return Json.Object(kept)
+}
+
+// A node with an entrance that starts `step` ms after each sibling entering with
+// it, or none for one without.
+fn staggered(n: Json, step: f64) -> Json? {
+    let s = n.get(String("s")) ?? Json.Null
+    let e = s.get(String("enter")) ?? Json.Null
+    if e == Json.Null { return none }
+    return some(set_field(n.copy(), "s", set_field(s.copy(), "enter", set_field(e, "stagger", num(step)))))
 }
 
 fn first_heading(n: Json) -> String {
@@ -3305,7 +3369,7 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
-    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
+    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k, mut b, line(root_el.copy()))) }
     // What its fields are set to is kept as its state, without a script. What
     // logic drew keeps its state in its script.
     if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
@@ -3349,24 +3413,183 @@ fn weigh(n: Json, w: mut Weight) {
     }
 }
 
-// `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes.
-fn keyframes(k: Json) -> Json {
+const KEYFRAME_PROPS: str = "opacity, scale, rotate, rx, ry, tz, tx, ty (or x, y, translate), skew, w, h, bg, fg, bc, fill, stroke, blur, hue, draw, d and ease"
+
+// `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes: each name's
+// frames in order, each at a fraction from 0 to 1 with what it animates as the
+// tree has it (docs/weft-ir.md, "Keyframes"). What isn't one is told.
+fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
     var out = Obj.new()
     if let Json.Object(m) = k {
         for (name, frames) in m {
-            var list = List<Json>()
+            var ats = List<f64>()
+            var styles = List<Json>()
             if let Json.Object(fs) = frames.copy() {
                 for (at, style) in fs {
-                    let t = if at == "from" { 0.0 } else if at == "to" { 1.0 } else { (f64.parse(at.trim_suffix("%")) ?? 0.0) / 100.0 }
-                    var s = style.copy()
-                    if let n = (style.get(String("scale")) ?? Json.Null).as_f64() { s = set_field(s, "scale", Json.Array([num(n), num(n)])) }
-                    list.push(Json.Array([num(t), s]))
+                    // "0%, 100%" is the same frame at each.
+                    for one in at.split(",") {
+                        let a = one.trim()
+                        let t = if a == "from" { 0.0 } else if a == "to" { 1.0 } else if a.ends_with("%") { (f64.parse(a.trim_suffix("%")) ?? -100.0) / 100.0 } else { -1.0 }
+                        if t < 0.0 or t > 1.0 {
+                            if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\": \"{a}\" isn't a frame: give from, to or a percentage, as \"50%\"") }
+                            continue
+                        }
+                        // In order, the earlier first where two are at once.
+                        var i = ats.len()
+                        while i > 0 and ats[i - 1] > t {
+                            i -= 1
+                        }
+                        ats.insert(i, t)
+                        styles.insert(i, frame(name.copy(), a.copy(), style.copy(), mut b, at_line))
+                    }
                 }
+            } else if b.problems.len() < 30 {
+                b.problems.push("line {at_line}: keyframes \"{name}\" is its frames by when, as \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}")
             }
-            out = put(out, name.copy(), Json.Array(list))
+            var frames_out = List<Json>()
+            for i in 0usize..ats.len() {
+                frames_out.push(Json.Array([num(ats[i]), styles[i].copy()]))
+            }
+            out = put(out, name.copy(), Json.Array(frames_out))
         }
+    } else if b.problems.len() < 30 {
+        b.problems.push("line {at_line}: keyframes are by name, each its frames: keyframes=\{\{\"breathe\": \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}\}\}")
     }
     return out.done()
+}
+
+// A number in a keyframe, plain or as words with `unit` after it (`"12deg"`).
+fn kf_num(v: Json, unit: str) -> f64? {
+    if let n = v.as_f64() { return some(n) }
+    let s = v.as_str() else return none
+    return f64.parse(s.trim().trim_suffix(unit))
+}
+
+// A colour in a keyframe: a token as the tree has it (`@pink`), or as CSS or a
+// class writes one.
+fn kf_color(v: Json) -> String? {
+    let s = v.as_str() else return none
+    if s.starts_with("@") {
+        let c = class_color(s[1..]) else return none
+        return if c.starts_with("@") { some(c) } else { none }
+    }
+    return css_color(s.copy()) ?? class_color(s)
+}
+
+// A paint in a keyframe: a colour, or a gradient as CSS writes it or the tree
+// has it, which eases to the next frame's stop by stop.
+fn kf_paint(v: Json) -> Json? {
+    if v.get(String("stops")) != none { return some(v.copy()) }
+    let s = v.as_str() else return none
+    if s.contains("gradient(") { return css_gradient(s) }
+    return kf_color(v).map(|c| Json.Str(c.copy()))
+}
+
+// One frame's style, as the tree has it.
+fn frame(name: String, at: String, style: Json, b: mut B, at_line: i64) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = style {
+        for (p0, v) in m {
+            let p = kf_alias(p0.copy())
+            var fine = true
+            if p == "opacity" or p == "draw" {
+                let n = kf_num(v.copy(), "") ?? -1.0
+                fine = n >= 0.0 and n <= 1.0
+                if fine { o = put(o, p.copy(), num(n)) }
+            } else if p == "rotate" or p == "rx" or p == "ry" or p == "hue" {
+                if let n = kf_num(v.copy(), "deg") { o = put(o, p.copy(), num(n)) } else { fine = false }
+            } else if p == "tz" {
+                if let n = kf_num(v.copy(), "px") { o = put(o, p.copy(), num(n)) } else { fine = false }
+            } else if p == "blur" or p == "w" or p == "h" {
+                let n = kf_num(v.copy(), "px") ?? -1.0
+                fine = n >= 0.0
+                if fine { o = put(o, p.copy(), num(n)) }
+            } else if p == "tx" or p == "ty" {
+                let s = v.as_str() ?? String()
+                if s.trim().ends_with("%") and f64.parse(s.trim().trim_suffix("%")) != none {
+                    o = put(o, p.copy(), Json.Str(s.trim().copy()))
+                } else if let n = kf_num(v.copy(), "px") {
+                    o = put(o, p.copy(), num(n))
+                } else {
+                    fine = false
+                }
+            } else if p == "translate" {
+                if let (x, y) = kf_pair(v.copy()) { o = o.j("tx", num(x)).j("ty", num(y)) } else { fine = false }
+            } else if p == "scale" {
+                if let n = kf_num(v.copy(), "") {
+                    o = o.j("scale", Json.Array([num(n), num(n)]))
+                } else if let (x, y) = kf_pair(v.copy()) {
+                    o = o.j("scale", Json.Array([num(x), num(y)]))
+                } else {
+                    fine = false
+                }
+            } else if p == "skew" {
+                if let n = kf_num(v.copy(), "deg") {
+                    o = o.j("skew", Json.Array([num(n), Json.Int(0)]))
+                } else if let (x, y) = kf_pair(v.copy()) {
+                    o = o.j("skew", Json.Array([num(x), num(y)]))
+                } else {
+                    fine = false
+                }
+            } else if p == "bg" or p == "fill" or p == "stroke" {
+                if let paint = kf_paint(v.copy()) { o = put(o, p.copy(), paint) } else { fine = false }
+            } else if p == "fg" or p == "bc" {
+                if let c = kf_color(v.copy()) { o = put(o, p.copy(), Json.Str(c)) } else { fine = false }
+            } else if p == "d" {
+                // A path's shape, for a drawing's parts (docs/weft-ir.md, "Drawings").
+                if let s = v.as_str() { o = o.s("d", s) } else { fine = false }
+            } else if p == "ease" {
+                let e = easing(v.as_str() ?? String())
+                if let x = e { o = o.j("ease", x) } else { fine = false }
+            } else if p == "tf" {
+                // The parts of a transform, as a style's `tf` has them.
+                let inner = frame(name.copy(), at.copy(), v.copy(), mut b, at_line)
+                if let Json.Object(im) = inner {
+                    for (ik, iv) in im {
+                        o = put(o, ik.copy(), iv.copy())
+                    }
+                }
+            } else {
+                kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} isn't something keyframes animate: {KEYFRAME_PROPS}")
+                continue
+            }
+            if not fine { kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} can't be {v}") }
+        }
+    } else {
+        kf_tell(mut b, at_line, name.copy(), at.copy(), String("a frame is what it animates, as \{\"scale\": 1.04, \"opacity\": 0.8\}"))
+    }
+    return o.done()
+}
+
+// What a frame names as CSS does, as the tree names it.
+fn kf_alias(p: String) -> String {
+    let names = "x tx y ty rotateX rx rotateY ry translateZ tz background bg background-color bg color fg border-color bc width w height h".split(" ")
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == p { return names[k + 1].copy() }
+        k += 2
+    }
+    return p.copy()
+}
+
+fn kf_tell(b: mut B, at_line: i64, name: String, at: String, what: String) {
+    if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\" at {at}: {what}") }
+}
+
+// `[x, y]`, or `"8px 4px"`.
+fn kf_pair(v: Json) -> (f64, f64)? {
+    if let Json.Array(xs) = v.copy() {
+        if xs.len() != 2 { return none }
+        let x = kf_num(xs[0].copy(), "px") else return none
+        let y = kf_num(xs[1].copy(), "px") else return none
+        return some((x, y))
+    }
+    let s = v.as_str() else return none
+    let parts = s.split_whitespace()
+    if parts.len() != 2 { return none }
+    let x = f64.parse(parts[0].trim_suffix("px").trim_suffix("deg")) else return none
+    let y = f64.parse(parts[1].trim_suffix("px").trim_suffix("deg")) else return none
+    return some((x, y))
 }
 
 fn put(o: own Obj, k: own String, v: own Json) -> Obj {
@@ -3777,6 +4000,66 @@ fn turns_in_3d_build_into_the_tree() {
     assert(t.contains("\"tf\":\{\"ry\":30,\"tz\":10,\"persp\":500,\"backface\":false\}"), t)
     let bad = build(String("<view><box class=\"perspective-far rotate-x-big\" /></view>"), Json.Null, Json.Null)
     assert(bad.problems.len() == 2, "{bad.problems}")
+}
+
+@test
+fn motion_classes_build_into_the_tree() {
+    let b = build(String("<view><box class=\"stagger-80\"><text class=\"animate-in fade-in spin-in-12 blur-in delay-100\">A</text><text class=\"animate-in zoom-in-95\">B</text><box>C</box><box class=\"animate-in slide-in-from-bottom-2 animate-out fade-out slide-out-to-right-4 layout\">D</box></box><box class=\"rotate-[1980deg] transition-transform duration-3000 ease-[cubic-bezier(.15,.85,.25,1)]\" /><box class=\"transition-all ease-[spring(170,26)] hue-rotate-90\" /><box class=\"animate-pop\" /><box class=\"animate-float\" /><box class=\"animate-[sway_2s_cubic-bezier(.2,.8,.2,1)_infinite]\" style=\"animation-delay: 300ms; animation-direction: alternate\" /><box class=\"animate-out spin-out-45 blur-out-sm duration-300\" /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    // Each child with an entrance N ms after the one before that enters with it, which
+    // the apps count; the box's stagger gone.
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":0,\"rotate\":12,\"blur\":8,\"delay\":100,\"stagger\":80\}"), t)
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":1,\"scale\":0.95,\"stagger\":80\}"), t)
+    assert(t.contains("\"y\":8,\"stagger\":80\}") and not t.contains("\"s\":\{\"stagger"), t)
+    assert(t.contains("\"id\":\"n4\",\"runs\""), t)
+    assert(t.contains("\"exit\":\{\"ms\":150,\"ease\":\"in\",\"fade\":0,\"x\":16\}"), t)
+    assert(t.contains("\"tr\":\{\"props\":[\"layout\"],\"ms\":300,\"ease\":\"spring\",\"delay\":0\}"), t)
+    assert(t.contains("\"tf\":\{\"rotate\":1980\},\"tr\":\{\"props\":[\"transform\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":0\}"), t)
+    assert(t.contains("\"hue\":90") and t.contains("\"props\":[\"colors\",\"opacity\",\"transform\",\"size\"],\"ms\":150,\"ease\":\{\"spring\":[170,26]\}"), t)
+    assert(t.contains("\"anim\":\{\"name\":\"pop\",\"ms\":400,\"ease\":\"spring\",\"iter\":1\}"), t)
+    assert(t.contains("\"anim\":\{\"name\":\"float\",\"ms\":3000,\"ease\":\"in-out\",\"iter\":\"inf\"\}"), t)
+    assert(t.contains("\"ease\":\{\"bezier\":[0.2,0.8,0.2,1]\}") and t.contains("\"delay\":300,\"dir\":\"alternate\""), t)
+    assert(t.contains("\"exit\":\{\"ms\":300,\"ease\":\"in\",\"fade\":1,\"rotate\":45,\"blur\":4\}"), t)
+    let bad = build(String("<view><box class=\"ease-[spring(0,1)] ease-[cubic-bezier(2,0,1,1)] stagger-x animate-wobble\" /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 4, "{bad.problems}")
+}
+
+@test
+fn css_transitions_and_animations_build_into_the_tree() {
+    let b = build(String("<view><box style=\"transition: transform 3s cubic-bezier(.15,.85,.25,1) 100ms, opacity 1s\" /><box style=\"animation: breathe 2s ease-in-out 500ms infinite alternate-reverse\" /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"tr\":\{\"props\":[\"transform\",\"opacity\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":100\}"), t)
+    assert(t.contains("\"anim\":\{\"ms\":2000,\"ease\":\"in-out\",\"iter\":\"inf\",\"name\":\"breathe\",\"delay\":500,\"dir\":\"alternate-reverse\"\}"), t)
+    // `none` plays nothing and is fine; a time with no name isn't.
+    let still = build(String("<view><box style=\"animation: none\" /><box style=\"animation: 2s infinite\" /></view>"), Json.Null, Json.Null)
+    assert(still.problems.len() == 1 and not "{still.view}".contains("\"anim\""), "{still.problems}")
+}
+
+@test
+fn a_key_gives_a_node_and_whats_in_it_their_own_ids() {
+    let b = build(String("<view><row key=\"milk\"><icon name=\"check\" /><text>Milk</text></row><box key=\"eggs and ham\">Eggs</box><box key=\"milk\">Again</box><box>Bread</box></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"id\":\"kmilk\"") and t.contains("\"id\":\"kmilk.0\"") and t.contains("\"id\":\"kmilk.1\"") and t.contains("\"id\":\"keggs_and_ham\""), t)
+    // A key used twice is the second's place; the nodes after a keyed one keep theirs.
+    assert(t.contains("\"id\":\"n1\",\"runs\":[\{\"text\":\"Again\"") and t.contains("\"id\":\"n2\",\"runs\":[\{\"text\":\"Bread\"") and not t.contains("_key"), t)
+    let fewer = build(String("<view><box key=\"eggs and ham\">Eggs</box><box key=\"milk\">Again</box><box>Bread</box></view>"), Json.Null, Json.Null)
+    let f = "{fewer.view}"
+    assert(f.contains("\"id\":\"kmilk\"") and f.contains("\"id\":\"n1\",\"runs\":[\{\"text\":\"Bread\""), f)
+}
+
+@test
+fn keyframes_are_read_frame_by_frame() {
+    let b = build(String("<view keyframes=\{\{\"tilt\": \{\"0%, 100%\": \{\"ry\": -14, \"rx\": \"5deg\"\}, \"50%\": \{\"ry\": 14, \"rx\": -5, \"ease\": \"ease-in-out\"\}\}, \"glow\": \{\"from\": \{\"bg\": \"linear-gradient(90deg, var(--pink), var(--sky))\", \"hue\": 0, \"blur\": 2\}, \"to\": \{\"background\": \"linear-gradient(90deg, var(--sky), var(--mint))\", \"hue\": 120, \"color\": \"var(--ink)\", \"x\": \"50%\", \"scale\": 1.1\}\}\}\}><box /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let k = "{b.view.get(String("keyframes")) ?? Json.Null}"
+    assert(k.contains("\"tilt\":[[0,\{\"ry\":-14,\"rx\":5\}],[0.5,\{\"ry\":14,\"rx\":-5,\"ease\":\"in-out\"\}],[1,\{\"ry\":-14,\"rx\":5\}]]"), k)
+    assert(k.contains("[0,\{\"bg\":\{\"linear\":90,\"stops\":[[0,\"@pink\"],[1,\"@sky\"]]\},\"hue\":0,\"blur\":2\}]"), k)
+    assert(k.contains("\"hue\":120,\"fg\":\"@ink\",\"tx\":\"50%\",\"scale\":[1.1,1.1]"), k)
+    let bad = build(String("<view keyframes=\{\{\"x\": \{\"half\": \{\"scale\": 1\}, \"50%\": \{\"wobble\": 1, \"opacity\": 2, \"tz\": \"high\"\}\}\}\}><box /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 4 and bad.problems.any(|p| p.contains("tz")), "{bad.problems}")
 }
 
 @test

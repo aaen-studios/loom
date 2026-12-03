@@ -24,6 +24,8 @@ pub struct Word {
     pub color: Rgba,
     pub anchor: String,
     pub base: String,
+    /// How the drawing turns them about their point (`paint::turn_of`).
+    pub turn: [f32; 4],
 }
 
 /// A drawing's picture: premultiplied RGBA, `w` × `h` device pixels, and its words.
@@ -672,6 +674,7 @@ pub fn picture(
                     color: c,
                     anchor: anchor.clone(),
                     base: base.clone(),
+                    turn: super::paint::turn_of(&[ts.sx, ts.ky, ts.kx, ts.sy, 0.0, 0.0]),
                 });
             }
             Op::Image { file: sha, r } => {

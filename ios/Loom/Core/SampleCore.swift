@@ -29,6 +29,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var liveViews = SampleLive()
     /// The person's apps, as `app.save` and `app.remove` change them (SampleWeft.swift).
     var apps: [JSON] = Sample.apps
+    /// `-weftThen`'s view, until it's on screen and starts changing (SampleWeft.swift).
+    var weftThen: String?
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -105,6 +107,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let i = args.firstIndex(of: "-weft") {
             let name = i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil
             messages["c_1", default: []] += Sample.weftTurns(name)
+            // `-weftThen` has it change as its script drew it once pressed, once it's on
+            // screen, for recordings of its motion.
+            if args.contains("-weftThen") { weftThen = name }
         }
         // `-shopCards` adds a turn of the Builder's with a package to install and one to
         // publish, each on its card, and `-shopCards installed` has the first installed,

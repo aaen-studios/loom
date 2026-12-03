@@ -58,7 +58,7 @@ fn view_in(m: Json) -> Json {
 
 // The view in `message` as the instance keeps it once its tree or its state has
 // `what` in it, within a minute.
-fn kept_with(app: mut Session, chat: String, message: String, what: str) -> Json ! Error {
+fn kept_with(app: mut Session, chat: String, message: String, what: String) -> Json ! Error {
     var tries = 0
     loop {
         let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat.copy()).done())
@@ -72,6 +72,29 @@ fn kept_with(app: mut Session, chat: String, message: String, what: str) -> Json
         if tries > 600 { fail "the view in {message} never had {what}" }
         unsafe { sleep(100000000) }
     }
+}
+
+// What the gallery's moving views change to, as their scripts draw them once pressed,
+// for recordings of their motion on the iPhone (`-weftThen`): each its state, which
+// update_view sets, how long after the one before, and what its tree or state has once
+// it's drawn. The wheel lands on curry; the cabin trip packs, empties and starts again;
+// the boarding pass turns over.
+const THEN: str = #"
+{"wheel": [[1200, {"turn": 1920, "picked": -1, "spins": 1, "spinning": true}, "\"spinning\":true"],
+           [3300, {"turn": 1920, "picked": 2, "spins": 1, "spinning": false}, "\"picked\":2"]],
+ "assemble": [[2200, {"left": ["wool socks", "headlamp", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"headlamp\""],
+              [1100, {"left": ["wool socks", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"chocolate\""],
+              [1100, {"left": ["chocolate"]}, "\"left\":[\"chocolate\"]"],
+              [1300, {"left": []}, "\"left\":[]"],
+              [1600, {"left": ["wool socks", "matches", "headlamp", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"matches\""]],
+ "tilt": [[2500, {"turns": 1}, "\"turns\":1"]]
+}
+"#
+
+// View `id` in `message` as its script draws `state`, once the instance keeps it.
+fn changed_to(app: mut Session, chat: String, cid: String, message: String, id: String, state: Json, what: String) -> Json ! Error {
+    _ = try say(mut app, chat.copy(), cid, "/mcp update_view {Obj.new().s("id", id).j("state", state).done()}")
+    return try kept_with(mut app, chat, message, what)
 }
 
 fn run(i: Instance, out: String) ! Error {
@@ -91,6 +114,7 @@ fn run(i: Instance, out: String) ! Error {
         if name.ends_with(".weft") { names.push(name.copy()) }
     }
     names.sort()
+    let thens = try json.parse(String(THEN))
     var views = List<Json>()
     var n = 0
     for name in names {
@@ -124,7 +148,22 @@ fn run(i: Instance, out: String) ! Error {
             v = try kept_with(mut app, chat.copy(), message.copy(), "Moss wins")
         }
         println("ok    {name}")
-        views.push(Obj.new().s("name", name[..name.len() - 5].copy()).j("view", v).done())
+        let short = name[..name.len() - 5].copy()
+        var entry = Obj.new().s("name", short.copy()).j("view", v)
+        if let Json.Array(steps) = thens.get(short.copy()) ?? Json.Null {
+            var then = List<Json>()
+            var k = 0
+            for step in steps {
+                k += 1
+                let Json.Array(parts) = step else continue
+                let what = parts[2].as_str() ?? String()
+                let changed = try changed_to(mut app, chat.copy(), "c_{n}_{k}", message.copy(), id.copy(), parts[1].copy(), what)
+                then.push(Obj.new().j("after", parts[0].copy()).j("state", at(changed.copy(), "state")).j("tree", at(changed, "tree")).done())
+            }
+            println("      {short} then: {then.len()}")
+            entry = entry.j("then", Json.Array(then))
+        }
+        views.push(entry.done())
     }
     app.close()
     try fs.write_text(out, json.pretty(Json.Array(views), 1))

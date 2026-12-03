@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 41)
+        #expect(all.count == 43)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -110,6 +110,202 @@ struct WeftTreeTests {
         // A chart of columns still goes by how far across.
         let cols = try #require(WChart(["kind": "bar", "tips": [["at": .number(0.25), "title": "a", "values": []], ["at": .number(0.75), "title": "b", "values": []]]]))
         #expect(WPlot.tip(cols, 0.1, 0.8) == 0)
+    }
+}
+
+@MainActor
+struct WeftMotionTests {
+    @Test func aSpringTakesItsOwnTime() {
+        // As design/weft.js and the desktop work it out.
+        let s = WEase.spring(170, 26)
+        #expect(s.lasting(150) == 702)
+        #expect(WEase.ease.lasting(150) == 150)
+        #expect(s.at(0) == 0 && s.at(1) == 1)
+        #expect(abs(s.at(0.99) - 1) < 0.01)
+        // A loose one overshoots and comes back; a critically damped one doesn't.
+        let loose = WEase.spring(300, 8)
+        #expect((1..<100).contains { loose.at(Double($0) / 100) > 1.05 })
+        let calm = WEase.spring(100, 20)
+        #expect((1..<100).allSatisfy { calm.at(Double($0) / 100) <= 1 })
+        #expect(WEase.spring(1, 0).lasting(0) == 2000)
+    }
+
+    @Test func readsTheRestOfMotion() throws {
+        let s = WStyle([
+            "tr": ["props": ["size", "layout"], "ms": 999, "ease": ["spring": [170, 26]]],
+            "enter": ["fade": 0, "rotate": -90, "blur": 4, "delay": 120, "ease": ["bezier": [.number(0.2), 0, 0, 1]]],
+            "exit": ["fade": 0, "scale": .number(0.95), "y": 8],
+            "hue": 45,
+        ])
+        let tr = try #require(s.tr)
+        #expect(tr.size && tr.layout && !tr.colors && tr.changes)
+        #expect(tr.ms == 702)
+        #expect(WStyle(["tr": ["props": ["layout"]]]).tr?.changes == false)
+        let e = try #require(s.enter)
+        #expect(e.rotate == -90 && e.blur == 4 && e.delay == 120 && e.ms == 200)
+        #expect(e.ease == WEase(x1: 0.2, y1: 0, x2: 0, y2: 1))
+        #expect(e.raw(60) < 0 && e.raw(220) == 0.5)
+        let x = try #require(s.exit)
+        #expect(x.fade == 0 && x.scale == 0.95 && x.y == 8 && x.ms == 150 && x.ease == .easeIn)
+        #expect(s.hue == 45)
+        // A curve that isn't one, and a name that isn't, are as it'd be without them.
+        for bad: JSON in [["bezier": [2, 0, 0, 1]], "wobbly", ["spring": [1]]] {
+            #expect(WStyle(["tr": ["ease": bad]]).tr?.ease == .ease)
+        }
+        // A press over a style keeps its exit and hue where it says none.
+        #expect(s.with(WStyle(["opacity": .number(0.5)])).exit == s.exit)
+    }
+
+    @Test func keyframesTurnPaintAndDraw() {
+        let k = WKey.all(["glow": [
+            [0, ["hue": 0, "bg": ["linear": 90, "stops": [[0, "#ff0000"], [1, "#0000ff"]]]]],
+            [1, ["hue": 180, "blur": 2, "draw": .number(1.5), "ease": "out", "bg": ["linear": 180, "stops": [[0, "#00ff00"], [1, "#0000ff"]]]]],
+        ]])["glow"] ?? []
+        #expect(k.count == 2)
+        #expect(keyTrack(k, { $0.hue }, own: 0, 0.5, .linear, lerp) == 90)
+        #expect(k[1].blur == 2 && k[1].draw == 1 && k[1].ease == .easeOut)
+        let ink = { (c: WColor?) -> [Double]? in
+            guard case .rgba(let n)? = c else { return nil }
+            return [Double((n >> 24) & 0xff) / 255, Double((n >> 16) & 0xff) / 255, Double((n >> 8) & 0xff) / 255, Double(n & 0xff) / 255]
+        }
+        // A gradient eases to the next one stop by stop.
+        guard let a = k[0].bg, let b = k[1].bg, case .linear(let angle, let stops) = mixPaint(a, b, 0.5, ink) else {
+            Issue.record("not a gradient")
+            return
+        }
+        #expect(angle == 135 && stops.count == 2)
+        #expect(ink(stops[0].color) == [128.0 / 255, 128.0 / 255, 0, 1])
+        // A colour and a gradient change halfway.
+        #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.4, ink) == .color(.rgba(0xff00_00ff)))
+        #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.6, ink) == a)
+    }
+
+    @Test func playsLoomsOwnAnimations() {
+        for name in ["spin", "spin-slow", "pulse", "bounce", "ping", "shimmer", "pop", "float", "wiggle", "shake", "twinkle", "draw"] {
+            #expect(WKey.own(name) != nil, "\(name)")
+        }
+        #expect(WKey.own("jiggle") == nil)
+        func at(_ name: String, _ get: (WKey) -> Double?, _ own: Double, _ p: Double) -> Double? {
+            keyTrack(WKey.own(name) ?? [], get, own: own, p, .linear, lerp)
+        }
+        #expect(at("pop", { $0.opacity }, 1, 0) == 0)
+        #expect(at("pop", { $0.scale?[0] }, 1, 0.5) == 0.75)
+        #expect(at("float", { $0.ty?[0] }, 0, 0.5) == -6)
+        #expect(at("wiggle", { $0.rotate }, 0, 0.5) == 3)
+        #expect(at("shake", { $0.tx?[0] }, 0, 0.2) == -4)
+        #expect(at("shake", { $0.tx?[0] }, 0, 1) == 0)
+        #expect(abs((at("twinkle", { $0.opacity }, 1, 0.5) ?? 0) - 0.35) < 1e-9)
+        #expect(at("draw", { $0.draw }, 1, 0.25) == 0.25)
+        // Through its delay it shows its first frame, or its last when it plays backwards.
+        let a = WAnim(["name": "pop", "ms": 400, "delay": 300])
+        #expect(a?.phase(100) == 0)
+        let back = WAnim(["name": "pop", "ms": 400, "delay": 300, "dir": "reverse"])
+        #expect(back?.phase(100) == 1 && back?.phase(400) == 0.75)
+    }
+
+    @Test func aChangeEasesFromWhereItWas() throws {
+        let tr = try #require(WTr(["props": ["opacity", "transform"], "ms": 100, "ease": "linear", "delay": 20]))
+        var from = WStyle(["opacity": 0]), to = WStyle(["opacity": 1])
+        from.tf = WTf()
+        to.tf = { var t = WTf(); t.rotate = 1980; return t }()
+        let ctx = WCtx(theme: WTheme(dark: false, tint: .blue), width: 300, text: WText(fg: .black), ui: WeftUi(), keyframes: [:], files: [:], still: false)
+        let t0 = Date.now
+        let tw = WTween(from: WSnap(from, ctx), to: WSnap(to, ctx), start: t0, tr: tr)
+        #expect(tw.at(t0.addingTimeInterval(0.01), still: false).0 == tw.from)
+        let (half, going) = tw.at(t0.addingTimeInterval(0.07), still: false)
+        #expect(going && abs(half.opacity - 0.5) < 0.02)
+        // A turn of many turns goes all the way round.
+        #expect(abs(half.tf.rotate - 990) < 40)
+        // With less motion, its transform is where it ends at once, its opacity eases.
+        let still = tw.at(t0.addingTimeInterval(0.07), still: true).0
+        #expect(still.tf.rotate == 1980 && abs(still.opacity - 0.5) < 0.02)
+        #expect(tw.at(t0.addingTimeInterval(0.2), still: false) == (tw.to, false))
+        // The view keeps one change for each node, started again when it changes.
+        let ui = ctx.ui
+        let first = ui.tween("n1", WSnap(from, ctx), tr, still: false)
+        #expect(first.start == nil)
+        let next = ui.tween("n1", WSnap(to, ctx), tr, still: false)
+        #expect(next.start != nil && next.from == WSnap(from, ctx))
+        // Widths ease, pixels to pixels.
+        let size = WResize(from: [.px(100), .full], to: [.px(200), .px(10)], start: t0, tr: tr)
+        let (wh, _) = size.at(t0.addingTimeInterval(0.07), still: false)
+        guard case .px(let w)? = wh[0] else {
+            Issue.record("not pixels")
+            return
+        }
+        #expect(abs(w - 150) < 0.01 && wh[1] == .px(10))
+    }
+
+    @Test func aNodeWithLayoutEasesToItsNewPlace() throws {
+        let tr = try #require(WTr(["props": ["layout"], "ms": 100, "ease": "linear"]))
+        let t0 = Date.now
+        let at = { (ms: Double) in t0.addingTimeInterval(ms / 1000) }
+        let f = WFlip()
+        // Where it's first laid out, it stays; moved without the tree changing, it jumps.
+        #expect(!f.place(CGPoint(x: 0, y: 0), turn: 1, now: at(0), tr: tr, still: false))
+        #expect(!f.place(CGPoint(x: 0, y: 10), turn: 1, now: at(5), tr: tr, still: false))
+        // Moved 40 down by a change, it shows where it was, then eases there.
+        #expect(f.place(CGPoint(x: 0, y: 50), turn: 2, now: at(10), tr: tr, still: false))
+        #expect(f.offset(at(10), tr).0.height == -40)
+        #expect(abs(f.offset(at(60), tr).0.height + 20) < 0.5)
+        // Moved again halfway, it carries on from where it shows.
+        #expect(f.place(CGPoint(x: 0, y: 70), turn: 3, now: at(60), tr: tr, still: false))
+        #expect(abs(f.offset(at(60), tr).0.height + 40) < 0.5)
+        #expect(!f.offset(at(200), tr).1)
+        // With less motion, it jumps.
+        #expect(!f.place(CGPoint(x: 0, y: 0), turn: 4, now: at(300), tr: tr, still: true))
+    }
+
+    @Test func whatLeavesWithAnExitIsDrawnWhereItWas() throws {
+        let exit: JSON = ["exit": ["fade": 0]]
+        let old = try #require(WNode.read(box("n0", [
+            box("kgone", [box("kgone.0", [], s: exit)], s: ["exit": ["fade": 0, "x": 16], "anim": ["name": "spin"], "enter": ["fade": 0]]),
+            box("kstays", [], s: exit),
+            box("n1", [box("kplain", [])]),
+        ])))
+        let gone = goneWithExits(old, ["n0", "kstays", "n1"])
+        // Only the outermost that leaves with an exit; what's in it goes with it, and one
+        // without an exit just goes.
+        #expect(gone.map(\.id) == ["kgone"])
+        let g = ghostly(gone[0])
+        #expect(g.s.exit == nil && g.s.enter == nil && g.s.anim == nil && g.c[0].s.exit == nil)
+        // The view starts it leaving where it was last drawn, and drops it once its exit
+        // has played, or when it comes back.
+        let ui = WeftUi()
+        #expect(ui.changed(old, rev: 0) == 1)
+        ui.exits["kgone"] = WWas(at: CGRect(x: 4, y: 8, width: 100, height: 20), text: WText(fg: .black), persp: 0)
+        let now = try #require(WNode.read(box("n0", [box("kstays", [], s: exit), box("n1", [box("kplain", [])])])))
+        #expect(ui.changed(now, rev: 1) == 2)
+        #expect(ui.changed(now, rev: 1) == 2)
+        let ghost = try #require(ui.leaving.first)
+        #expect(ghost.id == "kgone" && ghost.at.minY == 8 && ghost.exit.x == 16)
+        #expect(ghost.k(ghost.start.addingTimeInterval(0.075)) != nil)
+        #expect(ghost.k(ghost.start.addingTimeInterval(0.2)) == nil)
+        #expect(ui.exits["kgone"] == nil)
+        _ = ui.changed(old, rev: 2)
+        #expect(ui.leaving.isEmpty)
+        // As it leaves, it moves as far as its exit says.
+        var s = WStyle()
+        enteredBy(&s, try #require(WEnter(["x": 10, "y": -8, "rotate": 90, "scale": .number(0.5), "blur": 4])), 0.5)
+        #expect(s.tf?.tx[0] == 5 && s.tf?.ty[0] == -4 && s.tf?.rotate == 45 && s.tf?.scale == [0.75, 0.75] && s.blur == 2)
+        // One whose exit has played is done with at the next change.
+        ui.leaving = [WGhost(node: ghostly(gone[0]), exit: ghost.exit, at: ghost.at, text: ghost.text, persp: 0, start: .now.addingTimeInterval(-1))]
+        _ = ui.changed(now, rev: 3)
+        #expect(ui.leaving.isEmpty)
+    }
+
+    @Test func aStaggerCountsOnlyWhatComesWithIt() throws {
+        let enter: JSON = ["enter": ["fade": 0, "stagger": 70]]
+        let three = try #require(WNode.read(box("n0", ["ka", "kb", "kc"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        let four = try #require(WNode.read(box("n0", ["ka", "kb", "kc", "kd"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        // All of it at first: one after another, what doesn't enter not counted.
+        let ui = WeftUi()
+        _ = ui.changed(three, rev: 0)
+        #expect(ui.ranks == ["ka": 0, "kb": 70, "kc": 140])
+        // One added after the rest came in comes at once.
+        for id in ["ka", "kb", "kc"] { _ = ui.firstSeen(id, entrance: true) }
+        _ = ui.changed(four, rev: 1)
+        #expect(ui.ranks == ["kd": 0])
     }
 }
 
