@@ -1798,6 +1798,9 @@ enum ViewItem: Equatable, Sendable {
     case unmute
     /// For a live view, what its own menu has (LiveViews.swift), for its routine `id`.
     case live(LiveItem, id: String)
+    /// For a view with reminders: a submenu of them, each with when it comes, which a
+    /// tap stops (docs/weft-spec.md, "Reminders").
+    case reminders
 
     var title: String {
         switch self {
@@ -1807,6 +1810,7 @@ enum ViewItem: Equatable, Sendable {
         case .mute: "Mute"
         case .unmute: "Unmute"
         case .live(let item, _): item.title
+        case .reminders: "Reminders"
         }
     }
 
@@ -1818,6 +1822,7 @@ enum ViewItem: Equatable, Sendable {
         case .mute: "speaker.slash"
         case .unmute: "speaker.wave.2"
         case .live(let item, _): item.icon
+        case .reminders: "bell"
         }
     }
 
@@ -1835,7 +1840,7 @@ enum ViewItem: Equatable, Sendable {
     /// What the menu of `view` has, in order, nil being a line between two groups: for a
     /// live view, its badge being `live`, its own items first; then Save as app… for a
     /// view that isn't one; and with sounds, Mute after a line, or Unmute where the person
-    /// `muted` it here.
+    /// `muted` it here; with reminders, Reminders after them.
     static func items(_ view: WeftView, muted: Bool = false, live: LiveBadge? = nil, now: Date = .now) -> [ViewItem?] {
         var out: [ViewItem?] = []
         if let live {
@@ -1844,7 +1849,10 @@ enum ViewItem: Equatable, Sendable {
         }
         out += [.copyPicture, .savePicture]
         if view.app == nil { out.append(.saveApp) }
-        if !view.sounds.isEmpty || !view.seqs.isEmpty { out += [nil, muted ? .unmute : .mute] }
+        let sounds = !view.sounds.isEmpty || !view.seqs.isEmpty
+        if sounds || !view.reminders.isEmpty { out.append(nil) }
+        if sounds { out.append(muted ? .unmute : .mute) }
+        if !view.reminders.isEmpty { out.append(.reminders) }
         return out
     }
 
@@ -2004,7 +2012,25 @@ struct WeftInChat: View {
     private func viewItems(_ view: WeftView, badge: LiveBadge?, key: String) -> some View {
         if let messageMenu {
             ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
-                if let item {
+                if item == .reminders {
+                    // Each with when it comes; a tap stops it.
+                    Menu {
+                        ForEach(view.reminders) { r in
+                            Button(role: .destructive) {
+                                session.unremind(message: message, view: view.id, reminder: r.id)
+                            } label: {
+                                Label {
+                                    Text(r.text)
+                                    Text(r.when())
+                                } icon: {
+                                    Image(systemName: "bell.slash")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(ViewItem.reminders.title, systemImage: ViewItem.reminders.icon)
+                    }
+                } else if let item {
                     Button(role: item.destructive ? .destructive : nil) {
                         if case .saveApp = item {
                             name = ViewItem.appName(view.title)

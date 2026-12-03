@@ -57,6 +57,9 @@ pub struct View {
     pub asks: Vec<Ask>,
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     pub stopped: Option<String>,
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md,
+    /// "Reminders").
+    pub reminders: Vec<Reminder>,
     /// Its tree as it came, which a frame's changes apply to.
     raw: Arc<Value>,
     /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
@@ -279,6 +282,7 @@ impl View {
             outside: v.get("outside").and_then(Value::as_bool) == Some(true),
             asks: asks(v.get("asks")),
             stopped: stopped(v),
+            reminders: reminders(v.get("reminders")),
             app: AppOf::of(v),
             dark: match v.get("scheme").and_then(Value::as_str) {
                 Some("dark") => Some(true),
@@ -370,6 +374,11 @@ impl View {
             } else {
                 self.stopped.clone()
             },
+            // A change of its reminders says all of them.
+            reminders: match f.get("reminders") {
+                Some(r) => reminders(Some(r)),
+                None => self.reminders.clone(),
+            },
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -400,6 +409,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -427,6 +437,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live,
@@ -528,6 +539,33 @@ fn asks(v: Option<&Value>) -> Vec<Ask> {
                 often: text(x, "often"),
             })
             .filter(|x| !x.host.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminder {
+    pub id: String,
+    pub at: i64,
+    pub every: String,
+    pub text: String,
+}
+
+fn reminders(v: Option<&Value>) -> Vec<Reminder> {
+    match v {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| Reminder {
+                id: text(x, "id"),
+                at: x.get("at").and_then(Value::as_i64).unwrap_or(0),
+                every: text(x, "every"),
+                text: text(x, "text"),
+            })
+            .filter(|x| !x.id.is_empty())
             .collect(),
         _ => Vec::new(),
     }

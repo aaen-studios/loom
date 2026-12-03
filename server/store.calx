@@ -352,6 +352,12 @@ CREATE TABLE IF NOT EXISTS code_tools (
     sig TEXT NOT NULL, used INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user, agent, path));
 -- What's new: the newest release each person hid its notes for (server/whatsnew.calx).
 CREATE TABLE IF NOT EXISTS whatsnew (user TEXT PRIMARY KEY, seen TEXT NOT NULL);
+-- Views' reminders (server/reminders.calx): each by its person, its place (the app it's
+-- of, or its message and view) and its id, with when it's due next.
+CREATE TABLE IF NOT EXISTS view_reminders (
+    user TEXT NOT NULL REFERENCES users(id), place TEXT NOT NULL, id TEXT NOT NULL,
+    due INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (user, place, id));
+CREATE INDEX IF NOT EXISTS view_reminders_due ON view_reminders (due);
 "#
 
 /// What search marks a matched word with, before and after.
@@ -3138,6 +3144,48 @@ impl Store {
     }
 
     // Every routine due by `time`, with whose it is, soonest first.
+    // --- Views' reminders (server/reminders.calx) ---
+
+    // Keeps a reminder of `user`'s view at `place`, due at `due`, in the place of
+    // one with its id.
+    pub fn put_reminder(self, user: String, place: String, id: String, due: i64, kept: Json) ! Error {
+        _ = try self.db.execute(String("INSERT INTO view_reminders (user, place, id, due, json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user, place, id) DO UPDATE SET due = excluded.due, json = excluded.json"), [t(user), t(place), t(id), Value.Int(due), t("{kept}")])
+    }
+
+    // Takes a reminder away: whether there was one.
+    pub fn delete_reminder(self, user: String, place: String, id: String) -> bool ! Error {
+        return try self.db.execute(String("DELETE FROM view_reminders WHERE user = ? AND place = ? AND id = ?"), [t(user), t(place), t(id)]) > 0
+    }
+
+    // Takes every reminder of a place away, as its view or app goes.
+    pub fn delete_reminders(self, user: String, place: String) ! Error {
+        _ = try self.db.execute(String("DELETE FROM view_reminders WHERE user = ? AND place = ?"), [t(user), t(place)])
+    }
+
+    // The reminders of a place, soonest first.
+    pub fn reminders(self, user: String, place: String) -> List<Json> ! Error {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT json FROM view_reminders WHERE user = ? AND place = ? ORDER BY due, id"), [t(user), t(place)]) {
+            if let ok(j) = parse(text(r[0].copy())) { out.push(j) }
+        }
+        return out
+    }
+
+    // How many reminders `user` has, in all their views.
+    pub fn reminder_count(self, user: String) -> i64 ! Error {
+        let r = try self.db.query_one(String("SELECT count(*) FROM view_reminders WHERE user = ?"), [t(user)]) else return 0
+        return int(r[0].copy())
+    }
+
+    // The reminders due by `time`, soonest first, at most `most`: whose, where, and each.
+    pub fn due_reminders(self, time: i64, most: i64) -> List<(String, String, Json)> ! Error {
+        var out = List<(String, String, Json)>()
+        for r in try self.db.query(String("SELECT user, place, json FROM view_reminders WHERE due <= ? ORDER BY due LIMIT ?"), [Value.Int(time), Value.Int(most)]) {
+            if let ok(j) = parse(text(r[2].copy())) { out.push((text(r[0].copy()), text(r[1].copy()), j)) }
+        }
+        return out
+    }
+
     pub fn due_routines(self, time: i64) -> List<(String, Json)> ! Error {
         var out = List<(String, Json)>()
         for r in try self.db.query(String("SELECT user, json FROM routines WHERE next > 0 AND next <= ? ORDER BY next"), [Value.Int(time)]) {
@@ -3529,7 +3577,7 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "view_reminders", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
@@ -5404,4 +5452,42 @@ fn saved_weft_apps_are_kept_by_person_oldest_first() {
     assert(s.weft_apps(a.id.copy())!.len() == 1)
     _ = s.remove_user(a.id.copy())!
     assert(s.weft_apps(a.id.copy())!.len() == 0)
+}
+
+@test
+fn views_reminders_are_kept_by_place_and_found_when_due() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let b = s.add_user(String("b"), String("password1"), "member")!
+    s.put_reminder(a.id.copy(), String("msg_1 timer"), String("tea"), 300, Obj.new().s("id", String("tea")).i("at", 300).done())!
+    s.put_reminder(a.id.copy(), String("msg_1 timer"), String("break"), 100, Obj.new().s("id", String("break")).i("at", 100).done())!
+    s.put_reminder(a.id.copy(), String("app app_2"), String("habit"), 200, Obj.new().s("id", String("habit")).done())!
+    s.put_reminder(b.id.copy(), String("msg_9 v"), String("x"), 50, Obj.new().s("id", String("x")).done())!
+    // Setting one by its id again moves it.
+    s.put_reminder(a.id.copy(), String("msg_1 timer"), String("tea"), 400, Obj.new().s("id", String("tea")).i("at", 400).done())!
+    let mine = s.reminders(a.id.copy(), String("msg_1 timer"))!
+    assert(mine.len() == 2 and str_at(mine[0].copy(), "id") == some(String("break")) and int_at(mine[1].copy(), "at") == some(400))
+    assert(s.reminder_count(a.id.copy())! == 3 and s.reminder_count(b.id.copy())! == 1)
+    let due = s.due_reminders(250, 10)!
+    assert(due.len() == 3 and due[0].1 == "msg_9 v" and due[1].1 == "msg_1 timer" and due[2].1 == "app app_2")
+    assert(s.delete_reminder(a.id.copy(), String("msg_1 timer"), String("break"))! and not s.delete_reminder(a.id.copy(), String("msg_1 timer"), String("break"))!)
+    s.delete_reminders(a.id.copy(), String("app app_2"))!
+    assert(s.reminder_count(a.id.copy())! == 1)
+    _ = s.remove_user(b.id.copy())!
+    assert(s.due_reminders(1000, 10)!.len() == 1)
+}
+
+@test
+fn a_device_says_its_language_and_the_newest_s_is_the_person_s() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let (old, _) = s.add_device(a.id.copy(), String("Desk PC"), String("windows"), String("Europe/Oslo"))!
+    assert(s.device_clock(old.id.copy())! == (String("Europe/Oslo"), String()))
+    s.update_device_locale(old.id.copy(), String("nb-NO"))!
+    assert(s.user_clock(a.id.copy())! == (String("Europe/Oslo"), String("nb-NO")))
+    let (phone, _) = s.add_device(a.id.copy(), String("Phone"), String("ios"), String("America/New_York"))!
+    // The phone hasn't said its language: the person's is the PC's still.
+    assert(s.user_clock(a.id.copy())!.1 == "nb-NO")
+    s.update_device_locale(phone.id.copy(), String("en-US"))!
+    assert(s.device_clock(phone.id.copy())! == (String("America/New_York"), String("en-US")))
 }

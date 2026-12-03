@@ -1,0 +1,253 @@
+module server.reminders
+
+// A view's reminders (docs/weft-spec.md, "Reminders"): a time it notifies its
+// person, while it's off screen, with words of its own, once or every day,
+// weekday or week at a time on their clock. The instance keeps them, by the
+// view or the app they're of, fires each when it's due as an agent's notify,
+// and runs the view's onReminder then. What's here reads what a view asks
+// for and works out when; server/instance.calx keeps and fires them.
+import std.json.{Json}
+import std.time.{DateTime, TimeZone, Timestamp}
+import shared.obj.{Obj, at, int_at, str_at}
+import server.routines
+
+// The most reminders a view has, and a person, and how far ahead one may be.
+pub const VIEW_MOST: usize = 20
+pub const PERSON_MOST: i64 = 200
+pub const AHEAD_MS: i64 = 31622400000
+// A view notifies at most once a minute; one due sooner waits its turn.
+pub const GAP_MS: i64 = 60000
+// The most of a reminder's words, and of its id.
+pub const TEXT_MOST: usize = 200
+pub const ID_MOST: usize = 40
+// How often each `every` comes round.
+pub const EVERIES: str = "day weekday week"
+
+// A reminder as a view asks for it: `id` (made up when it gives none), its
+// words, when it's first due (Unix ms), and for one that comes again, `every`
+// and the time of day on the person's clock, "HH:MM".
+pub struct Asked {
+    pub id: String
+    pub text: String
+    pub at: i64
+    pub every: String
+    pub clock: String
+}
+
+// A length of time as a view writes it, `90s`, `25m`, `2h`, `1h30m`, `2d`, or
+// a number of seconds, in ms: none for one that isn't.
+pub fn span_of(v: Json) -> i64? {
+    if let n = v.as_f64() {
+        if n <= 0.0 { return none }
+        return some(i64.round(n * 1000.0))
+    }
+    let s = (v.as_str() ?? String()).trim().to_lower_root().replace(" ", "")
+    if s.len() == 0 { return none }
+    var total: i64 = 0
+    var digits = String()
+    for r in s.runes() {
+        if (r >= '0' and r <= '9') or r == '.' {
+            digits.push(r)
+            continue
+        }
+        let n = f64.parse(digits.copy()) else return none
+        let unit: i64 = if r == 's' { 1000 } else if r == 'm' { 60000 } else if r == 'h' { 3600000 } else if r == 'd' { 86400000 } else { return none }
+        total += i64.round(n * f64.nearest(unit))
+        digits = String()
+    }
+    if digits.len() > 0 {
+        let n = f64.parse(digits) else return none
+        total += i64.round(n * 1000.0)
+    }
+    if total <= 0 { return none }
+    return some(total)
+}
+
+// "HH:MM" on a 24-hour clock, as its minute of the day, or none.
+fn minute_of(t: String) -> i64? {
+    let parts = t.trim().split(":")
+    if parts.len() != 2 or parts[0].len() == 0 or parts[0].len() > 2 or parts[1].len() != 2 { return none }
+    let h = i64.parse(parts[0].copy()) else return none
+    let m = i64.parse(parts[1].copy()) else return none
+    if h < 0 or h > 23 or m < 0 or m > 59 { return none }
+    return some(h * 60 + m)
+}
+
+fn hh_mm(minute: i64) -> String {
+    let h = minute / 60
+    let m = minute % 60
+    return "{if h < 10 { "0" } else { "" }}{h}:{if m < 10 { "0" } else { "" }}{m}"
+}
+
+// The schedule a reminder that comes again keeps, as a routine's: `every`
+// day, weekday or week (on `weekday`, 0 for Monday) at `clock`.
+fn schedule_of(every: String, clock: String, weekday: i64) -> Json {
+    let days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    var o = Obj.new().j("times", Json.Array([Json.Str(clock.copy())]))
+    if every == "weekday" {
+        var ds = List<Json>()
+        for d in days[..5] { ds.push(Json.Str(String(d))) }
+        o = o.j("days", Json.Array(ds))
+    } else if every == "week" {
+        o = o.j("days", Json.Array([Json.Str(String(days[usize.wrap(u64.wrap(weekday.max(0).min(6)))]))]))
+    }
+    return o.done()
+}
+
+// When a reminder that comes again is due next after `after`, on the clock `tz`.
+pub fn next_of(every: String, clock: String, weekday: i64, tz: String, after: i64) -> i64 {
+    let s = routines.read(schedule_of(every, clock, weekday)) else return after + 86400000
+    return routines.next(s, tz, after, 60000)
+}
+
+fn zone_of(tz: String) -> TimeZone {
+    return TimeZone.named(tz) ?? TimeZone.utc()
+}
+
+// The weekday a moment falls on, on the clock `tz`: 0 for Monday.
+pub fn weekday_at(t: i64, tz: String) -> i64 {
+    return i64(zone_of(tz).date_time(Timestamp { unix_ms: t }).weekday())
+}
+
+// A time a view gives as `at`: "HH:MM", its next on the person's clock; an ISO
+// time with its offset; or one without, on the person's clock. None for one
+// that isn't one of those.
+fn time_of(at_: String, now: i64, tz: String) -> i64? {
+    let s = at_.trim().copy()
+    if let m = minute_of(s.copy()) {
+        let zone = zone_of(tz)
+        var day = zone.date_time(Timestamp { unix_ms: now })
+        day.hour = i32.wrap(m / 60)
+        day.minute = i32.wrap(m % 60)
+        day.second = 0
+        day.milli = 0
+        let today = zone.timestamp(day).unix_ms
+        if today > now { return some(today) }
+        return some(zone.timestamp(day.add_days(1)).unix_ms)
+    }
+    if let t = Timestamp.parse_iso(s.copy()) { return some(t.unix_ms) }
+    if let d = DateTime.parse_iso(s) { return some(zone_of(tz).timestamp(d).unix_ms) }
+    return none
+}
+
+// What act("remind", value) asks for, at `now`, on the person's clock `tz`, or
+// why it can't be: `id` and `text`, and `in`, `at`, or `every` with `at`.
+pub fn asked(value: Json, now: i64, tz: String, made_id: String) -> Asked ! Error {
+    let Json.Object(_) = value else fail "remind takes \{in: \"25m\", text: \"Time for a break\"\}, \{at: \"20:00\", text\} or \{every: \"day\", at: \"20:00\", text\}"
+    let text = (str_at(value.copy(), "text") ?? String()).trim().copy()
+    if text.len() == 0 { fail "a reminder needs its words, as text: \"Time for a break\"" }
+    if text.len() > TEXT_MOST { fail "a reminder's text is {TEXT_MOST} bytes at most" }
+    var id = (str_at(value.copy(), "id") ?? String()).trim().copy()
+    if id.len() == 0 { id = made_id.copy() }
+    if id.len() > ID_MOST { fail "a reminder's id is {ID_MOST} bytes at most" }
+    let every = (str_at(value.copy(), "every") ?? String()).trim().to_lower_root().copy()
+    let after = value.get(String("in")) ?? Json.Null
+    let at_ = str_at(value.copy(), "at") ?? String()
+    if every.len() > 0 {
+        if not EVERIES.split(" ").contains(every.copy()) { fail "every is day, weekday or week, not {every}" }
+        let m = minute_of(at_.copy()) else fail "every \"{every}\" needs at, a time of day on the person's clock: \"20:00\""
+        let clock = hh_mm(m)
+        // A weekly one comes on the day it's first due: the next that shows `at`.
+        let first = next_of(if every == "week" { String("day") } else { every.copy() }, clock.copy(), 0, tz.copy(), now)
+        return Asked { id: id, text: text, at: first, every: every, clock: clock }
+    }
+    var when: i64 = 0
+    if after != Json.Null {
+        let span = span_of(after) else fail "in is how long from now: \"90s\", \"25m\", \"2h\", or a number of seconds"
+        when = now + span
+    } else if at_.len() > 0 {
+        let t = time_of(at_.copy(), now, tz) else fail "at is a time: \"20:00\" on the person's clock, or \"2026-12-24T18:00\""
+        when = t
+    } else {
+        fail "remind needs when: in (\"25m\"), at (\"20:00\") or every (\"day\") with at"
+    }
+    if when <= now { fail "that time has gone: a reminder is for later" }
+    if when - now > AHEAD_MS { fail "a reminder is at most a year ahead" }
+    return Asked { id: id, text: text, at: when, every: String(), clock: String() }
+}
+
+// A reminder as it's kept: what was asked, with where it's from and what to
+// say when it's due.
+pub fn kept(a: Asked, tz: String, made: i64) -> Json {
+    return Obj.new().s("id", a.id).s("text", a.text).i("at", a.at).s("every", a.every).s("clock", a.clock).i("weekday", weekday_at(a.at, tz.copy())).s("tz", tz).i("made", made).done()
+}
+
+// One kept reminder as the view, its script and the apps see it: {id, at,
+// every, text}, `every` "" for one that comes once.
+pub fn shown(r: Json) -> Json {
+    return Obj.new().s("id", str_at(r.copy(), "id") ?? String()).i("at", int_at(r.copy(), "at") ?? 0).s("every", str_at(r.copy(), "every") ?? String()).s("text", str_at(r, "text") ?? String()).done()
+}
+
+// When a kept reminder that's just fired is due again, or none for one that
+// came once.
+pub fn again(r: Json, now: i64) -> i64? {
+    let every = str_at(r.copy(), "every") ?? String()
+    if every.len() == 0 { return none }
+    let last = (int_at(r.copy(), "at") ?? now).max(now)
+    return some(next_of(every, str_at(r.copy(), "clock") ?? String("09:00"), int_at(r.copy(), "weekday") ?? 0, str_at(r, "tz") ?? String("UTC"), last))
+}
+
+// A reminder's place: the app it's of, or the view in its message.
+pub fn place_of(app: String, message: String, view: String) -> String {
+    if app.len() > 0 { return "app {app}" }
+    return "{message} {view}"
+}
+
+@test
+fn spans_are_read_as_a_view_writes_them() {
+    assert(span_of(Json.Str(String("90s"))) == some(90000))
+    assert(span_of(Json.Str(String("25m"))) == some(1500000))
+    assert(span_of(Json.Str(String("2h"))) == some(7200000))
+    assert(span_of(Json.Str(String("1h30m"))) == some(5400000))
+    assert(span_of(Json.Str(String("2d"))) == some(172800000))
+    assert(span_of(Json.Int(45)) == some(45000))
+    assert(span_of(Json.Str(String("soon"))) == none and span_of(Json.Str(String("0m"))) == none and span_of(Json.Int(-3)) == none)
+}
+
+@test
+fn a_reminder_is_for_later_on_the_person_s_clock() {
+    // 18:20 UTC on Saturday 5 December 2026, 19:20 in Oslo.
+    let now = Timestamp.parse_iso(String("2026-12-05T18:20:00Z"))!.unix_ms
+    let tea = asked(Obj.new().s("in", String("10m")).s("text", String("Tea's ready")).done(), now, String("Europe/Oslo"), String("r1"))!
+    assert(tea.at == now + 600000 and tea.id == "r1" and tea.every.len() == 0)
+    // 20:00 in Oslo is 19:00 UTC today; 08:00 is tomorrow's.
+    let evening = asked(Obj.new().s("at", String("20:00")).s("text", String("Log today's run")).s("id", String("habit")).done(), now, String("Europe/Oslo"), String("r2"))!
+    assert(evening.at == Timestamp.parse_iso(String("2026-12-05T19:00:00Z"))!.unix_ms and evening.id == "habit")
+    let morning = asked(Obj.new().s("at", String("08:00")).s("text", String("Stretch")).done(), now, String("Europe/Oslo"), String("r3"))!
+    assert(morning.at == Timestamp.parse_iso(String("2026-12-06T07:00:00Z"))!.unix_ms)
+    let christmas = asked(Obj.new().s("at", String("2026-12-24T18:00")).s("text", String("Presents")).done(), now, String("Europe/Oslo"), String("r4"))!
+    assert(christmas.at == Timestamp.parse_iso(String("2026-12-24T17:00:00Z"))!.unix_ms)
+    // Every weekday at 20:00: Monday's, as today is Saturday.
+    let daily = asked(Obj.new().s("every", String("weekday")).s("at", String("20:00")).s("text", String("Log it")).done(), now, String("Europe/Oslo"), String("r5"))!
+    assert(daily.at == Timestamp.parse_iso(String("2026-12-07T19:00:00Z"))!.unix_ms and daily.every == "weekday" and daily.clock == "20:00")
+    let r = kept(daily, String("Europe/Oslo"), now)
+    assert(again(r.copy(), daily.at + 1000) == some(Timestamp.parse_iso(String("2026-12-08T19:00:00Z"))!.unix_ms))
+    assert("{shown(r)}" == "\{\"id\":\"r5\",\"at\":{daily.at},\"every\":\"weekday\",\"text\":\"Log it\"\}")
+    let weekly = asked(Obj.new().s("every", String("week")).s("at", String("09:30")).s("text", String("Plan the week")).done(), now, String("Europe/Oslo"), String("r6"))!
+    assert(weekly.at == Timestamp.parse_iso(String("2026-12-06T08:30:00Z"))!.unix_ms)
+    assert(again(kept(weekly.copy(), String("Europe/Oslo"), now), weekly.at) == some(Timestamp.parse_iso(String("2026-12-13T08:30:00Z"))!.unix_ms))
+    assert(again(kept(tea, String("Europe/Oslo"), now), now) == none)
+}
+
+@test
+fn a_reminder_that_can_t_be_says_why() {
+    let now = Timestamp.parse_iso(String("2026-12-05T18:20:00Z"))!.unix_ms
+    for (value, why) in [
+        (Obj.new().s("in", String("10m")).done(), "needs its words"),
+        (Obj.new().s("text", String("x")).done(), "needs when"),
+        (Obj.new().s("in", String("soon")).s("text", String("x")).done(), "how long from now"),
+        (Obj.new().s("at", String("2026-12-01T10:00:00Z")).s("text", String("x")).done(), "has gone"),
+        (Obj.new().s("in", String("400d")).s("text", String("x")).done(), "a year ahead"),
+        (Obj.new().s("every", String("month")).s("at", String("10:00")).s("text", String("x")).done(), "day, weekday or week"),
+        (Obj.new().s("every", String("day")).s("text", String("x")).done(), "needs at"),
+        (Json.Str(String("10m")), "remind takes"),
+    ] {
+        let said = match asked(value, now, String("UTC"), String("r1")) {
+            ok(_) => String(),
+            err(e) => "{e}",
+        }
+        assert(said.contains(why), said)
+    }
+    assert(place_of(String("app_3"), String("msg_1"), String("v")) == "app app_3" and place_of(String(), String("msg_1"), String("v")) == "msg_1 v")
+    assert(at(Json.Null, "x") == Json.Null)
+}

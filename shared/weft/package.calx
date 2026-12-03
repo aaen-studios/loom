@@ -407,6 +407,7 @@ pub fn can_do(c: Caps) -> List<String> {
         if a == "routine" { out.push(String("Can run your agents' routines when you press its buttons")) }
         if a == "open" { out.push(String("Can open web pages when you press its links")) }
         if a == "copy" { out.push(String("Can copy to your clipboard when you press its buttons")) }
+        if a == "remind" { out.push(String("Can remind you later when you press its buttons")) }
     }
     if c.logic { out.push(String("Runs logic of its own, in a sandbox")) }
     if out.len() == 0 { out.push(String("Only draws: no actions, no data")) }

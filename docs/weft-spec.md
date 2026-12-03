@@ -441,8 +441,9 @@ What a view can make happen outside itself is a short list, each declared on the
 | `export` | Keeps a picture or a PDF of an element or the whole view as the person's file ([Export](#export)) | `act("export", {node: "art", name: "my art"})` from a click's handler |
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
+| `remind` | Notifies the person later, though no one has the view on screen; pressing the notification opens the view ([Reminders](#reminders)). `unremind` and `reminders` come with it | `<button action="remind" value={{"in": "10m", "text": "Tea's ready"}}>`, `act("remind", {every: "day", at: "20:00", text: "Log today's run", id: "habit"})` |
 
-- An action from a press is the person's: `open`, `copy`, `export` and `reply` work only from their click or key, never from a timer.
+- An action from a press is the person's: `open`, `copy`, `export`, `reply` and `remind` work only from their click or key, never from a timer.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
@@ -551,6 +552,18 @@ A view can name other agents of the person's that may act on it, besides its own
 - **An agent reads it** with `read_view` (`id`, `message`): its title, `rev` and `state`, its data's names and sizes, `data_errors`, what waits on the person's yes, the agents it names, and its logic's log and why it stopped.
 
 So noughts and crosses between Moss and Juniper is one view in Moss's reply (the gallery's `noughts-agents`): its script keeps the board and whose turn it is, each move wakes the other with `act("agent", …)`, and each plays with `view_call`.
+
+## Reminders
+
+A view can remind its person later, as a pomodoro, a tea timer or a habit tracker does, though no one has it on screen (the gallery's `pomodoro`).
+
+- **Setting one.** `act("remind", {in, text, id})` from a press, or `<button action="remind" value={…}>`. `in` is how long from now (`90s`, `25m`, `2h`, `1h30m`, `2d`, or seconds as a number); or `at`, a time: `"20:00"` is the next 20:00 on the person's clock, `"2026-12-24T18:00"` a day and time on it, and `"2026-12-24T18:00+01:00"` one with its own zone. `every` (`day`, `weekday` or `week`) with `at` comes again at that time, a weekly one on the weekday it first comes. `text` is what it says, 200 bytes at most. `id` names it, 40 bytes at most, `r1`, `r2`… when it's left out; setting one with an id the view has already moves that one. It resolves with the reminder as the view sees it, `{id, at, every, text}`, `at` in Unix ms.
+- **Stopping and listing.** `act("unremind", id)` stops one, and resolves with whether there was one; `act("reminders")` gives them all, soonest first. Neither needs a press.
+- **When it comes**, the person is notified as an agent's `notify` is: the agent's name and the view's title, then its words, in the activity log too. Pressing the notification opens the view in its reply, or the app it's of on its own. A view notifies once a minute at most, and one due sooner waits its turn. One that comes once is gone then; one with `every` is set for its next time.
+- **`onReminder`.** A script that exports `onReminder(r)` has it called with the reminder when it comes, in a Worker started for it when no one has the view on screen, so a pomodoro moves on to its break off screen. It can't set another from there, since only a press can.
+- **In the apps.** The view's menu has Reminders: each one with its words and when it comes ("Now" once its time has come and its notification waits its turn), which the person stops with × on the desktop or a tap on the iPhone, whatever the view declares.
+- **Limits.** 20 a view, 200 a person, a year ahead at most. A view that's gone, or an app that's removed, takes its reminders with it; a view saved as an app gives them to the app.
+- IR: a view with reminders has `reminders` ([weft-ir.md](weft-ir.md#the-view)). Protocol: `view.changed`'s `reminders`, `view.unremind`, and the `notify` event's `message`, `view` and `app` ([protocol.md, "Views"](../protocol/protocol.md#views)).
 
 ## Sound
 
@@ -891,6 +904,7 @@ file = "examples/budget.weft"
 | Sound | 32 sounds and 32 voices at once a view; a file 10 MB and 60 s; 4 sequencers of 8 tracks of 64 steps; `play` 60 a second |
 | Audio and video | 8 a view, 64 MB a file |
 | Files | 10 a pick, a drop or a paste, 25 MB each; `act("file")` reads 1 MB as words and a picture fit within 256 × 256, of the newest 200 a view was given |
+| Reminders | 20 a view and 200 a person, a year ahead at most; a view's notifications a minute apart |
 
 ## Examples
 

@@ -12493,6 +12493,14 @@ impl Model {
             "message": message, "view": view, "format": "png", "scheme": scheme}})
     }
 
+    /// Stops one of a view's reminders, from its menu (protocol.md, "Views",
+    /// `view.unremind`): the view says its reminders again once it has.
+    pub fn unremind(&mut self, message: &str, view: &str, reminder: &str) -> Value {
+        let id = self.id("app.unremind");
+        json!({"t": "cmd", "id": id, "name": "view.unremind", "args": {
+            "message": message, "view": view, "id": reminder}})
+    }
+
     /// The picture `view.export` made, or why it didn't: onto the clipboard, or
     /// fetched to be saved where the person picked.
     fn view_exported(&mut self, id: &str, f: &Value) {

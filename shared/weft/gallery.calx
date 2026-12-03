@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -1114,6 +1114,86 @@ pub fn source(name: String) -> str? {
 </script>
 </view>
 "#########)
+    }
+    if name == "pomodoro" {
+        return some(#"
+<view title="pomodoro" actions="remind">
+<script>
+  const FOCUS = 25 * 60000
+  const BREAK = 5 * 60000
+  const ROUNDS = 4
+  export const state = { phase: "idle", round: 1, ends: 0, now: Date.now(), plan: false }
+  setInterval(() => (state.now = Date.now()), 1000)
+  // What's still set, as the view starts: one stopped from its menu is gone.
+  act("reminders").then((all: { id: string }[]) => {
+    state.plan = all.some((r) => r.id === "plan")
+    if (state.phase === "focus" && !all.some((r) => r.id === "round")) state.phase = "idle"
+  })
+
+  const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+
+  async function focus() {
+    // A notification when the round's done, though the view isn't on screen.
+    const r = await act("remind", { in: "25m", text: "Time for a break", id: "round" })
+    Object.assign(state, { phase: "focus", ends: r.at })
+  }
+
+  async function stop() {
+    await act("unremind", "round")
+    Object.assign(state, { phase: "idle", ends: 0 })
+  }
+
+  async function plan() {
+    if (state.plan) await act("unremind", "plan")
+    else await act("remind", { every: "weekday", at: "09:00", text: "Plan the day", id: "plan" })
+    state.plan = !state.plan
+  }
+
+  // The round came to its end: a break, and the next round after it.
+  export function onReminder(r: { id: string; at: number }) {
+    if (r.id !== "round") return
+    Object.assign(state, { phase: "break", ends: r.at + BREAK, round: state.round % ROUNDS + 1 })
+  }
+
+  export default function View() {
+    const left = Math.max(0, state.ends - state.now)
+    const shown = state.phase === "idle" ? FOCUS : left
+    const mm = String(Math.floor(shown / 60000)).padStart(2, "0")
+    const ss = String(Math.floor(shown / 1000) % 60).padStart(2, "0")
+    const line = state.phase === "focus" ? `Focus. A break at ${clock(state.ends)}.` : state.phase === "break" ? (left > 0 ? `A break until ${clock(state.ends)}.` : "The break's over.") : "25 minutes of focus, then 5 off."
+    const done = state.phase === "focus" ? 1 - left / FOCUS : 0
+    return (
+      <col class="p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]">
+        <row class="items-center mb-3.5">
+          <text class="text-lg font-semibold tracking-tight">pomodoro</text>
+          <box class="flex-1" />
+          <text class="font-mono text-[13px] text-ink-2">round {state.round} of {ROUNDS}</text>
+        </row>
+        <text class="text-[56px] leading-none font-semibold tracking-tighter tabular-nums">{mm}:{ss}</text>
+        <text class="text-sm text-ink-2 mt-1.5 mb-3.5">{line}</text>
+        <row class="gap-1.5 mb-4">
+          {Array.from({ length: ROUNDS }, (_, i) => (
+            <box class="flex-1 h-1.5 rounded-full bg-raised-2 overflow-hidden">
+              <box class="h-full rounded-full bg-apricot" style={`width: ${i + 1 < state.round ? 100 : i + 1 === state.round ? Math.round(done * 100) : 0}%`} />
+            </box>
+          ))}
+        </row>
+        <row class="gap-2 items-center">
+          {state.phase === "focus"
+            ? <button variant="primary" onClick={stop}>Stop</button>
+            : <button variant="primary" onClick={focus}>{state.phase === "break" ? "Next round" : "Start"}</button>}
+          <box class="flex-1" />
+          <button variant="ghost" onClick={plan}>
+            <icon name={state.plan ? "bell-off" : "bell"} size="14" />
+            {state.plan ? "Weekdays 09:00" : "Plan at 09:00"}
+          </button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
     }
     if name == "receipt" {
         return some(#"

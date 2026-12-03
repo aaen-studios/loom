@@ -35,7 +35,7 @@ const MOST_IMAGES: usize = 30
 // The most bytes an img's `data:` address may be: the instance keeps it as the
 // person's file, as it keeps a picture it fetched.
 pub const DATA_PICTURE_MOST: usize = draw.DATA_PICTURE_MOST
-pub const ACTIONS: str = "reply agent open copy rows routine export"
+pub const ACTIONS: str = "reply agent open copy rows routine export remind"
 
 // What `build` gives: the view, or what's wrong with it.
 pub struct Built {
@@ -1136,6 +1136,11 @@ fn press_of(b: mut B, el: Json) -> Json? {
             b.problem(el.copy(), String("action=\"open\" takes value=\"https://…\""))
             return none
         }
+    }
+    // A reminder, checked again by the instance when it's pressed.
+    if action == "remind" and (value.get(String("text")) ?? Json.Null).as_str() == none {
+        b.problem(el.copy(), String("action=\"remind\" takes value=\{\{\"in\": \"10m\", \"text\": \"Tea's ready\"\}\}, or at (\"20:00\") or every (\"day\") with at in place of in"))
+        return none
     }
     b.uses(el.copy(), action.copy())
     var press = Obj.new().s("action", action).j("value", value)

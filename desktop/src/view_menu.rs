@@ -2,6 +2,7 @@
 //! click on a view opens the message's menu with these first, then a line and the
 //! message's own. Each part of Weft that gives a view an item adds it to `items`.
 
+use chrono::{DateTime, Local, TimeZone};
 use gpui_kit::assets::IconName as Ico;
 
 use crate::model::live_views::Act;
@@ -24,6 +25,9 @@ pub enum Item {
     /// playing in the chat.
     Mute,
     Unmute,
+    /// For a view with reminders: the menu lists them in its place, each with when it
+    /// comes and × to stop it (docs/weft-spec.md, "Reminders").
+    Reminders,
 }
 
 impl Item {
@@ -35,6 +39,7 @@ impl Item {
             Item::SaveApp => "Save as app…",
             Item::Mute => "Mute",
             Item::Unmute => "Unmute",
+            Item::Reminders => "Reminders",
         }
     }
 
@@ -50,6 +55,7 @@ impl Item {
             Item::SaveApp => Ico::AppWindow,
             Item::Mute => Ico::VolumeX,
             Item::Unmute => Ico::Volume2,
+            Item::Reminders => Ico::Bell,
         }
     }
 
@@ -66,14 +72,20 @@ impl Item {
             Item::SaveApp => "ctx-view-app",
             Item::Mute => "ctx-view-mute",
             Item::Unmute => "ctx-view-unmute",
+            Item::Reminders => "ctx-view-reminders",
         }
+    }
+
+    /// Whether it opens a list of its own in the menu's place, with a chevron.
+    pub fn opens(self) -> bool {
+        self == Item::Reminders
     }
 }
 
 /// What the menu of `view` has, in order, `None` being a line between two groups: a
 /// live view's controls first, at `now` (Unix ms), then its pictures, Save as app… for
 /// a view that isn't one, and with sounds, Mute after a line, or Unmute where the
-/// person `muted` it here.
+/// person `muted` it here; with reminders, Reminders after them.
 pub fn items(view: &crate::weft::View, muted: bool, now: i64) -> Vec<Option<Item>> {
     let mut out: Vec<Option<Item>> = Vec::new();
     if let Some(live) = &view.live {
@@ -84,11 +96,40 @@ pub fn items(view: &crate::weft::View, muted: bool, now: i64) -> Vec<Option<Item
     if view.app.is_none() {
         out.push(Some(Item::SaveApp));
     }
-    if !view.sounds.is_empty() || !view.seqs.is_empty() {
+    let sounds = !view.sounds.is_empty() || !view.seqs.is_empty();
+    if sounds || !view.reminders.is_empty() {
         out.push(None);
+    }
+    if sounds {
         out.push(Some(if muted { Item::Unmute } else { Item::Mute }));
     }
+    if !view.reminders.is_empty() {
+        out.push(Some(Item::Reminders));
+    }
     out
+}
+
+/// When a reminder comes, on this computer's clock, under its words in the menu:
+/// "Every day 20:00", "Every weekday 09:00", "Every Monday 09:00" for one that comes
+/// again, and "Today 14:35", "Tomorrow 09:00", "Fri 09:00" within the week or
+/// "3 Dec 09:00" after for one that comes once, and "Now" for one whose time has come.
+pub fn when_words(r: &crate::weft::Reminder, now: DateTime<Local>) -> String {
+    let Some(t) = Local.timestamp_millis_opt(r.at).single() else {
+        return String::new();
+    };
+    let clock = t.format("%H:%M");
+    match r.every.as_str() {
+        "day" => format!("Every day {clock}"),
+        "weekday" => format!("Every weekday {clock}"),
+        "week" => t.format("Every %A %H:%M").to_string(),
+        _ if t <= now => "Now".into(),
+        _ => match (t.date_naive() - now.date_naive()).num_days() {
+            0 => format!("Today {clock}"),
+            1 => format!("Tomorrow {clock}"),
+            2..=6 => t.format("%a %H:%M").to_string(),
+            _ => t.format("%-d %b %H:%M").to_string(),
+        },
+    }
 }
 
 /// The name a saved picture of a view is offered under: its title, as a file's name.
@@ -193,6 +234,71 @@ mod tests {
             ]
         );
         assert_eq!(Item::Live(Act::Renew).title(), "Renew");
+    }
+
+    #[test]
+    fn a_view_with_reminders_lists_them_from_its_menu() {
+        let at = Local
+            .with_ymd_and_hms(2026, 12, 3, 14, 35, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis();
+        let v = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Pomodoro",
+            "tree": {"t": "box", "id": "n0"},
+            "reminders": [{"id": "break", "at": at, "every": "", "text": "Break's over"},
+                {"id": "plan", "at": at, "every": "weekday", "text": "Plan the day"}]}))
+        .unwrap();
+        assert_eq!(
+            items(&v, false, 0),
+            vec![
+                Some(Item::CopyPicture),
+                Some(Item::SavePicture),
+                Some(Item::SaveApp),
+                None,
+                Some(Item::Reminders)
+            ]
+        );
+        assert!(Item::Reminders.opens());
+        let today = Local
+            .with_ymd_and_hms(2026, 12, 3, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(v.reminders[0].text, "Break's over");
+        assert_eq!(when_words(&v.reminders[0], today), "Today 14:35");
+        assert_eq!(when_words(&v.reminders[1], today), "Every weekday 14:35");
+        let earlier = Local
+            .with_ymd_and_hms(2026, 12, 2, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(when_words(&v.reminders[0], earlier), "Tomorrow 14:35");
+        // One whose time has come, its notification waiting its turn.
+        let after = Local
+            .with_ymd_and_hms(2026, 12, 4, 0, 1, 0)
+            .single()
+            .unwrap();
+        assert_eq!(when_words(&v.reminders[0], after), "Now");
+        let week = crate::weft::Reminder {
+            every: "week".into(),
+            ..v.reminders[0].clone()
+        };
+        assert_eq!(when_words(&week, today), "Every Thursday 14:35");
+        // A change of its reminders says all of them; one without keeps them.
+        let none = v
+            .changed(&serde_json::json!({"rev": 0, "reminders": []}))
+            .unwrap();
+        assert!(none.reminders.is_empty());
+        assert_eq!(
+            items(&none, false, 0),
+            vec![
+                Some(Item::CopyPicture),
+                Some(Item::SavePicture),
+                Some(Item::SaveApp)
+            ]
+        );
+        let kept = v
+            .changed(&serde_json::json!({"rev": 1, "tree": {"t": "box", "id": "n0"}}))
+            .unwrap();
+        assert_eq!(kept.reminders.len(), 2);
     }
 
     #[test]
