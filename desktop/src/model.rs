@@ -2323,6 +2323,24 @@ pub struct Block {
     pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
 }
 
+/// What a view's script copied from a press on this device (protocol.md, "Views",
+/// `view.copy`): words, or a picture, by where its file is once it's fetched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Copied {
+    Text(String),
+    /// A picture, by where its file is, and whether the app says it's copied: from the
+    /// view's menu it does; from a script, the view says what it likes.
+    Picture(String, bool),
+}
+
+/// Where a picture of a view from its menu goes once `view.export` makes it: the
+/// clipboard, or the file the person picked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewOut {
+    Copy,
+    Save(String),
+}
+
 /// How a page or a file sits among a reply's words (PLAN.md, "Where things go in a
 /// reply"): across the reply, outside them, as before; inside their bubble, which
 /// widens to hold it; or beside them, next to the words after it.
@@ -7438,6 +7456,16 @@ pub struct Model {
     getting: HashMap<String, (String, bool)>,
     /// Files fetched to be opened, for the app to open.
     pub to_open: Vec<String>,
+    /// What a view's script copied, from a press on this device (`view.copy`), for the
+    /// app to put on the clipboard; and the file.get requests of pictures it copied.
+    pub to_copy: Vec<Copied>,
+    copy_gets: HashMap<String, bool>,
+    /// Pictures of views asked for from their menu (`view.export`), by the command's
+    /// id; those to save, by their file.get request, where they go; and those fetched,
+    /// from where they are to where they go, for the app to save.
+    view_outs: HashMap<String, ViewOut>,
+    save_gets: HashMap<String, String>,
+    pub to_save: Vec<(String, String)>,
     /// Frames an answer led to, for the app to send.
     pub to_send: Vec<Value>,
     /// The picture shown big over the window, from the chat.
@@ -7742,7 +7770,8 @@ pub struct Model {
     /// again to open or copy, and why it didn't open or was refused, once it says.
     pub sign_in_pages: HashMap<String, String>,
     pub sign_in_why: HashMap<String, String>,
-    /// Addresses to open in the person's browser: a sign-in page.
+    /// Addresses to open in the person's browser: a sign-in page, or one a view's
+    /// script opened from a press on this device (`view.open`).
     pub to_browse: Vec<String>,
     /// The Import page: what each other app has on the instance's computer, once it has
     /// said, the app being imported from while it is, and how the last import went.
@@ -9122,6 +9151,13 @@ impl Model {
             "card" => self.card(f),
             "view" => self.view_frame(f),
             "view.frame" => self.view_changed(f),
+            "view.copy" => self.view_copy(f, false),
+            "view.open" => {
+                let url = s(f, "url");
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    self.to_browse.push(url);
+                }
+            }
             "event" => self.event(f),
             "result" => self.result(f),
             "browser.state" => self.browser_state(f),
@@ -10813,6 +10849,8 @@ impl Model {
                         .collect()
                 })
                 .unwrap_or_default();
+        } else if id.starts_with("app.vexport") {
+            self.view_exported(&id, f);
         } else if id.starts_with("app.actexport") {
             if let Some(csv) = f.pointer("/value/csv").and_then(Value::as_str) {
                 self.exported = Some(csv.to_string());
@@ -12102,6 +12140,68 @@ impl Model {
         out
     }
 
+    /// What a view's script copied from a press on this device (protocol.md, "Views"):
+    /// words go on the clipboard at once, and a picture once its file is here.
+    fn view_copy(&mut self, f: &Value, said: bool) {
+        if let Some(text) = f.get("text").and_then(Value::as_str) {
+            self.to_copy.push(Copied::Text(text.to_string()));
+            return;
+        }
+        let sha = s(f, "file");
+        if sha.is_empty() {
+            return;
+        }
+        if let Some(path) = self.files.get(&sha) {
+            self.to_copy.push(Copied::Picture(path.clone(), said));
+            return;
+        }
+        let id = self.id("app.get");
+        self.getting.insert(id.clone(), (sha.clone(), false));
+        self.copy_gets.insert(id.clone(), said);
+        self.to_send
+            .push(json!({"t": "file.get", "id": id, "file": sha, "name": s(f, "name")}));
+    }
+
+    /// Asks the instance for a PNG of a view in `scheme`, from its menu, for `out`
+    /// (protocol.md, "Views", `view.export`).
+    pub fn export_view(&mut self, message: &str, view: &str, scheme: &str, out: ViewOut) -> Value {
+        let id = self.id("app.vexport");
+        self.view_outs.insert(id.clone(), out);
+        json!({"t": "cmd", "id": id, "name": "view.export", "args": {
+            "message": message, "view": view, "format": "png", "scheme": scheme}})
+    }
+
+    /// The picture `view.export` made, or why it didn't: onto the clipboard, or
+    /// fetched to be saved where the person picked.
+    fn view_exported(&mut self, id: &str, f: &Value) {
+        let Some(out) = self.view_outs.remove(id) else {
+            return;
+        };
+        if let Some(e) = f.get("error") {
+            self.notices
+                .push(format!("The picture couldn't be made: {}", s(e, "message")));
+            return;
+        }
+        let made = f.get("value").cloned().unwrap_or(Value::Null);
+        let to = match out {
+            ViewOut::Copy => return self.view_copy(&made, true),
+            ViewOut::Save(to) => to,
+        };
+        let sha = s(&made, "file");
+        if sha.is_empty() {
+            return;
+        }
+        if let Some(path) = self.files.get(&sha) {
+            self.to_save.push((path.clone(), to));
+            return;
+        }
+        let get = self.id("app.get");
+        self.getting.insert(get.clone(), (sha.clone(), false));
+        self.save_gets.insert(get.clone(), to);
+        self.to_send
+            .push(json!({"t": "file.get", "id": get, "file": sha, "name": s(&made, "name")}));
+    }
+
     /// The thumbnails the shown chat needs and doesn't have yet: its pictures', the
     /// icons of the badges on its cards and its questions, and its links' sites'.
     pub fn file_fetches(&mut self) -> Vec<Value> {
@@ -12331,10 +12431,18 @@ impl Model {
         let Some((key, open)) = self.getting.remove(&id) else {
             return;
         };
+        let copy = self.copy_gets.remove(&id);
+        let save = self.save_gets.remove(&id);
         match (error, f.get("path").and_then(Value::as_str)) {
             (None, Some(path)) => {
                 if open {
                     self.to_open.push(path.to_string());
+                }
+                if let Some(said) = copy {
+                    self.to_copy.push(Copied::Picture(path.to_string(), said));
+                }
+                if let Some(to) = save {
+                    self.to_save.push((path.to_string(), to));
                 }
                 Rc::make_mut(&mut self.files).insert(key, path.to_string());
             }
@@ -12343,7 +12451,7 @@ impl Model {
                 if viewed {
                     self.viewing = None;
                 }
-                if open || viewed {
+                if open || viewed || copy.is_some() || save.is_some() {
                     self.notices
                         .push(e.unwrap_or_else(|| "The file couldn't be fetched.".into()));
                 }
@@ -18078,6 +18186,75 @@ mod tests {
         assert!(
             matches!(&live.tree.c[1].kind, crate::weft::Kind::Text { runs } if runs[0].text == "b")
         );
+    }
+
+    #[test]
+    fn a_views_copy_and_open_go_to_the_app() {
+        let mut m = Model::new();
+        // Words go on the clipboard at once.
+        m.take(&json!({"t": "view.copy", "message": "msg_1", "view": "v", "text": "#e11d48"}));
+        assert_eq!(m.to_copy, vec![Copied::Text("#e11d48".into())]);
+        // A picture once its file is fetched.
+        m.take(
+            &json!({"t": "view.copy", "message": "msg_1", "view": "v", "file": "aa",
+            "name": "art.png", "mime": "image/png", "width": 400, "height": 200}),
+        );
+        let get = m.to_send.pop().unwrap();
+        assert_eq!(
+            (get["t"].as_str(), get["file"].as_str()),
+            (Some("file.get"), Some("aa"))
+        );
+        assert_eq!(m.to_copy.len(), 1);
+        m.take(&json!({"t": "core.file", "id": get["id"], "path": "C:/x/art.png"}));
+        assert_eq!(m.to_copy[1], Copied::Picture("C:/x/art.png".into(), false));
+        // One fetched already goes at once.
+        m.take(&json!({"t": "view.copy", "message": "msg_1", "view": "v", "file": "aa"}));
+        assert_eq!(m.to_copy[2], Copied::Picture("C:/x/art.png".into(), false));
+        assert!(m.to_send.is_empty());
+        // An address opens in the browser; anything else doesn't.
+        m.take(&json!({"t": "view.open", "message": "msg_1", "view": "v", "url": "https://example.com/art"}));
+        m.take(&json!({"t": "view.open", "message": "msg_1", "view": "v", "url": "file:///C:/x"}));
+        assert_eq!(m.to_browse, vec!["https://example.com/art".to_string()]);
+    }
+
+    #[test]
+    fn a_views_menu_copies_and_saves_its_picture() {
+        let mut m = Model::new();
+        // Copy as picture: view.export, then the file, then the clipboard, said.
+        let f = m.export_view("msg_1", "v", "dark", ViewOut::Copy);
+        assert_eq!(f["name"], "view.export");
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "view": "v", "format": "png", "scheme": "dark"})
+        );
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {
+            "file": "bb", "name": "Art.png", "mime": "image/png", "width": 800, "height": 400}}));
+        let get = m.to_send.pop().unwrap();
+        assert_eq!(get["file"], "bb");
+        m.take(&json!({"t": "core.file", "id": get["id"], "path": "C:/x/Art.png"}));
+        assert_eq!(
+            m.to_copy,
+            vec![Copied::Picture("C:/x/Art.png".into(), true)]
+        );
+        // Save as picture…: once it's here, from where it is to where the person picked.
+        let f = m.export_view("msg_1", "v", "light", ViewOut::Save("D:/Art.png".into()));
+        m.take(&json!({"t": "result", "id": f["id"], "ok": true, "value": {"file": "bb"}}));
+        assert!(m.to_send.is_empty());
+        assert_eq!(
+            m.to_save,
+            vec![("C:/x/Art.png".to_string(), "D:/Art.png".to_string())]
+        );
+        // Refused: why, and nothing else.
+        let f = m.export_view("msg_1", "v", "light", ViewOut::Copy);
+        m.take(
+            &json!({"t": "result", "id": f["id"], "ok": false, "error": {
+            "code": "export", "message": "the browser didn't start"}}),
+        );
+        assert_eq!(
+            m.notices.last().map(String::as_str),
+            Some("The picture couldn't be made: the browser didn't start")
+        );
+        assert_eq!(m.to_copy.len(), 1);
     }
 
     #[test]

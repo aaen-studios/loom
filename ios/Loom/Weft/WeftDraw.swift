@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // A view drawn natively, in SwiftUI: each node of its tree as the view it is, its style as
 // SwiftUI's, its boxes laid out by `WeftBoxLayout`, its drawings and charts painted
@@ -1318,6 +1319,63 @@ struct WDetailsView: View {
 
 // MARK: In the chat
 
+/// One of a view's own items in its menu, before its message's (docs/weft-spec.md,
+/// "Export"). Each part of Weft that gives a view an item adds it to `items`.
+enum ViewItem: Equatable, Sendable {
+    /// A picture of it on the clipboard, in the screen's theme (`view.export`).
+    case copyPicture
+    /// A picture of it offered to Files (`view.export`).
+    case savePicture
+
+    var title: String {
+        switch self {
+        case .copyPicture: "Copy as picture"
+        case .savePicture: "Save as picture…"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .copyPicture: "photo"
+        case .savePicture: "photo.badge.arrow.down"
+        }
+    }
+
+    /// What the menu of `view` has, in order, nil being a line between two groups.
+    static func items(_ view: WeftView) -> [ViewItem?] {
+        [.copyPicture, .savePicture]
+    }
+}
+
+/// The menu of the message a view is in, which a view's menu ends with. Only a kept
+/// message has one, so only its views have a menu.
+struct MessageMenu {
+    let items: @MainActor () -> AnyView
+}
+
+extension EnvironmentValues {
+    @Entry var messageMenu: MessageMenu? = nil
+}
+
+/// A picture of a view, by where it is here, for Files to save: read only once the
+/// person picks where.
+struct PictureFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.png]
+    var path: String
+
+    init(path: String) {
+        self.path = path
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        path = ""
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: try Data(contentsOf: URL(fileURLWithPath: path)))
+    }
+}
+
 /// A view in a reply: its own tree, or the instance's for what the person picked in it;
 /// its presses sent; and, for one with logic, the instance told it's on screen. One that
 /// can't be drawn says so in its place.
@@ -1326,6 +1384,8 @@ struct WeftInChat: View {
     let view: WeftView?
     let tint: Color
     @Environment(Session.self) private var session
+    @Environment(\.messageMenu) private var messageMenu
+    @Environment(\.colorScheme) private var scheme
     /// Counts the moments a filtered tree of the view's older self stopped showing.
     @State private var lapsed = 0
 
@@ -1336,6 +1396,24 @@ struct WeftInChat: View {
             let _ = lapsed
             WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { a in
                 session.viewAct(message: message, view: view.id, a)
+            }
+            // A long press lifts it, with its own items, then its message's.
+            .contextMenu {
+                if let messageMenu {
+                    ForEach(Array(ViewItem.items(view).enumerated()), id: \.offset) { _, item in
+                        if let item {
+                            Button {
+                                session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
+                            } label: {
+                                Label(item.title, systemImage: item.icon)
+                            }
+                        } else {
+                            Divider()
+                        }
+                    }
+                    Divider()
+                    messageMenu.items()
+                }
             }
             .task(id: until) {
                 guard let until else { return }

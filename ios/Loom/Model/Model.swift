@@ -292,6 +292,26 @@ struct Ask: Hashable, Identifiable {
     var made = false
 }
 
+/// What a view's script copied from a press here (protocol.md, "Views", `view.copy`):
+/// words, or a picture, by where its file is once it's fetched.
+enum Copied: Equatable, Sendable {
+    case text(String)
+    case picture(String)
+}
+
+/// Where a picture of a view from its menu goes once `view.export` makes it: the
+/// clipboard, or Files, where the person picks.
+enum ViewOut: Equatable, Sendable {
+    case copy
+    case save
+}
+
+/// A picture of a view to save: where it is here, and the name it's offered under.
+struct SavedPicture: Equatable, Sendable {
+    let path: String
+    let name: String
+}
+
 /// Pictures shown big, to page through.
 struct Viewing: Identifiable {
     let id = UUID()
@@ -2193,6 +2213,16 @@ final class Model {
     var files: [String: String] = [:]
     /// A file fetched to be opened, for the screen to show.
     var toOpen: URL?
+    /// What a view's script copied from a press here (`view.copy`), for the app to put on
+    /// the clipboard, and the fetches of pictures it copied.
+    var toCopy: [Copied] = []
+    var copyGets: Set<String> = []
+    /// Pictures of views asked for from their menu (`view.export`), by the command's id;
+    /// the fetches of those to save, with their names; and the one fetched to save, for
+    /// the screen to offer to Files.
+    var viewOuts: [String: ViewOut] = [:]
+    var saveGets: [String: String] = [:]
+    var toSave: SavedPicture?
     /// A stack of pictures shown big, to page through.
     var viewing: Viewing?
     /// The pictures a reply names that the viewer waits for the instance to keep as the
@@ -2768,6 +2798,12 @@ final class Model {
             viewFrame(f)
         case "view.frame":
             viewChanged(f)
+        case "view.copy":
+            viewCopy(f)
+        case "view.open":
+            // An address a view's script opened from a press here.
+            let url = f["url"].text
+            if url.hasPrefix("https://") || url.hasPrefix("http://") { toBrowse = URL(string: url) }
         case "card":
             // A card in a reply still being written, new or changed: it takes its
             // block's place whole.
@@ -3266,6 +3302,51 @@ final class Model {
         }
     }
 
+    /// What a view's script copied from a press here (protocol.md, "Views"): words go on
+    /// the clipboard at once, and a picture once its file is here.
+    func viewCopy(_ f: JSON) {
+        if let words = f["text"].string {
+            toCopy.append(.text(words))
+            return
+        }
+        let sha = f["file"].text
+        guard !sha.isEmpty else { return }
+        if let path = files[sha] {
+            toCopy.append(.picture(path))
+            return
+        }
+        let get = id("app.get")
+        getting[get] = (sha, false)
+        copyGets.insert(get)
+        pending.append(["t": "file.get", "id": JSON(get), "file": JSON(sha), "name": JSON(f["name"].text)])
+    }
+
+    /// The picture `view.export` made for a view's menu, or why it didn't: onto the
+    /// clipboard, or fetched to be offered to Files.
+    func viewExported(_ ask: String, _ f: JSON) {
+        guard let out = viewOuts.removeValue(forKey: ask) else { return }
+        if !f["error"].isNull {
+            notice = "The picture couldn't be made: \(f["error"]["message"].text)"
+            return
+        }
+        let made = f["value"]
+        if out == .copy {
+            viewCopy(made)
+            return
+        }
+        let sha = made["file"].text
+        guard !sha.isEmpty else { return }
+        let name = made["name"].string ?? "View.png"
+        if let path = files[sha] {
+            toSave = SavedPicture(path: path, name: name)
+            return
+        }
+        let get = id("app.get")
+        getting[get] = (sha, false)
+        saveGets[get] = name
+        pending.append(["t": "file.get", "id": JSON(get), "file": JSON(sha), "name": JSON(name)])
+    }
+
     private func fileCame(_ f: JSON) {
         let id = f["id"].text
         let error = f["error"].isNull ? nil : f["error"]["message"].text
@@ -3278,10 +3359,14 @@ final class Model {
             return
         }
         guard let (key, open) = getting.removeValue(forKey: id) else { return }
+        let copy = copyGets.remove(id) != nil
+        let save = saveGets.removeValue(forKey: id)
         if error == nil, let path = f["path"].string {
             files[key] = path
             if open { toOpen = URL(fileURLWithPath: path) }
-        } else if open {
+            if copy { toCopy.append(.picture(path)) }
+            if let name = save { toSave = SavedPicture(path: path, name: name) }
+        } else if open || copy || save != nil {
             notice = error ?? "The file couldn't be fetched."
         }
     }

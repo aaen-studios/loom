@@ -1351,7 +1351,8 @@ impl Worker {
             let made = try w.call("Target.createTarget", Obj.new().s("url", String("about:blank")).b("background", true).done())
             let target = str_at(made, "targetId") ?? String()
             if target.len() == 0 { fail "The browser didn't open a tab for the page." }
-            let drawn = match w.preview(target.copy(), html, width, height, bool_at(args.copy(), "full_page") ?? false, bool_at(args.copy(), "loom_fit") ?? false, scheme, scale, bool_at(args, "loom_lint") ?? false) {
+            let shape = Shape { full_page: bool_at(args.copy(), "full_page") ?? false, fit: bool_at(args.copy(), "loom_fit") ?? false, lint: bool_at(args.copy(), "loom_lint") ?? false, export: str_at(args.copy(), "loom_export") ?? String(), node: str_at(args, "loom_node") ?? String() }
+            let drawn = match w.preview(target.copy(), html, width, height, shape, scheme, scale) {
                 ok(r) => r,
                 err(e) => error("{e}"),
             }
@@ -1363,7 +1364,10 @@ impl Worker {
         return error("The browser has no {name}.")
     }
 
-    fn preview(w: Worker, target: String, html: String, width: i64, height: i64, full_page: bool, fit: bool, scheme: String, scale: i64, lint: bool) -> Json ! Error {
+    fn preview(w: Worker, target: String, html: String, width: i64, height: i64, shape: Shape, scheme: String, scale: i64) -> Json ! Error {
+        let full_page = shape.full_page
+        let fit = shape.fit
+        let lint = shape.lint
         var t = Tab { sock: try connect("ws://127.0.0.1:{w.port}/devtools/page/{target}"), next_id: 0, said: List<String>() }
         for domain in ["Page", "Runtime", "Log"] { _ = try t.call("{domain}.enable", Obj.new().done()) }
         if w.guarded {
@@ -1430,6 +1434,12 @@ impl Worker {
             }
             linted = views.findings(list)
         }
+        // An export of the view, or of a node of it (server/exports.calx).
+        if shape.export.len() > 0 {
+            let made = try export_of(mut t, shape.export.copy(), shape.node.copy(), scheme.copy(), width, wide_css, tall_css, scale)
+            t.sock.close()
+            return made
+        }
         let shot = try t.call(String("Page.captureScreenshot"), shot_args.done())
         t.sock.close()
         let image = Obj.new().s("type", String("image")).s("data", str_at(shot, "data") ?? String()).s("mimeType", String("image/jpeg")).done()
@@ -1443,6 +1453,119 @@ impl Worker {
         // html_render keeps a picture of.
         return Obj.new().j("content", Json.Array([image, Obj.new().s("type", String("text")).s("text", "The page, at {size}. {said}").done()])).i("loom_width", wide_css).i("loom_height", tall_css).i("loom_laid", width).done()
     }
+}
+
+// How html_preview draws a page: all of it (`full_page`), cut to what's drawn
+// in it (`fit`), linted as a view (`lint`), or exported (`export`: png, pdf
+// or html, of the node `node`, its `data-weft` id, or of all of it).
+struct Shape {
+    full_page: bool
+    fit: bool
+    lint: bool
+    export: String
+    node: String
+}
+
+// The most pixels an export has on a side (server/exports.calx).
+const EXPORT_SIDE_MOST: f64 = 4096.0
+
+// What a view's page is made into for an HTML export: its drawings pictures,
+// with no script and no handlers, in the theme it was drawn in, and free to
+// scroll on its own.
+const HTML_EXPORT: str = #"
+(() => {
+  for (const c of document.querySelectorAll("canvas")) {
+    try {
+      const img = document.createElement("img");
+      img.src = c.toDataURL("image/png");
+      for (const a of c.attributes) if (a.name === "class" || a.name === "style" || a.name.startsWith("data-")) img.setAttribute(a.name, a.value);
+      img.style.width = c.clientWidth + "px";
+      img.style.height = c.clientHeight + "px";
+      c.replaceWith(img);
+    } catch (e) {}
+  }
+  for (const s of document.querySelectorAll("script")) s.remove();
+  for (const e of document.querySelectorAll("*")) for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name);
+  if (!document.querySelector("meta[charset]")) { const m = document.createElement("meta"); m.setAttribute("charset", "utf-8"); document.head.prepend(m); }
+  const free = document.createElement("style");
+  free.textContent = "html { overflow: auto !important; }";
+  document.head.appendChild(free);
+  document.documentElement.setAttribute("data-loom-theme", "SCHEME");
+  return "<!doctype html>\n" + document.documentElement.outerHTML;
+})()
+"#
+
+// An export of the page `t` drew, laid out `laid` CSS pixels wide, `wide` ×
+// `tall` of it drawn: the node `node` names, or all of it; as a PNG at `scale`,
+// made smaller to keep within EXPORT_SIDE_MOST, a PDF of one page its size, or
+// the page as HTML (HTML_EXPORT), in `scheme`. Its bytes in base64 as
+// `loom_data`, with `loom_mime` and `loom_width` and `loom_height`, its size in
+// pixels (a PNG's) or CSS pixels.
+// How long an export waits for what it measures to be drawn and hold still.
+const EXPORT_SETTLE_MS: i64 = 2000
+
+fn export_of(t: mut Tab, format: String, node: String, scheme: String, laid: i64, wide: i64, tall: i64, scale: i64) -> Json ! Error {
+    var x = 0.0
+    var y = 0.0
+    var w = f64.nearest(wide)
+    var h = f64.nearest(tall)
+    // A node is named by the tree's id for it (n12), which goes in a selector as it is.
+    // The whole view is its tree's root, cut to what it draws: a card that fits its
+    // words is as wide as the card, not the chat.
+    for r in node.runes() {
+        if not ((r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '-' or r == '_') { return error("There's no node {node} in the view.") }
+    }
+    let selector = if node.len() > 0 { "[data-weft=\"{node}\"]" } else { String("#weft [data-weft]") }
+    let expr = "(() => \{ const e = document.querySelector('{selector}'); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height]; \})()"
+    // Measured once it's drawn and holds still: the same box twice in a row, or what
+    // there is after EXPORT_SETTLE_MS.
+    var found = Json.Null
+    let until = now() + EXPORT_SETTLE_MS
+    loop {
+        let got = at(at(try t.call(String("Runtime.evaluate"), Obj.new().s("expression", expr.copy()).b("returnByValue", true).done()), "result"), "value")
+        let held = got != Json.Null and got == found
+        found = got
+        if held or now() >= until { break }
+        unsafe { sleep(50000000) }
+    }
+    if let Json.Array(rect) = found {
+        if rect.len() == 4 and (rect[2].as_f64() ?? 0.0) >= 1.0 and (rect[3].as_f64() ?? 0.0) >= 1.0 {
+            x = rect[0].as_f64() ?? 0.0
+            y = rect[1].as_f64() ?? 0.0
+            w = rect[2].as_f64() ?? 0.0
+            h = rect[3].as_f64() ?? 0.0
+        } else if node.len() > 0 {
+            return error("The node {node} draws nothing to export.")
+        }
+    } else if node.len() > 0 {
+        return error("There's no node {node} in what the view draws.")
+    }
+    if format == "png" {
+        let px = w.max(h) * f64.nearest(scale)
+        let shrink = if px > EXPORT_SIDE_MOST { EXPORT_SIDE_MOST / px } else { 1.0 }
+        let clip = Obj.new().j("x", Json.Float(x)).j("y", Json.Float(y)).j("width", Json.Float(w)).j("height", Json.Float(h)).j("scale", Json.Float(shrink)).done()
+        let shot = try t.call(String("Page.captureScreenshot"), Obj.new().s("format", String("png")).b("captureBeyondViewport", true).j("clip", clip).done())
+        return exported(str_at(shot, "data") ?? String(), "image/png", i64.round(w * f64.nearest(scale) * shrink), i64.round(h * f64.nearest(scale) * shrink))
+    }
+    if format == "pdf" {
+        // Laid out as on screen, at the width it was, whatever the paper's, with
+        // the node at the paper's corner.
+        let pin = "(() => \{ document.getElementById('weft').style.width = '{laid}px'; document.body.style.transformOrigin = '0 0'; document.body.style.transform = 'translate({0.0 - x}px, {0.0 - y}px)'; return true; \})()"
+        _ = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", pin).b("returnByValue", true).done())
+        _ = try t.call(String("Emulation.setEmulatedMedia"), Obj.new().s("media", String("screen")).j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
+        let paper = Obj.new().b("printBackground", true).j("paperWidth", Json.Float(w / 96.0)).j("paperHeight", Json.Float(h / 96.0)).j("marginTop", Json.Float(0.0)).j("marginBottom", Json.Float(0.0)).j("marginLeft", Json.Float(0.0)).j("marginRight", Json.Float(0.0)).s("pageRanges", String("1")).b("preferCSSPageSize", false).done()
+        let pdf = try t.call(String("Page.printToPDF"), paper)
+        return exported(str_at(pdf, "data") ?? String(), "application/pdf", i64.round(w), i64.round(h))
+    }
+    let read = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", String(HTML_EXPORT).replace("SCHEME", scheme)).b("returnByValue", true).done())
+    let page = str_at(at(read, "result"), "value") ?? String()
+    if page.len() == 0 { return error(String("The view's page couldn't be read.")) }
+    return exported(bytes.base64(page.to_bytes()), "text/html", i64.round(w), i64.round(h))
+}
+
+fn exported(data: String, mime: str, width: i64, height: i64) -> Json {
+    if data.len() == 0 { return error(String("The browser made nothing of it.")) }
+    return Obj.new().s("loom_data", data).s("loom_mime", String(mime)).i("loom_width", width).i("loom_height", height).done()
 }
 
 // How big a page html_preview takes, and how tall a picture of a whole page

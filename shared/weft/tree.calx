@@ -32,7 +32,7 @@ const MOST_IMAGES: usize = 30
 // The most bytes an img's `data:` address may be: the instance keeps it as the
 // person's file, as it keeps a picture it fetched.
 pub const DATA_PICTURE_MOST: usize = 150000
-pub const ACTIONS: str = "reply agent open copy rows routine"
+pub const ACTIONS: str = "reply agent open copy rows routine export"
 
 // What `build` gives: the view, or what's wrong with it.
 pub struct Built {
@@ -886,6 +886,11 @@ fn press_of(b: mut B, el: Json) -> Json? {
         b.problem(el.copy(), "action=\"{action}\" isn't one. They're {ACTIONS.split(" ").join(", ")}")
         return none
     }
+    // An export is made by a script, which shows what came of it.
+    if action == "export" {
+        b.problem(el.copy(), String("export is done from a script, on a press: onClick=\{async () => (state.saved = await act(\"export\", \{node: \"art\"\}))\}"))
+        return none
+    }
     let value = a_json(el.copy(), "value") ?? Json.Str(raw_text(el.copy()).split_whitespace().join(" "))
     if action == "rows" {
         // It writes a bound table: {table, set, where} or {table, rows}, checked
@@ -1438,6 +1443,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if name != "view" and name != "tab" { built = set_field(built, "tip", Json.Str(tip)) }
     }
     if let label = a_str(el.copy(), "aria-label") { built = set_field(built, "label", Json.Str(label)) }
+    // Its own id, which an export names it by (act("export", {node}), export_view).
+    if name != "view" {
+        if let given = a_str(el.copy(), "id") { built = set_field(built, "ref", Json.Str(given)) }
+    }
     return [built]
 }
 
@@ -3092,4 +3101,15 @@ fn a_view_that_draws_batches_is_weft_2() {
     let said = "{more.view}"
     assert(said.contains(##""bg":"#ff0000""##), said)
     assert(said.contains(##""shadow":{"x":0,"y":0,"blur":16,"color":"@pink/0.6"}"##), said)
+}
+
+@test
+fn an_element_keeps_its_own_id_as_ref_for_exports() {
+    let b = build(String(#"<view title="Art" actions="export"><svg id="art" viewBox="0 0 10 10"><rect width="10" height="10" fill="red" /></svg><text>Hi</text></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view.get(String("tree")) ?? Json.Null}"
+    assert(t.contains(#""ref":"art""#) and not t.contains(#""ref":"Art""#), t)
+    // An export comes from a script, never a button.
+    let pressed = build(String(#"<view actions="export"><button action="export">Save</button></view>"#), Json.Null, Json.Null)
+    assert(pressed.problems.any(|p| p.contains("act(\"export\"")), "{pressed.problems}")
 }

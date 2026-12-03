@@ -156,6 +156,15 @@ impl Act {
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
+/// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
+pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+thread_local! {
+    /// Where the last right click in a text field was, so the view lets it go on to what
+    /// a right click in a field does: its message's menu, with the words picked in it.
+    static IN_FIELD: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+}
+
 /// A view's state on the screen: which tab shows, what's open, what's picked and
 /// typed, and which tip of a chart is under the pointer.
 #[derive(Default)]
@@ -226,9 +235,16 @@ pub struct WeftView {
     scale: f32,
     files: HashMap<String, String>,
     on_act: OnAct,
+    on_right: Option<OnRight>,
 }
 
 impl WeftView {
+    /// What a right click on it opens: the view's menu.
+    pub fn on_right(mut self, f: OnRight) -> WeftView {
+        self.on_right = Some(f);
+        self
+    }
+
     /// The view `view` in the message part `key`, in a column `room` wide, with the
     /// person's text scale, its pictures from `files` (by SHA-256, as the app keeps
     /// them), and `on_act` for what's pressed. With `picked`, what the person filtered
@@ -261,6 +277,7 @@ impl WeftView {
             scale,
             files,
             on_act,
+            on_right: None,
         }
     }
 }
@@ -383,6 +400,15 @@ impl RenderOnce for WeftView {
             .child(root)
             .when_some(self.view.stopped.clone(), |d, why| {
                 d.child(stopped_line(self.theme.p, why))
+            })
+            .when_some(self.on_right, |d, f| {
+                d.on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                    if IN_FIELD.with(|c| c.take()) == Some(e.position) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    f(e, window, cx);
+                })
             })
     }
 }
@@ -1584,11 +1610,15 @@ impl Draw {
         let field = Input::new(&state)
             .appearance(false)
             .with_size(gpui_kit::component::Size::Small);
-        let d = self
-            .start(&l)
-            .flex()
-            .items_center()
-            .child(div().flex_1().min_w_0().child(field));
+        let d = self.start(&l).flex().items_center().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
+                    IN_FIELD.with(|c| c.set(Some(e.position)))
+                })
+                .child(field),
+        );
         self.done(d, n, l)
     }
 

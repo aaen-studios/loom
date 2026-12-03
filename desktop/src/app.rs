@@ -443,8 +443,9 @@ enum Menu {
 /// (`menu_at`) instead.
 #[derive(Clone, PartialEq, Eq)]
 enum Ctx {
-    /// A message in the chat, by its id, and what's selected in it.
-    Message(String, Option<String>),
+    /// A message in the chat, by its id, what's selected in it, and the view in it the
+    /// right click was on, whose items come first (`view_menu`).
+    Message(String, Option<String>, Option<String>),
     /// A server in the sidebar's foot, by its folder.
     Server(String),
     /// The sidebar's empty space, or its + New: New group chat, New agent, New folder.
@@ -3445,6 +3446,77 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         for path in std::mem::take(&mut self.model.to_open) {
             cx.open_with_system(std::path::Path::new(&path));
+        }
+        // What a view's script copied, from a press here (an address it opened goes
+        // with the sign-in pages, `to_browse`), and pictures copied from a view's menu.
+        for copied in std::mem::take(&mut self.model.to_copy) {
+            match copied {
+                model::Copied::Text(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                model::Copied::Picture(path, said) => match std::fs::read(&path) {
+                    Ok(png) => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+                            ImageFormat::Png,
+                            png,
+                        )));
+                        if said {
+                            self.notice = Some(("Copied.".into(), Instant::now(), true));
+                        }
+                    }
+                    Err(e) => self
+                        .model
+                        .notices
+                        .push(format!("The picture couldn't be copied: {e}")),
+                },
+            }
+        }
+        // Pictures saved from a view's menu, where the person picked.
+        for (from, to) in std::mem::take(&mut self.model.to_save) {
+            match std::fs::copy(&from, &to) {
+                Ok(_) => self.model.said.push(format!("Saved the picture to {to}")),
+                Err(e) => self
+                    .model
+                    .notices
+                    .push(format!("The picture couldn't be saved: {e}")),
+            }
+        }
+    }
+
+    /// What one of a view's own items in its menu does (`view_menu`): a picture of it,
+    /// in the app's theme, made by the instance (`view.export`), onto the clipboard or
+    /// into a file the person picks.
+    fn view_item(
+        &mut self,
+        item: crate::view_menu::Item,
+        message: &str,
+        view: &str,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let scheme = if self.p.dark { "dark" } else { "light" };
+        match item {
+            crate::view_menu::Item::CopyPicture => {
+                let f = self
+                    .model
+                    .export_view(message, view, scheme, model::ViewOut::Copy);
+                self.send(f);
+            }
+            crate::view_menu::Item::SavePicture => {
+                let name = crate::view_menu::picture_name(title);
+                let picked = cx.prompt_for_new_path(&downloads(), Some(&name));
+                let (message, view) = (message.to_string(), view.to_string());
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(path))) = picked.await {
+                        let to = path.display().to_string();
+                        let _ = this.update(cx, |loom, cx| {
+                            let out = model::ViewOut::Save(to);
+                            let f = loom.model.export_view(&message, &view, scheme, out);
+                            loom.send(f);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
         }
     }
 
@@ -11679,7 +11751,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .shadow_lg()
             .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
         match on {
-            Ctx::Message(id, picked) => {
+            Ctx::Message(id, picked, view) => {
                 let m = self
                     .rows
                     .iter()
@@ -11688,6 +11760,30 @@ ACTA_KEY=secret:ACTA_KEY",
                         _ => None,
                     })
                     .filter(|m| !m.deleted)?;
+                // The view the right click was on: its own items first, then a line.
+                let v = view.and_then(|view| {
+                    m.blocks
+                        .iter()
+                        .filter_map(|b| b.view.clone())
+                        .find(|v| v.id == view)
+                });
+                if let Some(v) = v {
+                    for item in crate::view_menu::items(&v) {
+                        let Some(item) = item else {
+                            panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                            continue;
+                        };
+                        let (message, view, title) = (m.id.clone(), v.id.clone(), v.title.clone());
+                        panel = panel.child(
+                            self.menu_item(item.key(), item.icon(), item.title(), false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    close(this, cx);
+                                    this.view_item(item, &message, &view, &title, cx);
+                                })),
+                        );
+                    }
+                    panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                }
                 // Words selected in it: what's done with them, first (LOO-200).
                 if let Some(words) = picked.filter(|w| model::selected_in(&m, w)) {
                     for (n, (act, icon, title)) in
@@ -22296,9 +22392,13 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx.notify();
             }
             _ => {
-                let frame =
+                let mut frame =
                     self.model
                         .view_action(message, view, &act.action, act.value, &act.node);
+                // The theme it's drawn in, which an export from the press is made in.
+                if act.action == "event" {
+                    frame["args"]["scheme"] = json!(if self.p.dark { "dark" } else { "light" });
+                }
                 self.send(frame);
             }
         }
@@ -29708,7 +29808,25 @@ impl ReplyDraw<'_> {
             self.files,
             on_act,
         )
+        .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
+            w.on_right(self.view_right(&v.id))
+        })
         .into_any_element()
+    }
+
+    /// A right click on view `view` of a kept message: the view's menu, then the
+    /// message's, as a right click on the message opens it.
+    fn view_right(&self, view: &str) -> crate::weft::draw::OnRight {
+        let (this, message, view) = (self.this.clone(), self.m.id.clone(), view.to_string());
+        Rc::new(move |e, window, cx| {
+            let words = TextSelection::selected_text(window, cx);
+            let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
+            let on = Ctx::Message(message.clone(), words, Some(view.clone()));
+            let _ = this.update(cx, |loom, cx| {
+                loom.picked = None;
+                loom.open_ctx(e.position, on, cx)
+            });
+        })
     }
 
     /// A view placed inside words, `room` wide at most: in its own box in the bubble,
@@ -34239,7 +34357,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
             let _ = this.update(cx, |loom, cx| {
                 loom.picked = None;
-                loom.open_ctx(e.position, Ctx::Message(id.clone(), words), cx)
+                loom.open_ctx(e.position, Ctx::Message(id.clone(), words, None), cx)
             });
         }
     });
@@ -34384,7 +34502,11 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                                 cx.stop_propagation();
                                 let _ = to_more.update(cx, |loom, cx| {
                                     loom.picked = None;
-                                    loom.open_ctx(e.position, Ctx::Message(id.clone(), None), cx)
+                                    loom.open_ctx(
+                                        e.position,
+                                        Ctx::Message(id.clone(), None, None),
+                                        cx,
+                                    )
                                 });
                             }),
                     )
