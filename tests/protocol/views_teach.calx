@@ -56,7 +56,7 @@ fn run(i: Instance) ! Error {
     let chat = str_at(at(c, "value"), "conversation") ?? String()
 
     let told = reply_text(try say(mut app, chat.copy(), "m_1", String("/context")))
-    try see(told.contains("as a view with show_view") and told.contains("weft_guide"), "with Weft on, the agent is told to show a view first", told)
+    try see(told.contains("a view (show_view) is how you answer anything richer than a sentence or two, whether or not they asked for one") and told.contains("Words alone are right for small talk") and told.contains("weft_guide"), "with Weft on, the agent is told a view is its answer to anything richer than a sentence or two, and when words are", told)
     let listed = reply_text(try say(mut app, chat.copy(), "m_2", String("/mcp list")))
     try see(listed.contains("weft_guide") and listed.contains("save_component"), "and has weft_guide and save_component", listed)
 

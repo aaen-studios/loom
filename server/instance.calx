@@ -25666,8 +25666,9 @@ impl Instance {
             told = merge(told, Obj.new().s("attach", String("1")).done())
         }
         // That rich content is a view first while Weft is on (PLAN.md, "Weft"), once a
-        // session, and again to one told an older note.
-        if views.on() and str_at(told.copy(), "weft") != some(String(WEFT_TOLD_REV)) {
+        // session, and again to one told an older note: not a routine's run, whose
+        // answer nobody sees (a live view's run is told how to update its view).
+        if views.on() and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "weft") != some(String(WEFT_TOLD_REV)) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(WEFT_TOLD)).done())
             told = merge(told, Obj.new().s("weft", String(WEFT_TOLD_REV)).done())
         }
