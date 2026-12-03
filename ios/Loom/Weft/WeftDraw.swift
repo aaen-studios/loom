@@ -931,10 +931,6 @@ struct WContent: View {
                         .fontWeight(.medium)
                         .foregroundStyle(ctx.text.fg)
                         .padding(1.5)
-                } else if let r = s.r, r.contains(where: { $0 > 0 }) {
-                    // Cut to its box's rounded corners, as the web's `svg` clips what's in it.
-                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files)
-                        .clipShape(WShape(r: r))
                 } else {
                     WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files)
                 }
