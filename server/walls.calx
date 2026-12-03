@@ -14,6 +14,10 @@ pub const TOLD: str = "[loom: You're secluded, a fresh start: you have only your
 pub const MINE: str = "You're secluded: you reach only your own chats, notes, tables and files, never your person's other agents'. Your person can change that, in the app."
 pub const FRESH: str = "You're secluded, a fresh start: your person's profile, skills and the instructions they give every agent are out of your reach. You know what they tell you in your chat."
 pub const DEVICES: str = "You're secluded, so your person's devices are out of your reach."
+// The setting that lets agents message each other again (LOO-701), for the one
+// that's secluded and for another that asked it.
+pub const MINE_OFF: str = "Your person turns that off with Make normal in your menu, or the Secluded switch under Runs in your settings."
+pub const SECLUDED_OFF: str = "Your person turns that off with Make normal in its menu, or the Secluded switch under Runs in its settings."
 
 // What another agent is told of what's a secluded agent's: nothing, as if it
 // weren't there, so it doesn't learn the private one exists (LOO-462). `name`
@@ -47,7 +51,7 @@ pub fn never(name: String) -> String? {
 // The tools a secluded agent's calls never reach: loom's own that write what
 // every agent reads, or reach another agent. Each says why.
 pub fn never_tool(name: String) -> String? {
-    if name == "message_agent" or name == "hand_off" { return some(String("You're secluded: you don't message your person's other agents, and they don't message you. Your person can change that, in the app.")) }
+    if name == "message_agent" or name == "hand_off" { return some("Not allowed: you're secluded, so you don't message your person's other agents, and they don't message you. {MINE_OFF}") }
     if name == "save_skill" or name == "fix_skill" { return never(String("skill.put")) }
     if name == "update_profile" { return never(String("profile.put")) }
     if name == "save_plugin" { return never(String("plugin.put")) }
