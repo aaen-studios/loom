@@ -47,9 +47,26 @@ final class ViewMenuUITests: XCTestCase {
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = springboard.buttons["Allow"]
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
-        let banner = springboard.otherElements.matching(NSPredicate(format: "label CONTAINS %@", "Time for a break")).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 15), "the reminder's notification")
+        let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Time for a break")).firstMatch
+        // The reminder comes 2 s after the phone lets loom notify: at once when it already
+        // may, or once Allow is tapped. Where springboard's banner can't be read (with the
+        // runner launched by simctl, as ios/README.md says, XCUITest can't reach the
+        // process that draws it), it's tapped where it shows, 5.5 s after that yes, when
+        // it has slid in and before it goes.
+        let start = Date()
+        var yes = start
+        var asked = false
+        while !banner.exists && Date().timeIntervalSince(yes) < 5.5 {
+            if !asked, allow.exists {
+                allow.tap()
+                asked = true
+                yes = Date()
+            }
+        }
+        let read = banner.exists
+        let place = read
+            ? banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            : springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         picture.name = "reminder notification"
         picture.lifetime = .keepAlways
@@ -58,8 +75,8 @@ final class ViewMenuUITests: XCTestCase {
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("reminder-notification.png"))
         }
-        banner.tap()
-        XCTAssertTrue(app.staticTexts[pomodoro].waitForExistence(timeout: 10), "a tap opens the chat at its view")
+        place.tap()
+        XCTAssertTrue(app.staticTexts[pomodoro].waitForExistence(timeout: 10), "a tap on the reminder's notification opens the chat at its view")
         shot(app, "reminder opened")
     }
 }
