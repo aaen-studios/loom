@@ -187,10 +187,20 @@ pub fn place_put(old: Json, given: Json, agents: List<String>, guild: String, na
     if let Json.Array(ps) = people_given {
         for p in ps {
             let pid = (str_at(p.copy(), "id") ?? String()).trim().copy()
-            if pid.len() == 0 or pid.len() > 24 or not digits(pid.copy()) { return (Json.Null, String("Each person is their Discord id: its digits.")) }
+            let pname = (str_at(p, "name") ?? String()).trim().trim_prefix("@").trim().copy()
+            // Someone given by name only waits, with no id, while loom looks them up in the server.
+            if pid.len() == 0 {
+                if pname.len() == 0 { return (Json.Null, String("Each person is their Discord id or name.")) }
+                if id == "dm" { return (Json.Null, String("In direct messages, add people by their Discord id.")) }
+                let key = "name:{pname.to_lower_root()}"
+                if seen.contains(key.copy()) { continue }
+                seen.push(key)
+                people.push(Obj.new().s("id", String()).s("name", cut(pname, 64)).done())
+                continue
+            }
+            if pid.len() > 24 or not digits(pid.copy()) { return (Json.Null, String("A Discord id is its digits.")) }
             if seen.contains(pid.copy()) { continue }
             seen.push(pid.copy())
-            let pname = (str_at(p, "name") ?? String()).trim().copy()
             people.push(Obj.new().s("id", pid).s("name", cut(pname, 64)).done())
         }
     }
@@ -227,6 +237,71 @@ pub fn cut(s: String, most: usize) -> String {
 /// The place's agents.
 pub fn agents_of(p: Json) -> List<String> {
     return strings_of(at(p, "agents"))
+}
+
+/// The names of the place's people who wait to be looked up, given with no id.
+pub fn unlooked(p: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(ps) = at(p, "people") {
+        for q in ps {
+            if (str_at(q.copy(), "id") ?? String()).len() == 0 { out.push(str_at(q, "name") ?? String()) }
+        }
+    }
+    return out
+}
+
+/// Who `name` is among the members Discord's member search gave: the one whose
+/// username, display name or nickname it is, or the only one there is. Gives
+/// `{id, name}`, the name their username, or none.
+pub fn member_named(members: Json, name: String) -> Json? {
+    let want = name.to_lower_root()
+    let Json.Array(ms) = members else return none
+    var only = Json.Null
+    for m in ms {
+        let u = at(m.copy(), "user")
+        let username = str_at(u.copy(), "username") ?? String()
+        let shown: List<String> = [username.copy(), str_at(u.copy(), "global_name") ?? String(), str_at(m.copy(), "nick") ?? String()]
+        let found = Obj.new().s("id", str_at(u, "id") ?? String()).s("name", username).done()
+        for s in shown {
+            if s.len() > 0 and s.to_lower_root() == want { return some(found.copy()) }
+        }
+        only = found
+    }
+    if ms.len() == 1 { return some(only) }
+    return none
+}
+
+/// The document once `name`, waiting in place `id`, is looked up: as `found`,
+/// once (dropped if they're there already), or dropped with why on the place
+/// when no one in its server is called that.
+pub fn with_looked_up(doc: Json, id: String, name: String, found: Json?, server: String) -> Json {
+    let p = place_in(doc.copy(), id.copy()) else return doc.copy()
+    let fid = str_at(found.copy() ?? Json.Null, "id") ?? String()
+    var people = List<Json>()
+    var there = false
+    var waited = false
+    if let Json.Array(ps) = at(p.copy(), "people") {
+        for q in ps {
+            if fid.len() > 0 and str_at(q.copy(), "id") == some(fid.copy()) { there = true }
+        }
+        for q in ps {
+            let waiting = (str_at(q.copy(), "id") ?? String()).len() == 0 and (str_at(q.copy(), "name") ?? String()).to_lower_root() == name.to_lower_root()
+            if not waiting {
+                people.push(q.copy())
+                continue
+            }
+            waited = true
+            if let f = found.copy() {
+                if not there { people.push(f) }
+                there = true
+            }
+        }
+    }
+    // Taken off the place while loom looked: nothing changes.
+    if not waited { return doc.copy() }
+    var changed = merge(p, Obj.new().j("people", Json.Array(people)).done())
+    if found == none { changed = merge(changed, Obj.new().s("error", "No one called {name} is in {server}. Add them by their Discord id.").done()) }
+    return with_place(doc, changed)
 }
 
 /// Whether the place lets Discord user `id` ask, besides the person.
@@ -1038,6 +1113,27 @@ fn a_place_is_checked() {
     assert(str_at(one, "loom") == some(String()))
     let (_, bad_person) = place_put(p, Obj.new().s("id", String("501")).j("people", Json.Array([Obj.new().s("id", String("ola")).done()])).done(), agents, String("77"), String("mc-admins"))
     assert(bad_person.contains("Discord id"))
+}
+
+@test
+fn people_are_looked_up_by_name() {
+    let agents: List<String> = [String("a_1")]
+    let given = Obj.new().s("id", String("501")).j("agents", strings_json([String("a_1")])).j("people", Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done(), Obj.new().s("name", String("@Sondre")).done(), Obj.new().s("name", String("sondre")).done(), Obj.new().s("name", String("nobody")).done()])).done()
+    let (p, why) = place_put(Json.Null, given.copy(), agents.copy(), String("77"), String("mc-admins"))
+    assert(why == "")
+    assert(unlooked(p.copy()) == [String("Sondre"), String("nobody")])
+    let (_, in_dm) = place_put(Json.Null, Obj.new().s("id", String("dm")).j("agents", strings_json([String("a_1")])).j("people", Json.Array([Obj.new().s("name", String("sondre")).done()])).done(), agents, String(), String())
+    assert(in_dm.contains("by their Discord id"))
+    let members = Json.Array([Obj.new().j("user", Obj.new().s("id", String("9004")).s("username", String("sondre_09")).s("global_name", String("Sondre")).done()).done(), Obj.new().j("user", Obj.new().s("id", String("9005")).s("username", String("sondrebakken")).done()).done()])
+    let found = member_named(members.copy(), String("Sondre"))
+    assert(str_at(found.copy() ?? Json.Null, "id") == some(String("9004")) and str_at(found.copy() ?? Json.Null, "name") == some(String("sondre_09")))
+    assert(member_named(members, String("sondr")) == none)
+    var doc = with_place(Json.Null, p)
+    doc = with_looked_up(doc, String("501"), String("Sondre"), found, String("Aaen"))
+    doc = with_looked_up(doc, String("501"), String("nobody"), none, String("Aaen"))
+    let after = place_in(doc, String("501")) ?? Json.Null
+    assert("{at(after.copy(), "people")}" == #"[{"id":"9002","name":"ola"},{"id":"9004","name":"sondre_09"}]"#)
+    assert(str_at(after, "error") == some(String("No one called nobody is in Aaen. Add them by their Discord id.")))
 }
 
 @test

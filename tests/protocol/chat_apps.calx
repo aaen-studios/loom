@@ -146,6 +146,14 @@ fn run(i: Instance, fake: String) ! Error {
     try check(place.contains(#""name":"mc-admins""#) and place.contains(#""everyone":"reads""#), "a channel the bot sees is a place")
     let unseen = try app.cmd("q_7", "chat.place", Obj.new().j("place", Obj.new().s("id", String("999")).j("agents", Json.Array([Json.Str(agent.copy())])).done()).done())
     try check(str_at(at(unseen, "error"), "code") == some(String("bad_request")), "one it doesn't see isn't")
+    // Someone added by name is looked up in the server.
+    let people = Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done(), Obj.new().s("name", String("Sondre")).done(), Obj.new().s("name", String("nobody")).done()])
+    let by_name = try app.cmd("q_6b", "chat.place", Obj.new().j("place", Obj.new().s("id", String("501")).j("people", people).done()).done())
+    try check("{at(at(by_name, "value"), "chat")}".contains(#"{"id":"","name":"Sondre"}"#), "someone added by name waits with no id")
+    let (search, _) = try call_like(fake.copy(), 0, "GET", "/guilds/77/members/search", "")
+    try check((str_at(search, "query") ?? String()).starts_with("query="), "while loom looks them up in the server")
+    let looked = try chat_with(mut app, "places", "No one called nobody")
+    try check("{at(looked.copy(), "places")}".contains(#"{"id":"9004","name":"sondre_09"}"#) and not "{at(looked, "places")}".contains(#""name":"nobody""#), "and is found by their display name, while no one by a name nobody has is dropped with why")
     let (role, _) = try call_like(fake.copy(), 0, "POST", "/guilds/77/roles", "Minecraft")
     try check(at(at(role, "body"), "mentionable") == Json.Bool(true), "the agent gets a role in the server, that reaches it as @Minecraft")
 

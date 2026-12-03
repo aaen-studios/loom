@@ -1521,6 +1521,7 @@ struct ChatState {
     heard: Map<String, List<String>>    // "USER/CHANNEL" -> what was said there lately, newest last
     waiting: Map<String, ChatWait>    // a pick for whoever fits, by its key in `picks`
     connecting: Map<String, (Waiter, i64)>    // a chat.connect waiting for Discord, by person, and since when
+    making: Map<String, i64>    // roles asked for and not answered yet, "USER/GUILD/AGENT", and since when
     key: List<u8>    // what a button's custom id is signed with
 }
 
@@ -1559,6 +1560,7 @@ enum ChatKey {
     Role(String, String, String, String, String)    // a role for an agent: the person, the server, the agent, its name and colour
     Job(ChatWait)    // what was said before the person's "start a job on this"
     Post(String, String, String, String)    // an agent's post in a channel (chat_post): the place, the agent, its name and colour
+    Member(String, String, String, String)    // someone added to a place by name, looked up in its server: the person, the place, the name and the server's name
     Nothing
 }
 
@@ -1611,7 +1613,7 @@ fn chat_state(api: String) -> ChatState {
     let back_to = back.sender()
     let taps = Receiver<ChatTap>()
     let tap_to = taps.sender()
-    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), key: random_bytes(32) }
+    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), making: Map<String, i64>(), key: random_bytes(32) }
 }
 
 // How long a chat.connect waits for Discord before it's answered as it stands.
@@ -29996,6 +29998,14 @@ impl Instance {
             let (p, why) = chats.place_put(old, given, try i.agent_ids(user.copy()), guild, channel_name)
             if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
             try i.store.put_chat_app(user.copy(), chats.with_place(doc, p.copy()))
+            // Someone added by name is looked up in the server, and waits with no id until then.
+            var server = String()
+            if let b = i.chat.bots.find(user.copy()) {
+                if let g = b.guilds.find(guild.copy()) { server = str_at(g.copy(), "name") ?? String() }
+            }
+            for who in chats.unlooked(p.copy()) {
+                i.chat_call(user.copy(), ChatKey.Member(user.copy(), id.copy(), who.copy(), server.copy()), "GET", "/guilds/{guild}/members/search?query={url.encode(who, safe: "")}&limit=10", Json.Null)
+            }
             try i.chat_roles(user.copy(), p)
         } else if name == "chat.place.remove" {
             let id = str_at(args, "id") ?? String()
@@ -30060,6 +30070,12 @@ impl Instance {
             let role = chats.role_of(doc.copy(), guild.copy(), agent.copy())
             let body = Obj.new().s("name", chats.cut(name.copy(), 100)).i("color", chats.color_number(color.copy())).b("mentionable", true).done()
             if role.len() == 0 {
+                // One asked for already, as when the place changes again before Discord answers, isn't asked for twice.
+                let making = "{user}/{guild}/{agent}"
+                if let since = i.chat.making.find(making.copy()) {
+                    if now() - since < 60000 { continue }
+                }
+                i.chat.making.insert(making, now())
                 i.chat_call(user.copy(), ChatKey.Role(user.copy(), guild.copy(), agent.copy(), name.copy(), color.copy()), "POST", "/guilds/{guild}/roles", body)
             } else if not chats.same_look(chats.name_of(doc.copy(), agent.copy()), name.copy(), color.copy()) {
                 i.chat_call(user.copy(), ChatKey.Nothing, "PATCH", "/guilds/{guild}/roles/{role}", body)
@@ -30753,7 +30769,15 @@ impl Instance {
             try i.chat_job_read(w, status, at(data, "body"))
             return
         }
+        if let ChatKey.Member(owner, place, name, server) = k.copy() {
+            let found = if status == 200 { chats.member_named(at(data, "body"), name.copy()) } else { none }
+            let doc = try i.store.chat_app(owner.copy())
+            try i.store.put_chat_app(owner.copy(), chats.with_looked_up(doc, place, name, found, if server.len() > 0 { server } else { String("its server") }))
+            try i.chat_updated(owner)
+            return
+        }
         if let ChatKey.Role(owner, guild, agent, name, color) = k {
+            _ = i.chat.making.remove("{owner}/{guild}/{agent}")
             if status != 200 { return }
             let role = str_at(at(data, "body"), "id") ?? String()
             if role.len() == 0 { return }
