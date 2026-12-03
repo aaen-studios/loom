@@ -244,12 +244,17 @@ pub fn route_prompt(room_name: String, members: List<Member>, last: String, rece
         es.push(Obj.new().s("text", said.copy()).s("to", to.copy()).done())
     }
     let given = Obj.new().s("chat", room_name).j("members", Json.Array(ms)).s("last", last).j("recent", Json.Array(rs)).j("examples", Json.Array(es)).s("message", cut(message, 2000)).done()
-    return "[loom: route] You pick which agents answer a message in a group chat, where a person talks with several of their agents. Usually that's one member. Pick several, or all, only when the message is meant for more than one of them: it speaks to them all (\"all of you\", \"each of you\", \"everyone\", or the same in another language, such as \"dere\" or \"alle\"), it's a question each should answer for itself, or a task that splits naturally between them. Always pick at least one: never ask the person, and never answer the message yourself. Keep a follow-up with the agent that answered last (\"last\") until the subject clearly changes. The examples are messages the person sent to another agent than the one picked: follow them for messages like them. If you're unsure, pick your best guess. This pick stands alone: earlier ones in this conversation don't count. Answer with only JSON, \{\"agents\": [\{\"agent\": \"NAME\", \"why\": \"a few words\"\}]\}, one entry for each agent picked, each why at most five words, such as \"money question\" or \"checks its own tools\".\n\n{given}"
+    // A message for the whole group goes to all of it however the chat went
+    // before: who answered last, the replies and the corrections of a chat
+    // from before several could answer one message, when each reply was one
+    // member's, made the router keep "report status" with one of them (#533).
+    return "[loom: route] You pick which agents answer a message in a group chat, where a person talks with several of their agents. First, is the message for the whole group? It is when it speaks to them all (\"all of you\", \"each of you\", \"everyone\", or the same in another language, such as \"dere\" or \"alle\"), or each of them should answer it for itself: a status check or a check-in (\"report status\", \"status?\", \"anything broken?\", \"how's it going?\"), \"what did you do today?\", \"anything new?\", or any question about each one's own work. Then everyone answers, however the chat went before: who answered last, the recent messages and the examples never make such a message one agent's. Otherwise pick the members it's for: usually one, or several when it's meant for more than one of them or is a task that splits naturally between them. Keep a follow-up to what the agent that answered last (\"last\") said with that agent until the subject clearly changes. The examples are messages the person sent to another agent than the one picked: follow them for messages like them. If you're unsure, pick your best guess. Always pick someone: never ask the person, and never answer the message yourself. This pick stands alone: earlier ones in this conversation don't count. Answer with only JSON: \{\"everyone\": true, \"why\": \"a few words\"\} for the whole group, or else \{\"agents\": [\{\"agent\": \"NAME\", \"why\": \"a few words\"\}]\}, one entry for each agent picked. Each why is at most five words, such as \"status check\", \"money question\" or \"checks its own tools\".\n\n{given}"
 }
 
 // Each pick in what the router answered, a member and its why (cut to a few
-// words), each member once, in its order: from `{"agents": [...]}`, or from a
-// single `{"agent", "why"}`. None when it names no member.
+// words), each member once, in its order: every member for `{"everyone":
+// true}`, from `{"agents": [...]}`, or from a single `{"agent", "why"}`. None
+// when it names no member.
 pub fn parse_picks(said: String, members: List<Member>) -> List<(String, String)> {
     var out = List<(String, String)>()
     // The whole answer, from its first brace to its last.
@@ -257,6 +262,11 @@ pub fn parse_picks(said: String, members: List<Member>) -> List<(String, String)
         if let close = said.find_last("\}") {
             if close > open {
                 if let ok(j) = parse(said[open..close + 1].copy()) {
+                    if at(j.copy(), "everyone") == Json.Bool(true) {
+                        let why = cut(str_at(j.copy(), "why") ?? String(), 60)
+                        for m in members.copy() { out.push((m.id.copy(), why.copy())) }
+                        if out.len() > 0 { return out }
+                    }
                     if let Json.Array(list) = at(j.copy(), "agents") {
                         for p in list {
                             let name = str_at(p.copy(), "agent") ?? String()
@@ -568,6 +578,30 @@ fn the_router_may_pick_several_each_with_why() {
     let one = parse_picks(String(#"{"agent": "Casper", "why": "code"}"#), agents())
     assert(one.len() == 1 and one[0].0 == "a_7")
     assert(parse_picks(String(#"{"agents": [{"agent": "Nova"}]}"#), agents()).len() == 0)
+}
+
+@test
+fn a_message_for_the_whole_group_picks_every_member() {
+    let all = parse_picks(String(#"Here: {"everyone": true, "why": "status check"}"#), agents())
+    assert(all.len() == 3 and all[0] == (String("a_1"), String("status check")) and all[2] == (String("a_7"), String("status check")))
+    // Not everyone, so the names count.
+    let one = parse_picks(String(#"{"everyone": false, "agents": [{"agent": "Hermes", "why": "mail"}]}"#), agents())
+    assert(one.len() == 1 and one[0].0 == "a_5")
+    assert(parse_picks(String(#"{"everyone": true}"#), List<Member>()).len() == 0)
+}
+
+// A chat from before several members could answer one message (0.5.9): every
+// reply in it is one member's, the one that answered last is named, and a
+// correction kept then. Its prompt still says a message for the whole group
+// goes to all of it, whatever came before (#533).
+@test
+fn an_old_chat_s_prompt_says_the_whole_group_answers_whatever_came_before() {
+    let recent: List<(String, String)> = [(String("Your person"), String("what did the vps cost?")), (String("Ledger"), String("412 NOK."))]
+    let p = route_prompt(String("Home"), agents(), String("Ledger"), recent, [(String("deploy the site"), String("Casper"))], String("Report status"))
+    assert(p.contains("\"report status\"") and p.contains("however the chat went before"))
+    assert(p.contains(#"{"everyone": true, "why": "a few words"}"#))
+    let j = parse(p[(p.find("\n\n\{") ?? 0) + 2..].copy())!
+    assert(str_at(j.copy(), "last") == some(String("Ledger")) and str_at(j, "message") == some(String("Report status")))
 }
 
 @test
