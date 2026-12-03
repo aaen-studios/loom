@@ -267,6 +267,11 @@ final class WeftUi {
     /// When each node with an entrance first showed, and when each animation started.
     @ObservationIgnored var entered: [String: Date] = [:]
     @ObservationIgnored var started: [String: Date] = [:]
+    /// Each drawing group's transform with a transition: where it's going, where it eased
+    /// from, and since when.
+    @ObservationIgnored var eased: [String: (WTf, WTf, Date?)] = [:]
+    /// The drawings whose groups have clocks here, by node.
+    @ObservationIgnored var clocked: Set<String> = []
     /// Where what's pressed goes, as the view drawn last says.
     @ObservationIgnored var act: (WAct) -> Void = { _ in }
     /// The pointer's moves and hovers, paced by handler and finger, with the node each
@@ -310,6 +315,18 @@ final class WeftUi {
         if let t = started[key] { return t }
         started[key] = .now
         return started[key]!
+    }
+
+    /// Forgets the clocks of drawing `node`'s groups (`{node}#{group}`, and
+    /// `{node}#{group}/{animation}`) but those in `seen`, so one that went and comes back
+    /// starts again.
+    func forgetGroups(_ node: String, keeping seen: Set<String>) {
+        let at = "\(node)#"
+        let gone = { (k: String) -> Bool in k.hasPrefix(at) && !seen.contains(k) }
+        for k in Array(started.keys) where gone(k) { started[k] = nil }
+        for k in Array(entered.keys) where gone(k) { entered[k] = nil }
+        for k in Array(eased.keys) where gone(k) { eased[k] = nil }
+        if seen.isEmpty { clocked.remove(node) } else { clocked.insert(node) }
     }
 
     /// A field's value as the person set it, or as its tree says.

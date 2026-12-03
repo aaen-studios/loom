@@ -13,6 +13,8 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
+`keyframes` are the view's own animations, by name, each a list of frames `[at, style]`, `at` from 0 to 1, in order. A frame's style has a node's fields: `opacity`, the colours `bg`, `fg` and `bc`, `w` and `h`, `hue`, `blur`, a transform's parts at the top (`tx`, `ty`, `rotate`, `scale`, `skew`, `rx`, `ry`, `tz`), and `ease`, which eases the stretch after it. For a drawing's paths ([Motion in drawings](#motion-in-drawings)) a frame can also have `d` (a path, as a `path` op's), `draw` (0 to 1), `fill` and `stroke` (colours). The instance makes every `d` in an animation the same commands, all cubics, each subpath cut into as many pieces as the most any frame has, so an app only blends numbers.
+
 `v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, or a `table` with `edit`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
@@ -172,7 +174,7 @@ A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's na
 | `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box), in 3D `"rx"`, `"ry"` (degrees), `"tz"` (pixels toward the eye), `"persp"` (the perspective a box gives its children, in pixels, 0 for none) and `"backface": false` (its back hidden)`}`. In order: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed, all about `origin`; `persp` is seen from in front of the box's middle |
 | `hue` | Every colour it and what's in it paint turned round the colour wheel, in degrees, as CSS's `hue-rotate` |
 | `tr` | A transition, which eases every change to its style, whatever made it: `{"props": ["colors", "opacity", "transform", "size", "layout"], "ms", "ease", "delay"}`. `size` eases its `w` and `h` when the old and the new are both pixels or both percentages; `layout` eases its place when what's around it moves it, measured in the nearest node around it with `layout`, or the view |
-| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`, `alternate-reverse`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `spin-slow`, `pulse`, `bounce`, `ping`, `shimmer`, `pop`, `float`, `wiggle`, `shake`, `twinkle`, `draw`. Through its delay it shows its first frame |
+| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`, `alternate-reverse`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `spin-slow`, `pulse`, `bounce`, `ping`, `shimmer`, `pop`, `float`, `wiggle`, `shake`, `twinkle`, `draw` (in a drawing, a stroke drawn from none of it to all). Through its delay it shows its first frame |
 | `enter` | Played when the node shows, and again when it leaves the tree and comes back: `{"fade": 0 to 1, "y", "x", "scale", "rotate"` (degrees), `"blur"` (pixels), `"ms"` (200), `"ease"` (`out`), `"delay"`, `"stagger"` (ms after each sibling before it that shows with it, from its parent's `stagger-N`)}`, from those to its own |
 | `exit` | Played as the node leaves the tree, from its own to these, as `enter` (150 ms, `in`): the app keeps drawing it where it last was, over the rest, until it has played, and what's in it goes with it |
 | `size`, `weight` | The text's size, and weight (400 to 700) |
@@ -209,18 +211,32 @@ A `draw` node is SVG and canvas alike, flattened by the instance into a list of 
 
 | `op` | Fields |
 |---|---|
-| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `alpha`, effects |
+| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `draw` (how much of the stroke is drawn, from the path's start, 0 to 1, when it isn't all), `alpha`, effects |
 | `text` | `x`, `y`, `text`, `size`, `weight`, `font`, `fill`, `anchor` (`start`, `middle`, `end`), `base` (`alphabetic`, `middle`, `hanging`), `alpha`, effects |
 | `image` | `file`, `x`, `y`, `w`, `h` |
 | `dots` | Many circles: `xyr`, three numbers a dot (`[x, y, r, x, y, r, …]`); `fill`, a paint for all, or `fills`, a colour a dot; `alpha`, effects. Weft 2 |
 | `rects` | Many rectangles: `xywh`, four numbers each; `r`, their corners; `fill` or `fills`; `alpha`, effects. Weft 2 |
 | `pixels` | A grid of `cols` × `rows` cells (1 to 256 each) filling the box `x`, `y`, `w`, `h`: `palette`, colours, and `cells`, a character a cell, row by row (`0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_` for the palette's first 64 colours; `.` for none); or `rgba`, the cells as RGBA bytes in base64. Sharp, cell by cell, unless `smooth`. `alpha`, effects. Weft 2 |
-| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha`, effects |
+| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha`, effects. One that moves has `id`, `anim`, `enter`, `tr`, `tf` and `origin` ([Motion in drawings](#motion-in-drawings)) |
 | `pop` | Ends the group the last `push` started |
 
 A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, x2, y2], "stops": …}`, `{"radial": [cx, cy, r], "stops": …}`, `{"conic": [cx, cy, angle], "stops": …}` (the angle it starts from, in degrees clockwise from the top), each with any number of stops.
 
 The **effects** are `blur` (how far, as a Gaussian's σ in the drawing's units), `shadow` (`{"x", "y", "blur", "color"}`, cast under what's drawn, its `blur` a radius as CSS's; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus` or `difference`, with what's under it in the drawing only). What has them is blurred, laid over its shadow, then blended. A `push` with effects draws its ops as one layer and applies them to that; a `push` with only `alpha` is the same as each op inside having it. A batch's shapes are drawn a colour at a time, so where two colours overlap either may be on top.
+
+### Motion in drawings
+
+A `push` that moves has, besides `m`, what moves it, as a node's style has them: `anim`, `enter`, `tr` and `tf`, where `tf`'s `tx` and `ty` are numbers in the drawing's units. `origin` is the point it turns and scales about, `[x, y]` in the space of the ops inside it, which is the middle of their box unless the svg or canvas said otherwise. `id` names a group with an animation, an entrance or a transition within its drawing (the element's `id`, or `g0`, `g1`, … in order among those groups), so an app knows it from one tree to the next: when it first showed, when its animation started, and what its transform eases from. An app forgets the clocks of a group that isn't in the drawing any more, so one that comes back starts again. A group with only a `tf` has no clock and needs no `id`.
+
+```json
+{"op": "push", "m": [1, 0, 0, 1, 0, 0], "id": "g0", "anim": {"name": "spin", "ms": 4800, "iter": "inf", "ease": "linear"}, "origin": [170, 150]}
+```
+
+An app works out each moving group at each frame, as it does a node: its transition, then its animation through its keyframes, then its entrance, each with its clock. Its transform is about `origin`, after its `m`: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed. A path's `d`, `draw`, `fill` and `stroke` come from the keyframes of the nearest group around it that has them, and its own where none does. A group's `opacity` multiplies its `alpha`.
+
+A drawing with a group that turns in 3D (`rx`, `ry`, `tz` or `persp` in its `tf`) is projected: each group's transform is a 4 × 4 matrix composed with those around it (as CSS's `transform-style: preserve-3d`), and every point of every op is taken through the matrices of the groups it's in into the drawing's plane, so the apps paint it as any other drawing. A shape's stroke and words are scaled as much as the plane around their start is. The drawing's own perspective is its node's `tf.persp`, seen from in front of the middle of its `vb`; a group's `tf.persp` is the perspective of what turns inside it, from in front of its `origin`. A group with `backface: false` that faces away is left out, with everything in it. Nothing is sorted by depth: ops are painted in their order.
+
+While the system asks for less motion, each group is as its `tf` says, with no animation, entrance or transition.
 
 ### Particles
 

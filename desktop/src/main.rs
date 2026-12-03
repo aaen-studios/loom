@@ -365,6 +365,8 @@ gpui_kit::assets::icon_assets!(
         Activity,
         Brain,
         RotateCcw,
+        // The server's disk, in Storage on This server (app.rs, `storage_group`).
+        HardDrive,
         // Move back, on a group chat member's backup card (member_backup_view.rs).
         Undo2,
         Trash,

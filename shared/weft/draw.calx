@@ -9,7 +9,7 @@ import std.math
 import std.bytes.{from_base64}
 import shared.obj.{Obj, str_at}
 import shared.weft.colors.{class_color, css_color, alpha_hex}
-import shared.weft.classes.{num, css_px}
+import shared.weft.classes.{num, css_px, Styles, apply, finish}
 import shared.weft.parse.{parse as parse_weft}
 
 // The most ops a drawing has, and a pixels op's most cells a side (docs/weft-ir.md, "Limits").
@@ -321,6 +321,196 @@ pub fn rect(x: f64, y: f64, w: f64, h: f64, r_in: f64) -> List<Json> {
     ]
 }
 
+// --- Morphing ---
+
+// A subpath as cubics: where it starts, each piece's six numbers (as C's), and
+// whether it's closed.
+struct Outline {
+    x: f64
+    y: f64
+    pieces: List<List<f64>>
+    closed: bool
+}
+
+// Where paths that can't be made alike differ: the first's subpaths, and the
+// other's, by its place in the list, or, when they have as many, the subpath
+// (from 1) that one closes and the other doesn't (`open`, 0 when they don't).
+pub struct Unlike {
+    pub other: usize
+    pub first_has: usize
+    pub other_has: usize
+    pub open: usize
+}
+
+fn numbers_of(c: Json) -> List<f64> {
+    var out = List<f64>()
+    var k = 1usize
+    while let v = c.at(k) {
+        k += 1
+        out.push(v.as_f64() ?? 0.0)
+    }
+    return out
+}
+
+// A straight line as a cubic, its controls a third and two thirds of the way.
+fn line_piece(x0: f64, y0: f64, x: f64, y: f64) -> List<f64> {
+    return [x0 + (x - x0) / 3.0, y0 + (y - y0) / 3.0, x0 + 2.0 * (x - x0) / 3.0, y0 + 2.0 * (y - y0) / 3.0, x, y].to_list()
+}
+
+// A path's commands as its subpaths, every piece a cubic.
+fn outlines(d: List<Json>) -> List<Outline> {
+    var out = List<Outline>()
+    var x = 0.0
+    var y = 0.0
+    for c in d {
+        let letter = (c.at(0) ?? Json.Null).as_str() ?? String()
+        let n = numbers_of(c.copy())
+        if letter == "M" and n.len() >= 2 {
+            out.push(Outline { x: n[0], y: n[1], pieces: List<List<f64>>(), closed: false })
+            x = n[0]
+            y = n[1]
+            continue
+        }
+        if out.len() == 0 { out.push(Outline { x, y, pieces: List<List<f64>>(), closed: false }) }
+        let last = out.len() - 1
+        if letter == "Z" {
+            let (sx, sy) = (out[last].x, out[last].y)
+            if x != sx or y != sy { out[last].pieces.push(line_piece(x, y, sx, sy)) }
+            out[last].closed = true
+            x = sx
+            y = sy
+        } else if letter == "L" and n.len() >= 2 {
+            out[last].pieces.push(line_piece(x, y, n[0], n[1]))
+            x = n[0]
+            y = n[1]
+        } else if letter == "Q" and n.len() >= 4 {
+            let curve: List<f64> = [x + 2.0 * (n[0] - x) / 3.0, y + 2.0 * (n[1] - y) / 3.0, n[2] + 2.0 * (n[0] - n[2]) / 3.0, n[3] + 2.0 * (n[1] - n[3]) / 3.0, n[2], n[3]]
+            out[last].pieces.push(curve)
+            x = n[2]
+            y = n[3]
+        } else if letter == "C" and n.len() >= 6 {
+            out[last].pieces.push(n[0..6])
+            x = n[4]
+            y = n[5]
+        }
+    }
+    return out
+}
+
+// How far a piece goes along its controls, from (x0, y0).
+fn reach(x0: f64, y0: f64, q: List<f64>) -> f64 {
+    let a = ((q[0] - x0) * (q[0] - x0) + (q[1] - y0) * (q[1] - y0)).sqrt()
+    let b = ((q[2] - q[0]) * (q[2] - q[0]) + (q[3] - q[1]) * (q[3] - q[1])).sqrt()
+    let c = ((q[4] - q[2]) * (q[4] - q[2]) + (q[5] - q[3]) * (q[5] - q[3])).sqrt()
+    return a + b + c
+}
+
+// The pieces of a subpath starting at (x, y), cut until there are `count`: the
+// longest in two at its middle each time (de Casteljau's), so the cuts spread.
+fn spread(x: f64, y: f64, given: own List<List<f64>>, count: usize) -> List<List<f64>> {
+    var ps = given
+    if ps.len() == 0 { ps.push(line_piece(x, y, x, y)) }
+    while ps.len() < count {
+        var best = 0usize
+        var most = -1.0
+        var fx = x
+        var fy = y
+        var bx = x
+        var by = y
+        for i in 0usize..ps.len() {
+            let r = reach(fx, fy, ps[i].copy())
+            if r > most {
+                most = r
+                best = i
+                bx = fx
+                by = fy
+            }
+            fx = ps[i][4]
+            fy = ps[i][5]
+        }
+        let piece = ps[best].copy()
+        let mid = |a: f64, b: f64| (a + b) / 2.0
+        let (ax, ay) = (mid(bx, piece[0]), mid(by, piece[1]))
+        let (qx, qy) = (mid(piece[0], piece[2]), mid(piece[1], piece[3]))
+        let (cx, cy) = (mid(piece[2], piece[4]), mid(piece[3], piece[5]))
+        let (dx, dy) = (mid(ax, qx), mid(ay, qy))
+        let (ex, ey) = (mid(qx, cx), mid(qy, cy))
+        let (mx, my) = (mid(dx, ex), mid(dy, ey))
+        ps[best] = [ax, ay, dx, dy, mx, my].to_list()
+        let after: List<f64> = [ex, ey, cx, cy, piece[4], piece[5]]
+        ps.insert(best + 1, after)
+    }
+    return ps
+}
+
+fn emit(o: Outline, pieces: List<List<f64>>, closed: bool) -> List<Json> {
+    var out: List<Json> = [cmd2("M", o.x, o.y)]
+    for q in pieces {
+        out.push(cubic(q[0], q[1], q[2], q[3], q[4], q[5]))
+    }
+    if closed { out.push(Json.Array([Json.Str(String("Z"))])) }
+    return out
+}
+
+// Paths made of the same commands, so the apps can blend them number by number
+// (docs/weft-ir.md, "Drawings"): each given as `path` gives it, and each given back
+// as M, then C, …, and Z where they close that subpath, every subpath cut into as
+// many pieces as the most any of them has there. Paths with different numbers of
+// subpaths, or a subpath one closes and another doesn't, can't be made alike.
+pub fn morph(ds: List<List<Json>>) -> List<List<Json>> ! Unlike {
+    var all = List<List<Outline>>()
+    for d in ds {
+        all.push(outlines(d.copy()))
+    }
+    var out = List<List<Json>>()
+    if all.len() == 0 { return out }
+    let subs = all[0].len()
+    for i in 1usize..all.len() {
+        if all[i].len() != subs { fail Unlike { other: i, first_has: subs, other_has: all[i].len(), open: 0 } }
+        for s in 0usize..subs {
+            if all[i][s].closed != all[0][s].closed { fail Unlike { other: i, first_has: subs, other_has: subs, open: s + 1 } }
+        }
+    }
+    var counts = List<usize>()
+    for s in 0usize..subs {
+        var most = 1usize
+        for o in all.copy() {
+            most = most.max(o[s].pieces.len())
+        }
+        counts.push(most)
+    }
+    for o in all {
+        var cmds = List<Json>()
+        for s in 0usize..subs {
+            cmds.extend(emit(o[s].copy_outline(), spread(o[s].x, o[s].y, o[s].pieces.copy(), counts[s]), o[s].closed))
+        }
+        out.push(cmds)
+    }
+    return out
+}
+
+// `d` made of the same commands as `like`, which `morph` gave, or none when it has
+// more or fewer subpaths, more pieces in one, or one closed where `like`'s isn't or
+// open where it's closed.
+pub fn morph_like(d: List<Json>, like: List<Json>) -> List<Json>? {
+    let target = outlines(like)
+    let mine = outlines(d)
+    if mine.len() != target.len() { return none }
+    var out = List<Json>()
+    for s in 0usize..mine.len() {
+        if mine[s].pieces.len() > target[s].pieces.len().max(1) { return none }
+        if mine[s].closed != target[s].closed { return none }
+        out.extend(emit(mine[s].copy_outline(), spread(mine[s].x, mine[s].y, mine[s].pieces.copy(), target[s].pieces.len().max(1)), target[s].closed))
+    }
+    return some(out)
+}
+
+impl Outline {
+    fn copy_outline(self) -> Outline {
+        return Outline { x: self.x, y: self.y, pieces: self.pieces.copy(), closed: self.closed }
+    }
+}
+
 // --- Icons ---
 
 // Lucide's icon `name` as ops in a 24 by 24 box, stroked in `current`, or none.
@@ -437,13 +627,18 @@ struct Svg {
     defs: LinkedMap<String, Json>
     // Each filter's effects, by id, as fx_of gives them.
     filters: LinkedMap<String, Json>
+    // The view's keyframes, as the tree has them, for the shapes they morph.
+    keyframes: Json
+    // How many groups move so far, which names those without an id.
+    moving: usize
 }
 
 fn line_of(el: Json) -> i64 {
     return (el.pointer(String("/at/0")) ?? Json.Int(0)).as_i64() ?? 0
 }
 
-// What a shape inherits from its groups: fill, stroke and the rest.
+// What a shape inherits from its groups: fill, stroke and the rest, and the
+// animation of the nearest group that plays one, whose keyframes may morph it.
 struct Paint {
     fill: Json
     stroke: Json
@@ -455,11 +650,12 @@ struct Paint {
     size: f64
     anchor: String
     weight: i64
+    playing: String
 }
 
 fn styled(el: Json, inherited: Paint, s: Svg, classes: fn(String) -> Json) -> Paint {
     let a = el.get(String("a")) ?? Json.Null
-    var out = Paint { fill: inherited.fill.copy(), stroke: inherited.stroke.copy(), sw: inherited.sw, cap: inherited.cap.copy(), join: inherited.join.copy(), dash: inherited.dash.copy(), alpha: inherited.alpha, size: inherited.size, anchor: inherited.anchor.copy(), weight: inherited.weight }
+    var out = Paint { fill: inherited.fill.copy(), stroke: inherited.stroke.copy(), sw: inherited.sw, cap: inherited.cap.copy(), join: inherited.join.copy(), dash: inherited.dash.copy(), alpha: inherited.alpha, size: inherited.size, anchor: inherited.anchor.copy(), weight: inherited.weight, playing: inherited.playing.copy() }
     if let c = attr_s(a.copy(), "class") {
         let st = classes(c)
         if let f = st.get(String("fill")) { out.fill = f }
@@ -609,6 +805,163 @@ fn text_of(el: Json) -> String {
     return out.split_whitespace().join(" ")
 }
 
+// What moves a part or a canvas group, from the style its classes give: its
+// animation, entrance, transition and transform, as its group's fields.
+fn motion_of(st: Json) -> Obj {
+    var o = Obj.new()
+    for k in ["anim", "enter", "tr", "tf"] {
+        if let v = st.get(String(k)) {
+            if let Json.Object(_) = v.copy() { o = o.j(k, v) }
+        }
+    }
+    return o
+}
+
+fn n_of(list: Json, k: usize) -> f64 {
+    return (list.at(k) ?? Json.Null).as_f64() ?? 0.0
+}
+
+// The box round what `ops` draw, in the space they start in: `[x0, y0, x1, y1]`,
+// or none when they draw nothing.
+fn box_of(ops: List<Json>) -> List<f64>? {
+    var lo = [f64.INFINITY, f64.INFINITY]
+    var hi = [-f64.INFINITY, -f64.INFINITY]
+    var stack = List<List<f64>>()
+    stack.push([1.0, 0.0, 0.0, 1.0, 0.0, 0.0].to_list())
+    for o in ops {
+        let m = stack[stack.len() - 1].copy()
+        let op = str_at(o.copy(), "op") ?? String()
+        var xy = List<f64>()
+        if op == "push" {
+            let given = o.get(String("m")) ?? Json.Null
+            var n = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].to_list()
+            if given.len() == 6 {
+                let given_m: List<f64> = [n_of(given.copy(), 0), n_of(given.copy(), 1), n_of(given.copy(), 2), n_of(given.copy(), 3), n_of(given.copy(), 4), n_of(given, 5)]
+                n = given_m
+            }
+            let both: List<f64> = [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]]
+            stack.push(both)
+            continue
+        }
+        if op == "pop" {
+            if stack.len() > 1 { _ = stack.pop() }
+            continue
+        }
+        if op == "path" {
+            let d = o.get(String("d")) ?? Json.Null
+            var i = 0usize
+            while let c = d.at(i) {
+                i += 1
+                xy.extend(numbers_of(c))
+            }
+        } else if op == "text" {
+            let at: List<f64> = [n_at(o.copy(), "x"), n_at(o.copy(), "y")]
+            xy = at
+        } else if op == "dots" {
+            let list = o.get(String("xyr")) ?? Json.Null
+            var k = 0usize
+            while k + 2 < list.len() {
+                let (x, y, r) = (n_of(list.copy(), k), n_of(list.copy(), k + 1), n_of(list.copy(), k + 2))
+                xy.extend([x - r, y - r, x + r, y + r])
+                k += 3
+            }
+        } else if op == "rects" {
+            let list = o.get(String("xywh")) ?? Json.Null
+            var k = 0usize
+            while k + 3 < list.len() {
+                let (x, y, w, h) = (n_of(list.copy(), k), n_of(list.copy(), k + 1), n_of(list.copy(), k + 2), n_of(list.copy(), k + 3))
+                xy.extend([x, y, x + w, y + h])
+                k += 4
+            }
+        } else if op == "image" or op == "pixels" {
+            let (x, y) = (n_at(o.copy(), "x"), n_at(o.copy(), "y"))
+            let at: List<f64> = [x, y, x + n_at(o.copy(), "w"), y + n_at(o, "h")]
+            xy = at
+        }
+        var k = 0usize
+        while k + 1 < xy.len() {
+            let (x, y) = (m[0] * xy[k] + m[2] * xy[k + 1] + m[4], m[1] * xy[k] + m[3] * xy[k + 1] + m[5])
+            lo = [lo[0].min(x), lo[1].min(y)]
+            hi = [hi[0].max(x), hi[1].max(y)]
+            k += 2
+        }
+    }
+    if lo[0] > hi[0] { return none }
+    let bx: List<f64> = [lo[0], lo[1], hi[0], hi[1]]
+    return some(bx)
+}
+
+// A moving group's push, once what's in it is drawn (`inner`): its `origin`, the
+// point it turns and scales about, in the space its ops are in (its box's middle,
+// or where its `origin-…` puts it in its box), and a move given as a share of its
+// box (`translate-x-1/2`) in that space's units.
+fn moved(push: Json, inner: List<Json>) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = push.copy() { o.m = m }
+    let bx = box_of(inner) ?? [0.0, 0.0, 0.0, 0.0].to_list()
+    let (w, h) = (bx[2] - bx[0], bx[3] - bx[1])
+    var tf = Obj.new()
+    if let Json.Object(m) = push.get(String("tf")) ?? Json.Null { tf.m = m }
+    var at = Json.Null
+    if let given = tf.m.find(String("origin")) { at = given.copy() }
+    let (fx, fy) = (((at.at(0) ?? Json.Null).as_f64() ?? 0.5), ((at.at(1) ?? Json.Null).as_f64() ?? 0.5))
+    if not o.m.contains(String("origin")) { o = o.j("origin", Json.Array([p(bx[0] + fx * w), p(bx[1] + fy * h)])) }
+    _ = tf.m.remove(String("origin"))
+    for (k, size) in [("tx", w), ("ty", h)] {
+        var v = Json.Null
+        if let given = tf.m.find(String(k)) { v = given.copy() }
+        if let s = v.as_str() {
+            let share = if s == "full" { 1.0 } else if s.ends_with("%") { (f64.parse(s.trim_suffix("%")) ?? 0.0) / 100.0 } else { 0.0 }
+            tf = tf.j(k, p(share * size))
+        }
+    }
+    if tf.m.len() > 0 { o = o.j("tf", tf.done()) } else { _ = o.m.remove(String("tf")) }
+    return o.done()
+}
+
+// A shape's commands as the keyframes it plays (`playing`) morph it: made like
+// their `d` when they don't give one at both ends, so the apps can blend its own
+// with theirs. What can't be made so is said in `problems`.
+fn fit(d: own List<Json>, playing: String, keyframes: Json, problems: mut List<String>, at: String) -> List<Json> {
+    if playing.len() == 0 { return d }
+    let frames = keyframes.get(playing.copy()) ?? Json.Null
+    var like = Json.Null
+    var ends = 0
+    var i = 0usize
+    while let f = frames.at(i) {
+        i += 1
+        let shape = (f.at(1) ?? Json.Null).get(String("d")) ?? Json.Null
+        if shape == Json.Null { continue }
+        if like == Json.Null { like = shape.copy() }
+        let when = (f.at(0) ?? Json.Null).as_f64() ?? -1.0
+        if when == 0.0 or when == 1.0 { ends += 1 }
+    }
+    if like == Json.Null or ends >= 2 { return d }
+    let Json.Array(target) = like else return d
+    if let made = morph_like(d.copy(), target) { return made }
+    problems.push("{at}: this shape can't become \"{playing}\"'s d: give it as many subpaths as the keyframes' d, with no more pieces in each and Z where theirs have it, or give \"{playing}\" a d at 0% and 100%")
+    return d
+}
+
+// Whether a part's motion has a clock the apps keep by its id: an animation, an
+// entrance or a transition.
+fn clocked(motion: Obj) -> bool {
+    return motion.m.contains(String("anim")) or motion.m.contains(String("enter")) or motion.m.contains(String("tr"))
+}
+
+// Whether the keyframes `name` give a `d` anywhere, which a shape in a part that
+// plays them morphs to. The nearest part that plays such keyframes is the one a
+// shape's own `d` is fitted to, as the apps take its `d` from it.
+fn morphs(keyframes: Json, name: String) -> bool {
+    let frames = keyframes.get(name) ?? Json.Null
+    var i = 0usize
+    while let f = frames.at(i) {
+        i += 1
+        if (f.at(1) ?? Json.Null).get(String("d")) != none { return true }
+    }
+    return false
+}
+
 fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth: usize) {
     let name = (el.get(String("el")) ?? Json.Null).as_str() ?? String()
     let a = el.get(String("a")) ?? Json.Null
@@ -621,7 +974,20 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
     // opacity, which what's in it then doesn't take on.
     let fx = if depth > 0 { fx_of(el.copy(), s, classes) } else { Obj.new() }
     let layer = group and fx.m.len() > 0
+    // A part that moves (an animation, an entrance, a transition or a transform from
+    // its classes) is drawn as a group that does.
+    var motion = Obj.new()
+    if depth > 0 {
+        if let c = attr_s(a.copy(), "class") { motion = motion_of(classes(c)) }
+    }
+    let moving = motion.m.len() > 0
+    if let anim = motion.m.find(String("anim")) {
+        if let played = (anim.get(String("name")) ?? Json.Null).as_str() {
+            if morphs(s.keyframes.copy(), played.copy()) { here.playing = played }
+        }
+    }
     var pushed = false
+    var at = 0usize
     var m = List<f64>()
     if let tf = attr_s(a.copy(), "transform") {
         if let got = transform(tf.copy()) {
@@ -630,7 +996,7 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
             s.problems.push("line {line}: transform=\"{tf}\" can't be read")
         }
     }
-    if m.len() == 6 or layer {
+    if m.len() == 6 or layer or moving {
         if m.len() != 6 { m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0].to_list() }
         var list = List<Json>()
         for v in m {
@@ -645,9 +1011,26 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
             if its < 1.0 { push = push.j("alpha", num(its)) }
             here.alpha = pt.alpha
         }
+        if moving {
+            // Only a part with a clock needs knowing from one tree to the next, so
+            // only those are counted: one that only turns can come and go without
+            // moving the rest.
+            if clocked(motion.copy()) {
+                push = push.s("id", attr_s(a.copy(), "id") ?? "g{s.moving}")
+                s.moving += 1
+            } else if let id = attr_s(a.copy(), "id") {
+                push = push.s("id", id)
+            }
+            for (k, v) in motion.m {
+                push.m.insert(k.copy(), v.copy())
+            }
+        }
+        at = s.ops.len()
         s.ops.push(push.done())
         pushed = true
     }
+    let playing = here.playing.copy()
+    let where_ = "line {line}"
     if name == "g" or name == "svg" or name == "a" {
         let kids = el.get(String("k")) ?? Json.Null
         var i = 0usize
@@ -658,7 +1041,8 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
     } else if name == "path" {
         let d = attr_s(a.copy(), "d") ?? String()
         if let cmds = path(d.copy()) {
-            s.ops.push(shape_op(cmds, here, el, fx))
+            let fitted = fit(cmds, playing, s.keyframes.copy(), mut s.problems, where_)
+            s.ops.push(shape_op(fitted, here, el, fx))
         } else {
             s.problems.push("line {line}: this path's d can't be read")
         }
@@ -668,18 +1052,24 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
         let w = attr_n(a.copy(), "width") ?? 0.0
         let h = attr_n(a.copy(), "height") ?? 0.0
         let r = attr_n(a.copy(), "rx") ?? (attr_n(a, "ry") ?? 0.0)
-        s.ops.push(shape_op(rect(x, y, w, h, r), here, el, fx))
+        let fitted = fit(rect(x, y, w, h, r), playing, s.keyframes.copy(), mut s.problems, where_)
+        s.ops.push(shape_op(fitted, here, el, fx))
     } else if name == "circle" {
         let r = attr_n(a.copy(), "r") ?? 0.0
-        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a, "cy") ?? 0.0, r, r), here, el, fx))
+        let fitted = fit(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a, "cy") ?? 0.0, r, r), playing, s.keyframes.copy(), mut s.problems, where_)
+        s.ops.push(shape_op(fitted, here, el, fx))
     } else if name == "ellipse" {
-        s.ops.push(shape_op(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a.copy(), "cy") ?? 0.0, attr_n(a.copy(), "rx") ?? 0.0, attr_n(a, "ry") ?? 0.0), here, el, fx))
+        let fitted = fit(ellipse(attr_n(a.copy(), "cx") ?? 0.0, attr_n(a.copy(), "cy") ?? 0.0, attr_n(a.copy(), "rx") ?? 0.0, attr_n(a, "ry") ?? 0.0), playing, s.keyframes.copy(), mut s.problems, where_)
+        s.ops.push(shape_op(fitted, here, el, fx))
     } else if name == "line" {
         var lp = here.copy_paint()
         lp.fill = Json.Str(String("transparent"))
-        s.ops.push(shape_op([cmd2("M", attr_n(a.copy(), "x1") ?? 0.0, attr_n(a.copy(), "y1") ?? 0.0), cmd2("L", attr_n(a.copy(), "x2") ?? 0.0, attr_n(a, "y2") ?? 0.0)], lp, el, fx))
+        let ends: List<Json> = [cmd2("M", attr_n(a.copy(), "x1") ?? 0.0, attr_n(a.copy(), "y1") ?? 0.0), cmd2("L", attr_n(a.copy(), "x2") ?? 0.0, attr_n(a, "y2") ?? 0.0)]
+        let fitted = fit(ends, playing, s.keyframes.copy(), mut s.problems, where_)
+        s.ops.push(shape_op(fitted, lp, el, fx))
     } else if name == "polyline" or name == "polygon" {
-        s.ops.push(shape_op(poly(attr_s(a, "points") ?? String(), name == "polygon"), here, el, fx))
+        let fitted = fit(poly(attr_s(a, "points") ?? String(), name == "polygon"), playing, s.keyframes.copy(), mut s.problems, where_)
+        s.ops.push(shape_op(fitted, here, el, fx))
     } else if name == "text" or name == "tspan" {
         let words = text_of(el.copy())
         let x = attr_n(a.copy(), "x") ?? 0.0
@@ -705,12 +1095,16 @@ fn svg_node(el: Json, pt: Paint, s: mut Svg, classes: fn(String) -> Json, depth:
     } else {
         s.problems.push("line {line}: <{name}> isn't drawn in an svg. Use path, rect, circle, ellipse, line, polyline, polygon, text and g")
     }
+    if moving and at < s.ops.len() {
+        let inner = s.ops[at + 1..]
+        s.ops[at] = moved(s.ops[at].copy(), inner)
+    }
     if pushed { s.ops.push(Obj.new().s("op", String("pop")).done()) }
 }
 
 impl Paint {
     fn copy_paint(self) -> Paint {
-        return Paint { fill: self.fill.copy(), stroke: self.stroke.copy(), sw: self.sw, cap: self.cap.copy(), join: self.join.copy(), dash: self.dash.copy(), alpha: self.alpha, size: self.size, anchor: self.anchor.copy(), weight: self.weight }
+        return Paint { fill: self.fill.copy(), stroke: self.stroke.copy(), sw: self.sw, cap: self.cap.copy(), join: self.join.copy(), dash: self.dash.copy(), alpha: self.alpha, size: self.size, anchor: self.anchor.copy(), weight: self.weight, playing: self.playing.copy() }
     }
 }
 
@@ -778,8 +1172,10 @@ fn gather(el: Json, s: mut Svg) {
 }
 
 // An `svg` element as a draw node's `vb` and `ops`. `classes` resolves a class
-// attribute into a style, for `fill-accent` and the like.
-pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
+// attribute into a style, for `fill-accent` and the like, and the motion
+// (`anim`, `enter`, `tr`, `tf`) that makes a part a moving group. `keyframes` are
+// the view's, as the tree has them, for the shapes whose `d` they morph.
+pub fn svg(el: Json, classes: fn(String) -> Json, keyframes: Json) -> (Json, Drawn) {
     let a = el.get(String("a")) ?? Json.Null
     var vb = Json.Null
     if let v = attr_s(a.copy(), "viewBox") {
@@ -791,11 +1187,11 @@ pub fn svg(el: Json, classes: fn(String) -> Json) -> (Json, Drawn) {
         let h = attr_n(a, "height") ?? 24.0
         vb = Json.Array([Json.Int(0), Json.Int(0), num(w), num(h)])
     }
-    var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>() }
+    var s = Svg { ops: List<Json>(), problems: List<String>(), gradients: LinkedMap<String, Json>(), defs: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), keyframes: keyframes.copy(), moving: 0 }
     gather(el.copy(), mut s)
     // What isn't filled otherwise is filled with the text's colour, not SVG's black, so it
     // follows the theme.
-    let start = Paint { fill: Json.Str(String("current")), stroke: Json.Str(String("transparent")), sw: 1.0, cap: String("butt"), join: String("miter"), dash: Json.Null, alpha: 1.0, size: 16.0, anchor: String("start"), weight: 400 }
+    let start = Paint { fill: Json.Str(String("current")), stroke: Json.Str(String("transparent")), sw: 1.0, cap: String("butt"), join: String("miter"), dash: Json.Null, alpha: 1.0, size: 16.0, anchor: String("start"), weight: 400, playing: String() }
     // An svg's own fill and stroke start what's in it.
     svg_node(el, start, mut s, classes, 0)
     if s.ops.len() > MOST_OPS { s.problems.push("this drawing has more than {MOST_OPS} shapes") }
@@ -952,17 +1348,59 @@ fn pixels_op(c: Json, i: usize, problems: mut List<String>) -> Json? {
     return some(effects(c, out, i, mut problems).done())
 }
 
-// A canvas's commands (docs/weft-spec.md, "Canvas") as ops.
-pub fn canvas(commands: Json) -> Drawn {
+// A canvas's commands (docs/weft-spec.md, "Canvas") as ops. `classes` resolves a
+// group's `class`, for its motion, and `keyframes` are the view's, for the shapes
+// whose `d` they morph.
+pub fn canvas(commands: Json, classes: fn(String) -> Json, keyframes: Json) -> Drawn {
     var ops = List<Json>()
     var problems = List<String>()
     var number = 0usize
-    canvas_into(commands, mut ops, mut problems, mut number, 0)
+    var moving = 0usize
+    let look = Look { classes, keyframes: keyframes.copy(), playing: String() }
+    canvas_into(commands, mut ops, mut problems, mut number, mut moving, look, 0)
     if ops.len() > MOST_OPS { problems.push("this canvas has more than {MOST_OPS} commands") }
     return Drawn { ops, problems }
 }
 
-fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, number: mut usize, depth: usize) {
+// What a canvas's commands are drawn with: how classes resolve, the view's
+// keyframes, and the animation of the group they're in.
+struct Look {
+    classes: fn(String) -> Json
+    keyframes: Json
+    playing: String
+}
+
+// A canvas group's push, with what moves it: its `class`'s motion, or `anim`,
+// `enter`, `tr` and `tf` as the tree has them, and its `id` (its own, or the next
+// `g…`), or none when nothing does.
+fn canvas_motion(c: Json, look: Look, moving: mut usize) -> Obj {
+    var motion = Obj.new()
+    if let cls = str_at(c.copy(), "class") { motion = motion_of((look.classes)(cls)) }
+    for k in ["anim", "enter", "tr", "tf"] {
+        if let v = c.get(String(k)) {
+            if let Json.Object(_) = v.copy() { motion = motion.j(k, v) }
+        }
+    }
+    if motion.m.len() == 0 { return motion }
+    var id = String()
+    if let s = str_at(c.copy(), "id") { id = s }
+    if id.len() == 0 {
+        if let n = (c.get(String("id")) ?? Json.Null).as_f64() { id = "{num(n)}" }
+    }
+    // Only a group with a clock needs knowing from one tree to the next, so only
+    // those are counted: one that only turns can come and go without moving the rest.
+    if clocked(motion.copy()) {
+        if id.len() == 0 { id = "g{moving}" }
+        moving += 1
+    }
+    if id.len() > 0 { motion = motion.s("id", id) }
+    if let Json.Array(at) = c.get(String("origin")) ?? Json.Null {
+        if at.len() == 2 { motion = motion.j("origin", Json.Array([p(n_of(Json.Array(at.copy()), 0)), p(n_of(Json.Array(at), 1))])) }
+    }
+    return motion
+}
+
+fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, number: mut usize, moving: mut usize, look: Look, depth: usize) {
     // How many groups each `save` has opened since, which its `restore` closes, and how
     // many opened outside any, which close where the list ends.
     var saves = List<usize>()
@@ -1052,9 +1490,23 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
                 problems.push("command {n}: groups go 32 deep at most")
                 continue
             }
-            let push = effects(c.copy(), Obj.new().s("op", String("push")).j("m", Json.Array([Json.Int(1), Json.Int(0), Json.Int(0), Json.Int(1), Json.Int(0), Json.Int(0)])), n, mut problems)
+            var push = effects(c.copy(), Obj.new().s("op", String("push")).j("m", Json.Array([Json.Int(1), Json.Int(0), Json.Int(0), Json.Int(1), Json.Int(0), Json.Int(0)])), n, mut problems)
+            // A group that moves: its animation, entrance, transition and transform.
+            let motion = canvas_motion(c.copy(), look, mut moving)
+            var inner = Look { classes: look.classes, keyframes: look.keyframes.copy(), playing: look.playing.copy() }
+            if let anim = motion.m.find(String("anim")) {
+                if let played = (anim.get(String("name")) ?? Json.Null).as_str() {
+                    if morphs(look.keyframes.copy(), played.copy()) { inner.playing = played }
+                }
+            }
+            let moves = motion.m.len() > 0
+            for (k, v) in motion.m {
+                push.m.insert(k.copy(), v.copy())
+            }
+            let at = ops.len()
             ops.push(push.done())
-            canvas_into(c.get(String("ops")) ?? Json.Null, mut ops, mut problems, mut number, depth + 1)
+            canvas_into(c.get(String("ops")) ?? Json.Null, mut ops, mut problems, mut number, mut moving, inner, depth + 1)
+            if moves { ops[at] = moved(ops[at].copy(), ops[at + 1..]) }
             ops.push(Obj.new().s("op", String("pop")).done())
             continue
         } else if op == "save" {
@@ -1096,9 +1548,14 @@ fn canvas_into(commands: Json, ops: mut List<Json>, problems: mut List<String>, 
             problems.push("command {n}: \"{op}\" isn't one. They're rect, circle, ellipse, line, path, poly, text, image, dots, rects, pixels, group, save, restore, translate, rotate, scale, alpha and clip")
             continue
         }
-        var out = Obj.new().s("op", String("path")).j("d", Json.Array(d))
+        let fitted = fit(d, look.playing.copy(), look.keyframes.copy(), mut problems, "command {n}")
+        var out = Obj.new().s("op", String("path")).j("d", Json.Array(fitted))
         if let f = c.get(String("fill")) {
             if let pt = canvas_paint(f) { out = out.j("fill", pt) } else { problems.push("command {n}: its fill isn't a colour") }
+        }
+        // How much of its stroke is drawn, from its start.
+        if let dr = (c.get(String("draw")) ?? Json.Null).as_f64() {
+            if dr < 1.0 { out = out.j("draw", p(dr.max(0.0))) }
         }
         if let s = c.get(String("stroke")) {
             if let pt = canvas_paint(s) { out = out.j("stroke", pt).j("sw", num(if n_at(c.copy(), "width") > 0.0 { n_at(c.copy(), "width") } else { 1.0 })) } else { problems.push("command {n}: its stroke isn't a colour") }
@@ -1181,7 +1638,7 @@ fn draws_batches_pixels_and_effects() {
  {"op": "group", "blend": "plus", "alpha": 0.5, "ops": [{"op": "rect", "x": 0, "y": 0, "w": 2, "h": 2}]},
  {"op": "save"}, {"op": "translate", "x": 4, "y": 4}, {"op": "rotate", "deg": 90}, {"op": "rect", "x": 0, "y": 0, "w": 1, "h": 1}, {"op": "restore"}]
 "##))!
-    let d = canvas(cmds)
+    let d = canvas(cmds, |_| Json.Null, Json.Null)
     assert(d.problems.len() == 0, "{d.problems}")
     let text = "{Json.Array(d.ops.copy())}"
     assert(text.contains(##"{"op":"dots","xyr":[10,10,2,20,20,3],"fills":["@accent","#ff0000"],"blend":"screen"}"##), text)
@@ -1201,21 +1658,21 @@ fn draws_batches_pixels_and_effects() {
     let (shapes, cells) = weight_of(Json.Array(d.ops.copy()))
     assert(shapes == 3 and cells == 6, "{shapes} {cells}")
     // What's wrong is said, by command.
-    let bad = canvas(parse_json(String(##"
+    let bad = canvas_of(String(##"
 [{"op": "dots", "xyr": [1, 2]},
  {"op": "pixels", "x": 0, "y": 0, "w": 1, "h": 1, "cols": 2, "rows": 1, "palette": ["ink"], "cells": "0!"},
  {"op": "pixels", "x": 0, "y": 0, "w": 1, "h": 1, "cols": 300, "rows": 1, "palette": ["ink"], "cells": ""},
  {"op": "rect", "w": 1, "h": 1, "blend": "burn"}]
-"##))!)
+"##))
     assert(bad.problems.len() == 4, "{bad.problems}")
     assert(bad.problems[0].contains("xyr") and bad.problems[1].contains("\"!\"") and bad.problems[2].contains("256") and bad.problems[3].contains("burn"), "{bad.problems}")
     // A group's own transforms end with it, so what comes after is outside both.
-    let moved = canvas(parse_json(String(##"
+    let shifted = canvas_of(String(##"
 [{"op": "group", "blur": 2, "ops": [{"op": "translate", "x": 5, "y": 5}, {"op": "rect", "w": 1, "h": 1}]},
  {"op": "rect", "w": 2, "h": 2}]
-"##))!)
+"##))
     var shape = List<String>()
-    for o in moved.ops.copy() {
+    for o in shifted.ops.copy() {
         shape.push(str_at(o, "op") ?? String())
     }
     assert(shape.join(" ") == "push push path pop pop path", "{shape.join(" ")}")
@@ -1236,7 +1693,7 @@ fn svg_parts_have_effects() {
         i += 1
         if let _ = k.get(String("el")) { svg_el = k.copy() }
     }
-    let (_, d) = svg(svg_el, |_| Json.Object(LinkedMap<String, Json>()))
+    let (_, d) = svg(svg_el, |_| Json.Object(LinkedMap<String, Json>()), Json.Null)
     assert(d.problems.len() == 0, "{d.problems}")
     let text = "{Json.Array(d.ops.copy())}"
     // The group is one layer with its own opacity; the rect is blurred and its
@@ -1245,4 +1702,159 @@ fn svg_parts_have_effects() {
     assert(text.contains(##""fill":{"linear":[10,20,10,80],"stops""##) and text.contains(##""blur":3"##), text)
     assert(not text.contains(##""alpha":0.5,"blur""##), text)
     assert(text.contains(##""blend":"multiply""##), text)
+}
+
+// A canvas's commands, given as JSON, drawn with no classes or keyframes.
+fn canvas_of(text: String) -> Drawn {
+    return canvas(parse_json(text)!, |_| Json.Null, Json.Null)
+}
+
+// A part's classes as the tree resolves them for a drawing (tree.calx's
+// `class_draw_style`): what moves it, as the tree has it.
+fn motion_classes(classes: String) -> Json {
+    var st = Styles.new()
+    var ignore = List<String>()
+    apply(classes, mut st, 0, mut ignore)
+    let done = finish(st.by[""].copy())
+    var o = Obj.new()
+    for k in ["anim", "enter", "tr", "tf"] {
+        if let v = done.get(String(k)) { o = o.j(k, v) }
+    }
+    return o.done()
+}
+
+fn svg_of(src: String, keyframes: Json) -> Drawn {
+    let root = parse_weft(src).root
+    var svg_el = root.copy()
+    var i = 0usize
+    while let k = (root.get(String("k")) ?? Json.Null).at(i) {
+        i += 1
+        if let _ = k.get(String("el")) { svg_el = k.copy() }
+    }
+    let (_, d) = svg(svg_el, motion_classes, keyframes)
+    return d
+}
+
+fn letters(d: List<Json>) -> String {
+    var out = String()
+    for c in d {
+        out.push_str((c.at(0) ?? Json.Null).as_str() ?? String())
+    }
+    return out
+}
+
+@test
+fn paths_are_made_alike_to_morph() {
+    let square = path(String("M0 0 L10 0 L10 10 L0 10 Z")) ?? List<Json>()
+    let blob = path(String("M0 0 C4 -4 8 -4 10 0 Q14 6 8 12 Z")) ?? List<Json>()
+    let made = morph([square.copy(), blob.copy()])!
+    // The same commands for each: M, as many cubics as the most pieces, Z.
+    assert(letters(made[0].copy()) == "MCCCCZ" and letters(made[1].copy()) == letters(made[0].copy()), "{letters(made[0].copy())} {letters(made[1].copy())}")
+    // The longest piece is cut in two; the rest go where they went.
+    let text = "{Json.Array(made[1].copy())}"
+    assert(text.starts_with(##"[["M",0,0],["C",4,-4,8,-4,10,0],"##), text)
+    assert(text.contains(##"["C",11.167,8,10,10,8,12]"##), text)
+    // A line is a cubic with its controls on it.
+    assert("{Json.Array(made[0].copy())}".contains(##"["C",3.333,0,6.667,0,10,0]"##), "{Json.Array(made[0].copy())}")
+    // Different numbers of subpaths can't be blended.
+    let two = path(String("M0 0 L1 1 M5 5 L6 6")) ?? List<Json>()
+    if let err(u) = morph([square.copy(), two]) {
+        assert(u.other == 1 and u.first_has == 1 and u.other_has == 2)
+    } else {
+        panic("two subpaths and one don't morph")
+    }
+    // Nor can a subpath one closes and another leaves open, which would draw a
+    // line the open one doesn't have.
+    let bow = path(String("M0 0 C4 -4 8 -4 10 0")) ?? List<Json>()
+    if let err(u) = morph([square.copy(), bow.copy()]) {
+        assert(u.other == 1 and u.open == 1)
+    } else {
+        panic("a closed subpath and an open one don't morph")
+    }
+    // A shape is made like a morph's d when it has no more pieces than it.
+    let small = path(String("M0 0 L10 10 Z")) ?? List<Json>()
+    let like = morph_like(small, made[0].copy()) ?? List<Json>()
+    assert(letters(like) == "MCCCCZ", "{Json.Array(made[0].copy())}")
+    assert(morph_like(two_lines(), made[0].copy()) == none)
+    assert(morph_like(bow, made[0].copy()) == none)
+}
+
+fn two_lines() -> List<Json> {
+    return path(String("M0 0 L1 1 M5 5 L6 6")) ?? List<Json>()
+}
+
+@test
+fn svg_parts_that_move_are_groups() {
+    let d = svg_of(String(##"
+<svg viewBox="0 0 100 100" class="perspective-near">
+<rect x="10" y="20" width="40" height="60" class="animate-spin origin-bottom" />
+<g id="face" class="rotate-y-45 translate-z-[20px] backface-hidden"><circle cx="50" cy="50" r="10" /></g>
+<circle cx="5" cy="5" r="2" class="scale-150" />
+<path d="M0 0 L100 0" stroke="red" class="animate-draw" />
+</svg>
+"##), Json.Null)
+    assert(d.problems.len() == 0, "{d.problems}")
+    let text = "{Json.Array(d.ops.copy())}"
+    // A spinning rect turns about its own box's bottom middle.
+    assert(text.contains(##"{"op":"push","m":[1,0,0,1,0,0],"id":"g0","anim":{"name":"spin","ms":1000,"ease":"linear","iter":"inf"},"origin":[30,80]}"##), text)
+    // A group that turns in 3D keeps its id, about its middle.
+    assert(text.contains(##""id":"face","tf":{"ry":45,"tz":20,"backface":false},"origin":[50,50]"##), text)
+    // One that only scales has no clock, so it has no id and isn't counted: the
+    // parts after it are known by the same ids whether it's there or not.
+    assert(text.contains(##"{"op":"push","m":[1,0,0,1,0,0],"tf":{"scale":[1.5,1.5]},"origin":[5,5]}"##), text)
+    assert(text.contains(##""id":"g1","anim":{"name":"draw","ms":800,"ease":"out","iter":1}"##), text)
+    var pushes = 0
+    var pops = 0
+    for o in d.ops.copy() {
+        if str_at(o.copy(), "op") == some(String("push")) { pushes += 1 }
+        if str_at(o, "op") == some(String("pop")) { pops += 1 }
+    }
+    assert(pushes == 4 and pops == 4, text)
+}
+
+@test
+fn shapes_are_made_like_what_they_morph_to() {
+    let frames = parse_json(String(##"{"sway": [[0.5, {"d": [["M",0,0],["C",1,1,2,2,3,3],["C",4,4,5,5,0,0],["Z"]]}]]}"##))!
+    let d = svg_of(String(##"<svg viewBox="0 0 10 10"><path d="M0 0 L6 6 Z" class="animate-[sway_3s_infinite]" /></svg>"##), frames.copy())
+    assert(d.problems.len() == 0, "{d.problems}")
+    assert(shape_in(d.ops.copy()) == "MCCZ", shape_in(d.ops.copy()))
+    // So is one that plays an animation of its own with no d, inside a part that
+    // morphs, as the apps take its d from that part's keyframes.
+    let inner = svg_of(String(##"<svg viewBox="0 0 10 10"><g class="animate-[sway_3s_infinite]"><path d="M0 0 L6 6 Z" class="animate-spin" /></g></svg>"##), frames.copy())
+    assert(inner.problems.len() == 0, "{inner.problems}")
+    assert(shape_in(inner.ops.copy()) == "MCCZ", shape_in(inner.ops.copy()))
+    // One with more subpaths than the keyframes' d is refused, with its line.
+    let wrong = svg_of(String(##"
+<svg viewBox="0 0 10 10">
+<path d="M0 0 L6 6 M1 1 L2 2" class="animate-[sway_3s_infinite]" /></svg>
+"##), frames.copy())
+    assert(wrong.problems.len() == 1 and wrong.problems[0].starts_with("line 2:") and wrong.problems[0].contains("sway"), "{wrong.problems}")
+    // And so is an open one, which the keyframes' closed d would close.
+    let open = svg_of(String(##"<svg viewBox="0 0 10 10"><path d="M0 0 L6 6" class="animate-[sway_3s_infinite]" /></svg>"##), frames)
+    assert(open.problems.len() == 1 and open.problems[0].contains("Z where theirs have it"), "{open.problems}")
+}
+
+// The letters of the last path among `ops`.
+fn shape_in(ops: List<Json>) -> String {
+    var shape = String()
+    for o in ops {
+        if str_at(o.copy(), "op") == some(String("path")) {
+            let Json.Array(cmds) = o.get(String("d")) ?? Json.Null else continue
+            shape = letters(cmds)
+        }
+    }
+    return shape
+}
+
+@test
+fn canvas_groups_move_and_strokes_draw_in() {
+    let d = canvas(parse_json(String(##"
+[{"op": "group", "class": "animate-spin", "origin": [50, 50], "id": "earth", "ops": [{"op": "circle", "cx": 80, "cy": 50, "r": 4}]},
+ {"op": "group", "anim": {"name": "orbit", "ms": 4000, "iter": "inf"}, "tf": {"rx": 60}, "ops": [{"op": "line", "x1": 0, "y1": 0, "x2": 10, "y2": 0, "stroke": "ink", "draw": 0.25}]}]
+"##))!, motion_classes, Json.Null)
+    assert(d.problems.len() == 0, "{d.problems}")
+    let text = "{Json.Array(d.ops.copy())}"
+    assert(text.contains(##""id":"earth","origin":[50,50]"##), text)
+    assert(text.contains(##""anim":{"name":"orbit","ms":4000,"iter":"inf"},"tf":{"rx":60},"id":"g1","origin":[5,0]"##), text)
+    assert(text.contains(##""draw":0.25"##), text)
 }

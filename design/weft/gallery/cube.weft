@@ -1,0 +1,16 @@
+<view title="Cube" width="fit" keyframes={{"tumble": {"from": {"rx": 0}, "to": {"rx": 360}}, "turn": {"from": {"ry": 0}, "to": {"ry": 360}}}}>
+  <box class="w-[280px] h-[260px] rounded-2xl border border-line bg-raised">
+    <svg viewBox="-140 -130 280 260" class="w-full h-full perspective-[240px]" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <g class="animate-[tumble_11s_linear_infinite]">
+        <g class="animate-[turn_7s_linear_infinite]">
+          <rect x="-60" y="-60" width="120" height="120" class="translate-z-[60px]" />
+          <rect x="-60" y="-60" width="120" height="120" class="-translate-z-[60px]" />
+          <g class="rotate-y-90">
+            <rect x="-60" y="-60" width="120" height="120" class="translate-z-[60px]" />
+            <rect x="-60" y="-60" width="120" height="120" class="-translate-z-[60px]" />
+          </g>
+        </g>
+      </g>
+    </svg>
+  </box>
+</view>
