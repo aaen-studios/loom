@@ -3373,7 +3373,7 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
-    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k, mut b)) }
+    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k, mut b, line(root_el.copy()))) }
     // What its fields are set to is kept as its state, without a script. What
     // logic drew keeps its state in its script.
     if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
@@ -3422,7 +3422,7 @@ const KEYFRAME_PROPS: str = "opacity, scale, rotate, rx, ry, tz, tx, ty (or x, y
 // `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes: each name's
 // frames in order, each at a fraction from 0 to 1 with what it animates as the
 // tree has it (docs/weft-ir.md, "Keyframes"). What isn't one is told.
-fn keyframes(k: Json, b: mut B) -> Json {
+fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
     var out = Obj.new()
     if let Json.Object(m) = k {
         for (name, frames) in m {
@@ -3435,7 +3435,7 @@ fn keyframes(k: Json, b: mut B) -> Json {
                         let a = one.trim()
                         let t = if a == "from" { 0.0 } else if a == "to" { 1.0 } else if a.ends_with("%") { (f64.parse(a.trim_suffix("%")) ?? -100.0) / 100.0 } else { -1.0 }
                         if t < 0.0 or t > 1.0 {
-                            if b.problems.len() < 30 { b.problems.push("keyframes \"{name}\": \"{a}\" isn't a frame: give from, to or a percentage, as \"50%\"") }
+                            if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\": \"{a}\" isn't a frame: give from, to or a percentage, as \"50%\"") }
                             continue
                         }
                         // In order, the earlier first where two are at once.
@@ -3444,11 +3444,11 @@ fn keyframes(k: Json, b: mut B) -> Json {
                             i -= 1
                         }
                         ats.insert(i, t)
-                        styles.insert(i, frame(name.copy(), a.copy(), style.copy(), mut b))
+                        styles.insert(i, frame(name.copy(), a.copy(), style.copy(), mut b, at_line))
                     }
                 }
             } else if b.problems.len() < 30 {
-                b.problems.push("keyframes \"{name}\" is its frames by when, as \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}")
+                b.problems.push("line {at_line}: keyframes \"{name}\" is its frames by when, as \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}")
             }
             var frames_out = List<Json>()
             for i in 0usize..ats.len() {
@@ -3457,7 +3457,7 @@ fn keyframes(k: Json, b: mut B) -> Json {
             out = put(out, name.copy(), Json.Array(frames_out))
         }
     } else if b.problems.len() < 30 {
-        b.problems.push("keyframes are by name, each its frames: keyframes=\{\{\"breathe\": \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}\}\}")
+        b.problems.push("line {at_line}: keyframes are by name, each its frames: keyframes=\{\{\"breathe\": \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}\}\}")
     }
     return out.done()
 }
@@ -3490,7 +3490,7 @@ fn kf_paint(v: Json) -> Json? {
 }
 
 // One frame's style, as the tree has it.
-fn frame(name: String, at: String, style: Json, b: mut B) -> Json {
+fn frame(name: String, at: String, style: Json, b: mut B, at_line: i64) -> Json {
     var o = Obj.new()
     if let Json.Object(m) = style {
         for (p0, v) in m {
@@ -3545,20 +3545,20 @@ fn frame(name: String, at: String, style: Json, b: mut B) -> Json {
                 if let x = e { o = o.j("ease", x) } else { fine = false }
             } else if p == "tf" {
                 // The parts of a transform, as a style's `tf` has them.
-                let inner = frame(name.copy(), at.copy(), v.copy(), mut b)
+                let inner = frame(name.copy(), at.copy(), v.copy(), mut b, at_line)
                 if let Json.Object(im) = inner {
                     for (ik, iv) in im {
                         o = put(o, ik.copy(), iv.copy())
                     }
                 }
             } else {
-                kf_tell(mut b, name.copy(), at.copy(), "{p0} isn't something keyframes animate: {KEYFRAME_PROPS}")
+                kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} isn't something keyframes animate: {KEYFRAME_PROPS}")
                 continue
             }
-            if not fine { kf_tell(mut b, name.copy(), at.copy(), "{p0} can't be {v}") }
+            if not fine { kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} can't be {v}") }
         }
     } else {
-        kf_tell(mut b, name.copy(), at.copy(), String("a frame is what it animates, as \{\"scale\": 1.04, \"opacity\": 0.8\}"))
+        kf_tell(mut b, at_line, name.copy(), at.copy(), String("a frame is what it animates, as \{\"scale\": 1.04, \"opacity\": 0.8\}"))
     }
     return o.done()
 }
@@ -3574,8 +3574,8 @@ fn kf_alias(p: String) -> String {
     return p.copy()
 }
 
-fn kf_tell(b: mut B, name: String, at: String, what: String) {
-    if b.problems.len() < 30 { b.problems.push("keyframes \"{name}\" at {at}: {what}") }
+fn kf_tell(b: mut B, at_line: i64, name: String, at: String, what: String) {
+    if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\" at {at}: {what}") }
 }
 
 // `[x, y]`, or `"8px 4px"`.
