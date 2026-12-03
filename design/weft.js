@@ -3194,6 +3194,8 @@
         };
         window.addEventListener("click", swallow, { capture: true, once: true });
         setTimeout(() => window.removeEventListener("click", swallow, true), 60);
+        // Where it was let go, which the last move may not have been.
+        drag.move(u);
         drag.up(u);
       };
       const cancel = (c) => {

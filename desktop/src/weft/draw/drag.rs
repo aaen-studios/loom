@@ -794,9 +794,14 @@ impl Draw {
                         if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
                             return;
                         }
+                        let still = cx.reduce_motion();
                         let (lifted, act) = on_up.update(cx, |u, cx| {
                             cx.notify();
                             let lifted = u.drags.lifted.is_some();
+                            // Where it was let go, which the last move may not have been.
+                            if lifted {
+                                moved(&mut u.drags, e.position, Instant::now(), still);
+                            }
                             (
                                 lifted,
                                 let_go(&mut u.drags, Instant::now(), turn)

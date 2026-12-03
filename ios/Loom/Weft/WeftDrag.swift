@@ -277,7 +277,9 @@ struct WDragKid: ViewModifier {
                 if let d, ui.lift?.id == kid.id { ui.liftMoved(d.translation, at: d.location) }
             }
             .onEnded { v in
-                guard case .second(true, _) = v, ui.lift?.id == kid.id else { return }
+                guard case .second(true, let d) = v, ui.lift?.id == kid.id else { return }
+                // Where the finger was let go, which a last change may not have said.
+                if let d { ui.liftMoved(d.translation, at: d.location) }
                 ui.letGo(still: still)
             }
     }

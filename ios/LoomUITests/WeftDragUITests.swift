@@ -28,7 +28,7 @@ final class WeftDragUITests: XCTestCase {
         XCTAssertTrue(above.exists, "and the one two up")
         XCTAssertGreaterThan(row.frame.minY, above.frame.minY)
         let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let to = above.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let to = above.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.2))
         from.press(forDuration: 0.6, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 4)
         // Its new order shows while the sample sends no tree back.
         XCTAssertLessThan(row.frame.minY, above.frame.minY, "it's above the row it was let go on")
@@ -38,11 +38,11 @@ final class WeftDragUITests: XCTestCase {
     func testACardDraggedToAnotherColumn() {
         let app = launch("kanban")
         let card = app.staticTexts["Buy firewood"]
-        let column = app.staticTexts["Done"]
+        let done = app.staticTexts["Book the cabin"]
         XCTAssertTrue(card.waitForExistence(timeout: 20), "a card in Todo")
-        XCTAssertTrue(column.exists, "and the Done column")
+        XCTAssertTrue(done.exists, "and one in Done")
         let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let to = column.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 3))
+        let to = done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         from.press(forDuration: 0.6, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 4)
         shot(app, name("weft drag dropped"))
     }
