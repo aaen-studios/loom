@@ -1892,7 +1892,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var answered: Answer?
     /// For a secret's first use in a place, what it asks (Vault.swift).
     var secret: FirstUse?
-    /// For a worker's call, its job and its lead's chat, where the question shows.
+    /// For a worker's call, its job and its lead's chat, where the question shows; for a
+    /// view's tool call, the view's title and its chat.
     var worker: WorkerOf?
     var id: String { call }
 
@@ -3234,7 +3235,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) })
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) } ?? a["view"]["conversation"].string.map { WorkerOf(job: a["view"]["title"].text, lead: $0) })
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))
