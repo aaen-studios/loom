@@ -47,6 +47,12 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
                 ("pop-programs", Ico::Brain, "Brains", Screen::Programs),
                 ("pop-skills", Ico::BookOpen, "Skills", Screen::Skills),
                 ("pop-spools", Ico::Spool, "Spools", Screen::Spools),
+                (
+                    "pop-chat-apps",
+                    Ico::MessagesSquare,
+                    "Chat apps",
+                    Screen::ChatApps,
+                ),
                 ("pop-secrets", Ico::KeyRound, "Secrets", Screen::Secrets),
                 ("pop-plugins", Ico::Puzzle, "Plugins", Screen::Plugins),
             ],
@@ -67,7 +73,11 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
 pub(super) fn page_kind(screen: Screen) -> crate::model::popup::Kind {
     use crate::model::popup::Kind;
     match screen {
-        Screen::Skills | Screen::Secrets | Screen::Routines | Screen::Installed => Kind::List,
+        Screen::Skills
+        | Screen::Secrets
+        | Screen::Routines
+        | Screen::Installed
+        | Screen::ChatApps => Kind::List,
         Screen::Spools | Screen::Shop => Kind::Grid,
         _ => Kind::Column,
     }
@@ -99,6 +109,9 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
         }
         Screen::Spools => {
             "spools integrations catalog connect installed mcp servers tools connectors add by hand command url address headers env client acta t3 github notion linear vercel cloudflare playwright home assistant shop components weft packages publish install"
+        }
+        Screen::ChatApps => {
+            "discord bot token server guild channel channels direct messages dm invite link account people ask asks everyone tokens a day budget"
         }
         Screen::Secrets => "secrets keys passwords sites bank sealed",
         Screen::Plugins => "plugins panels",
@@ -1021,7 +1034,10 @@ mod tests {
                 .map(|(_, _, label, _)| label)
                 .collect()
         };
-        assert_eq!(kinds(Kind::List), ["Skills", "Secrets", "Routines"]);
+        assert_eq!(
+            kinds(Kind::List),
+            ["Skills", "Chat apps", "Secrets", "Routines"]
+        );
         assert_eq!(kinds(Kind::Grid), ["Spools"]);
         assert!(kinds(Kind::Column).contains(&"Appearance"));
         assert_eq!(page_kind(Screen::Server), Kind::Column);
@@ -1051,6 +1067,8 @@ mod tests {
         assert!(screens("router model") == vec![Screen::Defaults]);
         assert!(screens("integrations") == vec![Screen::Spools]);
         assert!(screens("github") == vec![Screen::Spools]);
+        assert!(screens("discord") == vec![Screen::ChatApps]);
+        assert!(screens("bot token") == vec![Screen::ChatApps]);
         assert!(screens("zzz").is_empty());
     }
 
@@ -1070,7 +1088,15 @@ mod tests {
                     "App & notifications",
                     "Voice"
                 ],
-                vec!["Defaults", "Brains", "Skills", "Spools", "Secrets", "Plugins"],
+                vec![
+                    "Defaults",
+                    "Brains",
+                    "Skills",
+                    "Spools",
+                    "Chat apps",
+                    "Secrets",
+                    "Plugins"
+                ],
                 vec!["Routines", "Tasks"],
             ]
         );

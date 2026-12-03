@@ -423,6 +423,8 @@ gpui_kit::assets::icon_assets!(
         BellOff,
         Palette,
         MessageSquare,
+        // Settings › Chat apps (chat_apps.rs).
+        MessagesSquare,
         ArrowRightLeft,
         Lightbulb,
         ArrowUpRight,
