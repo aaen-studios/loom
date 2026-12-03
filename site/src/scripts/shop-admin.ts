@@ -3,7 +3,7 @@
 // shop works out everything shown here, the diffs and the drawn examples too; this only draws it.
 import { call, message, type Answer } from './shop';
 
-type Weft = { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
+type Weft = { render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false }) => void };
 
 type Waiting = { name: string; version: string; author: string; why: string[]; created: number };
 
@@ -240,7 +240,7 @@ async function opened(v: Waiting, open: HTMLElement) {
 	show(false);
 	open.replaceChildren(head, top, tools, files);
 	const first = d.examples.find((e) => e.view);
-	if (first) weft.render(first.view, preview, {});
+	if (first) weft.render(first.view, preview, { sound: false });
 	else preview.replaceChildren(el('span', 'quiet', 'Its example doesn’t draw'));
 }
 
