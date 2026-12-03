@@ -7298,6 +7298,9 @@ pub struct Updates {
     pub why: String,
 }
 
+/// A line of Free up space's popup: what goes, and the room it frees.
+pub type SpaceLine = (String, i64);
+
 /// What Free up space found (`core.space`, PLAN.md "Room on the disk"): how full the
 /// server's disk is, the server's container images loom no longer needs and this app's
 /// old downloaded updates, each with the room it frees, and once Remove has gone, the
@@ -7354,7 +7357,7 @@ impl Space {
     /// What the popup lists, in its two parts: the server's, with loom's own server
     /// images on one line and the computers' on another, and this computer's, the app's
     /// old updates on one line. Each line with the room it frees.
-    pub fn lines(&self) -> (Vec<(String, i64)>, Vec<(String, i64)>) {
+    pub fn lines(&self) -> (Vec<SpaceLine>, Vec<SpaceLine>) {
         let mut server = Vec::new();
         let (mut tags, mut tags_size) = (Vec::new(), 0);
         let (mut computers, mut computers_size) = (0, 0);
@@ -7387,7 +7390,7 @@ impl Space {
 
 fn plural(n: usize, what: &str) -> String {
     if n == 1 {
-        format!("{what}")
+        what.to_string()
     } else {
         format!("{what}s ({n})")
     }
