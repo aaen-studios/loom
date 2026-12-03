@@ -7200,4 +7200,3 @@ mod tests {
         assert!(!u.started.contains_key("n1#g0/draw") && u.started.contains_key("n1/spin"));
     }
 }
-
