@@ -138,6 +138,26 @@ pub fn frees(images: List<Image>, gone: List<Image>) -> i64 {
     return total
 }
 
+/// `gone`, each with the room it frees as its size: an image's whole size on the first
+/// of its names, once its every name goes, and nothing on the others, so the sizes add
+/// up to what `frees` says.
+pub fn shares(images: List<Image>, gone: List<Image>) -> List<Image> {
+    var out = List<Image>()
+    var counted = List<String>()
+    for g in gone.copy() {
+        var im = g.copy()
+        if counted.contains(g.id.copy()) {
+            im.size = 0
+        } else {
+            counted.push(g.id.copy())
+            let mine = gone.filter(|x| x.id == g.id)
+            im.size = frees(images.copy(), mine)
+        }
+        out.push(im)
+    }
+    return out
+}
+
 // --- With the runtime ---
 
 /// What a look at the runtime found: loom's images, the ids containers use, and the
@@ -308,7 +328,7 @@ pub fn work(job: Job) -> Back {
         ok(f) => f,
         err(e) => return Back { n: job.n, plan: List<Image>(), total: 0, cleaned: none, disk: -1, error: "{e}" },
     }
-    let plan = removable(f.images.copy(), f.used.copy(), job.version.copy(), job.keep.copy())
+    let plan = shares(f.images.copy(), removable(f.images.copy(), f.used.copy(), job.version.copy(), job.keep.copy()))
     let total = frees(f.images.copy(), plan.copy())
     if not job.free or plan.len() == 0 { return Back { n: job.n, plan: plan, total: total, cleaned: none, disk: f.free, error: String() } }
     let c = clean(job.rt.copy(), f, plan.copy())
@@ -424,4 +444,14 @@ fn the_log_says_what_went_and_what_it_freed() {
     let c = Cleaned { removed: [String("ghcr.io/aaen-studios/loom:0.5.3"), String("ghcr.io/aaen-studios/loom:0.5.4")], refused: List<String>(), freed: 2500000000 }
     assert(told(c) == "loom: removed 2 old images (ghcr.io/aaen-studios/loom:0.5.3, ghcr.io/aaen-studios/loom:0.5.4), which freed 2.5 GB")
     assert(told(Cleaned { removed: List<String>(), refused: List<String>(), freed: 0 }) == "loom: no old images to remove")
+}
+
+@test
+fn each_name_says_the_room_it_frees() {
+    let images: List<Image> = [img("ghcr.io/aaen-studios/loom:0.6.1", "a", 5), img("ghcr.io/aaen-studios/loom:latest", "a", 5), img("ghcr.io/aaen-studios/loom:0.5.0", "b", 3), img("ghcr.io/aaen-studios/loom:old", "b", 3)]
+    // :latest shares 0.6.1's image, which stays, so it frees nothing; 0.5.0 and :old go together.
+    let gone: List<Image> = [images[1].copy(), images[2].copy(), images[3].copy()]
+    let s = shares(images.copy(), gone.copy())
+    assert(s.map(|i| "{i.size}").join(" ") == "0 3 0")
+    assert(frees(images, gone) == 3)
 }
