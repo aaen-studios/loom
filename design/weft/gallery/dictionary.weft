@@ -1,0 +1,72 @@
+<view title="dictionary" actions="fetch">
+<script>
+  type Sense = { part: string; defs: string[] }
+  export const state = {
+    typed: "",
+    word: "loom",
+    said: "/luːm/",
+    senses: [
+      { part: "noun", defs: ["A frame or machine for weaving thread into cloth."] },
+      { part: "verb", defs: ["To appear as a large, unclear shape, often a threatening one.", "To seem about to happen."] },
+    ] as Sense[],
+    note: "",
+    busy: false,
+  }
+
+  // The Free Dictionary API, once the person has said yes to its host for this
+  // view's agent, on the tab under the view.
+  async function look() {
+    const word = state.typed.trim().toLowerCase()
+    if (!word || state.busy) return
+    state.busy = true
+    state.note = ""
+    try {
+      const found = await act("fetch", `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`)
+      const first = found[0]
+      state.word = first.word
+      state.said = first.phonetic ?? (first.phonetics ?? []).map((p: { text?: string }) => p.text).find(Boolean) ?? ""
+      state.senses = first.meanings.slice(0, 3).map((m: { partOfSpeech: string; definitions: { definition: string }[] }) => ({
+        part: m.partOfSpeech,
+        defs: m.definitions.slice(0, 2).map((d) => d.definition),
+      }))
+      state.typed = ""
+    } catch (e) {
+      const why = (e as Error).message
+      state.note = why.includes("404") ? `No definitions for “${word}”.` : why
+    }
+    state.busy = false
+  }
+
+  export default function View() {
+    return (
+      <col class="p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]">
+        <row class="items-center mb-3.5">
+          <text class="text-lg font-semibold tracking-tight">dictionary</text>
+          <box class="flex-1" />
+          <text class="font-mono text-[13px] text-ink-2">english</text>
+        </row>
+        <row class="gap-2 mb-4">
+          <input class="flex-1" placeholder="A word" value={state.typed} onInput={(v) => (state.typed = v)} onKeyDown={(k) => { if (k.key === "Enter") look() }} />
+          <button variant="primary" onClick={look}>{state.busy ? "Looking…" : "Look up"}</button>
+        </row>
+        {state.note ? <text class="text-sm text-ink-2 mb-3">{state.note}</text> : null}
+        <row class="items-end gap-2.5 mb-3.5">
+          <text class="text-[32px] leading-none font-semibold tracking-tight">{state.word}</text>
+          <text class="font-mono text-sm text-ink-2">{state.said}</text>
+        </row>
+        {state.senses.map((s) => (
+          <col class="gap-1 mb-3">
+            <text class="text-[13px] italic text-apricot">{s.part}</text>
+            {s.defs.map((d, i) => (
+              <row class="gap-2.5">
+                <text class="font-mono text-[13px] text-ink-3 tabular-nums">{i + 1}</text>
+                <text class="text-sm flex-1">{d}</text>
+              </row>
+            ))}
+          </col>
+        ))}
+      </col>
+    )
+  }
+</script>
+</view>

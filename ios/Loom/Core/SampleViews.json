@@ -20844,6 +20844,535 @@
   }
  },
  {
+  "name": "dictionary",
+  "view": {
+   "v": 1,
+   "title": "dictionary",
+   "width": "fill",
+   "actions": [
+    "fetch"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"dictionary\" actions=\"fetch\">\n<script>\n  type Sense = { part: string; defs: string[] }\n  export const state = {\n    typed: \"\",\n    word: \"loom\",\n    said: \"/luːm/\",\n    senses: [\n      { part: \"noun\", defs: [\"A frame or machine for weaving thread into cloth.\"] },\n      { part: \"verb\", defs: [\"To appear as a large, unclear shape, often a threatening one.\", \"To seem about to happen.\"] },\n    ] as Sense[],\n    note: \"\",\n    busy: false,\n  }\n\n  // The Free Dictionary API, once the person has said yes to its host for this\n  // view's agent, on the tab under the view.\n  async function look() {\n    const word = state.typed.trim().toLowerCase()\n    if (!word || state.busy) return\n    state.busy = true\n    state.note = \"\"\n    try {\n      const found = await act(\"fetch\", `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`)\n      const first = found[0]\n      state.word = first.word\n      state.said = first.phonetic ?? (first.phonetics ?? []).map((p: { text?: string }) => p.text).find(Boolean) ?? \"\"\n      state.senses = first.meanings.slice(0, 3).map((m: { partOfSpeech: string; definitions: { definition: string }[] }) => ({\n        part: m.partOfSpeech,\n        defs: m.definitions.slice(0, 2).map((d) => d.definition),\n      }))\n      state.typed = \"\"\n    } catch (e) {\n      const why = (e as Error).message\n      state.note = why.includes(\"404\") ? `No definitions for “${word}”.` : why\n    }\n    state.busy = false\n  }\n\n  export default function View() {\n    return (\n      <col class=\"p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]\">\n        <row class=\"items-center mb-3.5\">\n          <text class=\"text-lg font-semibold tracking-tight\">dictionary</text>\n          <box class=\"flex-1\" />\n          <text class=\"font-mono text-[13px] text-ink-2\">english</text>\n        </row>\n        <row class=\"gap-2 mb-4\">\n          <input class=\"flex-1\" placeholder=\"A word\" value={state.typed} onInput={(v) => (state.typed = v)} onKeyDown={(k) => { if (k.key === \"Enter\") look() }} />\n          <button variant=\"primary\" onClick={look}>{state.busy ? \"Looking…\" : \"Look up\"}</button>\n        </row>\n        {state.note ? <text class=\"text-sm text-ink-2 mb-3\">{state.note}</text> : null}\n        <row class=\"items-end gap-2.5 mb-3.5\">\n          <text class=\"text-[32px] leading-none font-semibold tracking-tight\">{state.word}</text>\n          <text class=\"font-mono text-sm text-ink-2\">{state.said}</text>\n        </row>\n        {state.senses.map((s) => (\n          <col class=\"gap-1 mb-3\">\n            <text class=\"text-[13px] italic text-apricot\">{s.part}</text>\n            {s.defs.map((d, i) => (\n              <row class=\"gap-2.5\">\n                <text class=\"font-mono text-[13px] text-ink-3 tabular-nums\">{i + 1}</text>\n                <text class=\"text-sm flex-1\">{d}</text>\n              </row>\n            ))}\n          </col>\n        ))}\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "full",
+       "maxw": 380,
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        14,
+        14,
+        14,
+        14
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "v": {
+       "sm": {
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ]
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 16,
+           "weight": 600,
+           "lh": 1.5,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "dictionary"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono"
+          },
+          "runs": [
+           {
+            "text": "english"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ],
+         "m": [
+          0,
+          0,
+          16,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "input",
+          "id": "n7",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "text",
+          "placeholder": "A word",
+          "value": "",
+          "on": "h0",
+          "keys": {
+           "down": "h1"
+          }
+         },
+         {
+          "t": "text",
+          "id": "n8",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@button-ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@button",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "opacity": 0.9
+           },
+           "pressed": {
+            "opacity": 0.8
+           }
+          },
+          "runs": [
+           {
+            "text": "Look up"
+           }
+          ],
+          "press": {
+           "handler": "h2"
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n9",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "end",
+         "gap": [
+          10,
+          10
+         ],
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n10",
+          "s": {
+           "size": 32,
+           "weight": 600,
+           "lh": 1.0,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "loom"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n11",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono",
+           "lh": 1.45
+          },
+          "runs": [
+           {
+            "text": "/luːm/"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n12",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          4,
+          4
+         ],
+         "m": [
+          0,
+          0,
+          12,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n13",
+          "s": {
+           "fg": "@apricot",
+           "size": 13,
+           "italic": true
+          },
+          "runs": [
+           {
+            "text": "noun"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n15",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "1"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n16",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "A frame or machine for weaving thread into cloth."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          4,
+          4
+         ],
+         "m": [
+          0,
+          0,
+          12,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "fg": "@apricot",
+           "size": 13,
+           "italic": true
+          },
+          "runs": [
+           {
+            "text": "verb"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n20",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "1"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n21",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "To appear as a large, unclear shape, often a threatening one."
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n22",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "gap": [
+            10,
+            10
+           ]
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n23",
+            "s": {
+             "fg": "@ink-3",
+             "size": 13,
+             "font": "mono",
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "2"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n24",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "To seem about to happen."
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "typed": "",
+    "word": "loom",
+    "said": "/luːm/",
+    "senses": [
+     {
+      "part": "noun",
+      "defs": [
+       "A frame or machine for weaving thread into cloth."
+      ]
+     },
+     {
+      "part": "verb",
+      "defs": [
+       "To appear as a large, unclear shape, often a threatening one.",
+       "To seem about to happen."
+      ]
+     }
+    ],
+    "note": "",
+    "busy": false
+   }
+  }
+ },
+ {
   "name": "drum-machine",
   "view": {
    "v": 1,
