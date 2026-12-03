@@ -40,7 +40,10 @@ module server.sandbox
 import std.env
 import std.fs
 import std.io
-import std.net.{Waker as LoopWaker}
+import std.json.{Json}
+import std.net.{Ip, Waker as LoopWaker}
+import std.url.{Url}
+import shared.obj.{Obj, str_at}
 import std.process.{Child, Command, Stdio}
 import std.tar
 import std.tar.{Kind, StreamReader, StreamWriter}
@@ -189,8 +192,9 @@ pub fn gate_host(runtime: String) -> String ! Error {
 // What `runtime run` takes to make a sandbox, after the name and the label, but
 // before the limits: its network, and for Docker, loom's own user and no
 // capabilities. One closed to the network has none, and its programs' proxy
-// is the egress.
-fn isolation(runtime: String, gate: u16, closed: bool) -> List<String> {
+// is the egress. Podman's pasta forwards the gate's port from the sandbox's
+// loopback to the server's, and each of `forwards` too (`for_sandbox`).
+fn isolation(runtime: String, gate: u16, closed: bool, forwards: List<u16>) -> List<String> {
     var out = List<String>()
     if closed {
         out.extend([String("--network"), String("none")])
@@ -206,7 +210,12 @@ fn isolation(runtime: String, gate: u16, closed: bool) -> List<String> {
         // Node's own fetch and http follow the proxy only when told to.
         out.extend([String("-e"), String("NODE_USE_ENV_PROXY=1")])
     } else if runtime != "docker" {
-        out.extend([String("--network"), "pasta:-T,{gate}"])
+        // Podman splits pasta's options at each comma, so each port is a -T of its own.
+        var pasta = "pasta:-T,{gate}"
+        for p in forwards {
+            if p != gate { pasta.push_str(",-T,{p}") }
+        }
+        out.extend([String("--network"), pasta])
     } else {
         out.extend([String("--network"), String(NETWORK)])
     }
@@ -227,17 +236,238 @@ fn isolation(runtime: String, gate: u16, closed: bool) -> List<String> {
 
 @test
 fn a_closed_sandbox_has_no_network_but_the_relay() {
-    let podman = isolation(String("podman"), 4000, true)
+    let podman = isolation(String("podman"), 4000, true, [8317])
     assert(podman[0] == "--network" and podman[1] == "none")
     assert(podman.contains("HTTPS_PROXY=http://127.0.0.1:{egress.PORT}"))
     assert(not podman.contains(String("--cap-drop")))
-    let docker = isolation(String("docker"), 4000, true)
+    let docker = isolation(String("docker"), 4000, true, List<u16>())
     assert(docker[1] == "none" and docker.contains(String("--cap-drop")))
-    let open = isolation(String("podman"), 4000, false)
+    let open = isolation(String("podman"), 4000, false, List<u16>())
     assert(open[1] == "pasta:-T,4000")
     // The image's user is loom's own in rootless Podman, closed or not.
     assert(open.contains(String("keep-id:uid=1000,gid=1000")) and podman.contains(String("keep-id:uid=1000,gid=1000")))
     assert(not docker.contains(String("--userns")))
+    // A model's proxy on the server gets a -T of its own, and the gate's port isn't forwarded twice.
+    assert(isolation(String("podman"), 4000, false, [8317, 4000, 9000])[1] == "pasta:-T,4000,-T,8317,-T,9000")
+    assert(isolation(String("docker"), 4000, false, [8317])[1] == NETWORK)
+}
+
+// --- A model's proxy on the server (LOO-715) ---
+//
+// An agent program's settings may send it to a model proxy on the server itself,
+// such as CLIProxyAPI, at the server's loopback or one of its own addresses (a
+// tailnet's, say), which the fence keeps every sandbox from. So in a Podman
+// sandbox that isn't closed to the network, pasta forwards the proxy's port from
+// the sandbox's loopback to the server's, as it does the gate's, and the setting
+// names 127.0.0.1 in the sandbox. The proxy has to answer on the server's
+// 127.0.0.1. Only the owner's settings are forwarded (`for_sandbox`): a member's
+// own could name any of the server's services.
+
+// Whether a setting names where a program's model is: ANTHROPIC_BASE_URL,
+// OPENAI_BASE_URL and the like.
+pub fn names_endpoint(setting: String) -> bool {
+    return setting.ends_with("_BASE_URL")
+}
+
+// Whether `host`, as an address names it, is the server's own: localhost, the
+// server's name `name`, a loopback address, the unspecified one, or one of
+// `ours`, its own addresses (fence.own_addresses).
+pub fn on_server(host: String, ours: List<Ip>, server: String) -> bool {
+    let h = host.trim().trim_suffix(".").to_lower_root()
+    if h.len() == 0 { return false }
+    if h == "localhost" or h.ends_with(".localhost") { return true }
+    if server.len() > 0 and h == server.to_lower_root() { return true }
+    let ip = Ip.parse(h.copy()) else return false
+    let p = fence.plain(ip)
+    if p.is_loopback() { return true }
+    let text = p.to_string()
+    if text == "0.0.0.0" or text == "::" { return true }
+    for o in ours {
+        if fence.plain(o).to_string() == text { return true }
+    }
+    return false
+}
+
+// Where a program's model is, as `url` names it: its host and port, the
+// scheme's own port when it names none. none for a URL that names no host.
+pub fn endpoint_of(url: String) -> (String, u16)? {
+    let u = match Url.parse(url.trim().copy()) {
+        ok(parsed) => parsed,
+        err(_) => return none,
+    }
+    let host = u.host.copy() ?? String()
+    if host.len() == 0 { return none }
+    if let p = u.port { return some((host, p)) }
+    if u.scheme == "https" { return some((host, 443)) }
+    if u.scheme == "http" { return some((host, 80)) }
+    return none
+}
+
+// `url`, naming the sandbox's own loopback in place of its host, at `port`.
+fn on_loopback(url: String, port: u16) -> String? {
+    var u = match Url.parse(url.trim().copy()) {
+        ok(parsed) => parsed,
+        err(_) => return none,
+    }
+    u.host = some(String("127.0.0.1"))
+    u.port = some(port)
+    return some("{u}")
+}
+
+// What a sandbox's program takes in place of `settings`, and the ports pasta
+// forwards for it: each setting that names a model on the server (`on_server`)
+// names the sandbox's 127.0.0.1 at the same port, when it's the owner's, as
+// `owner` (the owner's settings for the program, filled, or none given) has it.
+// The rest stay as they are, as do all of them in a sandbox closed to the
+// network, which reaches only its egress, or in Docker's, which has no pasta.
+pub fn for_sandbox(settings: Json, owner: Json, ours: List<Ip>, server: String, runtime: String, closed: bool) -> (Json, List<u16>) {
+    var ports = List<u16>()
+    if closed or runtime == "docker" { return (settings.copy(), ports) }
+    let Json.Object(m) = settings.copy() else return (settings.copy(), ports)
+    var out = Obj.new()
+    for (k, v) in m {
+        out.m.insert(k.copy(), v.copy())
+        if not names_endpoint(k.copy()) { continue }
+        let value = v.as_str() else continue
+        let given = owner.get(k.copy()) else continue
+        if given.as_str() != some(value.copy()) { continue }
+        let (host, port) = endpoint_of(value.copy()) else continue
+        if not on_server(host, ours.copy(), server.copy()) { continue }
+        let moved = on_loopback(value, port) else continue
+        out.m.insert(k.copy(), Json.Str(moved))
+        if not ports.contains(port) { ports.push(port) }
+    }
+    ports.sort()
+    return (out.done(), ports)
+}
+
+// Where a sandbox's program reaches its model, for a turn that can't reach it to
+// say (LOO-715): the host and port `before`, its settings, name for it
+// (ANTHROPIC_BASE_URL's, or the first other that names one), and the port pasta
+// forwards for it, where `after`, what the sandbox's program takes
+// (`for_sandbox`), names its loopback in place of it, or 0. none for a program
+// whose settings name no address for its model.
+pub fn proxy_of(before: Json, after: Json) -> (String, u16)? {
+    let Json.Object(m) = before.copy() else return none
+    var setting = String()
+    for (k, v) in m {
+        if not names_endpoint(k.copy()) or v.as_str() == none { continue }
+        if setting.len() == 0 or k == "ANTHROPIC_BASE_URL" { setting = k.copy() }
+    }
+    if setting.len() == 0 { return none }
+    let value = (before.get(setting.copy()) ?? Json.Null).as_str() ?? String()
+    let (host, port) = endpoint_of(value.copy()) else return none
+    let at = if host.contains(":") { "[{host}]:{port}" } else { "{host}:{port}" }
+    let now = (after.get(setting) ?? Json.Null).as_str() ?? String()
+    return some((at, if now != value { port } else { 0 }))
+}
+
+@test
+fn a_model_on_the_server_is_reached_on_the_sandboxs_loopback() {
+    let ours: List<Ip> = [Ip.parse(String("100.106.70.96")) ?? Ip.V4([0, 0, 0, 0]), Ip.parse(String("82.22.146.64")) ?? Ip.V4([0, 0, 0, 0])]
+    assert(on_server(String("100.106.70.96"), ours.copy(), String("aaen-vps")) and on_server(String("127.0.0.1"), List<Ip>(), String()))
+    assert(on_server(String("localhost"), List<Ip>(), String()) and on_server(String("::1"), List<Ip>(), String()) and on_server(String("0.0.0.0"), List<Ip>(), String()))
+    assert(on_server(String("AAEN-VPS"), List<Ip>(), String("aaen-vps")) and on_server(String("::ffff:82.22.146.64"), ours.copy(), String()))
+    assert(not on_server(String("api.anthropic.com"), ours.copy(), String("aaen-vps")) and not on_server(String("100.106.70.97"), ours.copy(), String()) and not on_server(String(), ours.copy(), String()))
+    assert(endpoint_of(String("http://100.106.70.96:8317")) == some((String("100.106.70.96"), 8317)))
+    assert(endpoint_of(String("https://proxy.example/v1")) == some((String("proxy.example"), 443)) and endpoint_of(String("http://localhost/v1")) == some((String("localhost"), 80)))
+    assert(endpoint_of(String("not a url")) == none and endpoint_of(String("ftp://h/x")) == none)
+
+    let base = String("http://100.106.70.96:8317")
+    let settings = Obj.new().s("ANTHROPIC_BASE_URL", base.copy()).s("OPENAI_BASE_URL", String("http://localhost:9000/v1")).s("GOOGLE_GEMINI_BASE_URL", String("https://generativelanguage.googleapis.com")).s("ANTHROPIC_AUTH_TOKEN", String("sk-x")).done()
+    let owner = settings.copy()
+    let (moved, ports) = for_sandbox(settings.copy(), owner.copy(), ours.copy(), String("aaen-vps"), String("podman"), false)
+    assert(str_at(moved.copy(), "ANTHROPIC_BASE_URL") == some(String("http://127.0.0.1:8317")))
+    assert(str_at(moved.copy(), "OPENAI_BASE_URL") == some(String("http://127.0.0.1:9000/v1")))
+    assert(str_at(moved.copy(), "GOOGLE_GEMINI_BASE_URL") == some(String("https://generativelanguage.googleapis.com")) and str_at(moved.copy(), "ANTHROPIC_AUTH_TOKEN") == some(String("sk-x")))
+    assert(ports.len() == 2 and ports[0] == 8317 and ports[1] == 9000)
+    // A turn that can't reach it names the address on the server, and the port forwarded.
+    assert(proxy_of(settings.copy(), moved.copy()) == some((String("100.106.70.96:8317"), 8317)))
+    let elsewhere = Obj.new().s("OPENAI_BASE_URL", String("http://[fd7a::1]:4000/v1")).done()
+    assert(proxy_of(elsewhere.copy(), elsewhere) == some((String("[fd7a::1]:4000"), 0)))
+    assert(proxy_of(Obj.new().s("ANTHROPIC_AUTH_TOKEN", String("sk-x")).done(), Obj.new().done()) == none)
+
+    // A member's own address for a model, which isn't the owner's, isn't forwarded.
+    let theirs = Obj.new().s("ANTHROPIC_BASE_URL", String("http://127.0.0.1:5432")).done()
+    let (kept, none_forwarded) = for_sandbox(theirs.copy(), owner.copy(), ours.copy(), String(), String("podman"), false)
+    assert(str_at(kept, "ANTHROPIC_BASE_URL") == some(String("http://127.0.0.1:5432")) and none_forwarded.len() == 0)
+    let (_, nothing_given) = for_sandbox(theirs, Obj.new().done(), ours.copy(), String(), String("podman"), false)
+    assert(nothing_given.len() == 0)
+    // Nor in a sandbox closed to the network, or Docker's.
+    let (closed, closed_ports) = for_sandbox(settings.copy(), owner.copy(), ours.copy(), String(), String("podman"), true)
+    assert(str_at(closed, "ANTHROPIC_BASE_URL") == some(base.copy()) and closed_ports.len() == 0)
+    let (_, docker_ports) = for_sandbox(settings, owner, ours, String(), String("docker"), false)
+    assert(docker_ports.len() == 0)
+}
+
+// What `inspect` says of a sandbox for `ready_for`: whether it runs, then its
+// labels, each one word or nothing, but loom.sees, a path, which comes last.
+const LOOK: str = #"{{.State.Running}} {{index .Config.Labels "loom.fence"}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.runs"}} {{index .Config.Labels "loom.forwards"}} {{index .Config.Labels "loom.sees"}}"#
+
+// How a sandbox was made, from what LOOK said.
+struct Made {
+    running: bool
+    fence: String
+    gate: String
+    runs: String
+    forwards: List<u16>    // the ports pasta forwards besides the gate's
+    sees: String
+}
+
+fn made_as(said: String) -> Made {
+    let t = said.trim().copy()
+    let (running, a) = t.split_once(" ") ?? (t.copy(), String())
+    let (fenced, b) = a.split_once(" ") ?? (a.copy(), String())
+    let (gate, c) = b.split_once(" ") ?? (b.copy(), String())
+    let (runs, d) = c.split_once(" ") ?? (c.copy(), String())
+    let (forwards, sees) = d.split_once(" ") ?? (d.copy(), String())
+    var ports = List<u16>()
+    for p in forwards.split(",") {
+        if let n = u16.parse(p.trim().copy()) { ports.push(n) }
+    }
+    return Made { running: running == "true", fence: fenced.copy(), gate: gate.copy(), runs: runs.copy(), forwards: ports, sees: sees.copy() }
+}
+
+// What the loom.forwards label says of `ports`.
+fn ports_text(ports: List<u16>) -> String {
+    var out = List<String>()
+    for p in ports { out.push("{p}") }
+    return out.join(",")
+}
+
+// Those of `wanted` that `has` doesn't, as words.
+fn missing_ports(has: List<u16>, wanted: List<u16>) -> List<String> {
+    var out = List<String>()
+    for p in wanted {
+        if not has.contains(p) { out.push("{p}") }
+    }
+    return out
+}
+
+// `has` and `more`, each port once, in order.
+fn union_ports(has: List<u16>, more: List<u16>) -> List<u16> {
+    var out = has.copy()
+    for p in more {
+        if not out.contains(p) { out.push(p) }
+    }
+    out.sort()
+    return out
+}
+
+@test
+fn a_sandbox_says_the_ports_it_forwards() {
+    let now = made_as(String("true 1 http://127.0.0.1:44505 loom 8317,9000 /var/lib/loom/sandboxes/u_1.private/a_9\n"))
+    assert(now.running and now.fence == "1" and now.gate == "http://127.0.0.1:44505" and now.runs == "loom" and now.sees == "/var/lib/loom/sandboxes/u_1.private/a_9")
+    assert(now.forwards.len() == 2 and now.forwards[0] == 8317 and now.forwards[1] == 9000)
+    // One made before loom forwarded a proxy's port has no such label, and one
+    // before 0.5.4 none for its user either; a path may have spaces in it.
+    let before = made_as(String("false 1 http://127.0.0.1:44505 loom  /srv/my data/sandboxes/u_2"))
+    assert(not before.running and before.runs == "loom" and before.forwards.len() == 0 and before.sees == "/srv/my data/sandboxes/u_2")
+    let older = made_as(String("true 1 http://127.0.0.1:4000   /srv/loom/sandboxes/u_2"))
+    assert(older.runs == "" and older.forwards.len() == 0 and older.sees == "/srv/loom/sandboxes/u_2")
+    assert(missing_ports([8317], [8317]).len() == 0 and missing_ports(List<u16>(), List<u16>()).len() == 0)
+    assert(missing_ports([8317], [9000, 8317]).join(",") == "9000")
+    assert(ports_text(union_ports([9000], [8317, 9000])) == "8317,9000" and ports_text(List<u16>()) == "")
 }
 
 // What `exec` runs to make `dirs` and write a tar stream's files in the sandbox `box`:
@@ -544,6 +774,15 @@ impl Sandboxes {
     // Makes sure `place`'s sandbox is running: the person's, made for this
     // gate's port, or an agent's own, closed to the network or private.
     pub fn ready(self, place: Place) ! Error {
+        try self.ready_for(place, List<u16>())
+    }
+
+    // The same, with pasta forwarding each of `ports` from the sandbox's loopback
+    // to the server's too, for a model's proxy there (`for_sandbox`). One made
+    // without one of them is made again, forwarding those it did and these, so
+    // two agents with proxies of their own in one sandbox don't make it again in
+    // turn. Closed to the network, or in Docker, it forwards none.
+    pub fn ready_for(self, place: Place, ports: List<u16>) ! Error {
         let user = place.user.copy()
         let home = self.seen(place.copy())
         try fs.make_dir_all(home.copy())
@@ -553,29 +792,36 @@ impl Sandboxes {
         let label = if closed { String(CLOSED) } else { self.gate_url() }
         let runs_as = String(RUNS_AS)
         let fenced = if closed { String(UNFENCED) } else { String(FENCED) }
+        let pasta = not closed and self.runtime != "docker"
+        var forwards = if pasta { ports.copy() } else { List<u16>() }
         // Made for a gate somewhere else, seeing another folder (an agent's own
         // that was made secluded, or normal again), by a loom whose sandboxes ran
-        // as another user, or before the fence: made again, keeping the folders.
-        let looked = try self.command().args([String("inspect"), String("--format"), String(#"{{.State.Running}} {{index .Config.Labels "loom.fence"}} {{index .Config.Labels "loom.gate"}} {{index .Config.Labels "loom.sees"}} {{index .Config.Labels "loom.runs"}}"#), box.copy()]).output()
+        // as another user, before the fence, or without a port it now forwards:
+        // made again, keeping the folders.
+        let looked = try self.command().args([String("inspect"), String("--format"), String(LOOK), box.copy()]).output()
         if looked.status.success() {
-            let said = looked.text().trim().copy()
-            if said == "true {fenced} {label} {home} {runs_as}" { return }
-            if said == "false {fenced} {label} {home} {runs_as}" {
-                if self.runtime == "docker" { try self.run([String("start"), box.copy()]) } else { try self.run([String("init"), box.copy()]) }
-                try self.started(box, closed)
-                return
+            let was = made_as(looked.text())
+            if was.fence == fenced and was.gate == label and was.sees == home and was.runs == runs_as {
+                if missing_ports(was.forwards.copy(), forwards.copy()).len() == 0 {
+                    if was.running { return }
+                    if self.runtime == "docker" { try self.run([String("start"), box.copy()]) } else { try self.run([String("init"), box.copy()]) }
+                    try self.started(box, closed)
+                    return
+                }
+                println("loom: {box} is made again, to reach the port {missing_ports(was.forwards.copy(), forwards.copy()).join(", ")} on the server's loopback")
             }
+            if pasta { forwards = union_ports(was.forwards.copy(), forwards) }
             try self.run([String("rm"), String("-f"), box.copy()])
             // Before 0.5.4, Podman's sandboxes ran as a user of their own, so what
             // their agents wrote is that user's: it becomes loom's, as it now is in them.
-            if self.runtime != "docker" and not said.ends_with(" {runs_as}") { self.own_again(home.copy()) }
+            if self.runtime != "docker" and was.runs != runs_as { self.own_again(home.copy()) }
         }
         // Podman's is made and given its namespace (`init`) without starting, so
         // its network is fenced before anything runs in it; Docker has no such
         // step, and its sandbox runs only `sleep` until it's fenced.
         let verb: List<String> = if self.runtime == "docker" { [String("run"), String("-d")] } else { [String("create")] }
         var head = verb
-        head.extend([String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--label"), "loom.runs={runs_as}", String("--label"), "loom.fence={fenced}", String("--init")])
+        head.extend([String("--name"), box.copy(), String("--label"), "loom.gate={label}", String("--label"), "loom.sees={home}", String("--label"), "loom.user={user}", String("--label"), "loom.runs={runs_as}", String("--label"), "loom.fence={fenced}", String("--label"), "loom.forwards={ports_text(forwards.copy())}", String("--init")])
         let rest: List<String> = [String("-v"), "{home}:{home}:Z", String("-v"), "{self.acp}:{self.acp}:ro,z", String("-e"), "HOME={home}", String("-w"), home.copy(), String("--entrypoint"), String("sleep"), self.image.copy(), String("infinity")]
         // With every limit first. Where the system doesn't let loom set one (no
         // cgroup controllers delegated to its user, or storage without quotas), the
@@ -584,7 +830,7 @@ impl Sandboxes {
         var disk = true
         loop {
             var args = head.copy()
-            args.extend(isolation(self.runtime.copy(), self.gate, closed))
+            args.extend(isolation(self.runtime.copy(), self.gate, closed, forwards.copy()))
             if limits {
                 args.extend([String("--memory"), String(MEMORY), String("--cpus"), String(CPUS), String("--pids-limit"), String(PIDS)])
             }
