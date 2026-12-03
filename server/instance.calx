@@ -16139,7 +16139,7 @@ impl Instance {
         x.view = at(app, "view")
         x.running = false
         x.waiting = 0
-        x.moves = List<i64>()
+        x.moves = List<(i64, u32)>()
         x.dirty = false
         x.unsent = false
         let watched = x.watchers.len() > 0
@@ -17456,7 +17456,7 @@ impl Instance {
         for l in mut i.views_live.values() {
             l.running = false
             l.waiting = 0
-            l.moves = List<i64>()
+            l.moves = List<(i64, u32)>()
             l.held = Json.Null
         }
         // A view_call under way is lost with it: its agent can call again.
@@ -17522,13 +17522,14 @@ impl Instance {
         let made = views.drawn(had.copy(), at(m.copy(), "tree"), at(m.copy(), "state"), try i.weft_saved(l.user.copy()))
         let event = at(m.copy(), "id") != Json.Null
         let id = int_at(m.copy(), "id") ?? -1
-        var moved = false
+        // The session a move came from, when this answers one.
+        var moved: u32? = none
         // Its last event answered, the newest move that waited on it goes now.
         if let x = mut i.views_live.find(key.copy()) {
             if event and x.waiting > 0 { x.waiting -= 1 }
-            if let k = x.moves.position(|e| e == id) {
-                _ = x.moves.remove(k)
-                moved = event
+            if let k = x.moves.position(|e| e.0 == id) {
+                let (_, from) = x.moves.remove(k)
+                if event { moved = some(from) }
             }
             if made.problems.len() == 0 { x.fast = view_host.fast_of(at(made.view.copy(), "tree")) }
         }
@@ -17547,21 +17548,24 @@ impl Instance {
         if at(drawn.copy(), "tree") == at(had.copy(), "tree") and at(drawn.copy(), "state") == at(had.copy(), "state") {
             // A press or a letting go that changes nothing sends what its moves drew
             // as frames, now.
-            if event and not moved and l.unsent { try i.view_send(key) }
+            if event and moved == none and l.unsent { try i.view_send(key) }
             return
         }
-        let mover: u32? = if moved and i.frames_for(l.copy(), had.copy(), drawn.copy()) { some(l.mover) } else { none }
+        let mover: u32? = match moved {
+            some(from) => if i.frames_for(l.copy(), from, had.copy(), drawn.copy()) { some(from) } else { none },
+            none => none,
+        }
         try i.live_changed(key, had, drawn, event and mover == none, tick, mover)
     }
 
-    // Whether what a pointer move, hover or wheel drew, `drawn`, goes as
-    // view.frame (docs/weft-spec.md, "Logic"): the session it came from watches
-    // the view and takes frames, and it changes only what the view's nodes draw
+    // Whether what a pointer move, hover or wheel from `session` drew, `drawn`,
+    // goes as view.frame (docs/weft-spec.md, "Logic"): that session watches the
+    // view and takes frames, and it changes only what the view's nodes draw
     // (views.only_drawn). An app's goes as app.changed, which reaches every
     // place it's open.
-    fn frames_for(i: Instance, l: view_host.Live, had: Json, drawn: Json) -> bool {
-        if l.app.len() > 0 or not l.watchers.contains(l.mover) { return false }
-        let s = i.sessions.find(l.mover) else return false
+    fn frames_for(i: Instance, l: view_host.Live, session: u32, had: Json, drawn: Json) -> bool {
+        if l.app.len() > 0 or not l.watchers.contains(session) { return false }
+        let s = i.sessions.find(session) else return false
         if not s.live or s.user != l.user or not s.frames { return false }
         return views.only_drawn(had, drawn)
     }
@@ -17830,7 +17834,7 @@ impl Instance {
             if str_at(l.view.copy(), "stopped") != none { return }
             l.running = false
             l.waiting = 0
-            l.moves = List<i64>()
+            l.moves = List<(i64, u32)>()
             l.held = Json.Null
             l.view = views.stopped(l.view.copy(), why.copy())
             l.dirty = true
@@ -18124,15 +18128,13 @@ impl Instance {
         var held = List<Json>()
         if let l = mut i.views_live.find(key.copy()) {
             if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
-            // What a move draws goes to the session it came from first.
-            if l.fast.contains(handler.copy()) { l.mover = session }
             // A pointer move, hover or wheel while the one before it isn't
             // answered, or past 60 a second, waits, the newest of each pointer
             // taking the place of its own waiting already (docs/weft-spec.md,
             // "Input"). Past 30 a second, anything else is dropped.
             if l.fast.contains(handler.copy()) and (l.waiting > 0 or not l.takes(handler.copy(), t)) {
                 l.device = device.copy()
-                l.held = view_host.with_held(l.held.copy(), handler.copy(), value.copy())
+                l.held = view_host.with_held(l.held.copy(), handler.copy(), value.copy(), session)
                 return Answer.Value(Obj.new().b("ok", true).done())
             }
             if not l.fast.contains(handler.copy()) and not l.takes(handler.copy(), t) { return Answer.Value(Obj.new().b("dropped", true).done()) }
@@ -18154,8 +18156,8 @@ impl Instance {
             }
         }
         try i.view_running(key.copy())
-        for h in held { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
-        try i.view_event_line(key, handler, value)
+        for h in held { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h.copy(), "value"), view_host.held_session(h)) }
+        try i.view_event_line(key, handler, value, session)
         return Answer.Value(Obj.new().b("ok", true).done())
     }
 
@@ -18176,15 +18178,16 @@ impl Instance {
                 }
             }
         }
-        for h in go { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h, "value")) }
+        for h in go { try i.view_event_line(key.copy(), str_at(h.copy(), "handler") ?? String(), at(h.copy(), "value"), view_host.held_session(h)) }
     }
 
-    // Sends a view's Worker what its handler heard.
-    fn view_event_line(i: mut Instance, key: String, handler: String, value: Json) ! Error {
+    // Sends a view's Worker what its handler heard, from `session`.
+    fn view_event_line(i: mut Instance, key: String, handler: String, value: Json, session: u32) ! Error {
         i.next_view_event += 1
-        // A move's drawing may go as a frame (live_changed).
+        // A move's drawing may go as a frame to the session it came from
+        // (live_changed).
         if let l = mut i.views_live.find(key.copy()) {
-            if l.fast.contains(handler.copy()) { l.moves.push(i.next_view_event) }
+            if l.fast.contains(handler.copy()) { l.moves.push((i.next_view_event, session)) }
         }
         let line = view_host.event_line(key, handler, value, i.next_view_event)
         try i.view_host_line(line)
