@@ -291,6 +291,17 @@ struct WCtx {
             s.h = .px(ch.kind == "sparkline" && n.s.h == nil ? 32 : 200)
         case .select(let sel) where sel.segmented || sel.options.count <= 1:
             s.w = .full
+        case .select:
+            // Its style is the field's box, as an input's is; with none, a field's.
+            if n.s == WStyle() {
+                s.h = .px(34)
+                s.p = [0, 12, 0, 12]
+                s.bw = [1, 1, 1, 1]
+                s.bc = .token("line-strong", 1)
+                s.r = [8, 8, 8, 8]
+                s.bg = .color(.token("bg", 1))
+                s.size = 13
+            }
         case .web:
             s.w = .full
             s.h = .px(320)
@@ -1414,9 +1425,12 @@ struct WSelectView: View {
         }
     }
 
+    /// The field's own style is its box, its one border and its padding, as an input's
+    /// is, so the menu's label only fills it: the option picked and a chevron.
     private func menu(_ now: String) -> some View {
         let shown = sel.options.first { $0.value == now }?.label ?? now
-        return WeftLeafLayout(least: 0, height: 34, flexible: true) {
+        let t = ctx.text
+        return WeftLeafLayout(least: 0, flexible: true) {
             Menu {
                 ForEach(Array(sel.options.enumerated()), id: \.offset) { _, o in
                     Button { pick(o) } label: {
@@ -1424,17 +1438,14 @@ struct WSelectView: View {
                     }
                 }
             } label: {
-                HStack {
-                    Text(shown).font(weftFont(13)).foregroundStyle(P.ink).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(shown).font(weftFont(t.size, t.weight, mono: t.mono)).foregroundStyle(t.fg).lineLimit(1)
                     Spacer(minLength: 4)
                     if !node.disabled {
                         Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
                     }
                 }
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
-                .background(P.bg, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(P.lineStrong, lineWidth: 1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
         }

@@ -4,7 +4,7 @@
 //! which tab shows, what's open and what's typed stay in the view's own `Ui` on screen.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -166,6 +166,9 @@ impl Act {
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
+/// What picking a select's option, by its place, does.
+type Pick = Rc<dyn Fn(usize, &mut App)>;
+
 /// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
 pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
@@ -185,7 +188,13 @@ pub struct Ui {
     inputs: HashMap<String, Entity<InputState>>,
     texts: HashMap<String, Entity<TextViewState>>,
     hover: HashMap<String, usize>,
-    menus: HashSet<String>,
+    /// The select whose list is open: one at a time, opening another closes it.
+    menu: Option<OpenList>,
+    /// Each select's focus, which takes its keys, open or not.
+    selects: HashMap<String, FocusHandle>,
+    /// Where each select's field is on the screen, as it was drawn last, which its
+    /// list opens against.
+    fields: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     plots: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Where each range's slider is on the screen, as it was drawn last.
     rails: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
@@ -238,6 +247,40 @@ pub struct Ui {
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Its colour inputs' swatches, and the popover open over one.
     colours: colour::Colours,
+}
+
+/// A select's open list: which select, the option the keys and the pointer are on, and
+/// its scroll, when it's long.
+struct OpenList {
+    id: String,
+    at: usize,
+    scroll: ScrollHandle,
+}
+
+impl Ui {
+    /// Closes select `id`'s list, if it's the one open, saying whether it was.
+    fn close_menu(&mut self, id: &str) -> bool {
+        let open = self.menu.as_ref().is_some_and(|m| m.id == id);
+        if open {
+            self.menu = None;
+        }
+        open
+    }
+}
+
+/// A field's look where its tree gives it none: the core's own for a `<select>` or an
+/// `<input>` (shared/weft/tree.calx, `defaults`), as the web and the iPhone draw one.
+fn field_look() -> Style {
+    Style {
+        h: Some(Len::Px(34.0)),
+        p: Some([0.0, 12.0, 0.0, 12.0]),
+        bw: Some([1.0; 4]),
+        bc: Some(Color::Token("line-strong".into(), 1.0)),
+        r: Some([8.0; 4]),
+        bg: Some(Paint::Color(Color::Token("bg".into(), 1.0))),
+        size: Some(13.0),
+        ..Style::default()
+    }
 }
 
 impl Drop for Ui {
@@ -1016,7 +1059,7 @@ impl Draw {
             Kind::Chart(_) => self.chart(n, l, cx),
             Kind::Table { .. } => self.table(n, l, window, cx),
             Kind::Input { .. } => self.input_node(n, l, window, cx),
-            Kind::Select { .. } => self.select(n, l, cx),
+            Kind::Select { .. } => self.select(n, l, window, cx),
             Kind::Toggle { .. } => self.toggle(n, l, cx),
             Kind::Tabs { .. } => self.tabs(n, l, window, cx),
             Kind::Details { .. } => self.details(n, l, window, cx),
@@ -2116,7 +2159,7 @@ impl Draw {
     }
 
     #[inline(never)]
-    fn select(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+    fn select(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         let Kind::Select {
             value,
             options,
@@ -2127,8 +2170,15 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        let mut l = l;
+        // A menu with no style of its own is a field, as the web and the iPhone draw it.
+        if !*segmented && options.len() > 1 && n.s == Style::default() {
+            l.base = field_look().with(&l.base);
+        }
         let d = self.start(&l);
-        let d = self.select_body(d, n, value, options, values, *segmented, cx);
+        let d = self.select_body(
+            d, n, &l.base, value, options, values, *segmented, window, cx,
+        );
         self.done(d, n, l)
     }
 
@@ -3008,16 +3058,77 @@ impl Draw {
         });
     }
 
+    /// What picking option `i` of select `n` does: it shows, its list closes, and its
+    /// logic, the view's kept state or its filter hears the option's own value.
+    fn picker(&self, n: &Node, options: &[(String, String)], values: &[Value]) -> Pick {
+        let (ui, id, on_act) = (self.ui.clone(), n.id.clone(), self.on_act.clone());
+        let (on, keep, filter) = (n.on.clone(), n.keep.clone(), n.filter.clone());
+        let (options, values) = (options.to_vec(), values.to_vec());
+        Rc::new(move |i: usize, cx: &mut App| {
+            let Some((v, _)) = options.get(i) else {
+                return;
+            };
+            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+            ui.update(cx, |u, cx| {
+                u.close_menu(&id);
+                cx.notify();
+            });
+            // Its logic hears the option's own value, a number where it's one.
+            let raw = values.get(i).cloned().unwrap_or(Value::Null);
+            if let Some(h) = &on {
+                Draw::sent(&ui, &id, v.clone(), cx);
+                Draw::tell(&ui, &id, h, raw.clone(), cx);
+            } else if let Some(name) = &keep {
+                Draw::sent(&ui, &id, v.clone(), cx);
+                Draw::keep(&ui, name, raw.clone(), cx);
+            }
+            // A filter's pick filters the view's data by the option's own value.
+            if let Some(k) = &filter {
+                on_act(Act::filter(k, raw), cx);
+            }
+        })
+    }
+
+    /// Opens select `id`'s list with the keys on option `at`, closing any other open
+    /// in the view, or closes it if it's open.
+    fn flip_menu(ui: &Entity<Ui>, id: &str, at: usize, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if !u.close_menu(id) {
+                let scroll = ScrollHandle::new();
+                scroll.scroll_to_item(at);
+                u.menu = Some(OpenList {
+                    id: id.to_string(),
+                    at,
+                    scroll,
+                });
+            }
+            cx.notify();
+        });
+    }
+
+    /// Puts the keys on option `at` of the open list, scrolled to where it shows.
+    fn menu_to(ui: &Entity<Ui>, at: usize, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if let Some(m) = u.menu.as_mut().filter(|m| m.at != at) {
+                m.at = at;
+                m.scroll.scroll_to_item(at);
+                cx.notify();
+            }
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     fn select_body(
         &self,
         d: Div,
         n: &Node,
+        base: &Style,
         value: &str,
         options: &[(String, String)],
         values: &[Value],
         segmented: bool,
+        window: &mut Window,
         cx: &mut App,
     ) -> Div {
         let p = self.t.p;
@@ -3033,36 +3144,7 @@ impl Draw {
             let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
             now.as_str().unwrap_or_default().to_string()
         };
-        let menu_open = !locked && self.ui.read(cx).menus.contains(&n.id);
-        let pick = |v: &str, i: usize| {
-            let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
-            // Its logic hears the option's own value, a number where it's one.
-            let raw = values.get(i).cloned().unwrap_or(Value::Null);
-            let heard = n.on.clone().map(|h| (h, raw.clone()));
-            let kept = n.keep.clone().map(|k| (k, raw.clone()));
-            // A filter's pick filters the view's data by the option's own value.
-            let filtered = n
-                .filter
-                .clone()
-                .map(|k| (Act::filter(&k, raw), self.on_act.clone()));
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
-                let id = id.clone();
-                ui.update(cx, |u, _| {
-                    u.menus.remove(&id);
-                });
-                if let Some((h, raw)) = &heard {
-                    Draw::sent(&ui, &id, v.clone(), cx);
-                    Draw::tell(&ui, &id, h, raw.clone(), cx);
-                } else if let Some((name, raw)) = &kept {
-                    Draw::sent(&ui, &id, v.clone(), cx);
-                    Draw::keep(&ui, name, raw.clone(), cx);
-                }
-                if let Some((act, on_act)) = &filtered {
-                    on_act(act.clone(), cx);
-                }
-            }
-        };
+        let pick = self.picker(n, options, values);
         if segmented || options.len() <= 1 {
             // The app's own segments, as settings has them, on its track.
             let mut row = d
@@ -3081,7 +3163,8 @@ impl Draw {
                 row = row.child(if locked {
                     seg.cursor_default().when(!on, |s| s.opacity(0.55))
                 } else {
-                    seg.on_click(pick(v, i))
+                    let pick = pick.clone();
+                    seg.on_click(move |_, _, cx| pick(i, cx))
                 });
             }
             return row;
@@ -3091,73 +3174,309 @@ impl Draw {
             .find(|(v, _)| *v == now)
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| now.clone());
-        let (ui, id) = (self.ui.clone(), n.id.clone());
-        let menu = div()
-            .id(ElementId::Name(format!("{}-{}-m", self.key, n.id).into()))
+        // The node's own style is the field's box, its one border and its padding, as
+        // an input's is, so what's in it only fills it: the option picked, and a chevron.
+        let d = d
             .flex()
+            .flex_row()
             .items_center()
-            .justify_between()
-            .h(px(34.0 * self.scale))
-            .px(px(12.0))
-            .rounded(px(8.0))
+            .gap(px(8.0 * self.scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(shown),
+            );
+        // Locked, it shows what was picked, with no list to open.
+        if locked {
+            return d.cursor_default();
+        }
+        let id = n.id.clone();
+        let picked_at = options.iter().position(|(v, _)| *v == now).unwrap_or(0);
+        let (focus, field) = self.select_parts(&id, window, cx);
+        let open = self
+            .ui
+            .read(cx)
+            .menu
+            .as_ref()
+            .filter(|m| m.id == id)
+            .map(|m| (m.at, m.scroll.clone()));
+        // Where the field is, its border and all, for its list to open against.
+        let bw = base.bw.unwrap_or([0.0; 4]).map(|b| b * self.scale);
+        let at = field.clone();
+        let measure = canvas(
+            move |b, _, _| {
+                at.set(Bounds::new(
+                    point(b.origin.x - px(bw[3]), b.origin.y - px(bw[0])),
+                    size(
+                        b.size.width + px(bw[1] + bw[3]),
+                        b.size.height + px(bw[0] + bw[2]),
+                    ),
+                ))
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let (ui, down_id, keys_id) = (self.ui.clone(), id.clone(), id.clone());
+        let (keys_ui, keys_pick) = (self.ui.clone(), pick.clone());
+        let labels: Vec<String> = options.iter().map(|(_, l)| l.to_lowercase()).collect();
+        let count = options.len();
+        let d = d
+            .cursor_pointer()
+            .track_focus(&focus)
+            .focus_visible(move |s| s.border_color(p.ink_3))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink_3)
+                    .child(Icon::new(gpui_kit::assets::IconName::ChevronDown).small()),
+            )
+            .child(measure)
+            // A press on the field opens its list, or closes it, as a system's does.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.focus(&focus, cx);
+                Draw::flip_menu(&ui, &down_id, picked_at, cx);
+            })
+            .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                if k.modifiers.control || k.modifiers.platform {
+                    return;
+                }
+                let ui = &keys_ui;
+                let open_at = ui
+                    .read(cx)
+                    .menu
+                    .as_ref()
+                    .filter(|m| m.id == keys_id)
+                    .map(|m| m.at);
+                let Some(at) = open_at else {
+                    // Enter, Space and the arrows open it, on the option picked.
+                    if matches!(k.key.as_str(), "enter" | "space" | "down" | "up") {
+                        cx.stop_propagation();
+                        Draw::flip_menu(ui, &keys_id, picked_at, cx);
+                    }
+                    return;
+                };
+                let last = count.saturating_sub(1);
+                match k.key.as_str() {
+                    "up" => Draw::menu_to(ui, at.saturating_sub(1), cx),
+                    "down" => Draw::menu_to(ui, (at + 1).min(last), cx),
+                    "home" | "pageup" => Draw::menu_to(ui, 0, cx),
+                    "end" | "pagedown" => Draw::menu_to(ui, last, cx),
+                    "enter" | "space" => keys_pick(at, cx),
+                    "escape" => {
+                        ui.update(cx, |u, cx| {
+                            u.close_menu(&keys_id);
+                            cx.notify();
+                        });
+                    }
+                    // Tab closes it, and goes on to move the focus.
+                    "tab" => {
+                        ui.update(cx, |u, cx| {
+                            u.close_menu(&keys_id);
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    // A letter goes to the next option it starts.
+                    _ => {
+                        let typed = k
+                            .key_char
+                            .as_deref()
+                            .filter(|c| c.chars().count() == 1 && !c.trim().is_empty())
+                            .map(str::to_lowercase);
+                        let Some(c) = typed else {
+                            return;
+                        };
+                        if let Some(i) = (1..=count)
+                            .map(|d| (at + d) % count)
+                            .find(|&i| labels[i].starts_with(&c))
+                        {
+                            Draw::menu_to(ui, i, cx);
+                        }
+                    }
+                }
+                cx.stop_propagation();
+            });
+        match open {
+            Some((at, scroll)) => d.child(self.select_list(n, options, &now, at, scroll, field.get(), bw, pick, window)),
+            None => d,
+        }
+    }
+
+    /// A select's focus, made once with what closes its list as the focus leaves it, and
+    /// where its field was drawn last.
+    fn select_parts(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (FocusHandle, Rc<std::cell::Cell<Bounds<Pixels>>>) {
+        let (focus, field) = {
+            let u = self.ui.read(cx);
+            (u.selects.get(id).cloned(), u.fields.get(id).cloned())
+        };
+        if let (Some(f), Some(b)) = (focus, field) {
+            return (f, b);
+        }
+        let focus = cx.focus_handle().tab_stop(true);
+        let (ui, gone) = (self.ui.clone(), id.to_string());
+        let sub = window.on_focus_out(&focus, cx, move |_, _, cx| {
+            ui.update(cx, |u, cx| {
+                if u.close_menu(&gone) {
+                    cx.notify();
+                }
+            });
+        });
+        let field: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
+        let id = id.to_string();
+        self.ui.update(cx, |u, _| {
+            u.selects.insert(id.clone(), focus.clone());
+            u.fields.insert(id, field.clone());
+            u.subs.push(sub);
+        });
+        (focus, field)
+    }
+
+    /// A select's open list: over everything in the chat, under its field, or over it
+    /// where there's more room there, and kept in the window. As the app's menus look,
+    /// the option picked ticked, and the one the keys or the pointer are on lit. A
+    /// press outside it or a wheel turned outside it closes it.
+    #[allow(clippy::too_many_arguments)]
+    fn select_list(
+        &self,
+        n: &Node,
+        options: &[(String, String)],
+        now: &str,
+        at: usize,
+        scroll: ScrollHandle,
+        field: Bounds<Pixels>,
+        bw: [f32; 4],
+        pick: Pick,
+        window: &Window,
+    ) -> AnyElement {
+        use crate::tokens::{radius, space};
+        let (p, s) = (self.t.p, self.scale);
+        // As tall as the room under the field or over it, whichever is more, up to
+        // about nine options.
+        let room = window.viewport_size().height;
+        let (gap, edge) = (px(4.0), px(space::S));
+        let under = room - field.bottom() - gap - edge;
+        let over = field.top() - gap - edge;
+        let tallest = px(320.0 * s).min(under.max(over)).max(px(96.0 * s));
+        let mut rows = div()
+            .id(ElementId::Name(format!("{}-{}-list", self.key, n.id).into()))
+            .flex()
+            .flex_col()
+            .max_h(tallest - px(2.0 * space::XS + 2.0))
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
+        for (i, (v, label)) in options.iter().enumerate() {
+            let (moved_ui, pick) = (self.ui.clone(), pick.clone());
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(format!("{}-{}-o{i}", self.key, n.id).into()))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::S))
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .rounded(px(radius::ROW))
+                    .cursor_pointer()
+                    .when(i == at, |d| d.bg(p.hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label.clone()),
+                    )
+                    .when(v == now, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(p.ink_2)
+                                .child(Icon::new(gpui_kit::assets::IconName::Check).xsmall()),
+                        )
+                    })
+                    .on_mouse_move(move |_, _, cx| Draw::menu_to(&moved_ui, i, cx))
+                    .on_click(move |_, _, cx| pick(i, cx)),
+            );
+        }
+        // Where the list is, for a wheel turned outside it.
+        let (wheel_ui, wheel_id) = (self.ui.clone(), n.id.clone());
+        let watch = canvas(
+            |_, _, _| (),
+            move |b, _, window, _| {
+                let (ui, id) = (wheel_ui.clone(), wheel_id.clone());
+                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !b.contains(&e.position) {
+                        ui.update(cx, |u, cx| {
+                            if u.close_menu(&id) {
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let (out_ui, out_id) = (self.ui.clone(), n.id.clone());
+        let list = div()
+            .occlude()
+            .relative()
+            .min_w(field.size.width)
+            .max_w(field.size.width.max(px(360.0 * s)))
+            .p(px(space::XS))
+            .flex()
+            .flex_col()
+            .bg(p.raised)
             .border_1()
             .border_color(p.line_strong)
-            .bg(p.bg)
-            .child(shown);
-        // Locked, it shows what was picked, with no menu to open.
-        let menu = if locked {
-            menu.cursor_default()
-        } else {
-            menu.cursor_pointer()
-                .child(
-                    div().text_color(p.ink_3).child(
-                        gpui_kit::component::Icon::new(if menu_open {
-                            gpui_kit::assets::IconName::ChevronUp
-                        } else {
-                            gpui_kit::assets::IconName::ChevronDown
-                        })
-                        .small(),
-                    ),
-                )
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    ui.update(cx, |u, cx| {
-                        if !u.menus.remove(&id) {
-                            u.menus.insert(id);
-                        }
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .child(rows)
+            .child(watch)
+            // A press outside it closes it; on its own field, the field does.
+            .on_mouse_down_out(move |e: &MouseDownEvent, _, cx| {
+                if field.contains(&e.position) {
+                    return;
+                }
+                out_ui.update(cx, |u, cx| {
+                    if u.close_menu(&out_id) {
                         cx.notify();
-                    });
-                })
-        };
-        let mut col = d.flex().flex_col().gap(px(4.0)).child(menu);
-        if menu_open {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .p(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.line)
-                .bg(p.raised);
-            for (i, (v, label)) in options.iter().enumerate() {
-                list = list.child(
-                    div()
-                        .id(ElementId::Name(
-                            format!("{}-{}-o{i}", self.key, n.id).into(),
-                        ))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.hover))
-                        .when(*v == now, |d| d.font_weight(FontWeight(500.0)))
-                        .child(label.clone())
-                        .on_click(pick(v, i)),
-                );
-            }
-            col = col.child(list);
-        }
-        col
+                    }
+                });
+            });
+        // Anchored at the field's own corner, its border and all, under it, or over it
+        // where it doesn't fit under and fits better over.
+        let field_box = Bounds::new(point(px(0.0), px(0.0)), field.size);
+        div()
+            .absolute()
+            .top(px(-bw[0]))
+            .left(px(-bw[3]))
+            .child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .attach(field_box, Anchor::BottomLeft)
+                        .anchor(Anchor::TopLeft)
+                        .offset(point(px(0.0), gap))
+                        .snap_to_window_with_margin(edge)
+                        .child(list),
+                )
+                .with_priority(1),
+            )
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
