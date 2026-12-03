@@ -679,10 +679,13 @@ struct WChartPlot: View {
             let tipTop: Double = 2
             var row: WPlot.Row?
             if across, let at = tip.at {
-                // A line along its row; the box goes off the row (WPlot.tipAcross).
+                // A line along its row; the box goes off the row (WPlot.tipAcross), by
+                // the bars' end, as there's no pointer to go by.
                 let y = fy(at)
                 g.fill(Path(CGRect(x: x0, y: y, width: w, height: 1)), with: .color(P.ink3.opacity(0.6)))
-                row = WPlot.row(ch, at, fx, fy)
+                let r = WPlot.row(ch, at, fx, fy)
+                row = r
+                anchorX = r.end
             } else if !ch.round, let at = tip.at {
                 anchorX = fx(at)
                 g.fill(Path(CGRect(x: anchorX, y: y0, width: 1, height: h)), with: .color(P.ink3.opacity(0.6)))
