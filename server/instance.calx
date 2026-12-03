@@ -17767,6 +17767,7 @@ impl Instance {
     fn view_frames(i: mut Instance, key: String, t: i64, mover: u32?) ! Error {
         let l = i.live_of(key.copy()) else return
         let rev = int_at(l.view.copy(), "rev") ?? 0
+        let v = int_at(l.view.copy(), "v") ?? 1
         let tree = at(l.view.copy(), "tree")
         var outs = List<view_host.Out>()
         for o in l.outs {
@@ -17784,7 +17785,8 @@ impl Instance {
             if o.rev == rev { continue }
             // An app from before has its view.changed instead (tick_gap).
             let s = i.sessions.find(o.session) else continue
-            if not s.live or s.user != l.user or not s.frames { continue }
+            // One too old for what it draws now has its picture instead (LOO-625).
+            if not s.live or s.user != l.user or not s.frames or s.weft < v { continue }
             o.gap = if s.here { view_host.FRAME_HERE_MS } else { view_host.FRAME_AWAY_MS }
             if t - o.at < o.gap and mover != some(o.session) {
                 o.due = true
@@ -17875,7 +17877,14 @@ impl Instance {
         let id = l.id.copy()
         let view = l.view.copy()
         let t = now()
+        let v = int_at(view.copy(), "v") ?? 1
+        // A change that made it newer, or older, sends its message again, which
+        // an app too old for it now shows as its picture (LOO-625).
+        var turned = false
         if let x = mut i.views_live.find(key.copy()) {
+            turned = x.weft != v
+            x.weft = v
+            if turned { x.dirty = true }
             x.unsent = false
             x.soon = false
             x.sent = t
@@ -17904,14 +17913,25 @@ impl Instance {
             if frame != Json.Null { i.publish(user, frame) }
             return
         }
-        var o = Obj.new().s("message", message).s("view", id).i("rev", int_at(view.copy(), "rev") ?? 0).j("tree", at(view.copy(), "tree")).j("state", at(view.copy(), "state"))
+        var o = Obj.new().s("message", message.copy()).s("view", id).i("rev", int_at(view.copy(), "rev") ?? 0).i("v", v).j("tree", at(view.copy(), "tree")).j("state", at(view.copy(), "state"))
         // Its sounds and sequencers as its logic draws them now, none when it draws none.
         for k in ["sounds", "seqs"] {
-            let v = at(view.copy(), k)
-            o = o.j(k, if v == Json.Null { Obj.new().done() } else { v })
+            let s = at(view.copy(), k)
+            o = o.j(k, if s == Json.Null { Obj.new().done() } else { s })
         }
         if let why = str_at(view, "stopped") { o = o.s("stopped", why) }
-        try i.event(user, "view.changed", o.done())
+        try i.event(user.copy(), "view.changed", o.done())
+        if turned {
+            try i.view_keep(key)
+            try i.message_again(user, message)
+        }
+    }
+
+    // `message` sent again as it's kept, as message.updated: each app gets it as
+    // it draws it, a view too new for it as its picture.
+    fn message_again(i: Instance, user: String, message: String) ! Error {
+        let msg = try i.store.message(user.copy(), message) else return
+        try i.event(user, "message.updated", Obj.new().s("conversation", str_at(msg.copy(), "conversation") ?? String()).j("message", msg).done())
     }
 
     // Keeps the message of each of `user`'s views whose logic changed it.
@@ -18611,16 +18631,19 @@ impl Instance {
             let msg = try i.store.message(user.copy(), message.copy()) else return
             var blocks = views.blocks_of(msg.copy())
             var j: usize = 0
+            var was = 1i64
             while j < blocks.len() {
                 if views.is_view(blocks[j].copy(), id.copy()) {
                     let kept = at(blocks[j].copy(), "view")
+                    was = int_at(kept.copy(), "v") ?? 1
                     blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", if logic { views.with_live(kept, now_view.copy()) } else { now_view.copy() }).done())
                     break
                 }
                 j += 1
             }
             try i.store.put_message(user.copy(), merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done()))
-            var o = Obj.new().s("message", message.copy()).s("view", id.copy()).j("rev", at(now_view.copy(), "rev")).j("data", data)
+            let v = int_at(now_view.copy(), "v") ?? 1
+            var o = Obj.new().s("message", message.copy()).s("view", id.copy()).j("rev", at(now_view.copy(), "rev")).i("v", v).j("data", data)
             if not logic { o = o.j("tree", at(now_view.copy(), "tree")) }
             // A view with data from outside says what waits on the person's yes,
             // and why what it shows couldn't be read, each time.
@@ -18630,6 +18653,8 @@ impl Instance {
                 o = o.j("asks", if asks == Json.Null { Json.Array(List<Json>()) } else { asks }).j("data_errors", if errors == Json.Null { Obj.new().done() } else { errors })
             }
             try i.event(user.copy(), "view.changed", o.done())
+            // Its rows made it newer, or older: an app too old for it now has its picture (LOO-625).
+            if not logic and v != was { try i.message_again(user.copy(), message.copy()) }
         }
         // Its pictures for older apps, at most every few seconds; one with logic
         // has them taken as it draws.

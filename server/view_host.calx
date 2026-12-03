@@ -642,6 +642,7 @@ pub struct Live {
     pub shot: i64    // when they were last taken
     pub acted: i64    // when it last sent a reply or woke its agent
     pub device: String    // the device its last event came from
+    pub weft: i64    // the Weft version its message was last sent in, which an app too old for it shows as its picture
     pub pressed: Map<i64, (u32, String)>    // the session each event its Worker has yet to draw after came from, and the theme it draws the view in, by the event's id: a press's copy and open go there
     pub scheme: String    // the theme the session of its last event draws it in, light or dark
     pub log: List<String>
@@ -652,7 +653,8 @@ pub struct Live {
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), sounds: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, moves: List<(i64, u32)>(), dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), pressed: Map<i64, (u32, String)>(), scheme: String(), log: List<String>(), app: String() }
+    let weft = int_at(view.copy(), "v") ?? 1
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), sounds: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, moves: List<(i64, u32)>(), dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), weft: weft, pressed: Map<i64, (u32, String)>(), scheme: String(), log: List<String>(), app: String() }
 }
 
 // What a session watching a view was sent last, by frame or by view.changed:
