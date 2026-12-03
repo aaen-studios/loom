@@ -33196,6 +33196,11 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     if let Ok(tz) = iana_time_zone::get_timezone() {
         config["tz"] = tz.into();
     }
+    // The language the person writes in, BCP 47, which views' scripts write dates
+    // and numbers in.
+    if let Some(locale) = sys_locale::get_locale() {
+        config["locale"] = locale.into();
+    }
     // The newest Weft its views are drawn in (PLAN.md, "Weft"), which the core tells the
     // instance, so a view comes as itself rather than its picture.
     config["weft"] = crate::weft::VERSION.into();

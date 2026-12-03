@@ -18199,7 +18199,9 @@ impl Instance {
         i.next_view_try += 1
         let key = "try {i.next_view_try}"
         let (script, _) = views.script_of(s.view.copy())
-        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy(), try i.weft_saved(s.g.user.copy())), false)
+        // Drawn first on the clock of the person's newest device.
+        let (tz, locale) = try i.store.user_clock(s.g.user.copy())
+        let line = view_host.start_line(key.copy(), script, at(s.view.copy(), "state"), at(s.view.copy(), "data"), Json.Null, views.names_of(s.view.copy(), try i.weft_saved(s.g.user.copy())), false, tz, locale)
         i.view_starts.insert(key, s)
         try i.view_host_line(line)
     }
@@ -19106,7 +19108,12 @@ impl Instance {
         if l.running or str_at(l.view.copy(), "stopped") != none { return }
         let view = l.view.copy()
         let watched = l.watchers.len() > 0
-        if let x = mut i.views_live.find(key.copy()) { x.running = true }
+        let (tz, locale) = try i.view_clock_of(l.copy())
+        if let x = mut i.views_live.find(key.copy()) {
+            x.running = true
+            x.tz = tz.copy()
+            x.locale = locale.copy()
+        }
         // A Worker before this one's pixel reads have no act left to answer.
         var gone = List<String>()
         for (k, v) in i.file_reads {
@@ -19115,7 +19122,49 @@ impl Instance {
         for k in gone { _ = i.file_reads.remove(k) }
         let (script, _) = views.script_of(view.copy())
         let saved = try i.weft_saved(l.user.copy())
-        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy(), saved), watched))
+        try i.view_host_line(view_host.start_line(key, script, at(view.copy(), "state"), at(view.copy(), "data"), Json.Null, views.names_of(view.copy(), saved), watched, tz, locale))
+    }
+
+    // The clock and language a view's logic runs on (docs/weft-spec.md,
+    // "Logic"): those of the device that came to have it on screen last, else
+    // of the person's newest device that said them.
+    fn view_clock_of(i: Instance, l: view_host.Live) -> (String, String) ! Error {
+        var tz = String()
+        var locale = String()
+        var k = l.watchers.len()
+        while k > 0 and (tz.len() == 0 or locale.len() == 0) {
+            k -= 1
+            let s = i.sessions.find(l.watchers[k]) else continue
+            let (t, lc) = try i.store.device_clock(s.device.copy())
+            if tz.len() == 0 { tz = t }
+            if locale.len() == 0 { locale = lc }
+        }
+        if tz.len() > 0 and locale.len() > 0 { return (tz, locale) }
+        let (user_tz, user_locale) = try i.store.user_clock(l.user.copy())
+        return (if tz.len() > 0 { tz } else { user_tz }, if locale.len() > 0 { locale } else { user_locale })
+    }
+
+    // Gives the running view `key` the clock of the device that has it now,
+    // when that's changed.
+    fn view_clock(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        if not l.running { return }
+        let (tz, locale) = try i.view_clock_of(l.copy())
+        if tz == l.tz and locale == l.locale { return }
+        if let x = mut i.views_live.find(key.copy()) {
+            x.tz = tz.copy()
+            x.locale = locale.copy()
+        }
+        try i.view_host_line(view_host.clock_line(key, tz, locale))
+    }
+
+    // The views `session` has on screen, on its device's clock now that it said another.
+    fn views_clock(i: mut Instance, session: u32) ! Error {
+        var keys = List<String>()
+        if let ks = i.view_watching.find(session) { keys = ks.copy() }
+        for key in keys {
+            try i.view_clock(key)
+        }
     }
 
     // After update_view, each of `user`'s views `id` starts again from what it
@@ -19402,6 +19451,8 @@ impl Instance {
                 }
             }
             if off { try i.view_host_line(view_host.watch_line(key.copy(), false)) }
+            // Another device that has it still has its clock.
+            if not off { try i.view_clock(key.copy()) }
         }
         for key in keys {
             var on = false
@@ -19416,7 +19467,7 @@ impl Instance {
                 if let k = l.outs.position(|o| o.session == session) { _ = l.outs.remove(k) }
             }
             if on { try i.view_host_line(view_host.watch_line(key.copy(), true)) }
-            if start { try i.view_running(key.copy()) }
+            if start { try i.view_running(key.copy()) } else { try i.view_clock(key.copy()) }
         }
     }
 
@@ -24033,6 +24084,9 @@ impl Instance {
             try i.cmd(s, user, device, f)
         } else if t == "device" {
             if let tz = str_at(f.copy(), "tz") { try i.store.update_device_tz(device.copy(), tz) }
+            if let locale = str_at(f.copy(), "locale") { try i.store.update_device_locale(device.copy(), locale) }
+            // The views it has on screen run on its clock and in its language now.
+            if str_at(f.copy(), "tz") != none or str_at(f.copy(), "locale") != none { try i.views_clock(s.id()) }
             // Its sound prefs, which its push sounds by (shared/sounds.calx).
             if let Json.Object(_) = at(f.copy(), "sounds") { try i.store.set_device_sounds(device, "{sounds.json(sounds.prefs(at(f.copy(), "sounds")))}") }
             if let session = mut i.sessions.find(s.id()) {
@@ -24075,6 +24129,8 @@ impl Instance {
             return
         }
         if let tz = str_at(at(f.copy(), "device"), "tz") { try i.store.update_device_tz(device.id.copy(), tz) }
+        // The language it writes in, which views' logic uses (docs/weft-spec.md, "Logic").
+        if let locale = str_at(at(f.copy(), "device"), "locale") { try i.store.update_device_locale(device.id.copy(), locale) }
         // Whether someone is using it, and the chat in front of them there (shared/notices.calx).
         let in_use = bool_at(at(f.copy(), "device"), "active") ?? false
         let in_front = str_at(at(f.copy(), "device"), "front") ?? String()

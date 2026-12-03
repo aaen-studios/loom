@@ -326,14 +326,14 @@ The app may send frames as soon as it has `welcome`. It doesn't wait for `synced
 ### `hello`
 
 ```json
-{ "t": "hello", "token": "<device token>", "versions": [1, 2], "weft": 2, "view_frames": true, "after": 1041, "device": { "tz": "Europe/Oslo", "active": true, "front": "c_9" } }
+{ "t": "hello", "token": "<device token>", "versions": [1, 2], "weft": 2, "view_frames": true, "after": 1041, "device": { "tz": "Europe/Oslo", "locale": "nb-NO", "active": true, "front": "c_9" } }
 ```
 
 - `versions`: the protocol versions the app speaks.
 - `after`: the last event `seq` the app has stored. `0` for a device that has nothing yet.
 - `weft`? the newest [Weft](#views) version the app draws views in, `2` now. An app without it gets each view as its picture.
 - `view_frames`? `true` when the app applies [`view.frame`](#views). An app without it has `view.changed` alone, ten a second.
-- `device`: what changed about the device since it logged in, all optional: `tz`, `name`, `active` (whether someone is using it right now: its window focused, or the phone's app in front), and `front` (the conversation in front of them there, or `""` for none). A reply that comes into the conversation in front of someone using a device is read at once ([Unread](#unread)).
+- `device`: what changed about the device since it logged in, all optional: `tz`, `locale` (the language the person writes in there, BCP 47, which views' scripts write dates and numbers in: [Views](#views)), `name`, `active` (whether someone is using it right now: its window focused, or the phone's app in front), and `front` (the conversation in front of them there, or `""` for none). A reply that comes into the conversation in front of someone using a device is read at once ([Unread](#unread)).
 
 ### `send`
 
@@ -387,7 +387,7 @@ Answered by [`result`](#result) with the same `id`.
 
 ### `device`
 
-The device's state changed: the same optional fields as `hello`'s `device`. Sent when someone starts or stops using the device, the conversation in front of them changes, or its time zone changes.
+The device's state changed: the same optional fields as `hello`'s `device`. Sent when someone starts or stops using the device, the conversation in front of them changes, or its time zone or language changes. A view with logic that the device has on screen draws again on its new clock and language.
 
 ```json
 { "t": "device", "active": false, "front": "c_9" }

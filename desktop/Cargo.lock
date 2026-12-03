@@ -4543,6 +4543,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "symphonia",
+ "sys-locale",
  "tiny-skia",
  "tray-icon",
  "webview2-com",
