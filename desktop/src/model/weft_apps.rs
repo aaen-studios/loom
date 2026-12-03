@@ -215,7 +215,12 @@ impl Model {
                 self.notices.push(s(e, "message"));
             } else if let Some(a) = f.pointer("/value/app") {
                 let app = App::of(a);
-                if let Some(list) = self.apps.list.as_mut().filter(|l| !l.iter().any(|x| x.id == app.id)) {
+                if let Some(list) = self
+                    .apps
+                    .list
+                    .as_mut()
+                    .filter(|l| !l.iter().any(|x| x.id == app.id))
+                {
                     list.push(app);
                 }
             }
@@ -328,10 +333,12 @@ impl Model {
             list.retain(|a| a.id != app);
         }
         self.apps.views.remove(&app);
+        self.forget_app_picks(&app);
         if self.apps.id().as_deref() == Some(app.as_str()) {
             self.apps.open = None;
             self.apps.asked = None;
             self.apps.told = false;
+            self.apps.picked = None;
         }
     }
 }
@@ -479,6 +486,83 @@ mod tests {
         // Removed, it leaves the list.
         m.take(&json!({"t": "event", "kind": "app.removed", "app": "app_1"}));
         assert!(m.apps.list.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_app_is_saved_listed_with_its_view_and_removed() {
+        let mut m = Model::new();
+        m.conn = Some(Conn::Live);
+        let list = m.load_app_views();
+        assert_eq!(
+            (list["name"].as_str(), &list["args"]),
+            (Some("app.list"), &json!({"views": true}))
+        );
+        m.take(&json!({"t": "result", "id": list["id"], "value": {"apps": [
+            {"id": "app_1", "name": "drum machine", "icon": "drum", "title": "Drum machine",
+             "agent": "a_1", "at": 5, "logic": true, "view": app_view("drums", 2, "102 bpm")}]}}));
+        assert_eq!(m.apps.list.as_ref().unwrap().len(), 1);
+        assert_eq!(words(&m.apps.views["app_1"]), "102 bpm");
+        // Drawn small as it is now.
+        m.take(&json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 3, "tree": tree("103 bpm")}));
+        assert_eq!(words(&m.apps.views["app_1"]), "103 bpm");
+        // Saved from a view's menu, it's listed.
+        let save = m.save_app("msg_1", "view_2", "Packing");
+        assert_eq!(
+            (save["name"].as_str(), &save["args"]),
+            (
+                Some("app.save"),
+                &json!({"message": "msg_1", "view": "view_2", "name": "Packing"})
+            )
+        );
+        m.take(&json!({"t": "result", "id": save["id"], "value": {"app":
+            {"id": "app_2", "name": "Packing", "icon": "app-window", "agent": "a_1", "at": 6}}}));
+        assert_eq!(m.apps.list.as_ref().unwrap()[1].name, "Packing");
+        // A name that's taken is said.
+        let again = m.save_app("msg_1", "view_3", "Packing");
+        m.take(
+            &json!({"t": "result", "id": again["id"], "error": {"code": "bad_request",
+            "message": "You have an app called Packing already."}}),
+        );
+        assert_eq!(m.notices, vec!["You have an app called Packing already."]);
+        assert_eq!(m.apps.list.as_ref().unwrap().len(), 2);
+        // Removed: asked by its id, and gone once app.removed says so.
+        let remove = m.remove_app("app_1");
+        assert_eq!(
+            (remove["name"].as_str(), &remove["args"]),
+            (Some("app.remove"), &json!({"app": "app_1"}))
+        );
+        m.take(&json!({"t": "result", "id": remove["id"], "value": {}}));
+        m.take(&json!({"t": "event", "kind": "app.removed", "app": "app_1"}));
+        assert_eq!(m.apps.list.as_ref().unwrap()[0].id, "app_2");
+        assert!(m.apps.views.is_empty());
+    }
+
+    #[test]
+    fn a_reply_in_an_app_on_its_own_opens_the_chat_it_was_saved_in() {
+        let mut m = Model::new();
+        m.conn = Some(Conn::Live);
+        let open = m.open_app("app_1");
+        m.take(&json!({"t": "result", "id": open["id"], "value": {
+            "app": {"id": "app_1", "name": "Packing", "icon": "app-window", "agent": "a_1"},
+            "view": app_view("packing", 1, "4 things")}}));
+        let reply = m.app_action("reply", json!("Pack it all"), "n7").unwrap();
+        assert_eq!(reply["name"], "view.action");
+        assert_eq!(
+            reply["args"],
+            json!({"app": "app_1", "action": "reply", "value": "Pack it all", "node": "n7"})
+        );
+        m.take(&json!({"t": "result", "id": reply["id"], "value": {"conversation": "c_1"}}));
+        assert_eq!(
+            m.apps.chat_to_open,
+            Some(("a_1".to_string(), "c_1".to_string()))
+        );
+        // Its chat gone, it says so.
+        let reply = m.app_action("reply", json!("Again"), "").unwrap();
+        m.take(
+            &json!({"t": "result", "id": reply["id"], "error": {"code": "not_found",
+            "message": "The chat it was saved in is gone."}}),
+        );
+        assert_eq!(m.notices, vec!["The chat it was saved in is gone."]);
     }
 
     #[test]

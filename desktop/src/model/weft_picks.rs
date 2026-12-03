@@ -103,6 +103,14 @@ impl Model {
         frame
     }
 
+    /// The picks in the app `app` on its own forgotten, as it was removed.
+    pub(super) fn forget_app_picks(&mut self, app: &str) {
+        self.picks.by.remove(&(String::new(), app.to_string()));
+        self.picks
+            .asks
+            .retain(|_, a| !a.key.0.is_empty() || a.key.1 != app);
+    }
+
     /// Whether a view changed under its filtered tree since this was last asked: the
     /// app looks again (`settle_views`) once `KEEP` is over.
     pub fn views_waiting(&mut self) -> bool {
@@ -466,6 +474,57 @@ mod tests {
         // Once the wait is over, the view's own new tree, until the answer comes.
         assert!(m.settle_picks(Instant::now() + KEEP + Duration::from_millis(10)));
         assert_eq!(words(&m), "all rows, new");
+    }
+
+    #[test]
+    fn an_app_on_its_own_keeps_its_picks_by_its_id() {
+        let mut m = with_view();
+        let open = m.open_app("app_1");
+        let view = |words: &str, rev: i64| {
+            json!({"id": "view_1", "v": 1, "title": "Sales", "width": "fill", "rev": rev,
+                "tree": tree(words), "app": {"id": "app_1", "name": "Sales", "icon": "chart-line"}})
+        };
+        m.take(&json!({"t": "result", "id": open["id"], "value": {
+            "app": {"id": "app_1", "name": "Sales", "icon": "chart-line", "agent": "a_1"},
+            "view": view("all rows", 1)}}));
+        let pick = json!({"filter": "sales.region", "value": "EU"});
+        let f = m.app_pick("filter", &pick).unwrap();
+        assert_eq!(
+            f["args"],
+            json!({"app": "app_1", "filters": {"sales.region": "EU"}, "sort": {}})
+        );
+        // Its own: the same view in a message isn't picked.
+        assert!(m.messages[0].blocks[0].picked.is_none());
+        let shown = |m: &Model| {
+            let p = m.apps.picked.clone()?;
+            let t = p.tree.clone()?;
+            let crate::weft::Kind::Text { runs } = &t.tree.c[1].kind else {
+                return None;
+            };
+            Some(runs[0].text.clone())
+        };
+        m.take(&answer(&f["id"], "EU rows"));
+        assert_eq!(shown(&m).as_deref(), Some("EU rows"));
+        // The app changed: asked again with the same picks.
+        m.to_send.clear();
+        m.take(
+            &json!({"t": "event", "kind": "app.changed", "app": "app_1", "rev": 2,
+            "tree": tree("all rows, new")}),
+        );
+        assert_eq!(m.to_send.len(), 1);
+        assert_eq!(m.to_send[0]["args"]["app"], "app_1");
+        // Closed and open again, its picks are still there on this device.
+        m.close_app();
+        assert!(m.apps.picked.is_none());
+        let again = m.open_app("app_1");
+        m.take(&json!({"t": "result", "id": again["id"], "value": {
+            "app": {"id": "app_1", "name": "Sales", "icon": "chart-line", "agent": "a_1"},
+            "view": view("all rows, new", 2)}}));
+        let picked = m.apps.picked.clone().unwrap();
+        assert_eq!(picked.filter("sales.region").as_deref(), Some("EU"));
+        // Removed, they're forgotten.
+        m.take(&json!({"t": "event", "kind": "app.removed", "app": "app_1"}));
+        assert!(m.apps.picked.is_none() && m.picks.by.is_empty());
     }
 
     #[test]

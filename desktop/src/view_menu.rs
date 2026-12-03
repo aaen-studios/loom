@@ -139,8 +139,10 @@ mod tests {
         assert_eq!(Item::SavePicture.title(), "Save as picture…");
         assert_eq!(Item::SaveApp.title(), "Save as app…");
         // A view that's one of the person's apps already isn't saved again.
-        let app = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Drums", "tree": {"t": "box", "id": "n0"},
-            "app": {"id": "app_1", "name": "drum machine", "icon": "drum"}}))
+        let app = crate::weft::View::of(
+            &serde_json::json!({"id": "v1", "title": "Drums", "tree": {"t": "box", "id": "n0"},
+            "app": {"id": "app_1", "name": "drum machine", "icon": "drum"}}),
+        )
         .unwrap();
         assert_eq!(
             items(&app, false, 0),

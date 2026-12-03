@@ -49,9 +49,10 @@ struct RootView: View {
         .sheet(isPresented: appShown(model)) { AppSheet() }
     }
 
-    /// Whether an app's sheet shows: closed, the instance is told.
+    /// Whether an app's sheet shows: closed, the instance is told. One opened from
+    /// Settings › Apps shows over Settings, from its page.
     private func appShown(_ model: Model) -> Binding<Bool> {
-        Binding(get: { model.apps.shown && model.conn != .signedOut }, set: { shown in
+        Binding(get: { model.apps.shown && !model.apps.fromSettings && model.conn != .signedOut }, set: { shown in
             if !shown { session.closeApp() }
         })
     }

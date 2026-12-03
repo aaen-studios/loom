@@ -27,6 +27,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var shop = SampleShop()
     /// The live views, with `-liveViews` at launch (SampleLive.swift).
     var liveViews = SampleLive()
+    /// The person's apps, as `app.save` and `app.remove` change them (SampleWeft.swift).
+    var apps: [JSON] = Sample.apps
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []

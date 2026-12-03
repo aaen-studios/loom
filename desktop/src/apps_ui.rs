@@ -278,7 +278,12 @@ impl Loom {
     /// One of the person's apps: its view drawn small, cut to the card, over its icon,
     /// its name and who made it; under the pointer, Open and Remove. Remove asks in the
     /// card first.
-    fn app_card(&self, a: &crate::model::weft_apps::App, room: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn app_card(
+        &self,
+        a: &crate::model::weft_apps::App,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.p;
         let hovered = self.app_hover.as_deref() == Some(a.id.as_str());
         let asking = self.app_removing.as_deref() == Some(a.id.as_str());

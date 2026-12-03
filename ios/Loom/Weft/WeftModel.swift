@@ -133,8 +133,10 @@ extension Model {
         return ["t": "cmd", "id": JSON(cmd), "name": "view.filter", "args": kept.picked.args(message, view)]
     }
 
-    /// The view as the chat has it now: being written, in a message, or in a pin.
+    /// The view as the chat has it now: being written, in a message, or in a pin; or,
+    /// with no message, the app `view` open on its own.
     private func ownView(_ message: String, _ view: String) -> WeftView? {
+        if message.isEmpty { return apps.open?.id == view ? apps.view : nil }
         let find = { (blocks: [Block]) in blocks.lazy.compactMap(\.view).first { $0.id == view } }
         if let blocks = live[message], let v = find(blocks) { return v }
         if let m = messages.first(where: { $0.id == message }), let v = find(m.blocks) { return v }
@@ -148,7 +150,8 @@ extension Model {
         guard synced, !weft.kept.isEmpty else { return [] }
         var out: [JSON] = []
         for (key, kept) in weft.kept {
-            let parts = key.split(separator: " ", maxSplits: 1).map(String.init)
+            // An app open on its own has no message: its key starts with the space.
+            let parts = key.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2, let own = ownView(parts[0], parts[1]) else { continue }
             if kept.asked?.rev == own.rev { continue }
             if let f = askFilter(parts[0], parts[1]) { out.append(f) }
@@ -191,6 +194,11 @@ extension Model {
             let code = f["error"]["code"].text
             if !f["error"].isNull && code != "stopped" {
                 notice = f["error"]["message"].string ?? code
+            }
+            // A reply in the app open on its own went to the chat it was saved in, which
+            // opens under the sheet.
+            if let c = f["value"]["conversation"].string, let conv = conversations.first(where: { $0.id == c }) {
+                if conv.room != nil { room = c } else { openAgent = conv.agent }
             }
             return true
         }
@@ -280,7 +288,8 @@ extension Session {
 
     /// One of a view's own items in its menu (`ViewItem`): a picture of it, in the
     /// screen's theme, made by the instance, onto the clipboard or offered to Files; its
-    /// sounds muted here or not; or for a live view, what its own items send.
+    /// sounds muted here or not; or for a live view, what its own items send. Save as
+    /// app… asks for a name first, in the view's alert, which `saveApp` sends.
     func viewItem(_ item: ViewItem, message: String, view: String, dark: Bool) {
         let scheme = dark ? "dark" : "light"
         switch item {
@@ -288,11 +297,21 @@ extension Session {
             send(model.exportView(message: message, view: view, scheme: scheme, .copy))
         case .savePicture:
             send(model.exportView(message: message, view: view, scheme: scheme, .save))
+        case .saveApp:
+            break
         case .mute, .unmute:
             WeftAudio.shared.mute([WeftAudio.key(message, view)], item == .mute)
         case .live(let live, let id):
             send(model.liveCommand(live, id))
         }
+    }
+
+    /// The view `view` in `message` kept as one of the person's apps by the name given in
+    /// Save as app…'s alert: at once, its chip under it.
+    func saveApp(message: String, view: String, name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        send(model.saveApp(message: message, view: view, name: name))
     }
 
     /// What a view's script copied from a press here (`view.copy`): words, or a picture
