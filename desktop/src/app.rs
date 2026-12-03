@@ -1645,7 +1645,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let setting_value_in = input(window, cx, "Its value", true);
         let share_in = input(window, cx, "Tokens", false);
         let budget_in = input(window, cx, "Tokens", false);
-        let pool_address_in = input(window, cx, "http://127.0.0.1:8317", false);
+        let pool_address_in = input(window, cx, "https://host:port", false);
         let pool_secret_in = input(window, cx, "pool-key", false);
         let skill_desc_in = input(window, cx, "When it's for, in one sentence", false);
         let skill_body_in = cx.new(|cx| {
@@ -20101,7 +20101,7 @@ ACTA_KEY=secret:ACTA_KEY",
         col
     }
 
-    /// The usage pool an open brain draws from, to its owner: its kind and when it was
+    /// The usage pool an open brain draws from, to its owner: when it was
     /// read, the whole pool's windows, then each account with how it stands and the
     /// limits it reports, which differ between accounts; or the form that links one.
     fn program_pool(&mut self, prog: &model::Program, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -20148,7 +20148,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             cx.notify();
                         })),
                 );
-            let row = self.wrapping_row("Usage pool · CLIProxyAPI", link.into_any_element());
+            let row = self.wrapping_row("Usage pool", link.into_any_element());
             return vec![self.brain_inset(row)];
         };
         let mut rows = Vec::new();
@@ -20167,7 +20167,7 @@ ACTA_KEY=secret:ACTA_KEY",
             }));
         let head = self.row(
             None,
-            format!("Usage pool · {}", pool.kind_name()),
+            "Usage pool".to_string(),
             Some(read),
             Some(unlink.into_any_element()),
         );
