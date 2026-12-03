@@ -1,0 +1,254 @@
+module tests.protocol.views_tool
+
+// A view's script calling its agent's tools (docs/weft-spec.md, "Tools"), with
+// the fake MCP server over HTTP (tests/fake_mcp), for an agent in auto:
+//
+// - A tool that only reads goes at once, and the script gets its structured
+//   content; a call is in the activity log, from the view.
+// - One that changes something goes only from the person's press: from a
+//   timer it's refused. From a press, auto asks the person, with the question
+//   in the view's chat under the view's title; a yes calls it, and the script
+//   gets its text, parsed. While the person is asked, the view's other calls
+//   of that tool are refused. The person's script lists the question and
+//   answers it; a no rejects.
+// - A tool the view doesn't name in tools is refused.
+//
+// Without Deno for this computer, or a network to fetch it, it's skipped, and
+// says so.
+//
+//     calx tests/protocol/views_tool.calx
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import std.time.{Instant}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+// The first view with a script waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+const SUMS: str = #"
+<view id="sums" title="Sums" actions="tool" tools="remote.echo remote.add"><script>
+export const state = { said: "", sum: "", timer: "", nope: "" }
+export default function View() {
+  return <col>
+    <text>{`said ${state.said} sum ${state.sum} timer ${state.timer} nope ${state.nope}`}</text>
+    <button onClick={async () => { const r = await act("tool", { tool: "remote.echo", args: { text: "hi" } }); state.said = r.said }}>Echo</button>
+    <button onClick={async () => { try { const r = await act("tool", { tool: "remote.add", args: { a: 2, b: 3 } }); state.sum = `got ${r}` } catch (e) { state.sum = (e as Error).message } }}>Add</button>
+    <button onClick={() => { setTimeout(async () => { try { await act("tool", { tool: "remote.add", args: { a: 1, b: 1 } }); state.timer = "ran" } catch (e) { state.timer = (e as Error).message } }, 10) }}>Later</button>
+    <button onClick={async () => { try { await act("tool", { tool: "remote.key_length" }) } catch (e) { state.nope = (e as Error).message } }}>Unnamed</button>
+  </col>
+}
+</script></view>
+"#
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", LONG)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn view_in(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn ms_since(began: Instant) -> u64 {
+    return unsafe { Instant.now() }.nanos_since(began) / 1000000
+}
+
+// The view `id` in `message` of `chat`, as the instance keeps it now.
+fn kept(app: mut Session, chat: String, message: String) -> Json ! Error {
+    let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat).done())
+    if let Json.Array(list) = at(at(r, "value"), "messages") {
+        for m in list {
+            if str_at(m.copy(), "id") == some(message.copy()) { return view_in(m) }
+        }
+    }
+    return Json.Null
+}
+
+// The view as it's kept once its text has `what`, within `ms`, or as it is then.
+fn kept_with(app: mut Session, chat: String, message: String, what: str, ms: u64) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let v = try kept(mut app, chat.copy(), message.copy())
+        if "{v}".contains(what) or ms_since(began) >= ms { return v }
+        unsafe { sleep(150000000) }
+    }
+}
+
+// The press handlers in `tree`, in order.
+fn presses(tree: Json, out: mut List<String>) {
+    match tree {
+        Json.Object(m) => {
+            if let h = str_at(at(tree.copy(), "press"), "handler") { out.push(h) }
+            for (_, v) in m {
+                presses(v.copy(), mut out)
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                presses(v.copy(), mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn result_of(app: mut Session, id: String) -> Json ! Error {
+    loop {
+        let r = try app.until("result", "")
+        if str_at(r.copy(), "id") == some(id.copy()) { return r }
+    }
+}
+
+fn press(app: mut Session, n: mut i64, message: String, handler: String) -> Json ! Error {
+    n += 1
+    let id = "v_{n}"
+    try app.send(Obj.new().s("t", String("cmd")).s("id", id.copy()).s("name", String("view.event")).j("args", Obj.new().s("message", message).s("view", String("sums")).s("handler", handler).j("value", Json.Null).done()).done())
+    return try result_of(mut app, id)
+}
+
+// The next approval.needed, read already from `from` on or still to come.
+fn question(app: mut Session, from: mut usize) -> Json ! Error {
+    loop {
+        while from < app.frames.len() {
+            let f = app.frames[from].copy()
+            from += 1
+            if str_at(f.copy(), "t") == some(String("event")) and str_at(f.copy(), "kind") == some(String("approval.needed")) { return f }
+        }
+        _ = try app.until("event", "approval.needed", 20000)
+    }
+}
+
+fn start_fake() -> (Child, String) ! Error {
+    let program = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    let child = try Command.new(calx()).arg(program).arg(String("--http")).env(String("FAKE_ERA"), String("modern")).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake mcp: "), 120000) else {
+        child.kill()
+        fail "the fake MCP server over HTTP didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn run(i: Instance, address: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_1", "mcp.put", Obj.new().s("name", String("remote")).s("url", address).done())
+    let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).s("permission", String("auto")).j("mcp", Json.Array([Json.Str(String("remote"))])).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let chat = str_at(at(try app.cmd("q_3", "conversation.create", Obj.new().s("agent", agent.copy()).done()), "value"), "conversation") ?? String()
+    var n = 0i64
+
+    let shown = try say(mut app, chat.copy(), "m_1", "/mcp show_view {Obj.new().s("source", String(SUMS)).done()}")
+    let said = reply_text(shown.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("skipped: views' logic can't run here: {said}")
+        app.close()
+        return
+    }
+    let message = str_at(shown.copy(), "id") ?? String()
+    let view = view_in(shown)
+    var hs = List<String>()
+    presses(at(view.copy(), "tree"), mut hs)
+    try see(hs.len() == 4 and "{at(view.copy(), "tools")}" == "[\"remote.echo\",\"remote.add\"]", "the view names the tools its script calls", said)
+    _ = try app.cmd("w", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message.copy()).s("view", String("sums")).done()])).done())
+
+    // --- A tool that only reads ---
+    _ = try press(mut app, mut n, message.copy(), hs[0].copy())
+    let echoed = try kept_with(mut app, chat.copy(), message.copy(), "said hi", 20000)
+    try see("{echoed}".contains("said hi sum"), "a tool that only reads goes at once, and the script gets its structured content", "{at(echoed, "tree")}")
+    let log = "{try app.cmd("q_4", "activity.list", Obj.new().done())}"
+    try see(log.contains("remote: echo, from the view Sums"), "and the call is in the activity log, from the view", log)
+
+    // --- One that changes something ---
+    _ = try press(mut app, mut n, message.copy(), hs[2].copy())
+    let timed = try kept_with(mut app, chat.copy(), message.copy(), "timer add", 20000)
+    try see("{timed}".contains("timer add changes something, so a view calls it only from your person's press."), "from a timer it's refused", "{at(timed, "tree")}")
+    var from = app.frames.len()
+    _ = try press(mut app, mut n, message.copy(), hs[1].copy())
+    let asked = try question(mut app, mut from)
+    let where = at(asked.copy(), "view")
+    try see(str_at(asked.copy(), "title") == some(String("Use add on the MCP server remote")) and str_at(asked.copy(), "tool") == some(String("other")) and str_at(where.copy(), "message") == some(message.copy()) and str_at(where.copy(), "title") == some(String("Sums")) and str_at(where.copy(), "conversation") == some(chat.copy()) and at(asked.copy(), "can_always") == Json.Bool(true), "from a press, auto asks the person, in the view's chat under its title", "{asked}")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(asked.copy(), "call") ?? String()).b("allow", true).b("always", false).done())
+    let added = try kept_with(mut app, chat.copy(), message.copy(), "got 5", 20000)
+    try see("{added}".contains("sum got 5"), "a yes calls it, and the script gets its text, parsed", "{at(added, "tree")}")
+    _ = try press(mut app, mut n, message.copy(), hs[1].copy())
+    let again = try question(mut app, mut from)
+    let call = str_at(again, "call") ?? String()
+    _ = try press(mut app, mut n, message.copy(), hs[1].copy())
+    let twice = try kept_with(mut app, chat.copy(), message.copy(), "waits on", 20000)
+    try see("{twice}".contains("sum add waits on your person's answer already."), "while the person is asked about a tool, the view's other calls of it are refused", "{at(twice, "tree")}")
+    // The person's script sees the question, and answers it.
+    let script = str_at(at(try app.cmd("q_5", "scripts.on", Obj.new().done()), "value"), "token") ?? String()
+    let auth: List<Header> = [Header { name: String("Authorization"), value: "Bearer {script}" }]
+    var listed = get("http://{i.base}/api/scripts/approvals", auth.copy(), 30000, 1048576)
+    let list_said = try listed.wait()
+    let waiting = String.from_utf8(list_said.body) ?? String()
+    var no = post("http://{i.base}/api/scripts/approve", auth, "{Obj.new().s("call", call.copy()).b("allow", false).done()}".to_bytes(), 30000, 1048576)
+    let by_script = try no.wait()
+    try see(waiting.contains(call.copy()) and by_script.status == 200, "the person's script lists the question and answers it", "{waiting} {by_script.status}")
+    _ = try app.cmd("q_6", "scripts.off", Obj.new().done())
+    let denied = try kept_with(mut app, chat.copy(), message.copy(), "said no", 20000)
+    try see("{denied}".contains("sum Your person said no."), "a no rejects", "{at(denied, "tree")}")
+
+    // --- A tool it doesn't name ---
+    _ = try press(mut app, mut n, message.copy(), hs[3].copy())
+    let unnamed = try kept_with(mut app, chat.copy(), message.copy(), "doesn't name", 20000)
+    try see("{unnamed}".contains("nope The view doesn't name remote.key_length in its tools"), "a tool the view doesn't name is refused", "{at(unnamed, "tree")}")
+    _ = try app.cmd("w", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
+    app.close()
+}
+
+fn main() ! Error {
+    let (fake_child, address) = try start_fake()
+    var fake = fake_child
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() {
+        fake.kill()
+        _ = fake.wait()
+        fail "loom acp add failed: {added.error_text()}"
+    }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = match Instance.launch(data, cmd) {
+        ok(x) => x,
+        err(e) => {
+            fake.kill()
+            _ = fake.wait()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), address) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake.kill()
+    _ = fake.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\na view's tools: all good")
+}

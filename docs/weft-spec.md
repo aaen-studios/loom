@@ -442,8 +442,10 @@ What a view can make happen outside itself is a short list, each declared on the
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
 | `remind` | Notifies the person later, though no one has the view on screen; pressing the notification opens the view ([Reminders](#reminders)). `unremind` and `reminders` come with it | `<button action="remind" value={{"in": "10m", "text": "Tea's ready"}}>`, `act("remind", {every: "day", at: "20:00", text: "Log today's run", id: "habit"})` |
+| `fetch` | Fetches from an https address on a host the person said yes to, from a script only ([Fetch](#fetch)) | `act("fetch", url)`, `act("fetch", {url, method: "POST", body, headers, as})` |
+| `tool` | Calls a tool of its agent's MCP servers that the view names in `tools`, from a script only ([Tools](#tools)) | `<view actions="tool" tools="acta.list_tasks acta.update_task">`, `act("tool", {tool: "acta.list_tasks", args: {board}})` |
 
-- An action from a press is the person's: `open`, `copy`, `export`, `reply` and `remind` work only from their click or key, never from a timer.
+- An action from a press is the person's: `open`, `copy`, `export`, `reply` and `remind` work only from their click or key, never from a timer, and so does a `tool` that changes anything.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
@@ -526,6 +528,36 @@ A view still has no network. The instance reads for it, on the terms its `<data>
 - **How often.** `every` (`90s`, `5m`, `2h`) says how often it's read again: the weather every 30 minutes unless it says, 10 at least, and an address every 15 minutes unless it says, a minute at least. Each place or address is read once for every view that shows it, again only while one of them is on screen, as often as the one on screen that wants it most often says, with loom's own User-Agent, which names loom and loom.rip and never the person.
 - **A read that fails** keeps the rows it had, and the view's `data_errors` says why, by name, for the agent (`read_view`).
 - **From an agent.** `update_view` with `data` stays the way an agent or a routine feeds a view what loom doesn't read itself.
+
+## Fetch
+
+A view's script can look things up as the person goes, as a dictionary or a currency converter does, without waking its agent (the gallery's `dictionary`).
+
+```tsx
+// <view actions="fetch">
+const found = await act("fetch", `https://api.dictionaryapi.dev/api/v2/entries/en/${word}`)
+const sent = await act("fetch", { url: "https://api.example.com/notes", method: "POST", body: { text }, headers: { Authorization: { secret: "EXAMPLE_TOKEN", prefix: "Bearer " } } })
+```
+
+- **What it asks.** A GET, or a POST with `body` sent as JSON, to an https address on a public host, as an address in `<data url>` is read: 1 MB at most, within 5 seconds, with loom's own User-Agent and no cookies, and no redirect followed. `as` says what it resolves with: `json` (the default), `text`, or `rows`, the list at `pick` of JSON or CSV's rows, as `<data>` gives them. A host that answers anything but 2xx rejects, saying so ("api.dictionaryapi.dev answered 404").
+- **The person's yes.** It goes only to a host the person said yes to for the view's agent, the same yes `<data url>` has. A fetch to one without it waits on them, and the view's tab asks, the host and "as it's used", **Allow** and **Not now**: a yes sends it, and every other fetch of that agent's views waiting on that host; Not now rejects it, for that view, and its later fetches there are refused at once.
+- **A secret in its headers.** A header is text, or one of the person's secrets by name, `{secret, prefix}`, as `fetch_with_secrets` takes it. One goes only to a host the person allowed it in calls to for the view's agent (`ask_secret`'s `{"in": "calls", "host"}`); the instance puts it in, and hides it in what comes back, so the script never sees it.
+- **30 a minute** for a view, and as many waiting on the person at once. A fetch still waiting when the view's Worker stops goes with it, and so does its ask on the tab.
+
+## Tools
+
+A view's script can call tools of its agent's MCP servers, as a board you move cards on or an inbox you triage does, without waking its agent for each press.
+
+```tsx
+// <view actions="tool" tools="acta.list_tasks acta.update_task">
+const { tasks } = await act("tool", { tool: "acta.list_tasks", args: { board: "aaen-studios/loom" } })
+await act("tool", { tool: "acta.update_task", args: { board: "aaen-studios/loom", task: id, status: "done" } })
+```
+
+- **Only what it names.** `tools` on the `<view>` names each tool as its server and the tool, 20 at most; a script calls no other. Each is one of the agent's own MCP servers, reached over HTTP; a secluded agent's views reach none.
+- **As the agent runs it.** The instance calls it as the person, under the same rules as the agent's calls in a script (PLAN.md, "Code Mode"): the person's rules first, then the agent's permission mode, a tool marked `readOnlyHint` as a read and the rest as other. One the mode asks about asks the person on an approval card in the view's chat, under the view's title, while the script waits, and a no rejects. While they're asked about a tool, the view's other calls of it are refused; a view that isn't in a chat, as an app opened on its own, can't ask, so the call is refused; and a question still open when the view's Worker stops goes with it. One that sends as the person goes only where one of their rules allows it, since a view has no reply to put a draft in.
+- **Reads and changes.** A tool that only reads can be called any time the view is on screen. One that changes anything only from the person's press. 30 calls a minute for a view. Each call is in the activity log, from the view.
+- **What it gives** is the tool's structured content, or else its text, parsed when it's JSON, as in a script; a tool that fails rejects with what it said. What the server was given from the person's secrets is hidden in both.
 
 ## State without a script
 
@@ -905,6 +937,8 @@ file = "examples/budget.weft"
 | Audio and video | 8 a view, 64 MB a file |
 | Files | 10 a pick, a drop or a paste, 25 MB each; `act("file")` reads 1 MB as words and a picture fit within 256 × 256, of the newest 200 a view was given |
 | Reminders | 20 a view and 200 a person, a year ahead at most; a view's notifications a minute apart |
+| A script's fetch | 30 a minute for a view; 1 MB, 5 s; a POST's body 64 KB |
+| A script's tools | 20 named a view; 30 calls a minute; a call 30 s |
 
 ## Examples
 

@@ -6913,7 +6913,8 @@ pub struct Approval {
     /// them, as a new topic's Fresh session and Keep here.
     pub yes: Option<String>,
     pub no: Option<String>,
-    /// For a worker's call, its job and its lead's chat, where the question shows.
+    /// For a worker's call, its job and its lead's chat, where the question shows; for a
+    /// view's tool call, the view's title and its chat.
     pub worker: Option<(String, String)>,
 }
 
@@ -11601,7 +11602,13 @@ impl Model {
                         worker: a
                             .get("worker")
                             .filter(|w| w.is_object())
-                            .map(|w| (s(w, "job"), s(w, "lead"))),
+                            .map(|w| (s(w, "job"), s(w, "lead")))
+                            // A view's tool call shows in the view's chat, under its title.
+                            .or_else(|| {
+                                a.get("view")
+                                    .filter(|v| v.is_object())
+                                    .map(|v| (s(v, "title"), s(v, "conversation")))
+                            }),
                     })
                     .collect();
                 // An answer given here is for a question that's still open.
@@ -21211,6 +21218,19 @@ mod tests {
             worker: Some(("Check the invoice".into(), "c_1".into())),
         }];
         assert_eq!(m.shown_approvals().len(), 1);
+    }
+
+    #[test]
+    fn a_views_tool_call_asks_in_its_chat_under_its_title() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "approvals", "items": [
+            {"call": "tc_1", "run": "", "tool": "other", "title": "Use add on the MCP server remote",
+             "view": {"message": "msg_1", "view": "sums", "title": "Sums", "conversation": "c_1", "agent": "a_1"}}
+        ]}));
+        assert_eq!(
+            m.approvals[0].worker,
+            Some(("Sums".to_string(), "c_1".to_string()))
+        );
     }
 
     #[test]
