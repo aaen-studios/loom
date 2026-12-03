@@ -69,9 +69,7 @@ Particles have landed: [weft-spec.md, "Particles"](weft-spec.md#particles).
 
 ## Input
 
-Pointers, wheels and keys, the range, the colour and the check box have landed, and a drag's redraws go as `view.frame`: [weft-spec.md, "Logic"](weft-spec.md#logic) and [weft-ir.md, "Input"](weft-ir.md#input). What's left:
-
-- **The desktop's colour picker**: a popover above the input, with a shade area, a hue bar, loom's twelve colours and a `#rrggbb` field with an eyedropper (option B2 of its renders, LOO-634). Until then it takes the `#rrggbb` typed, beside a swatch of it.
+Pointers, wheels and keys, the range, the colour with the desktop's own picker, the check box, and a drag's redraws as `view.frame` are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [weft-ir.md, "Input"](weft-ir.md#input) now.
 
 ## Audio and video
 

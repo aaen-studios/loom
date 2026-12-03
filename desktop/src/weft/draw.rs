@@ -30,6 +30,8 @@ use super::{
 };
 use crate::app::Palette;
 
+mod colour;
+
 /// loom's colours and the agent's, for a view's tokens.
 #[derive(Clone, Copy)]
 pub struct Theme {
@@ -234,6 +236,8 @@ pub struct Ui {
     fx: HashMap<String, (System, Option<Instant>)>,
     /// Where each particles node's box is on the screen, as it was drawn last.
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+    /// Its colour inputs' swatches, and the popover open over one.
+    colours: colour::Colours,
 }
 
 impl Drop for Ui {
@@ -1840,30 +1844,24 @@ impl Draw {
         if kind == "range" {
             return self.range_node(n, l, value, *range, cx);
         }
+        // A colour is a swatch of it, which opens its popover (draw/colour.rs).
+        if kind == "color" {
+            return self.colour_input(n, l, value, window, cx);
+        }
         let state = self.input(&n.id, kind, value, placeholder, window, cx);
         self.input_follows(n, kind, value, &state, window, cx);
-        // A colour is typed as its #rrggbb, its swatch beside it, until its popover.
-        let swatch = (kind == "color").then(|| {
-            let typed = state.read(cx).value().to_string();
-            self.swatch(&typed)
-        });
         let field = Input::new(&state)
             .appearance(false)
             .with_size(gpui_kit::component::Size::Small);
-        let d = self
-            .start(&l)
-            .flex()
-            .items_center()
-            .when_some(swatch, |d, sw| d.gap(px(8.0 * self.scale)).child(sw))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
-                        IN_FIELD.with(|c| c.set(Some(e.position)))
-                    })
-                    .child(field),
-            );
+        let d = self.start(&l).flex().items_center().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
+                    IN_FIELD.with(|c| c.set(Some(e.position)))
+                })
+                .child(field),
+        );
         self.done(d, n, l)
     }
 

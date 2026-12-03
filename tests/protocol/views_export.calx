@@ -182,6 +182,9 @@ fn run(i: Instance) ! Error {
     let clear = drawn.get(9, 1)
     try see(int_at(cells.copy(), "width") == some(12) and int_at(cells, "height") == some(8) and drawn.width() == 12 and drawn.height() == 8 and red.r == 255 and red.b == 0 and red.a == 255 and blue.b == 255 and blue.r == 0 and clear.a == 0, "a drawing of pixels alone is made exactly, each cell scale pixels square, a clear cell clear", "{grid}")
 
+    // --- The gallery's pixel art: painted, exported by its own button, exactly ---
+    try gallery_art(i.copy(), mut app, chat.copy())
+
     // --- export_view: the whole view as a PNG, in the reply ---
     let exported = try say(mut app, chat.copy(), "m_5", "/mcp export_view {Obj.new().s("id", String("mosaic")).done()}")
     let told = reply_text(exported.copy())
@@ -253,6 +256,62 @@ fn run(i: Instance) ! Error {
     let late = str_at(try painted(mut app, from, "said", "press"), "said") ?? String()
     try see(late.contains("only from your person's press"), "a copy from a timer is refused", late)
     app.close()
+}
+
+// The first node in `tree` with pointer handlers: its id and its `down`.
+fn pointed(tree: Json) -> (String, String)? {
+    if let Json.Object(_) = at(tree.copy(), "ptr") {
+        return some((str_at(tree.copy(), "id") ?? String(), str_at(at(tree, "ptr"), "down") ?? String()))
+    }
+    if let Json.Array(kids) = at(tree, "c") {
+        for k in kids {
+            if let found = pointed(k) { return some(found) }
+        }
+    }
+    return none
+}
+
+// design/weft/gallery/pixel-art.weft as the gallery has it: a press paints the cell
+// under it, its Export keeps the art with act("export"), and the art, a pixels drawing
+// alone, comes out exactly, each cell 24 pixels square and a clear one clear.
+fn gallery_art(i: Instance, app: mut Session, chat: String) ! Error {
+    let source = try fs.read_text("design/weft/gallery/pixel-art.weft") ?? String()
+    let shown = try say(mut app, chat, "m_px", "/mcp show_view {Obj.new().s("source", source).done()}")
+    let said = reply_text(shown.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("  views_export: the gallery's pixel art skipped: {said}")
+        return
+    }
+    let view = view_in(shown.copy())
+    let id = str_at(view.copy(), "id") ?? String()
+    let message = str_at(shown, "id") ?? String()
+    let tree = at(view, "tree")
+    var buttons = List<String>()
+    presses(tree.copy(), mut buttons)
+    let (canvas, down) = pointed(tree.copy()) else fail "the pixel art has no canvas to paint: {tree}"
+    _ = try app.cmd("w_px", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message.copy()).s("view", id.copy()).done()])).done())
+    // A press on the second cell of the third row.
+    let at_cell = Obj.new().i("x", 30).i("y", 54).i("id", 1).s("kind", String("mouse")).i("buttons", 1).b("shift", false).b("alt", false).b("ctrl", false).b("meta", false).done()
+    var from = app.frames.len()
+    let pressed = Obj.new().s("message", message.copy()).s("view", id.copy()).s("node", canvas).s("handler", down).j("value", at_cell).s("scheme", String("light")).done()
+    _ = try app.cmd("p_px1", "view.event", pressed)
+    let paint = try seek(mut app, from, "event", "view.changed", |f| "{at(at(f.copy(), "state"), "cells")}".contains("#e893c9"), 60000)
+    let cells = "{at(at(paint, "state"), "cells")}"
+    try see(cells.contains("#e893c9"), "a press paints the cell under it in the picked colour", cells)
+    // Its Export, the last button.
+    from = app.frames.len()
+    let export = buttons[buttons.len() - 1].copy()
+    let saved = Obj.new().s("message", message.copy()).s("view", id.copy()).s("handler", export).j("value", Json.Null).s("scheme", String("light")).done()
+    _ = try app.cmd("p_px2", "view.event", saved)
+    let done = try seek(mut app, from, "event", "view.changed", |f| at(at(f.copy(), "state"), "saved") == Json.Bool(true), 60000)
+    try see(at(at(done, "state"), "saved") == Json.Bool(true), "its Export keeps the art with act(\"export\"), and says it's saved", String())
+    // The art it keeps, made here: 11 by 10 cells, 24 pixels each.
+    let made = try app.cmd("q_px", "view.export", Obj.new().s("message", message).s("view", id).s("node", String("art")).i("scale", 24).done())
+    let file = at(made.copy(), "value")
+    let art = try Image.decode(try file_of(i, str_at(file.copy(), "file") ?? String()))
+    let pink = art.get(24 + 12, 48 + 12)
+    let empty = art.get(12, 12)
+    try see(art.width() == 264 and art.height() == 240 and pink.r == 0xe8 and pink.g == 0x93 and pink.b == 0xc9 and pink.a == 255 and empty.a == 0, "the art comes out exactly, a pixel a cell at 24 pixels, the rest clear", "{made}")
 }
 
 fn cut(text: String) -> String {

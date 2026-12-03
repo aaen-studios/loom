@@ -1413,7 +1413,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
         if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color or search") }
         var s = sty.s.copy()
-        if kind == "range" or kind == "checkbox" {
+        if kind == "range" or kind == "checkbox" or kind == "color" {
             // Their look is the app's own control's.
             s = Obj.new().done()
         } else if name == "textarea" {
@@ -3627,6 +3627,18 @@ fn a_label_with_something_after_its_field_is_a_row() {
     // Short words take the least width.
     let short = build(String(#"<view><label>Rate<input type="number" /> %</label></view>"#), Json.Null, Json.Null)
     assert((short.view.get(String("tree")) ?? Json.Null).pointer(String("/c/0/c/0/s/w")) == some(Json.Int(52)), "{short.view}")
+}
+
+@test
+fn a_colour_looks_as_the_app_draws_its_own() {
+    // As a slider and a check box do: a swatch on the desktop, the system's picker on the
+    // iPhone and the web, not a field's box.
+    let b = build(String(##"<view><input type="color" value="#e893c9" /><input value="words" /></view>"##), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/kind") == Json.Str(String("color")), "{tree}")
+    assert(at_path(tree.copy(), "/c/0/s/h") == Json.Null and at_path(tree.copy(), "/c/0/s/bw") == Json.Null, "{tree}")
+    assert(at_path(tree, "/c/1/s/h") == Json.Int(34), "a field of words keeps its box")
 }
 
 fn at_path(tree: Json, p: str) -> Json {
