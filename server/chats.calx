@@ -704,6 +704,17 @@ pub fn question(title: String, person: String, plain: bool, allow_id: String, de
     return merge(say("{cut(title, 1500)} needs {person}'s OK.\n-# Only {person} can answer"), Obj.new().j("components", Json.Array([row])).done())
 }
 
+/// `body` with an Open in loom link button under it (shared/open.calx), after any
+/// buttons it has.
+pub fn with_open(body: Json, url: String) -> Json {
+    if url.len() == 0 { return body.copy() }
+    let button = Obj.new().i("type", 2).i("style", 5).s("label", String("Open in loom")).s("url", url).done()
+    var rows = List<Json>()
+    if let Json.Array(rs) = at(body.copy(), "components") { rows = rs.copy() }
+    rows.push(Obj.new().i("type", 1).j("components", Json.Array([button])).done())
+    return merge(body, Obj.new().j("components", Json.Array(rows)).done())
+}
+
 /// The question once it's answered: its words, how, and no buttons.
 pub fn answered(title: String, allow: bool, by: String) -> Json {
     let how = if allow { "Allowed by {by}" } else { "Denied by {by}" }
@@ -1113,6 +1124,17 @@ fn a_place_is_checked() {
     assert(str_at(one, "loom") == some(String()))
     let (_, bad_person) = place_put(p, Obj.new().s("id", String("501")).j("people", Json.Array([Obj.new().s("id", String("ola")).done()])).done(), agents, String("77"), String("mc-admins"))
     assert(bad_person.contains("Discord id"))
+}
+
+@test
+fn links_open_the_chat_in_loom() {
+    let url = String("https://loom.rip/open/#c=c_9&i=66687aadf862bd77")
+    let plain = with_open(say(String("Started a job")), url.copy())
+    assert("{plain}".contains(#""style":5,"label":"Open in loom","url":"https://loom.rip/open/#c=c_9&i=66687aadf862bd77""#))
+    // After the buttons a question has, and nothing without an address.
+    let asked = with_open(question(String("Restart"), String("elliot"), true, String("a"), String("d")), url)
+    if let Json.Array(rows) = at(asked, "components") { assert(rows.len() == 2) } else { panic("no buttons") }
+    assert(with_open(say(String("x")), String()) == say(String("x")))
 }
 
 @test

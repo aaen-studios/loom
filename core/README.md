@@ -99,6 +99,7 @@ The core tells the app every frame the instance sends (`welcome`, `event`, `delt
 |---|---|
 | `{"t":"core.conn","state":"connecting"}` | Opening the socket, or `hello` is sent and `welcome` hasn't come |
 | `{"t":"core.conn","state":"live"}` | Welcomed. Catch-up follows, then `synced` |
+| `{"t":"core.conn",…,"instance":"66687aadf862bd77"}` | Every `core.conn` has `instance` once the core has heard the instance's key: 16 hex characters of its SHA-256, which `loom://chat/CONVERSATION?i=INSTANCE` links name it by ([`shared/open.calx`](../shared/open.calx)) |
 | `{"t":"core.conn","state":"offline","retry_ms":540,"why":"…"}` | The connection ended. It tries again after `retry_ms` |
 | `{"t":"core.conn","state":"signed_out","why":"…"}` | No token yet ("not logged in"), a logout, or the instance refused the token (4001), which is forgotten. The app asks for a login |
 | `{"t":"core.conn","state":"update_needed","why":"…"}` | No protocol version in common (4002) |
