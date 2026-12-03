@@ -25,8 +25,18 @@ module core.live
 //   plays, and are dropped once stale: the run ended, or a newer step started. Talking
 //   over one stops it, but not the run.
 // - **Barge-in.** With Talk over a reply on, speech louder than the room by more, for
-//   300 ms, while the agent speaks, stops what plays, drops what's waiting, stops the
-//   run (`cancel`), and starts the person's turn.
+//   400 ms, while the agent speaks, stops what plays and starts the person's turn. The
+//   rest of the reply is held until the turn is heard: the person's words drop it, and
+//   no words, or the agent's own, say it on. It never stops the run itself: the turn
+//   goes to it as any message sent while it works, which steers it once no tool call
+//   of its is running (server/instance.calx), so talking over the agent never cuts a
+//   call short.
+// - **The agent's own voice** isn't the person's. The mic's level each 20 ms is
+//   compared with the level of what played, at any delay up to half a second: what
+//   follows it closely is its echo from the speaker, and starts no turn while it speaks
+//   or just after. A turn heard then whose words are among those it said lately, but
+//   for one in four a dictation got wrong, is its echo too, and is dropped, not sent.
+//   The iPhone also records with the system's echo cancellation (ios/Loom/App/Mic.swift).
 // - **What the view draws** comes with `core.live`: the state (listening, thinking or
 //   speaking), the mic's level about every 100 ms while it listens, and with each
 //   piece of speech to play, its words, when each starts, and its level each 20 ms,
@@ -44,7 +54,7 @@ const FRAME: usize = 480           // 20 ms of 24 kHz samples, what the ear judg
 const FRAME_MS: i64 = 20
 const BEFORE: usize = 15           // frames kept from before speech starts: 300 ms
 const ONSET: u32 = 3               // frames of speech in a row that start a turn: 60 ms
-const BARGE: u32 = 15              // and that stop a reply: 300 ms
+const BARGE: u32 = 20              // and that stop a reply: 400 ms
 const OVER_ROOM_DB: f64 = 12.0     // how much louder than the room speech is
 const BARGE_DB: f64 = 8.0          // and more while the agent speaks, over its echo
 const QUIETEST_DB: f64 = -52.0     // never speech below this
@@ -55,6 +65,11 @@ const LIVE_ID: str = "live:"       // the id speech for live mode goes with
 const STEP_MS: i64 = 15000         // a new step is said at most this often
 const STILL_MS: i64 = 20000        // and with nothing said for this long, a short update
 const SAY_STALE_MS: i64 = 10000    // what the agent gave say, dropped once it waited this long
+const ECHO_WINDOW: usize = 50      // frames of the mic compared with what played: 1 s
+const ECHO_LEAST: usize = 15       // and the fewest that tell anything: 300 ms
+const ECHO_LAG: usize = 25         // the latest the mic hears what plays: 500 ms, with Bluetooth
+const ECHO_LIKE: f64 = 0.7         // how closely the mic follows what played, to be its echo
+const SAID_KEPT: usize = 3         // pieces whose words a turn heard over them is compared with
 
 /// What live mode asks of the core's Voice (core/voice.calx).
 pub enum Do {
@@ -115,12 +130,22 @@ pub struct Live {
     pub draining: bool     // live ended while the ear was still hearing
     discard: bool          // and started again: those words are dropped
     heard: String          // the person's words this turn, or the last one's
+    // The agent's own voice, as the mic hears it back.
+    mic_levels: List<f64>  // the mic's level each frame, the last ECHO_WINDOW
+    out_levels: List<f64>  // the level of what played at each of those frames, and ECHO_LAG before
+    play_frame: usize      // frames heard since the piece playing started
+    tail: usize            // frames after the agent's voice stopped that may still bring its echo
+    said_lately: List<String>  // the words of the last pieces played
+    over: bool             // the turn being heard started while the agent spoke, or just after
+    held_over: bool        // and the one waiting in `held`
     // The reply.
     waiting: bool          // a turn went, and its run hasn't started
     run_id: String
     going: bool            // the run hasn't finished
     reply: String          // the reply's message id
     caption: String        // the reply's words, for Never, which shows them
+    hushed: bool           // a barge-in holds the reply's speech until the person's turn is heard
+    held_say: List<String> // and the sentences it holds
     blocks: List<Block>
     gen: u64               // speech from before a barge-in is dropped by this
     next: u64
@@ -283,9 +308,74 @@ fn cut(b: mut Block, end: bool) -> List<String> {
     return out
 }
 
+/// How closely `a` follows `b`, frame by frame: their correlation, from -1 to 1. 0 when
+/// either hardly changes, as a level that stays put tells nothing, or when `b` is
+/// quiet throughout, as nothing played.
+fn likeness(a: List<f64>, b: List<f64>) -> f64 {
+    let n = a.len()
+    if n == 0 or b.len() != n { return 0.0 }
+    var ma = 0.0
+    var mb = 0.0
+    var loudest = 0.0
+    for k in 0..n {
+        ma += a[k]
+        mb += b[k]
+        if b[k] > loudest { loudest = b[k] }
+    }
+    if loudest < 0.2 { return 0.0 }
+    ma = ma / f64.nearest(n)
+    mb = mb / f64.nearest(n)
+    var ab = 0.0
+    var aa = 0.0
+    var bb = 0.0
+    for k in 0..n {
+        let x = a[k] - ma
+        let y = b[k] - mb
+        ab += x * y
+        aa += x * x
+        bb += y * y
+    }
+    // Less than about 1 dB of change, on average, either way.
+    let least = 0.0004 * f64.nearest(n)
+    if aa < least or bb < least { return 0.0 }
+    return ab / (aa * bb).sqrt()
+}
+
+/// Words as a dictation and speech compare: lower case, letters and digits only.
+fn plain_words(text: String) -> List<String> {
+    var out = List<String>()
+    for w in text.to_lower_root().split_whitespace() {
+        var kept = List<u8>()
+        for b in w.to_bytes() {
+            if (b >= b'a' and b <= b'z') or (b >= b'0' and b <= b'9') or b >= 128 { kept.push(b) }
+        }
+        if kept.len() > 0 { out.push(String.from_utf8(kept) ?? String()) }
+    }
+    return out
+}
+
+/// Whether `heard` is words of `said`, the agent's own, heard back from the speaker:
+/// each of them in a row of `said`, in order, but for one in four that a dictation got
+/// wrong.
+fn own_words(heard: String, said: List<String>) -> bool {
+    let h = plain_words(heard)
+    if h.len() == 0 { return false }
+    let s = plain_words(said.join(" "))
+    let allowed = h.len() / 4
+    for start in 0..s.len() {
+        var wrong: usize = 0
+        for k in 0..h.len() {
+            if start + k >= s.len() or h[k] != s[start + k] { wrong += 1 }
+            if wrong > allowed { break }
+        }
+        if wrong <= allowed { return true }
+    }
+    return false
+}
+
 impl Live {
     pub fn new() -> Live {
-        return Live { on: false, agent: String(), name: String(), conversation: String(), started: 0, muted: false, barge_in: true, pause_ms: 800, captions: true, speaks: true, floor: -60.0, frames: 0, rest: List<i16>(), run: 0, quiet_ms: 0, talking: false, before: List<List<i16>>(), ear: Ear.Idle, held: List<u8>(), draining: false, discard: false, heard: String(), waiting: false, run_id: String(), going: false, reply: String(), caption: String(), blocks: List<Block>(), gen: 0, next: 0, queue: List<String>(), saying: String(), saying_text: String(), ready: List<Piece>(), playing: none, ends: 0, played: false, run_at: 0, step: String(), step_call: String(), step_said: false, update_at: 0, voice_at: 0, asked: String(), asked_at: 0, saying_update: false, saying_for: String(), update_before: 0, told: String(), to_voice: List<Do>(), sends: List<Json>(), to_app: List<Json>() }
+        return Live { on: false, agent: String(), name: String(), conversation: String(), started: 0, muted: false, barge_in: true, pause_ms: 800, captions: true, speaks: true, floor: -60.0, frames: 0, rest: List<i16>(), run: 0, quiet_ms: 0, talking: false, before: List<List<i16>>(), ear: Ear.Idle, held: List<u8>(), draining: false, discard: false, heard: String(), mic_levels: List<f64>(), out_levels: List<f64>(), play_frame: 0, tail: 0, said_lately: List<String>(), over: false, held_over: false, waiting: false, run_id: String(), going: false, reply: String(), caption: String(), hushed: false, held_say: List<String>(), blocks: List<Block>(), gen: 0, next: 0, queue: List<String>(), saying: String(), saying_text: String(), ready: List<Piece>(), playing: none, ends: 0, played: false, run_at: 0, step: String(), step_call: String(), step_said: false, update_at: 0, voice_at: 0, asked: String(), asked_at: 0, saying_update: false, saying_for: String(), update_before: 0, told: String(), to_voice: List<Do>(), sends: List<Json>(), to_app: List<Json>() }
     }
 
     /// Whether the dictation Voice is doing is live mode's, whose core.dictation is
@@ -423,12 +513,15 @@ impl Live {
     fn frame(mut self, frame: List<i16>, feed: mut List<i16>) -> f64 {
         let db = db_of(frame.copy())
         self.frames += 1
+        self.follow(level_of(db))
         if self.frames <= LEARNING {
             self.floor = if self.frames == 1 or db < self.floor { db } else { self.floor + 0.2 * (db - self.floor) }
             self.keep_before(frame.copy())
             return level_of(db)
         }
         let barging = self.speaking()
+        // Just after the agent's voice stopped, its echo may still come.
+        let after = not barging and self.tail > 0
         // While the agent speaks with barge-in off, the mic isn't heard.
         if barging and not self.barge_in {
             self.run = 0
@@ -454,6 +547,9 @@ impl Live {
         if not self.talking {
             self.keep_before(frame.copy())
             if self.run >= (if barging { BARGE } else { ONSET }) {
+                // The agent's own voice, back from the speaker, is no one's turn: it's
+                // asked again each frame, as what the mic hears goes on.
+                if (barging or after) and self.echoes() { return level_of(db) }
                 self.talking = true
                 if barging { self.barge() }
                 // The turn starts with what came just before it.
@@ -462,7 +558,7 @@ impl Live {
                     let f = self.before.remove(0)
                     for s in f { all.push(s) }
                 }
-                self.began(all)
+                self.began(all, barging or after)
             }
         } else {
             if self.ear == Ear.Finishing {
@@ -482,9 +578,53 @@ impl Live {
         return level_of(db)
     }
 
+    // Keeps a frame for what came before a turn: the 300 ms before speech started, and
+    // what was heard of it since, up to a second, for a turn held back while the agent's
+    // echo was being ruled out.
     fn keep_before(mut self, frame: own List<i16>) {
         self.before.push(frame)
-        while self.before.len() > BEFORE { _ = self.before.remove(0) }
+        let speech = if usize(self.run) < ECHO_WINDOW { usize(self.run) } else { ECHO_WINDOW }
+        while self.before.len() > BEFORE + speech { _ = self.before.remove(0) }
+    }
+
+    // A frame's level, and the level of what plays at it, kept for `echoes`.
+    fn follow(mut self, heard: f64) {
+        var out = 0.0
+        if let p = self.playing {
+            if self.play_frame < p.levels.len() { out = p.levels[self.play_frame] }
+        }
+        self.play_frame += 1
+        self.out_levels.push(out)
+        while self.out_levels.len() > ECHO_WINDOW + ECHO_LAG { _ = self.out_levels.remove(0) }
+        self.mic_levels.push(heard)
+        while self.mic_levels.len() > ECHO_WINDOW { _ = self.mic_levels.remove(0) }
+        if self.tail > 0 { self.tail -= 1 }
+    }
+
+    // Whether the sound the mic hears now follows the level of what played, at a delay
+    // of up to ECHO_LAG frames, as the agent's echo from the speaker does, and a person
+    // talking over it doesn't. It's judged over the frames of the sound so far (at
+    // least ECHO_LEAST, at most ECHO_WINDOW), against what played at least half of
+    // them: a sound while nothing played is no echo of it.
+    fn echoes(self) -> bool {
+        let n = self.mic_levels.len()
+        var m = usize(self.run)
+        if m < ECHO_LEAST { m = ECHO_LEAST }
+        if m > n { m = n }
+        if m < ECHO_LEAST { return false }
+        let mic = self.mic_levels[n - m..].copy()
+        var lag: usize = 0
+        while lag <= ECHO_LAG and m + lag <= self.out_levels.len() {
+            let end = self.out_levels.len() - lag
+            let out = self.out_levels[end - m..end].copy()
+            var heard: usize = 0
+            for x in out.copy() {
+                if x >= 0.2 { heard += 1 }
+            }
+            if heard * 2 >= m and likeness(mic.copy(), out) >= ECHO_LIKE { return true }
+            lag += 1
+        }
+        return false
     }
 
     fn hear(mut self, samples: List<i16>) {
@@ -492,15 +632,18 @@ impl Live {
     }
 
     // Speech started: the turn's dictation starts with `first`, or while the last
-    // turn's words are still coming, `first` waits for it.
-    fn began(mut self, first: List<i16>) {
+    // turn's words are still coming, `first` waits for it. `over` is whether it started
+    // while the agent spoke, or just after, so its words may be the agent's own.
+    fn began(mut self, first: List<i16>, over: bool) {
         self.caption = String()
         if self.ear == Ear.Idle {
             self.ear = Ear.Hearing
             self.heard = String()
+            self.over = over
             self.to_voice.push(Do.Listen)
             self.to_voice.push(Do.Hear(engines.le_bytes(first)))
         } else if self.ear == Ear.Finishing {
+            if self.held.len() == 0 { self.held_over = over }
             for b in engines.le_bytes(first) { self.held.push(b) }
         }
         self.retell()
@@ -514,21 +657,46 @@ impl Live {
         }
     }
 
-    // The person talked over the reply: what plays stops, what's waiting goes, and the
-    // run is stopped, its words so far kept in the chat. Over a progress update alone,
-    // only the update stops: the run goes on, and their turn goes to it as any message
-    // sent while it works.
+    // The person talked over the agent: what plays stops, and what's waiting goes. Over
+    // the reply, the rest of it is held, not said, until their turn is heard: their
+    // words drop it (`drop_reply`), and the agent's own voice heard back, or no words,
+    // say it on from there (`resume`). The run goes on: it's never stopped here,
+    // whatever it's doing, and the person's turn goes to it as any message sent while
+    // it works, which the instance lets steer it only once no tool call of its is
+    // running (PLAN.md, "Live mode").
     fn barge(mut self) {
-        let replying = self.replying()
-        self.drop_speech()
-        if replying {
-            if self.going and self.run_id.len() > 0 {
-                self.sends.push(Obj.new().s("t", String("cancel")).s("run", self.run_id.copy()).done())
+        if self.replying() {
+            // What wasn't played yet, in order: written, being written, and to write.
+            var held = List<String>()
+            for p in self.ready {
+                if not p.update { held.push(p.words.join(" ")) }
             }
-            self.blocks = List<Block>()
-            self.reply = String()
+            if self.saying.len() > 0 and not self.saying_update { held.push(self.saying_text.copy()) }
+            for s in self.queue { held.push(s.copy()) }
+            for s in self.held_say { held.push(s.copy()) }
+            self.held_say = held
+            self.hushed = true
         }
+        self.drop_speech()
         self.tell(Obj.new().b("stop", true).done())
+    }
+
+    // The turn after a barge-in was no one's: the reply is said on from where it was.
+    fn resume(mut self) {
+        if not self.hushed { return }
+        self.hushed = false
+        for s in self.held_say { self.queue.push(s.copy()) }
+        self.held_say = List<String>()
+        self.write_next()
+    }
+
+    // The person's words went after a barge-in: the rest of the reply isn't said.
+    fn drop_reply(mut self) {
+        if not self.hushed { return }
+        self.hushed = false
+        self.held_say = List<String>()
+        self.blocks = List<Block>()
+        self.reply = String()
     }
 
     // Whether any of what plays or waits to is the reply, not an update.
@@ -589,16 +757,26 @@ impl Live {
             self.restart()
             return
         }
-        self.heard = text.copy()
+        // Words heard while the agent spoke, or just after, that are its own: its echo,
+        // which goes nowhere.
+        let echo = self.over and own_words(text.copy(), self.said_lately.copy())
+        self.over = false
+        self.heard = if echo { String() } else { text.copy() }
         if state == "failed" {
+            self.resume()
             self.tell(Obj.new().s("why", str_at(f, "why") ?? String("Dictation stopped.")).done())
+        } else if echo {
+            self.resume()
+            self.tell(Json.Null)
         } else if text.len() > 0 {
+            self.drop_reply()
             self.next += 1
             self.sends.push(Obj.new().s("t", String("send")).s("cid", "live_{self.started}_{self.next}").s("conversation", self.conversation.copy()).s("text", text).b("live", true).done())
             self.waiting = true
             self.caption = String()
             self.tell(Json.Null)
         } else {
+            self.resume()
             self.retell()
         }
         self.restart()
@@ -610,6 +788,8 @@ impl Live {
         if self.held.len() > 0 or self.talking {
             self.ear = Ear.Hearing
             self.heard = String()
+            self.over = self.held_over
+            self.held_over = false
             self.to_voice.push(Do.Listen)
             self.to_voice.push(Do.Hear(self.held.copy()))
             self.held = List<u8>()
@@ -627,6 +807,9 @@ impl Live {
             if bool_at(f.copy(), "quiet") == some(true) or str_at(f.copy(), "routine") != none { return }
             self.run_id = str_at(f.copy(), "run") ?? String()
             self.reply = str_at(f, "message") ?? String()
+            // What a barge-in held of the last reply goes with it.
+            self.hushed = false
+            self.held_say = List<String>()
             self.going = true
             self.waiting = false
             self.caption = String()
@@ -738,7 +921,7 @@ impl Live {
     // or waits to, while the person talks or their turn is being sent, and once the
     // reply is whole.
     fn next_update(self, now: i64) -> (i64, String)? {
-        if not self.on or not self.going or self.reply.len() == 0 { return none }
+        if not self.on or not self.going or self.reply.len() == 0 or self.hushed { return none }
         if self.speaking() or self.talking or self.ear != Ear.Idle { return none }
         if self.asked.len() > 0 and now - self.asked_at <= SAY_STALE_MS { return some((self.asked_at, self.asked.copy())) }
         let last = if self.update_at > self.voice_at { self.update_at } else { self.voice_at }
@@ -804,23 +987,42 @@ impl Live {
         self.pump(now)
     }
 
-    // A sentence to say, as words.
+    // A sentence to say, as words, or after a barge-in, to say once the person's turn
+    // is heard.
     fn say(mut self, sentence: String) {
         let words = engines.speakable(sentence)
-        if words.len() > 0 { self.queue.push(words) }
+        if words.len() == 0 { return }
+        if self.hushed {
+            self.held_say.push(words)
+        } else {
+            self.queue.push(words)
+        }
     }
 
     // Speech going on: the next to write once nothing waits to play, and the next to
     // play once nothing plays.
     fn pump(mut self, now: i64) {
+        self.play_next(now)
+        self.write_next()
+    }
+
+    // The next piece plays once nothing plays.
+    fn play_next(mut self, now: i64) {
         if self.playing == none and self.ready.len() > 0 {
             let p = self.ready.remove(0)
             self.ends = now + p.ms
             self.played = true
+            self.play_frame = 0
+            self.said_lately.push(p.words.join(" "))
+            while self.said_lately.len() > SAID_KEPT { _ = self.said_lately.remove(0) }
             let play = Obj.new().s("file", p.file.copy()).j("words", Json.Array(p.words.map(|w| Json.Str(w.copy())))).j("at", Json.Array(p.at.map(|t| Json.Int(t)))).j("levels", Json.Array(p.levels.map(|l| Json.Float(l)))).i("step", FRAME_MS).i("ms", p.ms).done()
             self.playing = some(p)
             self.tell(Obj.new().j("play", play).done())
         }
+    }
+
+    // The next sentences are written once nothing waits to play.
+    fn write_next(mut self) {
         if self.saying.len() == 0 and self.ready.len() == 0 and self.queue.len() > 0 {
             var text = self.queue.remove(0)
             while self.queue.len() > 0 and text.len() + self.queue[0].len() < SAY_MOST {
@@ -872,6 +1074,8 @@ impl Live {
         if self.playing != none and now >= self.ends {
             self.playing = none
             self.voice_at = now
+            // Its last words may still be on their way to the mic, late from the speaker.
+            self.tail = ECHO_LAG
             self.pump(now)
             if self.playing == none and not self.speaking() { self.played = false }
             self.retell()
@@ -1059,21 +1263,27 @@ fn talking_over_a_reply_stops_it() {
     _ = asked(mut l)
     l.spoke(json(#"{"t":"core.speak","id":"live:1.2","file":"s1.wav"}"#), wav_of(3000), String(), 2100)
     l.sends = List<Json>()
-    // A cough is no barge-in, but speech that lasts is.
+    // A cough is no barge-in, nor is a short word, but speech that lasts is.
     l.audio(tone(100, 0.3), 24000, 1)
+    l.audio(tone(100, 0.0), 24000, 1)
+    l.audio(tone(300, 0.3), 24000, 1)
     l.audio(tone(100, 0.0), 24000, 1)
     assert(asked(mut l).len() == 0 and l.sends.len() == 0)
     l.audio(tone(400, 0.3), 24000, 1)
-    assert(asked(mut l) == [String("hush"), String("listen"), String("hear"), String("hear")])
-    assert("{l.sends[0]}" == #"{"t":"cancel","run":"r_1"}"#)
+    assert(asked(mut l) == [String("hush"), String("listen"), String("hear")])
     var stopped = false
     for f in l.to_app {
         if bool_at(f.copy(), "stop") == some(true) { stopped = true }
     }
     assert(stopped and str_at(last_told(l), "state") == some(String("listening")))
+    // The run isn't stopped: the person's turn goes to it as any message does.
+    assert(l.sends.len() == 0 and l.going)
     // What was being written for the stopped reply is dropped when it comes.
     l.spoke(json(#"{"t":"core.speak","id":"live:1.3","file":"s2.wav"}"#), wav_of(500), String(), 2600)
     assert(l.playing == none)
+    l.audio(tone(600, 0.0), 24000, 1)
+    l.dictation(json(#"{"t":"core.dictation","state":"done","text":"no, the other one"}"#))
+    assert(l.sends.len() == 1 and "{l.sends[0]}" == #"{"t":"send","cid":"live_1000_3","conversation":"c_1","text":"no, the other one","live":true}"#)
 }
 
 @test
@@ -1211,7 +1421,7 @@ fn talking_over_an_update_stops_only_it() {
     _ = asked(mut l)
     l.spoke(json(#"{"t":"core.speak","id":"live:1.2","file":"u1.wav"}"#), wav_of(3000), String(), 11100)
     l.audio(tone(400, 0.3), 24000, 1)
-    assert(asked(mut l) == [String("hush"), String("listen"), String("hear"), String("hear")])
+    assert(asked(mut l) == [String("hush"), String("listen"), String("hear")])
     assert(l.sends.len() == 1 and l.playing == none and l.going)
 }
 
@@ -1241,4 +1451,116 @@ fn ending_drops_the_turn() {
     assert(asked(mut l) == [String("stop")] and str_at(last_told(l), "state") == some(String("ended")) and l.owns_ear())
     l.dictation(json(#"{"t":"core.dictation","state":"done","text":"never sent"}"#))
     assert(l.sends.len() == 0 and not l.owns_ear())
+}
+
+// `ms` of 24 kHz samples like speech: a tone on `pitch` whose loudness rises and falls
+// each 20 ms, as syllables do, at `pace`, from `least` to `most` of full scale.
+fn syllables(ms: usize, least: f64, most: f64, pace: f64, pitch: f64) -> List<i16> {
+    var out = List<i16>()
+    for i in 0..ms * 24 {
+        let step = f64.nearest(i / FRAME)
+        let loud = least + (most - least) * (0.5 + 0.5 * sin(step * pace))
+        out.push(i16.wrap(i32.saturate(loud * 32767.0 * sin(f64.nearest(i) * pitch))))
+    }
+    return out
+}
+
+// `samples` as the mic hears them back from the speaker: `gain` as loud and `ms` late,
+// the room's hum before them.
+fn heard_back(samples: List<i16>, ms: usize, gain: f64) -> List<i16> {
+    var out = List<i16>()
+    let late = ms * 24
+    for i in 0..samples.len() {
+        let hum = if i % 2 == 0 { 3i16 } else { -3i16 }
+        out.push(if i < late { hum } else { i16.wrap(i32.saturate(f64(samples[i - late]) * gain)) })
+    }
+    return out
+}
+
+// Two sounds heard at once.
+fn mixed(a: List<i16>, b: List<i16>) -> List<i16> {
+    var out = List<i16>()
+    for i in 0..a.len() {
+        let other = if i < b.len() { f64(b[i]) } else { 0.0 }
+        out.push(i16.wrap(i32.saturate(f64(a[i]) + other)))
+    }
+    return out
+}
+
+// LOO-700: the agent says what it's doing as a step starts, and the mic hears it back
+// from the speaker, late and quieter. That's no barge-in. The person talking over it,
+// louder and on their own beat, is one, and still never stops the run.
+@test
+fn the_agents_own_voice_is_no_barge_in() {
+    var l = working()
+    l.delta(String("m_2"), 0, String("text"), false, String("On it, running a check on the board"), 10200)
+    step_started(mut l, "c1", "Running a check on the board", true, 10300)
+    assert(asked(mut l) == [String("speak live:1.2 On it, running a check on the board")])
+    let speech = syllables(3000, 0.05, 0.3, 0.45, 0.13)
+    l.spoke(json(#"{"t":"core.speak","id":"live:1.2","file":"s1.wav"}"#), engines.to_wav(engines.le_bytes(speech.copy())), String(), 10400)
+    let sent = l.sends.len()
+    let echo = heard_back(speech, 100, 0.5)
+    l.audio(engines.le_bytes(echo[0..36000].copy()), 24000, 1)
+    assert(asked(mut l).len() == 0 and l.sends.len() == sent and l.playing != none and not l.talking)
+    let voice = syllables(1200, 0.2, 0.6, 1.3, 0.31)
+    l.audio(engines.le_bytes(mixed(echo[36000..64800].copy(), voice)), 24000, 1)
+    let barged = asked(mut l)
+    assert(barged.len() >= 2 and barged[0] == "hush" and barged[1] == "listen")
+    assert(l.playing == none and l.sends.len() == sent and l.going)
+    l.audio(tone(600, 0.0), 24000, 1)
+    l.dictation(json(#"{"t":"core.dictation","state":"done","text":"hold on, use the other board"}"#))
+    assert(l.sends.len() == sent + 1 and str_at(l.sends[sent].copy(), "t") == some(String("send")) and str_at(l.sends[sent].copy(), "text") == some(String("hold on, use the other board")))
+}
+
+// Words heard while the agent spoke, or just after, that are its own are its echo:
+// dropped, not sent, and the run and the reply go on. Said once it's quiet, the same
+// words are the person's.
+@test
+fn its_own_words_heard_back_are_dropped() {
+    var l = working()
+    l.delta(String("m_2"), 0, String("text"), false, String("On it, running a check on the board"), 10200)
+    step_started(mut l, "c1", "Running a check on the board", true, 10300)
+    _ = asked(mut l)
+    l.spoke(json(#"{"t":"core.speak","id":"live:1.2","file":"s1.wav"}"#), wav_of(3000), String(), 10400)
+    l.delta(String("m_2"), 2, String("text"), false, String("The board has three cards. Two"), 10500)
+    assert(asked(mut l) == [String("speak live:1.3 The board has three cards.")])
+    let sent = l.sends.len()
+    // A steady sound, which its level can't tell from a person's, over it: the reply
+    // stops until what was said is heard.
+    l.audio(tone(500, 0.3), 24000, 1)
+    l.audio(tone(600, 0.0), 24000, 1)
+    _ = asked(mut l)
+    assert(l.playing == none)
+    l.dictation(json(#"{"t":"core.dictation","state":"done","text":"Running a"}"#))
+    assert(l.sends.len() == sent and l.going and str_at(last_told(l), "words") == some(String()))
+    assert(asked(mut l) == [String("speak live:2.4 The board has three cards.")])
+    l.spoke(json(#"{"t":"core.speak","id":"live:2.4","file":"s2.wav"}"#), wav_of(1000), String(), 12000)
+    l.tick(13000)
+    assert(l.playing == none)
+    // Just after the agent's voice stops, its last words may still come back.
+    l.audio(tone(200, 0.3), 24000, 1)
+    l.audio(tone(600, 0.0), 24000, 1)
+    l.dictation(json(#"{"t":"core.dictation","state":"done","text":"three cards"}"#))
+    assert(l.sends.len() == sent)
+    l.audio(tone(200, 0.3), 24000, 1)
+    l.audio(tone(600, 0.0), 24000, 1)
+    l.dictation(json(#"{"t":"core.dictation","state":"done","text":"three cards"}"#))
+    assert(l.sends.len() == sent + 1 and str_at(l.sends[sent].copy(), "text") == some(String("three cards")))
+}
+
+@test
+fn the_agents_words_and_level_are_told_apart() {
+    let said: List<String> = [String("On it, running a check on the board.")]
+    assert(own_words(String("Running a"), said.copy()) and own_words(String("running, a check!"), said.copy()))
+    // One word in four a dictation got wrong.
+    assert(own_words(String("on it running a chuck on the board"), said.copy()))
+    assert(not own_words(String("stop, that's the wrong board"), said.copy()) and not own_words(String(""), said.copy()))
+    let played: List<f64> = [0.2, 0.5, 0.9, 0.4, 0.7, 0.3]
+    var back = List<f64>()
+    for x in played.copy() { back.push(x * 0.5 + 0.1) }
+    assert(likeness(back, played.copy()) > 0.99)
+    // A level that stays put, or nothing played, tells nothing.
+    let steady: List<f64> = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+    let quiet: List<f64> = [0.1, 0.1, 0.15, 0.1, 0.05, 0.1]
+    assert(likeness(steady, played.copy()) == 0.0 and likeness(played, quiet) == 0.0)
 }
