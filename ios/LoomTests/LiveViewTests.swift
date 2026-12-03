@@ -239,10 +239,10 @@ private func entry(_ more: [String: JSON] = [:], message: String = "m_1", view: 
         // The sheet's and the page's buttons.
         #expect(LiveItem.buttons(try liveBadge([:]), now: now) == [.renew, .pause, .stop])
         #expect(LiveItem.buttons(try liveBadge(["state": "ended"]), now: now) == [.renew])
-        // The view's long press: its own items first, then its pictures.
+        // The view's long press: its own items first, then its pictures and Save as app….
         let v = try #require(WeftView(view(live: badge())))
-        #expect(ViewItem.items(v, live: v.live, now: now) == [.live(.update, id: "rt_1"), .live(.renew, id: "rt_1"), .live(.pause, id: "rt_1"), nil, .live(.stop, id: "rt_1"), nil, .copyPicture, .savePicture])
-        #expect(ViewItem.items(v) == [.copyPicture, .savePicture])
+        #expect(ViewItem.items(v, live: v.live, now: now) == [.live(.update, id: "rt_1"), .live(.renew, id: "rt_1"), .live(.pause, id: "rt_1"), nil, .live(.stop, id: "rt_1"), nil, .copyPicture, .savePicture, .saveApp])
+        #expect(ViewItem.items(v) == [.copyPicture, .savePicture, .saveApp])
         #expect(ViewItem.live(.stop, id: "rt_1").destructive && ViewItem.live(.error("x"), id: "rt_1").disabled && !ViewItem.live(.renew, id: "rt_1").disabled)
     }
 
