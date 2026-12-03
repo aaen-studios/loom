@@ -5,6 +5,7 @@ module tests.fake_discord.main
 // TOKEN only (`Authorization: Bot TOKEN`), and its Gateway at /gateway:
 //
 //     GET /api/gateway/bot                        the Gateway's address
+//     GET /api/channels/C/messages                what was said there: the same two messages
 //     POST /api/channels/C/messages               a message as the bot
 //     POST /api/channels/C/messages/M/threads     a thread from a message, with its id
 //     POST /api/channels/C/webhooks               a webhook, h1, h2, …, token ht1, …
@@ -13,6 +14,7 @@ module tests.fake_discord.main
 //     PATCH /api/webhooks/H/T/messages/M          that message changed
 //     POST /api/guilds/G/roles                    a role: r1, r2, …
 //     PATCH /api/guilds/G/roles/R                 a role changed
+//     GET /api/guilds/G/members/search            ola (9002) and sondre_09 (9004), as their names start
 //     POST /api/interactions/I/T/callback         an answer to a pressed button
 //
 // The Gateway says hello, takes identify with TOKEN (closing with 4004 for any
@@ -106,6 +108,13 @@ impl Fake {
         self.calls.push(object([("method", Json.Str(req.method.copy())), ("path", Json.Str(path.copy())), ("query", Json.Str(req.query.copy())), ("body", body.copy())]))
         let parts = path.split("/")
         if req.method == "GET" and path == "/gateway/bot" { return json(200, object([("url", Json.Str(self.ws.copy()))])) }
+        // What was said in a channel or thread: the same two messages, newest first, the
+        // older one the message the thread was started from.
+        if parts.len() == 4 and parts[1] == "channels" and parts[3] == "messages" and req.method == "GET" {
+            let started = object([("id", text("m1")), ("content", text("The server crashed at 03:00")), ("author", object([("id", text("9001")), ("username", text("elliot"))]))])
+            let asked = object([("id", text("t3")), ("content", text("Can someone look?")), ("author", object([("id", text("9002")), ("username", text("ola"))]))])
+            return json(200, Json.Array([asked, object([("id", text("t2")), ("type", Json.Int(21)), ("referenced_message", started)])]))
+        }
         if parts.len() == 4 and parts[1] == "channels" and parts[3] == "messages" and req.method == "POST" { return json(200, object([("id", Json.Str(self.id("b"))), ("channel_id", Json.Str(parts[2].copy()))])) }
         if parts.len() == 6 and parts[1] == "channels" and parts[5] == "threads" { return json(201, object([("id", Json.Str(parts[4].copy())), ("parent_id", Json.Str(parts[2].copy())), ("type", Json.Int(11))])) }
         if parts.len() == 4 and parts[1] == "channels" and parts[3] == "webhooks" {
@@ -117,6 +126,19 @@ impl Fake {
         if parts.len() == 6 and parts[1] == "webhooks" and parts[4] == "messages" { return json(200, object([("id", Json.Str(parts[5].copy()))])) }
         if parts.len() == 4 and parts[1] == "guilds" and parts[3] == "roles" { return json(200, object([("id", Json.Str(self.id("r"))), ("name", Json.Str(str_of(body, "name")))])) }
         if parts.len() == 5 and parts[1] == "guilds" and parts[3] == "roles" { return json(200, object([("id", Json.Str(parts[4].copy()))])) }
+        // The server's members whose username or display name starts with the query.
+        if parts.len() == 5 and parts[1] == "guilds" and parts[3] == "members" and parts[4] == "search" {
+            var query = String()
+            for pair in req.query.split("&") {
+                if pair.starts_with("query=") { query = pair["query=".len()..].to_lower_root() }
+            }
+            let members = [object([("id", text("9002")), ("username", text("ola")), ("global_name", text("Ola"))]), object([("id", text("9004")), ("username", text("sondre_09")), ("global_name", text("Sondre"))])]
+            var found = List<Json>()
+            for u in members {
+                if str_of(u.copy(), "username").to_lower_root().starts_with(query.copy()) or str_of(u.copy(), "global_name").to_lower_root().starts_with(query.copy()) { found.push(object([("user", u.copy()), ("nick", Json.Null)])) }
+            }
+            return json(200, Json.Array(found))
+        }
         if parts.len() == 5 and parts[1] == "interactions" { return Response.new(204, String("application/json"), List<u8>()) }
         return json(404, object([("message", text("Unknown")), ("code", Json.Int(10000))]))
     }

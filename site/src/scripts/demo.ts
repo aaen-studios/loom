@@ -17,10 +17,9 @@
 // it is anyway in a narrow window (rail.rs), or with no room for the rail, as on a phone, opens
 // over the chat from the header. The header gives way in a narrow window as the app's does (model/header.rs).
 //
-// loom's sounds play where the app plays them, once the visitor has clicked on the page (sounds.ts):
-// Message sent as the person's message goes, Reply arrived as a reply is done, Another agent
-// answered in the group chat, and the mic's Dictation on and off, around loom's own dictation
-// writing the words into the composer as they're said.
+// The page plays no sound (LOO-694): not loom's sounds, and not a view's, which Weft draws
+// with sound off. The mic is loom's own dictation writing the words into the composer as
+// they're said.
 //
 // The composer's main button is voice mode while the composer is empty in an agent's chat, Send
 // once something's typed, and Stop while the agent answers, its icon fading and growing into the
@@ -33,13 +32,12 @@
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
 import { draft } from './draft';
 import { keysIn } from './keys';
-import { cue, listen } from './sounds';
 import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
 
 declare const weft: {
-	render: (view: unknown, root: HTMLElement, opts: { accent?: string; live?: { act: (command: string) => void } }) => void;
+	render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false; live?: { act: (command: string) => void } }) => void;
 };
 
 /** A live view's badge (protocol.md, "Live views"), as the instance sends it in the view. */
@@ -200,7 +198,6 @@ function writing(said: HTMLElement) {
 }
 
 export function play(app: HTMLElement) {
-	listen();
 	threadsIn(app);
 	yarnsIn(app);
 	const head = threadOf(app.querySelector('svg[data-head]'))!;
@@ -785,10 +782,9 @@ export function play(app: HTMLElement) {
 		fitHeader();
 	};
 	// The mic: loom's own dictation (PLAN.md, "Voice"), on Deepgram Nova-3, which streams. A click
-	// starts it with Dictation on's sound, and the words come into the composer as they're said,
-	// each coming into focus (LOO-445), the last ones still faint until the engine keeps them and
-	// then turning to ink; another click stops it with Dictation off's, and the words stay, all
-	// kept. With reduced motion they come all at once, with no blur or rise.
+	// starts it, and the words come into the composer as they're said, each coming into focus
+	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
+	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
 	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
@@ -815,7 +811,6 @@ export function play(app: HTMLElement) {
 		const on = !mic.classList.contains('on');
 		mic.classList.toggle('on', on);
 		mic.setAttribute('aria-pressed', String(on));
-		cue(on ? 'dictation-on' : 'dictation-off');
 		const id = ++dictation;
 		if (!on) return keepAll();
 		const words = HEARD.split(' ');
@@ -1399,7 +1394,6 @@ export function play(app: HTMLElement) {
 		await wait(400, id);
 		typed.replaceChildren();
 		send(s.ask);
-		cue('sent');
 		app.classList.add('busy');
 		// About a second for the router's pick, on its warm session.
 		if (s.chat === 'flat') await wait(900, id);
@@ -1446,8 +1440,6 @@ export function play(app: HTMLElement) {
 		s.thread?.set('idle');
 		work('idle', '');
 		app.classList.remove('busy');
-		// Another agent answering in a group chat has the Reply cue too.
-		cue(s.chat === 'flat' ? 'other' : 'reply');
 		// The header's ring is the member's that answered last.
 		if (s.chat === 'flat') {
 			fills.flat = PIP_FILL;
@@ -1769,7 +1761,7 @@ export function play(app: HTMLElement) {
 	const drawView = (el: HTMLElement) => {
 		const live = lives.get(el);
 		const view = JSON.parse(el.dataset.weft!);
-		weft.render(live ? { ...view, live } : view, el, { accent: el.dataset.accent, live: live && { act: (command) => liveAct(el, command) } });
+		weft.render(live ? { ...view, live } : view, el, { accent: el.dataset.accent, sound: false, live: live && { act: (command) => liveAct(el, command) } });
 	};
 	const liveAct = (el: HTMLElement, command: string) => {
 		const l = lives.get(el);

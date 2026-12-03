@@ -5,7 +5,7 @@ import { call, message, type Answer } from './shop';
 
 // Weft's web renderer: it sets window.weft. Only the shop's pages load it.
 import '../../../design/weft.js';
-declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
+declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false }) => void };
 
 type Summary = {
 	name: string;
@@ -108,7 +108,7 @@ function card(p: Summary, line: string): HTMLAnchorElement {
 	words.append(el('span', 'line', line));
 	a.append(words);
 	// Drawn once it's on the page, since Weft lays a view out by the room it has.
-	if (p.preview?.view) requestAnimationFrame(() => weft.render(p.preview!.view, drawn, {}));
+	if (p.preview?.view) requestAnimationFrame(() => weft.render(p.preview!.view, drawn, { sound: false }));
 	return a;
 }
 
