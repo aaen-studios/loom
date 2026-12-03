@@ -19231,10 +19231,14 @@ impl Instance {
 
     // The views' reminders that are due: each notifies its person as an agent's
     // notify does, comes again when it's one that does, and runs its view's
-    // onReminder, a few each pass.
+    // onReminder, a few each pass. One that fails doesn't keep those after it
+    // from coming.
     fn reminders_due(i: mut Instance, t: i64) ! Error {
         for (user, place, r) in try i.store.due_reminders(t, 20) {
-            try i.reminder_came(user, place, r, t)
+            match i.reminder_came(user, place.copy(), r, t) {
+                ok => {},
+                err(e) => eprintln("loom: the reminder of {place} didn't come: {e}"),
+            }
         }
     }
 
@@ -33800,19 +33804,22 @@ impl Instance {
             let message_id = str_at(args.copy(), "message") ?? String()
             let view_id = str_at(args.copy(), "view") ?? String()
             let action = str_at(args.copy(), "action") ?? String()
+            // A reminder, on the clock of the device that pressed: an app's, when
+            // the view is open from one. One in a reply still being written too.
+            if action == "remind" {
+                let (view, agent, conversation, _) = try i.view_where(user.copy(), message_id.copy(), view_id.copy())
+                if view == Json.Null { return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.") }
+                if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
+                let app_id = saved_apps.of_view(view.copy())
+                let place = reminders.place_of(app_id.copy(), message_id.copy(), view_id.copy())
+                let (tz, _) = try i.store.device_clock(device.copy())
+                return try i.remind(user.copy(), place, agent, conversation, message_id, view_id, app_id, str_at(view, "title") ?? String(), tz, at(args, "value"))
+            }
             let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
             let view = views.find(m.copy(), view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
             if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
             // rows changes a table it binds with write, as its agent.
             if action == "rows" { return try i.view_rows_pressed(user, str_at(m, "agent") ?? String(), view, args) }
-            // A reminder, on the clock of the device that pressed: an app's, when
-            // the view is open from one.
-            if action == "remind" {
-                let app_id = saved_apps.of_view(view.copy())
-                let place = reminders.place_of(app_id.copy(), message_id.copy(), view_id.copy())
-                let (tz, _) = try i.store.device_clock(device.copy())
-                return try i.remind(user.copy(), place, str_at(m.copy(), "agent") ?? String(), str_at(m, "conversation") ?? String(), message_id, view_id, app_id, str_at(view, "title") ?? String(), tz, at(args, "value"))
-            }
             if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
             let agent = str_at(m.copy(), "agent") ?? String()
             if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
@@ -33868,8 +33875,9 @@ impl Instance {
             }
             let message_id = str_at(args.copy(), "message") ?? String()
             let view_id = str_at(args, "view") ?? String()
-            let m = try i.store.message(user.copy(), message_id.copy()) else return Answer.Refused(String("not_found"), "There's no message {message_id}.")
-            let view = views.find(m, view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
+            // One in a reply still being written too.
+            let (view, _, _, _) = try i.view_where(user.copy(), message_id.copy(), view_id.copy())
+            if view == Json.Null { return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.") }
             return try i.unremind(user, reminders.place_of(saved_apps.of_view(view), message_id, view_id), reminder)
         }
         if name == "routine.delete" or name == "routine.run" {

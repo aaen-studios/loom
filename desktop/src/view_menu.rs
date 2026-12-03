@@ -2,7 +2,7 @@
 //! click on a view opens the message's menu with these first, then a line and the
 //! message's own. Each part of Weft that gives a view an item adds it to `items`.
 
-use chrono::{Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Local, TimeZone};
 use gpui_kit::assets::IconName as Ico;
 
 use crate::model::live_views::Act;
@@ -112,8 +112,8 @@ pub fn items(view: &crate::weft::View, muted: bool, now: i64) -> Vec<Option<Item
 /// When a reminder comes, on this computer's clock, under its words in the menu:
 /// "Every day 20:00", "Every weekday 09:00", "Every Monday 09:00" for one that comes
 /// again, and "Today 14:35", "Tomorrow 09:00", "Fri 09:00" within the week or
-/// "3 Dec 09:00" after for one that comes once.
-pub fn when_words(r: &crate::weft::Reminder, today: NaiveDate) -> String {
+/// "3 Dec 09:00" after for one that comes once, and "Now" for one whose time has come.
+pub fn when_words(r: &crate::weft::Reminder, now: DateTime<Local>) -> String {
     let Some(t) = Local.timestamp_millis_opt(r.at).single() else {
         return String::new();
     };
@@ -122,7 +122,8 @@ pub fn when_words(r: &crate::weft::Reminder, today: NaiveDate) -> String {
         "day" => format!("Every day {clock}"),
         "weekday" => format!("Every weekday {clock}"),
         "week" => t.format("Every %A %H:%M").to_string(),
-        _ => match (t.date_naive() - today).num_days() {
+        _ if t <= now => "Now".into(),
+        _ => match (t.date_naive() - now.date_naive()).num_days() {
             0 => format!("Today {clock}"),
             1 => format!("Tomorrow {clock}"),
             2..=6 => t.format("%a %H:%M").to_string(),
@@ -257,12 +258,24 @@ mod tests {
             ]
         );
         assert!(Item::Reminders.opens());
-        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let today = Local
+            .with_ymd_and_hms(2026, 12, 3, 9, 0, 0)
+            .single()
+            .unwrap();
         assert_eq!(v.reminders[0].text, "Break's over");
         assert_eq!(when_words(&v.reminders[0], today), "Today 14:35");
         assert_eq!(when_words(&v.reminders[1], today), "Every weekday 14:35");
-        let earlier = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let earlier = Local
+            .with_ymd_and_hms(2026, 12, 2, 9, 0, 0)
+            .single()
+            .unwrap();
         assert_eq!(when_words(&v.reminders[0], earlier), "Tomorrow 14:35");
+        // One whose time has come, its notification waiting its turn.
+        let after = Local
+            .with_ymd_and_hms(2026, 12, 4, 0, 1, 0)
+            .single()
+            .unwrap();
+        assert_eq!(when_words(&v.reminders[0], after), "Now");
         let week = crate::weft::Reminder {
             every: "week".into(),
             ..v.reminders[0].clone()

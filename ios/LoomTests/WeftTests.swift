@@ -626,6 +626,9 @@ struct WeftModelTests {
         #expect(w.reminders[1].when(now: today, calendar: oslo) == "Every weekday 14:35")
         let before = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 9)))
         #expect(w.reminders[0].when(now: before, calendar: oslo) == "Tomorrow 14:35")
+        // One whose time has come, its notification waiting its turn.
+        let after = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 0, minute: 1)))
+        #expect(w.reminders[0].when(now: after, calendar: oslo) == "Now")
         var weekly = w.reminders[0]
         weekly.every = "week"
         #expect(weekly.when(now: today, calendar: oslo) == "Every Thursday 14:35")
@@ -638,6 +641,23 @@ struct WeftModelTests {
         let stop = m.unremind(message: "m_1", view: "pomo", reminder: "break")
         #expect(stop["name"] == "view.unremind")
         #expect(stop["args"] == ["message": "m_1", "view": "pomo", "id": "break"])
+    }
+
+    /// A view's reminder tapped opens the chat it's in at its reply: a thread of its
+    /// agent's, a group chat, or its agent's chat.
+    @Test func aRemindersTapOpensItsViewsChat() {
+        let m = caughtUp()
+        m.take(data("conversations", [
+            ["id": "c_1", "agent": "a_1", "title": "", "main": true],
+            ["id": "c_7", "agent": "a_1", "title": "Focus", "made_by": "a_1"],
+            ["id": "c_9", "agent": "", "title": "Money", "room": ["name": "Money", "members": ["a_1", "a_2"]]],
+        ]))
+        m.openReminded(conversation: "c_7", agent: "a_1", message: "m_7")
+        #expect(m.openAgent == "a_1" && m.selected == "a_1" && m.thread == "c_7" && m.jumpTo == "m_7")
+        m.openReminded(conversation: "c_9", agent: "a_2", message: "m_9")
+        #expect(m.openAgent == "room:c_9" && m.jumpTo == "m_9")
+        m.openReminded(conversation: "c_1", agent: "a_1", message: "m_1")
+        #expect(m.openAgent == "a_1" && m.selected == "a_1" && m.thread == nil && m.jumpTo == "m_1")
     }
 
     @Test func aViewSaysWhatItKeepsAndWhatItsDataFromOutsideWaitsOn() throws {

@@ -10224,7 +10224,7 @@ ACTA_KEY=secret:ACTA_KEY",
         &self,
         n: usize,
         r: &crate::weft::Reminder,
-        today: chrono::NaiveDate,
+        now: chrono::DateTime<chrono::Local>,
     ) -> Stateful<Div> {
         let p = self.p;
         div()
@@ -10256,7 +10256,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .truncate()
                             .text_size(px(size::CAPTION))
                             .text_color(p.ink_3)
-                            .child(crate::view_menu::when_words(r, today)),
+                            .child(crate::view_menu::when_words(r, now)),
                     ),
             )
     }
@@ -12093,11 +12093,11 @@ ACTA_KEY=secret:ACTA_KEY",
                             })),
                     )
                     .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
-                let today = chrono::Local::now().date_naive();
+                let now = chrono::Local::now();
                 for (n, r) in v.reminders.iter().enumerate() {
                     let (message, view, reminder) = (id.clone(), view.clone(), r.id.clone());
                     panel = panel.child(
-                        self.reminder_row(n, r, today).child(
+                        self.reminder_row(n, r, now).child(
                             div()
                                 .id(SharedString::from(format!("ctx-reminder-stop-{n}")))
                                 .role(Role::Button)

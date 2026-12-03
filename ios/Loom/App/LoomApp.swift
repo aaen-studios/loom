@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let said = { (k: String) in info[k] as? String ?? (info["loom"] as? [String: Any])?[k] as? String ?? "" }
         let call = said("call").isEmpty ? nil : said("call")
         let (agent, message, view, app) = (said("agent"), said("message"), said("view"), said("app"))
+        let conversation = said("conversation")
         let action = response.actionIdentifier
         await MainActor.run {
             guard let session else { return }
@@ -97,8 +98,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             if action == UNNotificationDefaultActionIdentifier, !view.isEmpty {
                 if !app.isEmpty {
                     session.showApp(app)
-                } else if !message.isEmpty, !agent.isEmpty {
-                    session.model.openAsked(agent: agent, message: message)
+                } else if !message.isEmpty {
+                    session.model.openReminded(conversation: conversation, agent: agent, message: message)
                 }
             }
             guard let call else { return }

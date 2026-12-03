@@ -409,6 +409,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live,
