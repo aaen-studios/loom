@@ -47,3 +47,22 @@ show = '<view title="Orders"><data name="orders" table="eval_orders" order="-day
 name = "words-capital"
 [[fake.turn]]
 say = "Oslo."
+
+# unasked.toml's (--set unasked): a view nobody asked for, words where they're
+# right, and a view of the table the ask starts with.
+
+[[fake]]
+name = "runs-week"
+[[fake.turn]]
+show = '<view title="Runs this week"><Stats items={[{"label": "Distance", "value": "37.6 km", "delta": "+6.1 km on last week", "tone": "ok"}, {"label": "Runs", "value": "5"}]} /></view>'
+say = "Your longest week yet."
+
+[[fake]]
+name = "orders-today"
+[[fake.turn]]
+show = '<view title="Orders today"><data name="orders" table="shop_orders" order="time" /><Stat label="Orders" count="orders" /><table data="orders" columns="time customer total" /></view>'
+
+[[fake]]
+name = "words-sum"
+[[fake.turn]]
+say = "4."
