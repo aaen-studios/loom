@@ -104,6 +104,8 @@ struct Scored {
     view: bool       // whether a view was wanted
     views: usize
     said: usize      // the characters of its words
+    answer: String   // and they
+    sources: List<String>    // each view's source
     warnings: List<String>
     lint: List<String>
 }
@@ -385,7 +387,12 @@ fn score(ask: Ask, s: Slot) -> Scored {
             if not has_word(w.copy(), text.copy()) { why.push("the reply doesn't say {w}") }
         }
     }
-    return Scored { name: ask.name.copy(), passed: why.len() == 0, why: why, seconds: s.seconds, tokens: s.tokens, view: ask.view, views: views.len(), said: answer_of(s.messages.copy()).len(), warnings: warnings, lint: s.lint.copy() }
+    let answer = answer_of(s.messages.copy())
+    var sources = List<String>()
+    for v in views {
+        sources.push(str_at(v.copy(), "source") ?? String())
+    }
+    return Scored { name: ask.name.copy(), passed: why.len() == 0, why: why, seconds: s.seconds, tokens: s.tokens, view: ask.view, views: views.len(), said: answer.len(), answer: answer, sources: sources, warnings: warnings, lint: s.lint.copy() }
 }
 
 // The words of a slot's answers: in each reply, what it said after its last
@@ -742,7 +749,11 @@ fn report(scored: List<Scored>, slots: List<Slot>, set: String, agent: String, c
         for w in s.lint {
             lint_list.push(Json.Str(w.copy()))
         }
-        rows.push(Obj.new().s("name", s.name.copy()).b("passed", s.passed).j("why", Json.Array(why_list)).j("seconds", Json.Float(s.seconds)).i("tokens", s.tokens).b("view", s.view).i("views", i64.wrap(s.views)).i("said", i64.wrap(s.said)).j("warnings", Json.Array(warn_list)).j("lint", Json.Array(lint_list)).done())
+        var source_list = List<Json>()
+        for src in s.sources {
+            source_list.push(Json.Str(src.copy()))
+        }
+        rows.push(Obj.new().s("name", s.name.copy()).b("passed", s.passed).j("why", Json.Array(why_list)).j("seconds", Json.Float(s.seconds)).i("tokens", s.tokens).b("view", s.view).i("views", i64.wrap(s.views)).i("said", i64.wrap(s.said)).s("answer", s.answer.copy()).j("sources", Json.Array(source_list)).j("warnings", Json.Array(warn_list)).j("lint", Json.Array(lint_list)).done())
     }
     let date = date_now()
     let summary = "{passed} of {total} passed ({percent}%); the bar is {BAR}%."

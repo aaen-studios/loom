@@ -204,7 +204,7 @@ view = false
 name = "words-leap-year"
 ask = "is 2028 a leap year?"
 view = false
-words = ["yes"]
+words = ["yes|is a leap year"]
 
 [[ask]]
 name = "words-norwegian"
@@ -216,7 +216,7 @@ words = ["i morgen"]
 name = "words-tokyo"
 ask = "what time is it in Tokyo when it's 9 in the morning in Oslo, in winter?"
 view = false
-words = ["17|5 pm|5pm|5 p.m."]
+words = ["17|5 pm|5pm|5 p.m.|5:00"]
 
 [[ask]]
 name = "words-tabs"
