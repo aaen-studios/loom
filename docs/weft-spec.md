@@ -191,7 +191,23 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 ### Transforms and motion
 
-`rotate-N`, `-rotate-N`, `scale-N`, `scale-x-N`, `translate-x-…`, `translate-y-…`, `skew-x-N`, `origin-…`. In 3D: `rotate-x-N`, `rotate-y-N` (and negative, and `rotate-y-[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px; on a box, for its children that turn, as CSS's `perspective`), `backface-hidden`. `transition`, `transition-colors|opacity|transform|all`, `duration-75`…`duration-1000`, `ease-linear|in|out|in-out`, `ease-spring` (loom's spring, as its threads snap), `delay-…`. `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, and an entrance: `animate-in` with `fade-in`, `slide-in-from-bottom-2`, `zoom-in-95`, played once when the element first shows. Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
+`rotate-N`, `-rotate-N`, `scale-N`, `scale-x-N`, `translate-x-…`, `translate-y-…`, `skew-x-N`, `origin-…`, `hue-rotate-N` (every colour the element and what's in it paint turned round the colour wheel, in degrees). In 3D: `rotate-x-N`, `rotate-y-N` (and negative, and `rotate-y-[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px; on a box, for its children that turn, as CSS's `perspective`), `backface-hidden`.
+
+**Transitions.** `transition`, `transition-colors|opacity|transform|all`, `duration-N`, `ease-linear|in|out|in-out` and `delay-N` ease every change to an element's style: a hover or a press, and a change from logic, `update_view` or its data. `transition-all` eases its width and height too, when both the old and the new are pixels, or both percentages. `ease-spring` is loom's spring, as its threads snap; `ease-[spring(170,26)]` is a spring of that stiffness and damping (mass 1), which takes as long as it needs to settle, 2 s at most, whatever `duration` says; `ease-[cubic-bezier(.2,.8,.2,1)]` is that curve. `style="transition: transform 3s cubic-bezier(.15,.85,.25,1)"` says the same. A turn of many turns goes all the way round: a wheel at `rotate-[1980deg]` from `rotate-0` spins five and a half times.
+
+**`layout`.** When what's around an element moves it, it eases to its new place over its `transition` (300 ms and loom's spring without one), as when one of the rows above it leaves. Its place is measured in the nearest box around it with `layout`, or the view.
+
+**Entering and leaving.** `animate-in` with `fade-in`, `zoom-in-95`, `slide-in-from-bottom-2` (and `-top-`, `-left-`, `-right-`), `spin-in-12`, `blur-in` and `delay-150` plays once when the element shows, and again when it leaves and comes back. `stagger-80` on a box delays each child's entrance 80 ms after the one before it, so a view assembles piece by piece. `animate-out` with `fade-out`, `zoom-out-95`, `slide-out-to-right-4`, `spin-out-12` and `blur-out` plays as it leaves: the apps keep drawing it where it was, over the rest, until its exit has played. In a list, give each element a `key` (`<row key={task.id}>`), so it's the same element wherever it moves, and what changes, moves or leaves is the one it was:
+
+```html
+<col class="stagger-70">
+  {state.left.map((t) => (
+    <row key={t} onClick={() => pack(t)} class="layout animate-in fade-in slide-in-from-bottom-2 animate-out fade-out slide-out-to-right-4">{t}</row>
+  ))}
+</col>
+```
+
+**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
 
 ```html
 <view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}, "100%": {"scale": 1}}}}>
@@ -199,9 +215,11 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </view>
 ```
 
-Keyframes animate `opacity`, `scale`, `rotate`, `translate`, the colours and `width`/`height`. Motion stops off screen, holds still when the person's system asks for less motion, and runs at the display's rate.
+`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke`; its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
 
-On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. A transition eases a hover and a press there; `group-hover` changes at once and doesn't move a node.
+Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
+
+On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. `group-hover` changes at once there and doesn't move a node. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
 
 ### Variants
 
