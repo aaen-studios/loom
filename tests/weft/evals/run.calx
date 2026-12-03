@@ -7,7 +7,11 @@ module tests.weft.evals.run
 // findings, and for some asks a later turn's update_view or a view that
 // changes by itself when its table does.
 //
-//     calx tests/weft/evals/run.calx [--only NAME] [--agent NAME] [--command "PROGRAM ARGS"]
+//     calx tests/weft/evals/run.calx [--set NAME] [--only NAME] [--agent NAME] [--command "PROGRAM ARGS"]
+//
+// `--set unasked` sends unasked.toml's asks instead, where nobody asks for a
+// view (LOO-654), and its summary, last-unasked.md, says how often each agent
+// showed one where one helps and where words were right.
 //
 // The agent is Claude through its ACP adapter by default: LOOM_TEST_CLAUDE's
 // command line, as for tests/protocol/phase1.calx, or
@@ -61,6 +65,10 @@ struct Ask {
     updated: bool
     live_row: Json
     live_word: String
+    table: String      // one of the person's tables it starts with
+    rows: Json         // and its rows
+    most_views: i64    // the most views its reply may have
+    said: i64          // the most characters of words beside a view, or 0
 }
 
 // An ask on its way: its chat, and what came of it.
@@ -93,7 +101,9 @@ struct Scored {
     why: List<String>
     seconds: f64
     tokens: i64
+    view: bool       // whether a view was wanted
     views: usize
+    said: usize      // the characters of its words
     warnings: List<String>
     lint: List<String>
 }
@@ -130,8 +140,12 @@ fn tables_in(doc: Toml, key: str) -> List<Toml> {
     return List<Toml>()
 }
 
+// The asks in the file at `path`. `most_views` and `said` at its top hold for
+// each ask that doesn't say its own.
 fn read_asks(path: String) -> List<Ask> ! Error {
     let doc = try toml.parse(try fs.read_text(path) ?? String())
+    let most_views = int_in(doc.copy(), "most_views", 12)
+    let said = int_in(doc.copy(), "said", 0)
     var out = List<Ask>()
     for a in tables_in(doc, "ask") {
         let data = text_in(a.copy(), "data")
@@ -139,6 +153,7 @@ fn read_asks(path: String) -> List<Ask> ! Error {
         var turns: List<String> = [if data.len() > 0 { "{first}\n\n{data}" } else { first }]
         turns.extend(texts_in(a.copy(), "then"))
         let row = text_in(a.copy(), "live_row")
+        let rows = text_in(a.copy(), "rows")
         out.push(Ask {
             name: text_in(a.copy(), "name"),
             turns: turns,
@@ -149,7 +164,11 @@ fn read_asks(path: String) -> List<Ask> ! Error {
             lint: int_in(a.copy(), "lint", 0),
             updated: flag_in(a.copy(), "updated", false),
             live_row: if row.len() > 0 { try json.parse(row) } else { Json.Null },
-            live_word: text_in(a, "live_word"),
+            live_word: text_in(a.copy(), "live_word"),
+            table: text_in(a.copy(), "table"),
+            rows: if rows.len() > 0 { try json.parse(rows) } else { Json.Null },
+            most_views: int_in(a.copy(), "most_views", most_views),
+            said: int_in(a, "said", said),
         })
     }
     return out
@@ -245,6 +264,8 @@ fn read_view(view: Json) -> (List<String>, String) {
     var kinds = List<String>()
     var words = String()
     walk(at(view.copy(), "tree"), mut kinds, mut words)
+    // A live view (PLAN.md, "Live views") keeps its badge in `live`.
+    if at(view.copy(), "live") != Json.Null { kinds.push(String("live")) }
     words.push_str(str_at(view.copy(), "title") ?? String())
     if at(view.copy(), "logic") == Json.Bool(true) { kinds.push(String("logic")) }
     if at(view.copy(), "bind").len() > 0 { kinds.push(String("bound")) }
@@ -266,6 +287,7 @@ fn has_kind(want: String, kinds: List<String>, source: String) -> bool {
         }
         return false
     }
+    if want == "live" { return kinds.contains(String("live")) }
     if want == "chart" { return kinds.contains(String("t:chart")) }
     if want == "chart:bar" { return kinds.contains(String("chart:bar")) or kinds.contains(String("chart:hbar")) or kinds.contains(String("chart:stacked")) }
     if want == "field" { return kinds.contains(String("t:input")) or kinds.contains(String("t:select")) or kinds.contains(String("t:toggle")) }
@@ -352,6 +374,9 @@ fn score(ask: Ask, s: Slot) -> Scored {
                 if not later { why.push(String("the later turn didn't change the view with update_view")) }
             }
             if ask.live_row != Json.Null and not s.live_seen { why.push(String("the view didn't change by itself when a row was added to its table")) }
+            if i64.wrap(views.len()) > ask.most_views { why.push("{views.len()} views, {ask.most_views} at most") }
+            let said = answer_of(s.messages.copy())
+            if ask.said > 0 and i64.wrap(said.len()) > ask.said { why.push("{said.len()} characters of words beside its view, {ask.said} at most: {cut(said, 160)}") }
         }
     } else {
         if views.len() > 0 { why.push("it showed {views.len()} view(s) where words were the answer") }
@@ -360,7 +385,56 @@ fn score(ask: Ask, s: Slot) -> Scored {
             if not has_word(w.copy(), text.copy()) { why.push("the reply doesn't say {w}") }
         }
     }
-    return Scored { name: ask.name.copy(), passed: why.len() == 0, why: why, seconds: s.seconds, tokens: s.tokens, views: views.len(), warnings: warnings, lint: s.lint.copy() }
+    return Scored { name: ask.name.copy(), passed: why.len() == 0, why: why, seconds: s.seconds, tokens: s.tokens, view: ask.view, views: views.len(), said: answer_of(s.messages.copy()).len(), warnings: warnings, lint: s.lint.copy() }
+}
+
+// The words of a slot's answers: in each reply, what it said after its last
+// tool call, the rest being its steps (PLAN.md, "It's a chat: one answer at
+// the end").
+fn answer_of(messages: List<Json>) -> String {
+    var out = String()
+    for m in messages {
+        var answer = String()
+        if let Json.Array(blocks) = at(m.copy(), "blocks") {
+            for b in blocks {
+                let kind = str_at(b.copy(), "kind") ?? String()
+                if kind == "tool" {
+                    answer = String()
+                } else if kind == "text" {
+                    answer.push_str(str_at(b, "text") ?? String())
+                }
+            }
+        }
+        out.push_str(answer.trim())
+        out.push_str("\n")
+    }
+    return out.trim().copy()
+}
+
+// How often a view came where one was wanted, and where words were.
+struct Tally {
+    view_asks: i64
+    viewed: i64
+    word_asks: i64
+    word_views: i64
+}
+
+fn tally(scored: List<Scored>) -> Tally {
+    var t = Tally { view_asks: 0, viewed: 0, word_asks: 0, word_views: 0 }
+    for s in scored {
+        if s.view {
+            t.view_asks += 1
+            if s.views > 0 { t.viewed += 1 }
+        } else {
+            t.word_asks += 1
+            if s.views > 0 { t.word_views += 1 }
+        }
+    }
+    return t
+}
+
+fn share(n: i64, of: i64) -> i64 {
+    return if of == 0 { 0 } else { n * 100 / of }
 }
 
 fn cut(text: String, most: usize) -> String {
@@ -512,6 +586,13 @@ fn run_asks(app: mut Session, asks: List<Ask>, program: String) -> List<Slot> ! 
         while going(slots.copy()) < AT_ONCE and next < asks.len() {
             let ask = asks[next].copy()
             println("ask   {ask.name}")
+            // The person's table it starts with.
+            if ask.table.len() > 0 {
+                let t = try app.cmd("q", "table.create", Obj.new().s("table", ask.table.copy()).done())
+                if at(t.copy(), "error") != Json.Null { fail "table.create {ask.table} was refused: {t}" }
+                let w = try app.cmd("q", "table.write", Obj.new().s("table", ask.table.copy()).j("rows", ask.rows.copy()).done())
+                if at(w.copy(), "error") != Json.Null { fail "table.write {ask.table} was refused: {w}" }
+            }
             let made = try app.cmd("q", "agent.create", Obj.new().s("name", "Eval {next + 1}").s("acp_agent", program.copy()).s("permission", String("allow")).s("instructions", String()).done())
             let agent = str_at(at(at(made.copy(), "value"), "agent"), "id") ?? String()
             if agent.len() == 0 { fail "agent.create was refused: {made}" }
@@ -599,7 +680,34 @@ fn date_now() -> String {
     return t.format("%Y-%m-%d", 0)
 }
 
-fn report(scored: List<Scored>, slots: List<Slot>, agent: String, command: String) ! Error {
+// The tally's line: how often a view came where one helps, and where words were right.
+fn tally_line(t: Tally) -> String {
+    var out = "A view in {t.viewed} of {t.view_asks} asks where one helps ({share(t.viewed, t.view_asks)}%)"
+    if t.word_asks > 0 { out.push_str(", and in {t.word_views} of {t.word_asks} where words were right ({share(t.word_views, t.word_asks)}%)") }
+    out.push_str(".")
+    return out
+}
+
+// `text`, last-unasked.md as it was, with `agent`'s section, `## agent`, in
+// place of the one it had, or after the others: each agent's last run.
+fn with_section(text: String, agent: String, section: String) -> String {
+    let head = "## {agent}"
+    var parts = List<String>()
+    var found = false
+    for part in text.trim().split("\n## ") {
+        let whole = if parts.len() == 0 and part.starts_with("# ") { part.copy() } else { "## {part}" }
+        if whole.lines()[0] == head or whole == head {
+            parts.push(section.trim().copy())
+            found = true
+        } else {
+            parts.push(whole.trim().copy())
+        }
+    }
+    if not found { parts.push(section.trim().copy()) }
+    return "{parts.join("\n\n")}\n"
+}
+
+fn report(scored: List<Scored>, slots: List<Slot>, set: String, agent: String, command: String) ! Error {
     var passed: i64 = 0
     for s in scored {
         if s.passed { passed += 1 }
@@ -615,13 +723,13 @@ fn report(scored: List<Scored>, slots: List<Slot>, agent: String, command: Strin
 
     println("")
     var rows = List<Json>()
-    var table = String("| Ask | Result | Seconds | Tokens | Why |\n|---|---|---|---|---|\n")
+    var table = String("| Ask | Result | Views | Words | Seconds | Tokens | Why |\n|---|---|---|---|---|---|---|\n")
     for s in scored {
         let mark = if s.passed { "pass" } else { "FAIL" }
         let why = s.why.join("; ")
-        println("{mark}  {s.name}  {s.seconds:.0} s  {s.tokens} tokens{if why.len() > 0 { "  {why}" } else { String() }}")
+        println("{mark}  {s.name}  {s.views} view(s)  {s.seconds:.0} s  {s.tokens} tokens{if why.len() > 0 { "  {why}" } else { String() }}")
         let tokens = if s.tokens > 0 { "{s.tokens}" } else { String("-") }
-        table.push_str("| {s.name} | {if s.passed { "pass" } else { "fail" }} | {s.seconds:.0} | {tokens} | {why.replace("|", "\\|")} |\n")
+        table.push_str("| {s.name} | {if s.passed { "pass" } else { "fail" }} | {s.views} | {s.said} | {s.seconds:.0} | {tokens} | {why.replace("|", "\\|")} |\n")
         var why_list = List<Json>()
         for w in s.why {
             why_list.push(Json.Str(w.copy()))
@@ -634,25 +742,36 @@ fn report(scored: List<Scored>, slots: List<Slot>, agent: String, command: Strin
         for w in s.lint {
             lint_list.push(Json.Str(w.copy()))
         }
-        rows.push(Obj.new().s("name", s.name.copy()).b("passed", s.passed).j("why", Json.Array(why_list)).j("seconds", Json.Float(s.seconds)).i("tokens", s.tokens).i("views", i64.wrap(s.views)).j("warnings", Json.Array(warn_list)).j("lint", Json.Array(lint_list)).done())
+        rows.push(Obj.new().s("name", s.name.copy()).b("passed", s.passed).j("why", Json.Array(why_list)).j("seconds", Json.Float(s.seconds)).i("tokens", s.tokens).b("view", s.view).i("views", i64.wrap(s.views)).i("said", i64.wrap(s.said)).j("warnings", Json.Array(warn_list)).j("lint", Json.Array(lint_list)).done())
     }
     let date = date_now()
     let summary = "{passed} of {total} passed ({percent}%); the bar is {BAR}%."
-    println("\n{summary}\n{lint_line}")
+    let t = tally(scored.copy())
+    let views_line = tally_line(t)
+    println("\n{summary}\n{views_line}\n{lint_line}")
 
     try fs.make_dir_all("{HERE}/results")
-    let file = if agent == "claude" { "{HERE}/results/{date}.json" } else { "{HERE}/results/{date}-{agent}.json" }
-    let out = Obj.new().s("date", date.copy()).s("agent", agent.copy()).s("command", command.copy()).i("passed", passed).i("total", total).i("percent", percent).i("bar", BAR).s("lint", lint_line.copy()).j("asks", Json.Array(rows)).done()
+    let tail = if set == "asks" { String() } else { "-{set}" }
+    let file = if agent == "claude" { "{HERE}/results/{date}{tail}.json" } else { "{HERE}/results/{date}-{agent}{tail}.json" }
+    let out = Obj.new().s("date", date.copy()).s("set", set.copy()).s("agent", agent.copy()).s("command", command.copy()).i("passed", passed).i("total", total).i("percent", percent).i("bar", BAR).i("view_asks", t.view_asks).i("viewed", t.viewed).i("word_asks", t.word_asks).i("word_views", t.word_views).s("lint", lint_line.copy()).j("asks", Json.Array(rows)).done()
     try fs.write_text(file.copy(), json.pretty(out, 2))
     println("written to {file}")
-    if agent != "fake" {
-        try fs.write_text("{HERE}/last.md", "# Weft evals: the last run\n\n{date}, {agent} (`{command}`): {summary}\n\n{lint_line}\n\n{table}")
+    if agent == "fake" { return }
+    if set == "asks" {
+        try fs.write_text("{HERE}/last.md", "# Weft evals: the last run\n\n{date}, {agent} (`{command}`): {summary}\n\n{views_line}\n\n{lint_line}\n\n{table}")
+        return
     }
+    // Each agent's last run of the set, in a section of its own.
+    let path = "{HERE}/last-{set}.md"
+    let had = if fs.exists(path.copy()) { try fs.read_text(path.copy()) ?? String() } else { "# Weft evals: {set}.toml's asks, each agent's last run" }
+    let section = "## {agent}\n\n{date} (`{command}`): {views_line} {summary}\n\n{lint_line}\n\n{table}"
+    try fs.write_text(path, with_section(had, agent, section))
 }
 
 fn main() ! Error {
     let args = env.args()
     var only = String()
+    var set = String("asks")
     var agent = String("claude")
     var command = String()
     var k: usize = 0
@@ -661,6 +780,9 @@ fn main() ! Error {
         if a == "--only" and k + 1 < args.len() {
             only = args[k + 1].copy()
             k += 1
+        } else if a == "--set" and k + 1 < args.len() {
+            set = args[k + 1].copy()
+            k += 1
         } else if a == "--agent" and k + 1 < args.len() {
             agent = args[k + 1].copy()
             k += 1
@@ -668,7 +790,7 @@ fn main() ! Error {
             command = args[k + 1].copy()
             k += 1
         } else {
-            fail "usage: calx {HERE}/run.calx [--only NAME] [--agent NAME] [--command \"PROGRAM ARGS\"]"
+            fail "usage: calx {HERE}/run.calx [--set NAME] [--only NAME] [--agent NAME] [--command \"PROGRAM ARGS\"]"
         }
         k += 1
     }
@@ -681,7 +803,8 @@ fn main() ! Error {
 
     var asks = List<Ask>()
     let fakes = if agent == "fake" { try read_fakes("{HERE}/fake.toml") } else { List<(String, List<String>)>() }
-    for a in try read_asks("{HERE}/asks.toml") {
+    if not fs.exists("{HERE}/{set}.toml") { fail "there's no {HERE}/{set}.toml" }
+    for a in try read_asks("{HERE}/{set}.toml") {
         if only.len() > 0 and a.name != only { continue }
         if agent != "fake" {
             asks.push(a.copy())
@@ -728,7 +851,7 @@ fn main() ! Error {
     for s in slots {
         scored.push(score(asks[s.ask].copy(), s.copy()))
     }
-    try report(scored.copy(), slots, agent, command)
+    try report(scored.copy(), slots, set, agent, command)
     var passed: i64 = 0
     for s in scored {
         if s.passed { passed += 1 }
@@ -783,11 +906,51 @@ fn the_lint_findings_are_read_from_a_preview() {
 
 @test
 fn an_ask_is_scored() {
-    let ask = Ask { name: String("words"), turns: [String("Capital?")], view: false, kinds: List<String>(), words: [String("Oslo")], warnings: 1, lint: 0, updated: false, live_row: Json.Null, live_word: String() }
+    let ask = Ask { name: String("words"), turns: [String("Capital?")], view: false, kinds: List<String>(), words: [String("Oslo")], warnings: 1, lint: 0, updated: false, live_row: Json.Null, live_word: String(), table: String(), rows: Json.Null, most_views: 12, said: 0 }
     let start = now()
     var s = Slot { ask: 0, chat: String("c"), turn: 0, run: String(), phase: DONE, started: start, waited: start, tokens: 10, tools: List<String>(), messages: [json.parse(#"{"id": "m1", "role": "agent", "blocks": [{"kind": "text", "text": "Oslo."}]}"#)!], why: List<String>(), live_message: String(), live_view: String(), live_seen: false, seconds: 1.0, lint: List<String>(), lint_checked: false, lint_note: String(), told: false }
     assert(score(ask.copy(), s.copy()).passed)
     s.messages.push(json.parse(#"{"id": "m2", "role": "agent", "blocks": [{"kind": "view", "view": {"id": "v", "source": "<view><text>Oslo</text></view>", "tree": {"t": "box", "id": "n0"}}}]}"#)!)
     let wrong = score(ask, s)
     assert(not wrong.passed and wrong.why[0].contains("where words were the answer"))
+}
+
+@test
+fn a_view_stands_alone() {
+    // One view, and only a line beside it: its steps' words aren't its answer.
+    let ask = Ask { name: String("runs"), turns: [String("How did my runs go?")], view: true, kinds: List<String>(), words: List<String>(), warnings: 1, lint: 0, updated: false, live_row: Json.Null, live_word: String(), table: String(), rows: Json.Null, most_views: 1, said: 40 }
+    let start = now()
+    let view = #"{"kind": "view", "view": {"id": "v", "source": "<view><text>37.6 km</text></view>", "tree": {"t": "text", "id": "n0", "runs": [{"text": "37.6 km"}]}}}"#
+    let one = json.parse("\{\"id\": \"m1\", \"role\": \"agent\", \"blocks\": [\{\"kind\": \"text\", \"text\": \"Let me add up the week, run by run, and draw it for you as a chart.\"\}, \{\"kind\": \"tool\", \"call\": \"tc_1\"\}, {view}, \{\"kind\": \"text\", \"text\": \"Your longest week yet.\"\}]\}")!
+    var s = Slot { ask: 0, chat: String("c"), turn: 0, run: String(), phase: DONE, started: start, waited: start, tokens: 10, tools: List<String>(), messages: [one.copy()], why: List<String>(), live_message: String(), live_view: String(), live_seen: false, seconds: 1.0, lint: List<String>(), lint_checked: false, lint_note: String(), told: false }
+    assert(answer_of(s.messages.copy()) == "Your longest week yet.")
+    let fine = score(ask.copy(), s.copy())
+    assert(fine.passed and fine.views == 1 and fine.said == 22)
+    // The view again in words, and a second view.
+    s.messages = [json.parse("\{\"id\": \"m1\", \"role\": \"agent\", \"blocks\": [\{\"kind\": \"tool\", \"call\": \"tc_1\"\}, {view}, {view}, \{\"kind\": \"text\", \"text\": \"You ran 37.6 km: 5.2 on Monday, 8.1 on Wednesday, 6 on Thursday.\"\}]\}")!]
+    let wrong = score(ask, s)
+    assert(not wrong.passed and wrong.why.len() == 2 and wrong.why[0] == "2 views, 1 at most" and wrong.why[1].starts_with("64 characters of words beside its view"))
+    let t = tally([fine, wrong].to_list())
+    assert(t.view_asks == 2 and t.viewed == 2 and t.word_asks == 0 and tally_line(t) == "A view in 2 of 2 asks where one helps (100%).")
+}
+
+@test
+fn each_agent_keeps_its_section() {
+    let first = with_section(String("# Weft evals: unasked.toml's asks, each agent's last run"), String("claude"), String("## claude\n\nA view in 1 of 2."))
+    assert(first == "# Weft evals: unasked.toml's asks, each agent's last run\n\n## claude\n\nA view in 1 of 2.\n")
+    let both = with_section(first, String("codex"), String("## codex\n\nA view in 2 of 2.\n"))
+    let again = with_section(both, String("claude"), String("## claude\n\nA view in 2 of 2."))
+    assert(again == "# Weft evals: unasked.toml's asks, each agent's last run\n\n## claude\n\nA view in 2 of 2.\n\n## codex\n\nA view in 2 of 2.\n")
+}
+
+@test
+fn the_unasked_asks_read() {
+    let asks = read_asks("{HERE}/unasked.toml")!
+    var views: usize = 0
+    for a in asks {
+        assert(a.most_views == 2 and a.said == 700 and a.turns.len() > 0)
+        if a.view { views += 1 }
+        if a.table.len() > 0 { assert(a.rows.len() > 0) }
+    }
+    assert(views >= 12 and asks.len() - views >= 6)
 }
