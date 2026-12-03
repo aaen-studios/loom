@@ -4,7 +4,7 @@
 //! which tab shows, what's open and what's typed stay in the view's own `Ui` on screen.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
