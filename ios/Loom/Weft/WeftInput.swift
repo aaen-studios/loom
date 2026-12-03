@@ -144,6 +144,11 @@ struct WTouchPad: UIViewRepresentable {
         v.touched = touched
         v.held = held
     }
+
+    /// Gone with a finger still down: it lets go.
+    static func dismantleUIView(_ v: WTouchView, coordinator: ()) {
+        v.letGo()
+    }
 }
 
 final class WTouchView: UIView {
@@ -218,5 +223,14 @@ final class WTouchView: UIView {
             for s in stopped { s.panGestureRecognizer.isEnabled = true }
             stopped = []
         }
+    }
+
+    /// Each finger still down let go without a word to the view, and the chat's
+    /// scrolling back.
+    func letGo() {
+        for _ in fingers { held(false) }
+        fingers = [:]
+        for s in stopped { s.panGestureRecognizer.isEnabled = true }
+        stopped = []
     }
 }

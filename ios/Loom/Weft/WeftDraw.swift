@@ -661,13 +661,21 @@ struct WDragPointer: ViewModifier {
     let held: (Bool) -> Void
     @State private var size = CGSize.zero
     @State private var down = false
+    /// Whether the gesture goes on, which SwiftUI resets when it's cancelled too.
+    @GestureState private var active = false
 
     func body(content: Content) -> some View {
         if let ptr, ptr.holds {
             content
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                // A drag the system cancels, or a node gone mid-press, lets go too.
+                .onChange(of: active) { _, now in
+                    if !now && down { down = false; held(false) }
+                }
+                .onDisappear { if down { down = false; held(false) } }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($active) { _, a, _ in a = true }
                         .onChanged { g in
                             let v = WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: true, mods: [])
                             if !down {
@@ -680,8 +688,7 @@ struct WDragPointer: ViewModifier {
                             }
                         }
                         .onEnded { g in
-                            down = false
-                            held(false)
+                            if down { down = false; held(false) }
                             if let h = ptr.up { send(h, WeftInput.pointer(place(g.location, size), id: 1, kind: "touch", pressed: false, mods: []), false) }
                         }
                 )
