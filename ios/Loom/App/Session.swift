@@ -44,9 +44,9 @@ final class Session {
     }
 
     /// The core's config (core/README.md, "Config"): its cache in the app's own folder, and
-    /// the phone's time zone, which the core gives the instance in `hello`.
+    /// the phone's time zone and language, which the core gives the instance in `hello`.
     private static func config() -> JSON {
-        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "weft": JSON(Weft.version)]
+        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "locale": JSON(Locale.current.identifier(.bcp47)), "weft": JSON(Weft.version)]
         if let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
             config["server"] = JSON(server)
         }

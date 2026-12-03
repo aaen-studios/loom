@@ -217,6 +217,7 @@ impl Task for Boot {
         var conn = Conn.new(server, token, service, cache, b.inbox, b.to_app)
         conn.wakers_to = some(b.wakers_to)
         conn.tz = str_at(cfg.copy(), "tz")
+        conn.locale = str_at(cfg.copy(), "locale")
         conn.weft = int_at(cfg.copy(), "weft") ?? 0
         conn.local = str_at(cfg.copy(), "mode") == some(String("local"))
         // Fake voice services in place of the real ones, for tests (core/voice.calx).
