@@ -220,6 +220,10 @@ struct WeftState: Sendable {
     /// whose files are all up, for the session to give the view and send on.
     var uploads: [String: WeftUpload] = [:]
     var given: [WeftUpload] = []
+    /// What the instance said was wrong with a form sent from here, by "message view",
+    /// or "app ID" for an app open on its own.
+    var invalid: [String: WeftInvalid] = [:]
+    var refusals = 0
 
     static func key(_ message: String, _ view: String) -> String { "\(message) \(view)" }
 }
@@ -248,6 +252,12 @@ final class WeftUi {
     var tips: [String: Int] = [:]
     /// Which node's words show over it, after a long press.
     var tip: String?
+    /// What's wrong with each field the instance refused a form for (`view.invalid`), by
+    /// its node, until it changes; and which refusal that was, so it's taken once.
+    var errors: [String: String] = [:]
+    @ObservationIgnored var refused = 0
+    /// The table cell's field open for typing, by its node.
+    var cell: String?
 
     /// What each field's tree said last, as words, so a change from the instance shows.
     @ObservationIgnored var seen: [String: String] = [:]
@@ -323,6 +333,7 @@ final class WeftUi {
     /// every 150 ms, the last always.
     func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = .string(text)
+        cleared(id)
         let every: TimeInterval
         let send: (JSON) -> Void
         let value: JSON
@@ -436,6 +447,7 @@ final class WeftUi {
     /// `raw`, the option's own value, a number where it's one, or the instance keeps it.
     func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = value
+        cleared(id)
         if let handler {
             sent[id] = (plain(value), .now)
             act(.event(id, handler, raw))
@@ -444,5 +456,38 @@ final class WeftUi {
             act(.keep(keep, raw))
         }
         if let filter { act(.filter(filter, raw)) }
+    }
+
+    /// A field changed: what was wrong with it goes.
+    func cleared(_ id: String) {
+        if errors[id] != nil { errors[id] = nil }
+    }
+
+    /// A refusal the instance sent (`view.invalid`), taken once: its fields' words. A
+    /// view drawn afresh, as the chat scrolls back to it, doesn't take one again.
+    func refusal(_ r: WeftInvalid?) {
+        guard let r, r.seq != refused, !Self.taken.contains(r.seq) else { return }
+        refused = r.seq
+        Self.taken.insert(r.seq)
+        errors = r.errors
+    }
+
+    /// The refusals a view has taken, while the app runs.
+    static var taken: Set<Int> = []
+}
+
+/// What the instance said was wrong with a form sent from here (`view.invalid`): each
+/// field's words by its node, and which refusal it was.
+struct WeftInvalid: Equatable, Sendable {
+    var seq: Int
+    var errors: [String: String]
+
+    init(seq: Int, _ f: JSON) {
+        self.seq = seq
+        var out: [String: String] = [:]
+        if case .object(let o) = f["errors"] {
+            for (k, v) in o { if let s = v.string { out[k] = s } }
+        }
+        errors = out
     }
 }

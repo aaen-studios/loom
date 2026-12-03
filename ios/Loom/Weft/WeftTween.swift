@@ -162,7 +162,7 @@ struct WGhost: Identifiable {
 func goneWithExits(_ old: WNode, _ ids: Set<String>) -> [WNode] {
     if !ids.contains(old.id) && old.s.exit != nil { return [old] }
     var kids = old.c
-    if case .table(_, let rows, _, _) = old.kind { kids += rows.flatMap(\.cells).flatMap(\.c) }
+    if case .table(_, let rows, _, _, _) = old.kind { kids += rows.flatMap(\.cells).flatMap(\.c) }
     return kids.flatMap { goneWithExits($0, ids) }
 }
 
@@ -177,7 +177,7 @@ func staggered(_ n: WNode, _ entered: [String: Date], _ out: inout [String: Doub
         }
         staggered(k, entered, &out)
     }
-    if case .table(_, let rows, _, _) = n.kind {
+    if case .table(_, let rows, _, _, _) = n.kind {
         for k in rows.flatMap(\.cells).flatMap(\.c) { staggered(k, entered, &out) }
     }
 }

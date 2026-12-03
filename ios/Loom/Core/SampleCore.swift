@@ -178,6 +178,10 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if ProcessInfo.processInfo.arguments.contains("-whatsNew") { welcome["whatsnew"] = .array(Sample.releases) }
         tell(.object(welcome))
         tell(["t": "synced", "seq": JSON(seq)])
+        // `-weftInvalid`: the shown view's form sent empty and refused, for its pictures.
+        if let refused = Sample.refused() {
+            later(1.5) { [self] in tell(refused) }
+        }
     }
 
     func event(_ kind: String, _ fields: [String: JSON]) {

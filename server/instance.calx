@@ -19201,9 +19201,23 @@ impl Instance {
         // A handler that hears files hears them checked, and its script may
         // read them from then on (docs/weft-spec.md, "Files").
         let tree = if let l = i.views_live.find(key.copy()) { at(l.view.copy(), "tree") } else { Json.Null }
-        let (checked, picked, files_code, files_why) = try i.view_event_files(user.copy(), tree, str_at(args.copy(), "node") ?? String(), handler.copy(), value.copy())
+        let node = str_at(args.copy(), "node") ?? String()
+        let (checked, picked, files_code, files_why) = try i.view_event_files(user.copy(), tree.copy(), node.copy(), handler.copy(), value.copy())
         if files_why.len() > 0 { return Answer.Refused(files_code, files_why) }
         value = checked
+        // A form sent to its onSubmit is checked too, and a field that isn't right
+        // keeps it from going; a table's cell or ×, what its onEdit or onDelete hears
+        // (docs/weft-spec.md, "Forms" and "Tables").
+        if node.len() > 0 and tree != Json.Null {
+            let errors = views.form_errors(tree.copy(), node.copy(), value.copy())
+            if let Json.Object(m) = errors.copy() {
+                if m.len() > 0 {
+                    _ = i.to_session(session, views.invalid_frame(args.copy(), errors))
+                    return Answer.Refused(String("invalid"), String(views.INVALID))
+                }
+            }
+            if let heard = views.edit_heard(tree, node, value.copy()) { value = heard }
+        }
         var held = List<Json>()
         if let l = mut i.views_live.find(key.copy()) {
             if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
@@ -19704,6 +19718,49 @@ impl Instance {
             Answer.Value(_) => Answer.Value(Obj.new().i("changed", i64.wrap(u64(n))).done()),
             other => other,
         }
+    }
+
+    // A rows press in a view (`args`, as view.action has it): a change to a
+    // table's cell, by the cell's field (`node`) and its new `value`, made into
+    // the rows it writes and checked against the table's `edit` (views.cell_write);
+    // or a button's own {table, set, where}.
+    fn view_rows_pressed(i: mut Instance, user: String, agent: String, view: Json, args: Json) -> Answer ! Error {
+        let node = str_at(args.copy(), "node") ?? String()
+        if node.len() > 0 {
+            if let n = views.node_in(at(view.copy(), "tree"), node.copy()) {
+                if str_at(at(n, "edit"), "field") != none {
+                    let (change, why) = views.cell_write(view.copy(), node, at(args, "value"))
+                    if why.len() > 0 { return Answer.Refused(String("bad_request"), why) }
+                    return try i.view_rows(user, agent, view, change)
+                }
+            }
+        }
+        return try i.view_rows(user, agent, view, at(args, "value"))
+    }
+
+    // The fields of the form a person sent (`args`: its view, by `message` and
+    // `view` or by `app`, and the form, by `node`) that `values` doesn't pass,
+    // each by its node's id with its words; null when they all pass, or when what
+    // was sent isn't a form (docs/weft-spec.md, "Forms").
+    fn form_wrong(i: Instance, user: String, args: Json, values: Json) -> Json ! Error {
+        let node = str_at(args.copy(), "node") ?? String()
+        if node.len() == 0 { return Json.Null }
+        // A form sent with no values is checked as one with nothing filled in.
+        let given = if values == Json.Null { Obj.new().done() } else { values.copy() }
+        var view = Json.Null
+        let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+        if app_asked.len() > 0 {
+            if let app = try i.app_named(user.copy(), app_asked) { view = i.app_view_now(user.copy(), app) }
+        } else {
+            let (v, _, _, _) = try i.view_where(user.copy(), str_at(args.copy(), "message") ?? String(), str_at(args, "view") ?? String())
+            view = v
+        }
+        if view == Json.Null { return Json.Null }
+        let errors = views.form_errors(at(view, "tree"), node, given)
+        if let Json.Object(m) = errors.copy() {
+            if m.len() > 0 { return errors }
+        }
+        return Json.Null
     }
 
     // view.filter (protocol.md, "Views"): the view's tree as one app sees it,
@@ -24187,6 +24244,15 @@ impl Instance {
             form = kept
             answer = Obj.new().s("message", str_at(form.copy(), "message") ?? String()).s("card", str_at(form.copy(), "card") ?? String()).s("how", String("form")).done()
         } else if at(f.copy(), "answer") != Json.Null {
+            // A form that replies is checked first: if a field isn't right, nothing
+            // goes, and this device is told which (docs/weft-spec.md, "Forms").
+            let replied = at(f.copy(), "answer")
+            let errors = try i.form_wrong(user.copy(), replied.copy(), at(replied.copy(), "values"))
+            if errors != Json.Null {
+                _ = i.server.send_text(s, "{views.invalid_frame(replied, errors)}")
+                _ = i.server.send_text(s, error_frame("invalid", String(views.INVALID), some(cid)))
+                return
+            }
             // A view's form or drop box that replies sends its files in the
             // answer, which go with the message, checked.
             let (given, answer_taken, files_why) = try i.view_answer_files(user.copy(), at(f.copy(), "answer"))
@@ -31973,6 +32039,19 @@ impl Instance {
             try i.side_question(Waiter { socket: some(s), id: id }, user, device, args)
             return
         }
+        // A form sent to the agent, or replied with from an app open on its own (its
+        // `values` beside the reply's words), checked first (docs/weft-spec.md,
+        // "Forms"): if a field isn't right, nothing goes, and this device is told which.
+        let acted = if name == "view.action" { str_at(args.copy(), "action") ?? String() } else { String() }
+        let app_reply = acted == "reply" and (str_at(args.copy(), "app") ?? String()).len() > 0
+        if acted == "agent" or app_reply {
+            let errors = try i.form_wrong(user.copy(), args.copy(), at(args.copy(), if app_reply { "values" } else { "value" }))
+            if errors != Json.Null {
+                _ = i.server.send_text(s, "{views.invalid_frame(args.copy(), errors)}")
+                i.answer_cmd(Waiter { socket: some(s), id: id }, Answer.Refused(String("invalid"), String(views.INVALID)))
+                return
+            }
+        }
         // A view's logic: a press or a field's change, and which views are on screen.
         if name == "view.event" or name == "view.watch" or name == "view.filter" or name == "view.keep" or name == "view.allow" {
             let answer = try i.view_cmd(s.id(), user, device, name, args)
@@ -33375,7 +33454,7 @@ impl Instance {
                 let action = str_at(args.copy(), "action") ?? String()
                 let agent = str_at(app.copy(), "agent") ?? String()
                 if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That app has no {action} action.") }
-                if action == "rows" { return try i.view_rows(user, agent, view, at(args, "value")) }
+                if action == "rows" { return try i.view_rows_pressed(user, agent, view, args) }
                 // A reply is the person's message in the chat it was saved in, as
                 // its logic's act("reply") is, which the app opens (LOO-640).
                 if action == "reply" {
@@ -33423,7 +33502,7 @@ impl Instance {
             let view = views.find(m.copy(), view_id.copy()) else return Answer.Refused(String("not_found"), "There's no view {view_id} in that message.")
             if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That view has no {action} action.") }
             // rows changes a table it binds with write, as its agent.
-            if action == "rows" { return try i.view_rows(user, str_at(m, "agent") ?? String(), view, at(args, "value")) }
+            if action == "rows" { return try i.view_rows_pressed(user, str_at(m, "agent") ?? String(), view, args) }
             if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
             let agent = str_at(m.copy(), "agent") ?? String()
             if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }

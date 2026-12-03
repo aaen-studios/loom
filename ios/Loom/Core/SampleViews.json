@@ -13338,6 +13338,11 @@
            "bg": "@bg"
           },
           "kind": "number",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "value": 5.4,
           "step": 0.1,
           "on": "h1"
@@ -16494,8 +16499,8 @@
            ],
            [
             "L",
-            97.629,
-            170.696
+            82.134,
+            150.318
            ]
           ],
           "stroke": "@ink",
@@ -16512,8 +16517,8 @@
            ],
            [
             "L",
-            205.748,
-            148.606
+            207.703,
+            123.202
            ]
           ],
           "stroke": "@ink",
@@ -16525,13 +16530,13 @@
           "d": [
            [
             "M",
-            113.556,
-            122.679
+            113.569,
+            137.35
            ],
            [
             "L",
-            212.219,
-            166.606
+            212.155,
+            93.25
            ]
           ],
           "stroke": "@accent",
@@ -18612,7 +18617,7 @@
           },
           "runs": [
            {
-            "text": "16"
+            "text": "15"
            }
           ]
          },
@@ -18666,7 +18671,7 @@
           },
           "runs": [
            {
-            "text": "42"
+            "text": "45"
            }
           ]
          },
@@ -18720,7 +18725,7 @@
           },
           "runs": [
            {
-            "text": "28"
+            "text": "47"
            }
           ]
          },
@@ -18746,7 +18751,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796321851147
+    "now": 1796325252005
    }
   }
  },
@@ -18899,6 +18904,11 @@
             "label": "Shop"
            }
           ],
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "value": "All",
           "filter": "sales.channel"
          }
@@ -25896,6 +25906,11 @@
              "bg": "@bg"
             },
             "kind": "text",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Name",
             "placeholder": "",
             "value": "Ingrid"
@@ -25962,6 +25977,11 @@
              "bg": "@bg"
             },
             "kind": "date",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Date",
             "placeholder": "",
             "value": "2026-12-12"
@@ -26046,6 +26066,11 @@
               "label": "19:30"
              }
             ],
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Time",
             "value": "19:00"
            }
@@ -26186,6 +26211,11 @@
              "bg": "@bg"
             },
             "kind": "area",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Anything else",
             "placeholder": "Allergies, a birthday",
             "value": "",
@@ -26386,6 +26416,11 @@
            "bg": "@bg"
           },
           "kind": "text",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "name": "From",
           "value": "Oslo"
          }
@@ -26445,6 +26480,11 @@
            "bg": "@bg"
           },
           "kind": "text",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "name": "To",
           "placeholder": "City or station"
          }
@@ -26520,6 +26560,11 @@
              "bg": "@bg"
             },
             "kind": "date",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Leaving"
            }
           ]
@@ -26581,6 +26626,11 @@
              "bg": "@bg"
             },
             "kind": "date",
+            "v": {
+             "invalid": {
+              "bc": "@bad"
+             }
+            },
             "name": "Back"
            }
           ]
@@ -27754,6 +27804,1390 @@
     ],
     "turn": "X",
     "won": ""
+   }
+  }
+ },
+ {
+  "name": "groceries",
+  "view": {
+   "v": 2,
+   "title": "Groceries",
+   "width": "fill",
+   "actions": [
+    "rows"
+   ],
+   "logic": false,
+   "bind": {
+    "items": {
+     "table": "groceries",
+     "write": true
+    }
+   },
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "table",
+      "id": "t0",
+      "s": {
+       "w": "full"
+      },
+      "cols": 5,
+      "rows": [
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "text",
+            "id": "n2",
+            "runs": [
+             {
+              "text": "item"
+             }
+            ]
+           }
+          ],
+          "head": true,
+          "s": {
+           "fg": "@ink-2",
+           "weight": 500,
+           "talign": "left",
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "text",
+            "id": "n3",
+            "runs": [
+             {
+              "text": "qty"
+             }
+            ]
+           }
+          ],
+          "head": true,
+          "s": {
+           "fg": "@ink-2",
+           "weight": 500,
+           "talign": "right",
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "text",
+            "id": "n4",
+            "runs": [
+             {
+              "text": "aisle"
+             }
+            ]
+           }
+          ],
+          "head": true,
+          "s": {
+           "fg": "@ink-2",
+           "weight": 500,
+           "talign": "left",
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "text",
+            "id": "n5",
+            "runs": [
+             {
+              "text": "got"
+             }
+            ]
+           }
+          ],
+          "head": true,
+          "s": {
+           "fg": "@ink-2",
+           "weight": 500,
+           "talign": "left",
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [],
+          "head": true,
+          "s": {
+           "fg": "@ink-2",
+           "weight": 500,
+           "talign": "left",
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         }
+        ],
+        "head": true
+       },
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.21.item",
+            "kind": "text",
+            "value": "Apples",
+            "edit": {
+             "row": 21,
+             "field": "item"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.21.qty",
+            "kind": "number",
+            "value": 6,
+            "edit": {
+             "row": 21,
+             "field": "qty"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "talign": "right"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "select",
+            "id": "t0.21.aisle",
+            "style": "menu",
+            "options": [
+             {
+              "value": "Fruit",
+              "label": "Fruit"
+             },
+             {
+              "value": "Dairy",
+              "label": "Dairy"
+             },
+             {
+              "value": "Bakery",
+              "label": "Bakery"
+             },
+             {
+              "value": "Dry goods",
+              "label": "Dry goods"
+             }
+            ],
+            "value": "Fruit",
+            "edit": {
+             "row": 21,
+             "field": "aisle"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.21.got",
+            "kind": "checkbox",
+            "value": true,
+            "edit": {
+             "row": 21,
+             "field": "got"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "box",
+            "id": "t0.21.x",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "w": 24,
+             "h": 24,
+             "r": [
+              6,
+              6,
+              6,
+              6
+             ],
+             "fg": "@ink-3",
+             "opacity": 0.45
+            },
+            "v": {
+             "hover": {
+              "opacity": 1,
+              "bg": "@hover"
+             }
+            },
+            "label": "Delete",
+            "press": {
+             "action": "rows",
+             "value": {
+              "table": "groceries",
+              "where": {
+               "id": 21
+              },
+              "delete": true
+             }
+            },
+            "edit": {
+             "row": 21,
+             "delete": true
+            },
+            "c": [
+             {
+              "t": "icon",
+              "id": "n11",
+              "name": "x",
+              "size": 14,
+              "ops": [
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  18,
+                  6
+                 ],
+                 [
+                  "L",
+                  6,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               },
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  6,
+                  6
+                 ],
+                 [
+                  "L",
+                  18,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               }
+              ]
+             }
+            ]
+           }
+          ],
+          "s": {
+           "p": [
+            4,
+            8,
+            4,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "w": 40
+          }
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.22.item",
+            "kind": "text",
+            "value": "Milk",
+            "edit": {
+             "row": 22,
+             "field": "item"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.22.qty",
+            "kind": "number",
+            "value": 2,
+            "edit": {
+             "row": 22,
+             "field": "qty"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "talign": "right"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "select",
+            "id": "t0.22.aisle",
+            "style": "menu",
+            "options": [
+             {
+              "value": "Fruit",
+              "label": "Fruit"
+             },
+             {
+              "value": "Dairy",
+              "label": "Dairy"
+             },
+             {
+              "value": "Bakery",
+              "label": "Bakery"
+             },
+             {
+              "value": "Dry goods",
+              "label": "Dry goods"
+             }
+            ],
+            "value": "Dairy",
+            "edit": {
+             "row": 22,
+             "field": "aisle"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.22.got",
+            "kind": "checkbox",
+            "value": false,
+            "edit": {
+             "row": 22,
+             "field": "got"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "box",
+            "id": "t0.22.x",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "w": 24,
+             "h": 24,
+             "r": [
+              6,
+              6,
+              6,
+              6
+             ],
+             "fg": "@ink-3",
+             "opacity": 0.45
+            },
+            "v": {
+             "hover": {
+              "opacity": 1,
+              "bg": "@hover"
+             }
+            },
+            "label": "Delete",
+            "press": {
+             "action": "rows",
+             "value": {
+              "table": "groceries",
+              "where": {
+               "id": 22
+              },
+              "delete": true
+             }
+            },
+            "edit": {
+             "row": 22,
+             "delete": true
+            },
+            "c": [
+             {
+              "t": "icon",
+              "id": "n17",
+              "name": "x",
+              "size": 14,
+              "ops": [
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  18,
+                  6
+                 ],
+                 [
+                  "L",
+                  6,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               },
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  6,
+                  6
+                 ],
+                 [
+                  "L",
+                  18,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               }
+              ]
+             }
+            ]
+           }
+          ],
+          "s": {
+           "p": [
+            4,
+            8,
+            4,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "w": 40
+          }
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.23.item",
+            "kind": "text",
+            "value": "Sourdough",
+            "edit": {
+             "row": 23,
+             "field": "item"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.23.qty",
+            "kind": "number",
+            "value": 1,
+            "edit": {
+             "row": 23,
+             "field": "qty"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "talign": "right"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "select",
+            "id": "t0.23.aisle",
+            "style": "menu",
+            "options": [
+             {
+              "value": "Fruit",
+              "label": "Fruit"
+             },
+             {
+              "value": "Dairy",
+              "label": "Dairy"
+             },
+             {
+              "value": "Bakery",
+              "label": "Bakery"
+             },
+             {
+              "value": "Dry goods",
+              "label": "Dry goods"
+             }
+            ],
+            "value": "Bakery",
+            "edit": {
+             "row": 23,
+             "field": "aisle"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.23.got",
+            "kind": "checkbox",
+            "value": false,
+            "edit": {
+             "row": 23,
+             "field": "got"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "box",
+            "id": "t0.23.x",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "w": 24,
+             "h": 24,
+             "r": [
+              6,
+              6,
+              6,
+              6
+             ],
+             "fg": "@ink-3",
+             "opacity": 0.45
+            },
+            "v": {
+             "hover": {
+              "opacity": 1,
+              "bg": "@hover"
+             }
+            },
+            "label": "Delete",
+            "press": {
+             "action": "rows",
+             "value": {
+              "table": "groceries",
+              "where": {
+               "id": 23
+              },
+              "delete": true
+             }
+            },
+            "edit": {
+             "row": 23,
+             "delete": true
+            },
+            "c": [
+             {
+              "t": "icon",
+              "id": "n23",
+              "name": "x",
+              "size": 14,
+              "ops": [
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  18,
+                  6
+                 ],
+                 [
+                  "L",
+                  6,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               },
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  6,
+                  6
+                 ],
+                 [
+                  "L",
+                  18,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               }
+              ]
+             }
+            ]
+           }
+          ],
+          "s": {
+           "p": [
+            4,
+            8,
+            4,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "w": 40
+          }
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.24.item",
+            "kind": "text",
+            "value": "Oats",
+            "edit": {
+             "row": 24,
+             "field": "item"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.24.qty",
+            "kind": "number",
+            "value": 1,
+            "edit": {
+             "row": 24,
+             "field": "qty"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "talign": "right"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "select",
+            "id": "t0.24.aisle",
+            "style": "menu",
+            "options": [
+             {
+              "value": "Fruit",
+              "label": "Fruit"
+             },
+             {
+              "value": "Dairy",
+              "label": "Dairy"
+             },
+             {
+              "value": "Bakery",
+              "label": "Bakery"
+             },
+             {
+              "value": "Dry goods",
+              "label": "Dry goods"
+             }
+            ],
+            "value": "Dry goods",
+            "edit": {
+             "row": 24,
+             "field": "aisle"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.24.got",
+            "kind": "checkbox",
+            "value": false,
+            "edit": {
+             "row": 24,
+             "field": "got"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "box",
+            "id": "t0.24.x",
+            "s": {
+             "display": "flex",
+             "align": "center",
+             "justify": "center",
+             "w": 24,
+             "h": 24,
+             "r": [
+              6,
+              6,
+              6,
+              6
+             ],
+             "fg": "@ink-3",
+             "opacity": 0.45
+            },
+            "v": {
+             "hover": {
+              "opacity": 1,
+              "bg": "@hover"
+             }
+            },
+            "label": "Delete",
+            "press": {
+             "action": "rows",
+             "value": {
+              "table": "groceries",
+              "where": {
+               "id": 24
+              },
+              "delete": true
+             }
+            },
+            "edit": {
+             "row": 24,
+             "delete": true
+            },
+            "c": [
+             {
+              "t": "icon",
+              "id": "n29",
+              "name": "x",
+              "size": 14,
+              "ops": [
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  18,
+                  6
+                 ],
+                 [
+                  "L",
+                  6,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               },
+               {
+                "op": "path",
+                "d": [
+                 [
+                  "M",
+                  6,
+                  6
+                 ],
+                 [
+                  "L",
+                  18,
+                  18
+                 ]
+                ],
+                "stroke": "current",
+                "sw": 2,
+                "cap": "round",
+                "join": "round"
+               }
+              ]
+             }
+            ]
+           }
+          ],
+          "s": {
+           "p": [
+            4,
+            8,
+            4,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "w": 40
+          }
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.new.item",
+            "kind": "text",
+            "value": "",
+            "edit": {
+             "row": null,
+             "field": "item"
+            },
+            "placeholder": "Add an item"
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "input",
+            "id": "t0.new.qty",
+            "kind": "number",
+            "value": "",
+            "edit": {
+             "row": null,
+             "field": "qty"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line",
+           "talign": "right"
+          }
+         },
+         {
+          "c": [
+           {
+            "t": "select",
+            "id": "t0.new.aisle",
+            "style": "menu",
+            "options": [
+             {
+              "value": "Fruit",
+              "label": "Fruit"
+             },
+             {
+              "value": "Dairy",
+              "label": "Dairy"
+             },
+             {
+              "value": "Bakery",
+              "label": "Bakery"
+             },
+             {
+              "value": "Dry goods",
+              "label": "Dry goods"
+             }
+            ],
+            "value": null,
+            "edit": {
+             "row": null,
+             "field": "aisle"
+            }
+           }
+          ],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         },
+         {
+          "c": [],
+          "s": {
+           "p": [
+            8,
+            12,
+            8,
+            12
+           ],
+           "bw": [
+            0,
+            0,
+            1,
+            0
+           ],
+           "bc": "@line"
+          }
+         }
+        ],
+        "adds": true
+       }
+      ],
+      "mins": [
+       111,
+       49,
+       105,
+       45,
+       40
+      ],
+      "scroll": "x",
+      "edit": {
+       "table": "groceries",
+       "add": true,
+       "delete": true
+      }
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Groceries\">\n  <data name=\"items\" table=\"groceries\" write />\n  <table data=\"items\" columns=\"item qty aisle got\" edit options={{\"aisle\": [\"Fruit\", \"Dairy\", \"Bakery\", \"Dry goods\"]}} add=\"Add an item\" delete />\n</view>\n",
+   "data": {
+    "items": [
+     {
+      "id": 21,
+      "item": "Apples",
+      "qty": 6,
+      "aisle": "Fruit",
+      "got": true
+     },
+     {
+      "id": 22,
+      "item": "Milk",
+      "qty": 2,
+      "aisle": "Dairy",
+      "got": false
+     },
+     {
+      "id": 23,
+      "item": "Sourdough",
+      "qty": 1,
+      "aisle": "Bakery",
+      "got": false
+     },
+     {
+      "id": 24,
+      "item": "Oats",
+      "qty": 1,
+      "aisle": "Dry goods",
+      "got": false
+     }
+    ]
    }
   }
  },
@@ -53488,6 +54922,11 @@
            "bg": "@bg"
           },
           "kind": "search",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "placeholder": "Customer",
           "filter": "orders.customer"
          }
@@ -55862,6 +57301,11 @@
          "bg": "@bg"
         },
         "kind": "text",
+        "v": {
+         "invalid": {
+          "bc": "@bad"
+         }
+        },
         "name": "note",
         "placeholder": "Anything else",
         "keep": "note"
@@ -64315,6 +65759,11 @@
           "id": "n10",
           "s": {},
           "kind": "color",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
           "value": "#e893c9",
           "on": "h7"
          },
@@ -66503,6 +67952,394 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"Q4 review\">\n  <tabs>\n    <tab title=\"Summary\"><md>Revenue grew **8%**, led by the EU. Two incidents, both under an hour.</md></tab>\n    <tab title=\"Revenue\"><chart type=\"bar\" x=\"month\" y=\"eu us\" data={[{\"month\":\"Oct\",\"eu\":120,\"us\":98},{\"month\":\"Nov\",\"eu\":131,\"us\":101},{\"month\":\"Dec\",\"eu\":140,\"us\":99}]} class=\"h-48\" /></tab>\n    <tab title=\"Incidents\">\n      <ul class=\"gap-2\">\n        <li><row class=\"gap-2\"><badge tone=\"bad\">SEV2</badge><text>14 Nov · push relay down 41 min</text></row></li>\n        <li><row class=\"gap-2\"><badge tone=\"warn\">SEV3</badge><text>2 Dec · slow sync for 12 min</text></row></li>\n      </ul>\n    </tab>\n  </tabs>\n</view>\n"
+  }
+ },
+ {
+  "name": "rsvp",
+  "view": {
+   "v": 2,
+   "title": "Dinner on Saturday",
+   "width": "fill",
+   "actions": [
+    "reply"
+   ],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "form": {
+       "action": "reply"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "size": 18,
+         "weight": 600,
+         "lh": 1.375
+        },
+        "runs": [
+         {
+          "text": "Dinner on Saturday"
+         }
+        ],
+        "heading": 3
+       },
+       {
+        "t": "box",
+        "id": "n3",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n4",
+          "runs": [
+           {
+            "text": "Email"
+           }
+          ]
+         },
+         {
+          "t": "input",
+          "id": "n5",
+          "s": {
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "email",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
+          "name": "Email",
+          "placeholder": "you@example.com",
+          "check": {
+           "required": true
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n7",
+          "runs": [
+           {
+            "text": "Phone"
+           }
+          ]
+         },
+         {
+          "t": "input",
+          "id": "n8",
+          "s": {
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "tel",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
+          "name": "Phone",
+          "placeholder": "+47 912 34 567"
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n9",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n10",
+          "runs": [
+           {
+            "text": "Coming"
+           }
+          ]
+         },
+         {
+          "t": "select",
+          "id": "n11",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "gap": [
+            8,
+            8
+           ]
+          },
+          "style": "radio",
+          "options": [
+           {
+            "value": "Yes",
+            "label": "Yes"
+           },
+           {
+            "value": "No",
+            "label": "No"
+           },
+           {
+            "value": "Not sure yet",
+            "label": "Not sure yet"
+           }
+          ],
+          "name": "Coming",
+          "value": null,
+          "check": {
+           "required": true,
+           "error": "Say if you're coming"
+          }
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n12",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n13",
+          "runs": [
+           {
+            "text": "Food"
+           }
+          ]
+         },
+         {
+          "t": "select",
+          "id": "n14",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "gap": [
+            8,
+            8
+           ]
+          },
+          "style": "checks",
+          "options": [
+           {
+            "value": "Vegetarian",
+            "label": "Vegetarian"
+           },
+           {
+            "value": "Nut allergy",
+            "label": "Nut allergy"
+           },
+           {
+            "value": "Gluten free",
+            "label": "Gluten free"
+           }
+          ],
+          "name": "Food",
+          "value": []
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n15",
+        "s": {
+         "display": "flex",
+         "align": "center",
+         "justify": "center",
+         "self": "end",
+         "shrink": 0,
+         "h": 34,
+         "fg": "@button-ink",
+         "size": 13,
+         "weight": 500,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ],
+         "p": [
+          0,
+          12,
+          0,
+          12
+         ],
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ],
+         "bg": "@button",
+         "tr": {
+          "props": [
+           "colors"
+          ],
+          "ms": 150,
+          "ease": "in-out",
+          "delay": 0
+         }
+        },
+        "v": {
+         "disabled": {
+          "opacity": 0.5
+         },
+         "hover": {
+          "opacity": 0.9
+         },
+         "pressed": {
+          "opacity": 0.8
+         }
+        },
+        "runs": [
+         {
+          "text": "Send"
+         }
+        ],
+        "press": {
+         "submit": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Dinner on Saturday\">\n  <form action=\"reply\" class=\"gap-3 p-4 rounded-card bg-raised\">\n    <h3>Dinner on Saturday</h3>\n    <label>Email<input type=\"email\" name=\"Email\" placeholder=\"you@example.com\" required /></label>\n    <label>Phone<input type=\"tel\" name=\"Phone\" placeholder=\"+47 912 34 567\" /></label>\n    <label>Coming\n      <radio name=\"Coming\" required error=\"Say if you're coming\"><option>Yes</option><option>No</option><option>Not sure yet</option></radio>\n    </label>\n    <label>Food\n      <select name=\"Food\" multiple><option>Vegetarian</option><option>Nut allergy</option><option>Gluten free</option></select>\n    </label>\n    <button type=\"submit\" variant=\"primary\" class=\"self-end\">Send</button>\n  </form>\n</view>\n"
   }
  },
  {
@@ -71848,6 +73685,319 @@
   }
  },
  {
+  "name": "trip-dates",
+  "view": {
+   "v": 2,
+   "title": "Cabin stay",
+   "width": "fill",
+   "actions": [
+    "reply"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Cabin stay\">\n<script>\n  export const state = { stay: { from: \"2026-12-19\", to: \"2026-12-22\" }, arrive: \"15:00\" }\n\n  export default function View() {\n    const nights = Math.max(0, Math.round((Date.parse(state.stay.to) - Date.parse(state.stay.from)) / 86_400_000))\n    const nok = (x: number) => new Intl.NumberFormat(\"nb-NO\", { maximumFractionDigits: 0 }).format(x) + \" kr\"\n    return (\n      <col class=\"gap-3 p-4 rounded-card bg-raised\">\n        <h3>Fjellro cabin</h3>\n        <label>Stay<input type=\"date\" range value={state.stay} onInput={(v) => (state.stay = v)} /></label>\n        <label>Arriving<input type=\"time\" step={900} value={state.arrive} onInput={(v) => (state.arrive = v)} /></label>\n        <row class=\"items-baseline justify-between\">\n          <text class=\"text-ink-3\">{nights} {nights === 1 ? \"night\" : \"nights\"} at {nok(1450)}</text>\n          <text class=\"text-2xl font-semibold tabular-nums\">{nok(nights * 1450)}</text>\n        </row>\n        <button variant=\"primary\" action=\"reply\" value={`Book Fjellro from ${state.stay.from} to ${state.stay.to}, arriving at ${state.arrive}`}>Book {nights} {nights === 1 ? \"night\" : \"nights\"}</button>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "size": 18,
+         "weight": 600,
+         "lh": 1.375
+        },
+        "runs": [
+         {
+          "text": "Fjellro cabin"
+         }
+        ],
+        "heading": 3
+       },
+       {
+        "t": "box",
+        "id": "n3",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n4",
+          "runs": [
+           {
+            "text": "Stay"
+           }
+          ]
+         },
+         {
+          "t": "input",
+          "id": "n5",
+          "s": {
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "date",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
+          "value": {
+           "from": "2026-12-19",
+           "to": "2026-12-22"
+          },
+          "range": true,
+          "on": "h0"
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n7",
+          "runs": [
+           {
+            "text": "Arriving"
+           }
+          ]
+         },
+         {
+          "t": "input",
+          "id": "n8",
+          "s": {
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "lh": 1.45,
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg"
+          },
+          "kind": "time",
+          "v": {
+           "invalid": {
+            "bc": "@bad"
+           }
+          },
+          "value": "15:00",
+          "step": 900,
+          "on": "h1"
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n9",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "baseline",
+         "justify": "between"
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n10",
+          "s": {
+           "fg": "@ink-3"
+          },
+          "runs": [
+           {
+            "text": "3 nights at 1 450 kr"
+           }
+          ]
+         },
+         {
+          "t": "text",
+          "id": "n11",
+          "s": {
+           "size": 22,
+           "weight": 600,
+           "lh": 1.3,
+           "num": "tabular"
+          },
+          "runs": [
+           {
+            "text": "4 350 kr"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n12",
+        "s": {
+         "display": "flex",
+         "align": "center",
+         "justify": "center",
+         "shrink": 0,
+         "h": 34,
+         "fg": "@button-ink",
+         "size": 13,
+         "weight": 500,
+         "lh": 1.45,
+         "gap": [
+          6,
+          6
+         ],
+         "p": [
+          0,
+          12,
+          0,
+          12
+         ],
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ],
+         "bg": "@button",
+         "tr": {
+          "props": [
+           "colors"
+          ],
+          "ms": 150,
+          "ease": "in-out",
+          "delay": 0
+         }
+        },
+        "v": {
+         "disabled": {
+          "opacity": 0.5
+         },
+         "hover": {
+          "opacity": 0.9
+         },
+         "pressed": {
+          "opacity": 0.8
+         }
+        },
+        "runs": [
+         {
+          "text": "Book 3 nights"
+         }
+        ],
+        "press": {
+         "action": "reply",
+         "value": "Book Fjellro from 2026-12-19 to 2026-12-22, arriving at 15:00"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "stay": {
+     "from": "2026-12-19",
+     "to": "2026-12-22"
+    },
+    "arrive": "15:00"
+   }
+  }
+ },
+ {
   "name": "weather-live",
   "view": {
    "v": 1,
@@ -71870,9 +74020,9 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-03T19:00:00+01:00",
+      "time": "2026-12-03T20:00:00+01:00",
       "day": "Thursday",
-      "hour": 19,
+      "hour": 20,
       "temp": -4.0,
       "feels": -9.2,
       "precip": 1.6,
@@ -71885,26 +74035,11 @@
       "now": true
      },
      {
-      "time": "2026-12-03T20:00:00+01:00",
-      "day": "Thursday",
-      "hour": 20,
-      "temp": -5.0,
-      "feels": -10.4,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": false
-     },
-     {
       "time": "2026-12-03T21:00:00+01:00",
       "day": "Thursday",
       "hour": 21,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -71918,8 +74053,8 @@
       "time": "2026-12-03T22:00:00+01:00",
       "day": "Thursday",
       "hour": 22,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71933,8 +74068,8 @@
       "time": "2026-12-03T23:00:00+01:00",
       "day": "Thursday",
       "hour": 23,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71948,8 +74083,8 @@
       "time": "2026-12-04T00:00:00+01:00",
       "day": "Friday",
       "hour": 0,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71963,8 +74098,8 @@
       "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
       "hour": 1,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71978,8 +74113,8 @@
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -71993,8 +74128,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72008,8 +74143,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72023,8 +74158,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72038,8 +74173,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72053,8 +74188,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72068,8 +74203,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72083,8 +74218,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72098,8 +74233,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72113,8 +74248,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72128,8 +74263,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72143,8 +74278,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72158,8 +74293,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72173,8 +74308,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72188,8 +74323,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72203,8 +74338,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72218,8 +74353,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72233,8 +74368,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72248,8 +74383,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72263,8 +74398,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72278,8 +74413,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72293,8 +74428,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72308,8 +74443,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72323,8 +74458,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72338,8 +74473,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72353,8 +74488,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72368,8 +74503,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72383,8 +74518,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72398,8 +74533,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72413,8 +74548,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72428,8 +74563,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72443,8 +74578,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72458,8 +74593,8 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72473,8 +74608,8 @@
       "time": "2026-12-05T11:00:00+01:00",
       "day": "Saturday",
       "hour": 11,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72488,8 +74623,8 @@
       "time": "2026-12-05T12:00:00+01:00",
       "day": "Saturday",
       "hour": 12,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72503,8 +74638,8 @@
       "time": "2026-12-05T13:00:00+01:00",
       "day": "Saturday",
       "hour": 13,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -72518,8 +74653,8 @@
       "time": "2026-12-05T14:00:00+01:00",
       "day": "Saturday",
       "hour": 14,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72533,8 +74668,8 @@
       "time": "2026-12-05T15:00:00+01:00",
       "day": "Saturday",
       "hour": 15,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72548,8 +74683,8 @@
       "time": "2026-12-05T16:00:00+01:00",
       "day": "Saturday",
       "hour": 16,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72563,8 +74698,8 @@
       "time": "2026-12-05T17:00:00+01:00",
       "day": "Saturday",
       "hour": 17,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -72578,6 +74713,21 @@
       "time": "2026-12-05T18:00:00+01:00",
       "day": "Saturday",
       "hour": 18,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T19:00:00+01:00",
+      "day": "Saturday",
+      "hour": 19,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 1.6,
@@ -72891,7 +75041,7 @@
         },
         "runs": [
          {
-          "text": "Snow from 19:00, about 5 cm."
+          "text": "Snow from 20:00, about 3 cm."
          }
         ]
        },
@@ -72929,7 +75079,7 @@
             },
             "runs": [
              {
-              "text": "22"
+              "text": "23"
              }
             ]
            },
@@ -73038,7 +75188,7 @@
             },
             "runs": [
              {
-              "text": "01"
+              "text": "02"
              }
             ]
            },
@@ -73147,7 +75297,7 @@
             },
             "runs": [
              {
-              "text": "04"
+              "text": "05"
              }
             ]
            },
@@ -73256,67 +75406,77 @@
             },
             "runs": [
              {
-              "text": "07"
+              "text": "08"
              }
             ]
            },
            {
             "t": "icon",
             "id": "n23",
-            "name": "moon",
+            "name": "cloud",
             "ops": [
              {
               "op": "path",
               "d": [
                [
                 "M",
-                12,
-                3
+                17.5,
+                19
+               ],
+               [
+                "L",
+                9,
+                19
                ],
                [
                 "C",
-                9.515,
-                5.485,
-                9.515,
-                9.515,
-                12,
-                12
+                5.396,
+                18.999,
+                2.381,
+                16.261,
+                2.034,
+                12.674
                ],
                [
                 "C",
-                14.485,
-                14.485,
-                18.515,
-                14.485,
-                21,
-                12
+                1.687,
+                9.086,
+                4.121,
+                5.822,
+                7.659,
+                5.13
                ],
                [
                 "C",
-                21,
-                16.971,
-                16.971,
-                21,
-                12,
-                21
+                11.196,
+                4.438,
+                14.68,
+                6.546,
+                15.71,
+                10
+               ],
+               [
+                "L",
+                17.5,
+                10
                ],
                [
                 "C",
-                7.029,
-                21,
-                3,
-                16.971,
-                3,
-                12
+                19.985,
+                10,
+                22,
+                12.015,
+                22,
+                14.5
                ],
                [
                 "C",
-                3,
-                7.029,
-                7.029,
-                3,
-                12,
-                3
+                22,
+                16.985,
+                19.985,
+                19,
+                17.5,
+                19
                ],
                [
                 "Z"

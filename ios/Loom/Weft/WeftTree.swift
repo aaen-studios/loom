@@ -1517,6 +1517,35 @@ struct WInput: Equatable, Sendable {
     var accept = ""
     var multiple = false
     var files: [JSON] = []
+    /// A date's `min` and `max` as ISO writes them, and whether it picks two days, the
+    /// range's `from` and `to` (docs/weft-ir.md, "Pressing").
+    var least = ""
+    var most = ""
+    var span = false
+    var from = ""
+    var to = ""
+}
+
+/// What a table the person changes does with a change (docs/weft-ir.md, "Tables"): its
+/// logic's handler hears it, or else the view's `rows` action writes it.
+struct WTableEdit: Equatable, Sendable {
+    var handler: String?
+}
+
+/// A cell's field: the row it changes, by its `id` (null in the row that adds one), and
+/// the column; or the × that deletes the row.
+struct WEdit: Equatable, Sendable {
+    var row: JSON
+    var field: String
+    var delete: Bool
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        row = v["row"]
+        field = v["field"].text
+        delete = v["delete"].bool == true
+        if field.isEmpty && !delete { return nil }
+    }
 }
 
 /// What a box takes dropped on it, or picked with a tap of it (docs/weft-ir.md,
@@ -1589,6 +1618,11 @@ struct WSelect: Equatable, Sendable {
     var value: String
     var options: [WOption]
     var segmented: Bool
+    /// Round marks, one under the other; or check boxes, whose value is a list.
+    var radio = false
+    var checks = false
+    /// The options ticked, for check boxes.
+    var many: [String] = []
 }
 
 /// What a node is, with what's its own.
@@ -1598,7 +1632,7 @@ enum WKind: Equatable, Sendable {
     case img(WImg)
     case draw(WDraw)
     case chart(WChart)
-    case table(cols: Int, rows: [WRow], sticky: Bool, mins: [Double])
+    case table(cols: Int, rows: [WRow], sticky: Bool, mins: [Double], edit: WTableEdit? = nil)
     case input(WInput)
     case select(WSelect)
     case toggle(name: String, value: Bool, runs: [WRun])
@@ -1654,6 +1688,8 @@ struct WNode: Equatable, Sendable, Identifiable {
     var fx: WPressFx?
     /// What it takes dropped on it, or picked with a tap of it, a box's.
     var drop: WDrop?
+    /// What it changes in a table's cell, or the row it deletes.
+    var edit: WEdit?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1713,16 +1749,22 @@ struct WNode: Equatable, Sendable, Identifiable {
             }
             // Each column's least width, when it scrolls sideways once they don't fit.
             let mins = v["scroll"].string == "x" ? v["mins"].array.map { max($0.double ?? 0, 0) } : []
-            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins)
+            var edit: WTableEdit?
+            if case .object = v["edit"] { edit = WTableEdit(handler: v["edit"]["handler"].string) }
+            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins, edit: edit)
         case "input":
             let k = v["kind"].string ?? "text"
-            // A file field's value is its files, not words.
+            let span = v["range"].bool == true
+            // A file field's value is its files, not words, and a date range's its two ends.
             let files = k == "file" ? v["value"].array.filter { !$0["file"].text.isEmpty } : []
-            kind = .input(WInput(kind: k, name: v["name"].text, value: k == "file" ? "" : plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1),
-                                 accept: v["accept"].text, multiple: v["multiple"].bool == true, files: files))
+            kind = .input(WInput(kind: k, name: v["name"].text, value: k == "file" || span ? "" : plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1),
+                                 accept: v["accept"].text, multiple: v["multiple"].bool == true, files: files,
+                                 least: v["min"].string ?? "", most: v["max"].string ?? "", span: span, from: v["value"]["from"].text, to: v["value"]["to"].text))
         case "select":
             let options = v["options"].array.map { WOption(value: plain($0["value"]), label: $0["label"].string ?? plain($0["value"]), raw: $0["value"]) }
-            kind = .select(WSelect(name: v["name"].text, value: plain(v["value"]), options: options, segmented: v["style"].string == "segmented"))
+            let style = v["style"].string
+            kind = .select(WSelect(name: v["name"].text, value: style == "checks" ? "" : plain(v["value"]), options: options, segmented: style == "segmented",
+                                   radio: style == "radio", checks: style == "checks", many: v["value"].array.map(plain)))
         case "toggle":
             kind = .toggle(name: v["name"].text, value: v["value"].bool == true, runs: WRun.all(v["runs"]))
         case "tabs":
@@ -1752,7 +1794,8 @@ struct WNode: Equatable, Sendable, Identifiable {
                      on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 },
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
-                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]))
+                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]),
+                     edit: WEdit(v["edit"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.
@@ -1760,10 +1803,16 @@ struct WNode: Equatable, Sendable, Identifiable {
         switch kind {
         case .input(let i) where !i.name.isEmpty && i.kind == "checkbox": out.append(WField(node: id, name: i.name, start: .bool(i.value == "true")))
         case .input(let i) where !i.name.isEmpty && i.kind == "file": out.append(WField(node: id, name: i.name, start: .array(i.files)))
+        case .input(let i) where !i.name.isEmpty && i.span:
+            out.append(WField(node: id, name: i.name, start: i.from.isEmpty && i.to.isEmpty ? .null : ["from": JSON(i.from), "to": JSON(i.to)]))
         case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
+        case .select(let s) where !s.name.isEmpty && s.checks:
+            out.append(WField(node: id, name: s.name, start: .array(s.options.filter { s.many.contains($0.value) }.map(\.raw))))
+        case .select(let s) where !s.name.isEmpty && s.radio:
+            out.append(WField(node: id, name: s.name, start: s.options.first { $0.value == s.value }?.raw ?? .null))
         case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
         case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))
-        case .table(_, let rows, _, _):
+        case .table(_, let rows, _, _, _):
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.fields(&out) }
         default: break
         }
@@ -1773,7 +1822,7 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// Calls `see` with this node and each inside it, cells' too.
     func walk(_ see: (WNode) -> Void) {
         see(self)
-        if case .table(_, let rows, _, _) = kind {
+        if case .table(_, let rows, _, _, _) = kind {
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.walk(see) }
         }
         for k in c { k.walk(see) }
@@ -1864,8 +1913,13 @@ func replyLines(_ fields: [(String, JSON)]) -> String {
         case .bool(true): said = "yes"
         case .bool(false): said = "no"
         case .null: said = ""
-        // A file field's files, by name.
-        case .array(let files): said = files.map { $0["name"].string ?? "file" }.joined(separator: ", ")
+        // A list's picks, "Vegetarian, Nut allergy", a file field's files by name, and a
+        // range's two days.
+        case .array(let list): said = list.map { item -> String in
+            if case .object = item { return item["name"].string ?? "file" }
+            return plain(item)
+        }.joined(separator: ", ")
+        case .object where !v["from"].isNull || !v["to"].isNull: said = "\(v["from"].text) – \(v["to"].text)"
         default: said = plain(v)
         }
         return "\(name): \(said)"

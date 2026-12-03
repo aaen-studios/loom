@@ -19,6 +19,8 @@ struct WeftBlock: View {
     var picked: WeftPicked?
     /// What its sounds go by here (`WeftAudio.key`): "" where it can't sound.
     var key = ""
+    /// What the instance said was wrong with a form sent from here.
+    var invalid: WeftInvalid?
     var act: (WAct) -> Void
 
     @State private var ui = WeftUi()
@@ -89,6 +91,8 @@ struct WeftBlock: View {
         .focusEffectDisabled()
         .focused($keysOn)
         .onKeyPress(phases: [.down, .repeat, .up]) { k in keyPressed(k, keyed) }
+        .onAppear { ui.refusal(invalid) }
+        .onChange(of: invalid) { _, r in ui.refusal(r) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(view.title)
     }
@@ -226,6 +230,8 @@ struct WCtx {
     /// view's (`root`).
     var turn = 0
     var space = WCtx.root
+    /// What the table it's in does with a change to a cell, for a cell's field.
+    var edits: WTableEdit?
 
     static let root = "weft-root"
     static func space(_ id: String) -> String { "weft-layout-\(id)" }
@@ -248,6 +254,7 @@ struct WCtx {
                 case "checked": holds = holds && checked
                 case "open": holds = holds && open
                 case "current": holds = holds && n.step.map { heads[$0.seq] == $0.at } == true
+                case "invalid": holds = holds && ui.errors[n.id] != nil
                 default: holds = false
                 }
             }
@@ -266,7 +273,8 @@ struct WCtx {
             s.p = [12, 12, 12, 12]
             s.r = [8, 8, 8, 8]
         case .input(let i):
-            if n.s == WStyle() && !["checkbox", "range", "color"].contains(i.kind) {
+            // A table's cell field shows as the cell's words.
+            if n.s == WStyle() && n.edit == nil && !["checkbox", "range", "color"].contains(i.kind) {
                 s.h = i.kind == "area" ? nil : .px(34)
                 s.p = i.kind == "area" ? [8, 12, 8, 12] : [0, 12, 0, 12]
                 s.bw = [1, 1, 1, 1]
@@ -304,9 +312,10 @@ struct WCtx {
             s.h = .px(ch.kind == "sparkline" && n.s.h == nil ? 32 : 200)
         case .select(let sel) where sel.segmented || sel.options.count <= 1:
             s.w = .full
-        case .select:
-            // Its style is the field's box, as an input's is; with none, a field's.
-            if n.s == WStyle() {
+        case .select(let sel):
+            // Its style is the field's box, as an input's is; with none, a field's. A
+            // table's cell shows its words, and a radio or check list is a column.
+            if n.s == WStyle(), n.edit == nil, !sel.radio, !sel.checks {
                 s.h = .px(34)
                 s.p = [0, 12, 0, 12]
                 s.bw = [1, 1, 1, 1]
@@ -938,10 +947,16 @@ struct WContent: View {
             .accessibilityHidden(d.icon && node.label == nil)
         case .chart(let ch):
             WChartView(id: node.id, ch: ch, theme: ctx.theme, ui: ctx.ui)
-        case .table(let cols, let rows, let sticky, let mins):
-            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, mins: mins, s: s, ctx: ctx)
+        case .table(let cols, let rows, let sticky, let mins, let edit):
+            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, mins: mins, edit: edit, s: s, ctx: ctx)
+        case .input where node.edit != nil, .select where node.edit != nil:
+            WCellField(node: node, ctx: ctx)
+        case .input(let i) where WeftDates.kinds.contains(i.kind):
+            WDateView(node: node, input: i, ctx: ctx)
         case .input(let i):
             WInputView(node: node, input: i, ctx: ctx)
+        case .select(let sel) where sel.radio || sel.checks:
+            WChoicesView(node: node, sel: sel, ctx: ctx)
         case .select(let sel):
             WSelectView(node: node, sel: sel, ctx: ctx)
         case .toggle(_, let value, let runs):
@@ -1027,6 +1042,11 @@ struct WBoxView: View {
                     WNodeView(node: k, ctx: ctx)
                         .zIndex(k.s.z ?? 0)
                         .layoutValue(key: WItemKey.self, value: items[i].0)
+                    // What's wrong with a field a form was refused for, under it.
+                    if let words = ctx.ui.errors[k.id] {
+                        WErrorLine(words: words)
+                            .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.w = .full; return it }())
+                    }
                 }
             }
         }
@@ -1267,6 +1287,8 @@ struct WTableView: View {
     let rows: [WRow]
     let sticky: Bool
     let mins: [Double]
+    /// What a change to one of its cells does, for a table the person changes.
+    let edit: WTableEdit?
     let s: WStyle
     let ctx: WCtx
 
@@ -1325,7 +1347,11 @@ struct WTableView: View {
     private func cellView(_ cell: WCell, key: String) -> some View {
         let cs = cellStyle(cell)
         let n = WNode(id: key, kind: .box(heading: 0, role: "", form: nil), s: cs, v: [], c: cell.c)
-        let inner = ctx.inner(n, cs)
+        let inner = {
+            var i = ctx.inner(n, cs)
+            i.edits = edit
+            return i
+        }()
         let face = WBoxView(node: n, s: cs, ctx: inner)
             .modifier(WChrome(s: cs, theme: ctx.theme, fg: inner.text.fg, padded: false, id: key, tip: nil, ui: ctx.ui))
         if let field = cell.sort {
@@ -1444,16 +1470,16 @@ struct WInputView: View {
                     .onChange(of: text) { _, v in heard(v) }
             }
         default:
-            let hint = input.placeholder.isEmpty ? (input.kind == "date" ? "YYYY-MM-DD" : input.kind == "time" ? "HH:MM" : "") : input.placeholder
             WeftLeafLayout(least: 0, flexible: true) {
                 HStack(spacing: 6) {
                     if input.kind == "search" {
                         Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(P.ink3)
                     }
-                    TextField(hint, text: $text)
+                    TextField(input.placeholder, text: $text)
                         .font(weftFont(t.size, t.weight, mono: t.mono))
                         .foregroundStyle(t.fg)
-                        .keyboardType(input.kind == "number" ? .decimalPad : .default)
+                        .keyboardType(Self.keyboard(input.kind))
+                        .textContentType(Self.content(input.kind))
                         .textInputAutocapitalization(input.kind == "text" ? .sentences : .never)
                         .autocorrectionDisabled(input.kind != "text")
                         .submitLabel(input.kind == "search" ? .search : .done)
@@ -1462,6 +1488,28 @@ struct WInputView: View {
                 }
                 .frame(maxHeight: .infinity)
             }
+        }
+    }
+
+    /// The keyboard a field's kind types with: digits for a number, and the phone's own for
+    /// an email, a phone number and a web address.
+    static func keyboard(_ kind: String) -> UIKeyboardType {
+        switch kind {
+        case "number": return .decimalPad
+        case "email": return .emailAddress
+        case "tel": return .phonePad
+        case "url": return .URL
+        default: return .default
+        }
+    }
+
+    /// What the phone may fill a field of `kind` in with.
+    static func content(_ kind: String) -> UITextContentType? {
+        switch kind {
+        case "email": return .emailAddress
+        case "tel": return .telephoneNumber
+        case "url": return .URL
+        default: return nil
         }
     }
 
@@ -1861,7 +1909,7 @@ struct WeftInChat: View {
         let key = WeftAudio.key(message, view.id)
         VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             VStack(alignment: .leading, spacing: 0) {
-                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key) { a in
+                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key, invalid: model.weft.invalid[WeftState.key(message, view.id)]) { a in
                     session.viewAct(message: message, view: view.id, a)
                 }
                 // What its data from outside waits on hangs from its bottom edge, one at a time.

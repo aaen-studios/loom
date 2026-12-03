@@ -220,7 +220,15 @@ function view() {
         a[k] = plain(record(v));
       } else if (typeof v === "function") {
         const id = "h" + nextHandler++;
-        handlers.set(id, { fn: v, press: PRESSES.has(k) });
+        let fn = v;
+        // A table's onEdit hears (row, field, value) and its onDelete the row: the
+        // instance sends {row, field, value}, the row by its id or its place.
+        if (type === "table" && (k === "onEdit" || k === "onDelete")) {
+          const rows = Array.isArray(p.data) ? p.data : [];
+          const rowOf = (r) => rows.find((x, i) => (x && typeof x === "object" && x.id !== undefined ? x.id : i) === r) ?? r ?? null;
+          fn = k === "onEdit" ? (e) => v(rowOf(e && e.row), e && e.field, e && e.value) : (e) => v(rowOf(e && e.row));
+        }
+        handlers.set(id, { fn, press: PRESSES.has(k) || k === "onEdit" || k === "onDelete" });
         a[k] = { $h: id };
       } else if (k === "style" && v && typeof v === "object") {
         a[k] = css(v);

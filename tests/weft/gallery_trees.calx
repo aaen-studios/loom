@@ -30,10 +30,11 @@ const GALLERY: str = "design/weft/gallery"
 const LONG: u32 = 600000
 
 // The rows of the tables the gallery's live views bind: live's orders,
-// dashboard's sales and kanban's trip_tasks.
+// dashboard's sales, kanban's trip_tasks, and the groceries example's table.
 const TASKS: str = #"{"table":"trip_tasks","rows":[{"task":"Book the cabin","who":"Elliot","state":"done"},{"task":"Rent a car","who":"Ola","state":"doing"},{"task":"Buy firewood","who":"Ola","state":"todo"},{"task":"Plan the hike","who":"Kari","state":"todo"}]}"#
 const SALES: str = #"{"table":"sales","rows":[{"day":"2026-11-23","region":"EU","channel":"Web","total":41200,"refund":0},{"day":"2026-11-23","region":"US","channel":"Shop","total":28800,"refund":1200},{"day":"2026-11-24","region":"EU","channel":"Web","total":43900,"refund":0},{"day":"2026-11-24","region":"US","channel":"Web","total":30100,"refund":900},{"day":"2026-11-25","region":"EU","channel":"Shop","total":29800,"refund":0},{"day":"2026-11-25","region":"US","channel":"Web","total":23500,"refund":2800},{"day":"2026-11-26","region":"EU","channel":"Web","total":47100,"refund":0},{"day":"2026-11-26","region":"US","channel":"Shop","total":31900,"refund":0},{"day":"2026-11-27","region":"EU","channel":"Web","total":45600,"refund":600},{"day":"2026-11-27","region":"US","channel":"Web","total":36200,"refund":0}]}"#
 const ROWS: str = #"{"table":"orders","rows":[{"day":"2026-11-24","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-11-25","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-11-26","customer":"Nord","region":"EU","total":120,"status":"new"},{"day":"2026-11-27","customer":"Brisk","region":"US","total":640,"status":"shipped"},{"day":"2026-11-28","customer":"Halden","region":"EU","total":310,"status":"new"},{"day":"2026-11-29","customer":"Vega","region":"US","total":780,"status":"shipped"}]}"#
+const GROCERIES: str = #"{"table":"groceries","rows":[{"item":"Apples","qty":6,"aisle":"Fruit","got":true},{"item":"Milk","qty":2,"aisle":"Dairy","got":false},{"item":"Sourdough","qty":1,"aisle":"Bakery","got":false},{"item":"Oats","qty":1,"aisle":"Dry goods","got":false}]}"#
 
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
     loop {
@@ -150,6 +151,8 @@ fn run(i: Instance, out: String) ! Error {
     _ = try say(mut app, chat.copy(), String("t_4"), "/mcp write_rows {SALES}")
     _ = try say(mut app, chat.copy(), String("t_5"), String(#"/mcp create_table {"table":"trip_tasks","description":"A trip's tasks: task, who, state."}"#))
     _ = try say(mut app, chat.copy(), String("t_6"), "/mcp write_rows {TASKS}")
+    _ = try say(mut app, chat.copy(), String("t_7"), String(#"/mcp create_table {"table":"groceries","description":"Groceries: item, qty, aisle, got."}"#))
+    _ = try say(mut app, chat.copy(), String("t_8"), "/mcp write_rows {GROCERIES}")
     var names = List<String>()
     for name in try fs.list(GALLERY) {
         if name.ends_with(".weft") { names.push(name.copy()) }

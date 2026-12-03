@@ -16,6 +16,7 @@ import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
 import shared.weft.sound
+import shared.weft.fields as wf
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
@@ -1114,12 +1115,14 @@ pub fn nodes_in(j: Json, out: mut List<Json>) {
 // field would hold it, or none for words a toggle or a checkbox can't be.
 fn field_value(field: Json, said: String) -> Json? {
     let t = str_at(field.copy(), "t") ?? String()
-    let kind = str_at(field, "kind") ?? String()
+    let kind = str_at(field.copy(), "kind") ?? String()
     if t == "toggle" or kind == "checkbox" {
         if said == "yes" { return some(Json.Bool(true)) }
         if said == "no" { return some(Json.Bool(false)) }
         return none
     }
+    // A list of picks, or a range's two days.
+    if let v = wf.from_words(field, said.copy()) { return some(v) }
     if kind == "number" or kind == "range" {
         if let n = f64.parse(said.copy()) { return some(Json.Float(n)) }
     }
@@ -1172,6 +1175,103 @@ pub fn answered_by_words(view: Json, text: String) -> (String, Json)? {
         if fits { return some((str_at(n, "id") ?? String(), values.done())) }
     }
     return none
+}
+
+// The fields of the form `form` in `tree` that `values` (by each field's name, as
+// an app sends them) doesn't pass, each by its node's id with the words the
+// person reads under it (docs/weft-spec.md, "Forms"): an empty object when every
+// one passes, or when there's no such form. The instance checks a form so before
+// it takes its answer, wakes its agent or runs its onSubmit.
+pub fn form_errors(tree: Json, form: String, values: Json) -> Json {
+    var out = Obj.new()
+    let f = node_in(tree, form) else return out.done()
+    if at(f.copy(), "form") == Json.Null { return out.done() }
+    var inside = List<Json>()
+    nodes_in(at(f, "c"), mut inside)
+    for n in inside {
+        let t = str_at(n.copy(), "t") ?? String()
+        if t != "input" and t != "select" and t != "toggle" { continue }
+        // A field the person can't change isn't checked, as HTML leaves it.
+        if bool_at(n.copy(), "disabled") == some(true) { continue }
+        let name = str_at(n.copy(), "name") else continue
+        let v = values.get(name) ?? Json.Null
+        let words = wf.problem(n.copy(), v)
+        if words.len() > 0 { out.m.insert(str_at(n, "id") ?? String(), Json.Str(words)) }
+    }
+    return out.done()
+}
+
+// What a refused form says to the device that sent it, with view.invalid.
+pub const INVALID: str = "Some of the form's fields aren't right."
+
+// The frame that tells the device that sent a form which of its fields aren't
+// right (protocol.md, "Views"): `view.invalid`, its view by `message` and `view`
+// (or `app`), the form's `node`, and `errors`, each wrong field's words by its id.
+pub fn invalid_frame(args: Json, errors: Json) -> Json {
+    var o = Obj.new().s("t", String("view.invalid"))
+    if let app = str_at(args.copy(), "app") { o = o.s("app", app) }
+    o = o.s("message", str_at(args.copy(), "message") ?? String()).s("view", str_at(args.copy(), "view") ?? String())
+    return o.s("node", str_at(args, "node") ?? String()).j("errors", errors).done()
+}
+
+// The table node in `tree` that holds the node `id` in one of its cells.
+fn table_of(tree: Json, id: String) -> Json? {
+    var all = List<Json>()
+    nodes_in(tree, mut all)
+    for n in all {
+        if str_at(n.copy(), "t") != some(String("table")) { continue }
+        if node_in(at(n.copy(), "rows"), id.copy()) != none { return some(n.copy()) }
+    }
+    return none
+}
+
+// The rows action a person's change to a table's cell makes (docs/weft-spec.md,
+// "Tables"): the field `node` of `view`'s tree, which a table that edits drew in a
+// cell, set to `value`, as `{table, set, where}`, or `{table, set}` from its empty
+// row, which adds one. Or why it can't be: a node that isn't a cell's field, a
+// table that hears its changes by its logic, or a value its field can't hold.
+pub fn cell_write(view: Json, node: String, value: Json) -> (Json, String) {
+    let tree = at(view, "tree")
+    let f = node_in(tree.copy(), node.copy()) else return (Json.Null, "There's no {node} in that view.")
+    let edit = at(f.copy(), "edit")
+    let field = str_at(edit.copy(), "field") else return (Json.Null, "{node} isn't a field in a table's cell.")
+    let t = table_of(tree, node.copy()) else return (Json.Null, "{node} isn't in a table.")
+    let table = str_at(at(t, "edit"), "table") else return (Json.Null, String("That table hears its changes by its logic."))
+    let kind = str_at(f.copy(), "kind") ?? String()
+    var v = value.copy()
+    if kind == "number" {
+        if let s = value.as_str() {
+            let typed = s.trim().replace(",", ".")
+            if typed.len() > 0 {
+                let n = f64.parse(typed) else return (Json.Null, "\"{s}\" isn't a number.")
+                v = if n == n.floor() and n.abs() < 1.0e15 { Json.Int(i64.saturate(n)) } else { Json.Float(n) }
+            } else {
+                v = Json.Null
+            }
+        }
+    }
+    if kind == "checkbox" and v.as_bool() == none { return (Json.Null, String("A check box is true or false.")) }
+    let wrong = wf.problem(f.copy(), v.copy())
+    if wrong.len() > 0 { return (Json.Null, "{field}: {wrong}") }
+    let row = at(edit, "row")
+    var set = Obj.new()
+    set.m.insert(field.copy(), v.copy())
+    if row == Json.Null {
+        if v == Json.Null or v == Json.Str(String()) { return (Json.Null, String("An empty row isn't added.")) }
+        return (Obj.new().s("table", table).j("set", set.done()).done(), String())
+    }
+    return (Obj.new().s("table", table).j("set", set.done()).j("where", Obj.new().j("id", row).done()).done(), String())
+}
+
+// What a view's logic hears from a cell's field or a row's × (`node`, given
+// `value`): `{row, field, value}`, or `{row}` for a delete; none for any other node.
+pub fn edit_heard(tree: Json, node: String, value: Json) -> Json? {
+    let n = node_in(tree, node) else return none
+    let edit = at(n, "edit")
+    if edit == Json.Null { return none }
+    if bool_at(edit.copy(), "delete") == some(true) { return some(Obj.new().j("row", at(edit, "row")).done()) }
+    let field = str_at(edit.copy(), "field") else return none
+    return some(Obj.new().j("row", at(edit, "row")).s("field", field).j("value", value).done())
 }
 
 // What an answer locks, as `answered` keeps it.
@@ -1734,4 +1834,76 @@ fn a_move_that_changes_only_what_s_drawn_is_told_apart() {
     let field = merge(had.copy(), Obj.new().j("tree", parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"input","id":"n2","value":"1"}]}"#))!).done())
     assert(not only_drawn(field.copy(), merge(field, Obj.new().j("tree", valued).done())))
     assert(not only_drawn(had.copy(), merge(had.copy(), Obj.new().s("title", String("New")).done())))
+}
+
+// The id of the first node in `view`'s tree that's a `t` named `name`.
+fn id_named(view: Json, t: str, name: str) -> String {
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all {
+        if str_at(n.copy(), "t") == some(String(t)) and str_at(n.copy(), "name") == some(String(name)) { return str_at(n, "id") ?? String() }
+    }
+    return String()
+}
+
+@test
+fn a_form_is_checked_before_its_sent() {
+    let src = String(#"<view><form action="agent"><input type="email" name="email" required /><input type="number" name="guests" min="1" max="8" /><radio name="room" required error="Pick a room"><option>Single</option><option>Double</option></radio><select name="diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><button type="submit">Book</button></form></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    var all = List<Json>()
+    nodes_in(at(m.view.copy(), "tree"), mut all)
+    var form = String()
+    for n in all {
+        if at(n.copy(), "form") != Json.Null { form = str_at(n, "id") ?? String() }
+    }
+    let wrong = parse(#"{"email": "ingrid.berg@gmail", "guests": "9", "room": null, "diet": ["Vegetarian"]}"#)!
+    let errors = form_errors(at(m.view.copy(), "tree"), form.copy(), wrong)
+    let email = id_named(m.view.copy(), "input", "email")
+    let room = id_named(m.view.copy(), "select", "room")
+    assert(errors.get(email.copy()) == some(Json.Str(String("Not an email address"))), "{errors}")
+    assert(errors.get(room.copy()) == some(Json.Str(String("Pick a room"))), "{errors}")
+    assert("{errors}".contains("At most 8") and "{errors}".contains(email.copy()), "{errors}")
+    let right = parse(#"{"email": "ingrid@berg.no", "guests": 3, "room": "Double", "diet": []}"#)!
+    assert("{form_errors(at(m.view.copy(), "tree"), form, right)}" == "\{\}")
+}
+
+@test
+fn a_cells_change_is_the_rows_it_writes() {
+    let rows = Obj.new().j("items", Json.Array([Obj.new().i("id", 7).s("item", String("Bread")).i("qty", 1).s("aisle", String("Bakery")).done()])).done()
+    let src = String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item qty aisle" edit="item qty aisle" options={{"aisle": ["Fruit", "Bakery"]}} add delete /></view>"#)
+    let m = made(Obj.new().s("source", src).j("data", rows).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    var all = List<Json>()
+    nodes_in(at(m.view.copy(), "tree"), mut all)
+    var qty = String()
+    var adds = String()
+    var aisle = String()
+    for n in all {
+        let field = str_at(at(n.copy(), "edit"), "field") ?? String()
+        let row = at(at(n.copy(), "edit"), "row")
+        if field == "qty" and row == Json.Int(7) { qty = str_at(n.copy(), "id") ?? String() }
+        if field == "item" and row == Json.Null { adds = str_at(n.copy(), "id") ?? String() }
+        if field == "aisle" and row == Json.Int(7) { aisle = str_at(n.copy(), "id") ?? String() }
+    }
+    let (change, why) = cell_write(m.view.copy(), qty.copy(), Json.Str(String("3")))
+    assert(why.len() == 0 and "{change}" == #"{"table":"groceries","set":{"qty":3},"where":{"id":7}}"#, "{change} {why}")
+    let (added, why2) = cell_write(m.view.copy(), adds.copy(), Json.Str(String("Apples")))
+    assert(why2.len() == 0 and "{added}" == #"{"table":"groceries","set":{"item":"Apples"}}"#, "{added} {why2}")
+    let (_, empty) = cell_write(m.view.copy(), adds, Json.Str(String()))
+    assert(empty.contains("empty row"), empty)
+    let (_, not_one) = cell_write(m.view.copy(), aisle, Json.Str(String("Garden")))
+    assert(not_one.contains("Not one of its choices"), not_one)
+    let (_, words) = cell_write(m.view.copy(), qty.copy(), Json.Str(String("lots")))
+    assert(words.contains("isn't a number"), words)
+    assert("{edit_heard(at(m.view, "tree"), qty, Json.Int(4))}" == #"some({"row":7,"field":"qty","value":4})"#)
+}
+
+@test
+fn a_reply_line_reads_back_as_its_field() {
+    let src = String(#"<view><form><select name="Diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><input type="date" range name="Stay" /><button type="submit">Send</button></form></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    let (_, values) = answered_by_words(m.view, String("Diet: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22")) ?? (String(), Json.Null)
+    assert("{values}" == #"{"Diet":["Vegetarian","Nut allergy"],"Stay":{"from":"2026-12-19","to":"2026-12-22"}}"#, "{values}")
 }

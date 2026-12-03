@@ -134,16 +134,22 @@ pub const SOURCE: str = #"
       <text if="note" class="text-sm text-ink-3">{note}</text>
     </col>
     <box each="fields">
-      <toggle if="item.kind == 'toggle'" name="{item.name || item.label}" on={item.value}>{item.label}</toggle>
+      <toggle if="item.kind == 'toggle'" name="{item.name || item.label}" on={item.value} required={item.required == true}>{item.label}</toggle>
       <label if="item.kind != 'toggle'">{item.label}
-        <textarea if="item.kind == 'textarea'" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" rows="3" />
-        <select if="item.kind == 'select'" name="{item.name || item.label}" value="{item.value}">
+        <textarea if="item.kind == 'textarea'" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" rows="3" required={item.required == true} />
+        <select if="item.kind == 'select'" name="{item.name || item.label}" value="{item.value}" required={item.required == true}>
           <option each="item.options" as="option">{option}</option>
         </select>
         <segmented if="item.kind == 'segmented'" name="{item.name || item.label}" value="{item.value}">
           <option each="item.options" as="option">{option}</option>
         </segmented>
-        <input if="item.kind != 'textarea' && item.kind != 'select' && item.kind != 'segmented'" type="{item.kind || 'text'}" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" />
+        <radio if="item.kind == 'radio'" name="{item.name || item.label}" required={item.required == true}>
+          <option each="item.options" as="option">{option}</option>
+        </radio>
+        <select if="item.kind == 'checks'" multiple name="{item.name || item.label}" required={item.required == true}>
+          <option each="item.options" as="option">{option}</option>
+        </select>
+        <input if="item.kind != 'textarea' && item.kind != 'select' && item.kind != 'segmented' && item.kind != 'radio' && item.kind != 'checks'" type="{item.kind || 'text'}" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" required={item.required == true} />
       </label>
     </box>
     <button type="submit" variant="primary" class="self-end">{send}</button>

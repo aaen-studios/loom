@@ -19,6 +19,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{json, Value};
 
+use chrono::{Datelike as _, Timelike as _};
+
+use super::dates;
 use super::input::{self, Mods};
 use super::logic::{self, Follow, Push, Throttle};
 use super::paint::F as _;
@@ -33,6 +36,9 @@ use crate::app::Palette;
 use gpui_kit::assets::IconName as Ico;
 
 mod colour;
+
+/// The kinds of field drawn as a date or a time, with a picker.
+const DATED: [&str; 4] = ["date", "time", "datetime", "month"];
 
 /// loom's colours and the agent's, for a view's tokens.
 #[derive(Clone, Copy)]
@@ -397,6 +403,29 @@ pub struct Ui {
     /// The files picked here, by their SHA-256: where each is on this computer, which a
     /// file field draws a picture of small.
     local: HashMap<String, String>,
+    /// The fields of a refused form that aren't right, with their words, until each
+    /// changes; and which refusal they came from.
+    errors: HashMap<String, String>,
+    refused: u64,
+    /// The date or time field whose picker is open, and the month it shows.
+    picking: Option<(String, i32, u32)>,
+    /// A date range's start, picked, while its end waits.
+    starting: Option<(String, String)>,
+    /// Each date or time field's kind and whether it's a range, as drawn last, for
+    /// reading what's typed in it.
+    dates: HashMap<String, (String, bool)>,
+    /// The table cell being changed, by its field's node, drawn as its field; whether
+    /// it opened since it was drawn last, so it takes the keys; the choice under the
+    /// keys in a cell's select, and that select's focus.
+    cell: Option<String>,
+    cell_fresh: bool,
+    cell_pick: usize,
+    cell_focus: Option<FocusHandle>,
+    /// Each open cell's field: its table, what it started as, and how a change goes.
+    cells: HashMap<String, CellOf>,
+    /// Each table's cells the person changes, by their field's node, column and row,
+    /// in order, for the keys between them.
+    grids: HashMap<String, Vec<(String, usize, usize)>>,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -563,6 +592,21 @@ struct Ghost {
     start: Instant,
 }
 
+/// A table cell's field as it was drawn last, for its change.
+#[derive(Clone)]
+struct CellOf {
+    table: String,
+    kind: String,
+    start: String,
+    /// The table's onEdit, which hears the change in place of the write.
+    handler: Option<String>,
+    /// Whether it's in the empty row, which an empty field doesn't add.
+    adds: bool,
+    /// A list's options, by their value as words, with the value as it came (a number
+    /// stays one).
+    picks: Vec<(String, Value)>,
+}
+
 /// A select's open list: which select, the option the keys and the pointer are on, and
 /// its scroll, when it's long.
 struct OpenList {
@@ -640,6 +684,7 @@ pub struct WeftView {
     /// The message it's in, which its sounds go by with its id (`audio::key`); none
     /// where it can't sound.
     message: Option<String>,
+    invalid: Option<Arc<super::Invalid>>,
 }
 
 impl WeftView {
@@ -653,6 +698,13 @@ impl WeftView {
     /// the instance's `view.sound` for it.
     pub fn in_message(mut self, message: &str) -> WeftView {
         self.message = Some(message.to_string());
+        self
+    }
+
+    /// The fields of a form of it the instance refused (`view.invalid`), drawn with
+    /// their words under them until each changes.
+    pub fn invalid(mut self, invalid: Option<Arc<super::Invalid>>) -> WeftView {
+        self.invalid = invalid;
         self
     }
 
@@ -690,6 +742,7 @@ impl WeftView {
             on_act,
             on_right: None,
             message: None,
+            invalid: None,
         }
     }
 }
@@ -740,6 +793,8 @@ struct Ctx {
     /// Where the nearest box around it that moves with `layout` shows this frame, or
     /// the view, which a node that moves with `layout` measures its place from.
     anchor: Rc<Cell<Option<Point<Pixels>>>>,
+    /// The table it's in, when the person changes its cells: its id, and how a change goes.
+    edits: Option<(String, Arc<super::TableEdit>)>,
 }
 
 /// The perspective a box gives what turns inside it: how far the eye is, in pixels,
@@ -795,6 +850,8 @@ struct Draw {
     /// The groups a node inside follows the hover of, noted as the nodes inside are
     /// built, before the group's own box is finished.
     groups: RefCell<HashSet<SharedString>>,
+    /// The fields of a refused form that aren't right yet, with their words.
+    errors: HashMap<String, String>,
 }
 
 impl RenderOnce for WeftView {
@@ -835,12 +892,19 @@ impl RenderOnce for WeftView {
                 .filter_map(|k| g.remove(&k).map(|v| (k.1, v)))
                 .collect()
         });
-        ui.update(cx, |u, _| {
+        // A new refusal's fields, until each changes.
+        let refused = self.invalid.clone();
+        let errors = ui.update(cx, |u, _| {
             u.act = Some(act);
             for (node, (files, local)) in given {
                 u.values.insert(node, Value::Array(files));
                 u.local.extend(local);
             }
+            if let Some(r) = refused.filter(|r| r.seq != u.refused) {
+                u.refused = r.seq;
+                u.errors = r.errors.clone();
+            }
+            u.errors.clone()
         });
         let width = match self.view.width {
             Width::Px(n) => n.min(self.room),
@@ -890,6 +954,7 @@ impl RenderOnce for WeftView {
             origin: origin.clone(),
             turn,
             groups: RefCell::default(),
+            errors,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -899,6 +964,7 @@ impl RenderOnce for WeftView {
             group: None,
             persp: None,
             anchor: origin.clone(),
+            edits: None,
         };
         let ui = d.ui.clone();
         ui.update(cx, |u, _| u.pics_drawn.clear());
@@ -1551,6 +1617,8 @@ impl Draw {
                     "hover" => state = Some("hover"),
                     "pressed" => state = Some("pressed"),
                     "group-hover" => state = Some("group-hover"),
+                    // A field of a refused form, until it changes.
+                    "invalid" => holds &= self.errors.contains_key(&n.id),
                     _ => holds = false,
                 }
             }
@@ -1616,6 +1684,7 @@ impl Draw {
             origin: self.origin.clone(),
             turn: self.turn,
             groups: RefCell::default(),
+            errors: self.errors.clone(),
         }
     }
 
@@ -1677,6 +1746,7 @@ impl Draw {
             } else {
                 ctx.anchor.clone()
             },
+            edits: ctx.edits.clone(),
         };
         // A node that leaves with an exit is drawn as it was, in what it took from
         // the boxes around it.
@@ -1692,6 +1762,9 @@ impl Draw {
         }
         if let Kind::Box { form: Some(f), .. } = &n.kind {
             inner.form = Some(f.clone());
+        }
+        if let Kind::Table { edit: Some(e), .. } = &n.kind {
+            inner.edits = Some((n.id.clone(), e.clone()));
         }
         Box::new(Look {
             base,
@@ -2154,8 +2227,49 @@ impl Draw {
         let mut out = Vec::with_capacity(kids.len());
         for k in kids {
             out.push(self.node(k, ctx, window, cx));
+            if let Some(line) = self.error_line(k) {
+                out.push(line);
+            }
         }
         out
+    }
+
+    /// The words under a field of a refused form that isn't right, after a small
+    /// alert, in `bad` (docs/weft-ir.md, "Forms").
+    fn error_line(&self, n: &Node) -> Option<AnyElement> {
+        if !matches!(
+            n.kind,
+            Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+        ) {
+            return None;
+        }
+        let words = self.errors.get(&n.id)?;
+        let (p, s) = (self.t.p, self.scale);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0 * s))
+                .text_size(px(12.0 * s))
+                .line_height(px(16.0 * s))
+                .text_color(p.bad)
+                .child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::CircleAlert)
+                        .size(px(13.0 * s))
+                        .text_color(p.bad),
+                )
+                .child(words.clone())
+                .into_any_element(),
+        )
+    }
+
+    /// A field changed: a refused form's words under it go.
+    fn field_changed(ui: &Entity<Ui>, id: &str, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if u.errors.remove(id).is_some() {
+                cx.notify();
+            }
+        });
     }
 
     #[inline(never)]
@@ -2478,9 +2592,29 @@ impl Draw {
 
     #[inline(never)]
     fn table(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
-        let Kind::Table { cols, rows, mins } = &n.kind else {
+        let Kind::Table {
+            cols, rows, mins, ..
+        } = &n.kind
+        else {
             return div().into_any_element();
         };
+        // Its cells the person changes, in order, for the keys between them.
+        if l.inner.edits.is_some() {
+            let mut grid = Vec::new();
+            for (y, row) in rows.iter().enumerate() {
+                for (x, cell) in row.iter().enumerate() {
+                    for k in &cell.c {
+                        if k.edit.as_ref().is_some_and(|e| e.field.is_some()) {
+                            grid.push((k.id.clone(), x, y));
+                        }
+                    }
+                }
+            }
+            let id = n.id.clone();
+            self.ui.update(cx, |u, _| {
+                u.grids.insert(id, grid);
+            });
+        }
         if !mins.is_empty() {
             return self.wide_table(n, rows, mins, l, window, cx);
         }
@@ -2640,6 +2774,354 @@ impl Draw {
             .into_any_element()
     }
 
+    /// Whether `n` is a field in a cell of a table the person changes.
+    fn in_cell(&self, n: &Node, l: &Look) -> bool {
+        l.outer.edits.is_some() && n.edit.as_ref().is_some_and(|e| e.field.is_some()) && !n.disabled
+    }
+
+    /// A field in a table's cell (docs/weft-ir.md, "Tables"): the cell's words until
+    /// it's pressed, then the field, written when the person leaves it or presses
+    /// Enter. Tab and Shift+Tab go across, Enter and the arrows down and up, and
+    /// Escape puts the cell back. A select's choices open under it.
+    #[inline(never)]
+    fn cell_field(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (p, s) = (self.t.p, self.scale);
+        let Some((table, edits)) = l.outer.edits.clone() else {
+            return div().into_any_element();
+        };
+        let (kind, value, placeholder, options, values) = match &n.kind {
+            Kind::Input {
+                kind,
+                value,
+                placeholder,
+                ..
+            } => (
+                kind.clone(),
+                value.clone(),
+                placeholder.clone(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            Kind::Select {
+                value,
+                options,
+                values,
+                ..
+            } => (
+                "select".to_string(),
+                value.clone(),
+                String::new(),
+                options.clone(),
+                values.clone(),
+            ),
+            _ => return div().into_any_element(),
+        };
+        let adds = n.edit.as_ref().is_some_and(|e| e.row.is_null());
+        let (open, fresh) = {
+            let u = self.ui.read(cx);
+            (u.cell.as_deref() == Some(n.id.as_str()), u.cell_fresh)
+        };
+        // What it shows: what was written last, until the tree has it or the wait for it
+        // is over.
+        self.follow(&n.id, &value, open, cx);
+        let now = match self.value_of(&n.id, Value::String(value.clone()), cx) {
+            Value::String(v) => v,
+            other => logic::plain(&other),
+        };
+        let info = CellOf {
+            table,
+            kind: kind.clone(),
+            start: value.clone(),
+            handler: edits.handler.clone(),
+            adds,
+            picks: options
+                .iter()
+                .map(|(words, _)| words.clone())
+                .zip(values)
+                .collect(),
+        };
+        let id = n.id.clone();
+        self.ui.update(cx, |u, _| {
+            u.cells.insert(id, info);
+        });
+        let words = if kind == "select" {
+            options
+                .iter()
+                .find(|(v, _)| *v == now)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| now.clone())
+        } else {
+            now.clone()
+        };
+        let words_of = |words: String| {
+            let empty = words.is_empty();
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .when(empty, |d| d.text_color(p.ink_3))
+                .child(if empty { placeholder.clone() } else { words })
+        };
+        let key = format!("{}-{}-cell", self.key, n.id);
+        if !open {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            let d = div()
+                .id(ElementId::Name(key.into()))
+                .flex()
+                .items_center()
+                .min_h(px(22.0 * s))
+                .rounded(px(4.0 * s))
+                .cursor(CursorStyle::IBeam)
+                .hover(move |d| d.bg(p.hover))
+                .child(words_of(words))
+                .on_click(move |_, _, cx| Draw::open_cell(&ui, &id, cx));
+            return d.into_any_element();
+        }
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        // The keys between cells come before the field can take them.
+        let keys = move |e: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            let k = &e.keystroke;
+            let back = k.modifiers.shift;
+            let step = match k.key.as_str() {
+                "escape" => None,
+                "enter" => Some((0, if back { -1 } else { 1 })),
+                "tab" => Some((if back { -1 } else { 1 }, 0)),
+                "up" => Some((0, -1)),
+                "down" => Some((0, 1)),
+                _ => return,
+            };
+            cx.stop_propagation();
+            Draw::close_cell(&ui, &id, step.is_some(), step, cx);
+        };
+        if kind == "select" {
+            let focus = self.ui.update(cx, |u, cx| {
+                u.cell_focus
+                    .get_or_insert_with(|| cx.focus_handle())
+                    .clone()
+            });
+            if fresh {
+                let at = options.iter().position(|(v, _)| *v == now).unwrap_or(0);
+                self.ui.update(cx, |u, _| {
+                    u.cell_fresh = false;
+                    u.cell_pick = at;
+                });
+                window.focus(&focus, cx);
+            }
+            let picking = self.ui.read(cx).cell_pick;
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            let choices: Vec<String> = options.iter().map(|(v, _)| v.clone()).collect();
+            // Its choices over the view under the cell, as a select's open list is
+            // (`select_list`): the one picked ticked, the one the keys or the pointer
+            // are on lit.
+            use crate::tokens::{radius, space};
+            let mut rows = div().flex().flex_col();
+            for (i, (v, label)) in options.iter().enumerate() {
+                let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.clone());
+                let moved = self.ui.clone();
+                let picked = v == now;
+                rows = rows.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-o{i}", self.key, n.id).into(),
+                        ))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(space::S))
+                        .px(px(space::M))
+                        .py(px(space::S))
+                        .rounded(px(radius::ROW))
+                        .cursor_pointer()
+                        .when(i == picking, |d| d.bg(p.active))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label.clone()),
+                        )
+                        .when(picked, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(p.ink_2)
+                                    .child(Icon::new(gpui_kit::assets::IconName::Check).xsmall()),
+                            )
+                        })
+                        .on_mouse_move(move |_, _, cx| {
+                            moved.update(cx, |u, cx| {
+                                if u.cell_pick != i {
+                                    u.cell_pick = i;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .on_click(move |_, _, cx| {
+                            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+                            Draw::close_cell(&ui, &id, true, None, cx);
+                        }),
+                );
+            }
+            let (out_ui, out_id) = (self.ui.clone(), n.id.clone());
+            let list = div()
+                .occlude()
+                .min_w(px(160.0 * s))
+                .max_w(px(360.0 * s))
+                .p(px(space::XS))
+                .flex()
+                .flex_col()
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line_strong)
+                .rounded(px(radius::CARD))
+                .shadow_lg()
+                .child(rows)
+                .on_mouse_down_out(move |_, _, cx| {
+                    Draw::close_cell(&out_ui, &out_id, false, None, cx)
+                });
+            let cell_box = Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(22.0 * s)));
+            let d = div()
+                .id(ElementId::Name(key.into()))
+                .track_focus(&focus)
+                .relative()
+                .flex()
+                .items_center()
+                .min_h(px(22.0 * s))
+                .child(words_of(words))
+                .child(
+                    div().absolute().top_0().left_0().child(
+                        deferred(
+                            anchored()
+                                .position_mode(AnchoredPositionMode::Local)
+                                .attach(cell_box, Anchor::BottomLeft)
+                                .anchor(Anchor::TopLeft)
+                                .offset(point(px(0.0), px(4.0)))
+                                .snap_to_window_with_margin(px(space::S))
+                                .child(list),
+                        )
+                        .with_priority(1),
+                    ),
+                )
+                .on_key_down(move |e: &KeyDownEvent, window, cx| {
+                    let k = e.keystroke.key.as_str();
+                    // The arrows go through its choices, Enter and Tab take the one
+                    // they're on.
+                    if k == "up" || k == "down" {
+                        cx.stop_propagation();
+                        let last = choices.len().saturating_sub(1);
+                        ui.update(cx, |u, cx| {
+                            u.cell_pick = if k == "up" {
+                                u.cell_pick.saturating_sub(1)
+                            } else {
+                                (u.cell_pick + 1).min(last)
+                            };
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    if k == "enter" || k == "tab" {
+                        let at = ui.read(cx).cell_pick;
+                        if let Some(v) = choices.get(at) {
+                            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+                        }
+                    }
+                    keys(e, window, cx)
+                });
+            return d.into_any_element();
+        }
+        let state = self.input(&n.id, &kind, &value, &placeholder, window, cx);
+        if fresh {
+            self.ui.update(cx, |u, _| u.cell_fresh = false);
+            state.update(cx, |st, cx| st.focus(window, cx));
+        }
+        let field = Input::new(&state)
+            .appearance(false)
+            .with_size(gpui_kit::component::Size::Small);
+        div()
+            .id(ElementId::Name(key.into()))
+            .flex()
+            .items_center()
+            .min_h(px(22.0 * s))
+            .capture_key_down(keys)
+            .child(div().flex_1().min_w_0().child(field))
+            .into_any_element()
+    }
+
+    /// Opens a table's cell for its change, as its field.
+    fn open_cell(ui: &Entity<Ui>, id: &str, cx: &mut App) {
+        let id = id.to_string();
+        ui.update(cx, |u, cx| {
+            u.inputs.remove(&id);
+            u.cell = Some(id);
+            u.cell_fresh = true;
+            cx.notify();
+        });
+    }
+
+    /// Closes the cell `id` is the field of: its change goes, with `keep`, as the
+    /// view's rows action or to its logic's onEdit; and with `step`, across or down,
+    /// the next cell that way opens.
+    fn close_cell(ui: &Entity<Ui>, id: &str, keep: bool, step: Option<(i32, i32)>, cx: &mut App) {
+        let (typed, info, act, next) = {
+            let u = ui.read(cx);
+            if u.cell.as_deref() != Some(id) {
+                return;
+            }
+            let typed = match u.inputs.get(id) {
+                Some(s) => s.read(cx).value().to_string(),
+                None => u.values.get(id).map(logic::plain).unwrap_or_default(),
+            };
+            let info = u.cells.get(id).cloned();
+            let next = step.and_then(|step| {
+                let grid = u.grids.get(&info.as_ref()?.table)?;
+                super::next_cell(grid, id, step)
+            });
+            (typed, info, u.act.clone(), next)
+        };
+        let id = id.to_string();
+        ui.update(cx, |u, cx| {
+            u.inputs.remove(&id);
+            u.cell = next.clone();
+            u.cell_fresh = next.is_some();
+            if let Some(n) = &next {
+                u.inputs.remove(n);
+            }
+            cx.notify();
+        });
+        let (Some(info), Some(act)) = (info, act) else {
+            return;
+        };
+        if !keep || typed == info.start || (info.adds && typed.trim().is_empty()) {
+            ui.update(cx, |u, _| {
+                u.values.remove(&id);
+            });
+            return;
+        }
+        // Shown as written until the tree has it.
+        Draw::set_value(ui, &id, Value::String(typed.clone()), cx);
+        Draw::sent(ui, &id, typed.clone(), cx);
+        let value = if info.kind == "select" {
+            info.picks
+                .iter()
+                .find(|(words, _)| *words == typed)
+                .map(|(_, raw)| raw.clone())
+                .unwrap_or(Value::String(typed))
+        } else {
+            logic::typed(&info.kind, &typed).unwrap_or(Value::String(typed))
+        };
+        act(
+            match &info.handler {
+                Some(h) => Act::event(&id, h, value),
+                None => Act::action("rows", value, &id),
+            },
+            cx,
+        );
+    }
+
     #[inline(never)]
     fn input_node(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         let Kind::Input {
@@ -2655,6 +3137,9 @@ impl Draw {
         if kind == "file" {
             return self.file_field(n, l, cx);
         }
+        if kind != "checkbox" && self.in_cell(n, &l) {
+            return self.cell_field(n, l, window, cx);
+        }
         // A check box is drawn alike locked or not, a locked one only showing; so is a
         // locked colour.
         if kind == "checkbox" {
@@ -2663,6 +3148,9 @@ impl Draw {
         if kind == "color" && n.disabled {
             self.colour_locked(&n.id, cx);
             return self.color_node(n, l, value, cx);
+        }
+        if DATED.contains(&kind.as_str()) {
+            return self.date_node(n, l, window, cx);
         }
         // Locked, as an answered view has it: what was sent, as words, or a range's
         // slider where it was left.
@@ -2718,6 +3206,721 @@ impl Draw {
         self.done(d, n, l)
     }
 
+    /// A date, a time, a date and time or a month (docs/weft-ir.md, "Fields"): its value
+    /// in the person's words, typed, or picked from a popover a press opens under it: a
+    /// month's grid, Monday first and today ringed, with the hours and minutes for a
+    /// time. A range picks its start, then its end, a band between them. Locked, it
+    /// shows its words.
+    #[inline(never)]
+    fn date_node(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Input {
+            kind,
+            value,
+            placeholder,
+            span,
+            ends,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (p, s) = (self.t.p, self.scale);
+        let today = chrono::Local::now().date_naive();
+        let tree = if *span {
+            json!({"from": ends.0, "to": ends.1})
+        } else {
+            Value::String(value.clone())
+        };
+        let key = format!("{}/words", n.id);
+        let typing = self
+            .ui
+            .read(cx)
+            .inputs
+            .get(&key)
+            .is_some_and(|st| st.focus_handle(cx).is_focused(window));
+        self.hears(n, kind, cx);
+        self.follow(&n.id, &logic::plain(&tree), typing, cx);
+        let now = if n.disabled {
+            tree
+        } else {
+            self.value_of(&n.id, tree, cx)
+        };
+        let shown = if *span {
+            let end = |k: &str| {
+                now.get(k)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            dates::span_words(&end("from"), &end("to"), today)
+        } else {
+            dates::words(kind, now.as_str().unwrap_or_default(), today)
+        };
+        let icon = if kind == "time" {
+            gpui_kit::assets::IconName::Clock
+        } else {
+            gpui_kit::assets::IconName::CalendarDays
+        };
+        let mark = gpui_kit::component::Icon::new(icon)
+            .size(px(14.0 * s))
+            .text_color(p.ink_3);
+        if n.disabled {
+            let empty = shown.is_empty();
+            let d = self
+                .start(&l)
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .cursor_default()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(empty, |d| d.text_color(p.ink_3))
+                        .child(if empty { placeholder.clone() } else { shown }),
+                )
+                .child(mark);
+            return self.done(d, n, l);
+        }
+        let state = self.input(&key, "text", &shown, placeholder, window, cx);
+        // Its words follow its value, unless the person is typing in them.
+        if !typing && state.read(cx).value().as_ref() != shown.as_str() {
+            state.update(cx, |st, cx| st.set_value(shown.clone(), window, cx));
+        }
+        let (id, info) = (n.id.clone(), (kind.clone(), *span));
+        self.ui.update(cx, |u, _| {
+            u.dates.insert(id, info);
+        });
+        // Where the field is, for the popover under it.
+        let spot = self
+            .ui
+            .read(cx)
+            .rails
+            .get(&n.id)
+            .cloned()
+            .unwrap_or_default();
+        let (id, keep) = (n.id.clone(), spot.clone());
+        self.ui.update(cx, |u, _| {
+            u.rails.entry(id).or_insert(keep);
+        });
+        let measured = spot.clone();
+        let open = self
+            .ui
+            .read(cx)
+            .picking
+            .as_ref()
+            .filter(|(id, _, _)| *id == n.id)
+            .map(|(_, y, m)| (*y, *m));
+        let (ui, id, start) = (self.ui.clone(), n.id.clone(), now.clone());
+        let starting = self
+            .ui
+            .read(cx)
+            .starting
+            .clone()
+            .filter(|(at, _)| *at == n.id)
+            .map(|(_, d)| d);
+        let inner = div()
+            .id(ElementId::Name(
+                format!("{}-{}-date", self.key, n.id).into(),
+            ))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
+                        IN_FIELD.with(|c| c.set(Some(e.position)))
+                    })
+                    .child(
+                        Input::new(&state)
+                            .appearance(false)
+                            .with_size(gpui_kit::component::Size::Small),
+                    ),
+            )
+            .child(mark)
+            .on_click(move |_, _, cx| {
+                // Opens at the month of its value, or this one.
+                let at = start
+                    .as_str()
+                    .or_else(|| start.get("from").and_then(Value::as_str))
+                    .and_then(|v| {
+                        dates::day(v)
+                            .map(|d| (d.year(), d.month()))
+                            .or(dates::month(v))
+                    })
+                    .unwrap_or((today.year(), today.month()));
+                let id = id.clone();
+                ui.update(cx, |u, cx| {
+                    u.picking = match &u.picking {
+                        Some((was, _, _)) if *was == id => None,
+                        _ => Some((id, at.0, at.1)),
+                    };
+                    u.starting = None;
+                    cx.notify();
+                });
+            });
+        let mut d = self
+            .start(&l)
+            .relative()
+            .flex()
+            .items_center()
+            .child(
+                canvas(move |b, _, _| measured.set(b), |_, _, _, _| ())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .child(inner);
+        if let Some((year, month)) = open {
+            let b = spot.get();
+            let panel = self.date_picker(n, &now, year, month, today, starting, spot.clone());
+            d = d.child(deferred(
+                anchored()
+                    .position(point(b.left(), b.bottom() + px(4.0 * s)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(panel),
+            ));
+        }
+        self.done(d, n, l)
+    }
+
+    /// A date's or a time's popover: the month's grid, the hours and minutes, or a
+    /// year's months, as its kind has it.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn date_picker(
+        &self,
+        n: &Node,
+        now: &Value,
+        year: i32,
+        month: u32,
+        today: chrono::NaiveDate,
+        starting: Option<String>,
+        field: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    ) -> Stateful<Div> {
+        let (p, s) = (self.t.p, self.scale);
+        let Kind::Input {
+            kind,
+            range,
+            span,
+            limits,
+            ..
+        } = &n.kind
+        else {
+            return div().id("none");
+        };
+        let ui = self.ui.clone();
+        let id = n.id.clone();
+        let panel = div()
+            .id(ElementId::Name(
+                format!("{}-{}-picker", self.key, n.id).into(),
+            ))
+            .occlude()
+            .flex()
+            .gap(px(12.0 * s))
+            .p(px(10.0 * s))
+            .rounded(px(10.0 * s))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.raised)
+            .shadow_lg()
+            .text_size(px(13.0 * s))
+            .text_color(p.ink)
+            // A press outside it, but not on its field, closes it.
+            .on_mouse_down_out(move |e, _, cx| {
+                if field.get().contains(&e.position) {
+                    return;
+                }
+                ui.update(cx, |u, cx| {
+                    if u.picking.as_ref().is_some_and(|(p, _, _)| *p == id) {
+                        u.picking = None;
+                        u.starting = None;
+                        cx.notify();
+                    }
+                });
+            });
+        let words = now.as_str().unwrap_or_default().to_string();
+        match kind.as_str() {
+            "time" => panel.child(self.clock(n, &words, range.2)),
+            "month" => panel.child(self.months(n, &words, year)),
+            "datetime" => {
+                let at = words
+                    .split_once('T')
+                    .map(|(_, t)| t.to_string())
+                    .unwrap_or_default();
+                panel
+                    .child(self.month_grid(n, now, (year, month), today, limits, range.2, None))
+                    .child(self.clock(n, &at, range.2))
+            }
+            _ => panel.child(self.month_grid(
+                n,
+                now,
+                (year, month),
+                today,
+                limits,
+                range.2,
+                span.then_some(starting),
+            )),
+        }
+    }
+
+    /// The popover's header: its title, and ‹ › for the months or years before and after.
+    fn picker_head(&self, n: &Node, title: String, by: i32) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let arrow = |back: bool| {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            div()
+                .id(ElementId::Name(
+                    format!("{}-{}-{}", self.key, n.id, if back { "back" } else { "on" }).into(),
+                ))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.0 * s))
+                .rounded(px(6.0 * s))
+                .cursor_pointer()
+                .text_color(p.ink_2)
+                .hover(move |d| d.bg(p.hover))
+                .child(
+                    gpui_kit::component::Icon::new(if back {
+                        gpui_kit::assets::IconName::ChevronLeft
+                    } else {
+                        gpui_kit::assets::IconName::ChevronRight
+                    })
+                    .size(px(14.0 * s)),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    ui.update(cx, |u, cx| {
+                        if let Some((was, y, m)) =
+                            u.picking.clone().filter(|(was, _, _)| *was == id)
+                        {
+                            let (y, m) = dates::shift(y, m, if back { -by } else { by });
+                            u.picking = Some((was, y, m));
+                            cx.notify();
+                        }
+                    });
+                })
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pb(px(6.0 * s))
+            .child(
+                div()
+                    .pl(px(4.0 * s))
+                    .font_weight(FontWeight(600.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.0 * s))
+                    .child(arrow(true))
+                    .child(arrow(false)),
+            )
+    }
+
+    /// A month's grid, Monday first: today ringed, the day picked filled in the agent's
+    /// colour, a range's two days filled and a band between them, and days the field
+    /// doesn't allow faint. `range`, for a date range, is the start picked while its
+    /// end waits, if it is.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn month_grid(
+        &self,
+        n: &Node,
+        now: &Value,
+        (year, month): (i32, u32),
+        today: chrono::NaiveDate,
+        limits: &(String, String),
+        step: f64,
+        range: Option<Option<String>>,
+    ) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let tint = self.t.tint;
+        let span = range.is_some();
+        let starting = range.flatten();
+        let (from, to) = if span {
+            let end = |k: &str| now.get(k).and_then(Value::as_str).and_then(dates::day);
+            match &starting {
+                Some(d) => (dates::day(d), None),
+                None => (end("from"), end("to")),
+            }
+        } else {
+            let d = now.as_str().and_then(dates::day);
+            (d, d)
+        };
+        let title = format!("{} {year}", dates::month_name(month));
+        let mut col = div().flex().flex_col().child(self.picker_head(n, title, 1));
+        let mut heads = div().flex();
+        for w in ["M", "T", "W", "T", "F", "S", "S"] {
+            heads = heads.child(
+                div()
+                    .w(px(32.0 * s))
+                    .h(px(22.0 * s))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.0 * s))
+                    .text_color(p.ink_3)
+                    .child(w),
+            );
+        }
+        col = col.child(heads);
+        let days = dates::grid(year, month);
+        for week in days.chunks(7) {
+            let mut row = div().flex();
+            for d in week {
+                let d = *d;
+                let iso = d.format("%Y-%m-%d").to_string();
+                let ends = Some(d) == from || Some(d) == to;
+                let between = matches!((from, to), (Some(a), Some(b)) if a < d && d < b);
+                let allowed = dates::allowed(d, &limits.0, &limits.1, step);
+                let in_month = d.month() == month;
+                let band = span && from.is_some() && to.is_some() && from != to;
+                let mut dot = div()
+                    .size(px(26.0 * s))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(d.day().to_string());
+                if ends {
+                    dot = dot.bg(tint).text_color(p.bg).font_weight(FontWeight(600.0));
+                } else if d == today {
+                    dot = dot.border_1().border_color(p.ink_3);
+                }
+                if !in_month && !ends {
+                    dot = dot.text_color(p.ink_3);
+                }
+                let cell = div()
+                    .id(ElementId::Name(
+                        format!("{}-{}-d{iso}", self.key, n.id).into(),
+                    ))
+                    .w(px(32.0 * s))
+                    .h(px(28.0 * s))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // The band runs from the middle of the first day to the middle of
+                    // the last.
+                    .when(band && (between || ends), |c| {
+                        let first = Some(d) == from;
+                        let last = Some(d) == to;
+                        c.child(
+                            div()
+                                .absolute()
+                                .top(px(1.0 * s))
+                                .bottom(px(1.0 * s))
+                                .left(if first { px(16.0 * s) } else { px(0.0) })
+                                .right(if last { px(16.0 * s) } else { px(0.0) })
+                                .bg(tint.opacity(0.18)),
+                        )
+                    })
+                    .relative()
+                    .child(dot);
+                let cell = if allowed {
+                    let (ui, id, kind) = (self.ui.clone(), n.id.clone(), n.kind.clone());
+                    let was = now.clone();
+                    cell.cursor_pointer()
+                        .hover(move |c| c.rounded_full().bg(p.hover))
+                        .on_click(move |_, _, cx| Draw::picked_day(&ui, &id, &kind, &was, &iso, cx))
+                } else {
+                    cell.opacity(0.35)
+                };
+                row = row.child(cell);
+            }
+            col = col.child(row);
+        }
+        col
+    }
+
+    /// A time's hours and minutes, at its step, in two columns that scroll.
+    #[inline(never)]
+    fn clock(&self, n: &Node, at: &str, step: f64) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let (hours, minutes) = dates::clock(step);
+        let now = dates::time(at);
+        let (h, m) = now
+            .map(|t| (t.hour(), t.minute()))
+            .unwrap_or((u32::MAX, u32::MAX));
+        let column = |what: &str, list: &[u32], picked: u32| {
+            let mut c = div()
+                .id(ElementId::Name(
+                    format!("{}-{}-{what}", self.key, n.id).into(),
+                ))
+                .flex()
+                .flex_col()
+                .w(px(44.0 * s))
+                .max_h(px(208.0 * s))
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .h(px(22.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0 * s))
+                        .text_color(p.ink_3)
+                        .child(if what == "h" { "h" } else { "min" }),
+                );
+            for v in list {
+                let (ui, id, kind, v, hour) = (
+                    self.ui.clone(),
+                    n.id.clone(),
+                    n.kind.clone(),
+                    *v,
+                    what == "h",
+                );
+                let was = at.to_string();
+                c = c.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-{what}{v}", self.key, n.id).into(),
+                        ))
+                        .h(px(26.0 * s))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0 * s))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(p.hover))
+                        .when(v == picked, |d| {
+                            d.bg(p.hover).font_weight(FontWeight(600.0))
+                        })
+                        .child(format!("{v:02}"))
+                        .on_click(move |_, _, cx| {
+                            Draw::picked_time(&ui, &id, &kind, &was, v, hour, cx)
+                        }),
+                );
+            }
+            c
+        };
+        div()
+            .flex()
+            .gap(px(4.0 * s))
+            .child(column("h", &hours, h))
+            .child(column("m", &minutes, m))
+    }
+
+    /// A year's months, three across, for a month's field.
+    #[inline(never)]
+    fn months(&self, n: &Node, at: &str, year: i32) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let picked = dates::month(at);
+        let mut grid = div().flex().flex_col().gap(px(2.0 * s));
+        for row in 0..4u32 {
+            let mut line = div().flex().gap(px(2.0 * s));
+            for k in 1..=3u32 {
+                let m = row * 3 + k;
+                let on = picked == Some((year, m));
+                let iso = format!("{year:04}-{m:02}");
+                let (ui, id) = (self.ui.clone(), n.id.clone());
+                line = line.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-m{m}", self.key, n.id).into(),
+                        ))
+                        .w(px(64.0 * s))
+                        .h(px(30.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.0 * s))
+                        .cursor_pointer()
+                        .map(|d| {
+                            if on {
+                                d.bg(self.t.tint)
+                                    .text_color(p.bg)
+                                    .font_weight(FontWeight(600.0))
+                            } else {
+                                d.hover(move |d| d.bg(p.hover))
+                            }
+                        })
+                        .child(dates::month_name(m)[..3].to_string())
+                        .on_click(move |_, _, cx| {
+                            Draw::pick_date(&ui, &id, Value::String(iso.clone()), cx);
+                            Draw::close_picker(&ui, cx);
+                        }),
+                );
+            }
+            grid = grid.child(line);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(self.picker_head(n, year.to_string(), 12))
+            .child(grid)
+    }
+
+    /// A day pressed in a date's grid: a date takes it and closes; a date and time
+    /// takes it with the time it had; a range takes it as its start, then as its end.
+    fn picked_day(ui: &Entity<Ui>, id: &str, kind: &Kind, was: &Value, iso: &str, cx: &mut App) {
+        let Kind::Input { kind, span, .. } = kind else {
+            return;
+        };
+        if *span {
+            let start = ui
+                .read(cx)
+                .starting
+                .clone()
+                .filter(|(at, _)| at == id)
+                .map(|(_, d)| d);
+            match start {
+                Some(from) => {
+                    let (a, b) = if iso < from.as_str() {
+                        (iso.to_string(), from)
+                    } else {
+                        (from, iso.to_string())
+                    };
+                    ui.update(cx, |u, _| u.starting = None);
+                    Draw::pick_date(ui, id, json!({"from": a, "to": b}), cx);
+                    Draw::close_picker(ui, cx);
+                }
+                None => {
+                    let (id2, iso2) = (id.to_string(), iso.to_string());
+                    ui.update(cx, |u, cx| {
+                        u.starting = Some((id2, iso2));
+                        cx.notify();
+                    });
+                }
+            }
+            return;
+        }
+        if kind == "datetime" {
+            let at = was
+                .as_str()
+                .and_then(|v| v.split_once('T'))
+                .map(|(_, t)| t.to_string())
+                .unwrap_or_else(|| "12:00".to_string());
+            Draw::pick_date(ui, id, Value::String(format!("{iso}T{at}")), cx);
+            return;
+        }
+        Draw::pick_date(ui, id, Value::String(iso.to_string()), cx);
+        Draw::close_picker(ui, cx);
+    }
+
+    /// An hour or a minute pressed in a time's columns: the time takes it, keeping
+    /// the rest; a minute picked closes a time's popover.
+    #[allow(clippy::too_many_arguments)]
+    fn picked_time(
+        ui: &Entity<Ui>,
+        id: &str,
+        kind: &Kind,
+        was: &str,
+        v: u32,
+        hour: bool,
+        cx: &mut App,
+    ) {
+        let Kind::Input { kind, .. } = kind else {
+            return;
+        };
+        let now = ui
+            .read(cx)
+            .values
+            .get(id)
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let was = now.unwrap_or_else(|| was.to_string());
+        let (day, at) = match was.split_once('T') {
+            Some((d, t)) => (Some(d.to_string()), t.to_string()),
+            None if kind == "datetime" => (None, String::new()),
+            None => (None, was.clone()),
+        };
+        let t = dates::time(&at);
+        let (h, m) = t.map(|t| (t.hour(), t.minute())).unwrap_or((12, 0));
+        let (h, m) = if hour { (v, m) } else { (h, v) };
+        let time = format!("{h:02}:{m:02}");
+        let value = if kind == "datetime" {
+            let day = day.unwrap_or_else(|| {
+                chrono::Local::now()
+                    .date_naive()
+                    .format("%Y-%m-%d")
+                    .to_string()
+            });
+            format!("{day}T{time}")
+        } else {
+            time
+        };
+        Draw::pick_date(ui, id, Value::String(value), cx);
+        if !hour && kind == "time" {
+            Draw::close_picker(ui, cx);
+        }
+    }
+
+    /// A date's or a time's new value: kept, and heard by its logic or kept by the
+    /// view as its field says.
+    fn pick_date(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
+        Draw::set_value(ui, id, v.clone(), cx);
+        let (handler, kept) = {
+            let u = ui.read(cx);
+            (
+                u.handlers.get(id).map(|h| h.0.clone()),
+                u.keeps.get(id).map(|k| k.0.clone()),
+            )
+        };
+        let words = logic::plain(&v);
+        if let Some(h) = handler {
+            Draw::sent(ui, id, words, cx);
+            Draw::tell(ui, id, &h, v, cx);
+        } else if let Some(name) = kept {
+            Draw::sent(ui, id, words, cx);
+            Draw::keep(ui, &name, v, cx);
+        }
+    }
+
+    fn close_picker(ui: &Entity<Ui>, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            u.picking = None;
+            u.starting = None;
+            cx.notify();
+        });
+    }
+
+    /// What was typed in a date's field, read once the person leaves it or presses
+    /// Enter: the value it says, or, when it says none, the words as they are, which
+    /// the instance says what's wrong with.
+    fn typed_date(ui: &Entity<Ui>, id: &str, state: &Entity<InputState>, cx: &mut App) {
+        let typed = state.read(cx).value().to_string();
+        let Some((kind, span)) = ui.read(cx).dates.get(id).cloned() else {
+            return;
+        };
+        let today = chrono::Local::now().date_naive();
+        let now = ui.read(cx).values.get(id).cloned();
+        let shown = match &now {
+            Some(Value::Object(o)) => dates::span_words(
+                o.get("from").and_then(Value::as_str).unwrap_or_default(),
+                o.get("to").and_then(Value::as_str).unwrap_or_default(),
+                today,
+            ),
+            Some(Value::String(v)) => dates::words(&kind, v, today),
+            _ => String::new(),
+        };
+        // Words that are what it shows already say nothing new.
+        if typed.trim() == shown.trim() && now.is_some() {
+            return;
+        }
+        let v = if span {
+            match dates::read_span(&typed, today) {
+                Some((a, b)) => json!({"from": a, "to": b}),
+                None if typed.trim().is_empty() => json!({"from": "", "to": ""}),
+                None => Value::String(typed),
+            }
+        } else {
+            Value::String(dates::read(&kind, &typed, today).unwrap_or(typed))
+        };
+        Draw::pick_date(ui, id, v, cx);
+    }
+
     /// A colour's swatch, of `hex`, or empty when it isn't one.
     fn swatch(&self, hex: &str) -> Div {
         let (p, s) = (self.t.p, self.scale);
@@ -2769,12 +3972,26 @@ impl Draw {
             })
             .child(mark);
         let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
+        // In a table's cell, ticking it writes it, or its logic's onEdit hears it.
+        let writes = self.in_cell(n, &l).then(|| {
+            let handler = l.outer.edits.as_ref().and_then(|(_, e)| e.handler.clone());
+            (handler, self.on_act.clone())
+        });
         let square = if n.disabled {
             square.cursor_default()
         } else {
             square.cursor_pointer().on_click(move |_, _, cx| {
                 Draw::set_value(&ui, &id, Value::Bool(!on), cx);
-                if let Some(h) = &heard {
+                if let Some((handler, on_act)) = &writes {
+                    Draw::sent(&ui, &id, (!on).to_string(), cx);
+                    on_act(
+                        match handler {
+                            Some(h) => Act::event(&id, h, Value::Bool(!on)),
+                            None => Act::action("rows", Value::Bool(!on), &id),
+                        },
+                        cx,
+                    );
+                } else if let Some(h) = &heard {
                     Draw::sent(&ui, &id, (!on).to_string(), cx);
                     Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
                 }
@@ -3139,21 +4356,149 @@ impl Draw {
             options,
             values,
             segmented,
+            radio,
+            checks,
+            many,
             ..
         } = &n.kind
         else {
             return div().into_any_element();
         };
+        if self.in_cell(n, &l) {
+            return self.cell_field(n, l, window, cx);
+        }
         let mut l = l;
         // A menu with no style of its own is a field, as the web and the iPhone draw it.
-        if !*segmented && options.len() > 1 && n.s == Style::default() {
+        if !*segmented && !*radio && !*checks && options.len() > 1 && n.s == Style::default() {
             l.base = field_look().with(&l.base);
         }
         let d = self.start(&l);
-        let d = self.select_body(
-            d, n, &l.base, value, options, values, *segmented, window, cx,
-        );
+        let d = if *radio || *checks {
+            self.choices_body(d, n, value, options, values, many, cx)
+        } else {
+            self.select_body(
+                d, n, &l.base, value, options, values, *segmented, window, cx,
+            )
+        };
         self.done(d, n, l)
+    }
+
+    /// A radio or check list: a column of choices, each with the mark the check box
+    /// has, round for one picked and square for several. A radio's value is its
+    /// option's, a check list's the list of those picked; its logic hears it as it
+    /// changes. Locked, it shows what was sent.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn choices_body(
+        &self,
+        d: Div,
+        n: &Node,
+        value: &str,
+        options: &[(String, String)],
+        values: &[Value],
+        many: &[String],
+        cx: &mut App,
+    ) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let several = matches!(n.kind, Kind::Select { checks: true, .. });
+        // What the tree says, as words, for a change from the instance to show.
+        let tree = if several {
+            many.join("\n")
+        } else {
+            value.to_string()
+        };
+        self.follow(&n.id, &tree, false, cx);
+        let start = if several {
+            Value::Array(many.iter().cloned().map(Value::String).collect())
+        } else {
+            Value::String(value.to_string())
+        };
+        let now = if n.disabled {
+            start
+        } else {
+            self.value_of(&n.id, start, cx)
+        };
+        let on_at = |v: &str| match &now {
+            Value::Array(a) => a.iter().any(|x| logic::plain(x) == v),
+            other => logic::plain(other) == v,
+        };
+        let mut col = d.flex().flex_col().gap(px(8.0 * s));
+        for (i, (v, label)) in options.iter().enumerate() {
+            let on = on_at(v);
+            let ink = p.bg;
+            let mark = canvas(
+                |_, _, _| (),
+                move |b, _, window, _| {
+                    if on && several {
+                        paint::check(b, ink, window)
+                    }
+                },
+            )
+            .size_full();
+            let square = div()
+                .flex_none()
+                .size(px(16.0 * s))
+                .map(|d| {
+                    if several {
+                        d.rounded(px(4.0 * s))
+                    } else {
+                        d.rounded_full()
+                    }
+                })
+                .map(|d| match (on, several) {
+                    (true, true) => d.bg(self.t.tint),
+                    // Picked: the agent's colour, with a dot of the page in it.
+                    (true, false) => d.border(px(5.0 * s)).border_color(self.t.tint).bg(p.bg),
+                    _ => d.border_1().border_color(p.line_strong).bg(p.bg),
+                })
+                .child(mark);
+            let row = div()
+                .id(ElementId::Name(
+                    format!("{}-{}-c{i}", self.key, n.id).into(),
+                ))
+                .flex()
+                .items_center()
+                .gap(px(10.0 * s))
+                .child(square)
+                .child(div().min_w_0().child(label.clone()));
+            let row = if n.disabled {
+                row.cursor_default()
+            } else {
+                // The picks, as the options have them, in their order.
+                let next: Value = if several {
+                    Value::Array(
+                        options
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, (o, _))| if *k == i { !on } else { on_at(o) })
+                            .map(|(k, _)| values.get(k).cloned().unwrap_or(Value::Null))
+                            .collect(),
+                    )
+                } else {
+                    values.get(i).cloned().unwrap_or(Value::Null)
+                };
+                let (ui, id, heard, kept) =
+                    (self.ui.clone(), n.id.clone(), n.on.clone(), n.keep.clone());
+                row.cursor_pointer().on_click(move |_, _, cx| {
+                    Draw::set_value(&ui, &id, next.clone(), cx);
+                    let words = match &next {
+                        Value::Array(a) => {
+                            a.iter().map(logic::plain).collect::<Vec<_>>().join("\n")
+                        }
+                        other => logic::plain(other),
+                    };
+                    if let Some(h) = &heard {
+                        Draw::sent(&ui, &id, words, cx);
+                        Draw::tell(&ui, &id, h, next.clone(), cx);
+                    } else if let Some(name) = &kept {
+                        Draw::sent(&ui, &id, words, cx);
+                        Draw::keep(&ui, name, next.clone(), cx);
+                    }
+                })
+            };
+            col = col.child(row);
+        }
+        col
     }
 
     #[inline(never)]
@@ -3628,9 +4973,24 @@ impl Draw {
         let Some(ui) = ui.upgrade() else {
             return;
         };
+        // A date's words: read once the person leaves them or presses Enter.
+        if let Some(node) = id.strip_suffix("/words") {
+            match e {
+                InputEvent::Change => Self::field_changed(&ui, node, cx),
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    Self::typed_date(&ui, node, state, cx)
+                }
+                _ => {}
+            }
+            return;
+        }
         match e {
-            InputEvent::Change => {}
+            InputEvent::Change => Self::field_changed(&ui, id, cx),
             InputEvent::Blur => {
+                // A table's cell left: its change goes.
+                if ui.read(cx).cell.as_deref() == Some(id) {
+                    Self::close_cell(&ui, id, true, None, cx);
+                }
                 ui.update(cx, |_, cx| cx.notify());
                 return;
             }
@@ -4027,6 +5387,7 @@ impl Draw {
     fn set_value(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
         let id = id.to_string();
         ui.update(cx, |u, cx| {
+            u.errors.remove(&id);
             u.values.insert(id, v);
             cx.notify();
         });

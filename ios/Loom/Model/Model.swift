@@ -2813,6 +2813,8 @@ final class Model {
             // A live view's update started (LiveViews.swift); not voice's live mode,
             // whose frames are the core's `core.live`.
             liveUpdatingFrame(f)
+        case "view.invalid":
+            viewInvalid(f)
         case "view.copy":
             viewCopy(f)
         case "view.open":
@@ -2867,7 +2869,8 @@ final class Model {
             // goes back to how it stands, and typed words wait in the composer again.
             if let a = answersGoing.removeValue(forKey: f["ref"].text) {
                 if a.typed { answerBack = a.text }
-                notice = f["message"].text
+                // A view's form with a field that isn't right says so under the field.
+                if f["code"].text != "invalid" { notice = f["message"].text }
                 dirty.insert(.messages)
                 break
             }

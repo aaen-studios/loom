@@ -111,16 +111,18 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 
 ### Tables
 
-`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
+`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)), and can be changed in place ([Tables the person changes](#tables-the-person-changes)). `sticky` keeps its head in view in a `scroll`.
 
 ### Controls
 
 | Element | What it is |
 |---|---|
 | `button` | A button: `variant` is `primary` (filled), `secondary` (the default, outlined), `ghost` or `danger`; `action` and `value` say what it does ([Actions](#actions)); `onClick` in a view with logic; `disabled` |
-| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour |
+| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`, and the checks in [Forms](#forms). A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour. `email`, `tel` and `url` are words, with the iPhone's keyboard for each |
+| `input` for a date | `date`, `time`, `datetime-local` and `month` hold ISO's `2026-12-19`, `14:30`, `2026-12-19T14:30` and `2026-12`, whatever an app shows. `min` and `max` are the same, and `step` counts days for a date, seconds for a time (`step={900}`, quarter hours) and months for a month; the picker offers only what they allow. `range` on a `date` picks two days, its value `{from, to}`. The desktop and the iPhone show the date in the person's words ("Sat 19 Dec"). On the desktop a press opens a month under the field, Monday first, today marked, with the hours and minutes for a time, and a press outside closes it; typing works too. On the iPhone a press opens the system's calendar in a popover, its wheel for a time; the web has the browser's own, two for a range |
 | `textarea` | Text over several lines: `name`, `value`, `rows` |
-| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words |
+| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words. `multiple` makes it a list of check boxes, its value a list of the options ticked |
+| `radio` | A choice of one, each `option` a round mark with its words, one under the other: `name`, `value` |
 | `toggle` | A switch: `name`, `on` |
 | `segmented` | A choice of a few, side by side, as the app's settings have: `name`, `value`, `option`s |
 | `form` | Fields sent together: `action` (`reply` or `agent`) and a `button type="submit"`, as [Actions](#actions) says |
@@ -225,7 +227,7 @@ On the desktop, a box's transform turns, scales and skews everything the box pai
 
 ### Variants
 
-A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
+A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `invalid:border-bad` (a field a form's check found wrong, until it's changed; [Forms](#forms)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
 
 ### Text classes
 
@@ -402,6 +404,21 @@ What a view can make happen outside itself is a short list, each declared on the
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
+### Forms
+
+```html
+<form action="reply">
+  <label>Email<input type="email" name="Email" required /></label>
+  <label>Coming<radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option></radio></label>
+  <label>Food<select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option></select></label>
+  <button type="submit" variant="primary">Send</button>
+</form>
+```
+
+- **Checks.** A field says what it must be: `required`, `minlength` and `maxlength` (in characters), `pattern` (a regular expression the whole value matches), and `min`, `max` and `step` for a number or a date. Its type is a check too: an `email` is an email address, a `tel` a phone number, a `url` an `http` or `https` address, a date one ISO writes, a pick one of its options. `error="…"` says what's wrong in the field's own words, in place of loom's ("Fill this in", "At least 3 characters").
+- **The instance checks a form before it goes**, sent with `reply` or `agent`, or to a script's `onSubmit`. If a field is wrong, nothing is sent: the device that sent it shows each wrong field's words under it, after an alert mark in the bad colour, and draws the field with its `invalid:` variant, a red border by default. The words go once the field changes. The agent hears nothing of it, and the person's other devices don't show it.
+- **A reply's lines** say a list as its picks, "Food: Vegetarian, Nut allergy", and a range as its two days, "Stay: 2026-12-19 – 2026-12-22".
+
 ### Answers
 
 A view without logic answers once ([PLAN.md](../PLAN.md#an-answer-stays-on-its-card)). A press of a `reply` button, or a form sent with `reply` or `agent`, is the person's answer, and the chat shows it in the view rather than as a message of theirs:
@@ -424,6 +441,19 @@ A view can show the person's data and change when it does, without waking the ag
 - **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`, by name, the rest staying), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, in its own chat or the agent's chat with the person, which is how a morning dashboard fills itself in.
 - **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
 - What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
+
+### Tables the person changes
+
+```html
+<data name="items" table="groceries" write />
+<table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery"]}} add="Add an item" delete confirm="Delete this item?" />
+```
+
+- `edit` lets the person change the columns it names (`edit="item qty"`), or every column. A cell shows its words until it's pressed, then the field its column takes: a list of choices for a column `options` gives them, a check box for true or false, which is written at once, a number, a date or a time for a column of them, and words for the rest.
+- **Keys go as a spreadsheet's.** Tab and Shift+Tab move across, Enter and the arrows down and up, Shift+Enter up, and Escape puts the cell back as it was. A change is written when the person leaves the cell or presses Enter.
+- `add` puts an empty row at the foot, its first cell saying `add`'s words ("Add a row" when it says none), and a change there adds a row. `delete` puts a quiet × at the end of each row, which deletes it; `confirm` asks first, as a button's does.
+- **Without logic**, a change is the view's `rows` action on the table its `<data>` binds, which needs `write`. **With logic**, `onEdit={(row, field, value) => …}` hears each change instead, and `onDelete={(row) => …}` each ×: `row` is the row itself, from the table's `data`, or null for the row that adds one. The script changes its state, and the table draws again.
+- A view whose table changes is Weft 2.
 
 ## Apps
 
@@ -573,7 +603,7 @@ Loom ships templates, each a component written in Weft (`shared/weft/templates.c
 | `Timeline` | Events down a line, each with its time, title, words and state | `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` |
 | `Steps` | Steps of a process, each done, going or waiting | `items`: each `{title, state, meta}`; or `data`, a `<data>`'s name |
 | `Kanban` | Columns of cards from a table, moved by `rows` | `data` (a `<data>` bound to a table with `write`), `status` (the field naming a card's column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field under it), `table` (the data's own table when left out) |
-| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`, `kind` being `text`, `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
+| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`, `kind` being `text`, `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
 | `Calendar` | A month or a week, with events on their days | `month` (`2026-12`) or `week` (a date in it), `events` (each `{date, title, time, tone}`), `today` (a date, marked), `title` (the month's name otherwise) |
 | `Gallery` | Pictures in a grid that open big | `items` (each `{src, alt, caption, href}`; one with `href` opens it in the person's browser when pressed), `cols` (3 across from `sm:`, 2 on a phone) |
 | `Receipt` | Lines, a total and who paid | `lines` (each `{qty, label, amount}`), `total`, `title`, `date`, `extras` (lines under the rest, as VAT or a tip: each `{label, amount}`), `paid` |

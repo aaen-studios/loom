@@ -1227,9 +1227,10 @@ impl Conn {
             if let id = str_at(f, "id") { self.forget_command(id) }
             // A send the instance can't take, ever: it leaves the outbox. So does
             // a form's answer it refused, which the card says why of, an answer to a
-            // card or a view it refused, and a reply to a message that's gone.
+            // card or a view it refused, a form with fields that aren't right, and a reply
+            // to a message that's gone.
             let code = str_at(f.copy(), "code") ?? String()
-            if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" {
+            if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" or code == "invalid" {
                 if let cid = str_at(f, "ref") {
                     match self.cache.sent(cid) {
                         ok => {},
