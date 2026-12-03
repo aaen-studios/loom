@@ -1569,6 +1569,8 @@ struct ChatPost {
     text: String
     conversation: String
     line: String    // for someone else's ask, the line in the agent's chat
+    chat: String    // for someone else's ask, the agent's chat, told of its answer at its next turn there
+    where: String    // the place, as people say it: #mc-admins
     reply: String    // the reply's id in loom
     working: String    // the message on Discord that says its step, then its answer
     posting: bool    // that message is on its way
@@ -30339,16 +30341,18 @@ impl Instance {
         try i.store.put_message(user.copy(), message.copy())
         try i.event(user.copy(), "message.created", Obj.new().s("conversation", conversation_id.copy()).j("message", message).done())
         var line = String()
+        var main_chat = String()
         if not ask.person {
             let chat = try i.agent_chat(user.copy(), agent.copy(), name.copy())
-            line = try i.chat_line(user.copy(), str_at(chat, "id") ?? String(), chats.line_block(where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), conversation_id.copy(), String("working"), link.copy()))
+            main_chat = str_at(chat, "id") ?? String()
+            line = try i.chat_line(user.copy(), main_chat.copy(), chats.line_block(where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), conversation_id.copy(), String("working"), link.copy()))
         }
         // What's said in its thread after goes on to it, without a mention.
         if thread_key.len() > 0 { try i.store.set_meta("chat_answering/{user}/{thread_key}", agent.copy()) }
         let channel = if dm { ask.channel.copy() } else { ask.place.copy() }
         let hook = chats.hook_of(doc.copy(), channel.copy(), agent.copy())
         let refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
-        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0 }
+        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, chat: main_chat, where: where.copy(), reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0 }
         var first = chat_post_of(post.copy(), chats.say(chats.working(String(), 0)), String())
         first.hook = hook
         first.refresh = refresh
@@ -30529,6 +30533,8 @@ impl Instance {
             }
         }
         if not p.person {
+            // The agent's chat session hears what it answered, at its next turn there.
+            if p.status == "done" and p.reply.len() > 0 and p.chat.len() > 0 { try i.store.post_untold(p.user.copy(), p.chat.copy(), p.reply.copy(), String("chat"), "{p.from_name} asked you on Discord, in {p.where}: {cut_short(p.text.copy(), 400)}") }
             if p.line.len() > 0 {
                 i.chat.posts.insert(run.copy(), p.copy())
                 try i.chat_line_status(p.user.copy(), run.copy(), if p.status == "done" or p.status == "cancelled" { String("answered") } else { String("failed") })

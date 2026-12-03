@@ -216,6 +216,9 @@ fn run(i: Instance, fake: String) ! Error {
         if "{at(m, "blocks")}".contains(#""status":"answered""#) { break }
     }
     try check(true, "and its line says it's answered")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_1")).s("conversation", main_chat.copy()).s("text", String("/context")).done())
+    let next = try created(mut app, main_chat.copy(), "agent")
+    try check("{at(next, "blocks")}".contains("ola asked you on Discord, in #mc-admins"), "the agent's chat hears what it answered there, at its next turn")
 
     // Anyone else is ignored.
     let before_stranger = (try calls(fake.copy())).len()
