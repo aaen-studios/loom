@@ -642,7 +642,7 @@ pub struct Live {
     pub shot: i64    // when they were last taken
     pub acted: i64    // when it last sent a reply or woke its agent
     pub device: String    // the device its last event came from
-    pub weft: i64    // the Weft version its message was last sent in, which an app too old for it shows as its picture
+    pub weft: i64    // the newest Weft version it has needed, which its message was sent again for: an app too old for it shows its picture
     pub pressed: Map<i64, (u32, String)>    // the session each event its Worker has yet to draw after came from, and the theme it draws the view in, by the event's id: a press's copy and open go there
     pub scheme: String    // the theme the session of its last event draws it in, light or dark
     pub log: List<String>
