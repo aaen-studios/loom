@@ -608,6 +608,14 @@ impl Loom {
                 .into_any_element(),
             self.row(None, "Volume", None, Some(self.volume_slider(s.volume, cx)))
                 .into_any_element(),
+            self.pref_switch(
+                "sound-views",
+                "Views can play sound",
+                "",
+                s.views,
+                |p, v| p.sounds.views = v,
+                cx,
+            ),
         ];
         for (i, (cue, label)) in CUES.iter().enumerate() {
             let on = s.cues[i];

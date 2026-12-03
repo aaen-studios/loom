@@ -898,6 +898,8 @@ pub struct Loom {
     /// Which views with logic or data from outside the chat draws, frame by frame, for
     /// `view.watch`.
     weft_watch: Rc<RefCell<crate::weft::logic::Watch>>,
+    /// Whether a loop looks, while views play sound, whether the window is hidden.
+    sound_looking: bool,
     routine_notify: bool,
     routine_on: bool,
     routine_catch_up: bool,
@@ -1833,6 +1835,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             Some("core.sound") => settings::play(&v),
                             Some("core.sounds") => loom.took_sounds(&v),
                             Some("core.speak") => voice_ui::play(&v),
+                            Some("view.sound") => crate::weft::audio::delta(&v),
                             _ => {}
                         }
                         changed |= crate::perf::step("take", || loom.model.take(&v));
@@ -2222,6 +2225,7 @@ ACTA_KEY=secret:ACTA_KEY",
             rows_wait: false,
             list_at: Rc::default(),
             weft_watch: Rc::default(),
+            sound_looking: false,
             routine_notify: true,
             routine_on: true,
             routine_catch_up: true,
@@ -3497,7 +3501,7 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// What one of a view's own items in its menu does (`view_menu`): a picture of it,
     /// in the app's theme, made by the instance (`view.export`), onto the clipboard or
-    /// into a file the person picks.
+    /// into a file the person picks; or the view muted here, or sounding again.
     fn view_item(
         &mut self,
         item: crate::view_menu::Item,
@@ -3530,6 +3534,11 @@ ACTA_KEY=secret:ACTA_KEY",
                     }
                 })
                 .detach();
+            }
+            crate::view_menu::Item::Mute | crate::view_menu::Item::Unmute => {
+                let key = crate::weft::audio::key(message, view);
+                crate::weft::audio::mute(&[key], item == crate::view_menu::Item::Mute);
+                cx.notify();
             }
         }
     }
@@ -9526,6 +9535,17 @@ ACTA_KEY=secret:ACTA_KEY",
             .max(self.model.messages.iter().filter(|m| m.pinned).count());
         let pins_open = self.pins.is_some();
         let group = self.model.room_open().cloned();
+        // While a view in the chat plays, a chip first: a click mutes them all.
+        let playing = {
+            let here: HashSet<&str> = self.model.messages.iter().map(|m| m.id.as_str()).collect();
+            crate::weft::audio::playing(|m| here.contains(m))
+        };
+        let sound = playing.map(|pl| self.sound_chip(pl, tint, cx));
+        let room = if sound.is_some() {
+            room - (2.0 * space::S + ICON_GLYPH + space::XS + SOUND_BARS + space::S)
+        } else {
+            room
+        };
         let sizes = self.header_sizes(
             room,
             &agent,
@@ -9697,6 +9717,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex()
                     .items_center()
                     .gap(px(fit.gap))
+                    .children(sound)
                     .when(pinned > 0 || pins_open, |d| d.child(pins))
                     .children(context),
             );
@@ -9767,6 +9788,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .flex()
                 .items_center()
                 .gap(px(fit.gap))
+                .children(sound)
                 .when(pinned > 0 || pins_open, |d| d.child(pins))
                 .when(own_chat, |d| d.child(globe))
                 .when(has_computer, |d| d.child(monitor))
@@ -9896,6 +9918,80 @@ ACTA_KEY=secret:ACTA_KEY",
             chevrons: head_chevron + chevron,
             permission_chevron: chevron,
         }
+    }
+
+    /// The chip in the chat's header while views in the chat play: a speaker and bars
+    /// that move with the sound, in the agent's colour. A click mutes them all, or lets
+    /// them sound again.
+    fn sound_chip(
+        &self,
+        playing: crate::weft::audio::Playing,
+        tint: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        let crate::weft::audio::Playing { keys, muted, meter } = playing;
+        let ks = &keys;
+        let titled: Vec<&str> = self
+            .model
+            .messages
+            .iter()
+            .flat_map(|m| {
+                m.blocks.iter().filter_map(move |b| {
+                    let v = b.view.as_ref()?;
+                    ks.contains(&crate::weft::audio::key(&m.id, &v.id))
+                        .then_some(v.title.as_str())
+                })
+            })
+            .collect();
+        let what = match titled.as_slice() {
+            [one] if !one.trim().is_empty() => one.trim().to_string(),
+            [_] | [] => "the view".to_string(),
+            more => format!("{} views", more.len()),
+        };
+        let words = format!("{} {what}", if muted { "Unmute" } else { "Mute" });
+        let bars = canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                crate::perf::count("want:sound");
+                window.request_animation_frame();
+                for (i, level) in meter.iter().enumerate() {
+                    // A bar a third high at rest, and all of it at the loudest.
+                    let level = if muted { 0.0 } else { level.sqrt() };
+                    let h = SOUND_BAR_HIGH * (0.35 + 0.65 * level);
+                    let x = b.origin.x + px(i as f32 * (SOUND_BAR + SOUND_BAR_GAP));
+                    let y = b.origin.y + b.size.height - px(h);
+                    window.paint_quad(
+                        fill(Bounds::new(point(x, y), size(px(SOUND_BAR), px(h))), tint)
+                            .corner_radii(px(1.0)),
+                    );
+                }
+            },
+        )
+        .w(px(SOUND_BARS))
+        .h(px(SOUND_BAR_HIGH));
+        div()
+            .id("sound-chip")
+            .role(Role::Button)
+            .aria_label(words.clone())
+            .occlude()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::XS))
+            .px(px(space::S))
+            .py(px(space::XS))
+            .rounded(px(radius::ROW))
+            .bg(p.hover)
+            .text_color(p.ink)
+            .cursor_pointer()
+            .tooltip(tip_text(words))
+            .child(Icon::new(if muted { Ico::VolumeX } else { Ico::Volume2 }).small())
+            .child(bars)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                crate::weft::audio::mute(&keys, !muted);
+                cx.notify();
+            }))
     }
 
     /// How wide the header's room is inside its padding, in a window `w` wide: the
@@ -11782,7 +11878,8 @@ ACTA_KEY=secret:ACTA_KEY",
                         .find(|v| v.id == view)
                 });
                 if let Some(v) = v {
-                    for item in crate::view_menu::items(&v) {
+                    let muted = crate::weft::audio::muted(&crate::weft::audio::key(&m.id, &v.id));
+                    for item in crate::view_menu::items(&v, muted) {
                         let Some(item) = item else {
                             panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
                             continue;
@@ -22458,6 +22555,41 @@ ACTA_KEY=secret:ACTA_KEY",
         .detach();
     }
 
+    /// A frame starts: the views the last one drew are those on screen, whose sounds may
+    /// sound (docs/weft-spec.md, "Sound"), as the person's prefs let them. While any
+    /// plays, the window looks four times a second whether it's hidden, in the tray or
+    /// minimised, when it draws no frames to say so.
+    fn watch_sound(&mut self, cx: &mut Context<Self>) {
+        crate::weft::audio::frame();
+        crate::weft::audio::prefs(self.prefs.sounds.views, self.prefs.sounds.volume);
+        crate::weft::audio::hidden(!shell::window_shown(self.hwnd) || shell::minimized(self.hwnd));
+        if self.sound_looking || !crate::weft::audio::busy() {
+            return;
+        }
+        self.sound_looking = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let again = this.update(cx, |loom, cx| {
+                crate::weft::audio::hidden(
+                    !shell::window_shown(loom.hwnd) || shell::minimized(loom.hwnd),
+                );
+                let busy = crate::weft::audio::busy();
+                loom.sound_looking = busy;
+                // The stream closed: drawn once more, with no step lit.
+                if !busy {
+                    cx.notify();
+                }
+                busy
+            });
+            if !matches!(again, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// A frame starts: the chat's list notes each view with logic it draws, and once
     /// which are on screen has stayed the same a moment, the instance hears it
     /// (`view.watch`), for the views' timers and live data. Drawn off screen by the
@@ -29848,6 +29980,7 @@ impl ReplyDraw<'_> {
         .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
             w.on_right(self.view_right(&v.id))
         })
+        .in_message(&self.m.id)
         .into_any_element();
         // What its data from outside waits on hangs from its bottom edge, one at a time.
         let Some(ask) = v.asks.first() else {
@@ -31711,6 +31844,7 @@ impl Render for Loom {
         // Set again as the chat's list is drawn, if it is.
         self.list_at.set(None);
         self.watch_views(cx);
+        self.watch_sound(cx);
         let p = self.p;
         // Before anything is drawn from it: which server is on screen.
         self.settle_server(cx);
@@ -32751,6 +32885,12 @@ const ICON_GLYPH: f32 = 14.0;
 const LIGHTS_PAD: f32 = LIGHTS_END - (control::ICON_SMALL - ICON_GLYPH) / 2.0 - layout::RAIL;
 /// How wide an extra-small icon is drawn, as a chevron.
 const CHEVRON: f32 = 12.0;
+/// The sound chip's level bars: four, each this wide and this tall at most, this far
+/// apart, and how wide they are together.
+const SOUND_BAR: f32 = 2.0;
+const SOUND_BAR_HIGH: f32 = 12.0;
+const SOUND_BAR_GAP: f32 = 2.0;
+const SOUND_BARS: f32 = 4.0 * SOUND_BAR + 3.0 * SOUND_BAR_GAP;
 /// The mark at the start of the chat's header: the agent's thread, or the group chat's
 /// weave.
 const HEAD_MARK: f32 = 26.0;
@@ -34045,6 +34185,8 @@ fn chat_list(
                 if v.logic || v.outside {
                     watch.borrow_mut().saw(&m.id, &v.id);
                 }
+                // And its sounds may sound while it is.
+                crate::weft::audio::seen(&crate::weft::audio::key(&m.id, &v.id));
             }
         }
         // Its time, just outside its left edge while the pointer is over it, or where

@@ -84,6 +84,7 @@ Under **Sounds**:
 
 - **Sounds**: loom, System (the system's notification sound) or Off.
 - **Volume**.
+- **Views can play sound**: a view an agent made plays its sounds once you press in it ([Cards in replies](chat.md#cards-in-replies)). On.
 - A row for each sound, with a play button to hear it and a switch:
   - **Reply arrived**: an agent's reply is done. On.
   - **Waiting on you**: an agent asks first, or needs you in its browser. On.

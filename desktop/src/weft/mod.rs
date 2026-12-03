@@ -3,6 +3,7 @@
 //! decides anything: the instance built, checked and resolved the view, and this only
 //! holds it in types the renderer reads fast.
 
+pub mod audio;
 pub mod draw;
 pub mod input;
 pub mod logic;
@@ -10,6 +11,7 @@ mod paint;
 pub mod particles;
 pub mod picks;
 mod raster;
+pub mod sound;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -58,6 +60,11 @@ pub struct View {
     /// The theme it's drawn in whatever the app's (`scheme`): dark, light, or none to
     /// follow the app.
     pub dark: Option<bool>,
+    /// Its sounds and sequencers (docs/weft-ir.md, "Sound"), which `audio` plays, and
+    /// them as they came, hashed, so they're taken again only when they change.
+    pub sounds: Arc<HashMap<String, sound::Sound>>,
+    pub seqs: Arc<Vec<(String, sound::Seq)>>,
+    pub sound_sum: u64,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     pub(crate) sum: u64,
 }
@@ -124,6 +131,24 @@ impl AppChip {
     }
 }
 
+/// A view's sounds and sequencers as `v` has them, and their hash.
+fn sounds_of(
+    v: &Value,
+) -> (
+    HashMap<String, sound::Sound>,
+    Vec<(String, sound::Seq)>,
+    u64,
+) {
+    let mut h = DefaultHasher::new();
+    v.get("sounds").map(Value::to_string).hash(&mut h);
+    v.get("seqs").map(Value::to_string).hash(&mut h);
+    (
+        sound::sounds(v.get("sounds")),
+        sound::seqs(v.get("seqs")),
+        h.finish(),
+    )
+}
+
 impl PartialEq for View {
     fn eq(&self, other: &View) -> bool {
         self.sum == other.sum
@@ -169,6 +194,14 @@ impl View {
     pub fn pictures(&self) -> Vec<String> {
         let mut out = Vec::new();
         pictures_in(&self.tree, &mut out);
+        // And the files its sounds play.
+        for s in self.sounds.values() {
+            if let sound::Src::File(sha) = &s.src {
+                if !out.contains(sha) {
+                    out.push(sha.clone());
+                }
+            }
+        }
         out
     }
 
@@ -179,8 +212,12 @@ impl View {
         let tree = Node::of(raw, 0, &mut count)?;
         let mut h = DefaultHasher::new();
         v.to_string().hash(&mut h);
+        let (sounds, seqs, sound_sum) = sounds_of(v);
         Some(View {
             raw: Arc::new(raw.clone()),
+            sounds: Arc::new(sounds),
+            seqs: Arc::new(seqs),
+            sound_sum,
             id: text(v, "id"),
             title: text(v, "title"),
             width: match v.get("width") {
@@ -246,10 +283,23 @@ impl View {
         if raw.is_none() {
             f.to_string().hash(&mut h);
         }
+        // Its sounds and sequencers as its logic draws them now, where they came.
+        let (sounds, seqs, sound_sum) = if f.get("sounds").is_some() || f.get("seqs").is_some() {
+            let (a, b, s) = sounds_of(f);
+            (Arc::new(a), Arc::new(b), s)
+        } else {
+            (self.sounds.clone(), self.seqs.clone(), self.sound_sum)
+        };
         Some(View {
             raw: raw.unwrap_or_else(|| self.raw.clone()),
+            sounds,
+            seqs,
+            sound_sum,
             id: self.id.clone(),
-            title: self.title.clone(),
+            title: match f.get("title") {
+                Some(_) => text(f, "title"),
+                None => self.title.clone(),
+            },
             width: self.width,
             tree,
             keyframes: match f.get("keyframes") {
@@ -285,6 +335,9 @@ impl View {
         tree.to_string().hash(&mut h);
         Some(View {
             raw: Arc::new(tree.clone()),
+            sounds: self.sounds.clone(),
+            seqs: self.seqs.clone(),
+            sound_sum: self.sound_sum,
             id: self.id.clone(),
             title: self.title.clone(),
             width: self.width,
@@ -2244,6 +2297,10 @@ pub struct Node {
     pub keys: Option<Arc<Keys>>,
     /// The particles node a press of it bursts, at once (`fx.burst`).
     pub burst: Option<String>,
+    /// The sequencer's step it lights while that step plays (`current`), and the sound
+    /// a press on it plays at once, here (`fx.sound`).
+    pub step: Option<(String, usize)>,
+    pub fx: Option<String>,
 }
 
 impl Node {
@@ -2441,6 +2498,8 @@ impl Node {
                 .filter(|k| *k != Keys::default())
                 .map(Arc::new),
             burst: v.get("fx").and_then(|f| words(f, "burst")),
+            step: sound::step(v.get("step")),
+            fx: sound::fx_sound(v.get("fx")),
         })
     }
 

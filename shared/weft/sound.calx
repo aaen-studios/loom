@@ -1,0 +1,418 @@
+module shared.weft.sound
+
+// A view's sounds (docs/weft-spec.md, "Sound"): each <sound> and <sequencer> checked
+// and written as the tree's `sounds` and `seqs` (docs/weft-ir.md), with every default
+// filled in, so the apps only play them. A node's `step` and `fx` are read here too,
+// and `play` and `stop` from logic are checked as `view.sound`.
+import std.json.{Json}
+import shared.obj.{Obj}
+import std.math.{pow}
+import shared.weft.classes.{num}
+
+// loom's drums, which every app carries (design/sounds/weft, scripts/weft_drums.calx).
+pub const DRUMS: str = "kick snare hat openhat clap rim tom cowbell shaker crash"
+pub const WAVES: str = "sine square saw triangle noise"
+pub const FILTERS: str = "lowpass highpass bandpass"
+pub const HAPTICS: str = "light medium heavy soft rigid select success warning error"
+
+// The most of each a view has (docs/weft-spec.md, "Limits").
+pub const MOST_SOUNDS: usize = 32
+pub const MOST_SEQS: usize = 4
+pub const MOST_TRACKS: usize = 8
+pub const MOST_STEPS: i64 = 64
+
+// What one element came to: its name, its value in `sounds` or `seqs`, and what's
+// wrong with it.
+pub struct Taken {
+    pub name: String
+    pub value: Json
+    pub problems: List<String>
+}
+
+fn line(el: Json) -> i64 {
+    return (el.pointer(String("/at/0")) ?? Json.Null).as_i64() ?? 0
+}
+
+fn said(el: Json, text: String) -> String {
+    let at = line(el)
+    return if at > 0 { "line {at}: {text}" } else { text.copy() }
+}
+
+fn attr(el: Json, k: str) -> Json? {
+    return (el.get(String("a")) ?? Json.Null).get(String(k))
+}
+
+fn words(el: Json, k: str) -> String? {
+    let v = attr(el, k) else return none
+    if let s = v.as_str() { return some(s.trim().copy()) }
+    return none
+}
+
+// A number, as `{102}` or `"102"`.
+fn number(v: Json) -> f64? {
+    if let n = v.as_f64() { return some(n) }
+    if let s = v.as_str() { return f64.parse(s.trim()) }
+    return none
+}
+
+// A yes or no: there and not false.
+fn yes(v: Json?) -> bool? {
+    let x = v else return none
+    if x == Json.Null { return none }
+    if let b = x.as_bool() { return some(b) }
+    if let s = x.as_str() { return some(s != "false") }
+    return some(true)
+}
+
+fn listed(list: str, name: String) -> bool {
+    return " {list} ".contains(" {name} ")
+}
+
+// A number from `v`, in [lo, hi], or what's wrong.
+fn ranged(el: Json, v: Json?, what: str, lo: f64, hi: f64, fallback: f64, problems: mut List<String>) -> f64 {
+    let x = v else return fallback
+    if x == Json.Null { return fallback }
+    let n = number(x.copy()) else {
+        problems.push(said(el, "{what} is a number, as {what}=\{{fallback}\}"))
+        return fallback
+    }
+    if n < lo or n > hi {
+        problems.push(said(el, "{what} is {n}: it goes from {lo} to {hi}"))
+        return n.max(lo).min(hi)
+    }
+    return n
+}
+
+// The pitch of `note` in Hz, as `A4` (440), `C#5`, `Eb3`: none for one that isn't.
+pub fn note_hz(note: String) -> f64? {
+    let t = note.trim().copy()
+    if t.len() < 2 { return none }
+    let letter = t.byte_at(0)
+    let base: i64 = if letter == b'C' { 0 } else if letter == b'D' { 2 } else if letter == b'E' { 4 } else if letter == b'F' { 5 } else if letter == b'G' { 7 } else if letter == b'A' { 9 } else if letter == b'B' { 11 } else { return none }
+    var k = 1usize
+    var shift: i64 = 0
+    if t.byte_at(1) == b'#' {
+        shift = 1
+        k = 2
+    } else if t.byte_at(1) == b'b' and t.len() > 2 {
+        shift = -1
+        k = 2
+    }
+    let octave = i64.parse(t[k..]) else return none
+    if octave < 0 or octave > 9 { return none }
+    let semis = (octave + 1) * 12 + base + shift - 69
+    return some(440.0 * pow(2.0, f64.nearest(semis) / 12.0))
+}
+
+// A <sound>: one of loom's drums by `src="drum:kick"`, a person's file by
+// `src="loom:file/…"`, or a voice the app makes, `synth={{…}}`.
+pub fn sound(el: Json) -> Taken {
+    var problems = List<String>()
+    let name = words(el.copy(), "name") ?? String()
+    if name.len() == 0 { problems.push(said(el.copy(), String("<sound> needs a name, as <sound name=\"kick\" src=\"drum:kick\" />"))) }
+    var o = Obj.new()
+    let src = words(el.copy(), "src")
+    let synth = attr(el.copy(), "synth")
+    if src != none and synth != none { problems.push(said(el.copy(), String("<sound> has src or synth, not both"))) }
+    if let s = src {
+        if s.starts_with("drum:") {
+            let drum = s[5..].copy()
+            if not listed(DRUMS, drum.copy()) { problems.push(said(el.copy(), "src=\"{s}\" isn't one of loom's drums. They're drum:{DRUMS.split(" ").join(", drum:")}")) }
+            o = o.s("src", s.copy())
+        } else if s.starts_with("loom:file/") and s.len() > 10 {
+            o = o.s("file", s[10..].copy())
+        } else {
+            problems.push(said(el.copy(), "<sound src=\"{s}\">: src is one of loom's drums (drum:kick) or a file of your person's (loom:file/<sha256>)"))
+        }
+    } else if let sy = synth {
+        o = o.j("synth", voice(el.copy(), sy, mut problems))
+    } else {
+        problems.push(said(el.copy(), String("<sound> needs src=\"drum:kick\", src=\"loom:file/…\" or synth=\{\{\"wave\": \"square\", \"freq\": 660\}\}")))
+    }
+    let volume = ranged(el.copy(), attr(el.copy(), "volume"), "volume", 0.0, 1.0, 1.0, mut problems)
+    if volume != 1.0 { o = o.j("volume", num(volume)) }
+    return Taken { name: name, value: o.done(), problems: problems }
+}
+
+// A synth's voice, with its defaults: a sine at 440 Hz, plucked.
+fn voice(el: Json, sy: Json, problems: mut List<String>) -> Json {
+    let Json.Object(m) = sy else {
+        problems.push(said(el.copy(), String("synth is an object: synth=\{\{\"wave\": \"square\", \"freq\": 660, \"decay\": 0.12\}\}")))
+        return Obj.new().done()
+    }
+    for (k, _) in m.copy() {
+        if not listed("wave freq note attack decay sustain hold release to glide filter volume", k.copy()) {
+            problems.push(said(el.copy(), "synth has \"{k}\", which isn't one: wave, freq or note, attack, decay, sustain, hold, release, to, glide, filter, volume"))
+        }
+    }
+
+    let wave = (got(sy.copy(), "wave") ?? Json.Null).as_str() ?? String("sine")
+    if not listed(WAVES, wave.copy()) { problems.push(said(el.copy(), "synth's wave is {WAVES.split(" ").join(", ")}, not \"{wave}\"")) }
+    var freq = 440.0
+    if let n = got(sy.copy(), "note") {
+        let text = n.as_str() ?? String()
+        if let hz = note_hz(text.copy()) { freq = hz } else { problems.push(said(el.copy(), "synth's note is a note and its octave, as \"A4\" or \"C#5\", not \"{text}\"")) }
+    }
+    if got(sy.copy(), "freq") != none { freq = ranged(el.copy(), got(sy.copy(), "freq"), "freq", 20.0, 20000.0, 440.0, mut problems) }
+    var o = Obj.new().s("wave", wave).j("freq", num(round(freq)))
+    o = o.j("attack", num(ranged(el.copy(), got(sy.copy(), "attack"), "attack", 0.0, 10.0, 0.005, mut problems)))
+    o = o.j("decay", num(ranged(el.copy(), got(sy.copy(), "decay"), "decay", 0.0, 10.0, 0.25, mut problems)))
+    o = o.j("sustain", num(ranged(el.copy(), got(sy.copy(), "sustain"), "sustain", 0.0, 1.0, 0.0, mut problems)))
+    o = o.j("hold", num(ranged(el.copy(), got(sy.copy(), "hold"), "hold", 0.0, 10.0, 0.0, mut problems)))
+    o = o.j("release", num(ranged(el.copy(), got(sy.copy(), "release"), "release", 0.0, 10.0, 0.08, mut problems)))
+    if got(sy.copy(), "to") != none {
+        o = o.j("to", num(round(ranged(el.copy(), got(sy.copy(), "to"), "to", 20.0, 20000.0, freq, mut problems))))
+        if got(sy.copy(), "glide") != none { o = o.j("glide", num(ranged(el.copy(), got(sy.copy(), "glide"), "glide", 0.0, 10.0, 0.1, mut problems))) }
+    }
+    if let f = got(sy.copy(), "filter") {
+        let kind = (f.get(String("type")) ?? Json.Null).as_str() ?? String("lowpass")
+        if not listed(FILTERS, kind.copy()) { problems.push(said(el.copy(), "synth's filter type is {FILTERS.split(" ").join(", ")}, not \"{kind}\"")) }
+        let hz = ranged(el.copy(), f.get(String("freq")), "filter freq", 20.0, 20000.0, 2000.0, mut problems)
+        let q = ranged(el.copy(), f.get(String("q")), "filter q", 0.1, 30.0, 0.7, mut problems)
+        o = o.j("filter", Obj.new().s("type", kind).j("freq", num(round(hz))).j("q", num(q)).done())
+    }
+    let volume = ranged(el.copy(), got(sy.copy(), "volume"), "volume", 0.0, 1.0, 1.0, mut problems)
+    if volume != 1.0 { o = o.j("volume", num(volume)) }
+    return o.done()
+}
+
+fn got(sy: Json, k: str) -> Json? {
+    return sy.get(String(k))
+}
+
+fn round(x: f64) -> f64 {
+    return (x * 100.0).rint() / 100.0
+}
+
+// A <sequencer>: tracks of steps, played in the app in time.
+pub fn sequencer(el: Json) -> Taken {
+    var problems = List<String>()
+    let name = words(el.copy(), "name") ?? String()
+    if name.len() == 0 { problems.push(said(el.copy(), String("<sequencer> needs a name, as <sequencer name=\"beat\" …>"))) }
+    for k in attr_names(el.copy()) {
+        if not listed("name bpm steps swing playing volume loop tracks", k.copy()) {
+            problems.push(said(el.copy(), "<sequencer> has \"{k}\", which isn't one of its: name, bpm, steps, swing, playing, volume, loop, tracks"))
+        }
+    }
+    let bpm = ranged(el.copy(), attr(el.copy(), "bpm"), "bpm", 20.0, 300.0, 120.0, mut problems)
+    let steps = i64.saturate(ranged(el.copy(), attr(el.copy(), "steps"), "steps", 1.0, f64.nearest(MOST_STEPS), 16.0, mut problems).rint())
+    let swing = ranged(el.copy(), attr(el.copy(), "swing"), "swing", 0.0, 0.5, 0.0, mut problems)
+    let volume = ranged(el.copy(), attr(el.copy(), "volume"), "volume", 0.0, 1.0, 1.0, mut problems)
+    var tracks = List<Json>()
+    match attr(el.copy(), "tracks") ?? Json.Array(List<Json>()) {
+        Json.Array(list) => {
+            if list.len() > MOST_TRACKS { problems.push(said(el.copy(), "a sequencer has {MOST_TRACKS} tracks at most, not {list.len()}")) }
+            for t in list.copy() {
+                tracks.push(track(el.copy(), t, steps, mut problems))
+            }
+        },
+        _ => problems.push(said(el.copy(), String("tracks is a list: tracks=\{[\{\"sound\": \"kick\", \"steps\": [1,0,0,0]\}]\}"))),
+    }
+    let o = Obj.new().j("bpm", num(round(bpm))).i("steps", steps).j("swing", num(round(swing))).b("playing", yes(attr(el.copy(), "playing")) ?? false).j("volume", num(volume)).b("loop", yes(attr(el.copy(), "loop")) ?? true).j("tracks", Json.Array(tracks))
+    return Taken { name: name, value: o.done(), problems: problems }
+}
+
+fn attr_names(el: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Object(m) = el.get(String("a")) ?? Json.Null {
+        for (k, _) in m { out.push(k.copy()) }
+    }
+    return out
+}
+
+// One track: its sound and each step's strength, 0 to 1, as long as the bar.
+fn track(el: Json, t: Json, steps: i64, problems: mut List<String>) -> Json {
+    let sound_name = (t.get(String("sound")) ?? Json.Null).as_str() ?? String()
+    if sound_name.len() == 0 { problems.push(said(el.copy(), String("each track names its sound: \{\"sound\": \"kick\", \"steps\": [1,0,0,0]\}"))) }
+    var hits = List<Json>()
+    match t.get(String("steps")) ?? Json.Null {
+        Json.Array(xs) => {
+            if i64.wrap(u64(xs.len())) > steps { problems.push(said(el.copy(), "the track for {sound_name} has {xs.len()} steps, and the sequencer {steps}")) }
+            for x in xs {
+                let v = match x {
+                    Json.Bool(b) => if b { 1.0 } else { 0.0 },
+                    other => number(other.copy()) ?? -1.0,
+                }
+                if v < 0.0 or v > 1.0 {
+                    problems.push(said(el.copy(), "a step is 0 to 1 (how hard), or true or false, not {x}"))
+                }
+                hits.push(num(round(v.max(0.0).min(1.0))))
+            }
+        },
+        Json.Str(s) => {
+            // "x.x." as hits and rests.
+            for r in s.runes() {
+                if r == ' ' or r == '|' { continue }
+                hits.push(Json.Int(if r == '.' or r == '-' or r == '0' { 0 } else { 1 }))
+            }
+            if i64.wrap(u64(hits.len())) > steps { problems.push(said(el.copy(), "the track for {sound_name} has {hits.len()} steps, and the sequencer {steps}")) }
+        },
+        _ => problems.push(said(el.copy(), "the track for {sound_name} needs steps, as \"steps\": [1,0,0,0]")),
+    }
+    while i64.wrap(u64(hits.len())) < steps { hits.push(Json.Int(0)) }
+    while i64.wrap(u64(hits.len())) > steps { _ = hits.pop() }
+    var o = Obj.new().s("sound", sound_name).j("steps", Json.Array(hits))
+    if let v = t.get(String("volume")) {
+        o = o.j("volume", num(ranged(el.copy(), some(v), "a track's volume", 0.0, 1.0, 1.0, mut problems)))
+    }
+    if let p = t.get(String("pitch")) {
+        o = o.j("pitch", num(ranged(el.copy(), some(p), "a track's pitch", -48.0, 48.0, 0.0, mut problems)))
+    }
+    return o.done()
+}
+
+// A node's `step="beat 3"` (or `step={["beat", 3]}`): the sequencer and its step,
+// from 0, as `["beat", 3]`; none and what's wrong for one that isn't.
+pub fn step_of(el: Json, v: Json) -> (Json?, String?) {
+    var seq = String()
+    var at = -1i64
+    match v.copy() {
+        Json.Str(s) => {
+            let parts = s.split_whitespace()
+            if parts.len() == 2 {
+                seq = parts[0].copy()
+                at = i64.parse(parts[1].copy()) ?? -1
+            }
+        },
+        Json.Array(xs) => {
+            if xs.len() == 2 {
+                seq = xs[0].as_str() ?? String()
+                at = xs[1].as_i64() ?? -1
+            }
+        },
+        _ => {},
+    }
+    if seq.len() == 0 or at < 0 or at >= MOST_STEPS {
+        return (none, some(said(el, "step is a sequencer's name and a step from 0, as step=\"beat 3\", not {v}")))
+    }
+    return (some(Json.Array([Json.Str(seq), Json.Int(at)])), none)
+}
+
+// A pressable node's local effects: `sound="kick"` and `haptic="light"`, as `fx`.
+pub fn fx_of(el: Json) -> (Json?, List<String>) {
+    var problems = List<String>()
+    var o = Obj.new()
+    var any = false
+    if let s = words(el.copy(), "sound") {
+        o = o.s("sound", s)
+        any = true
+    }
+    if let h = words(el.copy(), "haptic") {
+        if listed(HAPTICS, h.copy()) {
+            o = o.s("haptic", h)
+            any = true
+        } else {
+            problems.push(said(el.copy(), "haptic is {HAPTICS.split(" ").join(", ")}, not \"{h}\""))
+        }
+    }
+    return (if any { some(o.done()) } else { none }, problems)
+}
+
+// What's left to check once the whole view is built: each sound a track or a press
+// plays is one of the view's, and each step's sequencer is one, within its bar.
+pub fn checked(sounds: Json, seqs: Json, plays: List<String>, steps: List<Json>) -> List<String> {
+    var out = List<String>()
+    var named = List<String>()
+    if let Json.Object(m) = sounds.copy() {
+        for (k, _) in m { named.push(k.copy()) }
+    }
+    var wanted = plays.copy()
+    if let Json.Object(m) = seqs.copy() {
+        for (_, s) in m {
+            if let Json.Array(ts) = s.get(String("tracks")) ?? Json.Null {
+                for t in ts {
+                    if let n = (t.get(String("sound")) ?? Json.Null).as_str() { wanted.push(n) }
+                }
+            }
+        }
+    }
+    for w in wanted {
+        if w.len() > 0 and not named.contains(w.copy()) {
+            let had = if named.len() > 0 { "Its sounds are {named.join(", ")}" } else { String("It has none") }
+            out.push("\"{w}\" isn't one of the view's sounds: add <sound name=\"{w}\" src=\"drum:kick\" />. {had}")
+            break
+        }
+    }
+    for st in steps {
+        let seq = (st.at(0) ?? Json.Null).as_str() ?? String()
+        let at = (st.at(1) ?? Json.Null).as_i64() ?? 0
+        let s = seqs.get(seq.copy()) else {
+            out.push("step=\"{seq} {at}\": the view has no <sequencer name=\"{seq}\">")
+            break
+        }
+        let steps_in = (s.get(String("steps")) ?? Json.Null).as_i64() ?? 16
+        if at >= steps_in {
+            out.push("step=\"{seq} {at}\": the sequencer {seq} has {steps_in} steps, 0 to {steps_in - 1}")
+            break
+        }
+    }
+    return out
+}
+
+// `play(name, {volume, pitch, at})` or `stop(name)` from a view's logic, as the
+// apps get it (`view.sound`): none and why for a sound the view doesn't have.
+pub fn delta(view: Json, said_: Json) -> (Json?, String?) {
+    let op = (said_.get(String("op")) ?? Json.Null).as_str() ?? String("play")
+    let name = (said_.get(String("sound")) ?? Json.Null).as_str() ?? String()
+    let sounds = view.get(String("sounds")) ?? Json.Null
+    if op == "stop" and name.len() == 0 { return (some(Obj.new().s("op", op).s("sound", name).done()), none) }
+    if sounds.get(name.copy()) == none {
+        var named = List<String>()
+        if let Json.Object(m) = sounds { for (k, _) in m { named.push(k.copy()) } }
+        return (none, some("{op}(\"{name}\"): the view has no <sound name=\"{name}\">{if named.len() > 0 { ". Its sounds are {named.join(", ")}" } else { String() }}"))
+    }
+    var o = Obj.new().s("op", op.copy()).s("sound", name)
+    if op == "play" {
+        if let v = (said_.get(String("volume")) ?? Json.Null).as_f64() { o = o.j("volume", num(round(v.max(0.0).min(1.0)))) }
+        if let p = (said_.get(String("pitch")) ?? Json.Null).as_f64() { o = o.j("pitch", num(round(p.max(-48.0).min(48.0)))) }
+        if let a = (said_.get(String("at")) ?? Json.Null).as_f64() {
+            if a > 0.0 { o = o.i("at", i64.saturate(a.min(60000.0).rint())) }
+        }
+    }
+    return (some(o.done()), none)
+}
+
+@test
+fn notes_are_their_pitches() {
+    assert(note_hz(String("A4")) == some(440.0))
+    assert(((note_hz(String("C4")) ?? 0.0) - 261.6256).abs() < 0.001)
+    assert(((note_hz(String("C#5")) ?? 0.0) - 554.3653).abs() < 0.001)
+    assert(((note_hz(String("Eb3")) ?? 0.0) - 155.5635).abs() < 0.001)
+    assert(note_hz(String("H2")) == none and note_hz(String("A")) == none)
+}
+
+@test
+fn a_sequencer_fills_its_bar() {
+    let el = Obj.new().s("el", String("sequencer")).j("a", Obj.new().s("name", String("beat")).i("bpm", 102).j("swing", Json.Float(0.2)).j("tracks", Json.Array([Obj.new().s("sound", String("kick")).j("steps", Json.Array([Json.Int(1), Json.Bool(false), Json.Float(0.5)])).done(), Obj.new().s("sound", String("hat")).s("steps", String("x.x. x.x.")).done()])).done()).done()
+    let t = sequencer(el)
+    assert(t.problems.len() == 0, "{t.problems}")
+    assert(t.name == "beat")
+    let text = "{t.value}"
+    assert(text.contains("\"bpm\":102") and text.contains("\"steps\":16") and text.contains("\"playing\":false") and text.contains("\"loop\":true"), text)
+    let kick = ((t.value.get(String("tracks")) ?? Json.Null).at(0) ?? Json.Null).get(String("steps")) ?? Json.Null
+    assert((kick.at(2) ?? Json.Null).as_f64() == some(0.5) and (kick.at(15) ?? Json.Null).as_i64() == some(0), "{kick}")
+    let hat = ((t.value.get(String("tracks")) ?? Json.Null).at(1) ?? Json.Null).get(String("steps")) ?? Json.Null
+    assert((hat.at(4) ?? Json.Null).as_i64() == some(1) and (hat.at(5) ?? Json.Null).as_i64() == some(0), "{hat}")
+}
+
+@test
+fn a_sound_is_a_drum_a_file_or_a_synth() {
+    let drum = sound(Obj.new().s("el", String("sound")).j("a", Obj.new().s("name", String("k")).s("src", String("drum:kick")).done()).done())
+    assert(drum.problems.len() == 0 and "{drum.value}" == "\{\"src\":\"drum:kick\"\}", "{drum.value}")
+    let file = sound(Obj.new().s("el", String("sound")).j("a", Obj.new().s("name", String("pad")).s("src", String("loom:file/9c1e")).s("volume", String("0.6")).done()).done())
+    assert("{file.value}" == "\{\"file\":\"9c1e\",\"volume\":0.6\}", "{file.value}")
+    let synth = sound(Obj.new().s("el", String("sound")).j("a", Obj.new().s("name", String("blip")).j("synth", Obj.new().s("wave", String("square")).s("note", String("A5")).done()).done()).done())
+    assert(synth.problems.len() == 0 and "{synth.value}".contains("\"freq\":880"), "{synth.value}")
+    let bad = sound(Obj.new().s("el", String("sound")).j("a", Obj.new().s("name", String("x")).s("src", String("drum:cymbal")).done()).j("at", Json.Array([Json.Int(4), Json.Int(1)])).done())
+    assert(bad.problems.len() == 1 and bad.problems[0].starts_with("line 4: src=\"drum:cymbal\""), "{bad.problems}")
+}
+
+@test
+fn play_names_one_of_the_views_sounds() {
+    let view = Obj.new().j("sounds", Obj.new().j("kick", Obj.new().s("src", String("drum:kick")).done()).done()).done()
+    let (good, _) = delta(view.copy(), Obj.new().s("op", String("play")).s("sound", String("kick")).j("volume", Json.Float(0.5)).i("at", 120).done())
+    let shown = "{good ?? Json.Null}"
+    assert(shown == "\{\"op\":\"play\",\"sound\":\"kick\",\"volume\":0.5,\"at\":120\}", shown)
+    let (none_, why) = delta(view, Obj.new().s("op", String("play")).s("sound", String("snare")).done())
+    assert(none_ == none and (why ?? String()).contains("Its sounds are kick"))
+}

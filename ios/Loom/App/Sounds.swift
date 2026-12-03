@@ -12,6 +12,8 @@ struct SoundPrefs: Equatable {
     /// Each cue's switch, by its name in `cues`.
     var on: [String: Bool] = ["reply": true, "waiting": true, "other": true, "routine": false, "failed": true, "sent": false, "dictation": true]
     var inFront = true
+    /// Views can play sound (docs/weft-spec.md, "Sound").
+    var views = true
     var quiet = false
     var from = "22:00"
     var to = "07:30"
@@ -39,6 +41,7 @@ struct SoundPrefs: Equatable {
             if let b = j["cues"][cue].bool { on[cue] = b }
         }
         if let b = j["in_front"].bool { inFront = b }
+        if let b = j["views"].bool { views = b }
         if let b = j["quiet"]["on"].bool { quiet = b }
         if let f = j["quiet"]["from"].string { from = f }
         if let t = j["quiet"]["to"].string { to = t }
@@ -48,7 +51,7 @@ struct SoundPrefs: Equatable {
         var cues: [String: JSON] = [:]
         for (cue, b) in on { cues[cue] = JSON(b) }
         return ["mode": JSON(mode), "volume": .number((volume * 100).rounded() / 100), "cues": .object(cues),
-                "in_front": JSON(inFront), "quiet": ["on": JSON(quiet), "from": JSON(from), "to": JSON(to)]]
+                "in_front": JSON(inFront), "views": JSON(views), "quiet": ["on": JSON(quiet), "from": JSON(from), "to": JSON(to)]]
     }
 
     /// The `app.sounds` frame for them.

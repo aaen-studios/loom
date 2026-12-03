@@ -154,6 +154,14 @@ pub fn window_shown(view: isize) -> bool {
     window.isVisible() && !NSApplication::sharedApplication(mtm).isHidden()
 }
 
+/// Whether the window is minimised to the Dock.
+pub fn minimized(view: isize) -> bool {
+    if MainThreadMarker::new().is_none() {
+        return false;
+    }
+    window_of(view).is_some_and(|w| w.isMiniaturized())
+}
+
 /// The activity that keeps the Mac from sleeping while an agent works, while it's held.
 struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 

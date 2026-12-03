@@ -287,6 +287,8 @@ extension Session {
             send(model.exportView(message: message, view: view, scheme: scheme, .copy))
         case .savePicture:
             send(model.exportView(message: message, view: view, scheme: scheme, .save))
+        case .mute, .unmute:
+            WeftAudio.shared.mute([WeftAudio.key(message, view)], item == .mute)
         }
     }
 

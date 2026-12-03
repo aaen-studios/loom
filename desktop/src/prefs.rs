@@ -98,6 +98,8 @@ pub struct Sounds {
     pub quiet: bool,
     pub from: String,
     pub to: String,
+    /// Views can play sound: their sounds and sequencers, after a press in them.
+    pub views: bool,
 }
 
 impl Default for Sounds {
@@ -110,6 +112,7 @@ impl Default for Sounds {
             quiet: false,
             from: "22:00".into(),
             to: "07:30".into(),
+            views: true,
         }
     }
 }
@@ -165,6 +168,7 @@ impl Sounds {
                 .unwrap_or(d.quiet),
             from: time("from", &d.from),
             to: time("to", &d.to),
+            views: v.get("views").and_then(Value::as_bool).unwrap_or(d.views),
         }
     }
 
@@ -183,6 +187,7 @@ impl Sounds {
             "cues": cues,
             "in_front": self.in_front,
             "quiet": {"on": self.quiet, "from": self.from, "to": self.to},
+            "views": self.views,
         })
     }
 }

@@ -17,6 +17,8 @@ struct WeftBlock: View {
     var files: [String: String] = [:]
     /// What the person filtered and sorted in it here, which the drawn tree is for.
     var picked: WeftPicked?
+    /// What its sounds go by here (`WeftAudio.key`): "" where it can't sound.
+    var key = ""
     var act: (WAct) -> Void
 
     @State private var ui = WeftUi()
@@ -26,6 +28,29 @@ struct WeftBlock: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
+        let audio = WeftAudio.shared
+        let _ = audio.changes
+        // While its sequencers play, it's drawn each frame, the step heard now lit.
+        let going = !key.isEmpty && view.seqs.contains(where: \.playing) && audio.going(key)
+        TimelineView(.animation(paused: !going)) { _ in
+            drawn(heads: going ? audio.heads(key) : [:])
+        }
+        .simultaneousGesture(TapGesture().onEnded { if !key.isEmpty { audio.press(key) } })
+        .onChange(of: view, initial: true) { if !key.isEmpty { audio.sync(key, view, files: files) } }
+        // A sound's file that came after it was drawn, and a view let go off screen.
+        .onChange(of: soundFiles) { if !key.isEmpty { audio.sync(key, view, files: files) } }
+        .onAppear { if !key.isEmpty { audio.sync(key, view, files: files) } }
+    }
+
+    /// The files its sounds play that the app has.
+    private var soundFiles: [String] {
+        view.sounds.values.compactMap { s -> String? in
+            if case .file(let sha) = s.src, files[sha] != nil { return sha }
+            return nil
+        }.sorted()
+    }
+
+    private func drawn(heads: [String: Int]) -> some View {
         // A view whose logic stopped keeps its last tree, and its handlers do nothing.
         let stopped = view.stopped != nil
         let act = self.act
@@ -38,7 +63,9 @@ struct WeftBlock: View {
         let keyed = Self.keyed(view.tree)
         let focus = $keysOn
         ui.wantKeys = { focus.wrappedValue = true }
-        let ctx = WCtx(theme: WTheme(dark: dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
+        var ctx = WCtx(theme: WTheme(dark: dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
+        ctx.key = key
+        ctx.heads = heads
         var root = WItem(ctx.style(view.tree))
         if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
@@ -185,6 +212,10 @@ struct WCtx {
     var persp: Double = 0
     /// How deep in the tree the nodes it draws are.
     var depth = 0
+    /// What the view's sounds go by, and the step each of its sequencers plays as it's
+    /// heard now, which `current` lights.
+    var key = ""
+    var heads: [String: Int] = [:]
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -203,6 +234,7 @@ struct WCtx {
                 case "pressed": holds = holds && pressed
                 case "checked": holds = holds && checked
                 case "open": holds = holds && open
+                case "current": holds = holds && n.step.map { heads[$0.seq] == $0.at } == true
                 default: holds = false
                 }
             }
@@ -352,8 +384,11 @@ struct WNodeView: View {
     var body: some View {
         if ctx.column, let a = ctx.ui.asking, a.id == node.id {
             WAsking(node: node, words: a.words, ctx: ctx)
-        } else if node.press != nil || node.burst != nil {
-            Button { ctx.pressed(node) } label: { Color.clear }
+        } else if node.press != nil || node.burst != nil || node.fx != nil {
+            Button {
+                if let fx = node.fx, !ctx.key.isEmpty { WeftAudio.shared.fx(ctx.key, fx) }
+                ctx.pressed(node)
+            } label: { Color.clear }
                 .buttonStyle(WPressStyle(node: node, ctx: ctx))
                 .accessibilityLabel(node.label ?? node.words)
         } else {
@@ -1511,11 +1546,17 @@ enum ViewItem: Equatable, Sendable {
     case copyPicture
     /// A picture of it offered to Files (`view.export`).
     case savePicture
+    /// For a view with sounds: it sounds no more here, or sounds again
+    /// (docs/weft-spec.md, "Sound"), as the chat's chip does for every view playing.
+    case mute
+    case unmute
 
     var title: String {
         switch self {
         case .copyPicture: "Copy as picture"
         case .savePicture: "Save as picture…"
+        case .mute: "Mute"
+        case .unmute: "Unmute"
         }
     }
 
@@ -1523,12 +1564,17 @@ enum ViewItem: Equatable, Sendable {
         switch self {
         case .copyPicture: "photo"
         case .savePicture: "photo.badge.arrow.down"
+        case .mute: "speaker.slash"
+        case .unmute: "speaker.wave.2"
         }
     }
 
-    /// What the menu of `view` has, in order, nil being a line between two groups.
-    static func items(_ view: WeftView) -> [ViewItem?] {
-        [.copyPicture, .savePicture]
+    /// What the menu of `view` has, in order, nil being a line between two groups: with
+    /// sounds, Mute after a line, or Unmute where the person `muted` it here.
+    static func items(_ view: WeftView, muted: Bool = false) -> [ViewItem?] {
+        var out: [ViewItem?] = [.copyPicture, .savePicture]
+        if !view.sounds.isEmpty || !view.seqs.isEmpty { out += [nil, muted ? .unmute : .mute] }
+        return out
     }
 }
 
@@ -1580,8 +1626,9 @@ struct WeftInChat: View {
             let model = session.model
             let (drawn, picked, until) = model.weftShown(message, view)
             let _ = lapsed
+            let key = WeftAudio.key(message, view.id)
             VStack(alignment: .leading, spacing: 0) {
-                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { a in
+                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key) { a in
                     session.viewAct(message: message, view: view.id, a)
                 }
                 // What its data from outside waits on hangs from its bottom edge, one at a time.
@@ -1594,7 +1641,7 @@ struct WeftInChat: View {
             // A long press lifts it, with its own items, then its message's.
             .contextMenu {
                 if let messageMenu {
-                    ForEach(Array(ViewItem.items(view).enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key)).enumerated()), id: \.offset) { _, item in
                         if let item {
                             Button {
                                 session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
@@ -1614,8 +1661,19 @@ struct WeftInChat: View {
                 try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))
                 if !Task.isCancelled { lapsed += 1 }
             }
-            .onAppear { if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, true) } }
-            .onDisappear { if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) } }
+            .onAppear {
+                WeftAudio.shared.onScreen(key, true)
+                #if DEBUG
+                // With no one to tap, `-pressViews` is the press each view waits for
+                // before it sounds.
+                if ProcessInfo.processInfo.arguments.contains("-pressViews") { WeftAudio.shared.press(key) }
+                #endif
+                if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, true) }
+            }
+            .onDisappear {
+                WeftAudio.shared.onScreen(key, false)
+                if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) }
+            }
         } else {
             Text("This view couldn't be drawn")
                 .font(Fonts.small)

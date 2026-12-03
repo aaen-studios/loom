@@ -19,6 +19,7 @@ module server.view_host
 // (`id`, `action`, `value`, `press`: whether it came from the person's press;
 // `agent`, the agent it names), `called` (`id`, `ok`, `value` and `state`, or
 // `error`),
+// `sound` (`op`, `play` or `stop`; `sound`, its name; `volume`, `pitch`, `at`),
 // `error` (`error`: the script didn't start, or a Worker failed), `stopped`
 // (`why`: a view it stopped, past a limit) and `restart` (it's ending, since a
 // Worker stopped mid-loop keeps its thread; the instance starts it again).
@@ -56,6 +57,8 @@ pub const OPS_FROM: usize = 8192
 pub const LOG_MOST: usize = 50
 // reply and agent, from a view, at most once a second.
 pub const ACT_MS: i64 = 1000
+// play and stop, from a view, at most this many a second; the rest are dropped.
+pub const SOUNDS_A_SECOND: usize = 60
 
 // Before each script: JSX into Weft's elements, by the Worker's own functions.
 const PRAGMA: str = "/** @jsxRuntime classic @jsx __weft_h @jsxFrag __weft_fragment */ "
@@ -324,6 +327,14 @@ function view() {
     if (agent !== undefined && agent !== null) m.agent = String(agent);
     post(m);
   });
+  // One of the view's sounds, played once by the apps that have it on screen, and
+  // stopped; the instance checks the name.
+  const amount = (v) => (typeof v === "number" && Number.isFinite(v)) ? v : undefined;
+  globalThis.play = (name, opts) => {
+    const o = (opts && typeof opts === "object") ? opts : {};
+    post({ t: "sound", op: "play", sound: String(name), volume: amount(o.volume), pitch: amount(o.pitch), at: amount(o.at) });
+  };
+  globalThis.stop = (name) => post({ t: "sound", op: "stop", sound: name === undefined ? "" : String(name) });
   self.addEventListener("unhandledrejection", (e) => { e.preventDefault(); log(show(e.reason)); });
 
   async function begin(m) {
@@ -612,6 +623,7 @@ pub struct Live {
     pub fast: List<String>    // the handlers of pointer moves, hovers and wheels in what it draws now
     pub fast_events: List<i64>    // when those of the last second came
     pub held: Json    // the newest of those for each handler and pointer, [{handler, value}], while one before is answered or the rate is full; null for none
+    pub sounds: List<i64>    // when its sounds of the last second were sent
     pub waiting: i64    // events sent that no tree has answered yet
     pub dirty: bool    // changed since its message was last kept
     pub kept: i64    // when its message was last kept
@@ -633,7 +645,7 @@ pub struct Live {
 }
 
 pub fn live(key: own String, user: own String, agent: own String, conversation: own String, message: own String, id: own String, view: own Json) -> Live {
-    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>(), app: String() }
+    return Live { key, user, agent, conversation, message, id, view, running: false, watchers: List<u32>(), unwatched: 0, events: List<i64>(), sounds: List<i64>(), fast: List<String>(), fast_events: List<i64>(), held: Json.Null, waiting: 0, dirty: false, kept: 0, unsent: false, soon: false, sent: 0, outs: List<Out>(), shot_due: false, shot: 0, acted: 0, device: String(), session: 0, scheme: String(), log: List<String>(), app: String() }
 }
 
 // What a session watching a view was sent last, by frame or by view.changed:
@@ -672,6 +684,18 @@ impl Live {
     pub fn takes(mut self, handler: String, t: i64) -> bool {
         if self.fast.contains(handler) { return within(mut self.fast_events, t, FAST_A_SECOND) }
         return within(mut self.events, t, EVENTS_A_SECOND)
+    }
+
+    // Whether a sound at `t` is within the view's rate, counting it if it is.
+    pub fn takes_sound(mut self, t: i64) -> bool {
+        var recent = List<i64>()
+        for e in self.sounds {
+            if t - e < 1000 { recent.push(e) }
+        }
+        self.sounds = recent
+        if self.sounds.len() >= SOUNDS_A_SECOND { return false }
+        self.sounds.push(t)
+        return true
     }
 
     pub fn logged(mut self, text: own String) {

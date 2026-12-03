@@ -1,0 +1,284 @@
+module weft_drums
+
+// loom's drums for Weft's <sound src="drum:…"> (docs/weft-spec.md, "Sound"): ten short
+// hits, made from sines, squares and noise with a fixed seed, so every run writes the
+// same bytes. Each is a WAV, 44100 Hz, mono, 16-bit, peaking at -3 dB. Every app
+// carries them, so a drum machine sounds the same everywhere.
+//
+//     calx run --release scripts/weft_drums.calx -- design/sounds/weft
+import std.env
+import std.fs
+import std.math.{PI, cos, exp, sin, tanh}
+import std.random.{Random}
+import std.wave.{Wave}
+
+const RATE: f64 = 44100.0
+
+pub const DRUMS: [str; 10] = ["kick", "snare", "hat", "openhat", "clap", "rim", "tom", "cowbell", "shaker", "crash"]
+
+// The 808's six metal oscillators, for the hats and the crash.
+const METAL: [f64; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0]
+
+fn frames(seconds: f64) -> usize {
+    return usize.wrap(i64.round(seconds * RATE))
+}
+
+fn at(k: usize) -> f64 {
+    return f64.nearest(k) / RATE
+}
+
+fn silence(seconds: f64) -> List<f64> {
+    var out = List<f64>()
+    for _ in 0..frames(seconds) { out.push(0.0) }
+    return out
+}
+
+fn noise(seconds: f64, r: mut Random) -> List<f64> {
+    var out = List<f64>()
+    for _ in 0..frames(seconds) { out.push(r.uniform(-1.0, 1.0)) }
+    return out
+}
+
+// A one-pole low-pass at `hz`.
+fn lowpass(xs: List<f64>, hz: f64) -> List<f64> {
+    let a = 1.0 - exp(-2.0 * PI * hz / RATE)
+    var out = List<f64>()
+    var y = 0.0
+    for x in xs {
+        y = y + a * (x - y)
+        out.push(y)
+    }
+    return out
+}
+
+// A one-pole high-pass at `hz`: what the low-pass takes away.
+fn highpass(xs: List<f64>, hz: f64) -> List<f64> {
+    let low = lowpass(xs.copy(), hz)
+    var out = List<f64>()
+    for (k, x) in xs.enumerate() { out.push(x - low[k]) }
+    return out
+}
+
+// A band-pass about `hz`, `q` wide: RBJ's biquad, its peak at 0 dB.
+fn bandpass(xs: List<f64>, hz: f64, q: f64) -> List<f64> {
+    let w = 2.0 * PI * hz / RATE
+    let alpha = sin(w) / (2.0 * q)
+    let cw = cos(w)
+    let a0 = 1.0 + alpha
+    let b0 = alpha / a0
+    let b2 = -alpha / a0
+    let a1 = -2.0 * cw / a0
+    let a2 = (1.0 - alpha) / a0
+    var out = List<f64>()
+    var x1 = 0.0
+    var x2 = 0.0
+    var y1 = 0.0
+    var y2 = 0.0
+    for x in xs {
+        let y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1
+        x1 = x
+        y2 = y1
+        y1 = y
+        out.push(y)
+    }
+    return out
+}
+
+// An envelope that falls by e every `tau` seconds, after `delay`.
+fn decay(k: usize, tau: f64, delay: f64) -> f64 {
+    let t = at(k) - delay
+    if t < 0.0 { return 0.0 }
+    return exp(-t / tau)
+}
+
+fn square(f: f64, t: f64) -> f64 {
+    let p = f * t
+    return if p - f64.nearest(usize.wrap(i64.saturate(p))) < 0.5 { 1.0 } else { -1.0 }
+}
+
+// The sum of the 808's metal, as squares, for `seconds`.
+fn metal(seconds: f64, lift: f64) -> List<f64> {
+    var out = List<f64>()
+    for k in 0..frames(seconds) {
+        var s = 0.0
+        for f in METAL { s = s + square(f * lift, at(k)) }
+        out.push(s / 6.0)
+    }
+    return out
+}
+
+fn mix(a: List<f64>, b: List<f64>, gb: f64) -> List<f64> {
+    var out = List<f64>()
+    for (k, x) in a.enumerate() {
+        out.push(x + if k < b.len() { b[k] * gb } else { 0.0 })
+    }
+    return out
+}
+
+fn kick(r: mut Random) -> List<f64> {
+    var out = List<f64>()
+    var phase = 0.0
+    let click = lowpass(noise(0.004, mut r), 3000.0)
+    for k in 0..frames(0.5) {
+        let t = at(k)
+        // The pitch falls from 160 Hz to 48 Hz.
+        let f = 48.0 + 112.0 * exp(-t / 0.035)
+        phase = phase + 2.0 * PI * f / RATE
+        var y = sin(phase) * exp(-t / 0.16)
+        if k < click.len() { y = y + click[k] * 0.5 * (1.0 - t / 0.004) }
+        out.push(tanh(1.6 * y))
+    }
+    return out
+}
+
+fn snare(r: mut Random) -> List<f64> {
+    let hiss = highpass(lowpass(noise(0.32, mut r), 9000.0), 1400.0)
+    var out = List<f64>()
+    for k in 0..frames(0.32) {
+        let t = at(k)
+        let body = (0.6 * sin(2.0 * PI * 185.0 * t) + 0.35 * sin(2.0 * PI * 330.0 * t)) * exp(-t / 0.045)
+        out.push(body + 1.1 * hiss[k] * exp(-t / 0.075))
+    }
+    return out
+}
+
+fn hat(r: mut Random, seconds: f64, tau: f64) -> List<f64> {
+    let m = highpass(highpass(bandpass(mix(metal(seconds, 1.0), noise(seconds, mut r), 0.35), 9000.0, 0.9), 6000.0), 6000.0)
+    var out = List<f64>()
+    for (k, x) in m.enumerate() { out.push(x * decay(k, tau, 0.0)) }
+    return out
+}
+
+fn clap(r: mut Random) -> List<f64> {
+    let n = bandpass(noise(0.34, mut r), 1150.0, 1.1)
+    var out = List<f64>()
+    for (k, x) in n.enumerate() {
+        // Three quick claps, then the room.
+        var e = 0.0
+        for d in [0.0, 0.011, 0.023] { e = e.max(decay(k, 0.006, d)) }
+        e = e.max(0.8 * decay(k, 0.09, 0.034))
+        out.push(3.2 * x * e)
+    }
+    return out
+}
+
+fn rim(r: mut Random) -> List<f64> {
+    let tick = highpass(noise(0.07, mut r), 2500.0)
+    var out = List<f64>()
+    for k in 0..frames(0.07) {
+        let t = at(k)
+        let tone = 0.7 * sin(2.0 * PI * 1720.0 * t) + 0.5 * sin(2.0 * PI * 520.0 * t)
+        out.push(tone * exp(-t / 0.009) + 0.6 * tick[k] * exp(-t / 0.003))
+    }
+    return out
+}
+
+fn tom(r: mut Random) -> List<f64> {
+    let thump = lowpass(noise(0.01, mut r), 1800.0)
+    var out = List<f64>()
+    var phase = 0.0
+    for k in 0..frames(0.45) {
+        let t = at(k)
+        let f = 98.0 + 52.0 * exp(-t / 0.06)
+        phase = phase + 2.0 * PI * f / RATE
+        var y = sin(phase) * exp(-t / 0.14)
+        if k < thump.len() { y = y + 0.3 * thump[k] }
+        out.push(tanh(1.3 * y))
+    }
+    return out
+}
+
+fn cowbell() -> List<f64> {
+    var raw = List<f64>()
+    for k in 0..frames(0.36) {
+        let t = at(k)
+        raw.push(0.5 * square(540.0, t) + 0.5 * square(800.0, t))
+    }
+    let tone = bandpass(raw, 2600.0, 0.7)
+    var out = List<f64>()
+    for (k, x) in tone.enumerate() {
+        out.push(x * (0.55 * decay(k, 0.012, 0.0) + 0.45 * decay(k, 0.11, 0.0)))
+    }
+    return out
+}
+
+fn shaker(r: mut Random) -> List<f64> {
+    let n = highpass(highpass(noise(0.14, mut r), 5200.0), 5200.0)
+    var out = List<f64>()
+    for (k, x) in n.enumerate() {
+        let t = at(k)
+        let rise = (t / 0.018).min(1.0)
+        out.push(x * rise * decay(k, 0.035, 0.018).max(if t < 0.018 { 1.0 } else { 0.0 }))
+    }
+    return out
+}
+
+fn crash(r: mut Random) -> List<f64> {
+    let m = highpass(highpass(mix(noise(1.5, mut r), metal(1.5, 1.6), 0.5), 4200.0), 3200.0)
+    var out = List<f64>()
+    for (k, x) in m.enumerate() {
+        out.push(x * (0.4 * decay(k, 0.06, 0.0) + 0.6 * decay(k, 0.45, 0.0)))
+    }
+    return out
+}
+
+// One drum, as samples from -1 to 1, before its loudness is set.
+pub fn drum(name: str) -> List<f64> {
+    // Each has its own seed, so changing one leaves the others as they are.
+    var r = Random.new(u64(name.len()) * 7919 + u64(name.byte_at(0)))
+    if name == "kick" { return kick(mut r) }
+    if name == "snare" { return snare(mut r) }
+    if name == "hat" { return hat(mut r, 0.09, 0.022) }
+    if name == "openhat" { return hat(mut r, 0.5, 0.16) }
+    if name == "clap" { return clap(mut r) }
+    if name == "rim" { return rim(mut r) }
+    if name == "tom" { return tom(mut r) }
+    if name == "cowbell" { return cowbell() }
+    if name == "shaker" { return shaker(mut r) }
+    if name == "crash" { return crash(mut r) }
+    return silence(0.01)
+}
+
+// Peaking at `want`, trimmed where it's quiet, and faded over its last 8 ms so it
+// never ends with a click.
+pub fn finish(buf: List<f64>, want: f64) -> List<f32> {
+    var peak = 0.0
+    for x in buf.copy() { peak = peak.max(x.abs()) }
+    if peak == 0.0 { peak = 1.0 }
+    var end = buf.len()
+    while end > 0 and buf[end - 1].abs() < 0.0015 * peak { end -= 1 }
+    let fade = frames(0.008).min(end)
+    var out = List<f32>()
+    for k in 0..end {
+        var g = want / peak
+        if k + fade > end { g = g * f64.nearest(end - k) / f64.nearest(fade) }
+        out.push(f32.nearest(buf[k] * g))
+    }
+    return out
+}
+
+fn main() ! Error {
+    let args = env.args()
+    let dir = if args.len() > 0 { args[0].copy() } else { String("design/sounds/weft") }
+    try fs.make_dir_all(dir.copy())
+    for d in DRUMS {
+        let samples = finish(drum(d), 0.708)
+        try Wave.from_f32(1, 44100, samples.copy()).save("{dir}/{d}.wav")
+        println("{d}.wav  {samples.len()} frames")
+    }
+}
+
+@test
+fn every_drum_is_short_loud_enough_and_the_same_each_time() {
+    for d in DRUMS {
+        let a = finish(drum(d), 0.708)
+        let b = finish(drum(d), 0.708)
+        assert(a == b, d)
+        assert(a.len() > 1000 and a.len() < frames(1.6), "{d}: {a.len()}")
+        var peak: f32 = 0.0
+        for x in a.copy() { peak = peak.max(x.abs()) }
+        assert(peak > 0.70 and peak < 0.71, "{d}: {peak}")
+        assert(a[a.len() - 1].abs() < 0.01, d)
+    }
+}

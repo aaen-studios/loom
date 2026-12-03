@@ -37,6 +37,9 @@ cpal = "0.18.2"
 # Draws what GPUI's paths can't in a view's drawings: blurs, shadows, blend modes, every
 # gradient and pixels, on the CPU into a picture (src/weft/raster.rs). Already GPUI's, through resvg.
 tiny-skia = "0.11.4"
+# A person's sound files in a view (src/weft/audio.rs): WAV, MP3, OGG, FLAC and M4A,
+# decoded in Rust. MPL-2.0, used as published.
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis", "flac", "isomp4", "aac"] }
 
 [features]
 # Frame timing in perf.log in the data folder (src/perf.rs), for measuring the app.

@@ -142,7 +142,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `script` | The view's logic ([Logic](#logic)) |
 | `web` | An HTML region, the escape hatch ([The escape hatch](#the-escape-hatch)) |
 
-Anything else of HTML's (`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<video>` → a picture, or `attach_files` for the video itself, `<iframe>` → `web`.
+`sound` and `sequencer` make sound ([Sound](#sound)). Anything else of HTML's (`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<video>` → a picture, or `attach_files` for the video itself, `<iframe>` → `web`.
 
 ## Classes and styles
 
@@ -205,7 +205,7 @@ On the desktop, a box's transform turns, scales and skews everything the box pai
 
 ### Variants
 
-A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
+A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
 
 ### Text classes
 
@@ -455,6 +455,36 @@ A view can name other agents of the person's that may act on it, besides its own
 
 So noughts and crosses between Moss and Juniper is one view in Moss's reply (the gallery's `noughts-agents`): its script keeps the board and whose turn it is, each move wakes the other with `act("agent", …)`, and each plays with `view_call`.
 
+## Sound
+
+A view can make sound: loom's drums, a person's sound files and voices the app makes, played once or in time by a sequencer.
+
+```html
+<sound name="kick" src="drum:kick" />
+<sound name="blip" synth={{"wave": "square", "note": "E5", "attack": 0.004, "decay": 0.12}} />
+<sound name="pad" src="loom:file/9c1e…" volume="0.6" />
+<sequencer name="beat" bpm={102} swing={state.swing} playing={state.playing}
+  tracks={[{"sound": "kick", "steps": "x.x.....x.x....."}, {"sound": "snare", "steps": [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0]}]} />
+<box step="beat 3" class="bg-raised-2 current:bg-active current:scale-110" />
+<button sound="blip" haptic="light">Blip</button>
+```
+
+- **`<sound>`** names a sound. `src` is one of loom's drums (`drum:kick`, `snare`, `hat`, `openhat`, `clap`, `rim`, `tom`, `cowbell`, `shaker`, `crash`) or a person's file (`loom:file/…`: a WAV, MP3, OGG, FLAC or M4A, 10 MB and 60 s at most). `synth` is a voice the app makes: `wave` (`sine`, `square`, `saw`, `triangle`, `noise`), `freq` (Hz) or `note` (`"A4"`), `attack`, `decay`, `sustain`, `hold`, `release` (seconds; sustain a level), `to` and `glide` (a slide to `to` Hz over `glide` seconds), `filter` (`{"type": "lowpass" | "highpass" | "bandpass", "freq", "q"}`) and `volume`. `volume` on the sound scales it.
+- **Loom's drums** are WAVs made once by `scripts/weft_drums.calx` into `design/sounds/weft/`, and every app carries them, so they sound the same everywhere.
+- **`<sequencer>`** plays sounds in time, in the app, against its audio clock, to the sample: `bpm` (20 to 300), `steps` to a bar of four beats (16 unless it says, 64 at most), `swing` (0 to 0.5: every second step late by that much of a step), `playing`, `volume`, `loop` (true), and `tracks`, each `{sound, steps, volume?, pitch?}`. A track's `steps` are numbers from 0 to 1 (how hard), true and false, or a string of `x` and `.`. `pitch` is in semitones. A change (a step toggled, the tempo) plays from the next step; `playing` turning true starts the bar.
+- **The playhead.** A node with `step="beat 3"` has the variant `current:` while the sequencer `beat` plays step 3 (counting from 0). The app works it out from its audio clock less the output's latency, so the light and the sound land together.
+- **A press** plays a sound at once in the app: `sound="kick"` on a pressable node. `haptic="light"` taps on the iPhone as it's pressed (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`); the other apps ignore it.
+- **In logic**, `play("blip", {volume, pitch, at})` plays a sound once on the devices that have the view on screen (`at` in ms from now, 60 s at most), and `stop("blip")` stops it (`stop()` stops them all). At most 60 a second; the rest are dropped.
+- **At most** 32 sounds, 4 sequencers of 8 tracks, and 32 voices sounding at once in a view.
+
+### When it plays
+
+- **Only after the person's press** in that view, on that device. Until then a sequencer keeps its clock and lights its playhead silently, and `play` does nothing.
+- **It stops** while the view is off screen, the app is hidden or in the background, the person mutes it, or Views can play sound is off.
+- **The chat's header** has a chip while a view in the chat plays: a speaker and level bars in the agent's colour that move with the sound. Pressing it mutes every view playing in the chat, and again lets them sound.
+- **Settings › App & notifications › Sounds** (the iPhone's Settings › Sounds) has **Views can play sound**, on, under Volume. The app's volume applies.
+- **The iPhone** plays through an ambient audio session, so the ring switch silences it and it mixes with other audio.
+
 ## Components and templates
 
 ### Components
@@ -690,6 +720,7 @@ file = "examples/budget.weft"
 | Updates | 10 a second for a view, coalesced to the display's rate in the apps |
 | An export | 4,096 px a side, laid out 240 to 1,600 px wide |
 | Apps | 200 a person, each open in the newest 50 replies |
+| Sound | 32 sounds and 32 voices at once a view; a file 10 MB and 60 s; 4 sequencers of 8 tracks of 64 steps; `play` 60 a second |
 
 ## Examples
 

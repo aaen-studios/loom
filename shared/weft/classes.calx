@@ -25,7 +25,7 @@ impl Styles {
     }
 }
 
-const VARIANTS: str = " sm md lg dark light hover pressed focus disabled selected checked open group-hover "
+const VARIANTS: str = " sm md lg dark light hover pressed focus disabled selected checked open group-hover current "
 // Classes that change nothing a view draws, taken so pasted markup isn't refused.
 const IGNORED: str = " cursor-pointer cursor-default cursor-not-allowed cursor-text pointer-events-none pointer-events-auto outline-none appearance-none antialiased subpixel-antialiased box-border box-content focus:outline-none select-text isolate transform-gpu will-change-transform overflow-visible static not-italic normal-case not-sr-only container prose "
 
@@ -1075,7 +1075,7 @@ fn parts(class: String) -> List<String> {
     return out
 }
 
-const ORDER: str = "sm md lg dark light group-hover hover focus pressed disabled selected checked open"
+const ORDER: str = "sm md lg dark light group-hover hover focus pressed disabled selected checked open current"
 
 // The variants of a class, in the tree's order, joined with `+`.
 fn variant_key(names: List<String>) -> String {
@@ -1097,7 +1097,7 @@ pub fn apply(classes: String, st: mut Styles, line: i64, problems: mut List<Stri
             if let n = variant(v.copy()) {
                 names.push(n)
             } else {
-                problems.push("line {line}: \"{v}:\" isn't a variant. They're hover, pressed, focus, disabled, selected, checked, open, group-hover, dark, light, sm, md and lg")
+                problems.push("line {line}: \"{v}:\" isn't a variant. They're hover, pressed, focus, disabled, selected, checked, open, group-hover, current, dark, light, sm, md and lg")
                 bad = true
             }
         }

@@ -15,6 +15,7 @@ import shared.weft.tree.{build, build_drawn, build_seen, scheme_of, BOUND_MOST, 
 import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
+import shared.weft.sound
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
@@ -249,8 +250,8 @@ pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
     if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
     var o = Obj.new()
     if let Json.Object(m) = had.copy() { o.m = m.copy() }
-    _ = o.m.remove(String("keyframes"))
-    for k in ["v", "title", "width", "actions", "logic", "keyframes", "tree"] {
+    for k in ["keyframes", "sounds", "seqs"] { _ = o.m.remove(String(k)) }
+    for k in ["v", "title", "width", "actions", "logic", "keyframes", "sounds", "seqs", "tree"] {
         let v = at(b.view.copy(), k)
         if v != Json.Null { o = o.j(k, v) }
     }
@@ -260,7 +261,7 @@ pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "v tree state data rev title width keyframes stopped data_errors asks"
+const LIVE_FIELDS: str = "v tree state data rev title width keyframes sounds seqs stopped data_errors asks"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -1580,4 +1581,25 @@ fn a_view_names_the_agents_that_play_in_it() {
     let note = play_note(String("noughts"), String("msg_3"), String("Moss vs Juniper"), String("Moss"), Obj.new().s("turn", String("Juniper")).done())
     assert(note.starts_with("[loom: Moss's view noughts") and note.contains("view_call, id noughts and message msg_3"))
     assert(play_text(Json.Str(String("your turn"))) == "your turn" and play_text(Obj.new().i("cell", 4).done()) == #"{"cell":4}"#)
+}
+
+// What a view's `play(name, opts)` or `stop(name)` sends the apps that have it on
+// screen (`view.sound`, protocol.md, "Views"), from what its Worker said (`said`):
+// none, and why, for a sound the view doesn't have.
+pub fn sound_frame(view: Json, message: String, id: String, said: Json) -> (Json?, String?) {
+    let (delta, why) = sound.delta(view, said)
+    let d = delta else return (none, why)
+    return (some(merge(Obj.new().s("t", String("view.sound")).s("message", message).s("view", id).done(), d)), none)
+}
+
+@test
+fn play_reaches_the_apps_as_a_sound() {
+    let view = Obj.new().j("sounds", Obj.new().j("blip", Obj.new().j("synth", Obj.new().s("wave", String("sine")).done()).done()).done()).done()
+    let (frame, _) = sound_frame(view.copy(), String("msg_1"), String("view_2"), Obj.new().s("t", String("sound")).s("op", String("play")).s("sound", String("blip")).j("pitch", Json.Int(7)).done())
+    let shown = "{frame ?? Json.Null}"
+    assert(shown == "\{\"t\":\"view.sound\",\"message\":\"msg_1\",\"view\":\"view_2\",\"op\":\"play\",\"sound\":\"blip\",\"pitch\":7\}", shown)
+    let (halted, _) = sound_frame(view.copy(), String("msg_1"), String("view_2"), Obj.new().s("op", String("stop")).s("sound", String("")).done())
+    assert(str_at(halted ?? Json.Null, "op") == some(String("stop")))
+    let (gone, why) = sound_frame(view, String("msg_1"), String("view_2"), Obj.new().s("op", String("play")).s("sound", String("nope")).done())
+    assert(gone == none and (why ?? String()).contains("no <sound name=\"nope\">"))
 }

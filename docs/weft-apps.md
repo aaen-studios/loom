@@ -10,7 +10,7 @@ Contents:
 2. [Motion](#motion)
 3. [Drawing](#drawing)
 4. [Input](#input)
-5. [Sound](#sound)
+5. [Sound](weft-spec.md#sound), in the spec now, but for [audio and video](#audio-and-video)
 6. [Saved apps](#saved-apps)
 7. [Limits](#limits)
 8. [The scenes](#the-scenes)
@@ -74,34 +74,9 @@ Pointers, wheels and keys, the range, the colour and the check box have landed: 
 - **The desktop's colour picker**: a popover above the input, with a shade area, a hue bar, loom's twelve colours and a `#rrggbb` field with an eyedropper (option B2 of its renders, LOO-634). Until then it takes the `#rrggbb` typed, beside a swatch of it.
 - **Drag redraws through frames** (LOO-621): a view with logic sends what a drag's moves draw as `view.frame` deltas, not kept, as it sends what frames and timers draw, rather than as a `view.changed` each.
 
-## Sound
+## Audio and video
 
-### Sounds and the sequencer
-
-```html
-<sound name="kick" src="drum:kick" />
-<sound name="blip" synth={{"wave": "square", "freq": 660, "attack": 0.004, "decay": 0.12, "sustain": 0, "release": 0.05}} />
-<sound name="pad" src="loom:file/9c1e…" volume="0.6" />
-<sequencer name="beat" bpm={102} swing={state.swing} steps={16} playing={state.playing} volume={0.9}
-  tracks={[{"sound": "kick", "steps": [1,0,1,0, 0,0,0,0, 1,0,1,0, 0,0,0,0]}, …]} />
-```
-
-- **`<sound>`** names a sound: `src` is one of loom's drums (`drum:kick`, `snare`, `hat`, `openhat`, `clap`, `rim`, `tom`, `cowbell`, `shaker`, `crash`), or a person's file (`loom:file/…`, a WAV, MP3, OGG, FLAC or M4A, 10 MB and 60 s at most); or `synth`, a voice the app makes: `wave` (`sine`, `square`, `saw`, `triangle`, `noise`), `freq` (Hz) or `note` (`"A4"`), `attack`, `decay`, `sustain`, `release` (seconds, sustain a level), `glide` (to `to` Hz over the note), `filter` (`{"type": "lowpass|highpass|bandpass", "freq", "q"}`), `volume`. Loom's drums are WAVs made once by `scripts/weft_drums.calx` and carried by every app, so they sound the same everywhere.
-- **`<sequencer>`** plays sounds in time, in the app, against its audio clock, to the sample: `bpm`, `steps` (per bar, 16 unless it says), `swing` (0 to 0.5: every second step late by that much of a step), `playing`, `volume`, `loop` (true), and `tracks`, each `{sound, steps, volume?, pitch?}` (each step 0 to 1, how hard). A change to it (a step toggled, the tempo) takes effect from the next step; `playing` starting it starts the bar.
-- **The playhead.** A node with `step="beat 3"` has the variant `current:` while the sequencer `beat` plays step 3, so a column lights as it plays: `class="bg-raised-2 current:bg-active current:scale-110"`. The app works it out from its audio clock, so the light and the sound land together.
-- **In logic**, `play("blip", {volume, pitch, at})` plays a sound once on the devices that have the view on screen (`at`: ms from now), and `stop("blip")`. A press can play one at once, in the app: `<button sound="kick">` (IR `fx.sound`).
-- IR: the view's `sounds` (`{name: {src | file | synth, volume}}`) and `seqs` (`{name: {bpm, steps, swing, playing, volume, loop, tracks}}`), a node's `step` (`["beat", 3]`) and `fx` (`{"sound", "burst", "haptic"}`). `play` and `stop` reach the apps as `view.sound` deltas (`{message, view, sound, op: "play" | "stop", volume?, pitch?, at?}`).
-
-### When it plays
-
-- **Only after the person's press** in that view, on that device: until then, a sequencer keeps its clock and lights its playhead silently, and `play` does nothing.
-- **It stops** when the view is off screen, the app is hidden or in the background (the iPhone's), the person mutes it, or the person turns sound in views off.
-- **The person's say.** Settings › Sounds has **Views can play sound** (on). A view that's playing shows a small speaker the person can press to mute it, drawn by the app outside the view's box (renders first). The app's own volume applies.
-- **The iPhone** plays through an `ambient` audio session, so the silent switch silences it and it mixes with other audio. `haptic="light|medium|heavy|soft|rigid|select|success|warning|error"` on a pressable node taps on the iPhone as it's pressed (`fx.haptic`); the others ignore it.
-
-### Audio and video
-
-`<audio src="loom:file/…" controls loop>` and `<video src="loom:file/…" controls loop muted poster="loom:file/…">` play a person's file in the view, with the app's own controls (renders first). IR: `{"t": "media", "kind": "audio" | "video", "file", "name", "poster", "controls", "loop", "muted"}` (v2). A video plays muted until pressed, and only on screen.
+`<audio src="loom:file/…" loop>` and `<video src="loom:file/…" loop muted poster="loom:file/…">` play a person's file in the view, with loom's own player (picked 8B): a sound as a round play button, its waveform as the scrubber (the played part in ink) and the time; a video with a bar under its picture, never over it, of play, a scrubber, the time, volume and full screen, the same on the iPhone. IR: `{"t": "media", "kind": "audio" | "video", "file", "name", "poster", "controls", "loop", "muted"}` (v2). A video plays muted until its volume is pressed, and only on screen. It follows the rest of Sound, in its own pull request.
 
 ## Saved apps
 
@@ -113,7 +88,6 @@ Saving, the one state, the chip, opening an app on the desktop and the iPhone, a
 
 | | |
 |---|---|
-| Sounds | 32 a view, 32 voices at once; a sample 10 MB and 60 s; 8 tracks of 64 steps a sequencer, 4 sequencers |
 | Apps | 200 a person |
 
 ## The scenes

@@ -89,7 +89,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - Borders and effects: `border`, `border-2`, `border-t`…, `border-dashed`, `divide-x`, `divide-y`, `rounded`, `rounded-sm`…`rounded-3xl`, `rounded-full`, loom's own `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble`; `ring`, `shadow-sm`…`shadow-xl`, `opacity-…`, `blur-…`, `backdrop-blur…`, `bg-gradient-to-r` with `from-`, `via-`, `to-`, and `bg-radial`, `bg-conic`, `bg-conic-90` with the same, `bg-[conic-gradient(…)]`, `glow-accent` (a shadow with no offset), `grayscale`, `brightness-…`.
 - Motion: `rotate-N`, `scale-N`, `translate-x-…`, in 3D `rotate-y-12`, `rotate-x-N`, `translate-z-N`, `backface-hidden` under a box with `perspective-near` (or `dramatic`, `normal`, `midrange`, `distant`, `[800px]`), `transition`, `duration-…`, `ease-…`, `ease-spring`, `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-in fade-in slide-in-from-bottom-2 zoom-in-95`; keyframes of your own in `<view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}}}}>` and `animate-[breathe_3s_ease-in-out_infinite]`.
 - Text: `text-xs` (12) `text-sm` (13) `text-base` (14) `text-lg` (16) `text-xl` (18) `text-2xl` (22) `text-3xl` (26) `text-4xl` (30) `text-5xl` (36) `text-6xl` (48), `text-[15px]`, `font-normal|medium|semibold|bold`, `font-mono`, `italic`, `underline`, `line-through`, `uppercase`, `capitalize`, `text-left|center|right`, `leading-…`, `tracking-…`, `tabular-nums`, `truncate`, `line-clamp-N`, `whitespace-nowrap`, `break-words`, `select-none`.
-- Variants: `hover:`, `pressed:` (or `active:`), `focus:`, `disabled:`, `selected:`, `checked:`, `open:`, `dark:`, `light:`, `group-hover:` (with `group`), and the view's own width: `sm:` (420 px), `md:` (600), `lg:` (800).
+- Variants: `hover:`, `pressed:` (or `active:`), `focus:`, `disabled:`, `selected:`, `checked:`, `open:`, `current:` (with `step`, [Sound](#sound)), `dark:`, `light:`, `group-hover:` (with `group`), and the view's own width: `sm:` (420 px), `md:` (600), `lg:` (800).
 - `style="…"` takes the CSS each class stands for: `display`, `flex*`, `gap`, `grid-template-columns`, `position`, `width`, `height`, `padding*`, `margin*`, `color`, `background*`, `border*`, `border-radius`, `box-shadow`, `opacity`, `transform`, `font-*`, `line-height`, `text-align`, and the rest Tailwind's classes cover. `var(--ink)` and the other tokens are colours.
 
 ## Charts
@@ -124,6 +124,17 @@ Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2
 ### particles
 
 `<particles class="absolute inset-0" name="pop" spill="200" emit={{"count": 140, "speed": [380, 900], "gravity": 1100, "shape": ["rect", "circle"], "colors": ["pink", "gold"]}} />`, in a `relative` box beside what they fly over, throws particles the app moves itself. `emit` takes `count` (a burst's, 80), `rate` (a second, for snow), `x` and `y` (fractions of its box), `angle` (degrees, -90 up), `speed`, `gravity`, `wind`, `drag` (0 to 1), `wobble`, `spin`, `life` (seconds), `size`, `shape` (`rect`, `circle`, `triangle`, `line`, `star`), `colors`, `fade` and `shrink`, each a number or `[from, to]`. A burst comes when `burst={…}` changes, from logic, or at once when an element with `burst="pop"` is pressed. `spill` lets them fly up to 240 px past its box. At most 2,000 alive in a view.
+
+## Sound
+
+A view can make sound, once the person has pressed in it.
+
+- `<sound name="kick" src="drum:kick" />` names a sound. Loom's drums: `kick`, `snare`, `hat`, `openhat`, `clap`, `rim`, `tom`, `cowbell`, `shaker`, `crash`. Or a person's file, `src="loom:file/<sha256>"` (WAV, MP3, OGG, FLAC or M4A, 10 MB and 60 s at most). Or a voice: `synth={{"wave": "square", "note": "E5", "attack": 0.004, "decay": 0.12}}`, with `wave` (`sine`, `square`, `saw`, `triangle`, `noise`), `freq` or `note`, `attack`, `decay`, `sustain`, `hold`, `release`, `to` and `glide`, `filter` (`{"type": "lowpass", "freq": 1200, "q": 0.7}`) and `volume`.
+- `<sequencer name="beat" bpm={102} swing={0.15} playing={state.playing} tracks={[{"sound": "kick", "steps": "x...x...x...x..."}]} />` plays tracks in time, `steps` (16) to a bar. A track's `steps` are 0 to 1 each, true and false, or `x` and `.`; `volume` and `pitch` (semitones) are its own. Change it from logic: a change plays from the next step.
+- `step="beat 3"` on a node gives it `current:` while `beat` plays step 3, counting from 0: `class="bg-raised-2 current:bg-active"` lights the playhead.
+- `sound="kick"` on a button plays it at once as it's pressed; `haptic="light"` taps on the iPhone (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`).
+- In logic, `play("kick", {volume, pitch, at})` and `stop("kick")`.
+- At most 32 sounds, 4 sequencers of 8 tracks of 64 steps.
 
 ## Interaction
 
