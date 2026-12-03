@@ -43,7 +43,7 @@ To try another way from some point without losing the chat, point at a message a
 
 A group chat is a chat with several of your agents in it, where loom picks which one answers each message. To make one, choose **+ New** at the end of the sidebar's list, then **New group chat**, name it, pick two or more agents, and a colour if you want one. On the iPhone, **+ New** is at the end of the agent list too.
 
-You just write. One agent answers each message: the one your message is for, or the one that answered last while you stay on the same subject. A line over each answer says who answered and why, "→ Ledger · money question", in that agent's shape and colour. To pick yourself, mention an agent: "@Hermes any new mail?" goes to Hermes, and the line says "you asked".
+You just write. The agent your message is for answers it, or the one that answered last while you stay on the same subject. A message for all of them, such as "Report status", "anything broken?" or "what did you do today?", goes to every agent in the group chat, and they answer at the same time, each with its own reply. A line over each answer says who answered and why, "→ Ledger · money question", in that agent's shape and colour. To pick yourself, mention agents: "@Hermes any new mail?" goes to Hermes, and the line says "you asked". @everyone goes to all of them.
 
 If the wrong agent answered, click the line and pick another. Your message goes to that one, and loom keeps it as an example: the next message like it goes to the agent you picked. An agent can also hand a message to another member when it's that one's to answer, "→ Hermes · handed off by Ledger".
 
