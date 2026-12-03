@@ -1,10 +1,11 @@
 //! Chat apps in an agent's chat (PLAN.md, "Chat apps"), as `model::chat` reads them: the
 //! person's own ask from Discord, with where under its bubble; the reply sent back there,
-//! with a quiet line under it; and the line someone else's ask leaves, drawn as a watch's
-//! line is, which opens the thread of the agent's it went in.
+//! with a quiet line under it; the line someone else's ask leaves, drawn as a watch's
+//! line is, which opens the thread of the agent's it went in; and in that thread, their
+//! messages on the left with their avatar and name.
 
 use super::*;
-use crate::model::chat::{ChatLine, Status, Via};
+use crate::model::chat::{self, ChatLine, Status, Via};
 
 /// The width of the line's mark, a reply's thread's, as a watch's line has it.
 const MARK_W: f32 = 14.0;
@@ -35,10 +36,11 @@ fn where_line(p: Palette, id: String, via: &Via, words: String, mark: f32) -> St
 
 /// Under the person's message asked from Discord, at its right: "in #mc-admins".
 pub(super) fn asked_in(p: Palette, m: &Message) -> Option<Div> {
+    // Someone else's says where by their name (`theirs`).
     let via = m
         .via
         .as_ref()
-        .filter(|_| m.role == "person" && !m.deleted)?;
+        .filter(|_| m.role == "person" && m.theirs().is_none() && !m.deleted)?;
     Some(
         div()
             .w_full()
@@ -207,4 +209,73 @@ pub(super) fn line_row(
 /// The asker's initial in a small round avatar.
 fn avatar_small(p: Palette, line: &ChatLine) -> Div {
     chat_apps::avatar(p, &line.from, AVATAR)
+}
+
+/// Someone else's avatar beside their message in a thread of the agent's.
+const THEIR_AVATAR: f32 = 22.0;
+/// Their name over the first of their stretch.
+const THEIR_NAME: f32 = 13.0;
+/// How far down their avatar sits beside a message with no name over it: its middle on
+/// the middle of the bubble's first line, where an agent's thread hangs in a bubble.
+const THEIR_AVATAR_DOWN: f32 = 10.0;
+
+/// Someone else's message from a chat app, in a thread of the agent's, as a group chat's
+/// member's would be: `message` (their outlined bubble, `person`) on the left, their
+/// avatar where an agent's thread hangs, left of the column, on the first of bubbles
+/// that join, and over the first of their stretch (`model::Flow::named`) their name,
+/// with Discord's mark and "on Discord" after it.
+pub(super) fn theirs(
+    p: Palette,
+    m: &Message,
+    who: &chat::Who,
+    named: bool,
+    joined: model::Joined,
+    message: Div,
+) -> Div {
+    // Its middle where the middle of an agent's thread is.
+    let hang = REPLY_HANG + (THEIR_AVATAR - REPLY_THREAD_W) / 2.0;
+    let name = named.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(THEIR_NAME))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink)
+                    .child(who.shown().to_string()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(chat_apps::discord_mark(12.0, p.ink_3))
+                    .child(chat::on_app(m.via.as_ref())),
+            )
+    });
+    let avatar = (!joined.above).then(|| {
+        div()
+            .absolute()
+            .left(px(-hang))
+            .top(px(if named { 0.0 } else { THEIR_AVATAR_DOWN }))
+            .child(chat_apps::avatar(p, who, THEIR_AVATAR))
+    });
+    div()
+        .w_full()
+        .relative()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(space::XS))
+        .children(name)
+        .child(message)
+        .children(avatar)
 }

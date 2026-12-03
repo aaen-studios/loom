@@ -21937,7 +21937,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 a.map(|a| a.id.clone()).unwrap_or_default(),
             )
         });
+        // Someone else's on a chat app, their avatar and name.
+        let outsider = m.theirs();
         let (who, color, mark) = match (&from, m.role == "person") {
+            _ if outsider.is_some() => (
+                outsider.map_or("", |w| w.shown()).to_string(),
+                p.ink_3,
+                None,
+            ),
             (Some((from, c, a)), _) => (from.clone(), *c, Some(a.clone())),
             (None, true) => ("You".to_string(), p.ink_3, None),
             (None, false) => (name.to_string(), tint, Some(agent.to_string())),
@@ -21949,6 +21956,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .gap(px(space::S))
             .min_h(px(18.0))
             .text_size(px(size::SMALL))
+            .when_some(outsider, |d, w| d.child(chat_apps::avatar(p, w, 18.0)))
             .when_some(mark, |d, a| {
                 d.child(thread(
                     format!("pin-{a}-{id}"),
@@ -23267,10 +23275,17 @@ fn spined_quote(p: Palette, quote: Stateful<Div>) -> Div {
 
 /// What's left of a deleted message (PLAN.md, "Deleting a message"): a quiet line
 /// where it was, so replies to it still make sense. The person's on their side, an
-/// agent's level with its replies' words, past where its thread would be.
+/// agent's level with its replies' words, past where its thread would be, as someone
+/// else's on a chat app is.
 fn deleted_mark(p: Palette, m: &Message, name: &str, scale: f32) -> Div {
-    let mine = m.role == "person";
+    let mine = m.role == "person" && m.theirs().is_none();
     let said = match (&m.from_agent, mine) {
+        _ if m.theirs().is_some() => {
+            format!(
+                "{}'s message was deleted",
+                m.theirs().map_or("", |w| w.shown())
+            )
+        }
         (None, true) => "You deleted a message".to_string(),
         (Some(from), true) => format!("{from}'s message was deleted"),
         (_, false) => format!("{name}'s message was deleted"),
@@ -23500,13 +23515,15 @@ fn person(
         .map(|b| b.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    // Someone else's on a chat app sits on the left, outlined (chat_app_view.rs).
+    let theirs = m.theirs().is_some();
     // In the Pinned popover it starts at the left, under who said it.
     let mut out = div()
         .w_full()
         .flex()
         .flex_col()
         .map(|d| {
-            if pin.is_some() {
+            if pin.is_some() || theirs {
                 d.items_start()
             } else {
                 d.items_end()
@@ -23644,14 +23661,21 @@ fn person(
     };
     // Its corners on the right smaller where it joins the person's messages either side.
     // What the person wrote takes the agent's colour; what another agent sent, that
-    // agent's, a little.
-    let c = model::corners(true, joined);
+    // agent's, a little. Someone else's on a chat app is outlined on the left, its
+    // corners as an agent's, so it's never taken for the person's or the agent's; a long
+    // one fades into what's behind it.
+    let c = model::corners(!theirs, joined);
     let bg = match &sender {
+        _ if theirs => transparent_black(),
         Some((_, Some(a))) => motion::mix(p.bubble, thread::color(&a.color, p.dark), 0.1),
         Some((_, None)) => p.bubble,
         None => person_bubble(p, tint, vibrant),
     };
-    let ink = motion::ink_on(bg, p.ink, p.bg);
+    let (fill, ink) = match (theirs, pin) {
+        (true, Some(_)) => (p.raised, p.ink),
+        (true, None) => (p.bg, p.ink),
+        (false, _) => (bg, motion::ink_on(bg, p.ink, p.bg)),
+    };
     let kept = KeptText::new(
         SharedString::from(format!("m-{}-{room}", m.id)),
         words,
@@ -23662,7 +23686,7 @@ fn person(
     // lines when it was there before the chat opened, to open in place, and open while
     // the find box is on it (`model::folds`).
     let said = if pin.is_some() {
-        pin_cut(kept, &m.id, pin, size::BODY * scale, bg)
+        pin_cut(kept, &m.id, pin, size::BODY * scale, fill)
     } else {
         let fold = format!("more-{}", m.id);
         let unfolded = !model::folds(m.came, open.contains(&fold), find_is_on(&m.id));
@@ -23672,7 +23696,7 @@ fn person(
             kept.into_any_element(),
             size::BODY * scale * line::BODY,
             FOLD_LINES,
-            bg,
+            fill,
             ink.opacity(0.6),
             ink,
             unfolded,
@@ -23705,6 +23729,7 @@ fn person(
                 .rounded_br(px(c.br))
                 .rounded_bl(px(c.bl))
                 .bg(bg)
+                .when(theirs, |d| d.border_1().border_color(p.line))
                 .text_size(px(size::BODY * scale))
                 .text_color(ink)
                 .when(m.queued, |d| d.opacity(0.6))
@@ -33505,6 +33530,7 @@ mod row_tests {
             answers: false,
             via: None,
             sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -34404,7 +34430,7 @@ fn chat_list(
         let when_at = match (&when, m) {
             (Some(w), Some(m)) => {
                 let time = text_width(w, size::CAPTION, window);
-                let person = m.role == "person";
+                let person = m.role == "person" && m.theirs().is_none();
                 // The person's bubble hugs its longest line, up to its widest.
                 let lines = || {
                     m.blocks
@@ -34731,7 +34757,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             .child(when)
     });
     let top = if joined.above { 0.0 } else { space::XS } + 4.0;
-    let person_row = matches!(row, Row::Message(m) if m.role == "person");
+    let person_row = matches!(row, Row::Message(m) if m.role == "person" && m.theirs().is_none());
     let (beside, when) = match when_at {
         WhenAt::BesideBubble => (
             time.map(|t| t.top(px(4.0)).right(relative(1.0)).pr(px(space::M))),
@@ -34779,7 +34805,13 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             this.clone(),
             None,
         )
-        .children(t3_view::thread_cards(p, m, show.text_scale, false, &this)),
+        .children(t3_view::thread_cards(p, m, show.text_scale, false, &this))
+        // Someone else's on a chat app: their avatar left of it, and their name over
+        // the first of their stretch (chat_app_view.rs).
+        .map(|d| match m.theirs() {
+            Some(who) => chat_app_view::theirs(p, m, who, here.named, joined, d),
+            None => d,
+        }),
         Row::Message(m) => reply(
             p,
             m,
@@ -34882,10 +34914,10 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     // what.
     let (row_id, said) = match row {
         Row::Message(m) => {
-            let who = if m.role == "person" {
-                "You"
-            } else {
-                name.as_str()
+            let who = match m.theirs() {
+                Some(who) => who.shown(),
+                None if m.role == "person" => "You",
+                None => name.as_str(),
             };
             let words = model::spoken(&crate::emoji::as_names(&model::copy_text(m, tools)));
             (format!("msg-{}", m.id), Some(format!("{who}: {words}")))

@@ -3814,6 +3814,9 @@ pub struct Message {
     pub via: Option<chat::Via>,
     /// For a reply that went back to the chat app it was asked from, where.
     pub sent_to: Option<chat::Via>,
+    /// For someone else's message from a chat app, in a thread of the agent's, who wrote
+    /// it (`chat::outside_of`).
+    pub outside: Option<chat::Who>,
 }
 
 /// A note or a fix to a skill that an agent kept or proposed from a reply, as the reply
@@ -4104,6 +4107,13 @@ impl FormStands {
 }
 
 impl Message {
+    /// Who wrote it when it's someone else's from a chat app, which sits on the left with
+    /// their avatar and name, as a group chat's member's would; None for the person's own,
+    /// which sit on the right, and for an agent's.
+    pub fn theirs(&self) -> Option<&chat::Who> {
+        self.outside.as_ref().filter(|_| self.role == "person")
+    }
+
     /// Whether its questions (choices and forms) answer now, and their keys pick: it's the
     /// chat's newest message (`newest`), and it's finished, so the person has read it all
     /// before answering.
@@ -5365,6 +5375,7 @@ mod card_tests {
                 answers: false,
                 via: None,
                 sent_to: None,
+                outside: None,
             }
         };
         m.messages.push(message("m_old", now - CARD_FRESH_MS));
@@ -6588,21 +6599,26 @@ pub fn corners(mine: bool, joined: Joined) -> Corners {
 
 /// How each of the chat's rows joins the ones beside it (`None` for a row that isn't a
 /// message): the person's messages next to each other, each with words, are one group,
-/// and so are those another agent sent with message_agent, each its own sender's. An
-/// agent's reply joins only its own bubbles (`parts`). A watch's lines one after
-/// another join too, so they stack tight.
+/// and so are those another agent sent with message_agent, each its own sender's, and
+/// those someone else wrote on a chat app, each their own. An agent's reply joins only
+/// its own bubbles (`parts`). A watch's lines one after another join too, so they stack
+/// tight.
 pub fn person_joins(rows: &[Option<&Message>]) -> Vec<Joined> {
     let sender = |m: &Message| {
         if watch::line_of(m).is_some() {
-            return Some(Some(String::from("loom:watch")));
+            return Some(String::from("loom:watch"));
         }
         (m.role == "person"
             && m.blocks
                 .iter()
                 .any(|b| b.kind == "text" && !b.text.trim().is_empty()))
-        .then(|| m.from_agent.clone())
+        .then(|| match (m.theirs(), &m.from_agent) {
+            (Some(who), _) => format!("chat:{}", who.key()),
+            (None, Some(agent)) => format!("agent:{agent}"),
+            (None, None) => String::from("person"),
+        })
     };
-    let senders: Vec<Option<Option<String>>> = rows.iter().map(|r| r.and_then(sender)).collect();
+    let senders: Vec<Option<String>> = rows.iter().map(|r| r.and_then(sender)).collect();
     (0..rows.len())
         .map(|i| {
             let Some(me) = &senders[i] else {
@@ -6666,6 +6682,10 @@ pub struct Flow {
     /// A reply that has its agent's name above it: the first reply since the last time
     /// line. The rest of a stretch go without, since the name would say nothing new.
     pub head: bool,
+    /// Someone else's message from a chat app that has their name above it: their first
+    /// since the last time line, or since someone else on the chat app wrote. The rest
+    /// of their stretch go without, as an agent's replies do.
+    pub named: bool,
     /// A reply to another agent's message just before it (message_agent): that agent's
     /// name, as its answer went back to it.
     pub sent_back: Option<String>,
@@ -6686,6 +6706,8 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
         .collect();
     let mut last: Option<i64> = None;
     let mut replied = false;
+    // Who on a chat app wrote last since the time line.
+    let mut outsider: Option<&str> = None;
     for (i, row) in rows.iter().enumerate() {
         let Some(m) = row else { continue };
         // A reply still being written has no time yet (`i64::MAX`, so it sorts last). It
@@ -6703,8 +6725,13 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
                     out[i - 1].joined.below = false;
                 }
                 replied = false;
+                outsider = None;
             }
             last = Some(m.at);
+        }
+        if let Some(who) = m.theirs().filter(|_| !m.deleted) {
+            out[i].named = outsider != Some(who.key());
+            outsider = Some(who.key());
         }
         // A deleted reply's mark doesn't take its agent's name from the next, and a
         // line from loom across the chat is no one's reply.
@@ -8828,6 +8855,7 @@ impl Model {
                 }),
             via: chat::Via::of(m.get("via")),
             sent_to: chat::Via::of(m.get("sent_to")),
+            outside: chat::outside_of(m),
         }
     }
 
@@ -11426,6 +11454,7 @@ impl Model {
                     answers: false,
                     via: None,
                     sent_to: None,
+                    outside: None,
                     links: HashMap::new(),
                     cards: Default::default(),
                     threads: Default::default(),
@@ -11497,6 +11526,7 @@ impl Model {
                 answers: false,
                 via: None,
                 sent_to: None,
+                outside: None,
                 links: HashMap::new(),
                 cards: Default::default(),
                 threads: Default::default(),
@@ -15503,6 +15533,7 @@ mod tests {
             answers: false,
             via: None,
             sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16130,6 +16161,7 @@ mod tests {
             answers: false,
             via: None,
             sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16179,6 +16211,7 @@ mod tests {
             answers: false,
             via: None,
             sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -17008,6 +17041,52 @@ mod tests {
             "\\# see \\<b\\> at https\\:\\/\\/x\\.no\\_y"
         );
         assert_eq!(plain_md("“quoted” æøå 🙂"), "“quoted” æøå 🙂");
+    }
+
+    #[test]
+    fn someone_elses_messages_join_as_theirs_and_are_named_once_in_their_stretch() {
+        const MIN: i64 = 60 * 1000;
+        let from = |who: Option<(&str, &str)>, text: &str, at: i64| Message {
+            role: "person".into(),
+            at,
+            outside: who.map(|(id, name)| chat::Who {
+                id: id.into(),
+                name: name.into(),
+            }),
+            ..turn(&[text], false, "")
+        };
+        let reply = |at: i64| Message {
+            at,
+            ..turn(&["text:On it."], false, "done")
+        };
+        let ola = Some(("9002", "Ola"));
+        let kari = Some(("9003", "Kari"));
+        let start = 10 * MIN;
+        let rows = [
+            from(ola, "text:Can you whitelist my cousin?", start),
+            from(ola, "text:Sondre_09", start + MIN),
+            from(None, "text:Go ahead.", start + 2 * MIN),
+            reply(start + 3 * MIN),
+            from(ola, "text:Thanks!", start + 4 * MIN),
+            from(kari, "text:Me too?", start + 5 * MIN),
+            from(ola, "text:And me again", start + 6 * MIN),
+            from(ola, "text:After a pause", start + 60 * MIN),
+        ];
+        let list: Vec<Option<&Message>> = rows.iter().map(Some).collect();
+        let f = flow(&list, |_| 0);
+        // Ola's two join, but not with the person's own, nor with Kari's.
+        assert_eq!(f[0].joined, Joined::at(0, 2));
+        assert_eq!(f[1].joined, Joined::at(1, 2));
+        assert_eq!(f[2].joined, Joined::default());
+        assert_eq!(f[5].joined, Joined::default());
+        assert_eq!(f[6].joined, Joined::default());
+        // Named over the first of their stretch, again once someone else on Discord
+        // wrote, and after a time line; never the person's own or a reply.
+        let named: Vec<usize> = (0..f.len()).filter(|&i| f[i].named).collect();
+        assert_eq!(named, vec![0, 5, 6, 7]);
+        assert!(rows[0].theirs().is_some() && rows[2].theirs().is_none());
+        // The agent's reply is still named as the first after the line.
+        assert!(f[3].head);
     }
 
     #[test]

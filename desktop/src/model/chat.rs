@@ -65,6 +65,15 @@ impl Who {
         }
     }
 
+    /// What tells them apart: their id, or their name while they have none.
+    pub fn key(&self) -> &str {
+        if self.id.is_empty() {
+            &self.name
+        } else {
+            &self.id
+        }
+    }
+
     fn to_json(&self) -> Value {
         json!({"id": self.id, "name": self.name})
     }
@@ -578,12 +587,8 @@ pub fn avatar_color(who: &Who) -> &'static str {
         "gold",
         "lavender",
     ];
-    let key = if who.id.is_empty() {
-        &who.name
-    } else {
-        &who.id
-    };
-    let sum = key
+    let sum = who
+        .key()
         .bytes()
         .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     COLORS[sum as usize % COLORS.len()]
@@ -720,6 +725,34 @@ impl ChatLine {
             self.ask(),
             self.status.words()
         )
+    }
+}
+
+/// Someone else who asked from a chat app, for their message in a thread of the agent's
+/// (protocol.md, "Chat apps"): a `person` message `from` `discord:ID` with `outside`
+/// `{name}`. The person's own message, `outside` or not, is theirs.
+pub fn outside_of(m: &Value) -> Option<Who> {
+    if s(m, "role") != "person" {
+        return None;
+    }
+    let outside = m.get("outside").filter(|o| o.is_object())?;
+    let from = s(m, "from");
+    let id = from.split_once(':').map_or("", |(_, id)| id);
+    Some(Who {
+        id: id.to_string(),
+        name: s(outside, "name"),
+    })
+}
+
+/// Where someone else asked from, beside their name: "on Discord".
+pub fn on_app(via: Option<&Via>) -> String {
+    match via.map_or("discord", |v| v.app.as_str()) {
+        "" | "discord" => "on Discord".into(),
+        app => {
+            let mut c = app.chars();
+            let first = c.next().map(|f| f.to_uppercase().collect::<String>());
+            format!("on {}{}", first.unwrap_or_default(), c.as_str())
+        }
     }
 }
 
@@ -1527,6 +1560,53 @@ mod tests {
         );
         let plain = m.message_of(&json!({"id": "m_3", "role": "person", "blocks": []}));
         assert!(plain.via.is_none() && plain.sent_to.is_none());
+    }
+
+    #[test]
+    fn someone_elses_message_in_the_thread_is_theirs_and_the_persons_own_isnt() {
+        let m = Model::default();
+        let via = json!({"app": "discord", "place": "#mc-admins", "url": "https://discord.com/channels/77/501/5"});
+        let ola = m.message_of(&json!({
+            "id": "m_1", "role": "person", "from": "discord:9002", "at": 1,
+            "blocks": [{"kind": "text", "text": "can you whitelist my cousin?"}],
+            "outside": {"name": "Ola"}, "via": via
+        }));
+        assert_eq!(
+            ola.theirs(),
+            Some(&Who {
+                id: "9002".into(),
+                name: "Ola".into()
+            })
+        );
+        assert_eq!(on_app(ola.via.as_ref()), "on Discord");
+        // The person's own, from Discord too, has no `outside`.
+        let own = m.message_of(&json!({
+            "id": "m_2", "role": "person", "from": "discord", "at": 2,
+            "blocks": [{"kind": "text", "text": "go ahead"}], "via": via
+        }));
+        assert!(own.theirs().is_none());
+        // Nor is a message typed in the app, or an agent's.
+        let typed =
+            m.message_of(&json!({"id": "m_3", "role": "person", "from": "d_1", "blocks": []}));
+        assert!(typed.theirs().is_none());
+        let reply = m.message_of(
+            &json!({"id": "m_4", "role": "agent", "outside": {"name": "Ola"}, "blocks": []}),
+        );
+        assert!(reply.theirs().is_none());
+        // With no id in `from`, their name tells them apart.
+        let nameless =
+            outside_of(&json!({"role": "person", "from": "discord", "outside": {"name": "Ola"}}))
+                .unwrap();
+        assert_eq!((nameless.id.as_str(), nameless.key()), ("", "Ola"));
+        assert_eq!(on_app(None), "on Discord");
+        assert_eq!(
+            on_app(Some(&Via {
+                app: "slack".into(),
+                place: "#ops".into(),
+                url: String::new()
+            })),
+            "on Slack"
+        );
     }
 
     #[test]
