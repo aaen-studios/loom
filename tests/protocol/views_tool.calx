@@ -8,7 +8,9 @@ module tests.protocol.views_tool
 // - One that changes something goes only from the person's press: from a
 //   timer it's refused. From a press, auto asks the person, with the question
 //   in the view's chat under the view's title; a yes calls it, and the script
-//   gets its text, parsed; a no rejects.
+//   gets its text, parsed. While the person is asked, the view's other calls
+//   of that tool are refused. The person's script lists the question and
+//   answers it; a no rejects.
 // - A tool the view doesn't name in tools is refused.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
@@ -16,6 +18,7 @@ module tests.protocol.views_tool
 //
 //     calx tests/protocol/views_tool.calx
 import std.fs
+import std.http.{Header, get, post}
 import std.json.{Json}
 import std.process.{Child, Command, Stdio, exit}
 import std.thread.{sleep}
@@ -191,7 +194,20 @@ fn run(i: Instance, address: String) ! Error {
     try see("{added}".contains("sum got 5"), "a yes calls it, and the script gets its text, parsed", "{at(added, "tree")}")
     _ = try press(mut app, mut n, message.copy(), hs[1].copy())
     let again = try question(mut app, mut from)
-    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(again, "call") ?? String()).b("allow", false).b("always", false).done())
+    let call = str_at(again, "call") ?? String()
+    _ = try press(mut app, mut n, message.copy(), hs[1].copy())
+    let twice = try kept_with(mut app, chat.copy(), message.copy(), "waits on", 20000)
+    try see("{twice}".contains("sum add waits on your person's answer already."), "while the person is asked about a tool, the view's other calls of it are refused", "{at(twice, "tree")}")
+    // The person's script sees the question, and answers it.
+    let script = str_at(at(try app.cmd("q_5", "scripts.on", Obj.new().done()), "value"), "token") ?? String()
+    let auth: List<Header> = [Header { name: String("Authorization"), value: "Bearer {script}" }]
+    var listed = get("http://{i.base}/api/scripts/approvals", auth.copy(), 30000, 1048576)
+    let list_said = try listed.wait()
+    let waiting = String.from_utf8(list_said.body) ?? String()
+    var no = post("http://{i.base}/api/scripts/approve", auth, "{Obj.new().s("call", call.copy()).b("allow", false).done()}".to_bytes(), 30000, 1048576)
+    let by_script = try no.wait()
+    try see(waiting.contains(call.copy()) and by_script.status == 200, "the person's script lists the question and answers it", "{waiting} {by_script.status}")
+    _ = try app.cmd("q_6", "scripts.off", Obj.new().done())
     let denied = try kept_with(mut app, chat.copy(), message.copy(), "said no", 20000)
     try see("{denied}".contains("sum Your person said no."), "a no rejects", "{at(denied, "tree")}")
 

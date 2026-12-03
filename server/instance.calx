@@ -922,6 +922,7 @@ pub struct Instance {
     feeds_tick_at: i64
     script_fetches: List<ScriptFetch>    // views' fetches under way, and those waiting on the person's yes to their host
     fetch_times: Map<String, List<i64>>    // a live view's key -> when it fetched in the last minute
+    tool_times: Map<String, List<i64>>    // a live view's key -> when it called a tool in the last minute
     view_tools: Map<i64, ViewTool>    // views' tool calls under way on the thread that calls MCP servers, by its job
     view_asks: Map<String, ViewTool>    // views' tool calls waiting on the person's yes, by its question's call
     view_calls: Map<i64, ViewCall>    // a view_call's call in a view's Worker, by its number
@@ -1399,6 +1400,8 @@ struct ScriptFetch {
     key: String    // the live view's
     id: i64    // its act's
     user: String
+    message: String    // the view's, and its own id
+    view: String
     agent: String
     host: String
     asked: outside.Asked
@@ -1428,9 +1431,23 @@ struct ViewTool {
 }
 
 // How long a view's tool call, and its server's starting, may each take, and
-// how long what a server lists stands.
+// how long what a server lists stands. A view's script calls tools 30 times a
+// minute at most.
 const VIEW_TOOL_MS: u64 = 30000
 const TOOLS_FRESH_MS: i64 = 300000
+const TOOLS_A_MINUTE: usize = 30
+
+// The times in `had` less than a minute before `t`, with `t` added unless
+// there are `most` of them already: and whether there were.
+fn in_a_minute(had: List<i64>, t: i64, most: usize) -> (List<i64>, bool) {
+    var times = List<i64>()
+    for when in had {
+        if t - when < 60000 { times.push(when) }
+    }
+    let full = times.len() >= most
+    if not full { times.push(t) }
+    return (times, full)
+}
 
 // A view_call waiting on a view's Worker: the held tool call, and the view.
 struct ViewCall {
@@ -4125,7 +4142,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -9826,7 +9843,7 @@ impl Instance {
         if op == "approvals" and req.method == "GET" {
             var out = List<Json>()
             for (call, a) in i.approvals {
-                if i.run_user(a.run.copy()) == user {
+                if i.approval_user(call.copy(), a.run.copy()) == user {
                     out.push(Obj.new().s("call", call.copy()).s("agent", a.agent.copy()).s("agent_name", i.agent_name(user.copy(), a.agent.copy())).s("title", a.title.copy()).b("on_a_device", answered_on_a_device(a.action.copy())).done())
                 }
             }
@@ -9861,13 +9878,13 @@ impl Instance {
         if op == "approve" {
             let call = str_at(body.copy(), "call") ?? String()
             let allow = bool_at(body, "allow") ?? false
-            var run = String()
+            var owner = String()
             var on_a_device = false
             if let a = i.approvals.find(call.copy()) {
-                run = a.run.copy()
+                owner = i.approval_user(call.copy(), a.run.copy())
                 on_a_device = answered_on_a_device(a.action.copy())
             }
-            if run.len() == 0 or i.run_user(run) != user { return some(http_error(404, "not_found", String("There's no such approval, or it was answered already."))) }
+            if owner.len() == 0 or owner != user { return some(http_error(404, "not_found", String("There's no such approval, or it was answered already."))) }
             // A call to one of the person's devices is answered on one of their devices, which
             // signs it, and so is a token saved to a file, which a script mustn't make for itself.
             if on_a_device { return some(http_error(403, "on_a_device", String("That one is answered on one of your devices."))) }
@@ -18974,7 +18991,7 @@ impl Instance {
             try i.view_keep(key.copy())
             let l = i.views_live.remove(key.copy()) else continue
             if l.running { try i.view_host_line(view_host.stop_line(key.copy())) }
-            i.view_calls_stopped(key, String("no one had it on screen, so it rested; call again"))
+            try i.view_calls_stopped(key, String("no one had it on screen, so it rested; call again"))
         }
     }
 
@@ -18993,7 +19010,7 @@ impl Instance {
         } else {
             return
         }
-        i.view_calls_stopped(key.copy(), why)
+        try i.view_calls_stopped(key.copy(), why)
         try i.view_send(key.copy())
         try i.view_keep(key)
     }
@@ -19495,7 +19512,7 @@ impl Instance {
         for (key, message) in keys {
             let l = i.views_live.remove(key.copy()) else continue
             if l.running { try i.view_host_line(view_host.stop_line(key.copy())) }
-            i.view_calls_stopped(key.copy(), String("it was changed; call again"))
+            try i.view_calls_stopped(key.copy(), String("it was changed; call again"))
             if l.watchers.len() == 0 { continue }
             // Its watchers have it still: it's kept again, as it is now.
             let k = try i.view_live(user.copy(), message, id.copy()) else continue
@@ -20501,6 +20518,9 @@ impl Instance {
         // The fetches that waited on it go, or are refused.
         try i.fetches_answered(user.copy(), agent.copy(), view_host.key_of(user.copy(), message.copy(), id.copy()), host.copy(), allow)
         try i.refresh_outside(user.copy(), message.copy(), id.copy())
+        // A fetch's ask goes from its tab once no fetch waits on it, also after
+        // its Worker stopped.
+        try i.fetch_asks_shown(user.copy(), message.copy(), id.copy())
         // Every other view of theirs on screen that waits on it reads it too.
         if allow {
             var others = List<String>()
@@ -20536,22 +20556,12 @@ impl Instance {
             err(e) => return "{e}.",
         }
         let host = outside.host_of(a.url.copy())
-        let t = now()
-        var times = List<i64>()
-        for when in i.fetch_times.remove(key.copy()) ?? List<i64>() {
-            if t - when < 60000 { times.push(when) }
-        }
-        let full = times.len() >= FETCHES_A_MINUTE
-        if not full { times.push(t) }
+        let (times, full) = in_a_minute(i.fetch_times.remove(key.copy()) ?? List<i64>(), now(), FETCHES_A_MINUTE)
         i.fetch_times.insert(key.copy(), times)
         if full { return "A view fetches {FETCHES_A_MINUTE} times a minute at most." }
-        // Each secret it names is one its person allowed in calls there, for its agent.
-        for h in a.headers.copy() {
-            let s = str_at(h.copy(), "secret") else continue
-            let row = try i.store.secret_row(l.user.copy(), s.copy()) else return "Your person has no secret {s}."
-            if not vault.allowed(row.uses, l.agent.copy(), String("header"), host.copy(), str_at(h, "name") ?? String()) { return "Your person hasn't let {s} go in calls to {host}: ask_secret's card asks them, with use [\{\"in\": \"calls\", \"host\": \"{host}\"\}]." }
-        }
-        let f = ScriptFetch { key: key.copy(), id: id, user: l.user.copy(), agent: l.agent.copy(), host: host.copy(), asked: a, waiting: true, call: none, hide: List<String>() }
+        let secrets_why = try i.fetch_secrets_why(l.user.copy(), l.agent.copy(), host.copy(), a.headers.copy())
+        if secrets_why.len() > 0 { return secrets_why }
+        let f = ScriptFetch { key: key.copy(), id: id, user: l.user.copy(), message: l.message.copy(), view: l.id.copy(), agent: l.agent.copy(), host: host.copy(), asked: a, waiting: true, call: none, hide: List<String>() }
         if try i.store.host_allowed(l.user.copy(), l.agent.copy(), host.copy()) { return try i.fetch_go(f) }
         // Its person's yes comes from the view's tab, under it in its chat.
         if l.message.len() == 0 { return "Your person hasn't let its agent's views read {host}: they say yes to it under a view in a chat." }
@@ -20562,13 +20572,27 @@ impl Instance {
         }
         if waiting >= FETCHES_A_MINUTE { return "{waiting} fetches wait on your person's yes already." }
         i.script_fetches.push(f)
-        try i.fetch_asks_shown(key)
+        try i.fetch_asks_shown(l.user.copy(), l.message.copy(), l.id.copy())
         return String()
     }
 
-    // Starts `f`, with its secrets' values put in its headers only now: why it
-    // can't, or "".
+    // Why a fetch to `host` from a view of `agent`'s can't have the secrets its
+    // `headers` name, or "": each is one its person allowed in calls there, for
+    // that agent.
+    fn fetch_secrets_why(i: Instance, user: String, agent: String, host: String, headers: List<Json>) -> String ! Error {
+        for h in headers {
+            let s = str_at(h.copy(), "secret") else continue
+            let row = try i.store.secret_row(user.copy(), s.copy()) else return "Your person has no secret {s}."
+            if not vault.allowed(row.uses, agent.copy(), String("header"), host.copy(), str_at(h, "name") ?? String()) { return "Your person hasn't let {s} go in calls to {host}: ask_secret's card asks them, with use [\{\"in\": \"calls\", \"host\": \"{host}\"\}]." }
+        }
+        return String()
+    }
+
+    // Starts `f`, with its secrets' values put in its headers only now, each
+    // still allowed there: why it can't, or "".
     fn fetch_go(i: mut Instance, f: ScriptFetch) -> String ! Error {
+        let secrets_why = try i.fetch_secrets_why(f.user.copy(), f.agent.copy(), f.host.copy(), f.asked.headers.copy())
+        if secrets_why.len() > 0 { return secrets_why }
         var headers = List<Header>()
         var values = List<String>()
         for h in f.asked.headers.copy() {
@@ -20595,11 +20619,13 @@ impl Instance {
     // The fetches that have their answer: each script given what came, in the
     // form it asked for, or why not.
     fn fetches_done(i: mut Instance) ! Error {
+        var gone = List<ScriptFetch>()
         var k: usize = 0
         while k < i.script_fetches.len() {
-            // One waiting on the person for a view that's closed since goes.
+            // One waiting on the person for a view that's closed since goes,
+            // and so does its ask.
             if i.script_fetches[k].waiting and not i.views_live.contains(i.script_fetches[k].key.copy()) {
-                _ = i.script_fetches.remove(k)
+                gone.push(i.script_fetches.remove(k))
                 continue
             }
             let ready = match i.script_fetches[k].call {
@@ -20619,9 +20645,20 @@ impl Instance {
                     ok(v) => value = vault.hidden_in(v, f.hide.copy()),
                     err(e) => why = vault.hidden_by("{e}.", f.hide.copy()),
                 },
-                err(e) => why = "{f.host} didn't answer: {e}.",
+                err(e) => why = vault.hidden_by("{f.host} didn't answer: {e}.", f.hide.copy()),
             }
             try i.view_host_line(view_host.acted_line(f.key.copy(), f.id, value, why))
+        }
+        try i.fetch_asks_gone(gone)
+    }
+
+    // The asks of the views whose waiting fetches `gone` were go from their tabs.
+    fn fetch_asks_gone(i: mut Instance, gone: List<ScriptFetch>) ! Error {
+        var keys = List<String>()
+        for f in gone {
+            if keys.contains(f.key.copy()) { continue }
+            keys.push(f.key.copy())
+            try i.fetch_asks_shown(f.user.copy(), f.message.copy(), f.view.copy())
         }
     }
 
@@ -20630,7 +20667,6 @@ impl Instance {
     // refuses that view's; each view's tab says what it still waits on.
     fn fetches_answered(i: mut Instance, user: String, agent: String, key: String, host: String, allow: bool) ! Error {
         var go = List<ScriptFetch>()
-        var keys = List<String>()
         var k: usize = 0
         while k < i.script_fetches.len() {
             let f = i.script_fetches[k].copy()
@@ -20640,14 +20676,13 @@ impl Instance {
                 continue
             }
             _ = i.script_fetches.remove(k)
-            if not keys.contains(f.key.copy()) { keys.push(f.key.copy()) }
             go.push(f)
         }
-        for f in go {
+        for f in go.copy() {
             let why = if allow { try i.fetch_go(f.copy()) } else { "Your person said not now to {host}." }
             if why.len() > 0 { try i.view_host_line(view_host.acted_line(f.key.copy(), f.id, Json.Null, why)) }
         }
-        for w in keys { try i.fetch_asks_shown(w) }
+        try i.fetch_asks_gone(go)
     }
 
     // The hosts the fetches of view `key` wait on the person's yes to, each as
@@ -20663,21 +20698,33 @@ impl Instance {
         return out
     }
 
-    // View `key`'s tab says each host its fetches wait on, after those its data
-    // from outside does: in the view as its Worker has it, wherever it's kept,
-    // and to the apps.
-    fn fetch_asks_shown(i: mut Instance, key: String) ! Error {
-        let l = i.live_of(key.copy()) else return
+    // The tab of view `id` in `user`'s `message` says each host its fetches wait
+    // on, after those its data from outside does, and no other: in the view as
+    // its Worker has it, or as it's kept once its Worker has stopped, wherever
+    // it's kept, and to the apps, when that changed.
+    fn fetch_asks_shown(i: mut Instance, user: String, message: String, id: String) ! Error {
+        let key = view_host.key_of(user.copy(), message.copy(), id.copy())
+        var view = Json.Null
+        if let l = i.live_of(key.copy()) {
+            view = l.view.copy()
+        } else {
+            let (kept, _, _, _) = try i.view_where(user.copy(), message.copy(), id.copy())
+            view = kept
+        }
+        if view == Json.Null { return }
         var asks = List<Json>()
-        if let Json.Array(had) = at(l.view.copy(), "asks") {
+        if let Json.Array(had) = at(view.copy(), "asks") {
             for a in had {
                 if bool_at(a.copy(), "fetch") != some(true) { asks.push(a.copy()) }
             }
         }
         asks.extend(i.fetch_asks(key.copy()))
+        let had = at(view, "asks")
+        if asks.len() == 0 and had == Json.Null { return }
         let list = Json.Array(asks)
+        if had == list { return }
         if let x = mut i.views_live.find(key) { x.view = with_field(x.view.copy(), "asks", list.copy()) }
-        try i.put_view_field(l.user.copy(), l.message.copy(), l.id.copy(), "asks", list)
+        try i.put_view_field(user, message, id, "asks", list)
     }
 
     // --- A view's own tools (docs/weft-spec.md, "Tools") ---
@@ -20713,6 +20760,9 @@ impl Instance {
             _ => return String("args is an object, the tool's arguments."),
         }
         if l.watchers.len() == 0 and not press { return String("A view calls its agent's tools only while it's on screen.") }
+        let (times, full) = in_a_minute(i.tool_times.remove(key.copy()) ?? List<i64>(), now(), TOOLS_A_MINUTE)
+        i.tool_times.insert(key.copy(), times)
+        if full { return "A view calls tools {TOOLS_A_MINUTE} times a minute at most." }
         let agent = try i.store.agent(l.user.copy(), l.agent.copy()) else return String("Its agent is gone.")
         if bool_at(agent.copy(), "private") == some(true) { return String("A secluded agent's views reach none of your person's MCP servers.") }
         var has = false
@@ -20736,9 +20786,12 @@ impl Instance {
     fn view_tool_came(i: mut Instance, c: OutCall, d: mcpcall.Done) ! Error {
         let n = i64.parse(c.id.copy()) ?? 0
         let vt = i.view_tools.remove(n) else return
+        // What its servers were given from the person's secrets stays theirs.
+        let agent = try i.store.agent(vt.user.copy(), vt.agent.copy()) ?? Json.Null
+        let values = i.server_values(vt.user.copy(), agent)
         if c.kind == "view.list" {
             if d.error.len() > 0 {
-                try i.view_tool_refused(vt.copy(), "{vt.server} didn't answer: {d.error}")
+                try i.view_tool_refused(vt.copy(), vault.hidden("{vt.server} didn't answer: {d.error}", values))
                 return
             }
             var def = Json.Null
@@ -20763,9 +20816,6 @@ impl Instance {
         } else {
             value = codemode.value_of(d.result.copy())
         }
-        // What its servers were given from the person's secrets stays theirs.
-        let agent = try i.store.agent(vt.user.copy(), vt.agent.copy()) ?? Json.Null
-        let values = i.server_values(vt.user.copy(), agent)
         value = vault.hidden_json(value, values.copy())
         why = vault.hidden(why, values)
         i.settle(vt.act, String(if why.len() == 0 { "done" } else { "failed" }), why.copy())
@@ -20786,6 +20836,15 @@ impl Instance {
             return
         }
         let l = i.live_of(vt.key.copy()) else return
+        // While its person is asked about a tool, the view's other calls of it wait for their answer.
+        var asking = false
+        for (_, w) in i.view_asks {
+            if w.key == vt.key and w.server == vt.server and w.tool == vt.tool { asking = true }
+        }
+        if asking {
+            try i.view_tool_refused(vt.copy(), "{vt.tool} waits on your person's answer already.")
+            return
+        }
         let agent = try i.store.agent(vt.user.copy(), vt.agent.copy()) else return
         let agent_name = str_at(agent.copy(), "name") ?? String("its agent")
         let mode = defaults.mode_of(agent, try i.store.defaults(vt.user.copy()))
@@ -20830,6 +20889,10 @@ impl Instance {
         }
         // Its person is asked, in the view's chat. Always allow keeps allowing it
         // with a rule, except where a rule asked: an allow wouldn't get past it.
+        if l.conversation.len() == 0 {
+            try i.view_tool_refused(go, "{vt.tool} needs your person's yes, which they give in a chat, and the view isn't in one.")
+            return
+        }
         let call = try i.store.new_id("tc")
         let (icon, icon_dark) = i.icon_of(vt.user.copy(), vt.server.copy())
         let asked = Obj.new().s("server", vt.server.copy()).s("tool", vt.tool.copy()).j("arguments", vt.args.copy()).i("act", go.act).maybe("icon", if icon.len() > 0 { some(icon) } else { none }).maybe("icon_dark", if icon_dark.len() > 0 { some(icon_dark) } else { none }).done()
@@ -20854,14 +20917,27 @@ impl Instance {
         i.view_tools.insert(i.next_job, vt.copy())
     }
 
+    // Whose the approval `call` is: its run's person's, or, for a view's tool
+    // call, which no run waits on, its view's person's.
+    fn approval_user(i: Instance, call: String, run: String) -> String {
+        if let vt = i.view_asks.find(call) { return vt.user.copy() }
+        return i.run_user(run)
+    }
+
     // The person answered a view's tool call that asked them: on a yes it goes,
-    // once its view is still open; on a no its script hears so.
+    // once its view is still open; on a no its script hears so. One `by`
+    // "cancel" went with its view's Worker, unanswered.
     fn view_tool_answered(i: mut Instance, a: Approval, allow: bool, always: bool, by: String) ! Error {
         let vt = i.view_asks.remove(a.call.copy()) else return
         let kept = allow and always and a.always.len() > 0
-        i.log(vt.user.copy(), a.agent.copy(), "approval", if kept { "Always allowed: {a.title}" } else if allow { "Allowed: {a.title}" } else { "Denied: {a.title}" }, by.copy())
+        let cancelled = by == "cancel"
+        if not cancelled { i.log(vt.user.copy(), a.agent.copy(), "approval", if kept { "Always allowed: {a.title}" } else if allow { "Allowed: {a.title}" } else { "Denied: {a.title}" }, by.copy()) }
         if kept { try i.allow_always(vt.user.copy(), a.agent.copy(), a.always.copy(), by.copy()) }
         try i.event(vt.user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", allow).b("always", kept).s("by", by).done())
+        if cancelled {
+            i.settle(vt.act, String("refused"), String("The view stopped before your person answered."))
+            return
+        }
         if not allow {
             try i.view_tool_refused(vt, String("Your person said no."))
             return
@@ -21075,7 +21151,7 @@ impl Instance {
     }
 
     // Each view_call waiting on the view `key`'s Worker, which stopped, is told why.
-    fn view_calls_stopped(i: mut Instance, key: String, why: String) {
+    fn view_calls_stopped(i: mut Instance, key: String, why: String) ! Error {
         var gone = List<i64>()
         for (n, c) in i.view_calls {
             if c.key == key { gone.push(n) }
@@ -21083,6 +21159,25 @@ impl Instance {
         for n in gone {
             if let c = i.view_calls.remove(n) { i.answer_call(c.call, tool_error("The view stopped: {why}.")) }
         }
+        // Its tool calls that asked its person are no longer asked, and its
+        // fetches waiting on them go, with their asks.
+        var asked = List<String>()
+        for (call, vt) in i.view_asks {
+            if vt.key == key { asked.push(call.copy()) }
+        }
+        for call in asked { try i.answer_approval(call, false, false, String("cancel")) }
+        var waiting = List<ScriptFetch>()
+        var k: usize = 0
+        while k < i.script_fetches.len() {
+            if i.script_fetches[k].waiting and i.script_fetches[k].key == key {
+                waiting.push(i.script_fetches.remove(k))
+            } else {
+                k += 1
+            }
+        }
+        try i.fetch_asks_gone(waiting)
+        _ = i.fetch_times.remove(key.copy())
+        _ = i.tool_times.remove(key)
     }
 
     // act("agent", value, name) from a view's logic: the agent it names woken with
@@ -29429,10 +29524,7 @@ impl Instance {
             _ = i.server.send_text(s, error_frame("already_answered", String("That approval was answered already, or there's no such approval."), some(call)))
             return
         }
-        // A view's tool call is its person's, with no run.
-        var owner = i.run_user(run)
-        if let vt = i.view_asks.find(call.copy()) { owner = vt.user.copy() }
-        if owner != user {
+        if i.approval_user(call.copy(), run) != user {
             _ = i.server.send_text(s, error_frame("not_found", String("There's no such approval."), some(call)))
             return
         }

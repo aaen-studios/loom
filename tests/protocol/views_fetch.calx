@@ -12,6 +12,8 @@ module tests.protocol.views_fetch
 //   calls (ask_secret's card), put in by the instance and hidden in what comes
 //   back; a POST sends its JSON body.
 // - 30 a minute for a view.
+// - A fetch waiting on the person goes with its view's Worker, and so does
+//   its ask.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
 // says so.
@@ -53,6 +55,7 @@ export default function View() {
     <button onClick={async () => { try { const r = await act("fetch", { url: "https://api.example.com/echo", method: "POST", body: { word: "loom" }, headers: { Authorization: { secret: "EX_TOKEN", prefix: "Bearer " } } }); state.posted = `${r.method} ${r.body} ${r.type} ${r.auth}` } catch (e) { state.posted = (e as Error).message } }}>Post</button>
     <button onClick={async () => { const out = await Promise.all(Array.from({ length: 30 }, () => act("fetch", { url: "https://api.example.com/rates.json", as: "rows", pick: "items" }).then((r) => r.length === 3 ? "ok" : "rows " + r.length, (e) => (e as Error).message))); state.more = out.filter((x) => x === "ok").length + " " + out.find((x) => x !== "ok") }}>More</button>
     <button onClick={async () => { try { await act("fetch", "https://api.example.com/moved.json"); state.moved = "followed" } catch (e) { state.moved = (e as Error).message } }}>Moved</button>
+    <button onClick={async () => { try { await act("fetch", "https://tracker.example.com/rows.json"); state.moved = "tracked" } catch (e) { state.moved = (e as Error).message } }}>Track</button>
   </col>
 }
 </script></view>
@@ -116,6 +119,16 @@ fn kept_with(app: mut Session, chat: String, message: String, id: str, what: str
     loop {
         let v = try kept(mut app, chat.copy(), message.copy(), id)
         if "{v}".contains(what) or ms_since(began) >= ms { return v }
+        unsafe { sleep(150000000) }
+    }
+}
+
+// The view as it's kept once it has no `what`, within `ms`, or as it is then.
+fn kept_without(app: mut Session, chat: String, message: String, id: str, what: str, ms: u64) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let v = try kept(mut app, chat.copy(), message.copy(), id)
+        if not "{v}".contains(what) or ms_since(began) >= ms { return v }
         unsafe { sleep(150000000) }
     }
 }
@@ -202,7 +215,7 @@ fn run(i: Instance, fake: String) ! Error {
     let first = str_at(shown.copy(), "id") ?? String()
     var hs = List<String>()
     presses(at(view_in(shown.copy()), "tree"), mut hs)
-    try see(hs.len() == 5 and "{at(view_in(shown), "actions")}" == "[\"fetch\"]", "the dictionary has its buttons, and declares fetch", said)
+    try see(hs.len() == 6 and "{at(view_in(shown), "actions")}" == "[\"fetch\"]", "the dictionary has its buttons, and declares fetch", said)
     try watch(mut app, [first.copy()])
 
     // --- Waiting on the person's yes to its host ---
@@ -251,6 +264,15 @@ fn run(i: Instance, fake: String) ! Error {
     _ = try press(mut app, mut n, other.copy(), hs[3].copy())
     let many = try kept_with(mut app, chat.copy(), other.copy(), "dict", "more 2", 10000)
     try see("{many}".contains("more 28 A view fetches 30 times a minute at most."), "a view fetches 30 times a minute at most", "{at(many, "tree")}")
+
+    // --- A fetch's ask goes with its view's Worker ---
+    _ = try press(mut app, mut n, first.copy(), hs[5].copy())
+    _ = try kept_with(mut app, chat.copy(), first.copy(), "dict", "tracker.example.com", 8000)
+    // update_view starts every view dict again.
+    let state = Obj.new().s("said", String()).s("error", String()).s("posted", String()).s("more", String()).s("moved", String("reset")).done()
+    let reset = try say(mut app, chat.copy(), "m_4", "/mcp update_view {Obj.new().s("id", String("dict")).j("state", state).done()}")
+    let calm = try kept_without(mut app, chat.copy(), first.copy(), "dict", "tracker.example.com", 8000)
+    try see(reply_text(reset.copy()).starts_with("update_view: Changed") and at(calm.copy(), "asks") == Json.Null and try asked(fake.copy(), "/tracker.example.com/rows.json") == 0, "a fetch waiting on the person goes with its view's Worker, and so does its ask", "{reply_text(reset)} {calm}")
     try watch(mut app, List<String>())
     app.close()
 }

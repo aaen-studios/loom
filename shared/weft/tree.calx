@@ -732,7 +732,6 @@ fn any_outside(binds: LinkedMap<String, Json>) -> bool {
     return false
 }
 
-// The other agents a view names (`agents="Juniper Pip"`), who may act on it.
 // The tools a view's script calls with act("tool"), as its <view tools="…">
 // names them, each as its agent's server and the tool's name: acta.list_tasks.
 fn tools_of(b: mut B, root: Json, declared: bool) -> List<Json> {
@@ -753,6 +752,7 @@ fn tools_of(b: mut B, root: Json, declared: bool) -> List<Json> {
     return out
 }
 
+// The other agents a view names (`agents="Juniper Pip"`), who may act on it.
 fn agents_of(root: Json) -> Json {
     var out = List<Json>()
     if let given = a_str(root, "agents") {
