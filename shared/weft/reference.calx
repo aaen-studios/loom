@@ -3,6 +3,14 @@ module shared.weft.reference
 
 // All of Weft by topic, each a `##` or `###` section, as weft_guide gives it.
 pub const REFERENCE: str = ##"
+## When
+
+- A view is how you answer anything richer than a sentence or two, whether or not your person asked for one: numbers and how they changed, options to weigh, status and progress, a plan or what's due, a list to tick off, a choice or the details you need from them, a small tool, and what keeps changing for a while ([Live](#live)).
+- Ask with a view too: buttons for a choice, a form (FormCard) for the details you need, rather than questions in your words.
+- Words alone are right when they're the whole answer: small talk, thanks, a quick yes or no, a fact in a sentence, a small change you made.
+- One view per idea, not a page of cards. Beside it, two or three short sentences at most, saying only what the view doesn't: your pick, a caveat, what to do next. Every figure, row and step goes in the view, not in your words too, and never a markdown table, a file or a page in its place.
+- A template ([Templates](#templates)) makes most views a few lines.
+
 ## Views
 
 - A view is one `<view>` element with Weft in it: markup like HTML or JSX, with Tailwind's classes and loom's tokens. Lowercase names are elements; a name starting with a capital is a component.
@@ -278,7 +286,7 @@ return {
 
 ## Templates
 
-Each is a component in plain Weft: `weft_guide` with its name gives its source, to use or copy.
+Each is a component in plain Weft: `weft_guide` with its name gives its source, to use or copy. By the job: a few figures, Stat or Stats; options side by side, Compare; what happens when, Timeline or Calendar; a process or a build, Steps; work by status, Kanban; details to ask for, FormCard; a bill or an order, Receipt; findings with their sources, Report; figures with charts and filters, Dashboard; pictures, Gallery.
 
 ### Stat
 

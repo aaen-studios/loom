@@ -2060,8 +2060,12 @@ const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a 
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 
 const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
-// What an agent is told of views while Weft is on (PLAN.md, "Weft"), once a session.
-const WEFT_TOLD: str = "[loom: Show anything richer than words as a view with show_view, which your person's apps draw natively in the chat: numbers to compare as a chart or a table (not a markdown table), a comparison, a form, a checklist to tick, a dashboard, a drawing or a small tool. Don't write a file or a page for these. show_view is one of loom's tools: if your tools are listed by name only, load it first. weft_guide gives the rest of Weft: its templates (Stat, Dashboard, Report, Kanban, Calendar, Receipt and more), the components your person keeps, and examples. html_render is only for what a view can't draw.]"
+// What an agent is told of views while Weft is on (PLAN.md, "Weft"), once a
+// session: a view is its answer to anything richer than a sentence or two,
+// asked for or not (LOO-654). WEFT_TOLD_REV is kept with the session, so one
+// told an older note is told this one.
+const WEFT_TOLD: str = "[loom: Your person's apps draw views natively in the chat, so a view (show_view) is how you answer anything richer than a sentence or two, whether or not they asked for one: numbers and how they changed, options to weigh, status or progress, a plan or what's due, a list to tick off, a choice or the details you need from them (buttons or a form, not questions in your words), a small tool, and a live view for what keeps changing, such as a build. Views move, play sound, keep their fields and can be saved as your person's apps, so a game, a toy or a tool they'll come back to is a view too. When you need details before you can help (a date, a place, a preference), ask with a form view, not questions in your words; a checklist is a view of checkboxes, not a list in your words. A template makes one quick: Stats, Compare, Timeline, Steps, Calendar, FormCard, Kanban, Receipt, Report or Dashboard (weft_guide gives their props). One view per idea. Beside it, two or three short sentences at most, saying only what the view doesn't: your pick, a caveat, what to do next. Every figure, row and step goes in the view, never in your words too. Words alone are right for small talk, thanks, a quick yes or no, a fact in a sentence or a small change you made. Never answer with a markdown table or list, a file or a page where a view would do; html_render is only for what a view can't draw. show_view is one of loom's tools: if your tools are listed by name only, load it first.]"
+const WEFT_TOLD_REV: str = "2"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
 // How much of what a webhook was sent goes to the agent.
@@ -25701,10 +25705,12 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { ATTACH_TOLD_PRIVATE } else { ATTACH_TOLD })).done())
             told = merge(told, Obj.new().s("attach", String("1")).done())
         }
-        // That rich content is a view first while Weft is on (PLAN.md, "Weft"), once a session.
-        if views.on() and str_at(told.copy(), "weft") == none {
+        // That rich content is a view first while Weft is on (PLAN.md, "Weft"), once a
+        // session, and again to one told an older note: not a routine's run, whose
+        // answer nobody sees (a live view's run is told how to update its view).
+        if views.on() and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "weft") != some(String(WEFT_TOLD_REV)) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(WEFT_TOLD)).done())
-            told = merge(told, Obj.new().s("weft", String("1")).done())
+            told = merge(told, Obj.new().s("weft", String(WEFT_TOLD_REV)).done())
         }
         // That it has a computer, and what it is (PLAN.md, "Agent computers"), once a session.
         if str_at(told.copy(), "computer") == none and i.has_computer(user.copy(), agent.copy()) {

@@ -444,17 +444,26 @@ const OPENCODE_CONFIG: str = "OPENCODE_CONFIG_CONTENT"
 
 const CACHE_HOUR: str = "ENABLE_PROMPT_CACHING_1H"
 
+// How much of an MCP tool's description Claude Code keeps: 4,096 characters for
+// a tool it loads with the session, which show_view is (shared/tools.calx), and
+// 16,384 for one it defers. loom asks for 16,384 for both, so show_view's whole
+// guide is read (LOO-654).
+const DESCRIPTION_MOST: str = "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH"
+const DESCRIPTION_CHARS: str = "16384"
+
 // An agent program's environment (a JSON object), with OpenCode's config
 // allowing Code Mode's tools: added to the config the settings give, where
 // they give one, which keeps any rule of its own for them. And Claude Code
 // asked for a prompt cache that lasts an hour rather than five minutes (PLAN.md,
 // "One endless chat"), unless the settings say otherwise: most people come back
 // to a chat within the hour, and a turn then reads the cache instead of writing
-// the whole context to it again. Other programs don't read it.
+// the whole context to it again. And Claude Code keeps all of show_view's
+// description (DESCRIPTION_MOST). Other programs don't read either.
 pub fn program_env(env: Json) -> Json {
     var vars = LinkedMap<String, Json>()
     if let Json.Object(m) = env { vars = m.copy() }
     if not vars.contains(String(CACHE_HOUR)) and not vars.contains(String("FORCE_PROMPT_CACHING_5M")) { vars.insert(String(CACHE_HOUR), Json.Str(String("1"))) }
+    if not vars.contains(String(DESCRIPTION_MOST)) { vars.insert(String(DESCRIPTION_MOST), Json.Str(String(DESCRIPTION_CHARS))) }
     var config = LinkedMap<String, Json>()
     if let given = str_at(Json.Object(vars.copy()), OPENCODE_CONFIG) {
         match parse(given) {
@@ -624,6 +633,9 @@ fn code_tools_are_allowed_in_each_program() {
     assert(str_at(broken, CACHE_HOUR) == some(String("1")))
     assert(str_at(program_env(Obj.new().s(CACHE_HOUR, String("0")).done()), CACHE_HOUR) == some(String("0")))
     assert(str_at(program_env(Obj.new().s("FORCE_PROMPT_CACHING_5M", String("1")).done()), CACHE_HOUR) == none)
+    // And keeps all of show_view's description, unless the settings say otherwise.
+    assert(str_at(program_env(Obj.new().done()), DESCRIPTION_MOST) == some(String("16384")))
+    assert(str_at(program_env(Obj.new().s(DESCRIPTION_MOST, String("8000")).done()), DESCRIPTION_MOST) == some(String("8000")))
 }
 
 // Whether a permission mode asks before a script runs: only `ask`, which asks

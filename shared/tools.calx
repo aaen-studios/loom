@@ -171,10 +171,20 @@ const LIVE: str = "Makes it a live view, which keeps itself up to date for a whi
 pub const SCRIPT_TOOLS: str = "search_messages list_tables query_rows recall status_since list_routines list_agents"
 
 // What html_render's description starts with while Weft is on: a view first.
-const WEFT_FIRST: str = "Only for what a view can't draw: show anything richer than words (numbers, charts, tables, comparisons, forms, dashboards, small tools) as a view with show_view, which your person's apps draw natively, in light and dark, on every device. Use a page for what Weft can't do, such as WebGL, a library that only exists in JavaScript, or a page with its own look, and say why in a few words.\n\n"
+const WEFT_FIRST: str = "Only for what a view can't draw: anything richer than a sentence or two is a view with show_view, asked for or not (numbers, comparisons, status, plans, lists to tick, forms, dashboards, small tools), which your person's apps draw natively, in light and dark, on every device. Use a page for what Weft can't do, such as WebGL, a library that only exists in JavaScript, or a page with its own look, and say why in a few words.\n\n"
+
+// What Claude Code reads on a tool to load it with the session rather than
+// defer it behind its tool search (LOO-654): show_view's guide says when to
+// show a view, which an agent that never searched for it never reads.
+const ALWAYS_LOAD: str = "anthropic/alwaysLoad"
+
+// What show_card's description says of each kind of card, and while Weft is on
+// instead: a card only for a quick choice, and the rest a view (LOO-654).
+const CARD_KINDS: str = "Use choices when you ask something with a few likely answers, a form when you need several answers, a checklist or progress for work in steps, a table or facts for a short summary; html_render is for anything bigger."
+const CARD_KINDS_WEFT: str = "Use a card only for choices, when you ask something with a few likely answers. A form, a checklist, progress, a table or facts is a view: show_view draws each better, and anything bigger."
 
 // `tools` as they're offered while Weft is on: html_render's description says
-// to show a view first, and show_card's points bigger things to show_view.
+// to show a view first, and show_card's keeps cards to quick choices.
 pub fn weft_first(tools: List<Json>) -> List<Json> {
     var out = List<Json>()
     for t in tools {
@@ -183,7 +193,7 @@ pub fn weft_first(tools: List<Json>) -> List<Json> {
         if name == "html_render" {
             out.push(merge(t.copy(), Obj.new().s("description", "{WEFT_FIRST}{said}").done()))
         } else if name == "show_card" {
-            out.push(merge(t.copy(), Obj.new().s("description", said.replace("html_render is for anything bigger", "show_view is for anything bigger")).done()))
+            out.push(merge(t.copy(), Obj.new().s("description", said.replace(CARD_KINDS, CARD_KINDS_WEFT)).done()))
         } else {
             out.push(t.copy())
         }
@@ -199,7 +209,7 @@ pub fn weft_tools() -> List<Json> {
     let live_change = Obj.new().j("type", Json.Array([Json.Str(String("object")), Json.Str(String("boolean"))])).s("description", String("Makes the view live, or changes how it updates, as show_view's live does: what you give replaces how it updated, and starts it again for its full time. false stops it, leaving it as it is.")).done()
     let view_id = text_arg("The view's id: the id=\"…\" on its <view>, or the one show_view gave.")
     return [
-        tool("show_view", weft_guide.GUIDE, object(Obj.new().j("source", source.copy()).j("app", text_arg("Instead of source: one of your person's apps, by its name or id (list_apps), shown as it is, live, with one state wherever it's open.")).j("place", text_arg(PLACE)).j("fit", text_arg(FIT)).j("data", data.copy()).j("state", state.copy()).j("live", live), List<str>())),
+        merge(tool("show_view", weft_guide.GUIDE, object(Obj.new().j("source", source.copy()).j("app", text_arg("Instead of source: one of your person's apps, by its name or id (list_apps), shown as it is, live, with one state wherever it's open.")).j("place", text_arg(PLACE)).j("fit", text_arg(FIT)).j("data", data.copy()).j("state", state.copy()).j("live", live), List<str>())), Obj.new().j("_meta", Obj.new().b(ALWAYS_LOAD, true).done()).done()),
         tool("update_view", "Changes a view you showed, in this reply or an earlier one in this chat (or, from a routine's run, in your chat with your person), by its id: a whole new source, new data by name, a new state, a patch (fields of its state to set, the rest kept), or its theme. What you leave out stays as it was, and a view bound to a table reads it again. It changes where it is, and your person sees it change. A view your person answered (a reply pressed, or a form sent) is unlocked by it, to answer again.", object(Obj.new().j("id", view_id.copy()).j("source", source.copy()).j("data", data.copy()).j("state", state.copy()).j("patch", Obj.new().s("type", String("object")).s("description", String("Fields of its state to set, the rest kept: \{\"swing\": 0.2\}.")).done()).j("theme", text_arg("light or dark: the view is drawn in that theme whatever the app's, as \"make it light\" asks. auto follows the app again.")).j("live", live_change), ["id"])),
         tool("live_view", "Renews, pauses, resumes, stops or runs now one of your live views, by its view's id. renew adds for minutes more (as long as it first lasted if left out), and starts an ended one again; stop leaves it as it is, a plain view. update_view with live changes how it updates.", object(Obj.new().j("id", view_id).j("do", text_arg("renew, pause, resume, stop or run (update it now).")).j("for", Obj.new().s("type", String("integer")).s("description", String("With renew: minutes more, up to 1440.")).done()), ["id", "do"])),
         tool("list_live_views", "Lists your live views: each one's id, title, chat, how it updates, until when, its updates and turns so far, and whether it's live, paused or ended, with its last error.", object(Obj.new(), List<str>())),
@@ -460,5 +470,15 @@ fn with_weft_on_a_view_comes_first() {
         if name == "show_card" { card = str_at(t, "description") ?? String() }
     }
     assert(render.starts_with("Only for what a view can't draw") and render.contains(GUIDE))
-    assert(card.contains("show_view is for anything bigger") and not card.contains("html_render is for anything bigger"))
+    assert(card.contains(CARD_KINDS_WEFT) and not card.contains(CARD_KINDS) and not card.contains("html_render is for anything bigger"))
+}
+
+@test
+fn show_view_loads_with_the_session() {
+    // Claude Code loads it up front, so its guide on when to show a view is read
+    // without a search; the rest stay deferred.
+    for t in weft_tools() {
+        let name = str_at(t.copy(), "name") ?? String()
+        assert((at(at(t, "_meta"), ALWAYS_LOAD) == Json.Bool(true)) == (name == "show_view"), name)
+    }
 }

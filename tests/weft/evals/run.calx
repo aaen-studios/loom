@@ -736,7 +736,7 @@ fn report(scored: List<Scored>, slots: List<Slot>, set: String, agent: String, c
         let why = s.why.join("; ")
         println("{mark}  {s.name}  {s.views} view(s)  {s.seconds:.0} s  {s.tokens} tokens{if why.len() > 0 { "  {why}" } else { String() }}")
         let tokens = if s.tokens > 0 { "{s.tokens}" } else { String("-") }
-        table.push_str("| {s.name} | {if s.passed { "pass" } else { "fail" }} | {s.views} | {s.said} | {s.seconds:.0} | {tokens} | {why.replace("|", "\\|")} |\n")
+        table.push_str("| {s.name} | {if s.passed { "pass" } else { "fail" }} | {s.views} | {s.said} | {s.seconds:.0} | {tokens} | {why.replace("|", "\\|").replace("\r", "").replace("\n", " ")} |\n")
         var why_list = List<Json>()
         for w in s.why {
             why_list.push(Json.Str(w.copy()))
