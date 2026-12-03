@@ -2330,6 +2330,9 @@ final class Model {
     var weft = WeftState()
     /// The person's saved apps, and the one open on its own (Weft/WeftApps.swift).
     var apps = WeftApps()
+    /// Live views: each one's newest badge, those updating, and the list beside the
+    /// routines (LiveViews.swift).
+    var liveViews = LiveViewsState()
     private var queued: [Queued] = []
     /// The messages that came to the open chat, or were written in it, since it opened.
     private var cameLive: Set<String> = []
@@ -2715,6 +2718,7 @@ final class Model {
                 synced = false
                 weftLost()
                 shopLost()
+                liveLost()
                 // What was sent on the connection that went is never answered.
                 roomCreateLost(nil)
             }
@@ -2748,6 +2752,7 @@ final class Model {
         case "synced":
             synced = true
             pending += weftSynced()
+            liveSynced()
             dirty.formUnion(CoreList.allCases)
             watchesStale()
             computersSynced()
@@ -2804,6 +2809,10 @@ final class Model {
             viewFrame(f)
         case "view.frame":
             viewChanged(f)
+        case "live":
+            // A live view's update started (LiveViews.swift); not voice's live mode,
+            // whose frames are the core's `core.live`.
+            liveUpdatingFrame(f)
         case "view.copy":
             viewCopy(f)
         case "view.open":
@@ -2883,11 +2892,18 @@ final class Model {
         if kind == "message.updated" {
             for b in f["message"]["blocks"].array { spoolSeen(b["card"]) }
         }
+        if kind == "message.created" || kind == "message.updated" { liveMessage(f["message"]) }
         switch family {
         case "agent":
             dirty.insert(.agents)
+        case "live":
+            // A live view changed, updated or ended (LiveViews.swift).
+            if kind == "live.changed" { liveChanged(f["live"]) }
         case "view":
-            if kind == "view.changed" { viewChanged(f) }
+            if kind == "view.changed" {
+                viewChanged(f)
+                liveViewChanged(f)
+            }
         case "app":
             if kind == "app.changed" { appChanged(f) }
             if kind == "app.removed" { appRemoved(f) }
@@ -3010,7 +3026,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
-        if weftResult(f) || appResult(f) { return }
+        if weftResult(f) || appResult(f) || liveResult(f) { return }
         if whatsNewResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.

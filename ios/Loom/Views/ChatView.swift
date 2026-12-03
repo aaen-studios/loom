@@ -44,6 +44,8 @@ struct ChatView: View {
     @State private var roomSettings = false
     /// What the agent follows, open in a sheet from the menu.
     @State private var followingOpen = false
+    /// The live view pinned under the header, open in a sheet, as "message view".
+    @State private var liveSheet: String?
 
     var body: some View {
         let model = session.model
@@ -57,6 +59,8 @@ struct ChatView: View {
         let live = !warming && here && model.liveMode.on && model.liveMode.conversation == model.conversation
         // Its messages on their way: not come yet, or come as none with more being fetched.
         let loading = !warming && here && messages.isEmpty && approvals.isEmpty && model.messagesComing
+        // Its live views that follow the chat at its end or sit under its header.
+        let places = warming ? LivePlaces() : model.livePlaces(messages)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Tokens.Space.l + 2) {
@@ -106,11 +110,25 @@ struct ChatView: View {
                         // A view in a kept message has its own items, then these.
                         .environment(\.messageMenu, !m.live && !m.queued && !m.deleted ? MessageMenu { AnyView(messageMenu(m)) } : nil)
                     }
+                    // The live views that follow the chat, after its newest message, so
+                    // they move down as it grows; their messages keep a line that comes
+                    // here. Before the questions waiting, which stay over the composer.
+                    ForEach(places.follow, id: \.key) { spot in
+                        let m = messages.first { $0.id == spot.message }
+                        let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
+                        WeftInChat(message: spot.message, view: spot.view, tint: P.thread(by?.color ?? ""), moved: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.messageMenu, m.map { m in MessageMenu { AnyView(messageMenu(m)) } })
+                            .id("live:" + spot.key)
+                    }
                     ForEach(approvals) { a in
                         ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
+                .environment(\.liveHere, LiveHere(moved: places.moved) { key, place in
+                    goLive(key, place, proxy)
+                })
                 .environment(\.openURL, OpenURLAction { url in MainActor.assumeIsolated { follow(url) } })
                 .padding(.horizontal, Tokens.PhoneSpace.gutter)
                 .padding(.top, Tokens.Space.l)
@@ -181,6 +199,18 @@ struct ChatView: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { ghosts = true }
+            }
+            // The live view pinned at the chat's top, in a bar under the navigation bar,
+            // which opens it in a sheet.
+            .liveBar {
+                if let h = places.header, let badge = model.liveBadge(h.view) {
+                    let m = messages.first { $0.id == h.message }
+                    let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
+                    LiveHeaderBar(title: h.view.title, badge: badge, updating: model.liveUpdating(h.message, h.view.id), tint: P.thread(by?.color ?? "")) {
+                        liveSheet = h.key
+                    }
+                    .transition(.opacity)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // The composer writes to the agent's chat, or a thread an agent made, so
@@ -392,6 +422,14 @@ struct ChatView: View {
         }
         .sheet(isPresented: warming ? .constant(false) : $pinsOpen) {
             PinsSheet(agent: agent)
+        }
+        .sheet(isPresented: Binding(get: { !warming && liveSheet != nil }, set: { if !$0 { liveSheet = nil } })) {
+            if let key = liveSheet {
+                let parts = key.split(separator: " ", maxSplits: 1).map(String.init)
+                let m = model.shown.first { $0.id == parts.first }
+                let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
+                LiveSheet(message: parts.first ?? "", viewId: parts.count > 1 ? parts[1] : "", tint: P.thread(by?.color ?? ""))
+            }
         }
         .sheet(isPresented: warming ? .constant(false) : $computerOpen) {
             ComputerSheet(agentId: agentId)
@@ -653,6 +691,14 @@ struct ChatView: View {
         let model = session.model
         if model.messages.contains(where: { $0.id == to }) {
             model.jumpTo = nil
+            // A live view opened from the list's Show in chat: where the chat draws it.
+            if let key = model.liveViews.reveal, key.hasPrefix(to + " ") {
+                model.liveViews.reveal = nil
+                if let place = model.livePlaces(model.shown).moved[key] {
+                    goLive(key, place, proxy)
+                    return
+                }
+            }
             // `-top` at launch puts its top at the top, for screenshots of a tall one.
             let anchor: UnitPoint = ProcessInfo.processInfo.arguments.contains("-top") ? .top : .center
             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(to, anchor: anchor) }
@@ -664,6 +710,17 @@ struct ChatView: View {
             model.jumpTo = nil
         } else {
             session.flush()
+        }
+    }
+
+    /// A tap on the line a live view left in its message: to it at the chat's end, or its
+    /// sheet from the header.
+    private func goLive(_ key: String, _ place: LivePlacement, _ proxy: ScrollViewProxy) {
+        switch place {
+        case .follow:
+            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("live:" + key, anchor: .bottom) }
+        case .header:
+            liveSheet = key
         }
     }
 

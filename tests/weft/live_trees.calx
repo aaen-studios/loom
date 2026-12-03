@@ -1,0 +1,112 @@
+module tests.weft.live_trees
+
+// Shows Calcite's Phase 6 as a live dashboard would show it on a phone, its four
+// stats and its cards' steps, at each of a few moments of the phase, on an
+// instance with Weft on, as an agent's show_view does, and writes the views as
+// the instance sent them, each its resolved tree, to one JSON list. The iPhone
+// app's sample core shows them one after another as its live view's updates
+// (ios/Loom/Core/SampleLive.json), for previews, screenshots and tests.
+//
+//     calx tests/weft/live_trees.calx ios/Loom/Core/SampleLive.json
+import std.env.{args}
+import std.fs
+import std.json.{Json}
+import std.json
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, loom}
+
+const LONG: u32 = 600000
+
+const DASHBOARD: str = #"
+<view id="phase6" title="Calcite · Phase 6">
+  <col class="gap-4">
+    <grid class="grid-cols-2 md:grid-cols-4 gap-3">
+      <Stat label="Done" sum="stats.done" />
+      <Stat label="In progress" sum="stats.going" />
+      <Stat label="To do" sum="stats.waiting" />
+      <Stat label="Thread runs" sum="stats.runs" />
+    </grid>
+    <col class="gap-2"><h3>Cards</h3><Steps data="cards" /></col>
+  </col>
+</view>
+"#
+
+const CARDS: [str; 5] = ["Streamed chunk meshes", "Mesh cache on disk", "Frame pacing", "LOD seams", "Bench on the Deck"]
+
+// The phase at moment `n`: its first `done` cards done, the next one going, the
+// rest to do, and its thread run `runs` times.
+fn moment(done: i64, runs: i64) -> Json {
+    var cards = List<Json>()
+    var k: i64 = 0
+    for title in CARDS {
+        let state = if k < done { "done" } else if k == done { "going" } else { "waiting" }
+        cards.push(Obj.new().s("title", String(title)).s("state", String(state)).s("meta", "CAL-{400 + k}").done())
+        k += 1
+    }
+    let going: i64 = if done < 5 { 1 } else { 0 }
+    let stats = Obj.new().i("done", done).i("going", going).i("waiting", 5 - done - going).i("runs", runs).done()
+    return Obj.new().j("stats", Json.Array([stats])).j("cards", Json.Array(cards)).done()
+}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", LONG)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn view_in(m: Json) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { return at(b, "view") }
+        }
+    }
+    return Json.Null
+}
+
+fn run(i: Instance, out: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Casper")).s("acp_agent", String("fake")).s("instructions", String("You show views.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    var views = List<Json>()
+    let moments: [(i64, i64); 6] = [(1, 5), (2, 6), (2, 7), (3, 8), (3, 9), (4, 10)]
+    var n = 0
+    for (done, runs) in moments {
+        n += 1
+        let shown = Obj.new().s("source", String(DASHBOARD)).j("data", moment(done, runs)).done()
+        try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", "/mcp show_view {shown}").done())
+        let m = try reply_in(mut app, chat.copy())
+        let v = view_in(m.copy())
+        if v == Json.Null { fail "moment {n} wasn't shown: {reply_text(m)}" }
+        println("ok    {done} of 5 done, {runs} runs")
+        views.push(v)
+    }
+    app.close()
+    try fs.write_text(out, json.pretty(Json.Array(views), 1))
+}
+
+fn main() ! Error {
+    let given = args()
+    if given.len() != 1 { fail "give the file to write" }
+    let out = try fs.absolute(given[0].copy())
+    let data = try fs.temp_dir()
+    let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), fake]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy(), out) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+}
