@@ -263,6 +263,10 @@ CREATE TABLE IF NOT EXISTS flows (
 -- and when they last checked a board or a thread from a chat (status.since).
 CREATE TABLE IF NOT EXISTS watches (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), json TEXT NOT NULL);
+-- Each person's connection to a chat app (server/chats.calx), sealed: it holds the
+-- tokens of the webhooks their agents post through.
+CREATE TABLE IF NOT EXISTS chat_apps (
+    user TEXT PRIMARY KEY REFERENCES users(id), json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS status_checks (
     user TEXT NOT NULL REFERENCES users(id), chat TEXT NOT NULL, target TEXT NOT NULL,
     at INTEGER NOT NULL, PRIMARY KEY (user, chat, target));
@@ -410,6 +414,10 @@ pub struct SecretRow {
 // What a secret's username and note are sealed bound to, as its value is.
 fn secret_info_aad(user: String, name: String) -> String {
     return "loom secret info {user}/{name}"
+}
+
+fn chat_app_aad(user: String) -> String {
+    return "loom chat app {user}"
 }
 
 // How a sealed value starts, in the column that holds it.
@@ -3229,6 +3237,26 @@ impl Store {
         return out
     }
 
+    // --- Chat apps (PLAN.md, "Chat apps") ---
+
+    // `user`'s connection to a chat app, as server/chats.calx keeps it, or null.
+    pub fn chat_app(self, user: String) -> Json ! Error {
+        let r = try self.db.query_one(String("SELECT json FROM chat_apps WHERE user = ?"), [t(user.copy())]) else return Json.Null
+        return try parse(try self.unseal(text(r[0].copy()), chat_app_aad(user)))
+    }
+
+    pub fn put_chat_app(self, user: String, doc: Json) ! Error {
+        let sealed = self.seal("{doc}", chat_app_aad(user.copy()))
+        _ = try self.db.execute(String("INSERT INTO chat_apps (user, json) VALUES (?, ?) ON CONFLICT (user) DO UPDATE SET json = excluded.json"), [t(user), t(sealed)])
+    }
+
+    // The people with a connection to a chat app.
+    pub fn chat_app_users(self) -> List<String> ! Error {
+        var out = List<String>()
+        for r in try self.db.query(String("SELECT user FROM chat_apps ORDER BY user")) { out.push(text(r[0].copy())) }
+        return out
+    }
+
     // --- Watches (PLAN.md, "Watching outside events") ---
 
     // Adds or replaces one of `user`'s watches, as JSON with its `id`.
@@ -3476,11 +3504,11 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])
-        for kind in ["weft_component", "shop_installed", "weft_app", "view_host", "view_host_no"] {
+        for kind in ["weft_component", "shop_installed", "weft_app", "view_host", "view_host_no", "chat_thread", "chat_answering"] {
             let prefix = "{kind}/{user}/"
             _ = try self.db.execute(String("DELETE FROM meta WHERE substr(key, 1, ?) = ?"), [Value.Int(i64.wrap(u64(prefix.len()))), t(prefix.copy())])
         }

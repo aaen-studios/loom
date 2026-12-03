@@ -1,0 +1,172 @@
+module tests.fake_discord.main
+
+// A fake Discord, for testing chat apps (PLAN.md, "Chat apps") without the real
+// one. Its HTTP API is at /api, as discord.com/api/v10 is, for the bot token
+// TOKEN only (`Authorization: Bot TOKEN`), and its Gateway at /gateway:
+//
+//     GET /api/gateway/bot                        the Gateway's address
+//     POST /api/channels/C/messages               a message as the bot
+//     POST /api/channels/C/messages/M/threads     a thread from a message, with its id
+//     POST /api/channels/C/webhooks               a webhook, h1, h2, …, token ht1, …
+//     PATCH /api/webhooks/H/T                     a webhook's name and picture
+//     POST /api/webhooks/H/T                      a message through it: w1, w2, …
+//     PATCH /api/webhooks/H/T/messages/M          that message changed
+//     POST /api/guilds/G/roles                    a role: r1, r2, …
+//     PATCH /api/guilds/G/roles/R                 a role changed
+//     POST /api/interactions/I/T/callback         an answer to a pressed button
+//
+// The Gateway says hello, takes identify with TOKEN (closing with 4004 for any
+// other), and sends READY, as the bot `loom` (1144), then GUILD_CREATE for the
+// server Aaen (77) with the text channel #mc-admins (501). It answers each
+// heartbeat. It listens on 127.0.0.1 and prints `fake discord: http://127.0.0.1:PORT`
+// once it does. For tests:
+//
+//     POST /test/dispatch    sends the event in the body ({t, d}) on the Gateway
+//     GET /test/calls        every call of the HTTP API so far, {method, path, query, body}
+//
+//     calx tests/fake_discord/main.calx
+import std.http.server.{Request, Response, Server, ServerSocket}
+import std.io
+import std.json.{Json, parse}
+
+pub const TOKEN: str = "fake-bot-token-0123456789"
+
+struct Fake {
+    ws: String    // the Gateway's address
+    calls: List<Json>
+    gateway: ServerSocket?
+    seq: i64
+    next: i64
+}
+
+fn text(s: str) -> Json {
+    return Json.Str(String(s))
+}
+
+fn object(pairs: List<(str, Json)>) -> Json {
+    var m = LinkedMap<String, Json>()
+    for (k, v) in pairs {
+        m.insert(String(k), v.copy())
+    }
+    return Json.Object(m)
+}
+
+fn str_of(j: Json, key: str) -> String {
+    return (j.get(String(key)) ?? Json.Null).as_str() ?? String()
+}
+
+fn json(status: u16, body: Json) -> Response {
+    return Response.new(status, String("application/json"), "{body}".to_bytes())
+}
+
+impl Fake {
+    fn id(self: mut Fake, prefix: str) -> String {
+        self.next += 1
+        return "{prefix}{self.next}"
+    }
+
+    // Sends a Gateway event, numbered.
+    fn dispatch(self: mut Fake, server: Server, t: String, d: Json) {
+        let s = self.gateway else return
+        self.seq += 1
+        _ = server.send_text(s, "{object([("op", Json.Int(0)), ("t", Json.Str(t.copy())), ("s", Json.Int(self.seq)), ("d", d.copy())])}")
+    }
+
+    // What the bot said on the Gateway.
+    fn gateway_said(self: mut Fake, server: mut Server, s: ServerSocket, t: String) {
+        let j = match parse(t) {
+            ok(j) => j,
+            err(_) => return,
+        }
+        let op = (j.get(String("op")) ?? Json.Null).as_i64() ?? -1
+        if op == 1 {
+            _ = server.send_text(s, #"{"op":11}"#)
+            return
+        }
+        if op != 2 and op != 6 { return }
+        let d = j.get(String("d")) ?? Json.Null
+        if str_of(d, "token") != TOKEN {
+            server.close_socket(s, 4004, String("Authentication failed."))
+            return
+        }
+        self.gateway = some(s)
+        let user = object([("id", text("1144")), ("username", text("loom")), ("discriminator", text("0")), ("bot", Json.Bool(true))])
+        self.dispatch(server, String("READY"), object([("v", Json.Int(10)), ("user", user), ("session_id", text("sess1")), ("resume_gateway_url", Json.Null), ("guilds", Json.Array([object([("id", text("77")), ("unavailable", Json.Bool(true))])])), ("application", object([("id", text("1144"))]))]))
+        let channels = Json.Array([object([("id", text("501")), ("type", Json.Int(0)), ("name", text("mc-admins"))]), object([("id", text("502")), ("type", Json.Int(2)), ("name", text("Voice"))])])
+        self.dispatch(server, String("GUILD_CREATE"), object([("id", text("77")), ("name", text("Aaen")), ("channels", channels), ("threads", Json.Array(List<Json>()))]))
+    }
+
+    fn api(self: mut Fake, req: Request) -> Response {
+        if (req.header(String("Authorization")) ?? String()) != "Bot {TOKEN}" { return json(401, object([("message", text("401: Unauthorized")), ("code", Json.Int(0))])) }
+        let path = req.path["/api".len()..].copy()
+        let body = match parse(String.from_utf8(req.body.copy()) ?? String()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        self.calls.push(object([("method", Json.Str(req.method.copy())), ("path", Json.Str(path.copy())), ("query", Json.Str(req.query.copy())), ("body", body.copy())]))
+        let parts = path.split("/")
+        if req.method == "GET" and path == "/gateway/bot" { return json(200, object([("url", Json.Str(self.ws.copy()))])) }
+        if parts.len() == 4 and parts[1] == "channels" and parts[3] == "messages" and req.method == "POST" { return json(200, object([("id", Json.Str(self.id("b"))), ("channel_id", Json.Str(parts[2].copy()))])) }
+        if parts.len() == 6 and parts[1] == "channels" and parts[5] == "threads" { return json(201, object([("id", Json.Str(parts[4].copy())), ("parent_id", Json.Str(parts[2].copy())), ("type", Json.Int(11))])) }
+        if parts.len() == 4 and parts[1] == "channels" and parts[3] == "webhooks" {
+            let n = self.id("")
+            return json(200, object([("id", Json.Str("h{n}")), ("token", Json.Str("ht{n}")), ("channel_id", Json.Str(parts[2].copy())), ("name", Json.Str(str_of(body, "name")))]))
+        }
+        if parts.len() == 4 and parts[1] == "webhooks" and req.method == "POST" { return json(200, object([("id", Json.Str(self.id("w")))])) }
+        if parts.len() == 4 and parts[1] == "webhooks" and req.method == "PATCH" { return json(200, object([("id", Json.Str(parts[2].copy()))])) }
+        if parts.len() == 6 and parts[1] == "webhooks" and parts[4] == "messages" { return json(200, object([("id", Json.Str(parts[5].copy()))])) }
+        if parts.len() == 4 and parts[1] == "guilds" and parts[3] == "roles" { return json(200, object([("id", Json.Str(self.id("r"))), ("name", Json.Str(str_of(body, "name")))])) }
+        if parts.len() == 5 and parts[1] == "guilds" and parts[3] == "roles" { return json(200, object([("id", Json.Str(parts[4].copy()))])) }
+        if parts.len() == 5 and parts[1] == "interactions" { return Response.new(204, String("application/json"), List<u8>()) }
+        return json(404, object([("message", text("Unknown")), ("code", Json.Int(10000))]))
+    }
+}
+
+fn main() ! Error {
+    var server = try Server.listen(0)
+    server.log = false
+    let base = server.url().trim_suffix("/").copy()
+    var fake = Fake { ws: "ws{base["http".len()..]}/gateway", calls: List<Json>(), gateway: none, seq: 0, next: 0 }
+    println("fake discord: {base}")
+    io.flush()
+    loop {
+        match server.next_event(1000) {
+            some(Request(req)) => {
+                if req.path.starts_with("/gateway") {
+                    match server.upgrade(req.copy()) {
+                        ok(s) => _ = server.send_text(s, #"{"op":10,"d":{"heartbeat_interval":30000}}"#),
+                        err(e) => eprintln("fake discord: /gateway: {e}"),
+                    }
+                    continue
+                }
+                if req.path.starts_with("/api/") {
+                    let res = fake.api(req.copy())
+                    server.respond(req, res)
+                    continue
+                }
+                if req.path == "/test/calls" {
+                    server.respond(req, json(200, Json.Array(fake.calls.copy())))
+                    continue
+                }
+                if req.path == "/test/dispatch" {
+                    let j = match parse(String.from_utf8(req.body.copy()) ?? String()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    let ok_now = fake.gateway != none
+                    fake.dispatch(server, str_of(j.copy(), "t"), j.get(String("d")) ?? Json.Null)
+                    server.respond(req, json(if ok_now { 200 } else { 409 }, object(List<(str, Json)>())))
+                    continue
+                }
+                server.respond(req, Response.error(404))
+            },
+            some(Message(s, Text(t))) => fake.gateway_said(mut server, s, t),
+            some(Closed(s, _, _)) => {
+                if let g = fake.gateway {
+                    if g.id() == s.id() { fake.gateway = none }
+                }
+            },
+            _ => {},
+        }
+    }
+}
