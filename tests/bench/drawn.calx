@@ -1,0 +1,96 @@
+module tests.bench.drawn
+
+// Times what the instance does with each drawing a view's logic posts
+// (server/views.calx, `drawn`): a small view, a clock's face, and the game of
+// life's 324 cells as svg rects, each built into the tree the apps draw.
+//
+//     calx run --release tests/bench/drawn.calx -- [TIMES] [each|once]
+//
+// TIMES (40 by default) is how many drawings of each are timed in a batch,
+// and the best of five batches is said. `each` (the default) parses the view's
+// source for each drawing, as the instance did before LOO-617; `once` parses it
+// once, as a view's live Worker has it now.
+import std.env
+import std.json.{Json}
+import std.time.{Instant}
+import shared.obj.{Obj}
+import server.views
+
+fn el(name: str, a: Json, kids: own List<Json>) -> Json {
+    return Obj.new().s("el", String(name)).j("a", a).j("k", Json.Array(kids)).done()
+}
+
+fn words(text: String) -> Json {
+    return Obj.new().s("text", text).done()
+}
+
+fn class_of(c: str) -> Json {
+    return Obj.new().s("class", String(c)).done()
+}
+
+// A clock, as its View() gives it.
+fn clock(n: i64) -> Json {
+    let time = "12:{(n / 60) % 60:02}:{n % 60:02}"
+    return el("col", class_of("gap-1 p-4 rounded-card bg-raised"), [el("text", class_of("text-3xl font-semibold tabular-nums"), [words(time)]), el("text", class_of("text-sm text-ink-3"), [words(String("Oslo"))])])
+}
+
+// The game of life on an 18 by 18 board: a rect for each cell.
+fn life(n: i64) -> Json {
+    var cells = List<Json>()
+    for k in 0i64..324 {
+        let x = k % 18
+        let y = k / 18
+        let alive = (x * 7 + y * 13 + n) % 5 == 0
+        let a = Obj.new().i("x", x * 10).i("y", y * 10).i("width", 9).i("height", 9).i("rx", 2).s("fill", String(if alive { "#22c55e" } else { "#1f2937" })).done()
+        cells.push(el("rect", a, List<Json>()))
+    }
+    let board = el("svg", Obj.new().s("viewBox", String("0 0 180 180")).s("class", String("w-[360px] h-[360px]")).done(), cells)
+    return el("col", class_of("gap-2 p-4"), [el("text", class_of("font-semibold"), [words("Generation {n}")]), board])
+}
+
+const SOURCE: str = "<view id=\"v\" title=\"Bench\"><script>export default function View() \{ return null \}</script></view>"
+
+fn ms(a: Instant, b: Instant) -> f64 {
+    return f64.nearest(b.nanos_since(a)) / 1000000.0
+}
+
+// The time a drawing takes, the best of BATCHES batches of `times`, as other
+// work on the computer slows some of them.
+fn best(times: i64, each: Fn(i64)) -> f64 {
+    var out = f64.INFINITY
+    for _ in 0..BATCHES {
+        let t0 = unsafe { Instant.now() }
+        for n in 0..times {
+            each(n)
+        }
+        out = out.min(ms(t0, unsafe { Instant.now() }) / f64.nearest(times))
+    }
+    return out
+}
+
+const BATCHES: i64 = 5
+
+fn time_drawn(name: str, times: i64, once: bool, draw: Fn(i64) -> Json) ! Error {
+    let had = Obj.new().s("id", String("v")).i("rev", 0).s("source", String(SOURCE)).b("logic", true).done()
+    let first = views.drawn(had.copy(), draw(0), Json.Null, Json.Null)
+    if first.problems.len() > 0 { fail "{name} doesn't build: {first.problems}" }
+    let kept = views.prepared(had.copy(), Json.Null)
+    // What making its elements costs the bench, which isn't counted.
+    let making = best(times, |n| { _ = draw(n) })
+    if once {
+        let took = best(times, |n| { _ = views.drawn_with(kept, had.copy(), draw(n), Json.Null) }) - making
+        println("{name}: {took:.2} ms a drawing, its source parsed once")
+    } else {
+        let took = best(times, |n| { _ = views.drawn(had.copy(), draw(n), Json.Null, Json.Null) }) - making
+        println("{name}: {took:.2} ms a drawing, its source parsed each time")
+    }
+}
+
+fn main() ! Error {
+    let args = env.args()
+    let times = if args.len() > 0 { i64.parse(args[0].copy()) ?? 40 } else { 40 }
+    // Each in a process of its own: one timed after another in the same process is slower.
+    let once = args.len() > 1 and args[1] == "once"
+    try time_drawn("clock", times, once, |n| clock(n))
+    try time_drawn("game of life, 324 rects", times, once, |n| life(n))
+}

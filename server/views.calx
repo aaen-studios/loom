@@ -11,7 +11,7 @@ import std.env.{variable}
 import std.hash.{sha256}
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
-import shared.weft.tree.{build, build_drawn, build_seen, scheme_of, BOUND_MOST, bindings as weft_bindings}
+import shared.weft.tree.{build, build_prepared, build_seen, prepare, scheme_of, Prepared, BOUND_MOST, bindings as weft_bindings}
 import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
@@ -246,16 +246,46 @@ pub fn names_of(view: Json, saved: Json) -> List<String> {
 // The view `had`, with logic, as what its Worker drew (`elements`, what its
 // View() gave) and its `state` make it, checked as any view is; its rev stays.
 pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
-    let b = build_drawn(str_at(had.copy(), "source") ?? String(), elements, saved, at(had.copy(), "data"))
+    return drawn_with(prepared(had.copy(), saved), had, elements, state)
+}
+
+// The view `had`, with logic, ready for what its Worker draws, with the
+// person's `saved` components: its source parsed once, for `drawn_with`.
+pub fn prepared(had: Json, saved: Json) -> Prepared {
+    return prepare(str_at(had, "source") ?? String(), saved)
+}
+
+// As `drawn`, with what `prepared` made of its source, which a view's live
+// Worker keeps while its source and the person's saved components stay as they
+// are (LOO-617).
+pub fn drawn_with(p: Prepared, had: Json, elements: Json, state: Json) -> Made {
+    let b = build_prepared(p, elements, at(had.copy(), "data"))
     if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
-    var o = Obj.new()
-    if let Json.Object(m) = had.copy() { o.m = m.copy() }
-    for k in ["keyframes", "sounds", "seqs"] { _ = o.m.remove(String(k)) }
-    for k in ["v", "title", "width", "actions", "logic", "keyframes", "sounds", "seqs", "tree"] {
-        let v = at(b.view.copy(), k)
-        if v != Json.Null { o = o.j(k, v) }
+    // What it drew in place of what it had, each read where it is: the old tree
+    // isn't copied only to be replaced. Its keyframes, sounds and sequencers are
+    // what it draws now, or none.
+    var now = LinkedMap<String, Json>()
+    if let Json.Object(bm) = b.view {
+        for k in ["v", "title", "width", "actions", "logic", "keyframes", "sounds", "seqs", "tree"] {
+            if let v = bm.find(String(k)) {
+                if v != Json.Null { now.insert(String(k), v.copy()) }
+            }
+        }
     }
-    o = o.j("state", state)
+    now.insert(String("state"), state.copy())
+    var o = Obj.new()
+    if let Json.Object(m) = had {
+        for (k, v) in m {
+            if let x = now.remove(k.copy()) {
+                o.m.insert(k.copy(), x)
+            } else if k != "keyframes" and k != "sounds" and k != "seqs" {
+                o.m.insert(k.copy(), v.copy())
+            }
+        }
+    }
+    for (k, v) in now {
+        o.m.insert(k.copy(), v.copy())
+    }
     return Made { view: o.done(), problems: List<String>(), warnings: b.warnings }
 }
 
@@ -620,25 +650,34 @@ pub fn path_urls(view: Json) -> List<String> {
     return out
 }
 
+// Read where they are, as a drawing from logic is gone through each time.
 fn gather_urls(j: Json, kind: str, out: mut List<String>) {
-    match j {
-        Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
-                if let u = str_at(j.copy(), "url") {
-                    if source_kind(u.copy()) == kind and not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
-                }
-            }
-            for (_, v) in m {
-                gather_urls(v.copy(), kind, mut out)
-            }
-        },
-        Json.Array(list) => {
-            for v in list {
-                gather_urls(v.copy(), kind, mut out)
-            }
-        },
-        _ => {},
+    j.walk(|_, x| {
+        if let u = waiting_url(x) {
+            if source_kind(u.copy()) == kind and not out.contains(u.copy()) and out.len() < PICTURES_MOST { out.push(u) }
+        }
+    })
+}
+
+// An `img` node's address, when it has no file yet.
+fn waiting_url(x: Json) -> String? {
+    let Json.Object(m) = x else return none
+    let t = m.find(String("t")) else return none
+    if t.as_str() != some(String("img")) { return none }
+    if let f = m.find(String("file")) {
+        if f.as_str() != none { return none }
     }
+    let u = m.find(String("url")) else return none
+    return u.as_str()
+}
+
+// Whether `tree` has a picture by address with no file yet, for `kept` to fill.
+fn waits_for_pictures(tree: Json) -> bool {
+    var any = false
+    tree.walk(|_, x| {
+        if not any and waiting_url(x) != none { any = true }
+    })
+    return any
 }
 
 // A picture's source as the agent is told it: a data: address cut short.
@@ -650,6 +689,7 @@ pub fn told_src(url: String) -> String {
 // `view` with the pictures `kept` has (each address's `{file, iw, ih}`, as the
 // person's file) in place of their addresses, one rev on when any changed.
 pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
+    if kept.len() == 0 or not waits_for_pictures(view) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
@@ -660,6 +700,7 @@ pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
 // `view`, before any app has it, with the pictures `kept` has in place of their
 // addresses, as `pictured` puts them, its rev as it is.
 pub fn with_pictures(view: Json, kept: Map<String, Json>) -> Json {
+    if kept.len() == 0 or not waits_for_pictures(view) { return view.copy() }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return view.copy() }

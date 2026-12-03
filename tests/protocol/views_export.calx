@@ -42,6 +42,8 @@ export default function View() {
     <button onClick={async () => { try { await act("open", "https://example.com/art"); state.said = "opened" } catch (e) { tell(e) } }}>Open</button>
     <button onClick={async () => { try { await act("export", { node: "nope" }) } catch (e) { tell(e) } }}>Nothing</button>
     <button onClick={() => { setTimeout(async () => { try { await act("copy", "late") } catch (e) { tell(e) } }, 60) }}>Later</button>
+    <button onClick={() => { const t = Date.now(); while (Date.now() - t < 40) {} act("open", "https://example.com/slow").then(() => { state.said = "slow opened" }, tell) }}>Slow open</button>
+    <button onClick={() => { state.said = "elsewhere" }}>Elsewhere</button>
   </col>
 }
 </script></view>
@@ -220,7 +222,7 @@ fn run(i: Instance) ! Error {
     let message = str_at(shown_painter, "id") ?? String()
     var buttons = List<String>()
     presses(at(painter, "tree"), mut buttons)
-    try see(buttons.len() == 6, "the painter has its six buttons", "{buttons}")
+    try see(buttons.len() == 8, "the painter has its eight buttons", "{buttons}")
     _ = try app.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message.copy()).s("view", String("painter")).done()])).done())
     var n = 0i64
 
@@ -252,6 +254,24 @@ fn run(i: Instance) ! Error {
     from = try press(mut app, mut n, message.copy(), buttons[5].copy(), "light")
     let late = str_at(try painted(mut app, from, "said", "press"), "said") ?? String()
     try see(late.contains("only from your person's press"), "a copy from a timer is refused", late)
+
+    // A press's open goes to the device that pressed, though another device's
+    // event for the view comes before the script acts (LOO-630).
+    let other = try Session.connect(i.base.copy(), i.token.copy(), app.seq)
+    n += 1
+    from = app.frames.len()
+    let slow_args = Obj.new().s("message", message.copy()).s("view", String("painter")).s("handler", buttons[6].copy()).j("value", Json.Null).s("scheme", String("light")).done()
+    try app.send(Obj.new().s("t", String("cmd")).s("id", "p_{n}").s("name", String("view.event")).j("args", slow_args).done())
+    let elsewhere_args = Obj.new().s("message", message.copy()).s("view", String("painter")).s("handler", buttons[7].copy()).j("value", Json.Null).s("scheme", String("dark")).done()
+    try other.send(Obj.new().s("t", String("cmd")).s("id", String("o_1")).s("name", String("view.event")).j("args", elsewhere_args).done())
+    let slow = try seek(mut app, from, "view.open", "", |f| str_at(f, "url") == some(String("https://example.com/slow")), 30000)
+    _ = try painted(mut app, from, "said", "slow opened")
+    var stray = false
+    for f in other.frames {
+        if str_at(f.copy(), "t") == some(String("view.open")) { stray = true }
+    }
+    try see(str_at(slow, "view") == some(String("painter")) and not stray, "a press's open goes to the device that pressed, not to one whose event came after it", String())
+    other.close()
     app.close()
 }
 
