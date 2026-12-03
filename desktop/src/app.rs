@@ -755,6 +755,9 @@ pub struct Loom {
     /// Whether a view's menu shows the view's reminders in its place, after its
     /// Reminders › was pressed (`view_menu`).
     ctx_reminders: bool,
+    /// The context menu of a view's node a right-click on a message was on, its items
+    /// first in the message's menu (docs/weft-spec.md, "Menus and sheets").
+    ctx_weft: Option<crate::weft::draw::Context>,
     /// What's written and attached but not sent in each chat the person left, by
     /// `draft_key`, and the chat the composer holds now.
     drafts: HashMap<String, (InputContent, Vec<String>)>,
@@ -2138,6 +2141,7 @@ ACTA_KEY=secret:ACTA_KEY",
             emoji_rename,
             ctx_emoji: None,
             ctx_reminders: false,
+            ctx_weft: None,
             drafts: HashMap::new(),
             draft_for: String::new(),
             server_in,
@@ -2897,6 +2901,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 if !is_server(screen) {
                     self.settings_last = screen;
                 }
+                crate::weft::draw::loom_asked();
                 self.popup = Some(screen);
             }
         }
@@ -12232,6 +12237,7 @@ ACTA_KEY=secret:ACTA_KEY",
         self.ctx_emoji = crate::emoji::hovered()
             .and_then(|l| l.strip_prefix(crate::emoji::OWN_LINK).map(String::from));
         self.ctx_reminders = false;
+        self.ctx_weft = crate::weft::draw::take_context();
         self.ctx = Some((at, on));
         cx.notify();
     }
@@ -12283,7 +12289,12 @@ ACTA_KEY=secret:ACTA_KEY",
             .border_color(p.line_strong)
             .rounded(px(radius::CARD))
             .shadow_lg()
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
+            .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                // A view's submenu, beside its items here, is part of the menu.
+                if !crate::weft::draw::in_submenu(e.position) {
+                    close(this, cx)
+                }
+            }));
         match on {
             // A view's reminders, after its Reminders › was pressed, in the menu's place:
             // back, then each with when it comes and × to stop it. Once it has none,
@@ -12349,6 +12360,15 @@ ACTA_KEY=secret:ACTA_KEY",
                         .find(|v| v.id == view)
                 });
                 if let Some(v) = v {
+                    // The node's own menu, from the view, first of all.
+                    if let Some(w) = self.ctx_weft.clone().filter(|w| w.view == v.id) {
+                        let this = cx.entity().downgrade();
+                        let done: crate::weft::draw::MenuDone = Rc::new(move |_, cx| {
+                            let _ = this.update(cx, |this, cx| close(this, cx));
+                        });
+                        panel = panel.children(w.rows(p, done, cx));
+                        panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                    }
                     let muted = crate::weft::audio::muted(&crate::weft::audio::key(&m.id, &v.id));
                     for item in crate::view_menu::items(&v, muted, model::now_ms()) {
                         let Some(item) = item else {
@@ -32628,6 +32648,15 @@ impl Render for Loom {
         crate::perf::frame_start();
         self.frames += 1;
         self.tell_front(window, cx);
+        // What loom asks the person now, here and in chats away: a new ask closes the
+        // views' sheets (docs/weft-spec.md, "Menus and sheets").
+        let mut asks = Vec::new();
+        for m in std::iter::once(&mut self.model).chain(self.away.iter_mut().map(|a| &mut a.model))
+        {
+            asks.extend(m.approvals.iter().map(|a| a.call.clone()));
+            asks.extend(m.open_asks().into_iter().map(|a| a.id));
+        }
+        crate::weft::draw::loom_asks(&asks.join(" "));
         // The emoji the core said of what was typed, and what the chat draws them from.
         crate::emoji::set_play(!self.prefs.emoji_hover, cx.reduce_motion());
         self.take_emoji(window, cx);
