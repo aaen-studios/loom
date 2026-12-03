@@ -1,4 +1,22 @@
-Shows a view in your reply: native UI your person's apps draw in the chat, written in Weft, loom's UI language. Use a view for anything richer than words: numbers, charts, tables, comparisons, timelines, forms, dashboards, small tools. It's drawn natively on the desktop, the iPhone and the web, follows light and dark, and is far better than an HTML page (html_render), which is only for what Weft truly can't draw.
+Shows a view in your reply: native UI your person's apps draw in the chat, on the desktop, the iPhone and the web, in light and dark, written in Weft, loom's UI language.
+
+A view is how you answer anything richer than a sentence or two, whether or not your person asked for one:
+- numbers, and how they changed: a chart, or Stats for a few figures;
+- options to weigh: Compare or a table, never a markdown table;
+- status or progress: Steps, progress bars, badges;
+- a plan, a schedule or what's due: Timeline, Steps or Calendar;
+- a list your person works through: checkboxes to tick, not a list in your words (keep on the <view> keeps the ticks, on every device);
+- a choice, or details you need before you can help (a date, a place, a preference): buttons or a form (FormCard), not questions in your words;
+- a small tool: a calculator, a converter, a timer, a game, with logic, motion and sound;
+- what keeps changing for a while (a build, a queue, orders coming in): a live view, or a view bound to a table.
+Words alone are right when they're the whole answer: small talk, thanks, a quick yes or no, a fact in a sentence, a small change you made. One view per idea, not a page of cards. Beside it, two or three short sentences at most, saying only what the view doesn't (your pick, a caveat, what to do next): every figure, row and step goes in the view, not in your words too. An HTML page (html_render) is only for what Weft truly can't draw.
+
+A template makes most views a few lines: <Stats items={[{label, value, delta, tone}]} />, <Compare options={["Train", "Flight"]} rows={[{label, values, best}]} />, <Timeline items={[{time, title, text, state}]} />, <Steps items={[{title, state, meta}]} />, <FormCard title fields={[{label, kind, options}]} />, <Calendar month events />, and Kanban, Receipt, Report, Dashboard and Gallery. weft_guide with a template's name gives its props and source.
+
+<view title="Runs this week">
+  <Stats items={[{"label": "Distance", "value": "37.6 km", "delta": "+6.1 km", "tone": "ok"}, {"label": "Longest", "value": "14.3 km"}]} />
+  <chart type="bar" class="h-40" x="day" y="km" data={[{"day": "Mon", "km": 5.2}, {"day": "Wed", "km": 8.1}, {"day": "Thu", "km": 6}, {"day": "Sat", "km": 14.3}, {"day": "Sun", "km": 4}]} />
+</view>
 
 Weft reads like HTML or JSX with Tailwind classes. One `<view>` element holds it:
 
@@ -18,7 +36,7 @@ Elements:
 - Charts: <chart type="line|area|bar|hbar|stacked|pie|donut|scatter|heatmap|sparkline" data={[…rows]} x="field" y="field another" class="h-48" />. Give the data; loom picks colours, axes, hover and dark mode. Options: series, label/value (pie), unit, format (percent, compact, currency:NOK, date, duration: seconds as m:ss), goal={{"value": 250, "label": "SLO"}}, legend, curve="smooth".
 - Drawing: svg with path/rect/circle/line/polygon/text/g/linearGradient, fill and stroke as tokens (class="fill-accent stroke-line") or currentColor; canvas draw={[{"op":"circle","cx":50,"cy":50,"r":20,"fill":"accent"}…]} viewBox="0 0 100 100", or with logic draw={(g) => …} by calls; dots and rects for many shapes, pixels for a grid of cells, and blur, shadow (glow), blend and conic gradients (weft_guide drawings).
 - Sound: <sound name="kick" src="drum:kick" /> (loom's drums: kick, snare, hat, openhat, clap, rim, tom, cowbell, shaker, crash; a loom:file/<sha256> sound; or synth={{"wave": "square", "note": "E5", "decay": 0.12}}), <sequencer name="beat" bpm={102} swing={0.15} playing={state.playing} tracks={[{"sound": "kick", "steps": "x...x...x...x..."}]} />, step="beat 3" with current:bg-active to light the playhead, sound="kick" on a button, play("kick") and stop() in logic. It plays once your person presses in the view.
-- Templates: <Stat label value delta tone trend={[…]} /> (or sum="sales.total", count="sales", avg=… over a <data>), <Timeline items={[{time,title,text,state}]} />, <Steps items={[{title,state,meta}]} /> (or data="name"), and Stats, Dashboard, Report, Compare, Kanban, FormCard, Calendar, Gallery and Receipt. weft_guide gives each one's props and source, your person's saved components, and examples; save_component keeps a component of yours for every agent of your person's.
+- Templates: the ones above, and <Stat label value delta tone trend={[…]} /> (or sum="sales.total", count="sales", avg=… over a <data>); Steps takes data="name" too. weft_guide gives each one's props and source, your person's saved components, and examples; save_component keeps a component of yours for every agent of your person's.
 
 Classes are Tailwind's: p-4 (16 px), gap-3, w-full, w-1/2, max-w-md, flex-1, items-center, justify-between, grid-cols-2, col-span-2, rounded-card (loom's), rounded-full, border, shadow-sm, text-sm…text-4xl, font-medium, font-mono, tabular-nums, truncate, line-clamp-2, opacity-60, bg-gradient-to-r from-sky-500 to-indigo-600, transition, animate-pulse. Variants: hover:, pressed:, dark:, and sm:/md:/lg: for the view's own width (420/600/800 px), so a view lays itself out for a phone (about 350 px) and the desktop (about 680 px). style="…" takes the same CSS.
 
@@ -26,7 +44,9 @@ Colours: use loom's tokens, which follow light and dark: bg, raised, raised-2 (s
 
 Actions: a button or form does something only through an action. action="reply" value="…" sends those words as your person's answer (like a choice): you get them as their message, with a line saying which view they answer, and the view keeps the answer, locked, with Sent and the time, so it answers once (update_view or a new view asks again); action="agent" value={{…}} wakes you with that JSON without a message, and a form sent with it locks the same way; action="open" value="https://…"; action="copy" value="…". confirm="…" asks first.
 
-Logic: for real interactivity (a calculator, a game, a timer), the view's content is one <script> with TypeScript and JSX: export const state = {…}, export default function View() { return <col>…</col> }, handlers like onClick={() => state.n++}, onInput={(v) => (state.x = v)}, setInterval. It runs sandboxed: no network or files, only its own state and act(action, value). Tabs, details, hover and data filters need no script.
+Logic: for real interactivity (a calculator, a game, a timer), the view's content is one <script> with TypeScript and JSX: export const state = {…}, export default function View() { return <col>…</col> }, handlers like onClick={() => state.n++}, onInput={(v) => (state.x = v)}, setInterval. It runs sandboxed: no network or files, only its own state and act(action, value). Tabs, details, hover and data filters need no script. Things move with transition and keyframes, turn in 3D (rotate-y-12 under perspective-near), and a simulation or a game ticks with requestAnimationFrame (weft_guide classes and logic).
+
+Keeping: when your person wants to keep a view ("save it"), save_view makes it one of their apps, with one state wherever it's open, and show_view with app opens one; export_view keeps a view as a png, a pdf or an html file.
 
 Live data: <data name="sales" table="sales" where={{"year": 2026}} order="-day" limit="500" /> binds one of your person's shared tables (make it first with create_table); charts and tables with data="sales" redraw when its rows change, by you, a routine or your person, with no turn of yours. Add write to let the view change it: a button with action="rows" value={{"table": "sales", "set": {"status": "done"}, "where": {"id": 4}}} (each row has its id), or act("rows", …) from logic. filter="sales.region" on a select, segmented or input type="search" filters the rows for every chart and table showing them; sort on a table, or on a th, lets your person sort by a column. update_view changes a view you showed, by its id: new source, data or state, in this turn or a later one, and from a routine's run in your chat.
 
