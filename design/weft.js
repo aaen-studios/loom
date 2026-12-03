@@ -53,7 +53,6 @@
   const SPILL_MOST = 240;
   // Moves, hovers and wheels go at most this often, in ms: 60 a second.
   const FRAME_MS = 16;
-  const EASE = { linear: "linear", in: "ease-in", out: "ease-out", "in-out": "ease-in-out", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" };
   const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
   const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
   const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]" };
@@ -102,11 +101,160 @@
 .weft-live-acts{display:flex;align-items:center;gap:2px;flex:none}
 .weft-live-b{padding:2px var(--space-s,8px);border-radius:var(--radius-row,6px);font-size:var(--size-caption,12px);font-weight:500;color:var(--ink-2)}
 .weft-live-b:hover{background:var(--hover);color:var(--ink)}
+@keyframes weft-spin-slow{to{transform:rotate(360deg)}}
+@keyframes weft-pop{0%{transform:scale(.5);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes weft-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes weft-wiggle{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+@keyframes weft-shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-4px)}40%,80%{transform:translateX(4px)}}
+@keyframes weft-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.85)}}
+@keyframes weft-draw{0%{--weft-draw:0}100%{--weft-draw:1}}
+.weft-drawin path{stroke-dasharray:1 1;stroke-dashoffset:calc(1 - var(--weft-draw,1))}
+.weft-view[data-weft-off] *{animation-play-state:paused!important}
 `;
     const s = document.createElement("style");
     s.id = "weft-css";
     s.textContent = css;
     document.head.appendChild(s);
+    // What keyframes ease that CSS can't on its own: a stroke drawn in, and a
+    // gradient's angle, stops and colours, stop by stop.
+    if (window.CSS && typeof CSS.registerProperty === "function") {
+      const reg = (name, syntax, initialValue, inherits) => {
+        try {
+          CSS.registerProperty({ name, syntax, inherits, initialValue });
+        } catch (e) {
+          // Registered already, by another copy of this file.
+        }
+      };
+      reg("--weft-draw", "<number>", "1", true);
+      reg("--weft-ga", "<angle>", "180deg", false);
+      for (let i = 0; i < GRADIENT_STOPS; i++) {
+        reg(`--weft-gs${i}`, "<color>", "transparent", false);
+        reg(`--weft-gp${i}`, "<percentage>", "0%", false);
+      }
+    }
+  }
+
+  // ---- Motion: easings, springs, and what changes, enters and leaves.
+
+  // loom's own animations, as the apps have them (desktop/src/weft/mod.rs, `own_keys`).
+  const OWN = { spin: 1, "spin-slow": 1, pulse: 1, bounce: 1, ping: 1, shimmer: 1, pop: 1, float: 1, wiggle: 1, shake: 1, twinkle: 1, draw: 1 };
+  // The most stops a gradient eases stop by stop in keyframes.
+  const GRADIENT_STOPS = 8;
+  const CURVES = { linear: [0, 0, 1, 1], in: [0.42, 0, 1, 1], out: [0, 0, 0.58, 1], "in-out": [0.42, 0, 0.58, 1], spring: [0.34, 1.56, 0.64, 1], ease: [0.25, 0.1, 0.25, 1] };
+
+  // A spring of stiffness `k` and damping `c` (mass 1) let go from 0 towards 1, at rest:
+  // where it is `t` seconds on, how long it takes to settle (within a thousandth, 2 s at
+  // most), and that path as CSS's `linear()`. The apps work it out alike.
+  const springs = new Map();
+  function spring(k, c) {
+    const key = k + "," + c;
+    if (springs.has(key)) return springs.get(key);
+    const w = Math.sqrt(Math.max(+k || 0, 1e-6));
+    const z = Math.max(+c || 0, 0) / (2 * w);
+    const at = (t) => {
+      if (z < 1) {
+        const wd = w * Math.sqrt(1 - z * z);
+        return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
+      }
+      if (z === 1) return 1 - Math.exp(-w * t) * (1 + w * t);
+      const s = Math.sqrt(z * z - 1);
+      const r1 = -w * (z - s);
+      const r2 = -w * (z + s);
+      return 1 - (r2 * Math.exp(r1 * t) - r1 * Math.exp(r2 * t)) / (r2 - r1);
+    };
+    let ms = 1;
+    for (let t = 1; t <= 2000; t++) if (Math.abs(1 - at(t / 1000)) >= 0.001) ms = t + 1;
+    ms = Math.min(ms, 2000);
+    const pts = [];
+    for (let i = 0; i <= 60; i++) pts.push(+at(((i / 60) * ms) / 1000).toFixed(4));
+    pts[60] = 1;
+    const out = { at: (p) => (p >= 1 ? 1 : at((p * ms) / 1000)), ms, css: `linear(${pts.join(", ")})` };
+    springs.set(key, out);
+    return out;
+  }
+
+  // CSS's cubic-bezier as a function of how far through, as the apps solve it.
+  function bezier([x1, y1, x2, y2]) {
+    const curve = (a, b, s) => {
+      const r = 1 - s;
+      return 3 * r * r * s * a + 3 * r * s * s * b + s * s * s;
+    };
+    return (t) => {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      let lo = 0, hi = 1, s = t;
+      for (let i = 0; i < 30; i++) {
+        const x = curve(x1, x2, s);
+        if (Math.abs(x - t) < 1e-5) break;
+        if (x < t) lo = s;
+        else hi = s;
+        s = (lo + hi) / 2;
+      }
+      return curve(y1, y2, s);
+    };
+  }
+
+  // An easing (docs/weft-ir.md, "Style"): a name, `{"bezier": [x1, y1, x2, y2]}` or
+  // `{"spring": [k, c]}`. `easeCss` is it as CSS, `easeFn` as a function, and `lasts`
+  // how long it takes given `ms`, a spring taking its own time.
+  function curveOf(e, or) {
+    if (typeof e === "string" && CURVES[e]) return CURVES[e];
+    if (e && Array.isArray(e.bezier) && e.bezier.length === 4 && e.bezier.every((x) => typeof x === "number")) return e.bezier;
+    return CURVES[or] || CURVES.ease;
+  }
+  function springOf(e) {
+    return e && Array.isArray(e.spring) && e.spring.length === 2 ? spring(e.spring[0], e.spring[1]) : null;
+  }
+  function easeCss(e, or) {
+    const s = springOf(e);
+    if (s) return s.css;
+    return `cubic-bezier(${curveOf(e, or).join(", ")})`;
+  }
+  function easeFn(e, or) {
+    const s = springOf(e);
+    return s ? s.at : bezier(curveOf(e, or));
+  }
+  function lasts(e, ms) {
+    const s = springOf(e);
+    return s ? s.ms : ms;
+  }
+
+  // A transform with every part, so two ease part by part (a wheel turning five times
+  // goes round five times) rather than as matrices. `extra` comes first: an entrance's or
+  // an exit's move, or a `layout` move from where it was.
+  function fullTransform(t, extra) {
+    t = t && typeof t === "object" ? t : {};
+    const n = (v, or) => (typeof v === "number" && isFinite(v) ? v : or);
+    const l = (v) => (typeof v === "string" && /%$/.test(v) ? v : n(v, 0) + "px");
+    const scale = Array.isArray(t.scale) ? t.scale : typeof t.scale === "number" ? [t.scale, t.scale] : [1, 1];
+    const skew = Array.isArray(t.skew) ? t.skew : [0, 0];
+    const e = extra || {};
+    return `translate(${n(e.x, 0)}px, ${n(e.y, 0)}px) rotate(${n(e.rotate, 0)}deg) scale(${n(e.scale, 1)}) translate(${l(t.tx)}, ${l(t.ty)}) translateZ(${n(t.tz, 0)}px) rotateX(${n(t.rx, 0)}deg) rotateY(${n(t.ry, 0)}deg) rotate(${n(t.rotate, 0)}deg) scale(${n(scale[0], 1)}, ${n(scale[1], 1)}) skew(${n(skew[0], 0)}deg, ${n(skew[1], 0)}deg)`;
+  }
+
+  // A transform `k` of the way from `a` to `b`, part by part.
+  function mixTf(a, b, k) {
+    a = a || {};
+    b = b || {};
+    const n = (v, or) => (typeof v === "number" && isFinite(v) ? v : or);
+    const pair = (v, or) => (Array.isArray(v) ? v : typeof v === "number" ? [v, v] : or);
+    const m = (x, y) => x + (y - x) * k;
+    const out = Object.assign({}, b);
+    for (const f of ["rotate", "rx", "ry", "tz"]) out[f] = m(n(a[f], 0), n(b[f], 0));
+    for (const f of ["tx", "ty"]) if (typeof a[f] !== "string" && typeof b[f] !== "string") out[f] = m(n(a[f], 0), n(b[f], 0));
+    const sa = pair(a.scale, [1, 1]), sb = pair(b.scale, [1, 1]);
+    out.scale = [m(sa[0], sb[0]), m(sa[1], sb[1])];
+    const ka = pair(a.skew, [0, 0]), kb = pair(b.skew, [0, 0]);
+    out.skew = [m(ka[0], kb[0]), m(ka[1], kb[1])];
+    return out;
+  }
+
+  // What a node's transition was doing: its transform now, `at` ms in.
+  function tfNow(run, at) {
+    if (!run) return null;
+    const p = (at - run.t0 - run.delay) / Math.max(1, run.ms);
+    if (p >= 1) return run.to;
+    return mixTf(run.from, run.to, p <= 0 ? 0 : run.ease(p));
   }
 
   // ---- Colours and lengths.
@@ -252,6 +400,7 @@
     if (typeof s.opacity === "number") put("opacity", s.opacity);
     const filters = [];
     if (typeof s.blur === "number") filters.push(`blur(${s.blur}px)`);
+    if (typeof s.hue === "number") filters.push(`hue-rotate(${s.hue}deg)`);
     if (s.filter && typeof s.filter === "object") {
       if (typeof s.filter.grayscale === "number") filters.push(`grayscale(${s.filter.grayscale})`);
       if (typeof s.filter.brightness === "number") filters.push(`brightness(${s.filter.brightness})`);
@@ -269,16 +418,24 @@
     if (s.tr && typeof s.tr === "object") {
       const props = { colors: "color, background-color, border-color, outline-color, fill, stroke, box-shadow", opacity: "opacity", transform: "transform", size: "width, height" };
       const list = (Array.isArray(s.tr.props) ? s.tr.props : ["colors"]).map((p) => props[p]).filter(Boolean).join(", ");
-      put("transition-property", list || "all");
-      put("transition-duration", (s.tr.ms || 150) + "ms");
-      put("transition-timing-function", EASE[s.tr.ease] || "ease");
-      put("transition-delay", (s.tr.delay || 0) + "ms");
+      if (list) {
+        put("transition-property", list);
+        put("transition-duration", lasts(s.tr.ease, typeof s.tr.ms === "number" ? s.tr.ms : 150) + "ms");
+        put("transition-timing-function", easeCss(s.tr.ease, "ease"));
+        put("transition-delay", (s.tr.delay || 0) + "ms");
+      }
     }
-    if (s.anim && typeof s.anim === "object" && s.anim.name) {
+    // With less motion, keyframes don't play: the node is as its style says.
+    if (s.anim && typeof s.anim === "object" && s.anim.name && !(cx && cx.still)) {
       const own = cx && cx.view && cx.view.keyframes && Object.prototype.hasOwnProperty.call(cx.view.keyframes, s.anim.name);
-      const name = own ? `weft-${cx.uid}-${clean(s.anim.name)}` : `weft-${clean(s.anim.name)}`;
-      const iter = s.anim.iter === "inf" ? "infinite" : typeof s.anim.iter === "number" ? s.anim.iter : 1;
-      put("animation", `${name} ${s.anim.ms || 1000}ms ${EASE[s.anim.ease] || "ease"} ${s.anim.delay || 0}ms ${iter} ${s.anim.dir || "normal"}`);
+      if (own || OWN[s.anim.name]) {
+        const name = own ? `weft-${cx.uid}-${clean(s.anim.name)}` : `weft-${clean(s.anim.name)}`;
+        const iter = s.anim.iter === "inf" ? "infinite" : typeof s.anim.iter === "number" ? s.anim.iter : 1;
+        put("animation", `${name} ${lasts(s.anim.ease, s.anim.ms || 1000)}ms ${easeCss(s.anim.ease, "ease")} ${s.anim.delay || 0}ms ${iter} ${s.anim.dir || "normal"} backwards`);
+        // Keyframes that ease a gradient stop by stop paint it from what they set.
+        const g = own && cx.gradients ? cx.gradients[s.anim.name] : null;
+        if (g) put("background-image", g);
+      }
     }
     if (typeof s.size === "number") put("font-size", s.size + "px");
     if (typeof s.weight === "number") put("font-weight", s.weight);
@@ -399,13 +556,45 @@
       cx.state.keyed[n.id] = n.keys;
     }
     if (typeof n.tip === "string" && n.tip) tipOn(el, n.tip, cx);
+    cx.present.add(String(n.id));
+    // An entrance, once each time the node comes into the tree: from its look to its own,
+    // after its delay. With less motion, only its fade.
     if (base.enter && typeof base.enter === "object" && !cx.state.entered.has(n.id)) {
       cx.state.entered.add(n.id);
       const e = base.enter;
-      const from = { opacity: typeof e.fade === "number" ? e.fade : 1, transform: `translate(${e.x || 0}px, ${e.y || 0}px) scale(${typeof e.scale === "number" ? e.scale : 1})` };
-      cx.after.push(() => el.animate && el.animate([from, { opacity: el.style.opacity || 1, transform: "none" }], { duration: e.ms || 200, easing: EASE[e.ease] || "ease-out" }));
+      const fade = typeof e.fade === "number" ? e.fade : 1;
+      const own = base.opacity === undefined ? 1 : +base.opacity;
+      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 200), easing: easeCss(e.ease, "out"), delay: e.delay || 0, fill: "backwards" };
+      cx.after.push(() => {
+        if (!el.animate) return;
+        if (cx.still) {
+          if (fade < 1) el.animate([{ opacity: fade * own }, { opacity: own }], timing);
+          return;
+        }
+        const ownFilter = el.style.filter || "";
+        el.animate(
+          [
+            { opacity: fade * own, transform: fullTransform(base.tf, { x: e.x, y: e.y, rotate: e.rotate, scale: e.scale }), filter: `${ownFilter} blur(${e.blur || 0}px)`.trim() },
+            { opacity: own, transform: fullTransform(base.tf), filter: `${ownFilter} blur(0px)`.trim() },
+          ],
+          timing,
+        );
+      });
+    }
+    // What its changes ease, and how it leaves, for the next drawing (`carry`).
+    if ((base.tr && typeof base.tr === "object") || (base.exit && typeof base.exit === "object")) el.__weft = { tr: base.tr, exit: base.exit, tf: base.tf || null, opacity: base.opacity };
+    if (base.anim && !cx.still && animates(cx.view, base.anim.name, "draw")) {
+      el.classList.add("weft-drawin");
+      cx.after.push(() => el.querySelectorAll("path").forEach((p) => p.setAttribute("pathLength", "1")));
     }
     return el;
+  }
+
+  // Whether the keyframes `name` (the view's, or loom's own) animate `prop`.
+  function animates(view, name, prop) {
+    if (name === "draw") return prop === "draw";
+    const frames = view && view.keyframes && view.keyframes[name];
+    return Array.isArray(frames) && frames.some((f) => Array.isArray(f) && f[1] && typeof f[1] === "object" && prop in f[1]);
   }
 
   function kids(n) {
@@ -2909,13 +3098,210 @@
     return true;
   }
 
+  // A view's keyframes as CSS's: each frame's style, its transform with every part and its
+  // filter with each part the frames use (so they ease part by part), a gradient as the
+  // registered properties its angle and stops ease through, a stroke drawn in as
+  // `--weft-draw`, and each stretch's own easing.
+  function keyframesCss(name, frames, own, cx) {
+    const list = frames.filter((f) => Array.isArray(f) && typeof f[0] === "number" && f[1] && typeof f[1] === "object");
+    const has = (k) => list.some(([, st]) => k in st);
+    const TURNS = ["tx", "ty", "tz", "rx", "ry", "rotate", "scale", "skew"];
+    const blur = has("blur"), hue = has("hue");
+    const first = list.map(([, st]) => st.bg).find((p) => p && typeof p === "object" && Array.isArray(p.stops));
+    const count = first ? Math.min(GRADIENT_STOPS, first.stops.length) : 0;
+    if (first) {
+      const vars = Array.from({ length: count }, (_, i) => `var(--weft-gs${i}) var(--weft-gp${i})`).join(", ");
+      const at = (xy) => `${(+xy[0] || 0) * 100}% ${(+xy[1] || 0) * 100}%`;
+      cx.gradients[own] =
+        typeof first.linear === "number" ? `linear-gradient(var(--weft-ga), ${vars})`
+        : Array.isArray(first.radial) ? `radial-gradient(circle at ${at(first.radial)}, ${vars})`
+        : Array.isArray(first.conic) ? `conic-gradient(from var(--weft-ga) at ${at(first.conic)}, ${vars})`
+        : null;
+    }
+    const body = list
+      .map(([at, st]) => {
+        const s = Object.assign({}, st);
+        const grad = first && s.bg && typeof s.bg === "object" && Array.isArray(s.bg.stops) ? s.bg : null;
+        for (const k of ["blur", "hue", "ease", "draw", "d", "fill", "stroke"]) delete s[k];
+        if (grad) delete s.bg;
+        const d = decls(s, null);
+        if (TURNS.some((k) => k in st)) d.push(["transform", fullTransform(st)]);
+        const fx = [];
+        if (blur && "blur" in st) fx.push(`blur(${st.blur}px)`);
+        else if (blur && "hue" in st) fx.push("blur(0px)");
+        if (hue && "hue" in st) fx.push(`hue-rotate(${st.hue}deg)`);
+        else if (hue && "blur" in st) fx.push("hue-rotate(0deg)");
+        if (fx.length) d.push(["filter", fx.join(" ")]);
+        if (typeof st.draw === "number") d.push(["--weft-draw", st.draw]);
+        if (grad) {
+          d.push(["--weft-ga", `${typeof grad.linear === "number" ? grad.linear : Array.isArray(grad.conic) ? +grad.conic[2] || 0 : 180}deg`]);
+          for (let i = 0; i < count; i++) {
+            const stop = grad.stops[Math.min(i, grad.stops.length - 1)] || [1, "transparent"];
+            d.push([`--weft-gs${i}`, color(stop[1]) || "transparent"]);
+            d.push([`--weft-gp${i}`, `${+(stop[0] * 100).toFixed(3)}%`]);
+          }
+        }
+        if (st.ease !== undefined) d.push(["animation-timing-function", easeCss(st.ease, "ease")]);
+        return `${+(at * 100).toFixed(3)}%{${d.map(([k, v]) => `${k}:${v}`).join(";")}}`;
+      })
+      .join("");
+    return `@keyframes ${name}{${body}}`;
+  }
+
+  // The nodes drawn in `root` whose changes ease or that leave with an exit, by id: where
+  // each is (from the nearest box around it that moves with `layout`, or the view), how
+  // it looks now, and its element; and the exits still playing, to carry on with.
+  function snapshot(root) {
+    const view = root.querySelector(":scope > .weft-view");
+    if (!view) return null;
+    const at = view.getBoundingClientRect();
+    const nodes = new Map();
+    for (const el of view.querySelectorAll("[data-weft]")) {
+      if (!el.__weft) continue;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      nodes.set(el.getAttribute("data-weft"), {
+        el, m: el.__weft, x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height,
+        look: { color: cs.color, backgroundColor: cs.backgroundColor, borderColor: cs.borderColor, opacity: cs.opacity, width: cs.width, height: cs.height, transform: cs.transform, filter: cs.filter },
+      });
+    }
+    // Where each is from the nearest box around it that moves with `layout`.
+    for (const [, o] of nodes) {
+      const up = layoutAbove(o.el);
+      const u = up && nodes.get(up.getAttribute("data-weft"));
+      o.rx = u ? o.x - u.x : o.x;
+      o.ry = u ? o.y - u.y : o.y;
+    }
+    return { nodes, ghosts: [...view.querySelectorAll(":scope > [data-weft-ghost]")] };
+  }
+
+  function layoutAbove(el) {
+    for (let up = el.parentElement && el.parentElement.closest("[data-weft]"); up; up = up.parentElement && up.parentElement.closest("[data-weft]")) {
+      const m = up.__weft;
+      if (m && m.tr && Array.isArray(m.tr.props) && m.tr.props.includes("layout")) return up;
+    }
+    return null;
+  }
+
+  // What was drawn before carried into the view drawn now in `container`: a node whose
+  // style changed eases from how it looked, as its `tr` says (its transform part by part,
+  // from where its last transition had it); one with `layout` moves from where it was;
+  // and one that left with an `exit` is drawn where it was, over the rest, easing out,
+  // then dropped. With less motion, only colours and opacity ease, and exits fade.
+  function carry(before, container, state, still) {
+    const at = container.getBoundingClientRect();
+    const now = performance.now();
+    const seen = new Set();
+    const fresh = new Map();
+    for (const el of container.querySelectorAll("[data-weft]")) {
+      const id = el.getAttribute("data-weft");
+      seen.add(id);
+      if (!el.__weft) continue;
+      const r = el.getBoundingClientRect();
+      fresh.set(id, { el, x: r.left - at.left, y: r.top - at.top });
+    }
+    for (const [, o] of fresh) {
+      const up = layoutAbove(o.el);
+      const u = up && fresh.get(up.getAttribute("data-weft"));
+      o.rx = u ? o.x - u.x : o.x;
+      o.ry = u ? o.y - u.y : o.y;
+    }
+    // A node back while it was leaving comes back as it is.
+    for (const g of before.ghosts) {
+      if (!seen.has(g.getAttribute("data-weft-ghost"))) container.appendChild(g);
+      else g.remove();
+    }
+    for (const [id, o] of fresh) {
+      const el = o.el;
+      const m = el.__weft;
+      const tr = m.tr;
+      const old = before.nodes.get(id);
+      const run = state.motion[id];
+      delete state.motion[id];
+      if (!old || !tr || !el.animate) continue;
+      const props = Array.isArray(tr.props) ? tr.props : ["colors"];
+      const cs = getComputedStyle(el);
+      const keys = [];
+      if (props.includes("colors")) keys.push("color", "backgroundColor", "borderColor");
+      if (props.includes("opacity")) keys.push("opacity");
+      if (!still && props.includes("size")) keys.push("width", "height");
+      const target = {};
+      for (const k of keys) target[k] = cs[k];
+      const tf = m.tf || {};
+      let moved = null;
+      if (!still && props.includes("layout")) {
+        const dx = old.rx - o.rx, dy = old.ry - o.ry;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moved = { x: dx, y: dy };
+      }
+      const timing = { duration: lasts(tr.ease, typeof tr.ms === "number" ? tr.ms : 150), easing: easeCss(tr.ease, "in-out"), delay: tr.delay || 0, fill: "backwards" };
+      // Drawn again on its way to the same look: it carries on where it was.
+      if (run && !moved && now < run.t0 + run.delay + run.ms && JSON.stringify(run.target) === JSON.stringify(target) && JSON.stringify(run.to) === JSON.stringify(tf)) {
+        el.animate(run.frames, run.timing).currentTime = now - run.t0;
+        state.motion[id] = run;
+        continue;
+      }
+      const from = {}, to = {};
+      for (const k of keys) {
+        if (old.look[k] !== target[k]) {
+          from[k] = old.look[k];
+          to[k] = target[k];
+        }
+      }
+      // Its transform from where its last transition had it, part by part.
+      const was = (run && tfNow(run, now)) || old.m.tf || {};
+      const turns = !still && props.includes("transform") && JSON.stringify(mixTf(was, was, 0)) !== JSON.stringify(mixTf(tf, tf, 0));
+      if (moved || turns) {
+        from.transform = fullTransform(turns ? was : tf, moved);
+        to.transform = fullTransform(tf);
+      }
+      if (!Object.keys(from).length) continue;
+      const frames = [from, to];
+      el.animate(frames, timing);
+      state.motion[id] = { from: turns ? was : tf, to: tf, target, frames, timing, t0: now, delay: timing.delay, ms: timing.duration, ease: easeFn(tr.ease, "in-out") };
+    }
+    for (const [id, old] of before.nodes) {
+      const e = old.m.exit;
+      if (seen.has(id) || !e || !old.el.animate) continue;
+      // One inside a node that leaves with an exit too goes with it.
+      const up = old.el.parentElement && old.el.parentElement.closest("[data-weft]");
+      const upId = up && up.getAttribute("data-weft");
+      if (upId && !seen.has(upId) && before.nodes.has(upId) && before.nodes.get(upId).m.exit) continue;
+      const ghost = old.el;
+      ghost.setAttribute("data-weft-ghost", id);
+      for (const x of [ghost, ...ghost.querySelectorAll("[data-weft]")]) x.removeAttribute("data-weft");
+      Object.assign(ghost.style, { position: "absolute", left: old.x + "px", top: old.y + "px", width: old.w + "px", height: old.h + "px", margin: "0", pointerEvents: "none", zIndex: "20", transition: "none" });
+      container.appendChild(ghost);
+      for (const a of ghost.getAnimations()) a.cancel();
+      const o = +old.look.opacity;
+      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 150), easing: easeCss(e.ease, "in"), delay: e.delay || 0, fill: "forwards" };
+      const fade = typeof e.fade === "number" ? e.fade : 1;
+      const tf = state.motion[id] ? tfNow(state.motion[id], now) : old.m.tf;
+      delete state.motion[id];
+      const out = still
+        ? ghost.animate([{ opacity: o }, { opacity: 0 }], timing)
+        : ghost.animate(
+            [
+              { opacity: o, transform: fullTransform(tf), filter: "blur(0px)" },
+              { opacity: fade * o, transform: fullTransform(tf, { x: e.x, y: e.y, rotate: e.rotate, scale: e.scale }), filter: `blur(${e.blur || 0}px)` },
+            ],
+            timing,
+          );
+      out.onfinish = () => ghost.remove();
+    }
+  }
+
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
     opts = opts || {};
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
-    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null };
+    if (prev && prev.seen) prev.seen.disconnect();
+    const still = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    // The same view drawn again: how its nodes looked and where they were, so what
+    // changed eases and what left plays out (carry).
+    const before = prev && prev.id === view.id ? snapshot(root) : null;
+    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null, motion: {} };
     // What the tree drawn now has: the nodes that hear pointers and keys, and the
     // fields' handlers, by id.
     state.pointed = {};
@@ -2962,22 +3348,13 @@
       root.appendChild(aside);
     } else root.replaceChildren(container);
     const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
-    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
+    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null, still, present: new Set(), gradients: {} };
     state.cx = cx;
+    if (!state.motion) state.motion = {};
     if (view.keyframes && typeof view.keyframes === "object") {
       for (const [name, frames] of Object.entries(view.keyframes)) {
         if (!Array.isArray(frames)) continue;
-        const body = frames
-          .filter((f) => Array.isArray(f) && typeof f[0] === "number")
-          .map(([at, st]) => {
-            st = st && typeof st === "object" ? st : {};
-            const list = decls(st, null);
-            const t = transform(st);
-            if (t && t !== "none") list.push(["transform", t]);
-            return `${+(at * 100).toFixed(3)}%{${list.map(([k, v]) => `${k}:${v}`).join(";")}}`;
-          })
-          .join("");
-        cx.rules.push(`@keyframes weft-${uid}-${clean(name)}{${body}}`);
+        cx.rules.push(keyframesCss(`weft-${uid}-${clean(name)}`, frames, name, cx));
       }
     }
     let tree = null;
@@ -3014,8 +3391,18 @@
       } else root.replaceChildren(container);
     }
     syncSound(view, cx.container, cx);
-    const kept = { id: view.id, state, watch: null, view, opts };
+    if (before) carry(before, cx.container, state, still);
+    // A node that left the tree enters again when it comes back.
+    for (const id of [...state.entered]) if (!cx.present.has(String(id))) state.entered.delete(id);
+    const kept = { id: view.id, state, watch: null, seen: null, view, opts };
     root.__weft = kept;
+    // Nothing moves off screen.
+    if (typeof IntersectionObserver === "function") {
+      kept.seen = new IntersectionObserver((es) => {
+        for (const e of es) cx.container.toggleAttribute("data-weft-off", !e.isIntersecting);
+      });
+      kept.seen.observe(cx.container);
+    }
     if (typeof ResizeObserver === "function" && view.width !== "fit") {
       const band = bands(width);
       kept.watch = new ResizeObserver(() => {
