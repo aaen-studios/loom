@@ -1607,6 +1607,10 @@ impl Draw {
             }
             // A group outside it follows the hover its nodes noted.
             self.groups.borrow_mut().extend(turned.groups.take());
+            // The players it drew are the view's, kept while they're drawn.
+            self.drawn_media
+                .borrow_mut()
+                .append(&mut turned.drawn_media.borrow_mut());
             return out;
         }
         self.kind_of(n, l, window, cx)
@@ -1633,6 +1637,8 @@ impl Draw {
             origin: self.origin.clone(),
             turn: self.turn,
             groups: RefCell::default(),
+            media: self.media.clone(),
+            drawn_media: RefCell::default(),
         }
     }
 
