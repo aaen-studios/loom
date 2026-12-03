@@ -33198,7 +33198,7 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     }
     // The language the person writes in, BCP 47, which views' scripts write dates
     // and numbers in.
-    if let Some(locale) = sys_locale::get_locale() {
+    if let Some(locale) = person_locale() {
         config["locale"] = locale.into();
     }
     // The newest Weft its views are drawn in (PLAN.md, "Weft"), which the core tells the
@@ -33276,6 +33276,24 @@ impl raw_window_handle::HasWindowHandle for Parent {
         // the panel is made on its thread.
         Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
     }
+}
+
+/// The person's formats, BCP 47 (`nb-NO`): on Windows the region format they chose,
+/// which may not be the display language `sys_locale` gives; elsewhere the system's.
+fn person_locale() -> Option<String> {
+    #[cfg(windows)]
+    {
+        // LOCALE_NAME_MAX_LENGTH, with its terminating nul.
+        let mut name = [0u16; 85];
+        // SAFETY: the buffer holds as many UTF-16 units as the call is told.
+        let n = unsafe {
+            windows_sys::Win32::Globalization::GetUserDefaultLocaleName(name.as_mut_ptr(), 85)
+        };
+        if let Some(n) = usize::try_from(n).ok().filter(|&n| n > 1) {
+            return Some(String::from_utf16_lossy(&name[..n - 1]));
+        }
+    }
+    sys_locale::get_locale()
 }
 
 /// Where a panel goes, from [x, y, width, height] in the window's logical pixels.

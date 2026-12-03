@@ -1,11 +1,13 @@
 module tests.protocol.views_clock
 
 // A view's script on its person's clock and in their language
-// (docs/weft-spec.md, "Logic"), on an instance in UTC: with the person's
-// device in Oslo writing Norwegian, the script's Date, toLocale…String and
-// Intl say 13:20, 5.12.2026 and 1 234,50 kr for an instant that's 12:20 UTC,
-// and a time it makes from fields is Oslo's; once the device watching it says
-// it's in New York writing American English, the view draws again so.
+// (docs/weft-spec.md, "Logic"), on an instance in London (UTC in December):
+// with the person's device in Oslo writing Norwegian, the script's Date,
+// toLocale…String and Intl say 13:20, 5.12.2026 and 1 234,50 kr for an
+// instant that's 12:20 UTC, and a time it makes from fields is Oslo's, as are
+// a date structuredClone copies and one written in the hour London skips on
+// 29 March; once the device watching it says it's in New York writing
+// American English, the view draws again so.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
 // it says so.
@@ -30,9 +32,12 @@ export default function View() {
   const t = new Date(Date.UTC(2026, 11, 5, 12, 20))
   const made = new Date(2026, 11, 5, 13, 20)
   const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "NOK" }).format(1234.5)
+  // 01:30 on 29 March 2026 is in the hour London's clock skips, not Oslo's or New York's.
+  const gap = new Date("2026-03-29T01:30")
   return (
     <col>
       <text>{`hour ${t.getHours()}:${t.getMinutes()}`}</text>
+      <text>{`clone ${structuredClone(t).getHours()} gap ${gap.toISOString()} day ${new Date("12-05-2026").getHours()}`}</text>
       <text>{`shown ${t.toLocaleString()}`}</text>
       <text>{`money ${money}`}</text>
       <text>{`made ${made.toISOString()}`}</text>
@@ -107,13 +112,14 @@ fn run(i: Instance) ! Error {
     // Norwegian groups thousands and puts kr after, with spaces that don't break.
     try see(tree.contains("money 1") and tree.contains("234,50") and tree.contains("kr\"") and not tree.contains("NOK"), "and Intl writes numbers so", tree)
     try see(tree.contains("made 2026-12-05T12:20:00.000Z"), "a time made from its fields is the person's", tree)
+    try see(tree.contains("clone 13 gap 2026-03-29T00:30:00.000Z day 0"), "so is a date the engine copies, one written in an hour the instance's clock skips, and a day written with dashes", tree)
     try see(tree.contains("zone Europe/Oslo nb-NO Europe/Oslo"), "timeZone, locale and Intl's own say which", tree)
 
     // The device that has it on screen moves to New York.
     _ = try app.cmd("w_1", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", message.copy()).s("view", String("clock")).done()])).done())
     try app.send(Obj.new().s("t", String("device")).s("tz", String("America/New_York")).s("locale", String("en-US")).done())
     let moved = try changed_with(mut app, "clock", "hour 7:20", 20000)
-    try see(moved.contains("hour 7:20") and moved.contains("shown 12/5/2026, 7:20:00") and moved.contains("money NOK") and moved.contains("1,234.50") and moved.contains("made 2026-12-05T18:20:00.000Z") and moved.contains("zone America/New_York en-US"), "once the device watching it says another clock and language, it draws again on those", moved)
+    try see(moved.contains("hour 7:20") and moved.contains("shown 12/5/2026, 7:20:00") and moved.contains("money NOK") and moved.contains("1,234.50") and moved.contains("made 2026-12-05T18:20:00.000Z") and moved.contains("clone 7 gap 2026-03-29T05:30:00.000Z day 0") and moved.contains("zone America/New_York en-US"), "once the device watching it says another clock and language, it draws again on those", moved)
     _ = try app.cmd("w_2", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
     app.close()
 }
@@ -123,8 +129,9 @@ fn main() ! Error {
     let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
     let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
     if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
-    // The instance, and its views' Deno, in UTC, as a server's Docker image is.
-    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).env(String("TZ"), String("UTC"))
+    // The instance, and its views' Deno, in London: on UTC's clock in December,
+    // as a server's Docker image is, and skipping an hour in March.
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).env(String("TZ"), String("Europe/London"))
     let inst = try Instance.launch(data, cmd)
     let failure: String? = match run(inst.copy()) {
         ok => none,

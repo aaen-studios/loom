@@ -116,7 +116,8 @@ function view() {
     g.setUTCHours(h, mi, s, ms);
     return g.getTime();
   };
-  // Minutes the zone is ahead of UTC at `t`, the same through each quarter hour.
+  // How far the zone is ahead of UTC at `t`, in milliseconds (an old local
+  // mean time has seconds), the same through each quarter hour.
   function offsetAt(t) {
     const q = Math.floor(t / 900000);
     const had = offsets.get(q);
@@ -126,7 +127,7 @@ function view() {
     const f = {};
     for (const p of fields.formatToParts(new RealDate(at))) f[p.type] = p.value;
     const y = f.era === "BC" || f.era === "B" ? 1 - Number(f.year) : Number(f.year);
-    const o = Math.round((utcOf(y, f.month - 1, +f.day, f.hour % 24, +f.minute, +f.second, 0) - at) / 60000);
+    const o = utcOf(y, f.month - 1, +f.day, f.hour % 24, +f.minute, +f.second, 0) - at;
     if (offsets.size > 4096) offsets.clear();
     offsets.set(q, o);
     return o;
@@ -139,22 +140,27 @@ function view() {
     const before = offsetAt(guess - 86400000), after = offsetAt(guess + 86400000);
     let best = NaN;
     for (const o of [before, after]) {
-      const t = guess - o * 60000;
+      const t = guess - o;
       if (offsetAt(t) === o && !(t >= best)) best = t;
     }
-    return Number.isFinite(best) ? best : guess - before * 60000;
+    return Number.isFinite(best) ? best : guess - before;
   }
   const timeOf = (d) => RealDate.prototype.getTime.call(d);
-  const localOf = (t) => new RealDate(t + offsetAt(t) * 60000);
+  const localOf = (t) => new RealDate(t + offsetAt(t));
   const partsOf = (t) => { const l = localOf(t); return [l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate(), l.getUTCHours(), l.getUTCMinutes(), l.getUTCSeconds(), l.getUTCMilliseconds()]; };
   // A date written without a zone is on the person's clock; one with only a day, UTC.
+  // A zone is a Z or an offset after a time, or a zone's name.
   const dayOnly = /^\s*[+-]?\d{4,6}(-\d\d(-\d\d)?)?\s*$/;
-  const zoned = /(Z|[+-]\d\d(:?\d\d)?|\b(GMT|UTC|UT|[ECMP][SD]T)\b.*)\s*$/i;
+  const zoned = /(\dZ|\d\d:\d\d(:\d\d(\.\d+)?)?\s*[+-]\d\d(:?\d\d)?|\b(GMT|UTC|UT|[ECMP][SD]T)\b.*)\s*$/i;
+  const isoTime = /^\s*[+-]?\d{4,6}-\d\d-\d\d[T ]\d\d:\d\d/;
   function parseLocal(s) {
     const t = RealDate.parse(s);
     if (!Number.isFinite(t) || dayOnly.test(s) || zoned.test(s)) return t;
-    const h = new RealDate(t);
-    return fromLocal(h.getFullYear(), h.getMonth(), h.getDate(), h.getHours(), h.getMinutes(), h.getSeconds(), h.getMilliseconds());
+    // Its fields, read on UTC's clock, which skips no hour as the host's may.
+    const u = RealDate.parse(isoTime.test(s) ? s.trim().replace(" ", "T") + "Z" : s + " UTC");
+    if (!Number.isFinite(u)) return t;
+    const h = new RealDate(u);
+    return fromLocal(h.getUTCFullYear(), h.getUTCMonth(), h.getUTCDate(), h.getUTCHours(), h.getUTCMinutes(), h.getUTCSeconds(), h.getUTCMilliseconds());
   }
   function ZDate(...a) {
     if (!new.target) return new ZDate().toString();
@@ -170,14 +176,18 @@ function view() {
   }
   Object.setPrototypeOf(ZDate, RealDate);
   ZDate.parse = (s) => parseLocal(String(s));
-  ZDate.prototype = Object.create(RealDate.prototype);
-  const P = ZDate.prototype;
+  // Date's own methods change in place, so a date the engine makes itself, as
+  // structuredClone does, is on the person's clock too.
+  const P = RealDate.prototype;
+  ZDate.prototype = P;
+  const real = {};
+  for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) real[k] = P[k];
   const def = (k, fn) => Object.defineProperty(P, k, { value: fn, writable: true, configurable: true });
   def("constructor", ZDate);
   ["getFullYear", "getMonth", "getDate", "getHours", "getMinutes", "getSeconds", "getMilliseconds"].forEach((k, n) => def(k, function () { const t = timeOf(this); return Number.isFinite(t) ? partsOf(t)[n] : NaN; }));
   def("getDay", function () { const t = timeOf(this); return Number.isFinite(t) ? localOf(t).getUTCDay() : NaN; });
   def("getYear", function () { return this.getFullYear() - 1900; });
-  def("getTimezoneOffset", function () { const t = timeOf(this); return Number.isFinite(t) ? -offsetAt(t) : NaN; });
+  def("getTimezoneOffset", function () { const t = timeOf(this); return Number.isFinite(t) ? -offsetAt(t) / 60000 : NaN; });
   // Setters change the local fields from `from` on, as many as they're given.
   const setter = (from, most) => function (...v) {
     let t = timeOf(this);
@@ -200,7 +210,7 @@ function view() {
     return DAYS[l.getUTCDay()] + " " + MONTHS[l.getUTCMonth()] + " " + two(l.getUTCDate()) + " " + (y < 0 ? "-" : "") + String(Math.abs(y)).padStart(4, "0");
   }
   function timeText(t) {
-    const l = localOf(t), o = offsetAt(t), a = Math.abs(o);
+    const l = localOf(t), o = Math.round(offsetAt(t) / 60000), a = Math.abs(o);
     const name = (longName.formatToParts(new RealDate(t)).find((p) => p.type === "timeZoneName") || {}).value;
     return two(l.getUTCHours()) + ":" + two(l.getUTCMinutes()) + ":" + two(l.getUTCSeconds()) + " GMT" + (o < 0 ? "-" : "+") + two(Math.floor(a / 60)) + two(a % 60) + (name ? " (" + name + ")" : "");
   }
@@ -208,8 +218,7 @@ function view() {
   def("toDateString", function () { const t = timeOf(this); return Number.isFinite(t) ? dateText(t) : "Invalid Date"; });
   def("toTimeString", function () { const t = timeOf(this); return Number.isFinite(t) ? timeText(t) : "Invalid Date"; });
   for (const k of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
-    const real = RealDate.prototype[k];
-    def(k, function (l, o) { return real.call(this, l === undefined ? lang : l, { timeZone: zone, ...(o || {}) }); });
+    def(k, function (l, o) { return real[k].call(this, l === undefined ? lang : l, { timeZone: zone, ...(o || {}) }); });
   }
   globalThis.Date = ZDate;
   // Intl's formatters, and what formats by them, in the view's language, and
