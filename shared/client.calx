@@ -148,6 +148,12 @@ impl Session {
         return try Session.open(address, token, after, protocol.versions(), 0, false)
     }
 
+    /// The same, as an app that draws Weft up to `weft`, which gets a view newer
+    /// than that as its picture.
+    pub fn connect_weft(address: String, token: String, after: i64, weft: i64) -> Session ! Error {
+        return try Session.open(address, token, after, protocol.versions(), weft, true)
+    }
+
     /// The same, as an app from before view.frame, which has view.changed alone.
     pub fn connect_without_frames(address: String, token: String, after: i64) -> Session ! Error {
         return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, false)

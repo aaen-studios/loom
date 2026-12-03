@@ -12,7 +12,7 @@ import std.fs
 import std.json.{Json}
 import std.process.{exit}
 import std.time.{Instant}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, loom}
 
@@ -76,7 +76,73 @@ fn run(i: Instance) ! Error {
     if frames > 0 or changes < 6 { eprintln("it said: {frames} view.frame, {changes} view.changed in 2 s") }
     try check(frames == 0 and changes >= 6, "an app from before view.frame gets view.changed every 100 ms instead")
     old.close()
+    try newer_by_a_press(i, mut app, chat)
     app.close()
+}
+
+// A circle until it's pressed, then dots, which only Weft 2 draws.
+const DOTTY: str = #"
+<view id="dotty"><script>
+export const state = { dots: false }
+export default function View() {
+  return <col>
+    <canvas viewBox="0 0 40 40" draw={(g) => { if (state.dots) g.dots([10, 10, 3, 30, 30, 3]); else g.circle(10, 10, 3) }} />
+    <button onClick={() => { state.dots = true }}>Dots</button>
+  </col>
+}
+</script></view>
+"#
+
+// The handler of the first press in `tree`.
+fn press_in(tree: Json) -> String {
+    var found = String()
+    tree.walk(|_, x| {
+        if found.len() == 0 {
+            if let h = str_at(at(x.copy(), "press"), "handler") { found = h }
+        }
+    })
+    return found
+}
+
+// A view a press makes Weft 2 reaches an app that draws Weft 1 as its message
+// again, the view as its picture or a line naming it, not as its new tree
+// (LOO-625).
+fn newer_by_a_press(i: Instance, app: mut Session, chat: String) ! Error {
+    let text = "/mcp show_view {Obj.new().s("source", String(DOTTY)).done()}"
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_2")).s("conversation", chat.copy()).s("text", text).done())
+    var shown = Json.Null
+    while shown == Json.Null {
+        let m = at(try app.until("event", "message.created", LONG), "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and "{m}".contains("dotty") { shown = m }
+    }
+    let message = str_at(shown.copy(), "id") ?? String()
+    var view = Json.Null
+    if let Json.Array(blocks) = at(shown, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("view")) { view = at(b, "view") }
+        }
+    }
+    try check(int_at(view.copy(), "v") == some(1), "a view drawing a circle is Weft 1")
+    var old = try Session.connect_weft(i.base.copy(), i.token.copy(), app.seq, 1)
+    let from = old.frames.len()
+    let args = Obj.new().s("message", message.copy()).s("view", String("dotty")).s("handler", press_in(at(view, "tree"))).j("value", Json.Null).done()
+    _ = try app.cmd("e_1", "view.event", args)
+    var changed = Json.Null
+    while changed == Json.Null {
+        let e = try app.until("event", "view.changed", 30000)
+        if str_at(e.copy(), "view") == some(String("dotty")) { changed = e }
+    }
+    try check(int_at(changed, "v") == some(2), "pressed, it draws dots, and view.changed says it's Weft 2")
+    let again = at(try old.until("event", "message.updated", 30000), "message")
+    // Its view.changed comes all the same, as each event does, but without the tree.
+    var stray = false
+    for f in old.frames[from..] {
+        if str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f.copy(), "view") == some(String("dotty")) and at(f, "tree") != Json.Null { stray = true }
+    }
+    let said = "{again}"
+    if stray or said.contains("\"kind\":\"view\"") { eprintln("it said: {said}") }
+    try check(str_at(again, "id") == some(message) and not stray and not said.contains("\"kind\":\"view\"") and (said.contains("\"kind\":\"file\"") or said.contains("a view this app is too old to show")), "an app that draws Weft 1 gets its message again with the view as its picture, not its new tree")
+    old.close()
 }
 
 fn main() ! Error {

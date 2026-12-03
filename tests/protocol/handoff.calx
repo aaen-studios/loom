@@ -70,6 +70,10 @@ fn run(i: Instance) ! Error {
     let key = try say(mut app, chat.copy(), "m_5", hand("/files", ["{i.data}/secret.key"]))
     let missing = try say(mut app, chat.copy(), "m_6", hand("/files", [String("nothing.txt")]))
     try check(climbed.starts_with("message_agent failed") and climbed.contains("isn't a file in your folder or the shared folder") and key.starts_with("message_agent failed") and missing.starts_with("message_agent failed"), "a file outside both, or one that isn't there, isn't handed over")
+    // Nor one on another computer, which isn't looked at (LOO-631).
+    let unc = try say(mut app, chat.copy(), "m_7", hand("/files", [String("\\\\host\\share\\notes.txt")]))
+    let slashed = try say(mut app, chat.copy(), "m_8", hand("/files", [String("//host/share/notes.txt")]))
+    try check(unc.starts_with("message_agent failed") and unc.contains("isn't a file in your folder") and slashed.starts_with("message_agent failed"), "nor is a file on another computer")
     app.close()
 }
 

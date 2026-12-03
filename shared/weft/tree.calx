@@ -3092,12 +3092,39 @@ pub fn build_seen(source: String, saved: Json, data: Json, filters: Json, sorts:
 // parse.calx makes them, each function a {"$h": id}) built as the view
 // `source` says, checked and resolved as markup is.
 pub fn build_drawn(source: String, drawn: Json, saved: Json, data: Json) -> Built {
-    let parsed = parse(source)
+    return build_prepared(prepare(source, saved), drawn, data)
+}
+
+// A view with logic, ready for what it draws: its source parsed, and the
+// components it can draw by name gathered (loom's templates, the person's
+// saved ones, `saved`, and its own), so each drawing is only built.
+pub struct Prepared {
+    pub source: String
+    root: Json    // its <view>, with only its components and data in it
+    b: B
+}
+
+pub fn prepare(source: String, saved: Json) -> Prepared {
+    let parsed = parse(source.copy())
     var kids = List<Json>()
     // A component written in the view's Weft can be drawn by name.
     for k in kids_of(parsed.root.copy()) {
         if name_of(k.copy()) == "component" or name_of(k.copy()) == "data" { kids.push(k.copy()) }
     }
+    let root = set_field(parsed.root, "k", Json.Array(kids))
+    let b = started(root.copy(), parsed.problems, saved, true)
+    return Prepared { source: source.copy(), root: root, b: b }
+}
+
+// What a view with logic drew (as `build_drawn` takes it), built with what
+// `prepare` made of its source.
+pub fn build_prepared(p: Prepared, drawn: Json, data: Json) -> Built {
+    var b = p.b.copy()
+    var kids = List<Json>()
+    for k in kids_of(p.root.copy()) {
+        kids.push(k.copy())
+    }
+    let first = kids.len()
     match drawn {
         Json.Array(list) => {
             for k in list {
@@ -3107,8 +3134,14 @@ pub fn build_drawn(source: String, drawn: Json, saved: Json, data: Json) -> Buil
         Json.Null => {},
         one => kids.push(one.copy()),
     }
-    let root = set_field(parsed.root, "k", Json.Array(kids))
-    return build_root(root, parsed.problems, saved, data, true, Json.Null, Json.Null)
+    // One it draws defines a component, as one in its source would.
+    if kids[first..].any(|k| name_of(k.copy()) == "component") {
+        let drew = Obj.new().j("k", Json.Array(kids[first..].copy())).done()
+        gather_components(mut b, drew.copy())
+        own_components(mut b, drew)
+    }
+    let root = set_field(p.root.copy(), "k", Json.Array(kids))
+    return built_from(b, root, data, Json.Null, Json.Null)
 }
 
 // The `<script>` directly in a view, if it has one.
@@ -3168,20 +3201,36 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
 }
 
 fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, logic: bool, filters: Json, sorts: Json) -> Built {
+    return built_from(started(root_el.copy(), problems, saved, logic), root_el, data, filters, sorts)
+}
+
+// What builds the view `root_el`: what was wrong with its source, and the
+// components it can draw by name.
+fn started(root_el: Json, problems: List<String>, saved: Json, logic: bool) -> B {
     var b = fresh(problems, logic)
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
     gather_saved(mut b, saved)
+    gather_components(mut b, root_el.copy())
+    own_components(mut b, root_el)
+    return b
+}
+
+// A component the view defines is its own, whatever an installed package has.
+fn own_components(b: mut B, root_el: Json) {
+    for k in kids_of(root_el) {
+        if name_of(k.copy()) == "component" {
+            if let n = a_str(k, "name") { _ = b.owners.remove(n) }
+        }
+    }
+}
+
+fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -> Built {
+    var b = given.copy()
+    let logic = b.logic
     if let Json.Object(m) = data {
         for (k, v) in m {
             b.data.insert(k.copy(), v.copy())
-        }
-    }
-    gather_components(mut b, root_el.copy())
-    // A component the view defines is its own, whatever an installed package has.
-    for k in kids_of(root_el.copy()) {
-        if name_of(k.copy()) == "component" {
-            if let n = a_str(k, "name") { _ = b.owners.remove(n) }
         }
     }
     // The data as its filters leave it, before anything shows it. What logic
@@ -3210,7 +3259,7 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
     var tree = finish_tree(root, mut next, 0, mut b)
     if next > i64.saturate(f64.nearest(MOST_NODES)) { b.problems.push("the view has {next} nodes: {MOST_NODES} at most") }
     var weight = Weight { v2: false, shapes: 0, cells: 0 }
-    weigh(tree.copy(), mut weight)
+    weigh(tree, mut weight)
     if weight.shapes > MOST_SHAPES { b.problems.push("the view's drawings have {weight.shapes} shapes in dots and rects: {MOST_SHAPES} at most") }
     if weight.cells > MOST_CELLS { b.problems.push("the view's drawings have {weight.cells} pixel cells: {MOST_CELLS} at most") }
     // Each press that bursts particles names them by their id, now each has one.
@@ -3278,19 +3327,25 @@ struct Weight {
     cells: i64
 }
 
+// Each node is read where it is, not copied: a drawing's ops can be thousands.
 fn weigh(n: Json, w: mut Weight) {
-    if (n.get(String("t")) ?? Json.Null).as_str() == some(String("draw")) {
-        let ops = n.get(String("ops")) ?? Json.Null
-        if draw.needs_v2(ops.copy()) { w.v2 = true }
-        let (shapes, cells) = draw.weight_of(ops)
-        w.shapes += shapes
-        w.cells += cells
+    let Json.Object(m) = n else return
+    if let t = m.find(String("t")) {
+        if t.as_str() == some(String("draw")) {
+            if let ops = m.find(String("ops")) {
+                if draw.needs_v2(ops) { w.v2 = true }
+                let (shapes, cells) = draw.weight_of(ops)
+                w.shapes += shapes
+                w.cells += cells
+            }
+        }
     }
-    let kids = n.get(String("c")) ?? Json.Null
-    var i = 0usize
-    while let k = kids.at(i) {
-        i += 1
-        weigh(k.copy(), mut w)
+    if let kids = m.find(String("c")) {
+        if let Json.Array(list) = kids {
+            for k in list {
+                weigh(k, mut w)
+            }
+        }
     }
 }
 

@@ -75,14 +75,16 @@ pub fn thumb_of(data: List<u8>) -> (List<u8>, String) ! Error {
 /// shared one that a reply names, to make a thumbnail of (the reply's `message`, of
 /// `user`, names it as `named`, and it's at `path`); or, with a `side`, a person's file
 /// a view draws (`named` its SHA), for the page its pictures are taken of
-/// (`shot_picture`).
+/// (`shot_picture`); or, with `view`, one a view shows from an agent's folder, to
+/// keep as the person's file (`folder_picture`).
 pub struct Picture {
     pub user: String
     pub message: String
     pub named: String
     pub path: String
-    pub key: String    // what it's kept by: a thumbnail by the picture's path, size and time; a view's by its SHA and side
+    pub key: String    // what it's kept by: a thumbnail by the picture's path, size and time; a view's by its SHA and side; a view's from a folder as the instance keeps it
     pub side: usize    // 0 for a thumbnail; else at most this many pixels a side, for a view's page
+    pub view: bool
 }
 
 /// Its thumbnail, or a view's picture of it, or why there's none.
@@ -93,12 +95,18 @@ pub struct Pictured {
     pub path: String
     pub key: String
     pub side: usize
+    pub view: bool
     pub thumb: List<u8>    // empty when it couldn't be made
     pub mime: String
     pub error: String
 }
 
-fn picture_thumb(path: String, side: usize) -> (List<u8>, String) ! Error {
+fn picture_thumb(path: String, side: usize, view: bool) -> (List<u8>, String) ! Error {
+    if view {
+        let size = (try fs.metadata(path.copy())).size
+        if size > FOLDER_PICTURE_MOST { fail "it's {size / 1000000} MB, and a picture in a view is {FOLDER_PICTURE_MOST / 1000000} MB at most" }
+        return try folder_picture(try fs.read(path))
+    }
     if side > 0 { return try shot_picture(try fs.read(path), side) }
     return try thumb_of(try fs.read(path))
 }
@@ -113,9 +121,9 @@ impl Task for PictureWorker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            let out = match picture_thumb(job.path.copy(), job.side) {
-                ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, thumb: t.0.copy(), mime: t.1.copy(), error: String() },
-                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, thumb: List<u8>(), mime: String(), error: "{e}" },
+            let out = match picture_thumb(job.path.copy(), job.side, job.view) {
+                ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: t.0.copy(), mime: t.1.copy(), error: String() },
+                err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}" },
             }
             w.done.send(out)
             w.wake.wake()
@@ -357,6 +365,31 @@ pub fn view_picture(data: List<u8>) -> List<u8> ! Error {
     return try picture_at_most(data, VIEW_PICTURE)
 }
 
+/// The most bytes a picture a view shows from an agent's folder may be.
+pub const FOLDER_PICTURE_MOST: u64 = 10000000
+
+/// A picture a view shows from an agent's folder, as loom keeps it, and its type:
+/// as it is when it's `VIEW_PICTURE` pixels a side or less, else made that size as
+/// one fetched by its address is (`view_picture`), turned the way a photo's EXIF
+/// says it shows. A GIF or a WebP is kept as it is, as std.image reads neither.
+pub fn folder_picture(data: own List<u8>) -> (List<u8>, String) ! Error {
+    let mime = sniff(data[..if data.len() < 12 { data.len() } else { 12 }]) ?? String()
+    if not agent_image(mime.copy()) { fail "it isn't a PNG, a JPEG, a GIF or a WebP" }
+    if mime != "image/png" and mime != "image/jpeg" { return (data, mime) }
+    if let (w, h) = header_size(data.copy()) {
+        if w == 0 or h == 0 or w > PAGE_PICTURE_MOST or h > PAGE_PICTURE_MOST { fail "it's {w} by {h} pixels, and loom reads a picture of {PAGE_PICTURE_MOST} a side at most" }
+        if usize(w) <= VIEW_PICTURE and usize(h) <= VIEW_PICTURE { return (data, mime) }
+    }
+    let turn = if mime == "image/jpeg" { jpeg_orientation(data.copy()) } else { 1u16 }
+    let im = match Image.decode(data) {
+        ok(i) => i,
+        err(why) => fail "it isn't a picture loom can read: {why}",
+    }
+    let small = upright(im.thumbnail(VIEW_PICTURE, VIEW_PICTURE), turn)
+    if small.kind().has_alpha() { return (small.encode_png(), String("image/png")) }
+    return (small.to(Kind.Rgb).encode_jpeg(82), String("image/jpeg"))
+}
+
 /// The most bytes a person's file may be to go in a picture of a view.
 pub const SHOT_FILE_MOST: i64 = 26214400
 
@@ -554,6 +587,27 @@ fn a_views_picture_is_made_its_shown_size_for_its_shot() {
     assert(kind == "image/jpeg" and Image.decode(photo)!.width() == 682)
     let (clear, clear_kind) = shot_picture(Image.new(40, 30, Kind.Rgba, Color.rgba(0, 0, 0, 100)).encode_png(), 682)!
     assert(clear_kind == "image/png" and Image.decode(clear)!.width() == 40)
+}
+
+@test
+fn a_views_picture_from_a_folder_is_kept_at_most_its_shown_size() {
+    // One that fits is kept as it is; a bigger one is made VIEW_PICTURE a side.
+    let small = Image.new(80, 60, Kind.Rgb, Color.rgb(20, 120, 200)).encode_jpeg(80)
+    let (same, same_kind) = folder_picture(small.copy())!
+    assert(same == small and same_kind == "image/jpeg")
+    let (photo, kind) = folder_picture(Image.new(3200, 800, Kind.Rgb, Color.rgb(20, 120, 200)).encode_png())!
+    let shrunk = Image.decode(photo)!
+    assert(kind == "image/jpeg" and shrunk.width() == VIEW_PICTURE and shrunk.height() == 400)
+    let (clear, clear_kind) = folder_picture(Image.new(2000, 100, Kind.Rgba, Color.rgba(0, 0, 0, 100)).encode_png())!
+    assert(clear_kind == "image/png" and Image.decode(clear)!.width() == VIEW_PICTURE)
+    // A GIF is kept as it is; what isn't a picture isn't kept.
+    let gif: List<u8> = [0x47u8, 0x49, 0x46, 0x38, 0x39, 0x61, 7, 0, 5, 0, 0, 0, 0]
+    let (got, gif_kind) = folder_picture(gif.copy())!
+    assert(got == gif and gif_kind == "image/gif")
+    assert(match folder_picture("<svg></svg>".to_bytes()) {
+        ok(_) => false,
+        err(_) => true,
+    })
 }
 
 @test

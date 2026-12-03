@@ -175,7 +175,32 @@ fn pictures_from_each_source(i: Instance, app: mut Session, chat: String, agent:
     let broken = "<view id=\"broken\"><row class=\"gap-3\"><img src=\"{pictures}/gone.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"{pictures}/page.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"pictures/nope.jpg\" class=\"w-10 h-10 rounded-full\" /><img src=\"loom:file/{String("0").repeat(64)}\" class=\"w-10 h-10 rounded-full\" /><img src=\"http://example.org/a.jpg\" class=\"w-10 h-10 rounded-full\" /></row></view>"
     let shown = reply_text(try say(mut app, chat.copy(), "p_9", "/mcp show_view {Obj.new().s("source", broken.copy()).done()}"))
     try see(shown.contains("img src=\"pictures/nope.jpg\" can't be shown: there's no such file in your folder or the shared folder") and shown.contains("isn't one of your person's files"), "show_view tells the agent of pictures in its folder or its person's files that can't be shown", shown)
+
+    // A path on another computer is refused before anything looks at it, as
+    // Windows would connect to that computer to look (LOO-631).
+    let far = "<view id=\"far\"><row class=\"gap-3\"><img src=\"//host/share/a.png\" class=\"w-10 h-10\" /><img src=\"\\\\host\\share\\b.png\" class=\"w-10 h-10\" /><img src=\"loom:file/{agent}/%5C%5C%3F%5CC%3A%5Cc.png\" class=\"w-10 h-10\" /></row></view>"
+    let refused = reply_text(try say(mut app, chat.copy(), "p_12", "/mcp show_view {Obj.new().s("source", far).done()}"))
+    try see(refused.contains("img src=\"//host/share/a.png\" can't be shown: it's a path on another computer") and refused.contains("share\\b.png\" can't be shown: it's a path on another computer") and refused.contains("c.png\" can't be shown: it's a path on another computer"), "show_view refuses a picture by a path on another computer, a device's included", refused)
+
+    // A big picture from the agent's folder is kept as the person's file at
+    // most VIEW_PICTURE a side, as one fetched by its address is (LOO-632).
+    try fs.write("{i.data}/agents/{agent}/pictures/wide.png", Image.new(3200, 800, Kind.Rgb, Color.rgb(200, 40, 40)).encode_png())
+    let wide_first = try say(mut app, chat.copy(), "p_13", "/mcp show_view {Obj.new().s("source", x_post(String("x-wide"), String("pictures/wide.png"))).done()}")
+    let wide = img_in(at(try pictured_view(mut app, chat.copy(), wide_first, String("x-wide")), "tree"))
+    let (wide_got, _, wide_body) = try fetch(i.base.copy(), i.token.copy(), "/files/{str_at(wide.copy(), "file") ?? String()}")
+    let shrunk = try Image.decode(wide_body)
+    try see(wide_got == 200 and shrunk.width() == 1600 and shrunk.height() == 400 and int_at(wide.copy(), "iw") == some(1600) and int_at(wide.copy(), "ih") == some(400), "a big picture from the agent's folder is kept 1600 pixels wide", "{wide}")
     if not browser { return }
+
+    // One the person hasn't room for isn't kept, and preview_view says why.
+    let limited = try loom(i.data.copy(), [String("files"), String("limit"), String("1")]).output()
+    try check(limited.status.success(), "the owner limits each person's files to 1 MB")
+    var gif: List<u8> = [0x47u8, 0x49, 0x46, 0x38, 0x39, 0x61, 7, 0, 5, 0, 0, 0, 0]
+    for _ in 0..1200000 { gif.push(0u8) }
+    try fs.write("{i.data}/agents/{agent}/pictures/big.gif", gif)
+    let roomless = reply_text(try say(mut app, chat.copy(), "p_14", "/mcp preview_view {Obj.new().s("source", x_post(String("x-big"), String("pictures/big.gif"))).done()}"))
+    let unlimited = try loom(i.data.copy(), [String("files"), String("limit"), String("off")]).output()
+    try see(roomless.contains("picture: img src=\"pictures/big.gif\" didn't load: it would take your person past the space they have for files") and unlimited.status.success(), "a picture from the agent's folder the person hasn't room for isn't kept, and preview_view says so", roomless)
     let seen = reply_text(try say(mut app, chat.copy(), "p_10", "/mcp preview_view {Obj.new().s("source", broken).done()}"))
     try see(seen.contains("picture: img src=\"{pictures}/gone.jpg\" didn't load: it answered 404"), "preview_view says a picture whose address answered 404 didn't load", seen)
     try see(seen.contains("picture: img src=\"{pictures}/page.jpg\" didn't load: what it gave isn't a PNG, a JPEG, a GIF or a WebP, but text/html"), "and one whose address gave a web page", seen)
