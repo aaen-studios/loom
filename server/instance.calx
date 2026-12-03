@@ -24086,15 +24086,18 @@ impl Instance {
     }
 
     // Whether a run has a tool call going that stopping it would cut short: one its
-    // program started and hasn't finished, while nothing of the run's waits on the
-    // person's approval, which a stop answers no before it runs.
+    // program started and hasn't finished, and that a rule or the person didn't say no
+    // to, while nothing of the run's waits on the person's approval, which a stop
+    // answers no before it runs.
     fn calls_running(i: Instance, run_id: String) -> bool {
         let r = i.runs.find(run_id.copy()) else return false
-        if r.running.len() == 0 { return false }
         for (_, a) in i.approvals {
             if a.run == run_id { return false }
         }
-        return true
+        for call in r.running {
+            if not r.denied.contains(call.copy()) { return true }
+        }
+        return false
     }
 
     // The runs a turn said in live mode steers: each stops once no call of its is
