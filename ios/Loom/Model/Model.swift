@@ -2674,6 +2674,24 @@ final class Model {
         jumpTo = message
     }
 
+    /// Opens chat `conversation` at `message`, from a view's reminder tapped: a group chat,
+    /// or its agent's chat or one of that agent's threads. `agent` is the one that showed
+    /// the view, or "" to take the conversation's.
+    func openReminded(conversation: String, agent: String, message: String) {
+        let c = conversations.first { $0.id == conversation }
+        if c?.room != nil {
+            openAgent = "room:" + conversation
+            jumpTo = message
+            return
+        }
+        let owner = agent.isEmpty ? c?.agent ?? "" : agent
+        guard !owner.isEmpty else { return }
+        openAsked(agent: owner, message: message)
+        let other = c.map { !$0.main && $0.agent == owner } ?? false
+        open(thread: other ? conversation : nil)
+        openAgent = owner
+    }
+
     // MARK: Taking frames from the core
 
     func select(_ agent: String?) {

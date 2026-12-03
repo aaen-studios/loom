@@ -32,20 +32,49 @@ extension Sample {
     /// `-weft name`'s turn in the Builder's chat: the person asking for a view of the
     /// gallery's, and the reply that shows it; or every view, a reply each, for `-weft`
     /// alone. A path to a `.json` file shows the view in it, as tests/weft/build.calx
-    /// prints one. With `-weftPlaying`, their sequencers play.
+    /// prints one. With `-weftPlaying`, their sequencers play, and with `-weftReminders`,
+    /// each has two reminders.
     static func weftTurns(_ name: String?) -> [JSON] {
         let file = name.flatMap { $0.hasSuffix(".json") ? FileManager.default.contents(atPath: $0) : nil }.flatMap { try? JSON(parsing: $0) }
         let shown = file.map { [(name: "file", view: $0)] } ?? views.filter { name == nil || $0.name == name }
-        let play = ProcessInfo.processInfo.arguments.contains("-weftPlaying")
+        let args = ProcessInfo.processInfo.arguments
+        let play = args.contains("-weftPlaying")
+        let remind = args.contains("-weftReminders")
         var out: [JSON] = []
         for (n, v) in shown.enumerated() {
             let at = 1795187300000 + n * 60_000
+            var view = play ? playing(v.view) : v.view
+            if remind { view = reminded(view) }
             out.append(["id": JSON("msg_weft_ask_\(n)"), "conversation": "c_1", "role": "person", "from": "d_4", "at": JSON(at),
                         "blocks": [["kind": "text", "text": v.view["title"]]]])
             out.append(["id": JSON("msg_weft_\(n)"), "conversation": "c_1", "role": "agent", "agent": "a_1", "run": JSON("run_weft_\(n)"), "at": JSON(at + 5_000),
-                        "blocks": [["kind": "view", "view": play ? playing(v.view) : v.view]]])
+                        "blocks": [["kind": "view", "view": view]]])
         }
         return out
+    }
+
+    /// The view with two reminders, for screenshots of its menu's Reminders: a round's
+    /// break in 25 minutes, and a plan for the day each weekday at 09:00.
+    static func reminded(_ view: JSON) -> JSON {
+        guard case .object(var v) = view else { return view }
+        let now = Date()
+        var nine = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: now) ?? now
+        if nine <= now { nine = Calendar.current.date(byAdding: .day, value: 1, to: nine) ?? nine }
+        let ms = { (d: Date) in JSON(Int(d.timeIntervalSince1970 * 1000)) }
+        v["reminders"] = .array([
+            ["id": "round", "at": ms(now.addingTimeInterval(25 * 60)), "every": "", "text": "Time for a break"],
+            ["id": "plan", "at": ms(nine), "every": "weekday", "text": "Plan the day"],
+        ])
+        return .object(v)
+    }
+
+    /// The pomodoro's reminder as the core hands one on to notify (`core.notify`), which
+    /// a tap opens the Builder's chat at, for `-remindNow`.
+    static var reminderNotice: JSON {
+        let view = views.first { $0.name == "pomodoro" }?.view ?? .null
+        let name = agents.first { $0["id"].text == "a_1" }?["name"].text ?? "Builder"
+        return ["t": "core.notify", "kind": "notify", "agent": "a_1", "title": JSON("\(name): \(view["title"].text)"),
+                "body": "Time for a break", "conversation": "c_1", "message": "msg_weft_0", "view": view["id"], "tag": "n_remind"]
     }
 
     /// The person's one app, a drum machine, as `app.list` and `app.open` give it, from
@@ -210,6 +239,12 @@ extension SampleCore {
             changeView(a["message"].text, a["view"].text) { view in
                 view["asks"] = .array([])
             }
+        case "view.unremind":
+            // Stopped from the view's menu: it has the rest.
+            ok(.bool(true))
+            changeView(a["message"].text, a["view"].text) { view in
+                view["reminders"] = .array((view["reminders"] ?? .null).array.filter { $0["id"] != a["id"] })
+            }
         default:
             return false
         }
@@ -232,9 +267,19 @@ extension SampleCore {
                 kept["blocks"] = .array(blocks)
                 messages[conversation]?[i] = .object(kept)
                 event("view.changed", ["conversation": JSON(conversation), "message": JSON(message), "view": JSON(view), "rev": rev,
-                                       "tree": v["tree"] ?? .null, "state": v["state"] ?? .null, "asks": v["asks"] ?? .null])
+                                       "tree": v["tree"] ?? .null, "state": v["state"] ?? .null, "asks": v["asks"] ?? .null,
+                                       "reminders": v["reminders"] ?? .null])
                 return
             }
+        }
+    }
+
+    /// `-remindNow`: once the phone lets loom notify, the pomodoro's reminder comes, for
+    /// screenshots of it and of the tap that opens its view.
+    func remindSoon() {
+        Task { @MainActor [self] in
+            guard await Notifications.ask() else { return }
+            later(2) { [self] in tell(Sample.reminderNotice) }
         }
     }
 

@@ -53,6 +53,8 @@ struct WeftView: Equatable, Sendable {
     /// Its live badge, for a live view (protocol.md, "Live views"): how it updates, until
     /// when, and how it stands. The model keeps the newest (`Model.liveBadge`).
     var live: LiveBadge?
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md, "Reminders").
+    var reminders: [WReminder] = []
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -87,6 +89,7 @@ struct WeftView: Equatable, Sendable {
         sounds = WSound.all(v["sounds"])
         seqs = WSeq.all(v["seqs"])
         live = LiveBadge(v["live"])
+        reminders = WReminder.all(v["reminders"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -132,6 +135,8 @@ struct WeftView: Equatable, Sendable {
             out.seqs = WSeq.all(f["seqs"])
         }
         if case .object = f["live"] { out.live = LiveBadge(f["live"]) }
+        // A change of its reminders says all of them.
+        if !f["reminders"].isNull { out.reminders = WReminder.all(f["reminders"]) }
         return out
     }
 
@@ -258,6 +263,52 @@ struct LiveBadge: Equatable, Sendable {
     var isLive: Bool { state == "live" }
     var isPaused: Bool { state == "paused" }
     var isEnded: Bool { state == "ended" }
+}
+
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+struct WReminder: Equatable, Sendable, Identifiable {
+    var id: String
+    var at: Int
+    var every: String
+    var text: String
+
+    static func all(_ v: JSON) -> [WReminder] {
+        v.array.map { WReminder(id: $0["id"].text, at: $0["at"].int ?? 0, every: $0["every"].text, text: $0["text"].text) }
+            .filter { !$0.id.isEmpty }
+    }
+
+    /// When it comes, on this phone's clock, under its words in the menu: "Every day
+    /// 20:00", "Every weekday 09:00", "Every Monday 09:00" for one that comes again, and
+    /// "Today 14:35", "Tomorrow 09:00", "Fri 09:00" within the week or "3 Dec 09:00"
+    /// after for one that comes once, and "Now" for one whose time has come.
+    func when(now: Date = .now, calendar: Calendar = .current) -> String {
+        let t = Date(timeIntervalSince1970: Double(at) / 1000)
+        if every.isEmpty, t <= now { return "Now" }
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "HH:mm"
+        let clock = f.string(from: t)
+        switch every {
+        case "day": return "Every day \(clock)"
+        case "weekday": return "Every weekday \(clock)"
+        case "week":
+            f.dateFormat = "EEEE"
+            return "Every \(f.string(from: t)) \(clock)"
+        default:
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: t)).day ?? 0
+            switch days {
+            case 0: return "Today \(clock)"
+            case 1: return "Tomorrow \(clock)"
+            case 2...6: f.dateFormat = "EEE HH:mm"
+            default: f.dateFormat = "d MMM HH:mm"
+            }
+            return f.string(from: t)
+        }
+    }
 }
 
 // MARK: Values

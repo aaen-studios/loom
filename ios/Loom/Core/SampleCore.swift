@@ -182,6 +182,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let refused = Sample.refused() {
             later(1.5) { [self] in tell(refused) }
         }
+        if ProcessInfo.processInfo.arguments.contains("-remindNow") { remindSoon() }
     }
 
     func event(_ kind: String, _ fields: [String: JSON]) {

@@ -87,10 +87,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         // One the core showed has `call` itself; a push has it under `loom`.
         let info = response.notification.request.content.userInfo
-        let call = info["call"] as? String ?? (info["loom"] as? [String: Any])?["call"] as? String
+        let said = { (k: String) in info[k] as? String ?? (info["loom"] as? [String: Any])?[k] as? String ?? "" }
+        let call = said("call").isEmpty ? nil : said("call")
+        let (agent, message, view, app) = (said("agent"), said("message"), said("view"), said("app"))
+        let conversation = said("conversation")
         let action = response.actionIdentifier
         await MainActor.run {
-            guard let session, let call else { return }
+            guard let session else { return }
+            // A view's reminder tapped: its app open on its own, or its chat at its reply.
+            if action == UNNotificationDefaultActionIdentifier, !view.isEmpty {
+                if !app.isEmpty {
+                    session.showApp(app)
+                } else if !message.isEmpty {
+                    session.model.openReminded(conversation: conversation, agent: agent, message: message)
+                }
+            }
+            guard let call else { return }
             if action == Notifications.allowAction {
                 session.send(session.model.approve(call, allow: true))
             } else if action == Notifications.denyAction {

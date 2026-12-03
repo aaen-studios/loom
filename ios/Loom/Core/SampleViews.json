@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            83.875,
-            105.989
+            99.803,
+            87.666
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            95.685,
-            59.954
+            58.855,
+            98.026
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            145.588,
-            121
+            124.438,
+            147.119
            ],
            [
             "L",
-            52.058,
-            175
+            157.812,
+            44.405
            ]
           ],
           "stroke": "@accent",
@@ -15806,7 +15806,7 @@
           },
           "runs": [
            {
-            "text": "14"
+            "text": "13"
            }
           ]
          },
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "4"
+            "text": "10"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "18"
+            "text": "55"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796331341333
+    "now": 1796334544427
    }
   }
  },
@@ -65730,6 +65730,588 @@
   }
  },
  {
+  "name": "pomodoro",
+  "view": {
+   "v": 1,
+   "title": "pomodoro",
+   "width": "fill",
+   "actions": [
+    "remind"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"pomodoro\" actions=\"remind\">\n<script>\n  const FOCUS = 25 * 60000\n  const BREAK = 5 * 60000\n  const ROUNDS = 4\n  export const state = { phase: \"idle\", round: 1, ends: 0, now: Date.now(), plan: false }\n  setInterval(() => (state.now = Date.now()), 1000)\n  // What's still set, as the view starts: one stopped from its menu is gone.\n  act(\"reminders\").then((all: { id: string }[]) => {\n    state.plan = all.some((r) => r.id === \"plan\")\n    if (state.phase === \"focus\" && !all.some((r) => r.id === \"round\")) state.phase = \"idle\"\n  })\n\n  const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: \"numeric\", minute: \"2-digit\" })\n\n  async function focus() {\n    // A notification when the round's done, though the view isn't on screen.\n    const r = await act(\"remind\", { in: \"25m\", text: \"Time for a break\", id: \"round\" })\n    Object.assign(state, { phase: \"focus\", ends: r.at })\n  }\n\n  async function stop() {\n    await act(\"unremind\", \"round\")\n    Object.assign(state, { phase: \"idle\", ends: 0 })\n  }\n\n  async function plan() {\n    if (state.plan) await act(\"unremind\", \"plan\")\n    else await act(\"remind\", { every: \"weekday\", at: \"09:00\", text: \"Plan the day\", id: \"plan\" })\n    state.plan = !state.plan\n  }\n\n  // The round came to its end: a break, and the next round after it.\n  export function onReminder(r: { id: string; at: number }) {\n    if (r.id !== \"round\") return\n    Object.assign(state, { phase: \"break\", ends: r.at + BREAK, round: state.round % ROUNDS + 1 })\n  }\n\n  export default function View() {\n    const left = Math.max(0, state.ends - state.now)\n    const shown = state.phase === \"idle\" ? FOCUS : left\n    const mm = String(Math.floor(shown / 60000)).padStart(2, \"0\")\n    const ss = String(Math.floor(shown / 1000) % 60).padStart(2, \"0\")\n    const line = state.phase === \"focus\" ? `Focus. A break at ${clock(state.ends)}.` : state.phase === \"break\" ? (left > 0 ? `A break until ${clock(state.ends)}.` : \"The break's over.\") : \"25 minutes of focus, then 5 off.\"\n    const done = state.phase === \"focus\" ? 1 - left / FOCUS : 0\n    return (\n      <col class=\"p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]\">\n        <row class=\"items-center mb-3.5\">\n          <text class=\"text-lg font-semibold tracking-tight\">pomodoro</text>\n          <box class=\"flex-1\" />\n          <text class=\"font-mono text-[13px] text-ink-2\">round {state.round} of {ROUNDS}</text>\n        </row>\n        <text class=\"text-[56px] leading-none font-semibold tracking-tighter tabular-nums\">{mm}:{ss}</text>\n        <text class=\"text-sm text-ink-2 mt-1.5 mb-3.5\">{line}</text>\n        <row class=\"gap-1.5 mb-4\">\n          {Array.from({ length: ROUNDS }, (_, i) => (\n            <box class=\"flex-1 h-1.5 rounded-full bg-raised-2 overflow-hidden\">\n              <box class=\"h-full rounded-full bg-apricot\" style={`width: ${i + 1 < state.round ? 100 : i + 1 === state.round ? Math.round(done * 100) : 0}%`} />\n            </box>\n          ))}\n        </row>\n        <row class=\"gap-2 items-center\">\n          {state.phase === \"focus\"\n            ? <button variant=\"primary\" onClick={stop}>Stop</button>\n            : <button variant=\"primary\" onClick={focus}>{state.phase === \"break\" ? \"Next round\" : \"Start\"}</button>}\n          <box class=\"flex-1\" />\n          <button variant=\"ghost\" onClick={plan}>\n            <icon name={state.plan ? \"bell-off\" : \"bell\"} size=\"14\" />\n            {state.plan ? \"Weekdays 09:00\" : \"Plan at 09:00\"}\n          </button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": "full",
+       "maxw": 380,
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        14,
+        14,
+        14,
+        14
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "v": {
+       "sm": {
+        "p": [
+         22,
+         22,
+         22,
+         22
+        ]
+       }
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "m": [
+          0,
+          0,
+          14,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 16,
+           "weight": 600,
+           "lh": 1.5,
+           "track": -0.025
+          },
+          "runs": [
+           {
+            "text": "pomodoro"
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-2",
+           "size": 13,
+           "font": "mono"
+          },
+          "runs": [
+           {
+            "text": "round 1 of 4"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n6",
+        "s": {
+         "size": 56,
+         "weight": 600,
+         "lh": 1.0,
+         "track": -0.05,
+         "num": "tabular"
+        },
+        "runs": [
+         {
+          "text": "25:00"
+         }
+        ]
+       },
+       {
+        "t": "text",
+        "id": "n7",
+        "s": {
+         "fg": "@ink-2",
+         "size": 13,
+         "lh": 1.45,
+         "m": [
+          6,
+          0,
+          14,
+          0
+         ]
+        },
+        "runs": [
+         {
+          "text": "25 minutes of focus, then 5 off."
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n8",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          6,
+          6
+         ],
+         "m": [
+          0,
+          0,
+          16,
+          0
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n9",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n10",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n11",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n12",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n14",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n15",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0,
+           "h": 6,
+           "overflow": "hidden",
+           "r": [
+            9999,
+            9999,
+            9999,
+            9999
+           ],
+           "bg": "@raised-2"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n16",
+            "s": {
+             "w": "0%",
+             "h": "full",
+             "r": [
+              9999,
+              9999,
+              9999,
+              9999
+             ],
+             "bg": "@apricot"
+            },
+            "c": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@button-ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@button",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "opacity": 0.9
+           },
+           "pressed": {
+            "opacity": 0.8
+           }
+          },
+          "runs": [
+           {
+            "text": "Start"
+           }
+          ],
+          "press": {
+           "handler": "h0"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n20",
+          "s": {
+           "dir": "row",
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "c": [
+           {
+            "t": "icon",
+            "id": "n21",
+            "name": "bell",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                6,
+                8
+               ],
+               [
+                "C",
+                6,
+                4.686,
+                8.686,
+                2,
+                12,
+                2
+               ],
+               [
+                "C",
+                15.314,
+                2,
+                18,
+                4.686,
+                18,
+                8
+               ],
+               [
+                "C",
+                18,
+                15,
+                21,
+                17,
+                21,
+                17
+               ],
+               [
+                "L",
+                3,
+                17
+               ],
+               [
+                "C",
+                3,
+                17,
+                6,
+                15,
+                6,
+                8
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10.3,
+                21
+               ],
+               [
+                "C",
+                10.641,
+                21.62,
+                11.292,
+                22.005,
+                12,
+                22.005
+               ],
+               [
+                "C",
+                12.708,
+                22.005,
+                13.359,
+                21.62,
+                13.7,
+                21
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           },
+           {
+            "t": "text",
+            "id": "n22",
+            "runs": [
+             {
+              "text": "Plan at 09:00"
+             }
+            ]
+           }
+          ],
+          "press": {
+           "handler": "h1"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "phase": "idle",
+    "round": 1,
+    "ends": 0,
+    "now": 1796334547423,
+    "plan": false
+   }
+  }
+ },
+ {
   "name": "receipt",
   "view": {
    "v": 1,
@@ -78164,7 +78746,7 @@
  {
   "name": "weather-live",
   "view": {
-   "v": 2,
+   "v": 1,
    "title": "Voss",
    "width": "fit",
    "actions": [],
@@ -78184,26 +78766,11 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-03T21:00:00+01:00",
-      "day": "Thursday",
-      "hour": 21,
-      "temp": -4.0,
-      "feels": -9.2,
-      "precip": 1.6,
-      "snow": 1.6,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 100,
-      "symbol": "heavysnow",
-      "icon": "cloud-snow",
-      "now": true
-     },
-     {
       "time": "2026-12-03T22:00:00+01:00",
       "day": "Thursday",
       "hour": 22,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78211,14 +78778,14 @@
       "cloud": 40,
       "symbol": "clearsky_night",
       "icon": "moon",
-      "now": false
+      "now": true
      },
      {
       "time": "2026-12-03T23:00:00+01:00",
       "day": "Thursday",
       "hour": 23,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78232,8 +78799,8 @@
       "time": "2026-12-04T00:00:00+01:00",
       "day": "Friday",
       "hour": 0,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78247,8 +78814,8 @@
       "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
       "hour": 1,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78262,8 +78829,8 @@
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78277,8 +78844,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78292,8 +78859,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78307,8 +78874,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78322,8 +78889,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78337,8 +78904,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78352,8 +78919,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78367,8 +78934,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78382,8 +78949,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78397,8 +78964,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78412,8 +78979,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78427,8 +78994,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78442,8 +79009,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78457,8 +79024,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78472,8 +79039,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78487,8 +79054,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78502,8 +79069,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78517,8 +79084,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78532,8 +79099,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78547,8 +79114,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78562,8 +79129,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78577,8 +79144,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78592,8 +79159,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78607,8 +79174,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78622,8 +79189,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78637,8 +79204,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78652,8 +79219,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78667,8 +79234,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78682,8 +79249,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78697,8 +79264,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78712,8 +79279,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78727,8 +79294,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78742,8 +79309,8 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78757,8 +79324,8 @@
       "time": "2026-12-05T11:00:00+01:00",
       "day": "Saturday",
       "hour": 11,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78772,8 +79339,8 @@
       "time": "2026-12-05T12:00:00+01:00",
       "day": "Saturday",
       "hour": 12,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78787,8 +79354,8 @@
       "time": "2026-12-05T13:00:00+01:00",
       "day": "Saturday",
       "hour": 13,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -78802,8 +79369,8 @@
       "time": "2026-12-05T14:00:00+01:00",
       "day": "Saturday",
       "hour": 14,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78817,8 +79384,8 @@
       "time": "2026-12-05T15:00:00+01:00",
       "day": "Saturday",
       "hour": 15,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78832,8 +79399,8 @@
       "time": "2026-12-05T16:00:00+01:00",
       "day": "Saturday",
       "hour": 16,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78847,8 +79414,8 @@
       "time": "2026-12-05T17:00:00+01:00",
       "day": "Saturday",
       "hour": 17,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78862,8 +79429,8 @@
       "time": "2026-12-05T18:00:00+01:00",
       "day": "Saturday",
       "hour": 18,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78877,8 +79444,8 @@
       "time": "2026-12-05T19:00:00+01:00",
       "day": "Saturday",
       "hour": 19,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -78892,6 +79459,21 @@
       "time": "2026-12-05T20:00:00+01:00",
       "day": "Saturday",
       "hour": 20,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 1.6,
+      "snow": 1.6,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 100,
+      "symbol": "heavysnow",
+      "icon": "cloud-snow",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T21:00:00+01:00",
+      "day": "Saturday",
+      "hour": 21,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 1.6,
@@ -78950,82 +79532,8 @@
       },
       "c": [
        {
-        "t": "particles",
-        "id": "n2",
-        "s": {
-         "pos": "abs",
-         "inset": [
-          0,
-          0,
-          0,
-          0
-         ]
-        },
-        "emit": {
-         "count": 80,
-         "rate": 26,
-         "x": [
-          0,
-          1
-         ],
-         "y": [
-          -0.04,
-          -0.04
-         ],
-         "angle": [
-          80,
-          100
-         ],
-         "speed": [
-          45,
-          110
-         ],
-         "gravity": [
-          0,
-          0
-         ],
-         "wind": [
-          0,
-          0
-         ],
-         "drag": [
-          0,
-          0
-         ],
-         "wobble": [
-          3,
-          9
-         ],
-         "spin": [
-          0,
-          0
-         ],
-         "life": [
-          6,
-          8
-         ],
-         "size": [
-          3,
-          7
-         ],
-         "fade": [
-          0.15,
-          0.15
-         ],
-         "shape": [
-          "circle"
-         ],
-         "colors": [
-          "#ffffff",
-          "#ffffffb0",
-          "#ffffff70"
-         ],
-         "shrink": false
-        }
-       },
-       {
         "t": "box",
-        "id": "n3",
+        "id": "n2",
         "s": {
          "display": "flex",
          "dir": "col",
@@ -79044,7 +79552,7 @@
         "c": [
          {
           "t": "box",
-          "id": "n4",
+          "id": "n3",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -79054,7 +79562,7 @@
           "c": [
            {
             "t": "box",
-            "id": "n5",
+            "id": "n4",
             "s": {
              "display": "flex",
              "dir": "col"
@@ -79062,7 +79570,7 @@
             "c": [
              {
               "t": "text",
-              "id": "n6",
+              "id": "n5",
               "s": {
                "opacity": 0.8,
                "size": 13,
@@ -79076,7 +79584,7 @@
              },
              {
               "t": "text",
-              "id": "n7",
+              "id": "n6",
               "s": {
                "size": 48,
                "weight": 600,
@@ -79093,180 +79601,64 @@
            },
            {
             "t": "icon",
-            "id": "n8",
-            "name": "cloud-snow",
+            "id": "n7",
+            "name": "moon",
             "ops": [
              {
               "op": "path",
               "d": [
                [
                 "M",
-                4,
-                14.899
-               ],
-               [
-                "C",
-                1.965,
-                12.82,
-                1.428,
-                9.699,
-                2.652,
-                7.059
-               ],
-               [
-                "C",
-                3.875,
-                4.419,
-                6.604,
-                2.812,
-                9.506,
-                3.021
-               ],
-               [
-                "C",
-                12.408,
-                3.23,
-                14.878,
-                5.212,
-                15.71,
-                8
-               ],
-               [
-                "L",
-                17.5,
-                8
-               ],
-               [
-                "C",
-                19.482,
-                8,
-                21.231,
-                9.297,
-                21.807,
-                11.194
-               ],
-               [
-                "C",
-                22.382,
-                13.091,
-                21.648,
-                15.141,
-                20,
-                16.242
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                15
-               ],
-               [
-                "L",
-                8.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                8,
-                19
-               ],
-               [
-                "L",
-                8.01,
-                19
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
                 12,
-                17
+                3
                ],
                [
-                "L",
-                12.01,
-                17
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
+                "C",
+                9.515,
+                5.485,
+                9.515,
+                9.515,
+                12,
+                12
+               ],
                [
-                "M",
+                "C",
+                14.485,
+                14.485,
+                18.515,
+                14.485,
+                21,
+                12
+               ],
+               [
+                "C",
+                21,
+                16.971,
+                16.971,
+                21,
                 12,
                 21
                ],
                [
-                "L",
-                12.01,
-                21
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                15
+                "C",
+                7.029,
+                21,
+                3,
+                16.971,
+                3,
+                12
                ],
                [
-                "L",
-                16.01,
-                15
-               ]
-              ],
-              "stroke": "current",
-              "sw": 2,
-              "cap": "round",
-              "join": "round"
-             },
-             {
-              "op": "path",
-              "d": [
-               [
-                "M",
-                16,
-                19
+                "C",
+                3,
+                7.029,
+                7.029,
+                3,
+                12,
+                3
                ],
                [
-                "L",
-                16.01,
-                19
+                "Z"
                ]
               ],
               "stroke": "current",
@@ -79281,20 +79673,20 @@
          },
          {
           "t": "text",
-          "id": "n9",
+          "id": "n8",
           "s": {
            "size": 13,
            "lh": 1.45
           },
           "runs": [
            {
-            "text": "Snow from 21:00, about 2 cm."
+            "text": "Snow from Friday 14:00, about 13 cm."
            }
           ]
          },
          {
           "t": "box",
-          "id": "n10",
+          "id": "n9",
           "s": {
            "display": "flex",
            "dir": "row",
@@ -79306,7 +79698,7 @@
           "c": [
            {
             "t": "box",
-            "id": "n11",
+            "id": "n10",
             "s": {
              "display": "flex",
              "dir": "col",
@@ -79319,20 +79711,20 @@
             "c": [
              {
               "t": "text",
-              "id": "n12",
+              "id": "n11",
               "s": {
                "opacity": 0.8,
                "num": "tabular"
               },
               "runs": [
                {
-                "text": "00"
+                "text": "01"
                }
               ]
              },
              {
               "t": "icon",
-              "id": "n13",
+              "id": "n12",
               "name": "moon",
               "ops": [
                {
@@ -79401,7 +79793,7 @@
              },
              {
               "t": "text",
-              "id": "n14",
+              "id": "n13",
               "s": {
                "num": "tabular"
               },
@@ -79415,7 +79807,7 @@
            },
            {
             "t": "box",
-            "id": "n15",
+            "id": "n14",
             "s": {
              "display": "flex",
              "dir": "col",
@@ -79428,20 +79820,20 @@
             "c": [
              {
               "t": "text",
-              "id": "n16",
+              "id": "n15",
               "s": {
                "opacity": 0.8,
                "num": "tabular"
               },
               "runs": [
                {
-                "text": "03"
+                "text": "04"
                }
               ]
              },
              {
               "t": "icon",
-              "id": "n17",
+              "id": "n16",
               "name": "moon",
               "ops": [
                {
@@ -79510,7 +79902,7 @@
              },
              {
               "t": "text",
-              "id": "n18",
+              "id": "n17",
               "s": {
                "num": "tabular"
               },
@@ -79524,7 +79916,7 @@
            },
            {
             "t": "box",
-            "id": "n19",
+            "id": "n18",
             "s": {
              "display": "flex",
              "dir": "col",
@@ -79537,20 +79929,20 @@
             "c": [
              {
               "t": "text",
-              "id": "n20",
+              "id": "n19",
               "s": {
                "opacity": 0.8,
                "num": "tabular"
               },
               "runs": [
                {
-                "text": "06"
+                "text": "07"
                }
               ]
              },
              {
               "t": "icon",
-              "id": "n21",
+              "id": "n20",
               "name": "moon",
               "ops": [
                {
@@ -79619,7 +80011,7 @@
              },
              {
               "t": "text",
-              "id": "n22",
+              "id": "n21",
               "s": {
                "num": "tabular"
               },
@@ -79633,7 +80025,7 @@
            },
            {
             "t": "box",
-            "id": "n23",
+            "id": "n22",
             "s": {
              "display": "flex",
              "dir": "col",
@@ -79646,20 +80038,20 @@
             "c": [
              {
               "t": "text",
-              "id": "n24",
+              "id": "n23",
               "s": {
                "opacity": 0.8,
                "num": "tabular"
               },
               "runs": [
                {
-                "text": "09"
+                "text": "10"
                }
               ]
              },
              {
               "t": "icon",
-              "id": "n25",
+              "id": "n24",
               "name": "cloud",
               "ops": [
                {
@@ -79738,7 +80130,7 @@
              },
              {
               "t": "text",
-              "id": "n26",
+              "id": "n25",
               "s": {
                "num": "tabular"
               },
@@ -79754,7 +80146,7 @@
          },
          {
           "t": "text",
-          "id": "n27",
+          "id": "n26",
           "s": {
            "opacity": 0.6,
            "size": 12,
