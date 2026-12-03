@@ -2249,6 +2249,7 @@ mod tests {
             font_family: Some(SharedString::from(MONO)),
             font_size_scale: None,
             code_style: None,
+            size_scale: None,
         };
         let items = vec![
             MeasureItem::Text {
@@ -2502,6 +2503,7 @@ mod tests {
                     font_family: Some(MONO.into()),
                     font_size_scale: Some(0.875),
                     code_style: Some(code_style.clone()),
+                    size_scale: None,
                     style: HighlightStyle {
                         background_color: Some(gpui::green()),
                         ..Default::default()

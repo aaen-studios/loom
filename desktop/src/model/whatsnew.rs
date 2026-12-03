@@ -24,6 +24,36 @@ pub struct Release {
     pub intro: String,
     /// Each area of its notes, in order.
     pub sections: Vec<Section>,
+    /// Thanks: a row for each person outside loom its notes credit, by name.
+    pub thanks: Vec<Thanks>,
+}
+
+/// One person's row in a release's Thanks (shared/credits.calx): their picture, or their
+/// initial without one, and their name and what they did, Markdown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thanks {
+    /// `@login`, or a name for someone without a GitHub account.
+    pub name: String,
+    pub initial: String,
+    /// The row's words: the name in bold, then what they did, with links.
+    pub markdown: String,
+    /// Their GitHub picture's file, or empty.
+    pub avatar: Vec<u8>,
+}
+
+impl Thanks {
+    fn of(v: &Value) -> Thanks {
+        use base64::Engine as _;
+        let avatar = base64::engine::general_purpose::STANDARD
+            .decode(s(v, "avatar"))
+            .unwrap_or_default();
+        Thanks {
+            name: s(v, "name"),
+            initial: s(v, "initial"),
+            markdown: s(v, "markdown"),
+            avatar,
+        }
+    }
 }
 
 /// One area of a release's notes.
@@ -70,12 +100,18 @@ impl Release {
             .and_then(Value::as_array)
             .map(|a| a.iter().map(Section::of).collect())
             .unwrap_or_default();
+        let thanks = v
+            .get("thanks")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(Thanks::of).collect())
+            .unwrap_or_default();
         Release {
             version: s(v, "version"),
             date: v.get("date").and_then(Value::as_i64).unwrap_or(0),
             url: s(v, "url"),
             intro: s(v, "intro"),
             sections,
+            thanks,
         }
     }
 }
@@ -298,6 +334,32 @@ mod tests {
             "- **One each.** A container.\n  - Watch it."
         );
         assert_eq!(r.sections[2].markdown, "Thanks.");
+        assert!(r.thanks.is_empty());
+    }
+
+    #[test]
+    fn thanks_has_a_row_for_each_person() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "welcome", "device": "d_1", "whatsnew": [{
+            "version": "0.6.1", "date": 2, "url": "", "intro": "",
+            "sections": [{"title": "Fixes", "markdown": "- **A crash.** Gone. <small>[@TrygveDev](https://github.com/TrygveDev) · [#482](https://github.com/aaen-studios/loom/issues/482)</small>"}],
+            "thanks": [
+                {"name": "Anna Berg", "initial": "A", "markdown": "**Anna Berg** reported “A crash”."},
+                {"name": "@TrygveDev", "initial": "T", "login": "TrygveDev", "url": "https://github.com/TrygveDev",
+                 "avatar": "iVBORw0KGgo=", "markdown": "**[@TrygveDev](https://github.com/TrygveDev)** reported [#482](https://github.com/aaen-studios/loom/issues/482)."}
+            ]
+        }]}));
+        let t = &m.whatsnew.shown()[0].thanks;
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            (t[0].name.as_str(), t[0].initial.as_str()),
+            ("Anna Berg", "A")
+        );
+        assert!(t[0].avatar.is_empty());
+        assert_eq!(&t[1].avatar[..4], b"\x89PNG");
+        assert!(t[1]
+            .markdown
+            .ends_with("reported [#482](https://github.com/aaen-studios/loom/issues/482)."));
     }
 
     #[test]

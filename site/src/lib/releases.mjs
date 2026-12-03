@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { marked } from 'marked';
+import { render, thanks } from './credits.mjs';
 import { GITHUB } from './site.mjs';
 
 const API = 'https://api.github.com/repos/aaen-studios/loom/releases?per_page=100';
@@ -77,7 +78,9 @@ function kept(version) {
 
 /**
  * A release's notes as HTML. The notes open with the release's title, which the page already
- * shows, so that line goes, and so does the link to its commits that GitHub adds.
+ * shows, so that line goes, and so does the link to its commits that GitHub adds. Its credits
+ * are drawn as the apps draw them (./credits.mjs): a tag at the end of each credited entry,
+ * and Thanks at the end.
  * @param {string} body
  * @param {string} title
  */
@@ -88,7 +91,8 @@ function notes(body, title) {
 		.split('\n')
 		.filter((l) => !/^\*\*Full Changelog\*\*/.test(l.trim()));
 	if (lines[0]?.trim().replace(/^#\s+/, '') === title.trim()) lines.shift();
-	return /** @type {string} */ (marked.parse(lines.join('\n').trim(), { async: false }));
+	const drawn = render(lines.join('\n').trim());
+	return /** @type {string} */ (marked.parse(drawn.markdown, { async: false })) + thanks(drawn.people);
 }
 
 /** @param {number} bytes */

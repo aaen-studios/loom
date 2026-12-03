@@ -227,6 +227,11 @@ fn inline_html_mark(name: &str, attrs: &str) -> Option<TextMark> {
             .unwrap_or_else(super::html::default_mark_color);
             TextMark::default().highlight(color)
         }
+        // loom: smaller and quieter text, as What's new draws an entry's credits.
+        "small" => TextMark {
+            small: true,
+            ..TextMark::default()
+        },
         // loom: a span with its own color and weight.
         "span" => {
             let styles = inline_html_attr(attrs, "style").unwrap_or("");
@@ -457,6 +462,13 @@ fn push_merged(
         .marks(marks)
         .source_segments(source_segments);
     let len = node.text.len();
+    // loom: a link inside `<small>` is small too, so it's drawn in the muted color,
+    // though its mark is a mark of its own under the run's.
+    if new_mark.small {
+        for (_, mark) in &mut node.marks {
+            mark.small = true;
+        }
+    }
     if let Some(last) = node.marks.last_mut()
         && last.0.start == 0
         && last.0.end == len
@@ -1557,6 +1569,36 @@ mod tests {
         let start = code_text.find(selected_text).expect("selected MDX code");
         code.set_selection(start..start + selected_text.len());
         document.selected_source_range()
+    }
+
+    // loom: every mark inside `<small>` is small, the links' too, so they're drawn
+    // muted.
+    #[test]
+    fn links_in_small_are_small() {
+        let mut cx = NodeContext::default();
+        let document = parse(
+            "Fixed. <small>[@TrygveDev](https://github.com/TrygveDev) · [#482](https://github.com/aaen-studios/loom/issues/482)</small>",
+            &mut cx,
+        )
+        .unwrap();
+        let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+            panic!("expected a paragraph");
+        };
+        assert_eq!(paragraph.text(), "Fixed. @TrygveDev · #482");
+        let small = paragraph
+            .children
+            .iter()
+            .find(|node| node.text.contains("@TrygveDev"))
+            .expect("the small run");
+        let links = small.marks.iter().filter(|(_, mark)| mark.link.is_some()).count();
+        assert_eq!(links, 2);
+        assert!(small.marks.iter().all(|(_, mark)| mark.small));
+        let plain = paragraph
+            .children
+            .iter()
+            .find(|node| node.text.starts_with("Fixed."))
+            .expect("the words before it");
+        assert!(plain.marks.iter().all(|(_, mark)| !mark.small));
     }
 
     #[test]
