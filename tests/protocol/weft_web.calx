@@ -88,7 +88,7 @@ let rev = 0;
 const root = document.getElementById("v");
 function view(v) {
   return { id: "view_1", rev, logic: true, tree: { t: "box", id: "n0", s: { dir: "col", gap: 8 }, c: [
-    { t: "input", id: "n1", kind: "range", min: 0, max: 100, step: 1, value: v, on: "h1" },
+    Object.assign({ t: "input", id: "n1", kind: "range", min: 0, max: 100, step: 1, value: v }, window.dropOn ? {} : { on: "h1" }),
     { t: "text", id: "n2", runs: [{ text: "Value " + v }] } ] } };
 }
 const opts = { onPress(press, value) {
@@ -101,7 +101,7 @@ const opts = { onPress(press, value) {
   }, 20);
   return true;
 } };
-window.start = (frames) => { window.sent = []; window.useFrame = frames; rev = 0; root.__weft = null; weft.render(view(10), root, opts); return true; };
+window.start = (frames) => { window.sent = []; window.useFrame = frames; window.dropOn = false; rev = 0; root.__weft = null; weft.render(view(10), root, opts); return true; };
 window.along = (f) => { const r = root.querySelector('input[type="range"]').getBoundingClientRect(); return [r.left + 2 + (r.width - 4) * f, r.top + r.height / 2]; };
 // The chart's bars, the filled paths (a goal is a line).
 window.bars = () => [...document.querySelectorAll("#c svg path")].filter((p) => p.style.fill && p.style.fill !== "none");
@@ -162,6 +162,33 @@ fn run(tab: mut Tab) ! Error {
         if last < 85 or not words.contains("Value {last}") or int_at(got.copy(), "views") != some(1) { eprintln("it said: {said}") }
         try check(last >= 85 and words.contains("Value {last}") and int_at(got, "views") == some(1), "and the view shows what came back, drawn once")
     }
+
+    // --- A range whose answer drops its handler mid-drag says nothing more ---
+    _ = try tab.eval(String("start(false) && (window.dropOn = true)"))
+    try tab.mouse("moved", String("along(0.1)"))
+    try tab.mouse("pressed", String("along(0.1)"))
+    wait_ms(60)
+    for g in ["3", "5", "7"] {
+        try tab.mouse("moved", "along(0.{g})")
+        wait_ms(80)
+    }
+    let dropped = try tab.eval(String("window.sent.length"))
+    try tab.mouse("released", String("along(0.7)"))
+    wait_ms(100)
+    if dropped != Json.Int(1) { eprintln("it sent {dropped}") }
+    try see(dropped == Json.Int(1), "a range drawn again without its handler mid-drag sends nothing more")
+
+    // --- A range held lets go when the window loses focus, its let-go missed ---
+    _ = try tab.eval(String("start(false)"))
+    try tab.mouse("moved", String("along(0.2)"))
+    try tab.mouse("pressed", String("along(0.2)"))
+    wait_ms(60)
+    let holding = try tab.eval(String("document.getElementById('v').__weft.state.held"))
+    _ = try tab.eval(String("window.dispatchEvent(new Event('blur')) && document.getElementById('v').__weft.state.held"))
+    let after = try tab.eval(String("document.getElementById('v').__weft.state.held"))
+    try tab.mouse("released", String("along(0.2)"))
+    wait_ms(60)
+    try see(holding == Json.Str(String("n1")) and after == Json.Null, "a range held lets go when the window loses focus")
 
     // --- A frame's changes, and a stale one ---
     let ops = try tab.eval(String(#"(() => { const r = document.getElementById('v'); const at = r.__weft.view.rev; return [weft.frame(r, {rev: at + 1, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Changed'}]}]}), r.textContent, weft.frame(r, {rev: at + 2, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Stale'}]}]}), r.textContent, weft.frame(r, {rev: at, tree: {t: 'text', id: 'x', runs: []}}), r.textContent]; })()"#))

@@ -949,8 +949,9 @@ pub const SCRIPT: str = ###"
 
   // What a field's handler hears as it changes, or, for a field a view keeps, what the
   // instance is sent to keep: text at most every 50 ms. A field kept through a redraw
-  // (transplant) sends to the handler the newest tree names.
+  // (transplant) sends to the handler the newest tree names, and nothing once it names none.
   function onChange(n, cx) {
+    cx.state.fields[n.id] = typeof n.on === "string" && n.on ? n.on : null;
     let timer = 0, last = 0;
     return (value, now) => {
       cx.state.values[n.id] = value;
@@ -959,7 +960,11 @@ pub const SCRIPT: str = ###"
       const send = () => {
         last = Date.now();
         timer = 0;
-        if (press.handler && typeof cx.state.fields[n.id] === "string") press.handler = cx.state.fields[n.id];
+        if (press.handler) {
+          const h = cx.state.fields[n.id];
+          if (h === null) return;
+          if (typeof h === "string") press.handler = h;
+        }
         emit(cx.state.cx || cx, press, cx.state.values[n.id], n.id);
       };
       clearTimeout(timer);
@@ -976,7 +981,6 @@ pub const SCRIPT: str = ###"
     apply(el, decls(s, cx));
     const kind = typeof n.kind === "string" ? n.kind : "text";
     const changed = onChange(n, cx);
-    if (typeof n.on === "string") cx.state.fields[n.id] = n.on;
     const now = n.id in cx.state.values ? cx.state.values[n.id] : kind === "checkbox" ? n.value === true || n.value === "true" : n.value === undefined || n.value === null ? "" : String(n.value);
     let f;
     if (kind === "area") {
@@ -1965,6 +1969,8 @@ pub const SCRIPT: str = ###"
   // elsewhere or press Escape: to the node pressed last with a key handler, or its
   // nearest one above. The page keeps its own shortcuts, and typing in a field.
   function keyable(container, state) {
+    if (container.__weftKeys) return;
+    container.__weftKeys = true;
     container.addEventListener(
       "pointerdown",
       (e) => {
@@ -2620,15 +2626,19 @@ pub const SCRIPT: str = ###"
   // ---- A range held through a redraw.
 
   // A range pressed is held until the pointer lets go.
+  // A let-go that never reaches the page, as when its window loses focus mid-drag, lets go
+  // at the next press anywhere or the window's blur.
   function hold(state, id) {
     state.held = id;
+    const ends = ["pointerup", "pointercancel", "pointerdown"];
     const go = () => {
       if (state.held === id) state.held = null;
-      window.removeEventListener("pointerup", go, true);
-      window.removeEventListener("pointercancel", go, true);
+      for (const e of ends) window.removeEventListener(e, go, true);
+      window.removeEventListener("blur", go);
     };
-    window.addEventListener("pointerup", go, true);
-    window.addEventListener("pointercancel", go, true);
+    for (const e of ends) window.addEventListener(e, go, true);
+    // The window's own blur, not its elements' (which don't bubble).
+    window.addEventListener("blur", go);
   }
 
   // The range held in the view drawn in `root`, and the view's element, or null.
@@ -2763,7 +2773,10 @@ pub const SCRIPT: str = ###"
     // moved into it around the range.
     let aside = null;
     if (held) {
+      // One left by a drawing that failed goes first.
+      for (const old of root.querySelectorAll(":scope > [data-weft-aside]")) old.remove();
       aside = div();
+      aside.setAttribute("data-weft-aside", "");
       aside.style.cssText = `position:absolute;left:0;top:0;width:${room}px;visibility:hidden;pointer-events:none`;
       aside.appendChild(container);
       root.appendChild(aside);
@@ -2815,6 +2828,8 @@ pub const SCRIPT: str = ###"
       if (transplant(held, container, state.held)) {
         cx.container = held.container;
         aside.remove();
+        // The kept view hears keys once it has nodes that take them.
+        if (Object.keys(state.keyed).length) keyable(held.container, state);
       } else root.replaceChildren(container);
     }
     syncSound(view, cx.container, cx);
