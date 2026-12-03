@@ -23,7 +23,8 @@ pub const SCRIPT: str = ###"
 //     A range being dragged keeps its drag through the view drawn again.
 //     opts.drums  where loom's drums are (design/sounds/weft/): a folder's address, or
 //       {kick: url, …}. Without it a view's drums are silent.
-//     opts.sound  false: the view plays no sound.
+//     opts.sound  false: the view plays no sound, and nothing for its sounds is set up or
+//       fetched (loom.rip).
 //     opts.message  the message the view is in, which its `view.sound` frames name.
 //     opts.live  for a page where someone can act on a live view (PLAN.md, "Live views"):
 //       its line under the view, from `view.live`, as the apps draw it, its controls
@@ -2515,9 +2516,18 @@ pub const SCRIPT: str = ###"
   // A view drawn: its sounds and sequencers as it has them now. A change plays from the
   // next step; a sequencer that starts playing starts its bar. Only the view's `playing`
   // turning true starts it (`asked`), so one that doesn't loop plays once a start.
+  // With opts.sound false nothing is set up: no audio, nothing fetched, a press starts nothing.
   function syncSound(view, container, cx) {
     if (typeof view.id !== "string") return;
     const key = deckKey(cx.opts.message, view.id);
+    if (cx.opts.sound === false) {
+      const d = AUDIO.decks.get(key);
+      if (d) {
+        d.opts = cx.opts;
+        regate();
+      }
+      return;
+    }
     const has = (view.sounds && typeof view.sounds === "object") || (view.seqs && typeof view.seqs === "object");
     if (!has && !AUDIO.decks.has(key)) return;
     const d = deckOf(key);
