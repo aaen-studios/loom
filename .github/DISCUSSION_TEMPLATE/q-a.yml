@@ -1,0 +1,18 @@
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: loom version
+      description: Click the server's name at the bottom of the sidebar.
+      placeholder: "0.6.1"
+  - type: input
+    id: where
+    attributes:
+      label: Where loom runs
+      placeholder: Windows app, Linux server, Docker, …

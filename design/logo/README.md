@@ -13,6 +13,7 @@ The mark is **the knot**: one thread with a loop that crosses itself, the same k
 | [`app-light.ico`](app-light.ico) | The Windows icon: the light app icon at 16, 24, 32, 48, 64, 128 and 256 px. It's loom.exe's first icon, the one Explorer shows. |
 | [`app.ico`](app.ico) | The dark app icon at the same sizes, loom.exe's second. |
 | [`wordmark.svg`](wordmark.svg) | The wordmark, "loom" in Geist SemiBold with its tracking, as outlined paths in `currentColor`, for places without Geist. `calx scripts/wordmark.calx` makes it. |
+| [`banner-light.svg`](banner-light.svg), [`banner-dark.svg`](banner-dark.svg) | The mark and the wordmark side by side, as loom.rip's heading sets them, in ink for light backgrounds and in `#ededee` for dark ones. The README's top. |
 | [`loom.icon`](loom.icon) | The Mac icon for macOS 26 and later, as Icon Composer keeps it: white with the mark in ink, and in dark mode near black with the mark in light. macOS makes its tinted look from it. `scripts/mac.calx` compiles it with actool into the app's `Assets.car`. |
 | [`app-light.icns`](app-light.icns) | The light Mac icon: the light app icon inset on Apple's grid (824 of 1024 px, with room for the shadow macOS adds), 16 to 1024 px. Older macOS shows it. |
 | [`app.icns`](app.icns) | The dark Mac icon, the same way. |

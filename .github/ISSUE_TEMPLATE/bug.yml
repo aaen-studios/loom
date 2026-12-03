@@ -1,0 +1,56 @@
+name: Bug
+description: Something in loom doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: |
+        1. Open an agent's chat
+        2. …
+  - type: input
+    id: version
+    attributes:
+      label: loom version
+      description: Click the server's name at the bottom of the sidebar.
+      placeholder: "0.6.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Windows app
+        - Mac app
+        - iPhone app
+        - Server on Linux
+        - Server in Docker
+        - Server on macOS or Windows
+        - loom.rip
+    validations:
+      required: true
+  - type: input
+    id: program
+    attributes:
+      label: Agent program
+      placeholder: Claude Code, Codex, …
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots or logs
+      description: Leave out keys, tokens and anything else secret.
