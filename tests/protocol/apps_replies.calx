@@ -12,7 +12,8 @@ module tests.protocol.apps_replies
 // app, and Biscuit's reply, the app on its own and app.changed all have it
 // (LOO-642). The person saves one of Juniper's views as an app from its menu
 // (app.save), and a reply action in an app on its own is their message in the
-// chat it was saved in (LOO-638, LOO-640).
+// chat it was saved in (LOO-638, LOO-640), unless it's a form with a field that
+// isn't right (LOO-662).
 //
 //     calx tests/protocol/apps_replies.calx
 import std.fs
@@ -34,6 +35,20 @@ const PACKING: str = #"<view id="packing" title="Packing list"><data name="items
 const NOTE: str = #"<view id="note" title="Note pad"><text>Milk, eggs</text></view>"#
 
 const DINNER: str = #"<view id="dinner" title="Dinner" actions="reply"><row><button action="reply" value="Tacos">Tacos</button></row></view>"#
+
+const RSVP: str = #"<view id="rsvp" title="RSVP" actions="reply"><form action="reply"><input type="email" name="Email" required /><button type="submit">Send</button></form></view>"#
+
+// The id of the first node in `tree` that's a form, or "" for none.
+fn form_of(tree: Json) -> String {
+    if at(tree.copy(), "form") != Json.Null { return str_at(tree, "id") ?? String() }
+    if let Json.Array(kids) = at(tree, "c") {
+        for k in kids {
+            let f = form_of(k.copy())
+            if f.len() > 0 { return f }
+        }
+    }
+    return String()
+}
 
 // The picture a view shows by address: GET /avatar.jpg.
 struct Pictures {
@@ -269,6 +284,18 @@ fn run(i: Instance, pictures: String) ! Error {
     try see(str_at(at(replied.copy(), "value"), "conversation") == some(chat_j.copy()), "a reply in an app on its own goes to the chat it was saved in, which it names", "{replied}")
     let answered = try reply_in(mut desk, chat_j.copy())
     try see(str_at(answered, "conversation") == some(chat_j.copy()), "and its agent answers it there", String())
+
+    // --- A form's reply in an app on its own is checked first (LOO-662) ---
+    let rsvp = try call(mut desk, chat_j.copy(), "m_8", "show_view", Obj.new().s("source", String(RSVP)).done())
+    let rsvp_form = form_of(at(view_in(rsvp.copy()), "tree"))
+    _ = try desk.cmd("s_5", "app.save", Obj.new().s("message", str_at(rsvp, "id") ?? String()).s("view", String("rsvp")).s("name", String("RSVP")).done())
+    let empty = Obj.new().s("Email", String()).done()
+    let checked = try desk.cmd("v_2", "view.action", Obj.new().s("app", String("RSVP")).s("action", String("reply")).s("value", String("Email: ")).s("node", rsvp_form.copy()).j("values", empty).done())
+    var told = Json.Null
+    for f in desk.frames {
+        if str_at(f.copy(), "t") == some(String("view.invalid")) { told = f.copy() }
+    }
+    try see(rsvp_form.len() > 0 and str_at(at(checked.copy(), "error"), "code") == some(String("invalid")) and str_at(told.copy(), "app") == some(String("RSVP")) and "{at(told.copy(), "errors")}".contains("Fill this in"), "a form's reply in an app on its own with a field that isn't right sends nothing, and gets view.invalid by the app", "{checked} {told}")
     desk.close()
 }
 

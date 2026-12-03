@@ -20,25 +20,14 @@ Contents:
 
 - **The apps still hold no logic.** A view's script runs on the instance. What has to be smooth or exact runs in the apps as data they play, the way they already play keyframes: transitions, springs, keyframes, particles, a sequencer's clock and its sounds. The apps never run a view's code.
 - **Logic can tick at the display's rate** (`requestAnimationFrame`), for what's a simulation rather than an animation: a game's physics, Life. Its drawings go out as deltas that aren't kept ([weft-spec.md, "Logic"](weft-spec.md#logic)).
-- **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
+- **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is, or a date range, a radio or check list, or a table that changes. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
 - **Desktop, iPhone and web alike.** Every area lands in `desktop/src/weft/`, `ios/Loom/Weft/` and `design/weft.js` together, with a gallery example in `design/weft/gallery/` that recreates its scene from the video.
 
 ## Motion
 
 Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views); transitions, `layout`, springs, entrances, exits, `stagger`, `key` and keyframes on boxes in [weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion).
 
-### Motion inside drawings
-
-- **An svg part or a canvas group can move.** An svg element with an animation, an entrance, a 3D turn or a transition is drawn as a group, and its `push` op carries `anim`, `enter`, `tr` and `tf`, with `origin`, the point it turns and scales about, in the drawing's space: its own box's middle unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`). Keyframes that change a path (`d`, `draw`, `fill`, `stroke`, `hue`, `alpha`) change every path in the group.
-- **Canvas** gains `{"op": "group", "ops": [...], "anim", "enter", "origin", "tf", "blur", "blend", "alpha", "shadow"}`, which the instance flattens into `push`, its ops and `pop`.
-- **Stroke draw-in.** `draw` (0 to 1) on a path op draws that much of its length, from its start; `animate-draw` takes it from 0 to 1. The apps measure a path's length as they flatten it.
-- **Morphing.** Keyframes may give an svg path's `d`. The instance turns each into the same commands (all cubics, each subpath split into as many pieces as the longest needs), so the apps only blend numbers; two paths with different numbers of subpaths are refused, with the line.
-
-### 3D
-
-- `rotate-x-N`, `rotate-y-N` (and negative, and `[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px), `backface-hidden`. A `perspective-…` on a box applies to its children that turn in 3D, as CSS's does. IR: `tf` gains `rx`, `ry` (degrees), `tz` (pixels) and `persp` (pixels, 0 for none), and `backface: false`.
-- **Boxes** turn in 3D on all three apps: the web by CSS, the iPhone with `rotation3DEffect`, the desktop through a transform its renderer applies to everything a box paints.
-- **Inside a drawing** groups nest in 3D (as `transform-style: preserve-3d`): each `push` composes a 4 × 4 matrix and the apps project every point with the drawing's perspective, culling a path that faces away when `backface-hidden`. That's how a cube turns. The desktop draws a drawing in 3D on the CPU, as it draws effects.
+Motion inside drawings, draw-in, morphing and 3D in drawings have landed: [weft-spec.md, "Motion in a drawing"](weft-spec.md#motion-in-a-drawing) and [weft-ir.md, "Motion in drawings"](weft-ir.md#motion-in-drawings). Boxes turning in 3D are in [weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion).
 
 ### Reduced motion and off screen
 

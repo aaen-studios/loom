@@ -1,0 +1,4 @@
+<view title="Groceries">
+  <data name="items" table="groceries" write />
+  <table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery", "Dry goods"]}} add="Add an item" delete />
+</view>

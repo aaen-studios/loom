@@ -19,6 +19,8 @@ import shared.weft.draw
 import shared.weft.chart
 import shared.weft.templates
 import shared.weft.sound
+import shared.weft.fields as wf
+import std.regex.{Regex}
 
 // The Weft a view is written in (docs/weft-ir.md, "Versions"): 1, or 2 for one
 // that draws what only Weft 2 draws.
@@ -48,7 +50,7 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
 const REFUSED: str = "iframe object embed style link meta template dialog frame frameset noscript"
 
 struct B {
@@ -94,10 +96,12 @@ struct B {
     keep: bool
     // How many <audio> and <video> it has.
     media: i64
+    // The view's keyframes as the tree has them, for the drawings they morph.
+    keyframes: Json
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, media: 0 }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, media: 0, keyframes: Json.Null }
 }
 
 impl B {
@@ -298,6 +302,25 @@ pub fn class_style(classes: String) -> Json {
     var o = Obj.new()
     for (k, v) in base {
         o = put(o, k.copy(), v.copy())
+    }
+    return o.done()
+}
+
+// A drawing part's classes as `class_style` gives them, with what moves it as
+// the tree has it: `anim`, `enter`, `tr` and `tf`.
+pub fn class_draw_style(classes: String) -> Json {
+    var st = Styles.new()
+    var ignore = List<String>()
+    apply(classes, mut st, 0, mut ignore)
+    let base = st.by[""].copy()
+    let done = finish(base.copy())
+    var o = Obj.new()
+    for (k, v) in base {
+        o = put(o, k.copy(), v.copy())
+    }
+    for k in ["anim", "enter", "tr", "tf"] {
+        _ = o.m.remove(String(k))
+        if let v = done.get(String(k)) { o = o.j(k, v) }
     }
     return o.done()
 }
@@ -979,7 +1002,9 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
     if name == "scroll" { return String(if a_str(el, "dir") == some(String("x")) { "flex flex-row overflow-x-auto" } else { "flex flex-col overflow-y-auto" }) }
     if name == "divider" or name == "hr" { return String(if ctx.dir == "row" { "w-px self-stretch bg-line shrink-0" } else { "h-px w-full bg-line shrink-0" }) }
     if name == "summary" { return String("font-medium") }
-    if name == "input" or name == "select" or name == "textarea" { return String("h-[34px] px-3 rounded-input border border-line-strong bg-bg text-sm text-ink") }
+    // Radio and a select that picks several are columns of choices, not a field's box.
+    if name == "radio" or (name == "select" and flag(el.copy(), "multiple")) { return String("flex flex-col gap-2 text-sm text-ink") }
+    if name == "input" or name == "select" or name == "textarea" { return String("h-[34px] px-3 rounded-input border border-line-strong bg-bg text-sm text-ink invalid:border-bad") }
     if name == "button" {
         let variant = a_str(el.copy(), "variant") ?? String("secondary")
         let shape = "inline-flex items-center justify-center gap-1.5 px-3 h-[34px] rounded-button text-sm font-medium transition-colors shrink-0 disabled:opacity-50"
@@ -1000,6 +1025,48 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
     if name == "td" { return String("px-3 py-2 border-b border-line") }
     if name == "table" { return String("w-full") }
     return String()
+}
+
+// What a form checks of a field before it's sent (docs/weft-spec.md, "Forms"):
+// whether it must be filled in, its least and most characters, the pattern its
+// words match, and its own words for what's wrong. Null when it says none. Its
+// `min`, `max` and `step` are its own fields, checked too.
+fn check_of(b: mut B, el: Json) -> Json {
+    var c = Obj.new()
+    var any = false
+    if flag(el.copy(), "required") {
+        c = c.b("required", true)
+        any = true
+    }
+    let least = a_num(el.copy(), "minlength")
+    let most = a_num(el.copy(), "maxlength")
+    if least != none or most != none {
+        let l = if let x = least { Json.Int(i64.saturate(x).max(0)) } else { Json.Null }
+        let m = if let x = most { Json.Int(i64.saturate(x).max(0)) } else { Json.Null }
+        if let x = least {
+            if let y = most {
+                if x > y { b.problem(el.copy(), "minlength is {i64.saturate(x)} and maxlength {i64.saturate(y)}: the least can't be more than the most") }
+            }
+        }
+        c = c.j("len", Json.Array([l, m]))
+        any = true
+    }
+    if let p = a_str(el.copy(), "pattern") {
+        match Regex.new(p.copy()) {
+            ok(_) => {
+                c = c.s("pattern", p)
+                any = true
+            },
+            err(e) => b.problem(el.copy(), "pattern=\"{p}\" isn't a pattern: {e}"),
+        }
+    }
+    if let e = a_str(el.copy(), "error") {
+        if e.trim().len() > 0 {
+            c = c.s("error", e.trim().copy())
+            any = true
+        }
+    }
+    return if any { c.done() } else { Json.Null }
 }
 
 fn press_of(b: mut B, el: Json) -> Json? {
@@ -1094,7 +1161,7 @@ fn label_row(el: Json, sty: Sty, kids: List<Json>) -> Json? {
         fields += 1
         last = i
         let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
-        if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") { grows = true }
+        if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area email tel url ".contains(" {kind} ") { grows = true }
     }
     if fields == 0 or last + 1 >= kids.len() { return none }
     let classes = "{a_str(el.copy(), "class") ?? String()} {a_str(el.copy(), "className") ?? String()}"
@@ -1107,8 +1174,9 @@ fn label_row(el: Json, sty: Sty, kids: List<Json>) -> Json? {
     for (i, k) in kids.enumerate() {
         if is_field(k.copy()) {
             let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
-            let wide = if kind == "number" or kind == "time" { 96i64 } else if kind == "date" { 128i64 } else { 0i64 }
-            if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") {
+            let ranged = (k.get(String("range")) ?? Json.Null) == Json.Bool(true)
+            let wide = if kind == "number" or kind == "time" { 96i64 } else if kind == "date" and ranged { 232i64 } else if kind == "date" or kind == "month" { 150i64 } else if kind == "datetime" { 200i64 } else { 0i64 }
+            if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area email tel url ".contains(" {kind} ") {
                 laid.push(with_style(k.copy(), Obj.new().i("grow", 1).i("minw", 0).done()))
             } else if wide > 0 {
                 laid.push(with_style(k.copy(), Obj.new().i("w", wide).i("shrink", 0).done()))
@@ -1427,8 +1495,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     } else if name == "input" and a_str(el.copy(), "type") == some(String("file")) {
         built = file_input(mut b, el.copy(), sty)
     } else if name == "input" or name == "textarea" {
-        let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
-        if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color, search or file") }
+        let typed = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
+        // HTML's name for a date and a time is the tree's `datetime`.
+        let kind = if typed == "datetime-local" { String("datetime") } else { typed.copy() }
+        if not wf.KINDS.contains(" {kind} ") or (kind == "datetime" and typed != "datetime-local") { b.problem(el.copy(), "input type=\"{typed}\" isn't one. It's text, number, range, checkbox, date, time, datetime-local, month, color, search, email, tel, url or file") }
         var s = sty.s.copy()
         if kind == "range" or kind == "checkbox" or kind == "color" {
             // Their look is the app's own control's.
@@ -1437,15 +1507,55 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             s = set_field(s, "h", Json.Str(String("auto")))
             s = set_field(s, "p", Json.Array([Json.Int(8), Json.Int(12), Json.Int(8), Json.Int(12)]))
         }
-        var n = Obj.new().s("t", String("input")).j("s", s).s("kind", if kind == "email" or kind == "url" { String("text") } else { kind })
+        var n = Obj.new().s("t", String("input")).j("s", s).s("kind", kind.copy())
+        // Its variants, `invalid:` among them; a slider's and a check box's look is the app's own.
+        if sty.v != Json.Null and kind != "range" and kind != "checkbox" { n = n.j("v", sty.v.copy()) }
         for k in ["name", "placeholder"] {
             if let v = a_str(el.copy(), k) { n = n.s(k, v) }
         }
-        if let v = a_json(el.copy(), "value") { n = n.j("value", v) } else if name == "textarea" { n = n.s("value", dedent(raw_text(el.copy()))) }
+        // A date, a time or a month is ISO's, whatever the app shows; a date with
+        // `range` is a stay's two days, `{from, to}`.
+        let dated = wf.DATES.contains(" {kind} ")
+        let ranged = flag(el.copy(), "range")
+        if ranged and kind != "date" { b.problem(el.copy(), String("range goes on a date: <input type=\"date\" range name=\"stay\" />, for a slider use type=\"range\"")) }
+        if let v = a_json(el.copy(), "value") {
+            if ranged and kind == "date" {
+                if v != Json.Null {
+                    match wf.range_of(v.copy()) {
+                        some((from, to)) => {
+                            for end in [from, to] {
+                                if end.len() > 0 and not wf.iso(kind.copy(), end.copy()) { b.problem(el.copy(), "\"{end}\" isn't a date: write it as 2026-12-19") }
+                            }
+                        },
+                        none => b.problem(el.copy(), String("a date range's value is its two days: value=\{\{\"from\": \"2026-12-19\", \"to\": \"2026-12-22\"\}\}")),
+                    }
+                }
+            } else if dated {
+                if let given = v.as_str() {
+                    if given.len() > 0 and not wf.iso(kind.copy(), given.copy()) { b.problem(el.copy(), "value=\"{given}\" isn't a {if kind == "datetime" { String("date and time") } else { kind.copy() }}: write it as {wf.shape(kind.copy())}") }
+                }
+            }
+            n = n.j("value", v)
+        } else if name == "textarea" {
+            n = n.s("value", dedent(raw_text(el.copy())))
+        }
+        if ranged and kind == "date" { n = n.b("range", true) }
         if has(el.copy(), "checked") { n = n.b("value", flag(el.copy(), "checked")) }
-        for k in ["min", "max", "step", "rows"] {
+        // The least and the most: numbers, or for a date or a time, ISO's.
+        for k in ["min", "max"] {
+            if dated {
+                if let v = a_str(el.copy(), k) {
+                    if wf.iso(kind.copy(), v.copy()) { n = n.s(k, v) } else { b.problem(el.copy(), "{k}=\"{v}\" isn't a {if kind == "datetime" { String("date and time") } else { kind.copy() }}: write it as {wf.shape(kind.copy())}") }
+                }
+            } else if let v = a_num(el.copy(), k) {
+                n = n.j(k, num(v))
+            }
+        }
+        for k in ["step", "rows"] {
             if let v = a_num(el.copy(), k) { n = n.j(k, num(v)) }
         }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let f = a_str(el.copy(), "filter") {
             if let v = found(b.filters.copy(), f.copy()) {
                 if v != Json.Null { n = n.j("value", v) }
@@ -1454,7 +1564,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         }
         if let h = handler_of(el.copy(), ["onInput", "onChange"]) { n = n.s("on", h) }
         built = n.done()
-    } else if name == "select" or name == "segmented" {
+    } else if name == "select" or name == "segmented" or name == "radio" {
         var options = List<Json>()
         for k in kids_of(el.copy()) {
             if k.get(String("el")) == none { continue }
@@ -1467,10 +1577,30 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             options.push(Obj.new().j("value", value).s("label", label).done())
         }
         if options.len() == 0 { b.problem(el.copy(), "<{name}> needs <option>s") }
+        // A select that picks several is a column of check boxes, its value a list;
+        // radio is a column of choices, none picked until one is.
+        let several = name == "select" and flag(el.copy(), "multiple")
+        let style = if name == "segmented" { "segmented" } else if name == "radio" { "radio" } else if several { "checks" } else { "menu" }
         let s = if name == "segmented" { Obj.new().done() } else { sty.s.copy() }
-        var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(if name == "segmented" { "segmented" } else { "menu" })).j("options", Json.Array(options.copy()))
+        var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(style)).j("options", Json.Array(options.copy()))
+        if sty.v != Json.Null and name != "segmented" { n = n.j("v", sty.v.copy()) }
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
-        n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
+        if several {
+            let v = a_json(el.copy(), "value") ?? Json.Array(List<Json>())
+            match v {
+                Json.Array(_) => n = n.j("value", v),
+                _ => {
+                    b.problem(el.copy(), String("a select that picks several has a list for its value: value=\{[\"Vegetarian\"]\}"))
+                    n = n.j("value", Json.Array(List<Json>()))
+                },
+            }
+        } else if name == "radio" {
+            n = n.j("value", a_json(el.copy(), "value") ?? Json.Null)
+        } else {
+            n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
+        }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let f = a_str(el.copy(), "filter") {
             // It shows what it filters by now.
             if let v = found(b.filters.copy(), f.copy()) {
@@ -1485,10 +1615,12 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         inline_runs(mut b, mut runs, Obj.new().s("el", String("span")).j("k", Json.Array(kids_of(el.copy()))).done(), Obj.new().done(), ctx.copy_ctx())
         var n = node("toggle", sty).j("value", Json.Bool(has(el.copy(), "on") and a_json(el.copy(), "on") != some(Json.Bool(false)))).j("runs", Json.Array(collapse(runs, false)))
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let h = handler_of(el.copy(), ["onToggle", "onChange"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "option" {
-        b.problem(el, String("<option> goes in a <select> or <segmented>"))
+        b.problem(el, String("<option> goes in a <select>, a <radio> or a <segmented>"))
         return List<Json>()
     } else if name == "tabs" {
         var titles = List<Json>()
@@ -1522,7 +1654,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let kids = build_kids(mut b, rest, Ctx { dir: String("block"), pre: false })
         built = node("details", sty).j("summary", Json.Array(collapse(summary, false))).b("open", flag(el.copy(), "open")).j("c", Json.Array(kids)).done()
     } else if name == "svg" {
-        let (vb, drawn) = draw.svg(el.copy(), class_style)
+        let (vb, drawn) = draw.svg(el.copy(), class_draw_style, b.keyframes.copy())
         for p in drawn.problems {
             b.problems.push(p.copy())
         }
@@ -1542,7 +1674,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         built = n.done()
     } else if name == "canvas" {
         let commands = a_json(el.copy(), "draw") ?? Json.Array(List<Json>())
-        let drawn = draw.canvas(commands)
+        let drawn = draw.canvas(commands, class_draw_style, b.keyframes.copy())
         for p in drawn.problems {
             b.problem(el.copy(), p)
         }
@@ -2226,21 +2358,35 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
     // How it's sorted: as an app picked (view.filter), else as it says.
     var sorted = found_sort(b.sorts.copy(), tid.copy()) ?? String()
     if sorted.len() == 0 { sorted = a_str(el.copy(), "order") ?? String() }
+    var editing = Json.Null
     if let d = a_json(el.copy(), "data") {
         // Filled from data: columns="a b c" picks and orders its fields.
         var data_rows = Json.Null
-        if let name = d.as_str() { data_rows = found(b.data.copy(), name.copy()) ?? Json.Null } else { data_rows = d }
+        var bound = String()
+        if let name = d.as_str() {
+            data_rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            bound = name
+        } else {
+            data_rows = d
+        }
         let Json.Array(given) = data_rows else {
             b.problem(el.copy(), String("this table's data isn't a list of rows"))
             return out
         }
         var list = given.copy()
+        // Where each row drawn is in the data, which names a row without an `id`.
+        var places = List<usize>()
+        for (i, _) in given.enumerate() { places.push(i) }
         if sorted.len() > 0 {
             let (field, desc) = sort_of(sorted.copy())
             var keys = List<SortKey>()
             for (i, r) in given.enumerate() { keys.push(sort_key(r.get(field.copy()) ?? Json.Null, i)) }
             list = List<Json>()
-            for at_ in sorted_places(keys, desc) { list.push(given[at_].copy()) }
+            places = List<usize>()
+            for at_ in sorted_places(keys, desc) {
+                list.push(given[at_].copy())
+                places.push(at_)
+            }
         }
         var columns = (a_str(el.copy(), "columns") ?? String()).split_whitespace()
         if columns.len() == 0 and list.len() > 0 { columns = list[0].keys() }
@@ -2252,25 +2398,64 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
         }
         let th = styled(mut b, Obj.new().s("el", String("th")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("th"), Json.Null, Ctx { dir: String("block"), pre: false }))
         let td = styled(mut b, Obj.new().s("el", String("td")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("td"), Json.Null, Ctx { dir: String("block"), pre: false }))
+        // What the person can change in it, without a script (docs/weft-spec.md, "Tables").
+        let ed = edits_of(mut b, el.copy(), columns.copy(), bound, given.copy())
         var head = List<Json>()
         for c in columns.copy() {
             var cell = Obj.new().j("c", Json.Array([text_node(c.replace("_", " "))])).b("head", true).j("s", th.s.copy())
             if sortable.contains(c.copy()) { cell = cell.s("sort", c.copy()) }
+            if let k = ed.kinds.find(c.copy()) {
+                if k == "number" { cell = cell.j("s", set_field(th.s.copy(), "talign", Json.Str(String("right")))) }
+            }
             head.push(cell.done())
         }
+        if ed.delete { head.push(Obj.new().j("c", Json.Array(List<Json>())).b("head", true).j("s", th.s.copy()).done()) }
         rows.push(Obj.new().j("cells", Json.Array(head)).b("head", true).done())
         let most = i64.saturate(a_num(el.copy(), "limit") ?? 50.0)
         for (i, r) in list.enumerate() {
             if i64.saturate(f64.nearest(i)) >= most { break }
+            // A row is named by its `id`, as the binding gives it, or its place in the
+            // data, whatever order it's drawn in.
+            let row_id = r.get(String("id")) ?? Json.Int(i64.saturate(f64.nearest(places[i])))
+            // Its fields are named by the table, the row and the column, so a device that
+            // sorted or filtered the table changes the row it sees.
+            let row_key = if let s = row_id.as_str() { s } else { "{row_id}" }
             var cells = List<Json>()
             for c in columns.copy() {
                 let v = r.get(c.copy()) ?? Json.Null
+                if let kind = ed.kinds.find(c.copy()) {
+                    cells.push(edit_cell(ed.copy_edits(), td.s.copy(), c.copy(), kind.copy(), v, row_id.copy(), "{tid}.{row_key}.{c}"))
+                    continue
+                }
                 let words = if let s = v.as_str() { s } else if v == Json.Null { String() } else { "{v}" }
                 cells.push(Obj.new().j("c", Json.Array([text_node(words)])).j("s", td.s.copy()).done())
             }
+            if ed.delete { cells.push(delete_cell(ed.copy_edits(), td.s.copy(), row_id, "{tid}.{row_key}.x")) }
             rows.push(Obj.new().j("cells", Json.Array(cells)).done())
         }
-        cols = i64.saturate(f64.nearest(columns.len()))
+        // The empty row last, added once it's filled in.
+        if ed.add {
+            var cells = List<Json>()
+            var first = true
+            for c in columns.copy() {
+                if let kind = ed.kinds.find(c.copy()) {
+                    if kind != "checkbox" {
+                        var cell = edit_cell(ed.copy_edits(), td.s.copy(), c.copy(), kind.copy(), Json.Null, Json.Null, "{tid}.new.{c}")
+                        if first {
+                            cell = placeholder_in(cell, ed.add_words.copy())
+                            first = false
+                        }
+                        cells.push(cell)
+                        continue
+                    }
+                }
+                cells.push(Obj.new().j("c", Json.Array(List<Json>())).j("s", td.s.copy()).done())
+            }
+            if ed.delete { cells.push(Obj.new().j("c", Json.Array(List<Json>())).j("s", td.s.copy()).done()) }
+            rows.push(Obj.new().j("cells", Json.Array(cells)).b("adds", true).done())
+        }
+        cols = i64.saturate(f64.nearest(columns.len() + if ed.delete { 1usize } else { 0usize }))
+        editing = ed.node()
     } else {
         for part in kids_of(el.copy()) {
             let pn = name_of(part.copy())
@@ -2340,8 +2525,186 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
     let mins = column_mins(rows.copy(), cols, face_of(sty.s.copy(), Face { size: 14.0, weight: 400.0, mono: false }))
     var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows)).j("mins", mins).s("scroll", String("x")).s("_id", tid)
     if has(el.copy(), "sticky") { n = n.b("sticky", true) }
+    if editing != Json.Null { n = n.j("edit", editing) }
     out.push(n.done())
     return out
+}
+
+// What the person can change in a table filled from data (docs/weft-spec.md,
+// "Tables"): the columns it edits and the field each is, the shared table its
+// changes go to, or the handler its logic hears them by, and whether it adds and
+// deletes rows.
+struct Edits {
+    kinds: LinkedMap<String, String>
+    options: Json
+    table: String
+    handler: String
+    delete_handler: String
+    add: bool
+    delete: bool
+    add_words: String
+    confirm: String
+}
+
+impl Edits {
+    fn copy_edits(self) -> Edits {
+        return Edits { kinds: self.kinds.copy(), options: self.options.copy(), table: self.table.copy(), handler: self.handler.copy(), delete_handler: self.delete_handler.copy(), add: self.add, delete: self.delete, add_words: self.add_words.copy(), confirm: self.confirm.copy() }
+    }
+
+    // The table's `edit`: where its changes go, and whether it adds and deletes.
+    // Null for a table the person can't change.
+    fn node(self) -> Json {
+        if self.kinds.len() == 0 and not self.delete { return Json.Null }
+        var o = Obj.new()
+        if self.handler.len() > 0 { o = o.s("handler", self.handler.copy()) } else { o = o.s("table", self.table.copy()) }
+        return o.b("add", self.add).b("delete", self.delete).done()
+    }
+}
+
+// The field a column's values are: a check box for true and false, a number, a
+// date or a time as ISO writes them, or words.
+fn column_kind(c: String, rows: List<Json>) -> String {
+    var kind = String()
+    for r in rows {
+        let v = r.get(c.copy()) ?? Json.Null
+        var k = String("text")
+        match v.copy() {
+            Json.Null => k = String(),
+            Json.Bool(_) => k = String("checkbox"),
+            Json.Int(_) => k = String("number"),
+            Json.Float(_) => k = String("number"),
+            Json.Str(s) => {
+                if s.len() == 0 {
+                    k = String()
+                } else if wf.iso(String("date"), s.copy()) {
+                    k = String("date")
+                } else if wf.iso(String("time"), s.copy()) {
+                    k = String("time")
+                }
+            },
+            _ => {},
+        }
+        if k.len() == 0 { continue }
+        if kind.len() == 0 {
+            kind = k
+        } else if kind != k {
+            return String("text")
+        }
+    }
+    return if kind.len() == 0 { String("text") } else { kind }
+}
+
+fn edits_of(b: mut B, el: Json, columns: List<String>, bound: String, rows: List<Json>) -> Edits {
+    var e = Edits { kinds: LinkedMap<String, String>(), options: a_json(el.copy(), "options") ?? Json.Null, table: String(), handler: String(), delete_handler: String(), add: flag(el.copy(), "add"), delete: flag(el.copy(), "delete"), add_words: String("Add a row"), confirm: a_str(el.copy(), "confirm") ?? String() }
+    if let w = a_json(el.copy(), "add") {
+        if let s = w.as_str() {
+            if s.trim().len() > 0 and s != "true" { e.add_words = s.trim().copy() }
+        }
+    }
+    var named = List<String>()
+    if has(el.copy(), "edit") {
+        let said = a_str(el.copy(), "edit") ?? String()
+        named = if said.len() > 0 and said != "true" { said.split_whitespace() } else { columns.copy() }
+    }
+    if named.len() == 0 and not e.delete {
+        if e.add { b.problem(el.copy(), String("add fills in a new row's fields, so it needs edit: edit=\"item qty\" add")) }
+        e.add = false
+        return e
+    }
+    for c in named.copy() {
+        if not columns.contains(c.copy()) {
+            b.problem(el.copy(), "edit names {c}, which isn't one of its columns ({columns.join(" ")})")
+            continue
+        }
+        let picks = e.options.get(c.copy()) ?? Json.Null
+        e.kinds.insert(c.copy(), if picks != Json.Null { String("select") } else { column_kind(c.copy(), rows.copy()) })
+    }
+    if let Json.Object(m) = e.options.copy() {
+        for (k, v) in m {
+            if not named.contains(k.copy()) { b.problem(el.copy(), "options gives {k}'s, which edit doesn't name") }
+            match v {
+                Json.Array(_) => {},
+                _ => b.problem(el.copy(), "options gives each column a list of its choices: options=\{\{\"{k}\": [\"Fruit\", \"Dairy\"]\}\}"),
+            }
+        }
+    } else if e.options != Json.Null {
+        b.problem(el.copy(), String("options gives each column a list of its choices: options=\{\{\"aisle\": [\"Fruit\", \"Dairy\"]\}\}"))
+    }
+    // With logic, onEdit hears each change in place of the write.
+    if b.logic {
+        e.handler = handler_of(el.copy(), ["onEdit"]) ?? String()
+        e.delete_handler = handler_of(el.copy(), ["onDelete"]) ?? String()
+        if e.handler.len() > 0 or e.delete_handler.len() > 0 {
+            if e.delete and e.delete_handler.len() == 0 { b.problem(el.copy(), String("with onEdit, a table that deletes hears it by onDelete=\{(row) => …\}")) }
+            // Its cells' changes go to onEdit alone, never to onDelete.
+            if e.handler.len() == 0 and e.kinds.len() > 0 { b.problem(el.copy(), String("with onDelete, a table whose cells change hears them by onEdit=\{(row, field, value) => …\}")) }
+            if e.handler.len() == 0 { e.handler = e.delete_handler.copy() }
+            return e
+        }
+    }
+    // Without, each change is the view's rows action on the table its data binds.
+    let binding = found(b.binds.copy(), bound.copy()) ?? Json.Null
+    let shared = (binding.get(String("table")) ?? Json.Null).as_str() ?? String()
+    if shared.len() == 0 or binding.get(String("write")) != some(Json.Bool(true)) {
+        let name = if bound.len() > 0 { bound.copy() } else { String("items") }
+        let or_logic = if b.logic { String(", or hears each change by onEdit") } else { String() }
+        b.problem(el.copy(), "a table the person changes writes the shared table its data binds: <data name=\"{name}\" table=\"…\" write />{or_logic}")
+        return e
+    }
+    e.table = shared
+    b.uses(el, String("rows"))
+    return e
+}
+
+// A cell of column `c` holding the field it's changed by, `v` in it, for row
+// `row` (null for the empty row that adds one), named `id`. The apps draw it as
+// its words until it's pressed.
+fn edit_cell(e: Edits, td: Json, c: String, kind: String, v: Json, row: Json, id: String) -> Json {
+    let edit = Obj.new().j("row", row).s("field", c.copy()).done()
+    var f = Json.Null
+    if kind == "select" {
+        var options = List<Json>()
+        if let Json.Array(picks) = e.options.get(c.copy()) ?? Json.Null {
+            for p in picks {
+                let label = if let s = p.as_str() { s } else { "{p}" }
+                options.push(Obj.new().j("value", p.copy()).s("label", label).done())
+            }
+        }
+        f = Obj.new().s("t", String("select")).s("style", String("menu")).j("options", Json.Array(options)).j("value", v).j("edit", edit).done()
+    } else if kind == "checkbox" {
+        f = Obj.new().s("t", String("input")).s("kind", kind).j("value", Json.Bool(v == Json.Bool(true))).j("edit", edit).done()
+    } else {
+        f = Obj.new().s("t", String("input")).s("kind", kind.copy()).j("value", if v == Json.Null { Json.Str(String()) } else { v.copy() }).j("edit", edit).done()
+    }
+    var s = td.copy()
+    if kind == "number" { s = set_field(s, "talign", Json.Str(String("right"))) }
+    return Obj.new().j("c", Json.Array([set_field(f, "_id", Json.Str(id.copy()))])).j("s", s).done()
+}
+
+// `cell`'s field with `words` as its placeholder.
+fn placeholder_in(cell: Json, words: String) -> Json {
+    let Json.Array(kids) = cell.get(String("c")) ?? Json.Null else return cell.copy()
+    var out = List<Json>()
+    for k in kids { out.push(set_field(k, "placeholder", Json.Str(words.copy()))) }
+    return set_field(cell, "c", Json.Array(out))
+}
+
+// The × that deletes row `row`: the view's rows action, asking first when the
+// table says `confirm`, or its logic's onDelete; named `id`.
+fn delete_cell(e: Edits, td: Json, row: Json, id: String) -> Json {
+    var press = Obj.new()
+    if e.delete_handler.len() > 0 {
+        press = press.s("handler", e.delete_handler.copy())
+    } else {
+        press = press.s("action", String("rows")).j("value", Obj.new().s("table", e.table.copy()).j("where", Obj.new().j("id", row.copy()).done()).b("delete", true).done())
+    }
+    if e.confirm.len() > 0 { press = press.s("confirm", e.confirm.copy()) }
+    let x = Obj.new().s("t", String("icon")).s("name", String("x")).i("size", 14).j("ops", Json.Array(draw.icon(String("x")) ?? List<Json>())).done()
+    let look = Obj.new().s("display", String("flex")).s("align", String("center")).s("justify", String("center")).i("w", 24).i("h", 24).j("r", Json.Array([Json.Int(6), Json.Int(6), Json.Int(6), Json.Int(6)])).s("fg", String("@ink-3")).j("opacity", Json.Float(0.45)).done()
+    let hover = Obj.new().j("hover", Obj.new().i("opacity", 1).s("bg", String("@hover")).done()).done()
+    let button = Obj.new().s("t", String("box")).s("_id", id.copy()).j("s", look).j("v", hover).s("label", String("Delete")).j("press", press.done()).j("edit", Obj.new().j("row", row).b("delete", true).done()).j("c", Json.Array([x])).done()
+    let s = set_field(set_field(td, "w", Json.Int(40)), "p", Json.Array([Json.Int(4), Json.Int(8), Json.Int(4), Json.Int(8)]))
+    return Obj.new().j("c", Json.Array([button])).j("s", s).done()
 }
 
 fn found_sort(m: LinkedMap<String, String>, k: String) -> String? {
@@ -2415,6 +2778,23 @@ fn longest_word(n: Json, f: Face) -> f64 {
         for k in kids {
             let w = longest_word(k, Face { size: nf.size, weight: nf.weight, mono: nf.mono }) + side_room(s.copy())
             if w > most { most = w }
+        }
+    }
+    // A cell's field: its words, or its choices' longest, with room for the box it
+    // becomes when pressed and a select's chevron; a check box, its square.
+    if n.get(String("edit")) != none {
+        let t = (n.get(String("t")) ?? Json.Null).as_str() ?? String()
+        if (n.get(String("kind")) ?? Json.Null).as_str() == some(String("checkbox")) { return most.max(16.0) }
+        var said = List<String>()
+        said.push(words_of(n.get(String("value")) ?? Json.Null))
+        said.push((n.get(String("placeholder")) ?? Json.Null).as_str() ?? String())
+        if let Json.Array(options) = n.get(String("options")) ?? Json.Null {
+            for o in options { said.push((o.get(String("label")) ?? Json.Null).as_str() ?? String()) }
+        }
+        for w in said {
+            let run = Obj.new().s("text", w).done()
+            let one = longest_word(Obj.new().j("runs", Json.Array([run])).done(), Face { size: nf.size, weight: nf.weight, mono: nf.mono }) + if t == "select" { 34.0 } else { 16.0 }
+            if one > most { most = one }
         }
     }
     return most
@@ -3492,6 +3872,8 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
             b.data.insert(k.copy(), v.copy())
         }
     }
+    // The keyframes first: a drawing's shapes are made like the paths they morph to.
+    if let k = a_json(root_el.copy(), "keyframes") { b.keyframes = keyframes(k, mut b, line(root_el.copy())) }
     // The data as its filters leave it, before anything shows it. What logic
     // draws is filtered by its own script.
     if not logic {
@@ -3565,7 +3947,7 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
-    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k, mut b, line(root_el.copy()))) }
+    if b.keyframes != Json.Null { view = view.j("keyframes", b.keyframes.copy()) }
     // What its fields are set to is kept as its state, without a script. What
     // logic drew keeps its state in its script.
     if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
@@ -3591,12 +3973,29 @@ struct Weight {
 fn weigh(n: Json, w: mut Weight) {
     let Json.Object(m) = n else return
     if let t = m.find(String("t")) {
-        if t.as_str() == some(String("draw")) {
+        let kind = t.as_str() ?? String()
+        if kind == "draw" {
             if let ops = m.find(String("ops")) {
                 if draw.needs_v2(ops) { w.v2 = true }
                 let (shapes, cells) = draw.weight_of(ops)
                 w.shapes += shapes
                 w.cells += cells
+            }
+        }
+        // A date range, a radio or check list, and a table the person changes need
+        // Weft 2 too: an older app would draw them as fields it can't fill in.
+        if kind == "input" {
+            if let r = m.find(String("range")) {
+                if r.as_bool() == some(true) { w.v2 = true }
+            }
+        } else if kind == "select" {
+            if let s = m.find(String("style")) {
+                let style = s.as_str() ?? String()
+                if style == "radio" or style == "checks" { w.v2 = true }
+            }
+        } else if kind == "table" {
+            if let e = m.find(String("edit")) {
+                if let Json.Object(_) = e { w.v2 = true }
             }
         }
     }
@@ -3613,13 +4012,17 @@ const KEYFRAME_PROPS: str = "opacity, scale, rotate, rx, ry, tz, tx, ty (or x, y
 
 // `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes: each name's
 // frames in order, each at a fraction from 0 to 1 with what it animates as the
-// tree has it (docs/weft-ir.md, "Keyframes"). What isn't one is told.
+// tree has it (docs/weft-ir.md, "Keyframes"). What isn't one is told. A path's
+// `d` in a drawing is made the same commands as the others' in its animation
+// (`morphed`).
 fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
     var out = Obj.new()
     if let Json.Object(m) = k {
         for (name, frames) in m {
             var ats = List<f64>()
             var styles = List<Json>()
+            // Each frame as it was named, for what's said about it.
+            var names = List<String>()
             if let Json.Object(fs) = frames.copy() {
                 for (at, style) in fs {
                     // "0%, 100%" is the same frame at each.
@@ -3636,12 +4039,14 @@ fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
                             i -= 1
                         }
                         ats.insert(i, t)
+                        names.insert(i, a.copy())
                         styles.insert(i, frame(name.copy(), a.copy(), style.copy(), mut b, at_line))
                     }
                 }
             } else if b.problems.len() < 30 {
                 b.problems.push("line {at_line}: keyframes \"{name}\" is its frames by when, as \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}")
             }
+            morphed(name.copy(), mut styles, names, mut b, at_line)
             var frames_out = List<Json>()
             for i in 0usize..ats.len() {
                 frames_out.push(Json.Array([num(ats[i]), styles[i].copy()]))
@@ -3652,6 +4057,37 @@ fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
         b.problems.push("line {at_line}: keyframes are by name, each its frames: keyframes=\{\{\"breathe\": \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}\}\}")
     }
     return out.done()
+}
+
+// The `d` of keyframes `name`'s frames (`styles`, named as `names`), each read as
+// a path's and made the same commands as the others' (`draw.morph`), so the apps
+// blend them number by number. What can't be read or made alike is said with the
+// view's line.
+fn morphed(name: String, styles: mut List<Json>, names: List<String>, b: mut B, at_line: i64) {
+    var shapes = List<List<Json>>()
+    var shaped = List<usize>()
+    for i in 0usize..styles.len() {
+        let d = (styles[i].get(String("d")) ?? Json.Null).as_str() else continue
+        if let cmds = draw.path(d) {
+            shapes.push(cmds)
+            shaped.push(i)
+        } else {
+            kf_tell(mut b, at_line, name.copy(), names[i].copy(), String("its d can't be read"))
+        }
+    }
+    if shapes.len() == 0 { return }
+    match draw.morph(shapes) {
+        ok(made) => {
+            for (j, d) in made.enumerate() {
+                let at = shaped[j]
+                styles[at] = set_field(styles[at].copy(), "d", Json.Array(d.copy()))
+            }
+        },
+        err(u) => {
+            let (first, other) = (names[shaped[0]].copy(), names[shaped[u.other]].copy())
+            b.problems.push(if u.open > 0 { "line {at_line}: keyframes \"{name}\" can't morph: its d's subpath {u.open} is closed with Z at one of {first} and {other} and open at the other. Close it at each or at none" } else { "line {at_line}: keyframes \"{name}\" can't morph: its d at {first} has {u.first_has} subpaths and at {other} {u.other_has}. Give each the same number" })
+        },
+    }
 }
 
 // A number in a keyframe, plain or as words with `unit` after it (`"12deg"`).
@@ -4440,4 +4876,90 @@ fn media_from_anywhere_else_is_a_mistake() {
     for _ in 0..9 { many = "{many}<audio src=\"loom:file/{sha}\" />" }
     let lots = build("{many}</view>", Json.Null, Json.Null)
     assert(lots.problems.len() == 1 and lots.problems[0].contains("8 <audio> and <video> at most"), "{lots.problems}")
+}
+
+@test
+fn dates_times_and_ranges_are_iso() {
+    let b = build(String(#"<view><input type="date" name="from" min="2026-12-01" /><input type="time" name="at" step="900" /><input type="datetime-local" name="when" /><input type="month" name="m" value="2026-12" /><input type="date" range name="stay" value={{"from": "2026-12-19", "to": "2026-12-22"}} /></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"datetime""#) and text.contains(#""kind":"month""#) and text.contains(#""min":"2026-12-01""#) and text.contains(#""range":true"#) and text.contains(#""step":900"#), text)
+    // A date range needs Weft 2; a single date doesn't.
+    assert(b.view.get(String("v")) == some(Json.Int(2)) and build(String(#"<view><input type="date" name="d" /></view>"#), Json.Null, Json.Null).view.get(String("v")) == some(Json.Int(1)), "{b.view.get(String("v"))}")
+    let bad = build(String(#"<view><input type="date" value="19.12.2026" /><input type="date" range value="2026-12-19" /><input type="number" range /><input type="week" /><input type="time" max="25:00" /></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.len() == 5, "{bad.problems}")
+    assert(bad.problems[0].contains("write it as 2026-12-19") and bad.problems[1].contains("from") and bad.problems[2].contains("range goes on a date"), "{bad.problems}")
+}
+
+@test
+fn fields_carry_what_a_form_checks() {
+    let b = build(String(#"<view><form action="agent"><input type="email" name="email" required /><input type="tel" name="phone" /><input name="code" pattern="[A-Z]{3}-\d{3}" error="Three letters, a dash and three digits" minlength="7" maxlength="7" /><radio name="room" required><option>Single</option><option>Double</option></radio><select name="diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><toggle name="terms" required>I agree</toggle><button type="submit">Book</button></form></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"email""#) and text.contains(#""kind":"tel""#) and text.contains(#""check":{"required":true}"#), text)
+    assert(text.contains(#""style":"radio""#) and text.contains(#""style":"checks""#) and text.contains(#""value":[]"#), text)
+    assert(text.contains(#""len":[7,7]"#) and text.contains(#""error":"Three letters, a dash and three digits""#), text)
+    let bad = build(String(#"<view><input pattern="(a" /><input minlength="5" maxlength="2" /><select multiple value="x"><option>x</option></select><text class="invalid:text-bad">x</text></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.len() == 3, "{bad.problems}")
+}
+
+@test
+fn a_tables_cells_change_its_shared_table() {
+    let rows = Obj.new().j("items", Json.Array([Obj.new().i("id", 1).s("item", String("Milk")).i("qty", 2).s("aisle", String("Dairy")).b("done", true).done(), Obj.new().i("id", 2).s("item", String("Bread")).i("qty", 1).s("aisle", String("Bakery")).b("done", false).done()])).done()
+    let src = String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item qty aisle done" edit="item qty aisle done" options={{"aisle": ["Fruit", "Dairy", "Bakery"]}} add="Add an item" delete confirm="Delete it?" /></view>"#)
+    let b = build(src, Json.Null, rows.copy())
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    // It writes through the rows action, which the view now has.
+    assert("{b.view.get(String("actions")) ?? Json.Null}".contains("rows"), text)
+    assert(text.contains(#""edit":{"table":"groceries","add":true,"delete":true}"#), text)
+    assert(text.contains(#""kind":"number","value":2,"edit":{"row":1,"field":"qty"}"#), text)
+    assert(text.contains(#""kind":"checkbox","value":true,"edit":{"row":1,"field":"done"}"#), text)
+    assert(text.contains(#""style":"menu""#) and text.contains(#""edit":{"row":2,"field":"aisle"}"#), text)
+    // The empty row adds one; each row's × deletes it, asking first.
+    assert(text.contains(#""edit":{"row":null,"field":"item"},"placeholder":"Add an item""#), text)
+    assert(text.contains(#""value":{"table":"groceries","where":{"id":2},"delete":true},"confirm":"Delete it?""#), text)
+    // Its fields are named by the row and the column, whatever order they're drawn in.
+    assert(text.contains(#""id":"t0.1.qty""#) and text.contains(#""id":"t0.2.x""#) and text.contains(#""id":"t0.new.item""#), text)
+    // Without write, or naming a column it hasn't, it's refused.
+    let reading = build(String(#"<view><data name="items" table="groceries" /><table data="items" columns="item" edit="item" /></view>"#), Json.Null, rows.copy())
+    assert(reading.problems.len() == 1 and reading.problems[0].contains("write"), "{reading.problems}")
+    let unknown = build(String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item" edit="price" /></view>"#), Json.Null, rows)
+    assert(unknown.problems.len() == 1 and unknown.problems[0].contains("price"), "{unknown.problems}")
+}
+
+@test
+fn drawings_move_morph_and_draw_in() {
+    let b = build(String(##"
+<view keyframes={{"sway": {"0%": {"d": "M0 50 L100 50"}, "100%": {"d": "M0 40 C30 20 70 60 100 40"}},
+  "glow": {"0%": {"stroke": "mint", "draw": 0}, "100%": {"stroke": "#ff0000", "draw": 1}}}}>
+  <svg viewBox="0 0 100 100" class="perspective-near">
+    <path d="M0 50 L100 50" stroke="currentColor" class="animate-[sway_4s_ease-in-out_infinite_alternate]" />
+    <g class="animate-[glow_2s] rotate-x-30 origin-top-left"><circle cx="20" cy="20" r="10" /></g>
+  </svg>
+  <canvas viewBox="0 0 10 10" draw={[{"op": "group", "class": "animate-spin", "ops": [{"op": "line", "x1": 0, "y1": 5, "x2": 10, "y2": 5, "stroke": "ink", "draw": 0.5}]}]} />
+</view>
+"##), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    // Each keyframe's d is made of the same commands: a line becomes a cubic.
+    assert(t.contains(##""sway":[[0,{"d":[["M",0,50],["C",33.333,50,66.667,50,100,50]]}],[1,{"d":[["M",0,40],["C",30,20,70,60,100,40]]}]]"##), t)
+    // Paints are colours, and draw is how much of the stroke there is.
+    assert(t.contains(##"[0,{"stroke":"@mint","draw":0}]"##) and t.contains(##"[1,{"stroke":"#ff0000","draw":1}]"##), t)
+    // A part that moves is a group, turned about its origin; the drawing keeps
+    // its perspective for the groups in it.
+    assert(t.contains(##""tf":{"persp":300}"##), t)
+    assert(t.contains(##""id":"g1","anim":{"name":"glow","ms":2000,"ease":"in-out","iter":1},"tf":{"rx":30},"origin":[10,10]"##), t)
+    assert(t.contains(##""anim":{"name":"spin","ms":1000,"ease":"linear","iter":"inf"},"id":"g0","origin":[5,5]"##) and t.contains(##""draw":0.5"##), t)
+    // Shapes with different numbers of subpaths can't morph: the view's line says so.
+    let wrong = build(String(##"
+<view keyframes={{"split": {"0%": {"d": "M0 0 L1 1"}, "50%": {"d": "M0 0 L1 1 M2 2 L3 3"}}, "odd": {"to": {"fill": "nope"}}, "shut": {"from": {"d": "M0 0 L1 1"}, "to": {"d": "M0 0 L1 1 L0 1 Z"}}}}>
+  <text>Hi</text>
+</view>
+"##), Json.Null, Json.Null)
+    assert(wrong.problems.len() == 3, "{wrong.problems}")
+    assert(wrong.problems[0].contains("line 1: keyframes \"split\" can't morph: its d at 0% has 1 subpaths and at 50% 2"), "{wrong.problems}")
+    assert(wrong.problems[1].contains("fill can't be \"nope\""), "{wrong.problems}")
+    // Nor can a subpath one closes and another leaves open.
+    assert(wrong.problems[2].contains("keyframes \"shut\" can't morph: its d's subpath 1 is closed with Z at one of from and to and open at the other"), "{wrong.problems}")
 }

@@ -45,6 +45,18 @@ extension Model {
             live[message] = blocks
         }
         if let newest { weft.changed[WeftState.key(message, id)] = newest }
+        // A form refused before it changed isn't shown refused again when its view is
+        // drawn afresh: the view on screen keeps what it took.
+        weft.invalid[WeftState.key(message, id)] = nil
+    }
+
+    /// A form sent from here that the instance refused (`view.invalid`): each wrong field's
+    /// words, which its view shows under them until they change.
+    func viewInvalid(_ f: JSON) {
+        weft.refusals += 1
+        let app = f["app"].text
+        let key = app.isEmpty ? WeftState.key(f["message"].text, f["view"].text) : "app \(app)"
+        weft.invalid[key] = WeftInvalid(seq: weft.refusals, f)
     }
 
     /// A message as read from the cache, with each view as its newest change left it, which
@@ -189,10 +201,11 @@ extension Model {
             return true
         }
         if id.hasPrefix("app.view_action") {
-            // `dropped` past 30 events a second, and a view whose logic stopped, which
-            // says so under it, are quiet.
+            // `dropped` past 30 events a second, a view whose logic stopped, which says
+            // so under it, and a form whose fields aren't right, which says so under
+            // them, are quiet.
             let code = f["error"]["code"].text
-            if !f["error"].isNull && code != "stopped" {
+            if !f["error"].isNull && code != "stopped" && code != "invalid" {
                 notice = f["error"]["message"].string ?? code
             }
             // A reply in the app open on its own went to the chat it was saved in, which

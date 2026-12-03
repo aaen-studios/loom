@@ -113,16 +113,18 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 
 ### Tables
 
-`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
+`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)), and can be changed in place ([Tables the person changes](#tables-the-person-changes)). `sticky` keeps its head in view in a `scroll`.
 
 ### Controls
 
 | Element | What it is |
 |---|---|
 | `button` | A button: `variant` is `primary` (filled), `secondary` (the default, outlined), `ghost` or `danger`; `action` and `value` say what it does ([Actions](#actions)); `onClick` in a view with logic; `disabled` |
-| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour |
+| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`, and the checks in [Forms](#forms). A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour. `email`, `tel` and `url` are words, with the iPhone's keyboard for each |
+| `input` for a date | `date`, `time`, `datetime-local` and `month` hold ISO's `2026-12-19`, `14:30`, `2026-12-19T14:30` and `2026-12`, whatever an app shows. `min` and `max` are the same, and `step` counts days for a date, seconds for a time (`step={900}`, quarter hours) and months for a month; the picker offers only what they allow. `range` on a `date` picks two days, its value `{from, to}`. The desktop and the iPhone show the date in the person's words ("Sat 19 Dec"). On the desktop a press opens a month under the field, Monday first, today marked, with the hours and minutes for a time, and a press outside closes it; typing works too. On the iPhone a press opens the system's calendar in a popover, its wheel for a time; the web has the browser's own, two for a range |
 | `textarea` | Text over several lines: `name`, `value`, `rows` |
-| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words |
+| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words. `multiple` makes it a list of check boxes, its value a list of the options ticked |
+| `radio` | A choice of one, each `option` a round mark with its words, one under the other: `name`, `value` |
 | `toggle` | A switch: `name`, `on` |
 | `segmented` | A choice of a few, side by side, as the app's settings have: `name`, `value`, `option`s |
 | `form` | Fields sent together: `action` (`reply` or `agent`) and a `button type="submit"`, as [Actions](#actions) says |
@@ -209,7 +211,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </col>
 ```
 
-**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
+**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once: [Motion in a drawing](#motion-in-a-drawing)). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
 
 ```html
 <view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}, "100%": {"scale": 1}}}}>
@@ -217,7 +219,7 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </view>
 ```
 
-`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke`; its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
+`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke` ([Motion in a drawing](#motion-in-a-drawing)); its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
 
 Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
 
@@ -227,7 +229,7 @@ On the desktop, a box's transform turns, scales and skews everything the box pai
 
 ### Variants
 
-A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
+A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `invalid:border-bad` (a field a form's check found wrong, until it's changed; [Forms](#forms)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
 
 ### Text classes
 
@@ -277,7 +279,9 @@ The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `po
 
 - `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`: `[x, y, w, h, …]`, `r`): many shapes in one command, with `fill` for all or `fills`, a colour each. A view draws up to 50,000 shapes this way.
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
-- `group` (`ops`, the commands inside): drawn as one layer with its own effects.
+- `group` (`ops`, the commands inside): drawn as one layer with its own effects. It moves with `class` (`animate-spin`, `rotate-y-45`, …) or `anim`, `enter`, `tr` and `tf` as the tree has them ([weft-ir.md, "Style"](weft-ir.md#style)), about `origin` (`[x, y]`, the middle of what's in it unless given), and `id` names it ([Motion in a drawing](#motion-in-a-drawing)).
+
+A shape with a stroke takes `draw`, how much of it is drawn from its start, 0 to 1.
 
 Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
 
@@ -295,6 +299,38 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 A drawing in a box with rounded corners (`rounded-…`) is cut to them on every app, as `overflow-hidden` would cut it on the web.
 
 The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
+
+### Motion in a drawing
+
+An svg's parts and a canvas's groups move as boxes do, played by the apps at the display's rate. A part with an animation, an entrance, a transition or a transform is drawn as a group of its own, turned and scaled about the middle of its own box unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`).
+
+```html
+<view keyframes={{"sway": {"100%": {"d": "M0 60 C40 30 80 90 120 60"}},
+                  "glow": {"0%": {"stroke": "mint"}, "50%": {"stroke": "sky"}, "100%": {"stroke": "mint"}}}}>
+  <svg viewBox="0 0 120 120" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round">
+    <g class="animate-[spin_6s_linear_infinite]"><circle cx="60" cy="20" r="6" /></g>
+    <path class="animate-[sway_3s_ease-in-out_infinite_alternate]" d="M0 60 C40 90 80 30 120 60" />
+    <g class="animate-[glow_4s_linear_infinite]"><path class="animate-draw" d="M10 100 H110" /></g>
+  </svg>
+</view>
+```
+
+- **Keyframes on a path** change its shape (`d`), how much of its stroke is drawn (`draw`), and its `fill` and `stroke`; on a `g`, every path in it, and its `opacity` the group's. A path in groups that both say one takes the nearest's.
+- **Draw-in.** `draw` from 0 to 1 draws that much of a stroke, along its length from its start; `animate-draw` draws a stroke in once, in 800 ms. Its fill is all there from the start.
+- **Morphing.** A path whose keyframes give `d` blends from shape to shape. Any paths morph into each other when they have as many subpaths: the instance makes them the same commands. A path's own `d` is where a keyframe without one starts or ends, so `{"100%": {"d": …}}` is enough. Paths with different numbers of subpaths, or with a subpath one closes (`Z`) and another doesn't, can't morph, and the view's line says so.
+- **3D.** `rotate-x-N`, `rotate-y-N` and `translate-z-N` turn a part in 3D, and `perspective-…` on the `svg` is how near the eye is, in the drawing's units, as CSS's. Groups turn inside groups that turn, as CSS's `transform-style: preserve-3d`, so a cube is six faces in a group that spins; `perspective-…` on a `g` is the perspective of what turns inside it. `backface-hidden` hides a part while it faces away. Nothing is sorted by depth: parts are drawn in their order, so a solid shape draws its far faces first, or is drawn in lines.
+- **When it starts.** A part's animation starts when it first shows and plays on as its view changes around it, known by its drawing and its `id` (an `svg` part's or a canvas group's, or its place among the drawing's parts that animate, enter or ease). Drawings are known by their place in the view, so keep a drawing in place and let its parts come and go (`<svg>{m === "X" && <path class="animate-draw" … />}</svg>`) for each to draw in when it comes, and again if it goes and comes back. Give a part an `id` when parts that animate before it come and go.
+
+```html
+<view keyframes={{"turn": {"from": {"ry": 0}, "to": {"ry": 360}}}}>
+  <svg viewBox="-100 -100 200 200" class="size-48 perspective-[240px]" fill="none" stroke="var(--accent)" stroke-width="3">
+    <g class="animate-[turn_6s_linear_infinite]">
+      <rect x="-50" y="-50" width="100" height="100" class="translate-z-[50px]" />
+      <rect x="-50" y="-50" width="100" height="100" class="-translate-z-[50px]" />
+    </g>
+  </svg>
+</view>
+```
 
 ### Particles
 
@@ -404,6 +440,21 @@ What a view can make happen outside itself is a short list, each declared on the
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
 
+### Forms
+
+```html
+<form action="reply">
+  <label>Email<input type="email" name="Email" required /></label>
+  <label>Coming<radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option></radio></label>
+  <label>Food<select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option></select></label>
+  <button type="submit" variant="primary">Send</button>
+</form>
+```
+
+- **Checks.** A field says what it must be: `required`, `minlength` and `maxlength` (in characters), `pattern` (a regular expression the whole value matches), and `min`, `max` and `step` for a number or a date. Its type is a check too: an `email` is an email address, a `tel` a phone number, a `url` an `http` or `https` address, a date one ISO writes, a pick one of its options. `error="…"` says what's wrong in the field's own words, in place of loom's ("Fill this in", "At least 3 characters").
+- **The instance checks a form before it goes**, sent with `reply` or `agent`, or to a script's `onSubmit`. If a field is wrong, nothing is sent: the device that sent it shows each wrong field's words under it, after an alert mark in the bad colour, and draws the field with its `invalid:` variant, a red border by default. The words go once the field changes. The agent hears nothing of it, and the person's other devices don't show it.
+- **A reply's lines** say a list as its picks, "Food: Vegetarian, Nut allergy", and a range as its two days, "Stay: 2026-12-19 – 2026-12-22".
+
 ### Answers
 
 A view without logic answers once ([PLAN.md](../PLAN.md#an-answer-stays-on-its-card)). A press of a `reply` button, or a form sent with `reply` or `agent`, is the person's answer, and the chat shows it in the view rather than as a message of theirs:
@@ -426,6 +477,19 @@ A view can show the person's data and change when it does, without waking the ag
 - **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`, by name, the rest staying), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, in its own chat or the agent's chat with the person, which is how a morning dashboard fills itself in.
 - **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
 - What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
+
+### Tables the person changes
+
+```html
+<data name="items" table="groceries" write />
+<table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery"]}} add="Add an item" delete confirm="Delete this item?" />
+```
+
+- `edit` lets the person change the columns it names (`edit="item qty"`), or every column. A cell shows its words until it's pressed, then the field its column takes: a list of choices for a column `options` gives them, a check box for true or false, which is written at once, a number, a date or a time for a column of them, and words for the rest.
+- **Keys go as a spreadsheet's.** Tab and Shift+Tab move across, Enter and the arrows down and up, Shift+Enter up, and Escape puts the cell back as it was. A change is written when the person leaves the cell or presses Enter.
+- `add` puts an empty row at the foot, its first cell saying `add`'s words ("Add a row" when it says none), and a change there adds a row. `delete` puts a quiet × at the end of each row, which deletes it; `confirm` asks first, as a button's does.
+- **Without logic**, a change is the view's `rows` action on the table its `<data>` binds, which needs `write`. **With logic**, `onEdit={(row, field, value) => …}` hears each change instead, and `onDelete={(row) => …}` each ×: `row` is the row itself, from the table's `data`, or null for the row that adds one. The script changes its state, and the table draws again.
+- A view whose table changes is Weft 2.
 
 ## Apps
 
@@ -591,7 +655,7 @@ Loom ships templates, each a component written in Weft (`shared/weft/templates.c
 | `Timeline` | Events down a line, each with its time, title, words and state | `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` |
 | `Steps` | Steps of a process, each done, going or waiting | `items`: each `{title, state, meta}`; or `data`, a `<data>`'s name |
 | `Kanban` | Columns of cards from a table, moved by `rows` | `data` (a `<data>` bound to a table with `write`), `status` (the field naming a card's column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field under it), `table` (the data's own table when left out) |
-| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`, `kind` being `text`, `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
+| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`, `kind` being `text`, `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
 | `Calendar` | A month or a week, with events on their days | `month` (`2026-12`) or `week` (a date in it), `events` (each `{date, title, time, tone}`), `today` (a date, marked), `title` (the month's name otherwise) |
 | `Gallery` | Pictures in a grid that open big | `items` (each `{src, alt, caption, href}`; one with `href` opens it in the person's browser when pressed), `cols` (3 across from `sm:`, 2 on a phone) |
 | `Receipt` | Lines, a total and who paid | `lines` (each `{qty, label, amount}`), `total`, `title`, `date`, `extras` (lines under the rest, as VAT or a tip: each `{label, amount}`), `paid` |

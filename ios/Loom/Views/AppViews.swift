@@ -102,7 +102,7 @@ struct AppSheet: View {
                         // Its own tree, or the instance's for what was picked in it here.
                         let (drawn, picked, until) = model.appShown(view)
                         let _ = lapsed
-                        WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked) { session.appAct($0) }
+                        WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, invalid: apps.open.flatMap { model.weft.invalid["app \($0.id)"] }) { session.appAct($0) }
                             .task(id: until) {
                                 guard let until else { return }
                                 try? await Task.sleep(for: .seconds(max(until.timeIntervalSinceNow, 0) + 0.02))

@@ -4,9 +4,11 @@
 //! holds it in types the renderer reads fast.
 
 pub mod audio;
+pub mod dates;
 pub mod draw;
 pub mod input;
 pub mod logic;
+mod motion;
 mod paint;
 pub mod particles;
 pub mod picks;
@@ -1645,8 +1647,12 @@ pub struct Key {
     pub hue: Option<f32>,
     /// A blur, in pixels, which the desktop doesn't draw on a box.
     pub blur: Option<f32>,
-    /// In a drawing: how much of a stroke is drawn, 0 to 1.
+    /// In a drawing: how much of a stroke is drawn, 0 to 1; a path's shape, made of the
+    /// same commands as the animation's others by the instance; its fill and stroke.
     pub draw: Option<f32>,
+    pub d: Option<Arc<Vec<Seg>>>,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
 }
 
 const KEY: Key = Key {
@@ -1669,6 +1675,9 @@ const KEY: Key = Key {
     hue: None,
     blur: None,
     draw: None,
+    d: None,
+    fill: None,
+    stroke: None,
 };
 
 /// loom's own animations, as Weft's web renderer has them (design/weft.js).
@@ -1903,6 +1912,11 @@ impl Key {
             hue: num(s, "hue"),
             blur: num(s, "blur"),
             draw: num(s, "draw").map(|d| d.clamp(0.0, 1.0)),
+            d: s.get("d")
+                .filter(|d| d.is_array())
+                .map(|d| Arc::new(segs(Some(d)))),
+            fill: color("fill"),
+            stroke: color("stroke"),
         })
     }
 }
@@ -2224,6 +2238,8 @@ pub enum Op {
         even: bool,
         alpha: f32,
         fx: Fx,
+        /// How much of its stroke is drawn, from its start, 0 to 1.
+        draw: f32,
     },
     Text {
         x: f32,
@@ -2273,13 +2289,60 @@ pub enum Op {
         fx: Fx,
     },
     /// A group: what's in it is moved by `m`, and with `alpha` and effects, drawn as
-    /// one layer.
+    /// one layer. One that moves has its `motion`, played each frame (`motion::frame`).
     Push {
         m: [f32; 6],
         alpha: f32,
         fx: Fx,
+        motion: Option<Arc<Motion>>,
     },
     Pop,
+}
+
+/// What moves a drawing's group (docs/weft-ir.md, "Drawings"): `id`, which names it
+/// for when it first showed and what it eased from; its animation, entrance and
+/// transition; and its transform, about `origin`, in the space its ops are in, its
+/// moves in that space's units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    pub id: String,
+    pub anim: Option<Anim>,
+    pub enter: Option<Enter>,
+    pub tr: Option<Tr>,
+    pub tf: Tf,
+    pub origin: [f32; 2],
+}
+
+impl Motion {
+    fn of(o: &Value) -> Option<Motion> {
+        let (anim, enter, tr) = (
+            o.get("anim").and_then(Anim::of),
+            o.get("enter").and_then(Enter::of),
+            o.get("tr").and_then(Tr::of),
+        );
+        let tf = o.get("tf").and_then(Tf::of);
+        if anim.is_none() && enter.is_none() && tr.is_none() && tf.is_none() {
+            return None;
+        }
+        let mut tf = tf.unwrap_or_default();
+        // A drawing's moves are numbers in its own units.
+        tf.tx = [
+            o.pointer("/tf/tx").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        tf.ty = [
+            o.pointer("/tf/ty").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        Some(Motion {
+            id: text(o, "id"),
+            anim,
+            enter,
+            tr,
+            tf,
+            origin: pair_or_one(o.get("origin")).unwrap_or([0.0, 0.0]),
+        })
+    }
 }
 
 impl Op {
@@ -2353,6 +2416,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         even: o.get("even").and_then(Value::as_bool) == Some(true),
                         alpha,
                         fx: Fx::of(o),
+                        draw: num(o, "draw").unwrap_or(1.0).clamp(0.0, 1.0),
                     },
                     "text" => Op::Text {
                         x: num(o, "x").unwrap_or(0.0),
@@ -2422,6 +2486,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                             },
                             alpha,
                             fx: Fx::of(o),
+                            motion: Motion::of(o).map(Arc::new),
                         }
                     }
                     "pop" => Op::Pop,
@@ -2571,6 +2636,77 @@ pub fn spans_least(mins: &[f32], at: usize, span: usize, gap: f32) -> f32 {
     taken.iter().sum::<f32>() + gap * taken.len().saturating_sub(1) as f32
 }
 
+/// A table the person changes (docs/weft-ir.md, "Tables"): each cell's change goes as
+/// the view's `rows` action, or, with logic, to its `onEdit`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableEdit {
+    /// The handler that hears each change in place of the write.
+    pub handler: Option<String>,
+}
+
+/// What a field in a table's cell changes: its row (its id, or null in the empty row
+/// that adds one) and its field; or, for a row's ×, the row it deletes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    pub row: Value,
+    pub field: Option<String>,
+    pub delete: bool,
+}
+
+impl Edit {
+    fn of(v: &Value) -> Option<Edit> {
+        let o = v.as_object()?;
+        Some(Edit {
+            row: o.get("row").cloned().unwrap_or(Value::Null),
+            field: o.get("field").and_then(Value::as_str).map(str::to_string),
+            delete: o.get("delete") == Some(&Value::Bool(true)),
+        })
+    }
+}
+
+/// The cell a table's keys go to from cell `id` of `grid` (each cell the person changes,
+/// by its field's node, column and row, in order): `step` across, the next or the one
+/// before, or down or up, the nearest in its column. None at an end.
+pub fn next_cell(grid: &[(String, usize, usize)], id: &str, step: (i32, i32)) -> Option<String> {
+    let i = grid.iter().position(|c| c.0 == id)?;
+    let (_, x, y) = &grid[i];
+    let (dx, dy) = step;
+    let found = if dx > 0 {
+        grid.get(i + 1)
+    } else if dx < 0 {
+        i.checked_sub(1).and_then(|j| grid.get(j))
+    } else if dy > 0 {
+        grid.iter().find(|c| c.2 > *y && c.1 == *x)
+    } else if dy < 0 {
+        grid.iter().rev().find(|c| c.2 < *y && c.1 == *x)
+    } else {
+        None
+    };
+    found.map(|c| c.0.clone())
+}
+
+/// A form the instance refused (protocol.md, "Views", `view.invalid`): each field that
+/// isn't right, by its node's id, with the words drawn under it until it changes;
+/// `seq` tells one refusal from the next.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Invalid {
+    pub seq: u64,
+    pub errors: HashMap<String, String>,
+}
+
+impl Invalid {
+    pub fn of(f: &Value, seq: u64) -> Invalid {
+        let errors = match f.get("errors") {
+            Some(Value::Object(o)) => o
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect(),
+            _ => HashMap::new(),
+        };
+        Invalid { seq, errors }
+    }
+}
+
 /// A table's row: its cells, each with what's in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
@@ -2605,6 +2741,8 @@ pub enum Kind {
         size: Option<f32>,
         /// Whether GPUI's paths can't draw it, so it's drawn on the CPU (`Op::rich`).
         rich: bool,
+        /// Whether a group in it moves, so it's worked out each frame (`motion::frame`).
+        moves: bool,
     },
     Chart(Arc<Chart>),
     Table {
@@ -2613,19 +2751,27 @@ pub enum Kind {
         /// Each column's least width, which keeps its words whole, when the table
         /// scrolls sideways once they don't fit (`scroll: "x"`); empty otherwise.
         mins: Vec<f32>,
+        /// Whether the person changes its cells, and how a change goes.
+        edit: Option<Arc<TableEdit>>,
     },
     Input {
         kind: String,
         name: String,
         value: String,
         placeholder: String,
-        /// A range's least, most and step: 0, 100 and 1 where it doesn't say.
+        /// A range's least, most and step: 0, 100 and 1 where it doesn't say. A time's
+        /// step is in seconds, a date's in days and a month's in months.
         range: (f64, f64, f64),
         /// A file field's (docs/weft-ir.md, "Files"): the kinds it takes (`image/*,.csv`),
         /// whether more than one, and the files it holds, `{file, name, mime, size, w, h}`.
         accept: String,
         multiple: bool,
         files: Vec<Value>,
+        /// A date that picks a start and an end (`range: true`), and its two ends.
+        span: bool,
+        ends: (String, String),
+        /// A date's, a time's or a month's least and most, ISO, or empty.
+        limits: (String, String),
     },
     Select {
         name: String,
@@ -2635,6 +2781,11 @@ pub enum Kind {
         /// Each option's value as it came, a number or words, which a handler is sent.
         values: Vec<Value>,
         segmented: bool,
+        /// A column of choices with one picked (`radio`), or with several (`checks`),
+        /// whose picks are `many`, as words.
+        radio: bool,
+        checks: bool,
+        many: Vec<String>,
     },
     Toggle {
         name: String,
@@ -2761,6 +2912,8 @@ pub struct Node {
     /// a press on it plays at once, here (`fx.sound`).
     pub step: Option<(String, usize)>,
     pub fx: Option<String>,
+    /// What it changes in a table's cell, or the row it deletes (`edit`).
+    pub edit: Option<Arc<Edit>>,
     /// What it takes dropped on it, a box's (docs/weft-ir.md, "Files").
     pub drop: Option<Arc<DropBox>>,
 }
@@ -2935,13 +3088,23 @@ impl Node {
         if *count > MOST_NODES || depth > MOST_DEPTH {
             return None;
         }
-        let kids = |v: Option<&Value>, count: &mut usize| -> Option<Vec<Node>> {
-            match v {
-                Some(Value::Array(a)) => a.iter().map(|c| Node::of(c, depth + 1, count)).collect(),
-                _ => Some(Vec::new()),
-            }
-        };
-        let c = kids(v.get("c"), count)?;
+        let c = Node::kids(v.get("c"), depth, count)?;
+        Node::made(v, c, depth, count)
+    }
+
+    fn kids(v: Option<&Value>, depth: usize, count: &mut usize) -> Option<Vec<Node>> {
+        match v {
+            Some(Value::Array(a)) => a.iter().map(|c| Node::of(c, depth + 1, count)).collect(),
+            _ => Some(Vec::new()),
+        }
+    }
+
+    /// The node `v` is, with its children `c` read already. It's apart from `of`
+    /// so each level of a deep tree takes a small frame on the stack while its
+    /// children are read, not this one's.
+    #[inline(never)]
+    fn made(v: &Value, c: Vec<Node>, depth: usize, count: &mut usize) -> Option<Node> {
+        let kids = |v: Option<&Value>, count: &mut usize| Node::kids(v, depth, count);
         let kind = match v.get("t").and_then(Value::as_str).unwrap_or("box") {
             "box" => Kind::Box {
                 heading: v.get("heading").and_then(Value::as_u64).unwrap_or(0) as u8,
@@ -2973,6 +3136,7 @@ impl Node {
                 icon: true,
                 size: num(v, "size"),
                 rich: false,
+                moves: false,
             },
             "draw" => {
                 let ops = ops(v.get("ops"))?;
@@ -2980,6 +3144,15 @@ impl Node {
                     vb: four(v.get("vb")).unwrap_or([0.0, 0.0, 100.0, 100.0]),
                     fill: v.get("fit").and_then(Value::as_str) == Some("fill"),
                     rich: ops.iter().any(Op::rich),
+                    moves: ops.iter().any(|o| {
+                        matches!(
+                            o,
+                            Op::Push {
+                                motion: Some(_),
+                                ..
+                            }
+                        )
+                    }),
                     ops: Arc::new(ops),
                     icon: false,
                     size: None,
@@ -3012,7 +3185,17 @@ impl Node {
                         .collect(),
                     _ => Vec::new(),
                 };
-                Kind::Table { cols, rows, mins }
+                let edit = v.get("edit").filter(|e| e.is_object()).map(|e| {
+                    Arc::new(TableEdit {
+                        handler: words(e, "handler"),
+                    })
+                });
+                Kind::Table {
+                    cols,
+                    rows,
+                    mins,
+                    edit,
+                }
             }
             "input" => Kind::Input {
                 kind: text(v, "kind"),
@@ -3041,6 +3224,12 @@ impl Node {
                         .collect(),
                     _ => Vec::new(),
                 },
+                span: v.get("range") == Some(&Value::Bool(true)),
+                ends: match v.get("value") {
+                    Some(r @ Value::Object(_)) => (text(r, "from"), text(r, "to")),
+                    _ => (String::new(), String::new()),
+                },
+                limits: (text(v, "min"), text(v, "max")),
             },
             "select" => {
                 let options: &[Value] = match v.get("options") {
@@ -3057,6 +3246,12 @@ impl Node {
                         .collect(),
                     values: options.iter().map(raw).collect(),
                     segmented: v.get("style").and_then(Value::as_str) == Some("segmented"),
+                    radio: v.get("style").and_then(Value::as_str) == Some("radio"),
+                    checks: v.get("style").and_then(Value::as_str) == Some("checks"),
+                    many: match v.get("value") {
+                        Some(Value::Array(a)) => a.iter().map(logic::plain).collect(),
+                        _ => Vec::new(),
+                    },
                 }
             }
             "toggle" => Kind::Toggle {
@@ -3154,6 +3349,7 @@ impl Node {
             step: sound::step(v.get("step")),
             fx: sound::fx_sound(v.get("fx")),
             drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
+            edit: v.get("edit").and_then(Edit::of).map(Arc::new),
         })
     }
 
@@ -3175,9 +3371,32 @@ impl Node {
             } if !name.is_empty() && kind == "file" => {
                 out.push(field(name, Value::Array(files.clone())))
             }
+            // A date range's value is its two ends.
+            Kind::Input {
+                name,
+                span: true,
+                ends,
+                ..
+            } if !name.is_empty() => out.push(field(name, json!({"from": ends.0, "to": ends.1}))),
             Kind::Input { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
             }
+            // A check list's value is a list of its picks; a radio's, none until one is.
+            Kind::Select {
+                name,
+                checks: true,
+                many,
+                ..
+            } if !name.is_empty() => out.push(field(
+                name,
+                Value::Array(many.iter().cloned().map(Value::String).collect()),
+            )),
+            Kind::Select {
+                name,
+                value,
+                radio: true,
+                ..
+            } if !name.is_empty() && value.is_empty() => out.push(field(name, Value::Null)),
             Kind::Select { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
             }
@@ -3201,24 +3420,36 @@ impl Node {
 pub fn reply_lines(fields: &[(String, Value)]) -> String {
     fields
         .iter()
-        .map(|(name, v)| {
-            let said = match v {
-                Value::String(s) => s.clone(),
-                Value::Bool(true) => "yes".to_string(),
-                Value::Bool(false) => "no".to_string(),
-                Value::Null => String::new(),
-                // A file field's files, by name.
-                Value::Array(files) => files
-                    .iter()
-                    .map(|f| f.get("name").and_then(Value::as_str).unwrap_or("file"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                other => other.to_string(),
-            };
-            format!("{name}: {said}")
-        })
+        .map(|(name, v)| format!("{name}: {}", said(v)))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A field's value as a reply's line says it: a list as "a, b", a file field's files
+/// by name, a date range as "from – to".
+fn said(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(true) => "yes".to_string(),
+        Value::Bool(false) => "no".to_string(),
+        Value::Null => String::new(),
+        Value::Array(a) => a
+            .iter()
+            .map(|f| match f {
+                Value::Object(o) => o
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("file")
+                    .to_string(),
+                other => said(other),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(o) if o.contains_key("from") && o.contains_key("to") => {
+            format!("{} – {}", said(&o["from"]), said(&o["to"]))
+        }
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -3293,6 +3524,91 @@ mod tests {
         assert_eq!(names.get(&song).map(String::as_str), Some("tune.m4a"));
         assert_eq!(names.get(&clip).map(String::as_str), Some("voss.mp4"));
         assert_eq!(names.len(), 2);
+    }
+
+    #[test]
+    fn reads_dates_lists_and_a_tables_cells() {
+        let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "form": {"action": "reply"}, "c": [
+            {"t": "input", "id": "n1", "kind": "date", "name": "Stay", "range": true, "min": "2026-12-03",
+             "value": {"from": "2026-12-19", "to": "2026-12-22"}},
+            {"t": "select", "id": "n2", "name": "Room", "style": "radio", "value": null,
+             "options": [{"value": "Single", "label": "Single"}, {"value": "Double", "label": "Double"}]},
+            {"t": "select", "id": "n3", "name": "Diet", "style": "checks", "value": ["Vegetarian"],
+             "options": [{"value": "Vegetarian", "label": "Vegetarian"}, {"value": "Nut allergy", "label": "Nut allergy"}]},
+            {"t": "table", "id": "n4", "cols": 1, "edit": {"table": "groceries", "add": true, "delete": true},
+             "rows": [{"cells": [{"c": [{"t": "input", "id": "n5", "kind": "number", "value": 2, "edit": {"row": 7, "field": "qty"}}]}]}]}]}}))
+        .unwrap();
+        let Kind::Box { form: Some(f), .. } = &v.tree.kind else {
+            panic!("no form")
+        };
+        let starts: Vec<Value> = f.fields.iter().map(|f| f.start.clone()).collect();
+        assert_eq!(
+            starts,
+            [
+                json!({"from": "2026-12-19", "to": "2026-12-22"}),
+                Value::Null,
+                json!(["Vegetarian"])
+            ]
+        );
+        let Kind::Input { span, limits, .. } = &v.tree.c[0].kind else {
+            panic!("not an input")
+        };
+        assert!(*span);
+        assert_eq!(limits.0, "2026-12-03");
+        let Kind::Table {
+            edit: Some(e),
+            rows,
+            ..
+        } = &v.tree.c[3].kind
+        else {
+            panic!("not a table the person changes")
+        };
+        assert_eq!(e.handler, None);
+        let field = &rows[0][0].c[0];
+        let edit = field.edit.as_ref().unwrap();
+        assert_eq!(
+            (edit.row.clone(), edit.field.as_deref()),
+            (json!(7), Some("qty"))
+        );
+        assert_eq!(
+            reply_lines(&[
+                ("Diet".into(), json!(["Vegetarian", "Nut allergy"])),
+                (
+                    "Stay".into(),
+                    json!({"from": "2026-12-19", "to": "2026-12-22"})
+                )
+            ]),
+            "Diet: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22"
+        );
+        let invalid = Invalid::of(
+            &json!({"t": "view.invalid", "errors": {"n2": "Pick one"}}),
+            3,
+        );
+        assert_eq!(
+            invalid.errors.get("n2").map(String::as_str),
+            Some("Pick one")
+        );
+    }
+
+    #[test]
+    fn a_tables_keys_go_across_and_down() {
+        // Two columns and an empty row with one field.
+        let grid: Vec<(String, usize, usize)> = [
+            ("a", 0, 1),
+            ("b", 1, 1),
+            ("c", 0, 2),
+            ("d", 1, 2),
+            ("e", 0, 3),
+        ]
+        .iter()
+        .map(|(id, x, y)| (id.to_string(), *x, *y))
+        .collect();
+        assert_eq!(next_cell(&grid, "b", (1, 0)).as_deref(), Some("c"));
+        assert_eq!(next_cell(&grid, "a", (-1, 0)), None);
+        assert_eq!(next_cell(&grid, "a", (0, 1)).as_deref(), Some("c"));
+        assert_eq!(next_cell(&grid, "c", (0, 1)).as_deref(), Some("e"));
+        assert_eq!(next_cell(&grid, "d", (0, 1)), None);
+        assert_eq!(next_cell(&grid, "d", (0, -1)).as_deref(), Some("b"));
     }
 
     #[test]

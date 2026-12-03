@@ -506,7 +506,10 @@ impl Loom {
                 cx.notify();
             }
             _ => {
-                if let Some(f) = self.model.app_action(&act.action, act.value, &act.node) {
+                if let Some(f) =
+                    self.model
+                        .app_action(&act.action, act.value, &act.node, act.values)
+                {
                     self.send(f);
                 }
             }
@@ -652,12 +655,12 @@ impl Loom {
                 .child(why.clone())
                 .into_any_element();
         }
-        let Some((app, view)) = self
+        let Some((app, view, invalid)) = self
             .model
             .apps
             .open
             .as_ref()
-            .and_then(|o| Some((o.app.clone(), o.view.clone()?)))
+            .and_then(|o| Some((o.app.clone(), o.view.clone()?, o.invalid.clone())))
         else {
             return div().into_any_element();
         };
@@ -680,6 +683,7 @@ impl Loom {
             &self.model.files,
             on_act,
         )
+        .invalid(invalid)
         .into_any_element()
     }
 

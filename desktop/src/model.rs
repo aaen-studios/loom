@@ -2335,6 +2335,8 @@ pub struct Block {
     /// What the person filtered and sorted in it here, with the tree for that, which
     /// is drawn in place of its own (`weft_picks`).
     pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
+    /// The fields of a form of its view the instance refused, with their words.
+    pub invalid: Option<std::sync::Arc<crate::weft::Invalid>>,
     /// The app a reply saved (`app` block, protocol.md "Apps"), which opens it.
     pub app: Option<std::sync::Arc<crate::weft::AppChip>>,
     /// Someone else's ask from a chat app, a `loom` message's `chat` block
@@ -2396,6 +2398,7 @@ impl Block {
             answer: false,
             view: None,
             picked: None,
+            invalid: None,
             app: None,
             chat: None,
         }
@@ -2442,6 +2445,7 @@ impl Block {
                 None
             },
             picked: None,
+            invalid: None,
             app: if kind == "app" {
                 crate::weft::AppChip::of(b).map(std::sync::Arc::new)
             } else {
@@ -7881,6 +7885,9 @@ pub struct Model {
     /// typed as an answer that the instance refused go back in the composer.
     answers_going: HashMap<String, Answering>,
     pub answer_back: Option<String>,
+    /// How many forms in views the instance refused, which tells one refusal from the
+    /// next (`view.invalid`).
+    refusals: u64,
     /// Allow on a risky question, held down now (`Hold`), and the question a plain click
     /// on it said to hold for, and when.
     hold: Option<Hold>,
@@ -9296,6 +9303,7 @@ impl Model {
             "view" => self.view_frame(f),
             "view.frame" => self.view_changed(f),
             "view.copy" => self.view_copy(f, false),
+            "view.invalid" => self.view_invalid(f),
             "view.open" => {
                 let url = s(f, "url");
                 if url.starts_with("https://") || url.starts_with("http://") {
@@ -9344,7 +9352,10 @@ impl Model {
                 if let Some(a) = self.answers_going.remove(&s(f, "ref")).filter(|a| a.typed) {
                     self.answer_back = Some(a.text);
                 }
-                self.notices.push(s(f, "message"));
+                // A form with fields that aren't right says so under them (`view.invalid`).
+                if s(f, "code") != "invalid" {
+                    self.notices.push(s(f, "message"));
+                }
                 self.dirty.insert(List::Messages);
             }
             "error" => {
@@ -11227,7 +11238,10 @@ impl Model {
                     .map(str::to_string);
             }
         } else if let Some(e) = f.get("error") {
-            self.notices.push(s(e, "message"));
+            // A form with fields that aren't right says so under them (`view.invalid`).
+            if s(e, "code") != "invalid" {
+                self.notices.push(s(e, "message"));
+            }
         }
     }
 
@@ -14100,6 +14114,38 @@ impl Model {
         self.watch_views(&BTreeSet::new())
     }
 
+    /// A form in a view the instance refused (`view.invalid`, protocol.md "Views"): the
+    /// view, wherever this app shows it, draws each field that isn't right with its
+    /// words under it, until the field changes.
+    fn view_invalid(&mut self, f: &Value) {
+        self.refusals += 1;
+        let invalid = std::sync::Arc::new(crate::weft::Invalid::of(f, self.refusals));
+        let (message, view, app) = (s(f, "message"), s(f, "view"), s(f, "app"));
+        if !app.is_empty() {
+            if let Some(o) = self.apps.open.as_mut().filter(|o| o.app.id == app) {
+                o.invalid = Some(invalid);
+            }
+            return;
+        }
+        let mark = |blocks: &mut [Block]| {
+            for b in blocks.iter_mut() {
+                if b.view.as_ref().is_some_and(|v| v.id == view) {
+                    b.invalid = Some(invalid.clone());
+                }
+            }
+        };
+        for m in self.messages.iter_mut().filter(|m| m.id == message) {
+            mark(&mut m.blocks);
+        }
+        for p in self.pins.iter_mut().filter(|p| p.message.id == message) {
+            mark(&mut p.message.blocks);
+        }
+        if let Some(blocks) = self.live.get_mut(&message) {
+            mark(blocks);
+        }
+        self.dirty.insert(List::Messages);
+    }
+
     /// A view changed by its logic or its data (`view.changed`): its new tree, state or
     /// data in the message it's in, kept as it is, open or still being written.
     fn view_changed(&mut self, f: &Value) {
@@ -14112,6 +14158,9 @@ impl Model {
                 let Some(v) = b.view.as_ref().filter(|v| v.id == view) else {
                     continue;
                 };
+                // A form refused before it changed isn't shown refused again when its
+                // view is drawn afresh: the view on screen keeps what it took.
+                b.invalid = None;
                 if let Some((_, new)) = made.iter().find(|(sum, _)| *sum == v.sum) {
                     b.view = Some(new.clone());
                     continue;

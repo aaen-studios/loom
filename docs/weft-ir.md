@@ -13,7 +13,9 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `width` is `"fill"`, `"fit"` or a number of pixels. `tree` is the root node, always a `box`.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, `media`, a file field or a box with `drop`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`keyframes` are the view's own animations, by name, each a list of frames `[at, style]`, `at` from 0 to 1, in order. A frame's style has a node's fields: `opacity`, the colours `bg`, `fg` and `bc`, `w` and `h`, `hue`, `blur`, a transform's parts at the top (`tx`, `ty`, `rotate`, `scale`, `skew`, `rx`, `ry`, `tz`), and `ease`, which eases the stretch after it. For a drawing's paths ([Motion in drawings](#motion-in-drawings)) a frame can also have `d` (a path, as a `path` op's), `draw` (0 to 1), `fill` and `stroke` (colours). The instance makes every `d` in an animation the same commands, all cubics, each subpath cut into as many pieces as the most any frame has, so an app only blends numbers.
+
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects` or `pixels` op, or it has `particles`, `media`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, or a `table` with `edit`, and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
@@ -47,10 +49,10 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `icon` | `name` (Lucide's), `size`, `ops` (its drawing, in a 24 × 24 space, as a `draw`'s) | None |
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops` | None |
 | `chart` | as [Charts](#charts) says | None |
-| `table` | `cols` (how many), `rows` (each `{cells, head?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins` and `scroll` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `color`, `search`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `on` (a handler, for logic), `filter`, `keep` | None |
-| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu` or `segmented`), `filter`, `keep` | None |
-| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `keep` | None |
+| `table` | `cols` (how many), `rows` (each `{cells, head?, adds?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins`, `scroll` and `edit` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime`, `month`, `color`, `search`, `email`, `tel`, `url`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `range` (true for two days), `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `check`, `on` (a handler, for logic), `filter`, `keep`, `edit` | None |
+| `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu`, `segmented`, `radio` or `checks`), `check`, `filter`, `keep`, `edit` | None |
+| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `check`, `keep` | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
 | `progress` | `value` (0 to 1), `color` | None |
@@ -79,6 +81,11 @@ A table's words wrap only between words. `mins` is each column's least width in 
 
 With `scroll: "x"`, an app lays each column at `minmax(min, 1fr)`: the columns share the table's width evenly, none narrower than its `min`. When they add up to more than the table has (the `mins` and the gaps between them), the table is that wide inside itself and scrolls sideways, as a reply's table in the chat does. A table without `scroll` has even columns, `minmax(0, 1fr)`, as from an older instance.
 
+A table the person changes ([Tables the person changes](weft-spec.md#tables-the-person-changes)) has `edit`: `{"table": "groceries", "add": true, "delete": true}`, the shared table its changes write, or `{"handler": "h2", …}` for logic's `onEdit`. Each cell that changes holds one field, an `input` (`text`, `number`, `date`, `time` or `checkbox`) or a `select` (`menu`), with `edit`, `{"row": 4, "field": "qty"}`, the row's `id` (`null` in the row with `adds`, the empty one at its foot, whose fields have its words as their `placeholder`). A cell's field is named by the table, the row and the column, `t0.4.qty` (`t0.new.qty` in the row that adds), so a device that sorted or filtered the table changes the row it sees; a row without an `id` is named by its place in the data. The × that deletes a row is a `box`, `t0.4.x`, with `edit` `{"row": 4, "delete": true}` and its `press`: the `rows` action deleting it, or the handler, with `confirm` when the table asks.
+
+- An app draws each field as its words until it's pressed (a `checkbox` stays a check box, and writes at once), then the field, focused. Tab and Shift+Tab move to the next and the last field across, row by row; Enter, Shift+Enter and the up and down arrows to the same column's field in the row below or above (the arrows not in a list of choices); Escape puts it back as it was.
+- When the person leaves it or presses Enter, a field whose value changed (and isn't empty, in the row that adds) sends `view.action` with `action: "rows"`, `node` (the field's id) and `value`, its new value, or, with logic, `view.event` with `node`, the table's `handler` and the value. The instance makes it the row's change, or what `onEdit` hears ([protocol.md, "Views"](../protocol/protocol.md#views)). The app draws the new value until the view comes back changed.
+
 ### Pressing
 
 `press` is one of:
@@ -93,6 +100,10 @@ A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields:
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
 
 An `input` with `kind` `range` is the app's slider, its `on` hearing it as it slides, at most every 50 ms and always where it's left. One with `color` has a `#rrggbb` `value` and no `s`, its look the app's own: the iPhone's picker is the system's and the web's the browser's. The desktop's is a swatch that opens a popover above it with a shade area, a hue bar, loom's twelve colours, its `#rrggbb` and an eyedropper; while it's dragged, its `on` hears the colour at most once a frame. One with `checkbox` has `true` or `false`, and a form sends it as either.
+
+An `input` with `kind` `date`, `time`, `datetime` or `month` has an ISO `value` (`2026-12-19`, `14:30`, `2026-12-19T14:30`, `2026-12`), and `min` and `max` the same way; `step` counts days, seconds or months. An app shows it as the person reads dates, and sends what was picked or typed as ISO. With `range`, its `value` is `{"from", "to"}`, two days. A `select` with `style` `radio` is round marks, one under the other; with `checks` it's check boxes, its `value` a list of the options ticked.
+
+A field's `check` is what its form checks before it's sent: `{"required": true, "len": [3, 40], "pattern": "…", "error": "…"}`, any left out, `len` the least and most characters (either `null`). The instance does the checking, and an app sends the form as it is. When a form is wrong, the instance sends the device `view.invalid`, `{"errors": {"n5": "Fill this in"}}` by node ([protocol.md, "Views"](../protocol/protocol.md#views)): the app draws each such field with its `invalid` variant, and the words under it, after an alert icon, in `bad`, 12 px, until the field changes or another `view.invalid` comes.
 
 A field (`input`, `select`, `toggle`) with `disabled: true` is locked, as an answered view has it: the app draws its `value` and takes no input, ignoring what was typed or picked in it before.
 
@@ -160,7 +171,7 @@ A `select` or `input` (`search`) with `filter` (`"sales.region"`, a binding's na
 | `tf` | A transform: `{"rotate"` (degrees), `"scale": [x, y]`, `"tx"`, `"ty"`, `"skew": [x, y]`, `"origin": [x, y]` (fractions of the box), in 3D `"rx"`, `"ry"` (degrees), `"tz"` (pixels toward the eye), `"persp"` (the perspective a box gives its children, in pixels, 0 for none) and `"backface": false` (its back hidden)`}`. In order: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed, all about `origin`; `persp` is seen from in front of the box's middle |
 | `hue` | Every colour it and what's in it paint turned round the colour wheel, in degrees, as CSS's `hue-rotate` |
 | `tr` | A transition, which eases every change to its style, whatever made it: `{"props": ["colors", "opacity", "transform", "size", "layout"], "ms", "ease", "delay"}`. `size` eases its `w` and `h` when the old and the new are both pixels or both percentages; `layout` eases its place when what's around it moves it, measured in the nearest node around it with `layout`, or the view |
-| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`, `alternate-reverse`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `spin-slow`, `pulse`, `bounce`, `ping`, `shimmer`, `pop`, `float`, `wiggle`, `shake`, `twinkle`, `draw`. Through its delay it shows its first frame |
+| `anim` | `{"name", "ms", "ease", "delay", "iter"` (a number or `"inf"`), `"dir"` (`normal`, `reverse`, `alternate`, `alternate-reverse`)`}`: one of the view's `keyframes`, or loom's own: `spin`, `spin-slow`, `pulse`, `bounce`, `ping`, `shimmer`, `pop`, `float`, `wiggle`, `shake`, `twinkle`, `draw` (in a drawing, a stroke drawn from none of it to all). Through its delay it shows its first frame |
 | `enter` | Played when the node shows, and again when it leaves the tree and comes back: `{"fade": 0 to 1, "y", "x", "scale", "rotate"` (degrees), `"blur"` (pixels), `"ms"` (200), `"ease"` (`out`), `"delay"`, `"stagger"` (ms after each sibling before it that shows with it, from its parent's `stagger-N`)}`, from those to its own |
 | `exit` | Played as the node leaves the tree, from its own to these, as `enter` (150 ms, `in`): the app keeps drawing it where it last was, over the rest, until it has played, and what's in it goes with it |
 | `size`, `weight` | The text's size, and weight (400 to 700) |
@@ -189,7 +200,7 @@ A **paint** is a colour, or a gradient with any number of stops: `{"linear": ang
 
 ### Variants
 
-`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts. A variant's `tf` applies part by part: the parts it gives (`rotate`, `scale`, `tx` and the rest) replace those under it, and the others stay.
+`v` maps a variant to the style it changes: `hover`, `pressed`, `focus`, `disabled`, `selected`, `checked`, `open`, `current` (while the node's `step` is the one its sequencer plays), `invalid` (a field `view.invalid` named, until it changes), `group-hover` (while the nearest box with `group: true` in its style is hovered), `dark`, `light`, `sm` (the view is 420 px wide or more), `md` (600) and `lg` (800). Two together are joined by `+`, `"dark+hover"`. Each applies over `s` while it holds, in the order `sm`, `md`, `lg`, `dark`, `light`, then the states, and a joined one after its parts. A variant's `tf` applies part by part: the parts it gives (`rotate`, `scale`, `tx` and the rest) replace those under it, and the others stay.
 
 ## Drawings
 
@@ -197,18 +208,32 @@ A `draw` node is SVG and canvas alike, flattened by the instance into a list of 
 
 | `op` | Fields |
 |---|---|
-| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `alpha`, effects |
+| `path` | `d`: the path as absolute commands, each a list: `["M", x, y]`, `["L", x, y]`, `["C", x1, y1, x2, y2, x, y]`, `["Q", x1, y1, x, y]`, `["Z"]` (the instance turns rects, circles, ellipses, lines, polygons, arcs and relative commands into these); `fill` and `stroke` (paints, or left out), `sw` (stroke width), `cap` (`butt`, `round`, `square`), `join` (`miter`, `round`, `bevel`), `dash` (a list), `even` (true for the even-odd rule), `draw` (how much of the stroke is drawn, from the path's start, 0 to 1, when it isn't all), `alpha`, effects |
 | `text` | `x`, `y`, `text`, `size`, `weight`, `font`, `fill`, `anchor` (`start`, `middle`, `end`), `base` (`alphabetic`, `middle`, `hanging`), `alpha`, effects |
 | `image` | `file`, `x`, `y`, `w`, `h` |
 | `dots` | Many circles: `xyr`, three numbers a dot (`[x, y, r, x, y, r, …]`); `fill`, a paint for all, or `fills`, a colour a dot; `alpha`, effects. Weft 2 |
 | `rects` | Many rectangles: `xywh`, four numbers each; `r`, their corners; `fill` or `fills`; `alpha`, effects. Weft 2 |
 | `pixels` | A grid of `cols` × `rows` cells (1 to 256 each) filling the box `x`, `y`, `w`, `h`: `palette`, colours, and `cells`, a character a cell, row by row (`0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_` for the palette's first 64 colours; `.` for none); or `rgba`, the cells as RGBA bytes in base64. Sharp, cell by cell, unless `smooth`. `alpha`, effects. Weft 2 |
-| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha`, effects |
+| `push` | Starts a group: `m` (a matrix `[a, b, c, d, e, f]`, as SVG's), `clip` (a path's `d`), `alpha`, effects. One that moves has `id`, `anim`, `enter`, `tr`, `tf` and `origin` ([Motion in drawings](#motion-in-drawings)) |
 | `pop` | Ends the group the last `push` started |
 
 A gradient's place in a drawing is in the drawing's space: `{"linear": [x1, y1, x2, y2], "stops": …}`, `{"radial": [cx, cy, r], "stops": …}`, `{"conic": [cx, cy, angle], "stops": …}` (the angle it starts from, in degrees clockwise from the top), each with any number of stops.
 
 The **effects** are `blur` (how far, as a Gaussian's σ in the drawing's units), `shadow` (`{"x", "y", "blur", "color"}`, cast under what's drawn, its `blur` a radius as CSS's; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus` or `difference`, with what's under it in the drawing only). What has them is blurred, laid over its shadow, then blended. A `push` with effects draws its ops as one layer and applies them to that; a `push` with only `alpha` is the same as each op inside having it. A batch's shapes are drawn a colour at a time, so where two colours overlap either may be on top.
+
+### Motion in drawings
+
+A `push` that moves has, besides `m`, what moves it, as a node's style has them: `anim`, `enter`, `tr` and `tf`, where `tf`'s `tx` and `ty` are numbers in the drawing's units. `origin` is the point it turns and scales about, `[x, y]` in the space of the ops inside it, which is the middle of their box unless the svg or canvas said otherwise. `id` names a group with an animation, an entrance or a transition within its drawing (the element's `id`, or `g0`, `g1`, … in order among those groups), so an app knows it from one tree to the next: when it first showed, when its animation started, and what its transform eases from. An app forgets the clocks of a group that isn't in the drawing any more, so one that comes back starts again. A group with only a `tf` has no clock and needs no `id`.
+
+```json
+{"op": "push", "m": [1, 0, 0, 1, 0, 0], "id": "g0", "anim": {"name": "spin", "ms": 4800, "iter": "inf", "ease": "linear"}, "origin": [170, 150]}
+```
+
+An app works out each moving group at each frame, as it does a node: its transition, then its animation through its keyframes, then its entrance, each with its clock. Its transform is about `origin`, after its `m`: moved (with `tz`), turned about x, then y, then in the plane, scaled and skewed. A path's `d`, `draw`, `fill` and `stroke` come from the keyframes of the nearest group around it that has them, and its own where none does. A group's `opacity` multiplies its `alpha`.
+
+A drawing with a group that turns in 3D (`rx`, `ry`, `tz` or `persp` in its `tf`) is projected: each group's transform is a 4 × 4 matrix composed with those around it (as CSS's `transform-style: preserve-3d`), and every point of every op is taken through the matrices of the groups it's in into the drawing's plane, so the apps paint it as any other drawing. A shape's stroke and words are scaled as much as the plane around their start is. The drawing's own perspective is its node's `tf.persp`, seen from in front of the middle of its `vb`; a group's `tf.persp` is the perspective of what turns inside it, from in front of its `origin`. A group with `backface: false` that faces away is left out, with everything in it. Nothing is sorted by depth: ops are painted in their order.
+
+While the system asks for less motion, each group is as its `tf` says, with no animation, entrance or transition.
 
 ### Particles
 
