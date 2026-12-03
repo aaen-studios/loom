@@ -1,7 +1,7 @@
 // The app's keyboard shortcuts in the live copy (PLAN.md, "Keyboard shortcuts"; the app's
 // desktop/src/switcher_ui.rs, model/switcher.rs and model/shortcuts.rs): Ctrl+K opens the quick
-// switcher, a wide palette over a scrim that finds the agents, the chats, the settings pages and
-// each skill, routine and secret, the actions and the messages, and Ctrl+/ the list of every
+// switcher, a wide palette over a scrim that finds the agents, the chats, the apps, the settings
+// pages and each skill, routine and secret, the actions and the messages, and Ctrl+/ the list of every
 // shortcut. ⌘ on a Mac.
 
 const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -143,6 +143,7 @@ const PATHS: Record<string, string> = {
 	moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
 	sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
 	monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
+	footprints: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>',
 	sparkles: '<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/>',
 };
 
@@ -172,6 +173,10 @@ const ITEMS: [string, string, string, string, string][] = [
 	['Strava', 'Secrets', 'key', 'juniper.runs · strava.com', 'password'],
 	['OpenAI', 'Secrets', 'key', 'Key or token · used 2 h ago', 'api key token'],
 ];
+
+// The person's apps (docs/weft-spec.md, "Apps"; model/switcher.rs, app_rows): each one's name, its
+// icon, the agent that saved it, and its view's title, which finds it too.
+const APPS: [string, string, string, string][] = [['5k tracker', 'footprints', 'Juniper', '5 km since spring']];
 
 // The actions, as model/switcher.rs lists them: their name, icon, shortcut's name and other words.
 const ACTS: [string, string, string, string][] = [
@@ -214,7 +219,7 @@ const bolded = (cls: string, text: string, marks: Marks = []) => {
 /** A row: its group and kind, words, and what's drawn at its start (an agent's thread colour, a group chat's weave, or an icon). */
 type Row = {
 	group: string;
-	kind: 'agent' | 'chat' | 'page' | 'act' | 'message' | 'all';
+	kind: 'agent' | 'chat' | 'app' | 'page' | 'act' | 'message' | 'all';
 	title: string;
 	line: string;
 	words?: string;
@@ -266,6 +271,18 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			when: 'just now',
 			weave: r.querySelector('.weave') ?? undefined,
 			go: () => r.click(),
+		}));
+	// The panel beside the chat isn't in the demo: apps are found, and open nothing here.
+	const apps = (): Row[] =>
+		APPS.map(([title, icon, agent, words]) => ({
+			group: 'Apps',
+			kind: 'app',
+			title,
+			line: agent,
+			words,
+			color: colorOf(agent),
+			icon,
+			go: () => {},
 		}));
 	// The settings popup isn't in the demo: its pages are found, and open nothing here.
 	const pages = (): Row[] => [
@@ -381,7 +398,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				.map((x) => x![3]);
 		const best = (list: Row[], by: (r: Row) => [number, Marks, string?] | null) => (list.length ? (by(list[0])?.[0] ?? 0) : 0);
 		if (!q && !only) {
-			const all = [...agents(), ...chats(), ...pages(), ...acts()];
+			const all = [...agents(), ...chats(), ...apps(), ...pages(), ...acts()];
 			const first = recent.map((t) => all.find((r) => r.title === t)).filter((r): r is Row => !!r);
 			const fill = [...first, ...agents().slice(0, 5), ...chats()].filter((r, i, a) => a.findIndex((x) => x.title === r.title) === i);
 			push('Recent', fill, 8);
@@ -398,6 +415,9 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				const byChat = (c: Row) => { const m = matched(c.title, q); return m && ([m[0] * 100, m[1]] as [number, Marks]); };
 				const chatList = ranked(chats(), byChat);
 				push('Chats', chatList, 6, best(chatList, byChat));
+				const byApp = (a: Row) => { const s = scored(a.title, a.words!, q); return s && ([s[0], s[1]] as [number, Marks]); };
+				const appList = ranked(apps(), byApp);
+				push('Apps', appList, 5, best(appList, byApp));
 				const byPage = (p: Row) => scored(p.title, p.words!, q);
 				const pageList = ranked(pages(), byPage);
 				push('Settings', pageList, 6, best(pageList, byPage));
@@ -409,7 +429,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				push('Actions', list, only ? 99 : 5, best(list, by));
 			}
 			if (!only) push('Messages', messages(q), 5, 1e9);
-			// Stable: as good, Agents, Chats, Settings, Actions, then Messages.
+			// Stable: as good, Agents, Chats, Apps, Settings, Actions, then Messages.
 			sections.sort((a, b) => a[3] - b[3]);
 		}
 		const found = sections.flatMap(([, list]) => list);
@@ -428,7 +448,13 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			row.setAttribute('type', 'button');
 			const mark = el('span', 'sw-mark');
 			if (r.weave) mark.append(r.weave.cloneNode(true));
-			else if (r.color) {
+			else if (r.kind === 'app') {
+				// Its icon on a tile of its agent's colour (apps_ui.rs, app_tile).
+				const tile = el('span', 'sw-app');
+				tile.style.setProperty('--c', `var(--thread-${r.color})`);
+				tile.append(icon(r.icon ?? 'gear'));
+				mark.append(tile);
+			} else if (r.color) {
 				mark.append(el('span', 'sw-thread'));
 				mark.style.setProperty('--c', `var(--thread-${r.color})`);
 			} else mark.append(icon(r.kind === 'all' ? 'search' : (r.icon ?? 'gear')));
@@ -440,7 +466,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			} else if (r.kind === 'chat') {
 				row.append(bolded('sw-title', r.title, r.marks), el('span', 'sw-line grow', `· ${r.line}`));
 				if (r.when) row.append(el('span', 'sw-keys', r.when));
-			} else if (r.kind === 'agent') {
+			} else if (r.kind === 'agent' || r.kind === 'app') {
 				row.append(bolded('sw-name', r.title, r.marks), el('span', 'sw-line grow', r.line));
 			} else if (r.kind === 'page') {
 				row.append(bolded('sw-title', r.title, r.marks), el('span', 'sw-line grow', r.line));

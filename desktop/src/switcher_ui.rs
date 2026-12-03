@@ -415,6 +415,7 @@ impl Loom {
                 self.model.vault.open = Some(Some(name));
             }
             Jump::Act(act) => self.take_act(act, window, cx),
+            Jump::App(id) => self.show_app(&id, cx),
             Jump::Agent(a) => self.select(a, cx),
             Jump::Room(r) => self.open_room(r, cx),
             Jump::Task(t) => self.open_task(Some(t), cx),
@@ -842,6 +843,23 @@ impl Loom {
                 Act::SystemTheme => Ico::Monitor,
                 Act::WhatsNew => Ico::Sparkles,
             }),
+            // An app's icon on its tile, in its agent's colour.
+            (Jump::App(id), _) => super::apps_ui::app_tile(
+                self.model
+                    .apps
+                    .list
+                    .iter()
+                    .flatten()
+                    .find(|a| a.id == *id)
+                    .map(|a| a.icon_ops.clone())
+                    .unwrap_or_default(),
+                tint,
+                p,
+                20.0,
+                5.0,
+                12.0,
+            )
+            .into_any_element(),
             (Jump::Room(_), _) | (_, None) => icon(Ico::Users),
             (Jump::Agent(_), Some(a)) => thread::strand(
                 format!("switch-{i}"),
@@ -880,7 +898,7 @@ impl Loom {
                 .child(text)
         };
         match &row.jump {
-            Jump::Agent(_) => base
+            Jump::Agent(_) | Jump::App(_) => base
                 .child(
                     div()
                         .flex_none()

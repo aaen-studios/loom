@@ -72,6 +72,7 @@ import server.exports
 import server.answers as card_answers
 import server.weft_teach
 import server.view_host
+import server.apps as saved_apps
 import server.mcptest
 import server.mcpcall
 import server.acta
@@ -878,6 +879,9 @@ pub struct Instance {
     views_host: Child?    // the Deno that runs views' logic (server/view_host.calx), once one needs it
     views_live: LinkedMap<String, view_host.Live>    // the views with logic in use, by view_host.key_of
     view_watching: Map<u32, List<String>>    // the views with logic each session has on screen, by key
+    views_said: Map<u32, List<String>>    // the views with logic each session last said with view.watch, by key
+    apps_open: Map<u32, List<String>>    // the apps each session has open on their own (app.open), by key
+    app_views: Map<String, (String, String, String)>    // each view open from an app, by view_host.key_of: the app's key, and the agent and chat of its reply
     view_starts: Map<String, ViewStart>    // views with logic drawn for the first time, before they're shown, changed or previewed, by their Worker's key
     view_lines: List<String>    // lines for the host, while Deno is fetched for it
     view_deno: bool    // whether Deno is being fetched for the host
@@ -3632,7 +3636,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -10079,7 +10083,26 @@ impl Instance {
             return some(try i.show_card(g, args))
         }
         if name == "show_view" and views.on() {
+            // One of the person's apps, by its name or id (server/apps.calx).
+            if (str_at(args.copy(), "app") ?? String()).trim().len() > 0 {
+                if (str_at(args.copy(), "source") ?? String()).trim().len() > 0 { return some(tool_error(String("Give source or app, not both: app shows one of your person's apps as it is, and source a new view."))) }
+                return some(try i.show_app(g, args))
+            }
             return try i.show_view(req, g, args)
+        }
+        if name == "save_view" and views.on() {
+            return some(try i.save_view(g, args))
+        }
+        if name == "list_apps" and views.on() {
+            let listed = try i.apps_listed(g.user.copy(), false)
+            if listed == Json.Array(List<Json>()) { return some(tool_text(String("Your person has no apps yet. save_view keeps a view as one."))) }
+            return some(tool_text("{listed}"))
+        }
+        if name == "remove_app" and views.on() {
+            let wanted = (str_at(args, "app") ?? String()).trim().copy()
+            let app = try i.app_named(g.user.copy(), wanted.copy()) else return some(tool_error("Your person has no app {wanted}. list_apps lists them."))
+            let action = Obj.new().s("name", String("app.remove")).j("args", Obj.new().s("app", str_at(app.copy(), "id") ?? String()).done()).done()
+            return try i.ask_person(req, g, "Remove the app {str_at(app, "name") ?? wanted}", "delete", action)
         }
         if name == "update_view" and views.on() {
             return try i.update_view(req, g, args)
@@ -15667,20 +15690,34 @@ impl Instance {
             if at(args.copy(), "source") == Json.Null and at(args.copy(), "data") == Json.Null and at(args.copy(), "state") == Json.Null { return some(tool_text("Stopped: {id} isn't live any more, and shows what it last did.")) }
         }
         var given = without(args.copy(), "live")
-        if let had = try i.find_view(w.copy()) {
+        if let found = try i.find_view(w.copy()) {
+            // A view open from an app changes the app, wherever it's open.
+            var had = found.copy()
+            let app_id = saved_apps.of_view(found.copy())
+            let app = if app_id.len() > 0 { try i.store.weft_app(g.user.copy(), app_id.copy()) } else { none }
+            if let a = app { had = saved_apps.in_place(i.app_view_now(g.user.copy(), a.copy()), id.copy()) }
             // Its bound tables are read again, as a new source binds them.
             let source = str_at(args.copy(), "source") ?? str_at(had.copy(), "source") ?? String()
             let (bound, unread) = try i.with_bound(g.copy(), merge(given.copy(), Obj.new().s("source", source).done()))
             if unread.len() > 0 { return some(tool_error(views.refused(unread))) }
             given = bound
-            let next = views.changed(had, given.copy(), try i.weft_saved(g.user.copy()))
+            var next = views.changed(had, given.copy(), try i.weft_saved(g.user.copy()))
             if next.problems.len() > 0 { return some(tool_error(views.refused(next.problems))) }
+            if let a = app { next.view = merge(next.view.copy(), Obj.new().j("app", saved_apps.badge(a.copy())).done()) }
             if views.is_logic(next.view.copy()) {
                 if not stops { _ = try i.update_live(w.copy(), live_given.copy()) }
                 let call = try i.store.new_id("vw")
                 i.hold_call(call.copy(), req)
                 try i.view_try(ViewStart { kind: String("update"), call: call, g: at_g.copy(), run: w.run.copy(), wanted: String(), fit: String(), view: next.view, warnings: next.warnings, args: Json.Null, log: List<String>(), chat: chat })
                 return none
+            }
+            if let a = app {
+                try i.app_updated(g.user.copy(), a.copy(), next.view.copy())
+                let (_, told) = try i.keep_view_pictures(w.g.user.copy(), w.g.agent.copy(), next.view.copy(), true)
+                try i.fetch_view_pictures(w, next.view, false)
+                var warnings = next.warnings.copy()
+                for t in told { warnings.push(t.copy()) }
+                return some(tool_text("Changed {id}, your person's app {str_at(a, "name") ?? String()}, wherever it's open.{views.advice(warnings)}"))
             }
         }
         let m = try i.change_view(w.copy(), ViewChange.Args(given)) else return some(tool_error("There's no view {id} of yours in this chat: show_view shows a new one."))
@@ -15771,6 +15808,502 @@ impl Instance {
         try i.store.set_weft_component(g.user.copy(), checked.name.copy(), weft_teach.to_keep(source.copy(), example, had.copy(), g.agent.copy(), now()))
         i.log(g.user, g.agent.copy(), "skill", "Saved the view component {checked.name}", g.agent)
         return tool_text(weft_teach.saved_told(checked.name, source, had != none))
+    }
+
+    // --- Saved apps (server/apps.calx; docs/weft-spec.md, "Apps") ---
+    //
+    // An app is kept as the person's, its view with it. Each reply it's open in
+    // has a copy of that view with `app`, and changes as the app does: by its
+    // logic, which one Worker runs, keyed by the app, however many replies,
+    // windows and devices show it; by update_view; and by its bound tables. Its
+    // changes go out as app.changed, and each reply it's open in keeps them.
+
+    // The view `w` says and the message it's in, as find_view finds it.
+    fn view_place(i: mut Instance, w: ViewWait) -> (Json, String)? ! Error {
+        if let r = i.runs.find(w.run.copy()) {
+            for b in r.blocks {
+                if b.kind == "view" and str_at(b.card.copy(), "id") == some(w.id.copy()) { return some((b.card.copy(), r.message.copy())) }
+            }
+        }
+        if w.g.conversation.len() == 0 { return none }
+        try i.views_keep(w.g.user.copy())
+        let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
+        var n = messages.len()
+        while n > 0 {
+            n -= 1
+            if str_at(messages[n].copy(), "agent") != some(w.g.agent.copy()) { continue }
+            if let v = views.find(messages[n].copy(), w.id.copy()) { return some((v, str_at(messages[n].copy(), "id") ?? String())) }
+        }
+        return none
+    }
+
+    // The app's view as it is now: its Worker's while it runs, else as kept.
+    fn app_view_now(i: Instance, user: String, app: Json) -> Json {
+        let id = str_at(app.copy(), "id") ?? String()
+        let kept = at(app, "view")
+        if let l = i.live_of(saved_apps.key(user, id)) { return views.with_live(kept, l.view.copy()) }
+        return kept
+    }
+
+    // save_view: keeps one of the agent's views as its person's app, by name,
+    // and the view becomes it, with the app's block in the reply, placed as a
+    // card is. Saving a view that's an app already renames it.
+    fn save_view(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
+        if id.len() == 0 { return tool_error(String("id is empty: give the id of the view to keep, as show_view gave it.")) }
+        let (name, icon, why) = saved_apps.checked(str_at(args.copy(), "name") ?? String(), str_at(args.copy(), "icon") ?? String())
+        if why.len() > 0 { return tool_error(why) }
+        let (picked, bad_place) = cards.place_of(args.copy())
+        if bad_place.len() > 0 { return tool_error(bad_place) }
+        // Its chip goes under what the agent says, unless it says where.
+        let wanted = if (str_at(args.copy(), "place") ?? String()).trim().len() == 0 { String("end") } else { picked }
+        let run = i.calling_run(g.copy())
+        let (at_g, _) = try i.view_chat(g.copy(), run.copy(), id.copy())
+        let w = ViewWait { g: at_g.copy(), run: run.copy(), id: id.copy() }
+        let (had, message) = try i.view_place(w.copy()) else return tool_error("There's no view {id} of yours in this chat: show it with show_view first.")
+        let all = try i.store.weft_apps(g.user.copy())
+        let already = saved_apps.of_view(had.copy())
+        if let other = saved_apps.named(all.copy(), name.copy()) {
+            let other_id = str_at(other, "id") ?? String()
+            if other_id != already { return tool_error("Your person has an app called {name} already ({other_id}). Give this one another name, or open that one with show_view and app \"{name}\".") }
+        }
+        if already.len() > 0 {
+            if let app = try i.store.weft_app(g.user.copy(), already.copy()) {
+                let renamed = merge(app, Obj.new().s("name", name.copy()).s("icon", icon.copy()).done())
+                let view = merge(i.app_view_now(g.user.copy(), renamed.copy()), Obj.new().j("app", saved_apps.badge(renamed.copy())).done())
+                try i.app_chip_now(g.user.copy(), renamed.copy())
+                try i.app_keep(g.user.copy(), merge(renamed, Obj.new().j("view", view).done()), true)
+                i.log(g.user, g.agent.copy(), "skill", "Renamed the app {already} {name}", g.agent)
+                return tool_text("{id} is your person's app {already} already. It's called {name} now, with the icon {icon}, wherever it's open.")
+            }
+        }
+        if all.len() >= saved_apps.MOST { return tool_error("Your person keeps {saved_apps.MOST} apps already, the most there can be. remove_app takes one away, once they say yes.") }
+        let app_id = try i.store.new_id("app")
+        // As it is now: its Worker's, while it runs.
+        let old_key = view_host.key_of(g.user.copy(), message.copy(), id.copy())
+        var view = had.copy()
+        if let l = i.live_of(old_key.copy()) { view = views.with_live(had.copy(), l.view.copy()) }
+        let app = saved_apps.made(app_id.copy(), name.copy(), icon.copy(), g.agent.copy(), now(), at_g.conversation.copy(), message.copy(), id.copy(), view)
+        try i.store.set_weft_app(g.user.copy(), app_id.copy(), app.copy())
+        // The view it was saved from is the app now, and its Worker the app's.
+        _ = try i.change_view(w.copy(), ViewChange.Set(at(app.copy(), "view")))
+        try i.view_to_app(old_key, g.user.copy(), app.copy())
+        // The app's block in the reply, which the apps draw as a chip that opens it.
+        var mark = String()
+        if run.len() > 0 {
+            mark = i.place_app_block(run.copy(), saved_apps.chip(app.copy()), wanted.copy(), placing.name_of(name.copy()))
+            // The app keeps the reply its chip is in, to rename it and mark it gone.
+            let chip_in = if let r = i.runs.find(run) { r.message.copy() } else { String() }
+            if chip_in.len() > 0 {
+                if let kept = try i.store.weft_app(g.user.copy(), app_id.copy()) {
+                    try i.store.set_weft_app(g.user.copy(), app_id.copy(), merge(kept, Obj.new().s("chip_in", chip_in).done()))
+                }
+            }
+        }
+        i.log(g.user.copy(), g.agent.copy(), "skill", "Saved the view {id} as the app {name}", g.agent)
+        let chip = if mark.len() > 0 { " Its chip, which opens it, goes {placing.where_of(wanted)}. {placing.marker_told(mark)}" } else { String() }
+        return tool_text("Saved as your person's app {name} ({app_id}). The view {id} is that app now: one state wherever it's open, so what anyone does in it shows everywhere.{chip} Any agent of your person's opens it in its reply with show_view and app \"{name}\"; list_apps lists them.")
+    }
+
+    // The chip of the app `app` in the reply it was saved in, with its name and
+    // icon as they are now: in the run while it's written, or kept and sent as
+    // message.updated.
+    fn app_chip_now(i: mut Instance, user: String, app: Json) ! Error {
+        let id = str_at(app.copy(), "id") ?? String()
+        let saved_in = str_at(app.copy(), "chip_in") ?? String()
+        if saved_in.len() == 0 { return }
+        let chip = saved_apps.chip(app)
+        if let run_id = i.run_of_message(user.copy(), saved_in.copy()) {
+            if let r = mut i.runs.find(run_id) {
+                for b in mut r.blocks {
+                    if b.kind == "app" and str_at(b.card.copy(), "id") == some(id.copy()) { b.card = chip.copy() }
+                }
+            }
+            return
+        }
+        let msg = try i.store.message(user.copy(), saved_in) else return
+        var blocks = views.blocks_of(msg.copy())
+        var touched = false
+        var j: usize = 0
+        while j < blocks.len() {
+            let b = blocks[j].copy()
+            if str_at(b.copy(), "kind") == some(String("app")) and str_at(at(b.copy(), "app"), "id") == some(id.copy()) {
+                blocks[j] = merge(b, Obj.new().j("app", chip.copy()).done())
+                touched = true
+            }
+            j += 1
+        }
+        if not touched { return }
+        let changed = merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user, "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
+    }
+
+    // Puts the app block `chip` in the run `run_id`'s reply, where `wanted` says,
+    // once a reply: the name its marker has, or "" when the reply has ended.
+    fn place_app_block(i: mut Instance, run_id: String, chip: Json, wanted: String, name: String) -> String {
+        let id = str_at(chip.copy(), "id") ?? String()
+        if let r = mut i.runs.find(run_id) {
+            for b in mut r.blocks {
+                if b.kind == "app" and str_at(b.card.copy(), "id") == some(id.copy()) {
+                    b.card = chip.copy()
+                    return b.name.copy()
+                }
+            }
+            let mark = placing.unique(if name.len() > 0 { name.copy() } else { id.copy() }, placed_names(r.blocks))
+            r.blocks.push(placed_block("app", chip.copy(), wanted.copy(), String(), mark.copy()))
+            return mark
+        }
+        return String()
+    }
+
+    // show_view with `app`: the person's app, as it is now, in the reply, by
+    // the app's view's id (or one like it, when the reply has a view by that
+    // id already), with one state wherever it's open.
+    fn show_app(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let wanted_app = (str_at(args.copy(), "app") ?? String()).trim().copy()
+        let app = try i.app_named(g.user.copy(), wanted_app.copy()) else return tool_error("Your person has no app {wanted_app}. list_apps lists them.")
+        let run_id = i.calling_run(g.copy())
+        if run_id.len() == 0 { return tool_error(String("You aren't answering in a chat right now, so there's nowhere to show it.")) }
+        let (wanted, bad_place) = cards.place_of(args.copy())
+        if bad_place.len() > 0 { return tool_error(bad_place) }
+        let fit = (str_at(args.copy(), "fit") ?? String()).trim().to_lower_root().copy()
+        if fit.len() > 0 and fit != "across" and fit != "inside" and fit != "beside" { return tool_error("fit is \"{fit}\": it's across, inside or beside.") }
+        let app_id = str_at(app.copy(), "id") ?? String()
+        let name = str_at(app.copy(), "name") ?? String()
+        let view = merge(i.app_view_now(g.user.copy(), app.copy()), Obj.new().j("app", saved_apps.badge(app.copy())).done())
+        let base = str_at(view.copy(), "id") ?? String("view")
+        var id = base.copy()
+        var message = String()
+        if let r = i.runs.find(run_id.copy()) {
+            message = r.message.copy()
+            var n = 1
+            var mine = false
+            for b in r.blocks {
+                if b.kind == "view" and saved_apps.of_view(b.card.copy()) == app_id {
+                    id = str_at(b.card.copy(), "id") ?? id
+                    mine = true
+                }
+            }
+            if not mine {
+                var taken = true
+                while taken {
+                    taken = false
+                    for b in r.blocks {
+                        if b.kind == "view" and str_at(b.card.copy(), "id") == some(id.copy()) { taken = true }
+                    }
+                    if taken {
+                        n += 1
+                        id = "{base}-{n}"
+                    }
+                }
+            }
+        }
+        let shown = try i.place_view(g.copy(), run_id, wanted.copy(), fit, views.Made { view: saved_apps.in_place(view, id.copy()), problems: List<String>(), warnings: List<String>() })
+        if bool_at(shown.copy(), "isError") == some(true) { return shown }
+        try i.store.set_weft_app(g.user.copy(), app_id.copy(), saved_apps.placed(app, message, id.copy()))
+        let where = if wanted == "start" { "goes at the top of your reply once you've finished" } else if wanted == "end" { "goes after all you say once you've finished" } else { "is in the chat after what you've said so far" }
+        return tool_text("{name}, your person's app, {where}, as {id}, with its state as it is: one state wherever it's open, so what you or they do in it shows everywhere, and changes from elsewhere show here. update_view with id {id} changes the app itself. {placing.marker_told(id)}")
+    }
+
+    // The person's app called `wanted`, by its id or its name.
+    fn app_named(i: Instance, user: String, wanted: String) -> Json? ! Error {
+        return saved_apps.find(try i.store.weft_apps(user), wanted)
+    }
+
+    // list_apps and app.list: the person's apps, oldest first, `with_ops` their
+    // icons' ops for the apps to draw.
+    fn apps_listed(i: Instance, user: String, with_ops: bool) -> Json ! Error {
+        var out = List<Json>()
+        for a in try i.store.weft_apps(user) { out.push(saved_apps.listed(a, with_ops)) }
+        return Json.Array(out)
+    }
+
+    // The app `id`'s Worker's key, kept from now on: none when it's gone or
+    // has no logic. It acts, at first, as from the reply it was saved in.
+    fn app_live(i: mut Instance, user: String, id: String) -> String? ! Error {
+        let key = saved_apps.key(user.copy(), id.copy())
+        if i.views_live.contains(key.copy()) { return some(key) }
+        let app = try i.store.weft_app(user.copy(), id.copy()) else return none
+        let view = at(app.copy(), "view")
+        if not views.is_logic(view.copy()) { return none }
+        var l = view_host.live(key.copy(), user.copy(), str_at(app.copy(), "agent") ?? String(), str_at(app.copy(), "conversation") ?? String(), str_at(app.copy(), "message") ?? String(), str_at(view.copy(), "id") ?? String(), view)
+        l.app = id.copy()
+        i.views_live.insert(key.copy(), l)
+        return some(key)
+    }
+
+    // The view with logic kept by `old` goes on as the app's: the sessions that
+    // have it on screen have the app, and its Worker starts again as the app's.
+    fn view_to_app(i: mut Instance, old: String, user: String, app: Json) ! Error {
+        let app_id = str_at(app.copy(), "id") ?? String()
+        let key = saved_apps.key(user, app_id.copy())
+        let l = i.views_live.remove(old.copy()) else return
+        if l.running { try i.view_host_line(view_host.stop_line(old.copy())) }
+        for keys in mut i.view_watching.values() {
+            if let k = keys.position(|x| x == old) { keys[k] = key.copy() }
+        }
+        for keys in mut i.views_said.values() {
+            if let k = keys.position(|x| x == old) { keys[k] = key.copy() }
+        }
+        var x = l.copy()
+        x.key = key.copy()
+        x.app = app_id
+        x.view = at(app, "view")
+        x.running = false
+        x.waiting = 0
+        x.dirty = false
+        x.unsent = false
+        let watched = x.watchers.len() > 0
+        i.views_live.insert(key.copy(), x)
+        if watched { try i.view_running(key) }
+    }
+
+    // After update_view of the app `id`, its Worker starts again from what it
+    // is now, if it's in use.
+    fn app_reset(i: mut Instance, user: String, id: String) ! Error {
+        let key = saved_apps.key(user.copy(), id.copy())
+        let l = i.views_live.remove(key.copy()) else return
+        if l.running { try i.view_host_line(view_host.stop_line(key.copy())) }
+        if l.watchers.len() == 0 { return }
+        let k = try i.app_live(user, id) else return
+        if let x = mut i.views_live.find(k.copy()) { x.watchers = l.watchers.copy() }
+        try i.view_running(k)
+    }
+
+    // Keeps `app` as it is now, and its view in each reply it's open in: as its
+    // logic or data changed it, its tree, state and data, or (`whole`) all of it,
+    // as update_view changes it, sent as message.updated, and with app.changed.
+    // A reply it's in that's gone, or no longer has it, isn't kept as a place.
+    fn app_keep(i: mut Instance, user: String, app: Json, whole: bool) ! Error {
+        let id = str_at(app.copy(), "id") ?? String()
+        let view = at(app.copy(), "view")
+        var kept = app.copy()
+        for (message, place) in saved_apps.places(app.copy()) {
+            if let run_id = i.run_of_message(user.copy(), message.copy()) {
+                if not whole { continue }
+                var frame = Json.Null
+                if let r = mut i.runs.find(run_id) {
+                    var k: usize = 0
+                    while k < r.blocks.len() {
+                        if r.blocks[k].kind == "view" and str_at(r.blocks[k].card.copy(), "id") == some(place.copy()) {
+                            r.blocks[k].card = saved_apps.in_place(view.copy(), place.copy())
+                            frame = Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(k))).j("view", r.blocks[k].card.copy()).done()
+                            break
+                        }
+                        k += 1
+                    }
+                }
+                if frame != Json.Null { i.publish(user.copy(), frame) }
+                continue
+            }
+            let msg = try i.store.message(user.copy(), message.copy()) else {
+                kept = saved_apps.unplaced(kept, message)
+                continue
+            }
+            var blocks = views.blocks_of(msg.copy())
+            var found = false
+            var j: usize = 0
+            while j < blocks.len() {
+                if views.is_view(blocks[j].copy(), place.copy()) and saved_apps.of_view(at(blocks[j].copy(), "view")) == id {
+                    let now_view = if whole { saved_apps.in_place(view.copy(), place.copy()) } else { views.with_live(at(blocks[j].copy(), "view"), view.copy()) }
+                    blocks[j] = merge(blocks[j].copy(), Obj.new().j("view", now_view).done())
+                    found = true
+                    break
+                }
+                j += 1
+            }
+            if not found {
+                kept = saved_apps.unplaced(kept, message)
+                continue
+            }
+            let changed = merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done())
+            try i.store.put_message(user.copy(), changed.copy())
+            if whole { try i.event(user.copy(), "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done()) }
+        }
+        try i.store.set_weft_app(user.copy(), id.copy(), kept)
+        if whole { try i.event(user, "app.changed", saved_apps.changed(id, view, true)) }
+    }
+
+    // A change of the app with logic kept by `key`, sent: to the replies being
+    // written that have it open, as `view` frames, and as app.changed.
+    fn app_send(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        let user = l.user.copy()
+        let id = l.app.copy()
+        let view = l.view.copy()
+        if let x = mut i.views_live.find(key) {
+            x.unsent = false
+            x.sent = now()
+        }
+        var frames = List<Json>()
+        for r in mut i.runs.values() {
+            if r.user != user { continue }
+            var k: usize = 0
+            while k < r.blocks.len() {
+                if r.blocks[k].kind == "view" and saved_apps.of_view(r.blocks[k].card.copy()) == id {
+                    r.blocks[k].card = views.with_live(r.blocks[k].card.copy(), view.copy())
+                    frames.push(Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(k))).j("view", r.blocks[k].card.copy()).done())
+                }
+                k += 1
+            }
+        }
+        for f in frames { i.publish(user.copy(), f) }
+        try i.event(user, "app.changed", saved_apps.changed(id, view, false))
+    }
+
+    // Keeps the app with logic kept by `key`, as its logic left it.
+    fn app_kept(i: mut Instance, key: String) ! Error {
+        let l = i.live_of(key.copy()) else return
+        if let x = mut i.views_live.find(key) {
+            x.dirty = false
+            x.kept = now()
+        }
+        let app = try i.store.weft_app(l.user.copy(), l.app.copy()) else return
+        let view = views.with_live(at(app.copy(), "view"), l.view.copy())
+        try i.app_keep(l.user.copy(), merge(app, Obj.new().j("view", view).done()), false)
+    }
+
+    // update_view of a view open from an app (`app`) changes the app, wherever
+    // it's open: `next`, the view as it changes, built already.
+    fn app_updated(i: mut Instance, user: String, app: Json, next: Json) ! Error {
+        let id = str_at(app.copy(), "id") ?? String()
+        let view = merge(next, Obj.new().j("app", saved_apps.badge(app.copy())).done())
+        try i.app_keep(user.copy(), merge(app, Obj.new().j("view", view).done()), true)
+        try i.app_reset(user, id)
+    }
+
+    // A table one of the app's views binds changed: its view read again, once
+    // however many replies it's open in, and kept and sent where it changed.
+    fn app_data(i: mut Instance, user: String, app: Json, table: String) ! Error {
+        let id = str_at(app.copy(), "id") ?? String()
+        let key = saved_apps.key(user.copy(), id.copy())
+        let agent = str_at(app.copy(), "agent") ?? String()
+        let view = i.app_view_now(user.copy(), app.copy())
+        var data = Obj.new()
+        var read_any = false
+        if let Json.Object(binds) = at(view.copy(), "bind") {
+            for (name, bind) in binds {
+                if str_at(bind.copy(), "table") != some(table.copy()) { continue }
+                let (rows, why) = try i.read_bound(user.copy(), agent.copy(), bind.copy())
+                if rows == Json.Null {
+                    eprintln("loom: the app {id} can't read {table}: {why}")
+                    continue
+                }
+                data.m.insert(name.copy(), rows)
+                read_any = true
+            }
+        }
+        if not read_any { return }
+        let m = views.with_data(view.copy(), data.done(), try i.weft_saved(user.copy())) else return
+        if m.problems.len() > 0 {
+            eprintln("loom: the app {id} doesn't build with {table}'s rows now, so it stays as it was: {m.problems[0]}")
+            return
+        }
+        _ = try i.keep_view_pictures(user.copy(), agent.copy(), m.view.copy(), false)
+        let now_view = merge(views.pictured(m.view.copy(), i.view_pictures_of(user.copy(), agent.copy())).view, Obj.new().j("rev", at(m.view, "rev")).done())
+        let logic = views.is_logic(now_view.copy())
+        var running = false
+        if let x = mut i.views_live.find(key.copy()) {
+            x.view = merge(x.view.copy(), Obj.new().j("data", at(now_view.copy(), "data")).j("rev", at(now_view.copy(), "rev")).done())
+            running = x.running
+        }
+        if running { try i.view_host_line(view_host.data_line(key, at(now_view.copy(), "data"))) }
+        try i.app_keep(user.copy(), merge(app, Obj.new().j("view", now_view.copy()).done()), false)
+        var o = Obj.new().s("app", id).j("rev", at(now_view.copy(), "rev")).j("data", at(now_view.copy(), "data"))
+        if not logic { o = o.j("tree", at(now_view, "tree")) }
+        try i.event(user, "app.changed", o.done())
+    }
+
+    // Takes the app `id` away: its Worker stops, and each reply it was open in
+    // keeps the view as it was, no longer the app's; the reply it was saved in
+    // keeps its block, marked `gone`.
+    fn app_remove(i: mut Instance, user: String, id: String) -> Answer ! Error {
+        let app = try i.store.weft_app(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), "There's no app {id}.")
+        let key = saved_apps.key(user.copy(), id.copy())
+        if let l = i.views_live.remove(key.copy()) {
+            if l.running { try i.view_host_line(view_host.stop_line(key.copy())) }
+        }
+        for keys in mut i.view_watching.values() { keys.retain(|x| x != key) }
+        for keys in mut i.views_said.values() { keys.retain(|x| x != key) }
+        for keys in mut i.apps_open.values() { keys.retain(|x| x != key) }
+        var gone_views = List<String>()
+        for (k, v) in i.app_views {
+            if v.0 == key { gone_views.push(k.copy()) }
+        }
+        for k in gone_views { _ = i.app_views.remove(k) }
+        try i.store.delete_weft_app(user.copy(), id.copy())
+        var messages = List<String>()
+        for (m, _) in saved_apps.places(app.copy()) {
+            if not messages.contains(m.copy()) { messages.push(m.copy()) }
+        }
+        let saved_in = str_at(app.copy(), "message") ?? String()
+        if saved_in.len() > 0 and not messages.contains(saved_in.copy()) { messages.push(saved_in) }
+        let chip_in = str_at(app.copy(), "chip_in") ?? String()
+        if chip_in.len() > 0 and not messages.contains(chip_in.copy()) { messages.push(chip_in) }
+        for message in messages {
+            if i.run_of_message(user.copy(), message.copy()) != none { continue }
+            let msg = try i.store.message(user.copy(), message) else continue
+            var blocks = views.blocks_of(msg.copy())
+            var touched = false
+            var j: usize = 0
+            while j < blocks.len() {
+                let b = blocks[j].copy()
+                let kind = str_at(b.copy(), "kind") ?? String()
+                if kind == "view" and saved_apps.of_view(at(b.copy(), "view")) == id {
+                    blocks[j] = merge(b, Obj.new().j("view", without(at(blocks[j].copy(), "view"), "app")).done())
+                    touched = true
+                } else if kind == "app" and str_at(at(b.copy(), "app"), "id") == some(id.copy()) {
+                    blocks[j] = merge(b, Obj.new().j("app", merge(at(blocks[j].copy(), "app"), Obj.new().b("gone", true).done())).done())
+                    touched = true
+                }
+                j += 1
+            }
+            if not touched { continue }
+            let changed = merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done())
+            try i.store.put_message(user.copy(), changed.copy())
+            try i.event(user.copy(), "message.updated", Obj.new().s("conversation", str_at(changed.copy(), "conversation") ?? String()).j("message", changed).done())
+        }
+        try i.event(user, "app.removed", Obj.new().s("app", id).done())
+        return Answer.Value(Obj.new().b("removed", true).done())
+    }
+
+    // app.list, app.open, app.close and app.remove, from a device (protocol.md,
+    // "Apps"). app.open answers with the app and its view as it is now, and
+    // has the session watch it until app.close, or until it ends.
+    fn app_cmd(i: mut Instance, session: u32, user: String, name: String, args: Json) -> Answer ! Error {
+        if not views.on() { return Answer.Refused(String("bad_request"), String("Views aren't on.")) }
+        if name == "app.list" { return Answer.Value(Obj.new().j("apps", try i.apps_listed(user, true)).done()) }
+        let wanted = (str_at(args, "app") ?? String()).trim().copy()
+        let app = try i.app_named(user.copy(), wanted.copy()) else return Answer.Refused(String("not_found"), "There's no app {wanted}.")
+        let id = str_at(app.copy(), "id") ?? String()
+        if name == "app.remove" { return try i.app_remove(user, id) }
+        let key = saved_apps.key(user.copy(), id.copy())
+        var open = i.apps_open.remove(session) ?? List<String>()
+        if name == "app.close" {
+            open.retain(|x| x != key)
+        } else if not open.contains(key.copy()) {
+            if try i.app_live(user.copy(), id.copy()) != none { open.push(key.copy()) }
+        }
+        if open.len() > 0 { i.apps_open.insert(session, open) }
+        try i.views_seen(session)
+        if name == "app.close" { return Answer.Value(Obj.new().b("closed", true).done()) }
+        let view = merge(i.app_view_now(user.copy(), app.copy()), Obj.new().j("app", saved_apps.badge(app.copy())).done())
+        let agent = str_at(app.copy(), "agent") ?? String()
+        return Answer.Value(Obj.new().j("app", saved_apps.listed(app, true)).j("view", views.with_pictures(view, i.view_pictures_of(user, agent))).done())
+    }
+
+    // What `session` has on screen now: the views it last said with view.watch,
+    // and the apps it has open.
+    fn views_seen(i: mut Instance, session: u32) ! Error {
+        var keys = List<String>()
+        if let said = i.views_said.find(session) { keys = said.copy() }
+        if let open = i.apps_open.find(session) {
+            for k in open {
+                if not keys.contains(k.copy()) { keys.push(k.copy()) }
+            }
+        }
+        try i.view_watch(session, keys)
     }
 
     // `args` (show_view's, update_view's or preview_view's) with the rows of
@@ -16723,6 +17256,14 @@ impl Instance {
             let placed = try i.place_view(s.g.copy(), s.run.copy(), s.wanted.copy(), s.fit.copy(), made)
             let result = try i.placed_live(s.g.copy(), s.run.copy(), view_id, placed, s.args.copy())
             i.answer_call(s.call.copy(), result)
+        } else if s.kind == "update" and saved_apps.of_view(made.view.copy()).len() > 0 {
+            // A view open from an app: the app changes, wherever it's open.
+            let app = try i.store.weft_app(s.g.user.copy(), saved_apps.of_view(made.view.copy())) else {
+                i.answer_call(s.call.copy(), tool_error(String("The app was removed while it changed.")))
+                return
+            }
+            try i.app_updated(s.g.user.copy(), app.copy(), made.view.copy())
+            i.answer_call(s.call.copy(), tool_text("Changed {str_at(made.view, "id") ?? String()}, your person's app {str_at(app, "name") ?? String()}, wherever it's open.{views.advice(made.warnings)}"))
         } else if s.kind == "update" {
             let id = str_at(made.view.copy(), "id") ?? String()
             let w = ViewWait { g: s.g.copy(), run: s.run.copy(), id: id.copy() }
@@ -16973,6 +17514,10 @@ impl Instance {
     // view.changed (protocol.md, "Views").
     fn view_send(i: mut Instance, key: String) ! Error {
         let l = i.live_of(key.copy()) else return
+        if l.app.len() > 0 {
+            try i.app_send(key)
+            return
+        }
         let user = l.user.copy()
         let message = l.message.copy()
         let id = l.id.copy()
@@ -17026,6 +17571,10 @@ impl Instance {
     fn view_keep(i: mut Instance, key: String) ! Error {
         let l = i.live_of(key.copy()) else return
         if not l.dirty { return }
+        if l.app.len() > 0 {
+            try i.app_kept(key)
+            return
+        }
         let user = l.user.copy()
         let message = l.message.copy()
         let id = l.id.copy()
@@ -17244,6 +17793,9 @@ impl Instance {
     fn view_live(i: mut Instance, user: String, message: String, id: String) -> String? ! Error {
         let key = view_host.key_of(user.copy(), message.copy(), id.copy())
         if i.views_live.contains(key.copy()) { return some(key) }
+        if let v = i.app_views.find(key.copy()) {
+            if i.views_live.contains(v.0.copy()) { return some(v.0.copy()) }
+        }
         var view = Json.Null
         var agent = String()
         var conversation = String()
@@ -17259,6 +17811,13 @@ impl Instance {
             agent = str_at(m.copy(), "agent") ?? String()
             conversation = str_at(m.copy(), "conversation") ?? String()
             view = views.find(m, id.copy()) ?? Json.Null
+        }
+        // A view open from an app is the app's, with one Worker wherever it's open.
+        let app_id = saved_apps.of_view(view.copy())
+        if app_id.len() > 0 {
+            let k = try i.app_live(user.copy(), app_id) else return none
+            i.app_views.insert(key, (k.copy(), agent, conversation))
+            return some(k)
         }
         if view == Json.Null or not views.is_logic(view.copy()) { return none }
         i.views_live.insert(key.copy(), view_host.live(key.copy(), user.copy(), agent, conversation, message.copy(), id.copy(), view))
@@ -17282,7 +17841,7 @@ impl Instance {
     fn view_reset(i: mut Instance, user: String, id: String) ! Error {
         var keys = List<(String, String)>()
         for (key, l) in i.views_live {
-            if l.user == user and l.id == id { keys.push((key.copy(), l.message.copy())) }
+            if l.user == user and l.id == id and l.app.len() == 0 { keys.push((key.copy(), l.message.copy())) }
         }
         for (key, message) in keys {
             let l = i.views_live.remove(key.copy()) else continue
@@ -17311,14 +17870,43 @@ impl Instance {
                 }
             }
             let n = keys.len()
-            try i.view_watch(session, keys)
+            // With the apps it has open on their own (app.open).
+            if keys.len() > 0 { i.views_said.insert(session, keys) } else { _ = i.views_said.remove(session) }
+            try i.views_seen(session)
             return Answer.Value(Obj.new().i("watching", i64.wrap(u64(n))).done())
         }
         let message = str_at(args.copy(), "message") ?? String()
         let id = str_at(args.copy(), "view") ?? String()
         let handler = str_at(args.copy(), "handler") ?? String()
         if handler.len() == 0 { return Answer.Refused(String("bad_request"), String("A view.event needs its handler.")) }
-        let key = try i.view_live(user.copy(), message, id.copy()) else return Answer.Refused(String("not_found"), "There's no view {id} with logic in that message.")
+        // An app open on its own is named by its id, without a message.
+        let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+        var key = String()
+        var place = (String(), String(), String(), String())
+        if app_asked.len() > 0 {
+            let app = try i.app_named(user.copy(), app_asked.copy()) else return Answer.Refused(String("not_found"), "There's no app {app_asked}.")
+            let app_id = str_at(app.copy(), "id") ?? String()
+            let k = try i.app_live(user.copy(), app_id) else return Answer.Refused(String("not_found"), "The app {app_asked} has no logic.")
+            key = k
+            // From its own window it acts as from the reply it was saved in, or,
+            // once that's no longer one it's kept in, the newest that is.
+            let saved_in = str_at(app.copy(), "message") ?? String()
+            var saved_as = String()
+            var newest = (String(), String())
+            for (m, v) in saved_apps.places(app.copy()) {
+                if m == saved_in { saved_as = v.copy() }
+                newest = (m.copy(), v.copy())
+            }
+            if saved_as.len() > 0 {
+                place = (saved_in, saved_as, str_at(app.copy(), "agent") ?? String(), str_at(app, "conversation") ?? String())
+            } else if let v = i.app_views.find(view_host.key_of(user.copy(), newest.0.copy(), newest.1.copy())) {
+                place = (newest.0.copy(), newest.1.copy(), v.1.copy(), v.2.copy())
+            }
+        } else {
+            let k = try i.view_live(user.copy(), message.copy(), id.copy()) else return Answer.Refused(String("not_found"), "There's no view {id} with logic in that message.")
+            key = k
+            if let v = i.app_views.find(view_host.key_of(user.copy(), message.copy(), id.copy())) { place = (message.copy(), id.copy(), v.1.copy(), v.2.copy()) }
+        }
         let t = now()
         if let l = mut i.views_live.find(key.copy()) {
             if let why = str_at(l.view.copy(), "stopped") { return Answer.Refused(String("stopped"), "That view stopped: {why}.") }
@@ -17330,6 +17918,13 @@ impl Instance {
             let drawn_in = str_at(args.copy(), "scheme") ?? String()
             if drawn_in == "light" or drawn_in == "dark" { l.scheme = drawn_in }
             l.waiting += 1
+            // An app acts as from where its last event came from.
+            if l.app.len() > 0 and place.0.len() > 0 {
+                l.message = place.0.copy()
+                l.id = place.1.copy()
+                l.agent = place.2.copy()
+                l.conversation = place.3.copy()
+            }
         }
         try i.view_running(key.copy())
         i.next_view_event += 1
@@ -17375,6 +17970,8 @@ impl Instance {
 
     // A session that's gone watches nothing.
     fn view_unwatch(i: mut Instance, session: u32) {
+        _ = i.views_said.remove(session)
+        _ = i.apps_open.remove(session)
         if not i.view_watching.contains(session) { return }
         if let err(e) = i.view_watch(session, List<String>()) { eprintln("loom: views' logic: {e}") }
     }
@@ -17468,14 +18065,17 @@ impl Instance {
                 }
             }
         }
+        // An app open in many replies is read once.
+        var apps_done = List<String>()
         for (message, id) in found {
-            try i.read_bound_view(user.copy(), message, id, table.copy())
+            try i.read_bound_view(user.copy(), message, id, table.copy(), mut apps_done)
         }
     }
 
     // The view `id` in `user`'s message `message`, with its bindings of
-    // `table` read again: drawn again and sent when they changed.
-    fn read_bound_view(i: mut Instance, user: String, message: String, id: String, table: String) ! Error {
+    // `table` read again: drawn again and sent when they changed. One open
+    // from an app in `apps_done` was read already.
+    fn read_bound_view(i: mut Instance, user: String, message: String, id: String, table: String, apps_done: mut List<String>) ! Error {
         var view = Json.Null
         var agent = String()
         var conversation = String()
@@ -17496,6 +18096,16 @@ impl Instance {
         if view == Json.Null {
             try i.set_binds(user, message, id, List<Json>())
             return
+        }
+        // One open from an app is the app's, read once however many replies it's in.
+        let app_id = saved_apps.of_view(view.copy())
+        if app_id.len() > 0 {
+            if apps_done.contains(app_id.copy()) { return }
+            if let app = try i.store.weft_app(user.copy(), app_id.copy()) {
+                apps_done.push(app_id)
+                try i.app_data(user, app, table)
+                return
+            }
         }
         // One with logic in use is newest with its Worker.
         let key = view_host.key_of(user.copy(), message.copy(), id.copy())
@@ -17648,7 +18258,14 @@ impl Instance {
         let id = str_at(args.copy(), "view") ?? String()
         var view = Json.Null
         var agent = String()
-        if let run_id = i.run_of_message(user.copy(), message.copy()) {
+        // An app open on its own is named by its id, without a message.
+        let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+        if app_asked.len() > 0 {
+            if let app = try i.app_named(user.copy(), app_asked.copy()) {
+                agent = str_at(app.copy(), "agent") ?? String()
+                view = i.app_view_now(user.copy(), app)
+            }
+        } else if let run_id = i.run_of_message(user.copy(), message.copy()) {
             if let r = i.runs.find(run_id) {
                 agent = r.agent.copy()
                 for b in r.blocks {
@@ -26801,6 +27418,8 @@ impl Instance {
                 blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("card", cards.ended(b.card.copy())).done(), b))
             } else if b.kind == "view" {
                 blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("view", b.card.copy()).done(), b))
+            } else if b.kind == "app" {
+                blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("app", b.card.copy()).done(), b))
             } else {
                 let shown = if b.kind == "text" { i.emojis.from_names(b.text.copy(), 0, own_emoji.copy()) } else { b.text.copy() }
                 blocks.push(Obj.new().s("kind", b.kind.copy()).s("text", shown).maybe("parent", inside).done())
@@ -28265,6 +28884,12 @@ impl Instance {
             try i.view_export_cmd(Waiter { socket: some(s), id: id }, user, args)
             return
         }
+        // An app open on its own, with the session that has it open.
+        if name == "app.open" or name == "app.close" {
+            let answer = try i.app_cmd(s.id(), user, name, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
         if name.starts_with("browser.") {
             let answer = try i.browser_cmd(s, user, device, name, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
@@ -29637,6 +30262,22 @@ impl Instance {
         // which only the instance can do. `agent` wakes the agent that showed it,
         // with what was pressed, as a draft's card does.
         if name == "view.action" {
+            // An app open on its own: its agent does what it asks, in the chat it
+            // was saved in; nothing it shows is answered.
+            let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+            if app_asked.len() > 0 {
+                let app = try i.app_named(user.copy(), app_asked.copy()) else return Answer.Refused(String("not_found"), "There's no app {app_asked}.")
+                let view = i.app_view_now(user.copy(), app.copy())
+                let action = str_at(args.copy(), "action") ?? String()
+                let agent = str_at(app.copy(), "agent") ?? String()
+                if not views.declares(view.copy(), action.copy()) { return Answer.Refused(String("bad_request"), "That app has no {action} action.") }
+                if action == "rows" { return try i.view_rows(user, agent, view, at(args, "value")) }
+                if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
+                if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that made it is gone.")) }
+                i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(app.copy(), "conversation") ?? String(), came: views.pressed(str_at(view, "id") ?? String(), at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
+                try i.wakes_waited()
+                return Answer.Value(Obj.new().b("ok", true).done())
+            }
             let message_id = str_at(args.copy(), "message") ?? String()
             let view_id = str_at(args.copy(), "view") ?? String()
             let action = str_at(args.copy(), "action") ?? String()
@@ -30030,6 +30671,11 @@ impl Instance {
             if not try i.store.delete_skill(user.copy(), skill_name.copy()) { return Answer.Refused(String("not_found"), "There's no skill {skill_name}.") }
             i.sync_skills(user)
             return Answer.Value(empty)
+        }
+        // The person's saved apps (server/apps.calx): opening one is a device's
+        // (app_cmd), with the session that has it open.
+        if name == "app.list" or name == "app.remove" {
+            return try i.app_cmd(0, user, name, args)
         }
         if name.starts_with("plugin.") {
             return try i.plugin_command(user, device, name, args)

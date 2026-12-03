@@ -45,8 +45,73 @@ pub struct View {
     pub stopped: Option<String>,
     /// Its tree as it came, which a frame's changes apply to.
     raw: Arc<Value>,
+    /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
+    /// shows: `app.changed` changes it wherever it's open.
+    pub app: Option<AppOf>,
     /// Its tree as it came, hashed, so a message with the same view compares equal.
     pub(crate) sum: u64,
+}
+
+/// The app a view is open from: its id, name and Lucide icon, with the icon's ops.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppOf {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub icon_ops: Arc<Vec<Op>>,
+}
+
+impl AppOf {
+    fn of(v: &Value) -> Option<AppOf> {
+        let a = v.get("app")?;
+        let id = text(a, "id");
+        if id.is_empty() {
+            return None;
+        }
+        Some(AppOf {
+            id,
+            name: text(a, "name"),
+            icon: text(a, "icon"),
+            icon_ops: icon_ops(a),
+        })
+    }
+}
+
+/// The ops of an app's icon (protocol.md, "Apps"), as an `icon` node has them: none
+/// when they don't come or can't be drawn.
+pub fn icon_ops(a: &Value) -> Arc<Vec<Op>> {
+    Arc::new(ops(a.get("icon_ops")).unwrap_or_default())
+}
+
+/// An `app` block (protocol.md, "Apps"): the app the reply saved, which opens it, and
+/// whether it's been removed since.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppChip {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub icon_ops: Arc<Vec<Op>>,
+    pub agent: String,
+    pub gone: bool,
+}
+
+impl AppChip {
+    /// The block's `app`, or none without an id.
+    pub fn of(b: &Value) -> Option<AppChip> {
+        let a = b.get("app")?;
+        let id = text(a, "id");
+        if id.is_empty() {
+            return None;
+        }
+        Some(AppChip {
+            id,
+            name: text(a, "name"),
+            icon: text(a, "icon"),
+            icon_ops: icon_ops(a),
+            agent: text(a, "agent"),
+            gone: a.get("gone").and_then(Value::as_bool) == Some(true),
+        })
+    }
 }
 
 impl PartialEq for View {
@@ -118,19 +183,27 @@ impl View {
             rev: v.get("rev").and_then(Value::as_i64).unwrap_or(0),
             logic: v.get("logic").and_then(Value::as_bool) == Some(true),
             stopped: stopped(v),
+            app: AppOf::of(v),
             sum: h.finish(),
         })
     }
 
-    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"): its new tree
-    /// where one came, whole or as changes (`ops`) to the tree at `base`, at its new
-    /// `rev`. None for a change older than what it shows, changes to a tree it doesn't
-    /// have, or a tree that can't be drawn. Its `state` and `data` are the instance's:
-    /// the tree has them.
+    /// The view after `view.changed` or `view.frame` (protocol.md, "Views"), or
+    /// `app.changed` for the app it's open from: its new tree where one came, whole or as
+    /// changes (`ops`) to the tree at `base`, at its new `rev`, or the whole of it as
+    /// `app.changed`'s `view` has it, keeping its own id. None for a change older than
+    /// what it shows, changes to a tree it doesn't have, or a tree that can't be drawn.
+    /// Its `state` and `data` are the instance's: the tree has them.
     pub fn changed(&self, f: &Value) -> Option<View> {
         let rev = f.get("rev").and_then(Value::as_i64).unwrap_or(self.rev);
         if rev < self.rev {
             return None;
+        }
+        // view.changed's `view` is the view's id; app.changed's, when it has one, all of it.
+        if let Some(whole) = f.get("view").filter(|v| v.is_object()) {
+            let mut v = View::of(whole)?;
+            v.id = self.id.clone();
+            return Some(v);
         }
         let raw = match (f.get("tree"), f.get("ops")) {
             (Some(t), _) => Some(Arc::new(t.clone())),
@@ -173,6 +246,7 @@ impl View {
             } else {
                 self.stopped.clone()
             },
+            app: self.app.clone(),
             sum: h.finish(),
         })
     }
@@ -195,6 +269,7 @@ impl View {
             rev: self.rev,
             logic: self.logic,
             stopped: self.stopped.clone(),
+            app: self.app.clone(),
             sum: h.finish(),
         })
     }

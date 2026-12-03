@@ -108,6 +108,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let i = args.firstIndex(of: "-shopCards") {
             messages["c_1", default: []] += Sample.shopTurn(installed: i + 1 < args.count && args[i + 1] == "installed")
         }
+        // `-apps` adds the Builder's turns that made a drum machine and saved it as one of
+        // the person's apps, for screenshots of its chip, the search and its sheet.
+        if args.contains("-apps") { messages["c_1", default: []] += Sample.appTurns() }
         // `-many` lists seven agents, as a person with that many has them (SampleList.swift).
         if args.contains("-many") { Sample.many(agents: &agents, conversations: &conversations, messages: &messages, groups: &groups) }
         // `-empty` has no agents yet, for the list's empty state.

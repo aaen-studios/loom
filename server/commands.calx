@@ -26,7 +26,7 @@ struct Command {
     does: str
 }
 
-const COMMANDS: [Command; 112] = [
+const COMMANDS: [Command; 114] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
@@ -96,6 +96,8 @@ const COMMANDS: [Command; 112] = [
     Command { name: "skill.get", args: "name", does: "A skill, with its text." },
     Command { name: "skill.put", args: "name, description, body, was?", does: "Makes or changes a skill. With was, its name now, renames it." },
     Command { name: "skill.delete", args: "name", does: "Deletes a skill." },
+    Command { name: "app.list", args: "", does: "The person's apps, saved from views with save_view: each one's id, name, icon, title, the agent that made it and when." },
+    Command { name: "app.remove", args: "app (its id or name)", does: "Removes one of the person's apps. Where it was open, the view stays as it was." },
     Command { name: "plugin.list", args: "", does: "Plugins, with what each asks for." },
     Command { name: "plugin.get", args: "id", does: "A plugin, with its files." },
     Command { name: "plugin.put", args: #"id, files ({path: text}, plugin.toml among them)"#, does: "Makes or changes a plugin. What it asks for waits for the person." },
@@ -168,8 +170,9 @@ pub fn access(name: String) -> Access {
     if name.starts_with("whatsnew.") { return Access.Never(String("What's new is your person's to read and hide, in the app.")) }
     if name.starts_with("view.") { return Access.Never(String("A view's buttons are your person's to press. To change a view you showed, use update_view.")) }
     if name.starts_with("live.") { return Access.Never(String("Use live_view and list_live_views for your live views; update_view's live changes one.")) }
+    if name == "app.open" or name == "app.close" { return Access.Never(String("Opening an app on its own is your person's, in their apps. To show one in your reply, use show_view with app.")) }
     if name.starts_with("worker.") { return Access.Never(String("Your workers are yours to look after with list_workers, read_worker, tell_worker and stop_worker, in Background mode. The worker commands are your person's apps'.")) }
-    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
+    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "app.list", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
     if name.starts_with("proposal.") { return Access.Never(String("Proposals are your person's to keep or drop, in the app. Use propose_skill or propose_note to make one.")) }
     for r in runs {
         if name == r { return Access.Runs }
@@ -249,7 +252,7 @@ pub fn listed(name: String, filter: String) -> (String, bool) {
 // The commands the instance has that list_commands doesn't list: the app's own, which
 // an agent reaches only by asking its person. The test below reads the instance's
 // commands, so a new one is here or in COMMANDS from its first day.
-const UNLISTED: [str; 37] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
+const UNLISTED: [str; 39] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "app.close", "app.open", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
 
 // Whether the instance has the command `name`, listed or not.
 pub fn known(name: String) -> bool {
@@ -294,13 +297,13 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {
         if let Access.Never(_) = access(String(c.name)) { panic("{c.name} is listed but never runs") }
     }
-    assert(catalog().len() == 112 and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(catalog().len() == 114 and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
     assert(access(String("user.computers")) == Access.Asks(String("other")))
     assert(access(String("watch.put")) == Access.Runs and access(String("watch.remove")) == Access.Asks(String("delete")))
     assert(access(String("message.delete")) == Access.Asks(String("delete")))

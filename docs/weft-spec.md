@@ -378,6 +378,17 @@ A view can show the person's data and change when it does, without waking the ag
 - **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
 - What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
 
+## Apps
+
+A view the person wants to keep becomes one of their apps: the drum machine Biscuit made, the packing list Juniper keeps.
+
+- **`save_view`** (`id`, `name`, `icon`?, `place`?) keeps one of the agent's views in this chat as the person's app, by `name` ("drum machine", 60 bytes at most, one a name), with a Lucide `icon` (`app-window` when left out): its source, its state, its data and its bindings, who made it and when. The view it was saved from becomes the app, open in its reply. Saving a view that's an app already renames it. A person keeps 200 apps at most.
+- **The chip.** The reply that saved it gets an `app` block, placed as a card is, at the end unless `place` says: the app's icon in the agent's colour and its name, which opens it.
+- **One state, wherever it's open**: in the reply it was saved in, in any agent's reply that opens it, on its own, and on every device. One Worker runs an app with logic, kept by the app and not by a message, so a press anywhere changes it everywhere. Each reply it's open in keeps it as it is now, the newest 50 of them, and a chat opened later shows it so.
+- **Other agents** open it with `show_view({app: "drum machine"})` (its name or id), which puts it in their reply with its state, live; `list_apps` gives each app's id, name, icon, the view's title, the agent that made it, when and whether it has logic. `update_view` with the id of a view open from an app changes the app, wherever it's open. `remove_app` (`app`) takes one away once the person says yes, and the views it was open in stay as they were, no longer the app.
+- **The person opens it from anywhere.** On the desktop, Ctrl+K finds the person's apps under Apps, and an app opens in the panel beside the chat, as the browser does, with the chat as it was; from there it goes to a small window at the chat's corner or big over the window. On the iPhone, the agents list's search finds apps first, by their name or their view's title, then agents by name, and an app opens in a sheet sized to it, over the chat or the list, with its icon and name over it, the agent that made it and Full height in its menu, and Close; a tap on its chip opens the same sheet.
+- IR: a view open from an app has `app` ([weft-ir.md](weft-ir.md#the-view)). Protocol: the `app` block, `app.list`, `app.open`, `app.close`, `app.remove`, `app.changed` and `app.removed` ([protocol.md, "Apps"](../protocol/protocol.md#apps)).
+
 ## Components and templates
 
 ### Components
@@ -466,7 +477,7 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 ```
 
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
-- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file.
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action` and `view.filter` take `app` in place of `message` and `view`.
 - **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
 - **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 1`). An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
@@ -610,6 +621,7 @@ file = "examples/budget.weft"
 | Views in a reply | 12 |
 | Updates | 10 a second for a view, coalesced to the display's rate in the apps |
 | An export | 4,096 px a side, laid out 240 to 1,600 px wide |
+| Apps | 200 a person, each open in the newest 50 replies |
 
 ## Examples
 

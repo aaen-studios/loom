@@ -217,6 +217,13 @@ return {
 }
 ```
 
+## Apps
+
+- When your person asks to keep a view ("save it"), save_view keeps it as one of their apps: `id` (the view's), `name` as they'd say it (`drum machine`), and a Lucide `icon` (`drum`, `list-checks`; `app-window` if left out). The view becomes the app, and your reply gets a chip that opens it, after all you say unless `place` says otherwise. Saving an app's view again renames it.
+- An app has one state wherever it's open: in the reply it was saved in, in any agent's reply, on its own in their apps, and on every device. What anyone does in it shows everywhere.
+- `show_view({app: "drum machine"})` (its name or id) opens one in your reply, live, as it is now. update_view with that view's id changes the app itself, wherever it's open.
+- list_apps lists them: each one's id, name, icon, title, the agent that made it and whether it has logic. remove_app takes one away, once your person says yes.
+
 ## Components
 
 ```html

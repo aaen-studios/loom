@@ -1,0 +1,211 @@
+module server.apps
+
+// Saved apps (docs/weft-spec.md, "Apps"): a view the person keeps by name with
+// save_view, open in the reply it was saved in, in any agent's reply that opens
+// it with show_view({app}), and on its own in the apps, with one state wherever
+// it's open. The instance keeps each as `weft_app/USER/ID`: {id, name, icon,
+// agent (who made it), at, message (the reply it was saved in), view (as it is
+// now, with `app`), places (each {message, view}: the replies it's open in)}.
+// One Worker runs a saved view with logic, keyed by the app, however many
+// places show it. What's here is the part of that without the instance.
+import std.json.{Json}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import shared.weft.draw
+
+// The most apps a person keeps.
+pub const MOST: usize = 200
+// The most replies an app is kept open in, the newest kept: each changes as the
+// app does.
+pub const PLACES_MOST: usize = 50
+// The most bytes of an app's name.
+pub const NAME_MOST: usize = 60
+// The icon an app has when the agent gives none.
+pub const ICON: str = "app-window"
+
+// The key an app's Worker is kept by: its person's and its own id, apart from
+// any view's in a message (view_host.key_of).
+pub fn key(user: String, id: String) -> String {
+    return "{user} app {id}"
+}
+
+// The name and icon save_view was given, trimmed, `icon` loom's when left
+// out; or why they won't do.
+pub fn checked(name: String, icon: String) -> (String, String, String) {
+    let n = name.trim().copy()
+    if n.len() == 0 { return (String(), String(), String("name is empty: give the app's name, as your person would say it, such as drum machine.")) }
+    if n.len() > NAME_MOST { return (String(), String(), "name is {n.len()} bytes: {NAME_MOST} at most.") }
+    if n.contains("\n") { return (String(), String(), String("name is one line.")) }
+    var i = icon.trim().to_lower_root().copy()
+    if i.len() == 0 { i = String(ICON) }
+    if draw.icon(i.copy()) == none { return (String(), String(), "icon \"{i}\" isn't one of Lucide's: give a name such as drum, music, list-checks or cloud-snow, or leave it out.") }
+    return (n, i, String())
+}
+
+// The ops of the Lucide icon `name`, as an icon node has them (docs/weft-ir.md),
+// for the apps to draw it by.
+pub fn icon_ops(name: String) -> Json {
+    return Json.Array(draw.icon(name) ?? (draw.icon(String(ICON)) ?? List<Json>()))
+}
+
+// What a view open from the app has as its `app`: its id, name and icon, with
+// the icon's ops.
+pub fn badge(app: Json) -> Json {
+    let icon = str_at(app.copy(), "icon") ?? String(ICON)
+    return Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app, "name") ?? String()).s("icon", icon.copy()).j("icon_ops", icon_ops(icon)).done()
+}
+
+// The reply's `app` block's `app`: its badge and the agent that saved it.
+pub fn chip(app: Json) -> Json {
+    return merge(badge(app.copy()), Obj.new().s("agent", str_at(app, "agent") ?? String()).done())
+}
+
+// A new app of `view`, saved from the reply `message` in the chat `chat`, where
+// it's the view `place`.
+pub fn made(id: String, name: String, icon: String, agent: String, at_ms: i64, chat: String, message: String, place: String, view: Json) -> Json {
+    let a = Obj.new().s("id", id).s("name", name).s("icon", icon).s("agent", agent).i("at", at_ms).s("conversation", chat).s("message", message.copy()).done()
+    let opened = Obj.new().s("message", message).s("view", place).done()
+    return merge(a.copy(), Obj.new().j("view", merge(view, Obj.new().j("app", badge(a)).done())).j("places", Json.Array([opened])).done())
+}
+
+// The app called `wanted` among `apps`, by its id or its name in any case.
+pub fn find(apps: List<Json>, wanted: String) -> Json? {
+    let w = wanted.trim().to_lower_root().copy()
+    if w.len() == 0 { return none }
+    for a in apps {
+        if (str_at(a.copy(), "id") ?? String()) == w { return some(a.copy()) }
+    }
+    return named(apps, w)
+}
+
+// The app called `name` among `apps`, in any case.
+pub fn named(apps: List<Json>, name: String) -> Json? {
+    let w = name.trim().to_lower_root().copy()
+    for a in apps {
+        if (str_at(a.copy(), "name") ?? String()).to_lower_root() == w { return some(a.copy()) }
+    }
+    return none
+}
+
+// The id of the app `view` is open from, or "".
+pub fn of_view(view: Json) -> String {
+    return str_at(at(view, "app"), "id") ?? String()
+}
+
+// The replies `app` is open in: each its message and the view's id there.
+pub fn places(app: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    if let Json.Array(list) = at(app, "places") {
+        for p in list {
+            let message = str_at(p.copy(), "message") ?? String()
+            let view = str_at(p, "view") ?? String()
+            if message.len() > 0 and view.len() > 0 { out.push((message, view)) }
+        }
+    }
+    return out
+}
+
+// `app` open in the reply `message` as the view `place` too: the newest
+// PLACES_MOST kept, each once.
+pub fn placed(app: Json, message: String, place: String) -> Json {
+    var list = List<Json>()
+    for (m, v) in places(app.copy()) {
+        if m == message and v == place { continue }
+        list.push(Obj.new().s("message", m).s("view", v).done())
+    }
+    list.push(Obj.new().s("message", message).s("view", place).done())
+    while list.len() > PLACES_MOST {
+        _ = list.remove(0)
+    }
+    return merge(app, Obj.new().j("places", Json.Array(list)).done())
+}
+
+// `app` no longer open in `message`.
+pub fn unplaced(app: Json, message: String) -> Json {
+    var list = List<Json>()
+    for (m, v) in places(app.copy()) {
+        if m != message { list.push(Obj.new().s("message", m).s("view", v).done()) }
+    }
+    return merge(app, Obj.new().j("places", Json.Array(list)).done())
+}
+
+// The app's view as it shows in the reply `message`, by the id `place` there.
+pub fn in_place(view: Json, place: String) -> Json {
+    return merge(view, Obj.new().s("id", place).done())
+}
+
+// What list_apps gives of an app: its id, name, icon, the view's title, who
+// made it, when, and whether it has logic. app.list gives it `with_ops`, the
+// icon's ops besides.
+pub fn listed(app: Json, with_ops: bool) -> Json {
+    let view = at(app.copy(), "view")
+    let icon = str_at(app.copy(), "icon") ?? String(ICON)
+    var o = Obj.new().s("id", str_at(app.copy(), "id") ?? String()).s("name", str_at(app.copy(), "name") ?? String()).s("icon", icon.copy())
+    if with_ops { o = o.j("icon_ops", icon_ops(icon)) }
+    o = o.s("title", str_at(view.copy(), "title") ?? String()).s("agent", str_at(app.copy(), "agent") ?? String()).i("at", int_at(app, "at") ?? 0)
+    if bool_at(view, "logic") == some(true) { o = o.b("logic", true) }
+    return o.done()
+}
+
+// An app.changed event's body: what changed of the app's view, as view.changed
+// has it for a view's (`whole`: the whole view, when more than its tree, state
+// and data changed, as update_view changes it).
+pub fn changed(id: String, view: Json, whole: bool) -> Json {
+    var o = Obj.new().s("app", id).i("rev", int_at(view.copy(), "rev") ?? 0)
+    if whole { return o.j("view", view).done() }
+    for k in ["tree", "state", "data"] {
+        let v = at(view.copy(), k)
+        if v != Json.Null { o = o.j(k, v) }
+    }
+    if let why = str_at(view, "stopped") { o = o.s("stopped", why) }
+    return o.done()
+}
+
+@test
+fn names_and_icons_are_checked() {
+    let (n, i, why) = checked(String("  drum machine "), String())
+    assert(why.len() == 0 and n == "drum machine" and i == ICON)
+    let (_, drum, fine) = checked(String("drums"), String("Drum"))
+    assert(fine.len() == 0 and drum == "drum")
+    let (_, _, bad) = checked(String("drums"), String("not-an-icon-at-all"))
+    assert(bad.contains("Lucide"))
+    let (_, _, empty) = checked(String(" "), String())
+    assert(empty.starts_with("name is empty"))
+}
+
+@test
+fn an_app_is_found_by_id_or_name() {
+    let a = made(String("app_1"), String("Drum machine"), String("drum"), String("a_1"), 5, String("c_1"), String("msg_1"), String("drums"), Obj.new().s("id", String("drums")).done())
+    let b = made(String("app_2"), String("packing"), String("list-checks"), String("a_2"), 6, String("c_2"), String("msg_2"), String("view_1"), Obj.new().done())
+    let all = [a.copy(), b.copy()].to_list()
+    assert(str_at(find(all.copy(), String("drum MACHINE")) ?? Json.Null, "id") == some(String("app_1")))
+    assert(str_at(find(all.copy(), String("app_2")) ?? Json.Null, "name") == some(String("packing")))
+    assert(find(all, String("nothing")) == none)
+    assert(of_view(at(a.copy(), "view")) == "app_1" and str_at(at(at(a.copy(), "view"), "app"), "icon") == some(String("drum")))
+    assert(str_at(chip(a.copy()), "agent") == some(String("a_1")))
+    assert(str_at(listed(a.copy(), false), "name") == some(String("Drum machine")) and at(listed(a.copy(), false), "icon_ops") == Json.Null)
+    if let Json.Array(ops) = at(listed(a, true), "icon_ops") { assert(ops.len() > 0) } else { panic("no icon_ops") }
+}
+
+@test
+fn places_keep_the_newest_once_each() {
+    var a = made(String("app_1"), String("drums"), String("drum"), String("a_1"), 5, String("c_1"), String("msg_1"), String("drums"), Obj.new().done())
+    a = placed(a, String("msg_9"), String("view_1"))
+    a = placed(a, String("msg_1"), String("drums"))
+    let ps = places(a.copy())
+    assert(ps.len() == 2 and ps[0].0 == "msg_9" and ps[1].0 == "msg_1")
+    for n in 0..60 {
+        a = placed(a, "msg_x{n}", String("v"))
+    }
+    assert(places(a.copy()).len() == PLACES_MOST)
+    a = unplaced(a, String("msg_x59"))
+    assert(places(a).len() == PLACES_MOST - 1)
+}
+
+@test
+fn app_changed_says_what_changed() {
+    let v = Obj.new().i("rev", 4).j("tree", Json.Array(List<Json>())).j("state", Obj.new().i("bpm", 102).done()).s("title", String("Drums")).done()
+    let c = changed(String("app_1"), v.copy(), false)
+    assert(int_at(c.copy(), "rev") == some(4) and int_at(at(c.copy(), "state"), "bpm") == some(102) and at(c, "title") == Json.Null)
+    let w = changed(String("app_1"), v, true)
+    assert(str_at(at(w, "view"), "title") == some(String("Drums")))
+}

@@ -225,12 +225,13 @@ extension Model {
         weft.told = nil
         weft.asks = [:]
         for key in weft.kept.keys { weft.kept[key]?.asked = nil }
+        apps.told = false
     }
 
-    /// Caught up: the instance is told what's on screen, and asked again for each view's
-    /// picks.
+    /// Caught up: the instance is told what's on screen, asked again for each view's
+    /// picks, and the app open on its own is opened again.
     func weftSynced() -> [JSON] {
-        (watchFrame().map { [$0] } ?? []) + weftSettle()
+        (watchFrame().map { [$0] } ?? []) + weftSettle() + (reopenApp().map { [$0] } ?? [])
     }
 
     /// The pictures views in `blocks` show, to fetch whole.
@@ -243,17 +244,27 @@ extension Session {
     /// A press in a view: what the app does itself (a link opened, words copied), or what
     /// goes to the instance.
     func viewAct(message: String, view: String, _ a: WAct) {
+        if ownAct(a) { return }
+        // The screen's theme, for an export the press asks for.
+        let dark = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.traitCollection.userInterfaceStyle == .dark
+        send(model.viewAct(message: message, view: view, a, scheme: dark ? "dark" : "light"))
+    }
+
+    /// A press the app does itself, in a view in a reply or an app open on its own: a link
+    /// opened, or words copied.
+    func ownAct(_ a: WAct) -> Bool {
         switch a.action {
         case "open":
             let words = plain(a.value)
             if words.hasPrefix("https://") || words.hasPrefix("http://"), let url = URL(string: words) {
                 UIApplication.shared.open(url)
             }
+            return true
         case "copy":
             UIPasteboard.general.string = plain(a.value)
+            return true
         default:
-            let dark = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.traitCollection.userInterfaceStyle == .dark
-            send(model.viewAct(message: message, view: view, a, scheme: dark ? "dark" : "light"))
+            return false
         }
     }
 

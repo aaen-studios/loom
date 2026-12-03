@@ -30,6 +30,34 @@ extension Sample {
         }
         return out
     }
+
+    /// The person's one app, a drum machine, as `app.list` and `app.open` give it, from
+    /// SampleApp.json: a view a scratch instance saved, with the tree its script drew.
+    static let app: JSON = {
+        guard let url = Bundle.main.url(forResource: "SampleApp", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let app = try? JSON(parsing: data)
+        else { return .null }
+        return app
+    }()
+
+    /// `-apps`'s turns in the Builder's chat: the person asking for a drum machine, the
+    /// reply that shows it, and the one that saved it as an app, with its chip.
+    static func appTurns() -> [JSON] {
+        let at = 1795187900000
+        let a = app["app"]
+        let chip: JSON = ["id": a["id"], "name": a["name"], "icon": a["icon"], "icon_ops": a["icon_ops"], "agent": "a_1"]
+        return [
+            ["id": "msg_app_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": JSON(at),
+             "blocks": [["kind": "text", "text": "make me a drum machine"]]],
+            ["id": "msg_app_drums", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_app_1", "at": JSON(at + 5_000),
+             "blocks": [["kind": "text", "text": "Here's one: four rows of sixteen steps at 102 bpm."], ["kind": "view", "view": app["view"]]]],
+            ["id": "msg_app_save", "conversation": "c_1", "role": "person", "from": "d_4", "at": JSON(at + 60_000),
+             "blocks": [["kind": "text", "text": "save it"]]],
+            ["id": "msg_app_saved", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_app_2", "at": JSON(at + 65_000),
+             "blocks": [["kind": "text", "text": "Saved. It's one of your apps now."], ["kind": "app", "app": chip]]],
+        ]
+    }
 }
 
 extension SampleCore {
@@ -38,6 +66,18 @@ extension SampleCore {
         func ok(_ value: JSON) { tell(["t": "result", "id": f["id"], "ok": true, "value": value]) }
         let a = f["args"]
         switch f["name"].text {
+        case "app.list":
+            ok(["apps": .array(Sample.app.isNull ? [] : [Sample.app["app"]])])
+        case "app.open":
+            guard a["app"] == Sample.app["app"]["id"] || a["app"] == Sample.app["app"]["name"] else {
+                tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": JSON("There's no app \(a["app"].text).")]])
+                return true
+            }
+            ok(["app": Sample.app["app"], "view": Sample.app["view"]])
+        case "app.close":
+            ok(["closed": true])
+        case "app.remove":
+            ok(["removed": true])
         case "view.action":
             ok(a["action"].text == "rows" ? ["changed": 1] : [:])
         case "view.event":

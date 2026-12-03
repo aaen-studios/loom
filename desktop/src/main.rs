@@ -480,7 +480,11 @@ gpui_kit::assets::icon_assets!(
         Table,
         Store,
         // A view's menu (view_menu.rs).
-        ImageDown
+        ImageDown,
+        // A saved app's head: its small window and full screen (apps_ui.rs).
+        PictureInPicture2,
+        Maximize2,
+        Minimize2
     ]
 );
 

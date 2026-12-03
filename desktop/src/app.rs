@@ -45,6 +45,8 @@ mod rules;
 
 #[path = "acta_ui.rs"]
 mod acta_ui;
+#[path = "apps_ui.rs"]
+mod apps_ui;
 #[path = "learned.rs"]
 mod learned;
 #[path = "room_view.rs"]
@@ -1040,6 +1042,8 @@ pub struct Loom {
     browser_docked: bool,
     /// Whether the browser beside the chat is open big over the window instead.
     browser_big: bool,
+    /// Where the person's app open on its own shows (`model.apps.open`).
+    app_at: apps_ui::AppAt,
     /// The agent whose small browser window the person closed, until its browser closes.
     browser_shut: Option<String>,
     /// The panel's width, as the person dragged it, kept in the data folder.
@@ -2182,6 +2186,7 @@ ACTA_KEY=secret:ACTA_KEY",
             page_bounds: Rc::new(std::cell::Cell::new(None)),
             browser_docked: false,
             browser_big: false,
+            app_at: apps_ui::AppAt::default(),
             browser_shut: None,
             side_w: std::fs::read_to_string(std::path::Path::new(&data_dir()).join("side-width"))
                 .ok()
@@ -2291,6 +2296,8 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.viewing = None;
         } else if self.browser_big {
             self.browser_big = false;
+        } else if self.app_at == apps_ui::AppAt::Big && self.model.apps.id().is_some() {
+            self.app_at = apps_ui::AppAt::Beside;
         } else if self.cv.big {
             self.cv.big = false;
         } else if self.cv.menu {
@@ -2372,7 +2379,9 @@ ACTA_KEY=secret:ACTA_KEY",
     /// room for the whole sidebar too.
     fn beside(&self) -> f32 {
         let open = self.screen == Screen::Chat
-            && (self.side.is_some() || self.browser_docked && self.model.watching.is_some());
+            && (self.side.is_some()
+                || self.browser_docked && self.model.watching.is_some()
+                || self.app_where() == Some(apps_ui::AppAt::Beside));
         if open {
             SIDE_LEAST
         } else {
@@ -3395,6 +3404,10 @@ ACTA_KEY=secret:ACTA_KEY",
 
     fn fetch(&mut self) {
         for f in self.model.fetches() {
+            self.core.send(&f.to_string());
+        }
+        // The app open on its own, opened again once the instance is back.
+        if let Some(f) = self.model.reopen_app() {
             self.core.send(&f.to_string());
         }
         for f in self.model.file_fetches() {
@@ -12738,6 +12751,9 @@ ACTA_KEY=secret:ACTA_KEY",
             None if self.browser_docked && self.model.watching.is_some() && !self.browser_big => {
                 side_width(true, w, self.bar_width(w), self.side_w)
             }
+            None if self.app_where() == Some(apps_ui::AppAt::Beside) => {
+                side_width(false, w, self.bar_width(w), self.side_w)
+            }
             None => 0.0,
         };
         (w - self.bar_width(w) - side).max(0.0)
@@ -12837,6 +12853,10 @@ ACTA_KEY=secret:ACTA_KEY",
             (None, Some(_), _) if self.browser_big => None,
             (None, Some(a), _) => Some(self.browser_panel(&a, window, cx)),
             (None, None, Some(side)) => Some(self.side_panel(side, window, cx)),
+            // The person's app open on its own, as the browser is.
+            (None, None, None) if self.app_where() == Some(apps_ui::AppAt::Beside) => {
+                Some(self.app_panel(window, cx))
+            }
             (None, None, None) => None,
         };
         // While the agent uses its computer and nothing's beside the chat: its small
@@ -12855,6 +12875,17 @@ ACTA_KEY=secret:ACTA_KEY",
                 panel.is_none() && !self.browser_big && !self.cv.big && self.computer_follows(a)
             })
             .map(|a| self.computer_mini(&a, browser_mini_h, window, cx));
+        // The app open on its own in its small window, over those.
+        let app_small = (self.app_where() == Some(apps_ui::AppAt::Small)).then(|| {
+            let over = space::S
+                + browser_mini_h.map_or(0.0, |h| h + space::L)
+                + if computer_mini.is_some() {
+                    computer_ui::MINI_TOTAL_H + space::L
+                } else {
+                    0.0
+                };
+            self.app_small(over, cx)
+        });
         let ask = agent
             .as_ref()
             .and_then(|a| self.browser_ask(a, cx))
@@ -13480,7 +13511,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     })
                     .when_some(find_box, |d, b| d.child(b))
                     .when_some(mini, |d, m| d.child(m))
-                    .when_some(computer_mini, |d, m| d.child(m)),
+                    .when_some(computer_mini, |d, m| d.child(m))
+                    .when_some(app_small, |d, m| d.child(m)),
             )
             .when_some(ask, |d, a| d.child(a))
             .when_some(workers, |d, w| d.child(w))
@@ -29780,6 +29812,10 @@ impl ReplyDraw<'_> {
             },
             // Across the reply's column: the chat's less its sides (LOO-600).
             "view" => self.view_of(i, (show.room - 2 * space::L as i32) as f32),
+            "app" => match &b.app {
+                Some(a) => apps_ui::app_chip(p, a, tint, &key, self.this.clone()),
+                None => div().into_any_element(),
+            },
             _ => div().into_any_element(),
         }
     }
@@ -31996,6 +32032,7 @@ impl Render for Loom {
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
         let computer_full = self.computer_full(window, cx);
+        let app_big = self.app_big(window, cx);
         let viewer = self.viewer(window, cx);
         let toast = self.toast(window, cx);
         let out = root
@@ -32032,6 +32069,7 @@ impl Render for Loom {
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
             .when_some(computer_full, |d, b| d.child(b))
+            .when_some(app_big, |d, b| d.child(b))
             .when_some(viewer, |d, v| d.child(v))
             .when_some(toast, |d, t| d.child(t))
             .when_some(menu_scrim, |d, s| d.child(s))
@@ -33012,6 +33050,7 @@ mod row_tests {
             answer: false,
             view: None,
             picked: None,
+            app: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {

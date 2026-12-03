@@ -33,6 +33,7 @@ pub mod t3;
 pub mod vault;
 pub mod voice;
 pub mod watch;
+pub mod weft_apps;
 pub mod weft_picks;
 pub mod whatsnew;
 pub use popover::pop_under;
@@ -2321,6 +2322,8 @@ pub struct Block {
     /// What the person filtered and sorted in it here, with the tree for that, which
     /// is drawn in place of its own (`weft_picks`).
     pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
+    /// The app a reply saved (`app` block, protocol.md "Apps"), which opens it.
+    pub app: Option<std::sync::Arc<crate::weft::AppChip>>,
 }
 
 /// What a view's script copied from a press on this device (protocol.md, "Views",
@@ -2377,6 +2380,7 @@ impl Block {
             answer: false,
             view: None,
             picked: None,
+            app: None,
         }
     }
 
@@ -2421,6 +2425,11 @@ impl Block {
                 None
             },
             picked: None,
+            app: if kind == "app" {
+                crate::weft::AppChip::of(b).map(std::sync::Arc::new)
+            } else {
+                None
+            },
             kind,
         }
     }
@@ -6152,6 +6161,7 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 "file" => m.blocks[i].file.is_some(),
                 "card" => m.blocks[i].card.is_some(),
                 "view" => m.blocks[i].view.is_some(),
+                "app" => m.blocks[i].app.is_some(),
                 "notice" => true,
                 _ => false,
             }
@@ -6285,6 +6295,7 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
             "file" => b.file.is_some(),
             "card" => b.card.is_some(),
             "view" => b.view.is_some(),
+            "app" => b.app.is_some(),
             _ => false,
         })
         .map(|(j, _)| j)
@@ -7408,6 +7419,8 @@ pub struct Model {
     watched: Option<BTreeSet<crate::weft::logic::Shown>>,
     /// The person's filters and sorts in views, on this device (`weft_picks`).
     picks: weft_picks::Picks,
+    /// The person's saved apps, and the one open on its own (`weft_apps`).
+    pub apps: weft_apps::Apps,
     last_delta: HashMap<String, Instant>,
     failed: HashMap<String, Instant>,
     finished: HashMap<String, Instant>,
@@ -8950,6 +8963,7 @@ impl Model {
                     self.synced = false;
                     // The instance hears which views are on screen again once it's back.
                     self.watched = None;
+                    self.apps.lost();
                     // What was sent on the connection that went is never answered.
                     self.room_create_lost(None);
                 }
@@ -9320,6 +9334,8 @@ impl Model {
             "whatsnew" => self.whatsnew_hidden(f),
             "view" if kind == "view.changed" => self.view_changed(f),
             "shop" => self.shop_changed(f),
+            "app" if kind == "app.changed" => self.app_changed(f),
+            "app" if kind == "app.removed" => self.app_removed(f),
             "account" => {
                 if let Some(has) = f.get("has_password").and_then(Value::as_bool) {
                     self.has_password = Some(has);
@@ -9844,6 +9860,9 @@ impl Model {
         // What's read, kept on the instance: nothing to say of it, even from an
         // instance that doesn't keep it.
         if id.starts_with("app.read") {
+            return;
+        }
+        if self.take_app_answer(&id, f) {
             return;
         }
         if self.take_watch_answer(&id, f) {

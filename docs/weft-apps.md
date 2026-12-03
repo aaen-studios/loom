@@ -164,13 +164,9 @@ A view still has no network. The instance fetches for it, on its declared terms.
 
 ## Saved apps
 
-- **`save_view`** (an agent tool: `id`, `name`, `icon`?) keeps a view as one of the person's apps: its source, its state and its bindings, by `name` ("drum machine"), with a Lucide `icon`. The view it was saved from becomes that app, open in its reply.
-- **An app has one state**, wherever it's open: in the reply it was saved in, in another agent's reply, on the person's other devices, and in its own window. A change in one shows in all.
-- **The chip.** The agent's reply that saved it shows the app as a chip, its icon and name, which opens it (renders first). `{"kind": "app", "app": {"id", "name", "icon", "agent"}}` is the block.
-- **Opening it from anywhere**: the desktop's Ctrl+K lists the person's apps, and an app opens in a panel beside the chat; the iPhone opens one in a sheet, from its search and the chip (renders first).
-- **Other agents** open one with `show_view({app: "drum machine"})`, which shows it live in their reply, with its state; `list_apps` gives each app's name, icon, title and who made it. `remove_app` takes one away, and the person can too, in Settings › Agents › Skills, beside saved components.
-- IR: a view open from an app has `app: {"id", "name", "icon"}`; its `state` is the app's.
-- Protocol: `app.list`, `app.open` (a Worker keyed by the app, not a message), `app.remove`, and `app.changed` (an event) for its state, as `view.changed` is for a view's.
+Saving, the one state, the chip, opening an app on the desktop and the iPhone, and `show_view({app})` are in [weft-spec.md](weft-spec.md#apps) and [protocol.md](../protocol/protocol.md#apps). What's left:
+
+- **The person removes an app** in Settings › Agents › Skills, beside saved components (renders first), as an agent does with `remove_app`.
 
 ## Limits
 

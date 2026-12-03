@@ -34,6 +34,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [Where things go in a reply](#where-things-go-in-a-reply)
 - [Views](#views)
 - [Live views](#live-views)
+- [Apps](#apps)
 - [Teaching a task, and proposals](#teaching-a-task-and-proposals)
 - [Deleting a message](#deleting-a-message)
 - [Watches](#watches)
@@ -963,6 +964,18 @@ A live view keeps itself up to date for a while, by a script or its agent, witho
 - **Waiting.** An update waits for its next time, kept as a `skipped` run with why, while loom runs 8 routine scripts at once, or for one that wakes its agent 12 turns, or for one with `away` while the person is away. A run still going when the next is due skips that one.
 - **Agent tools.** `live_view` (`id`, a view's id; `do`: `renew`, `pause`, `resume`, `stop` or `run`; `for`, minutes, for `renew`) answers with the live view in a line; `list_live_views` lists the agent's own, a line each. They run without asking. `routine.put`, `routine.delete` and `routine.run` refuse a live view's routine, `routine.list` and `routine.calendar` leave them out, and agents can't run `live.*`.
 
+## Apps
+
+A view the person keeps becomes one of their apps, with one state wherever it's open ([docs/weft-spec.md, "Apps"](../docs/weft-spec.md#apps)).
+
+- **`save_view`** (an agent tool: `id`, `name`, `icon`?, `place`?) keeps one of the agent's views in its chat as the person's app (`weft_app/USER/ID`): `{id, name, icon, agent, at, conversation, message, view, places}`, the reply it was saved in as `message`, the view as it is now as `view`, and `places`, each `{message, view}`, the replies it's open in and its id in each, the newest 50. `name` is one line of 60 bytes at most, one app a name in any case; `icon` is a Lucide icon's name (`app-window` when left out), refused when it isn't one. 200 a person at most. Saving a view that's an app already renames it, with the new icon, wherever it's open. The view it was saved from becomes the app: its `app` is `{id, name, icon, icon_ops}` ([docs/weft-ir.md](../docs/weft-ir.md#the-view)), sent as `message.updated`, and a Worker it had runs on as the app's.
+- **The block.** The reply that saved it gets `{"kind": "app", "app": {id, name, icon, icon_ops, agent}}`, placed as a card is, at `end` unless `place` says, once a reply; the apps draw it as a chip, the icon in the agent's colour and the name, which opens the app. Once the app is removed, the block has `gone: true`, and the chip opens nothing.
+- **`show_view`** with `app` (its id or name, in place of `source`) puts the app in the agent's reply as it is now, as a view (`fit` and `place` as for any), by its view's id, or that id with `-2`, `-3`… when the reply has a view by it already, and the app keeps the place. `update_view` with that id, or the id of any view open from an app, changes the app and every place it's open. `list_apps` gives each app's `id`, `name`, `icon`, `title` (its view's), `agent`, `at` and `logic`, oldest first. `remove_app` (`app`) asks the person first, as `app.remove`.
+- **One state.** An app with logic has one Worker, kept by the person and the app (`USER app ID`), not by a message, however many replies and devices it's open in: a `view.event` in any of them, or on its own, reaches it. Its changes go to each device as **`app.changed`** (an event, with a number): `app`, `rev`, and `tree`, `state`, `data` and `stopped` as `view.changed` has them, or `view`, the whole view, when more than those changed, as `update_view` changes it, which each place shows by its own id. Replies still being written get `view` frames for the places in them. The instance keeps the app and every reply it's open in as it is now, at most once a second, and a place whose message is gone leaves the app. A watch of any place (`view.watch`) or an app open on its own keeps its timers going.
+- **On its own.** `app.open` (`app`, its id or name) opens it in this session, answered with `{app, view}`: the app as `list_apps` has it with `icon_ops`, and its view as it is now. Its Worker runs while it's open, as for a view on screen, and `app.close` (`app`) closes it; a session that closes closes its apps. In it, `view.event`, `view.action` and `view.filter` take `app` in place of `message` and `view`.
+- **The rest.** `app.list` gives the person's apps as `list_apps` does, with `icon_ops`. `app.remove` (`app`) takes one away: its Worker stops, its record goes, each reply it was open in keeps the view as it is, without `app`, sent as `message.updated`, the reply that saved it keeps its chip with `gone: true`, and every device hears **`app.removed`** (`app`). An agent's `remove_app` and `run_command` of it ask the person first, as every `.remove` does; `app.open` and `app.close` are the apps' alone.
+- **The cache** keeps which of its messages show which app (`app_views`), so an `app.changed` changes each of them, and a chat opened later reads it as it is.
+
 ## Teaching a task, and proposals
 
 The person teaches an agent a task by doing it in the agent's browser, and agents propose skills, notes and fixes to skills that failed from their chats. A skill waits for the person's yes, a note is kept at once, and a fix follows the agent's permission mode ([PLAN.md](../PLAN.md#sharing-and-learning)).
@@ -1156,6 +1169,8 @@ An approval nobody answers stays open while the run does. Cancelling the run ans
 | `watch.removed` | `watch` (the id) | Taken away: by `watch.remove`, its routine's event going, its one end told of, or its chat gone |
 | `proposal.created` | `proposal` (as `proposal.list` gives it) | An agent proposed a skill or a fix, which waits for the person or, for a fix its permission mode keeps, is kept already, or kept a note ([Teaching a task, and proposals](#teaching-a-task-and-proposals)) |
 | `proposal.updated` | `proposal` (as `proposal.list` gives it) | The person kept, dropped, put off or undid one, on any device |
+| `app.changed` | `app` (the id), `rev`, and `tree`, `state`, `data` and `stopped` where they changed, or `view` (the whole view) | One of the person's apps changed, by its logic, its data or `update_view`, wherever it's open ([Apps](#apps)) |
+| `app.removed` | `app` (the id) | One of the person's apps was taken away |
 | `flow.updated` | `flow`, as `flow.list` gives each | A routine's flow started, or one of its steps started or ended. Once `finished`, it's no longer listed |
 | `plugin.updated` | `plugin` (as `plugin.list` gives it) | A plugin was put, or its person allowed what it asks |
 | `plugin.deleted` | `id` | Deleted |
@@ -1211,6 +1226,9 @@ Version 1's commands:
 | `scripts.off` | — | — . The token stops working |
 | `scripts.status_on` | — | `token`, a new status token, shown this once, and `port`. It only reads `GET /api/scripts/status`, apart from scripts, which may stay off. Only its SHA-256 is kept, and it ends the last one |
 | `scripts.status_off` | — | — . The status token stops working |
+| `app.list` | — | `apps`: the person's apps, oldest first, each `id`, `name`, `icon`, `icon_ops`, `title`, `agent`, `at` and `logic` ([Apps](#apps)) |
+| `app.open` | `app` (its id or name) | `app` (as `app.list` has it) and `view`, the app's view as it is now. It runs while it's open in this session, until `app.close` (`app`) or the session ends. `not_found` for an app that isn't one. Only from a device |
+| `app.remove` | `app` (its id or name) | `removed: true`. It's gone: the replies it was open in keep the view without `app` (`message.updated`), and every device hears `app.removed`. Asks first when an agent runs it |
 | `table.list` | — | `tables`: each `name`, `description`, `owner` (the agent that made it, or empty for the person), `at` and `rows`, how many ([PLAN.md](../PLAN.md#shared-tables)) |
 | `table.create` | `table` (1 to 64 letters, digits, hyphens and underscores), `description`? (up to 500 bytes) | `table`, as `table.list` gives it, owned by the caller. `exists` for a name that's taken, `limit` past 100 tables |
 | `table.write` | `table`, `rows` (1 to 500, each an object of its fields, up to 16 KiB as JSON; with `id`, it changes that row) | `ids`, each row's. Changing a row takes its writer, the table's owner or the person, or it's `forbidden`. `limit` past 100,000 rows in all. Nothing's written unless every row can be |
