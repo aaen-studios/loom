@@ -895,7 +895,8 @@ pub struct Loom {
     rows_wait: bool,
     /// Where the chat's list is, scrollbar and all, as last drawn; none while it isn't.
     list_at: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Which views with logic the chat draws, frame by frame, for `view.watch`.
+    /// Which views with logic or data from outside the chat draws, frame by frame, for
+    /// `view.watch`.
     weft_watch: Rc<RefCell<crate::weft::logic::Watch>>,
     routine_notify: bool,
     routine_on: bool,
@@ -29833,7 +29834,7 @@ impl ReplyDraw<'_> {
         let on_act: crate::weft::draw::OnAct = Rc::new(move |act, cx| {
             let _ = this.update(cx, |loom, cx| loom.weft_act(&message, &view, act, cx));
         });
-        crate::weft::draw::WeftView::new(
+        let drawn = crate::weft::draw::WeftView::new(
             v.clone(),
             b.picked.clone(),
             self.key(i),
@@ -29847,7 +29848,17 @@ impl ReplyDraw<'_> {
         .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
             w.on_right(self.view_right(&v.id))
         })
-        .into_any_element()
+        .into_any_element();
+        // What its data from outside waits on hangs from its bottom edge, one at a time.
+        let Some(ask) = v.asks.first() else {
+            return drawn;
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(drawn)
+            .child(ask_tab(self.p, &self.m.id, &v.id, ask, self.this.clone()))
+            .into_any_element()
     }
 
     /// A right click on view `view` of a kept message: the view's menu, then the
@@ -29892,6 +29903,87 @@ impl ReplyDraw<'_> {
         // Only as wide as the view, at the bubble's left.
         div().flex().w_full().child(edged).into_any_element()
     }
+}
+
+/// What a view's data from outside waits on (docs/weft-spec.md, "Data from outside"),
+/// as a tab hung from the view's bottom edge, so it's plainly that view's: the host and
+/// how often it's read, Allow, and Not now, each sent as `view.allow`.
+fn ask_tab(
+    p: Palette,
+    message: &str,
+    view: &str,
+    ask: &crate::weft::Ask,
+    this: WeakEntity<Loom>,
+) -> AnyElement {
+    let segment = || {
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(7.0))
+            .px(px(12.0))
+    };
+    let answer = |allow: bool, words: &'static str, ink: Hsla| {
+        let (this, message, view, host) = (
+            this.clone(),
+            message.to_string(),
+            view.to_string(),
+            ask.host.clone(),
+        );
+        segment()
+            .id(SharedString::from(format!("ask-{message}-{view}-{allow}")))
+            .role(Role::Button)
+            .aria_label(words)
+            .border_l_1()
+            .border_color(p.line)
+            .text_color(ink)
+            .when(allow, |d| d.font_weight(FontWeight::MEDIUM))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .child(words)
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                let _ = this.update(cx, |loom, _| {
+                    let frame = loom.model.view_allow(&message, &view, &host, allow);
+                    loom.send(frame);
+                });
+            })
+    };
+    let tab = div()
+        .mt(px(-1.0))
+        .ml(px(14.0))
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .bg(p.raised_2)
+        .border_b_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(p.line)
+        .rounded_bl(px(9.0))
+        .rounded_br(px(9.0))
+        .text_size(px(size::SMALL))
+        .text_color(p.ink_2)
+        .child(
+            segment()
+                .child(
+                    div()
+                        .text_color(p.ink_3)
+                        .child(Icon::new(Ico::Globe).xsmall()),
+                )
+                .child(
+                    div()
+                        .text_color(p.ink)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(ask.host.clone()),
+                )
+                .child(format!("· {}", ask.often)),
+        )
+        .child(answer(true, "Allow", p.ink))
+        .child(answer(false, "Not now", p.ink_3));
+    // Only as wide as what's in it.
+    div().flex().child(tab).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -33946,10 +34038,11 @@ fn chat_list(
             Row::Message(m) => Some(m),
             Row::Approval(_) => None,
         };
-        // A view with logic in it is on screen this frame, drawn or from its cache.
+        // A view with logic or data from outside in it is on screen this frame, drawn or
+        // from its cache.
         if let Some(m) = m {
             for v in m.blocks.iter().filter_map(|b| b.view.as_ref()) {
-                if v.logic {
+                if v.logic || v.outside {
                     watch.borrow_mut().saw(&m.id, &v.id);
                 }
             }

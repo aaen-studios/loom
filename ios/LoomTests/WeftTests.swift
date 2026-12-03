@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 36)
+        #expect(all.count == 40)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -272,6 +272,13 @@ struct WeftModelTests {
         // What a handler heard goes with the theme it's drawn in, for an export.
         let dark = try #require(m.viewAct(message: "m_1", view: "view_1", .event("n4", "h2", 3), scheme: "dark"))
         #expect(dark["args"]["scheme"] == "dark")
+        // A kept field's new value, and an answer to an ask to read a host.
+        let kept = try #require(m.viewAct(message: "m_1", view: "view_1", .keep("boots", true)))
+        #expect(kept["name"] == "view.keep")
+        #expect(kept["args"] == ["message": "m_1", "view": "view_1", "name": "boots", "value": true])
+        let allowed = m.viewAllow(message: "m_1", view: "view_1", host: "api.example.com", allow: false)
+        #expect(allowed["name"] == "view.allow")
+        #expect(allowed["args"] == ["message": "m_1", "view": "view_1", "host": "api.example.com", "allow": false])
     }
 
     @Test func aScriptsCopyAndOpenComeHere() {
@@ -318,6 +325,20 @@ struct WeftModelTests {
         let refused = m.exportView(message: "m_1", view: "v", scheme: "light", .copy)
         m.take(["t": "result", "id": refused["id"], "ok": false, "error": ["code": "export", "message": "the browser didn't start"]])
         #expect(m.notice == "The picture couldn't be made: the browser didn't start")
+    }
+
+    @Test func aViewSaysWhatItKeepsAndWhatItsDataFromOutsideWaitsOn() throws {
+        let v: JSON = ["id": "rates", "v": 1, "title": "Rates", "width": "fill", "rev": 0, "outside": true, "keep": true,
+                       "asks": [["data": "rates", "host": "api.example.com", "every": 300, "often": "every 5 min"]],
+                       "tree": box("n0", [["t": "toggle", "id": "n1", "name": "boots", "keep": "boots", "value": true], ["t": "input", "id": "n2", "name": "note"]])]
+        let w = try #require(WeftView(v))
+        #expect(w.outside && !w.logic)
+        #expect(w.asks == [WAsk(data: "rates", host: "api.example.com", often: "every 5 min")])
+        #expect(w.tree.c[0].keep == "boots")
+        #expect(w.tree.c[1].keep == nil)
+        // A change says what it waits on now; one that doesn't say keeps what it had.
+        #expect(try #require(w.changed(["rev": 1, "asks": []])).asks.isEmpty)
+        #expect(try #require(w.changed(["rev": 1])).asks.count == 1)
     }
 
     @Test func aSortCyclesAndAFilterClears() {

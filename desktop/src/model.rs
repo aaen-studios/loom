@@ -13760,8 +13760,8 @@ impl Model {
     }
 
     /// A press in a view that the instance does (protocol.md, "Views"): one of its
-    /// actions that wakes the agent or runs a routine, or what a handler of its logic
-    /// heard, from which node, with what value.
+    /// actions that wakes the agent or runs a routine, what a handler of its logic
+    /// heard, from which node, with what value, or a kept field's new value.
     pub fn view_action(
         &mut self,
         message: &str,
@@ -13771,11 +13771,16 @@ impl Model {
         node: &str,
     ) -> Value {
         let cmd = self.id("app.view_action");
+        let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
         let (name, args) = if action == "event" {
-            let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
             (
                 "view.event",
                 json!({"message": message, "view": view, "node": part("node"), "handler": part("handler"), "value": part("value")}),
+            )
+        } else if action == "keep" {
+            (
+                "view.keep",
+                json!({"message": message, "view": view, "name": part("name"), "value": part("value")}),
             )
         } else {
             // The node pressed: a form sent to the agent is the view's answer, which it
@@ -13790,9 +13795,16 @@ impl Model {
         json!({"t": "cmd", "id": cmd, "name": name, "args": args})
     }
 
-    /// Which views with logic are on screen (protocol.md, "Views"), for the instance's
-    /// timers and live data: `view.watch`, when that's not what it was told last. Only
-    /// while connected; it's told again after each reconnect.
+    /// The person's Allow, or Not now, on a view's ask to read `host` (protocol.md,
+    /// "Views"): `view.allow`.
+    pub fn view_allow(&mut self, message: &str, view: &str, host: &str, allow: bool) -> Value {
+        let cmd = self.id("app.view_allow");
+        json!({"t": "cmd", "id": cmd, "name": "view.allow", "args": {"message": message, "view": view, "host": host, "allow": allow}})
+    }
+
+    /// Which views with logic or data from outside are on screen (protocol.md, "Views"),
+    /// for the instance's timers and live data: `view.watch`, when that's not what it
+    /// was told last. Only while connected; it's told again after each reconnect.
     pub fn watch_views(&mut self, views: &BTreeSet<crate::weft::logic::Shown>) -> Option<Value> {
         if self.conn != Some(Conn::Live) {
             return None;
@@ -18298,6 +18310,20 @@ mod tests {
         // A form sent to the agent names itself, for the view to keep as its answer.
         let f = m.view_action("msg_1", "view_1", "agent", json!({"Ship": true}), "ship");
         assert_eq!(f["args"]["node"], "ship");
+        // A kept field's new value, and an answer to an ask to read a host.
+        let kept = crate::weft::draw::Act::keep("boots", json!(true));
+        let f = m.view_action("msg_1", "view_1", &kept.action, kept.value, &kept.node);
+        assert_eq!(f["name"], "view.keep");
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "view": "view_1", "name": "boots", "value": true})
+        );
+        let f = m.view_allow("msg_1", "view_1", "api.example.com", false);
+        assert_eq!(f["name"], "view.allow");
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "view": "view_1", "host": "api.example.com", "allow": false})
+        );
 
         let one: BTreeSet<_> = [("msg_1".to_string(), "view_1".to_string())].into();
         // Not while offline.

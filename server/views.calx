@@ -63,7 +63,158 @@ pub fn made(args: Json, fallback: String, rev: i64, saved: Json) -> Made {
     o = o.s("id", id).i("rev", rev).s("source", source)
     if data != Json.Null { o = o.j("data", data) }
     if state != Json.Null { o = o.j("state", state) }
-    return Made { view: o.done(), problems: List<String>(), warnings: b.warnings }
+    // Its data from outside: the hosts that wait on the person's yes, and why
+    // what couldn't be read wasn't (with_bound).
+    for k in ["asks", "data_errors"] {
+        let v = at(args.copy(), k)
+        if v != Json.Null and v != Json.Array(List<Json>()) and v != Obj.new().done() { o = o.j(k, v) }
+    }
+    return Made { view: with_fields(o.done()), problems: List<String>(), warnings: b.warnings }
+}
+
+// --- Fields kept without a script (docs/weft-spec.md, "State without a script") ---
+
+// `view` with each field it keeps marked, and set to what its state has: a
+// view with `keep` keeps each `input`, `select` and `toggle` with a name that
+// isn't in a form, as `keep` (its name) on the node, which the apps send
+// view.keep for as it changes.
+pub fn with_fields(view: Json) -> Json {
+    if bool_at(view.copy(), "keep") != some(true) or at(view.copy(), "tree") == Json.Null { return view.copy() }
+    return merge(view.copy(), Obj.new().j("tree", kept_tree(at(view.copy(), "tree"), at(view, "state"))).done())
+}
+
+fn kept_tree(j: Json, state: Json) -> Json {
+    match j.copy() {
+        Json.Object(m) => {
+            // A form's fields are sent with it, not kept.
+            if at(j.copy(), "form") != Json.Null { return j.copy() }
+            let kind = str_at(j.copy(), "t") ?? String()
+            if kind == "input" or kind == "select" or kind == "toggle" {
+                let name = str_at(j.copy(), "name") ?? String()
+                if name.len() == 0 { return j.copy() }
+                var o = Obj.new().s("keep", name.copy())
+                let v = state.get(name) ?? Json.Null
+                if v != Json.Null { o = o.j("value", v) }
+                return merge(j.copy(), o.done())
+            }
+            var o = Obj.new()
+            for (k, v) in m {
+                if k == "s" or k == "v" or k == "runs" or k == "ops" {
+                    o.m.insert(k.copy(), v.copy())
+                } else {
+                    o.m.insert(k.copy(), kept_tree(v.copy(), state.copy()))
+                }
+            }
+            return o.done()
+        },
+        Json.Array(list) => {
+            var out = List<Json>()
+            for v in list { out.push(kept_tree(v.copy(), state.copy())) }
+            return Json.Array(out)
+        },
+        _ => return j.copy(),
+    }
+}
+
+// Whether `view` keeps a field named `name`.
+pub fn keeps(view: Json, name: String) -> bool {
+    if bool_at(view.copy(), "keep") != some(true) { return false }
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all {
+        if str_at(n, "keep") == some(name.copy()) { return true }
+    }
+    return false
+}
+
+// The most of a kept field's value, in bytes of its JSON.
+pub const KEPT_MOST: usize = 10000
+// The most of a view's state.
+pub const STATE_MOST: usize = 262144
+
+// `view` with its field `name` set to `value`, kept as its state and shown in
+// its tree, one rev on; or why it can't be.
+pub fn with_field(view: Json, name: String, value: Json) -> Json ! Error {
+    match value {
+        Json.Bool(_) => {},
+        Json.Int(_) => {},
+        Json.Float(_) => {},
+        Json.Str(_) => {},
+        _ => fail "a kept field's value is words, a number or true or false",
+    }
+    if "{value}".len() > KEPT_MOST { fail "a kept field's value is {KEPT_MOST} bytes at most" }
+    var one = Obj.new()
+    one.m.insert(name.copy(), value.copy())
+    let state = merge(at(view.copy(), "state"), one.done())
+    if "{state}".len() > STATE_MOST { fail "the view's state would be past 256 KB" }
+    return with_fields(merge(view.copy(), Obj.new().j("state", state).i("rev", (int_at(view, "rev") ?? 0) + 1).done()))
+}
+
+// --- Agents that play (docs/weft-spec.md, "Agents that play") ---
+
+// The other agents `view` names (`agents="Juniper"`), by name.
+pub fn agents_named(view: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(list) = at(view, "agents") {
+        for n in list {
+            if let s = n.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+// Whether `view` names the agent called `name` (in any case).
+pub fn names_agent(view: Json, name: String) -> bool {
+    let wanted = name.trim().to_lower_root()
+    for n in agents_named(view) {
+        if n.to_lower_root() == wanted { return true }
+    }
+    return false
+}
+
+// What an agent a view wakes is told, before what it's given: the view, and
+// what it asks. Its words go in the chat only when it writes some.
+pub fn play_note(id: String, message: String, title: String, owner: String, state: Json) -> String {
+    return "[loom: {owner}'s view {id}, \"{title}\" (in its message {message}), asks you to act on it; what it gives you follows. Its state: {state}. Act on it with view_call, id {id} and message {message}, calling the function it names; read_view gives the rest of it. Your words go in the chat only if you write some, so say nothing unless there's something your person should read.]"
+}
+
+// What the agent is given of a view's act("agent", value, name): the value,
+// as its words or JSON.
+pub fn play_text(value: Json) -> String {
+    return match value {
+        Json.Str(s) => s.copy(),
+        Json.Null => String("(nothing)"),
+        other => "{other}",
+    }
+}
+
+// --- What an agent reads of a view (read_view) ---
+
+// `view` as read_view gives it: its id, title, rev and state, its data's
+// names and how many rows each has, why data from outside couldn't be read,
+// the hosts waiting on the person's yes, the agents it names, whether its logic
+// stopped, and the last lines of its log.
+pub fn described(view: Json, message: String, log: List<String>) -> Json {
+    var o = Obj.new().s("id", str_at(view.copy(), "id") ?? String()).s("message", message).s("title", str_at(view.copy(), "title") ?? String()).i("rev", int_at(view.copy(), "rev") ?? 0)
+    o = o.j("state", at(view.copy(), "state"))
+    var data = Obj.new()
+    if let Json.Object(m) = at(view.copy(), "data") {
+        for (k, v) in m {
+            match v.copy() {
+                Json.Array(rows) => data.m.insert(k.copy(), Obj.new().i("rows", i64.wrap(u64(rows.len()))).done()),
+                other => data.m.insert(k.copy(), other),
+            }
+        }
+    }
+    o = o.j("data", data.done())
+    for k in ["data_errors", "asks", "agents", "stopped", "keep", "logic"] {
+        let v = at(view.copy(), k)
+        if v != Json.Null { o = o.j(k, v) }
+    }
+    var lines = List<Json>()
+    for l in log { lines.push(Json.Str(l.copy())) }
+    if lines.len() > 0 { o = o.j("log", Json.Array(lines)) }
+    return o.done()
 }
 
 // Whether `view` has logic.
@@ -109,7 +260,7 @@ pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "v tree state data rev title width keyframes stopped"
+const LIVE_FIELDS: str = "v tree state data rev title width keyframes stopped data_errors asks"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -212,8 +363,9 @@ pub fn stopped(view: Json, why: String) -> Json {
 }
 
 // The view `had` with what `args` changes (update_view's `source`, `data`,
-// `state` and `theme`), one rev on. Its data changes by name: what `data`
-// names is replaced, and the rest stays.
+// `state`, `theme` and `patch`), one rev on. Its data changes by name: what
+// `data` names is replaced, and the rest stays; `patch` sets those fields of its
+// state, and the rest stays.
 pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     let id = str_at(had.copy(), "id") ?? String()
     var given = Obj.new()
@@ -221,7 +373,14 @@ pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     let data = at(args.copy(), "data")
     given = given.j("data", if data != Json.Null { merge(at(had.copy(), "data"), data) } else { at(had.copy(), "data") })
     let state = at(args.copy(), "state")
-    given = given.j("state", if state != Json.Null { state.copy() } else { at(had.copy(), "state") })
+    var now_state = if state != Json.Null { state.copy() } else { at(had.copy(), "state") }
+    let patch = at(args.copy(), "patch")
+    if patch != Json.Null { now_state = merge(now_state, patch.copy()) }
+    given = given.j("state", now_state)
+    for k in ["asks", "data_errors"] {
+        let v = at(args.copy(), k)
+        if v != Json.Null { given = given.j(k, v) }
+    }
     // A theme update_view gave holds until it gives another, or a new source
     // that says its own (docs/weft-spec.md, "A view's theme").
     var theme = str_at(args.copy(), "theme")
@@ -232,7 +391,7 @@ pub fn changed(had: Json, args: Json, saved: Json) -> Made {
     // A theme alone changes nothing else: a view without logic keeps its
     // answer, its tree and its pictures until new ones are taken, one rev on.
     // One with logic is drawn again by its Worker, as any update_view of it is.
-    if str_at(args.copy(), "theme") != none and str_at(args.copy(), "source") == none and data == Json.Null and state == Json.Null and not is_logic(had.copy()) {
+    if str_at(args.copy(), "theme") != none and str_at(args.copy(), "source") == none and data == Json.Null and state == Json.Null and patch == Json.Null and not is_logic(had.copy()) {
         let next = merge(had.copy(), Obj.new().i("rev", (int_at(had.copy(), "rev") ?? 0) + 1).done())
         return Made { view: in_theme(next, theme ?? String("auto")), problems: List<String>(), warnings: List<String>() }
     }
@@ -327,16 +486,37 @@ pub fn bound_row(row: Json, fields: Json) -> Json {
 // one rev on: drawn again from its source with them, or, with logic, given
 // to its Worker, which draws it. None when nothing changed.
 pub fn with_data(had: Json, data: Json, saved: Json) -> Made? {
+    return with_outside(had, data, none, saved)
+}
+
+// `had` with `data` (rows by name) as with_data puts it, and, for data from
+// outside, `fields`: its `asks` and `data_errors` as they are now (null for
+// none). None when nothing changed.
+pub fn with_outside(had: Json, data: Json, fields: Json?, saved: Json) -> Made? {
     let now = merge(at(had.copy(), "data"), data)
-    if now == at(had.copy(), "data") { return none }
+    var base = had.copy()
+    var other = false
+    if let f = fields {
+        for k in ["asks", "data_errors"] {
+            let v = at(f.copy(), k)
+            if v == Json.Null or v == Json.Array(List<Json>()) or v == Obj.new().done() {
+                if at(had.copy(), k) != Json.Null { other = true }
+                base = without(base, k)
+            } else {
+                if v != at(had.copy(), k) { other = true }
+                base = merge(base, Obj.new().j(k, v).done())
+            }
+        }
+    }
+    if now == at(had.copy(), "data") and not other { return none }
     let rev = (int_at(had.copy(), "rev") ?? 0) + 1
-    if is_logic(had.copy()) { return some(Made { view: merge(had, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
+    if is_logic(had.copy()) { return some(Made { view: merge(base, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
     let b = build(str_at(had.copy(), "source") ?? String(), saved, now.copy())
     if b.problems.len() > 0 { return some(Made { view: Json.Null, problems: b.problems, warnings: b.warnings }) }
     // Its pictures stay, a little behind, until its own are taken. One the
     // person answered still shows their answer.
     let tree = locked(at(b.view, "tree"), at(had.copy(), "answered"))
-    return some(Made { view: merge(had, Obj.new().j("tree", tree).j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() })
+    return some(Made { view: with_fields(merge(base, Obj.new().j("tree", tree).j("data", now).i("rev", rev).done())), problems: List<String>(), warnings: List<String>() })
 }
 
 // What a view's rows action asks (docs/weft-spec.md, "Actions"): `set` the
@@ -375,7 +555,10 @@ pub fn rows_change(value: Json) -> RowsChange ! Error {
 // The tree of `view` as one app sees it (view.filter): its kept data with
 // `filters` and `sorts` on it. Not kept, and no rev.
 pub fn seen(view: Json, filters: Json, sorts: Json, saved: Json) -> Made {
-    let b = build_seen(str_at(view.copy(), "source") ?? String(), saved, at(view.copy(), "data"), filters, sorts)
+    let built = build_seen(str_at(view.copy(), "source") ?? String(), saved, at(view.copy(), "data"), filters, sorts)
+    // Its kept fields as its state has them.
+    var b = built.copy()
+    if b.problems.len() == 0 { b.view = with_fields(merge(b.view.copy(), Obj.new().j("state", at(view.copy(), "state")).done())) }
     if b.problems.len() > 0 or at(view.copy(), "answered") == Json.Null { return Made { view: b.view, problems: b.problems, warnings: b.warnings } }
     let tree = locked(at(b.view.copy(), "tree"), at(view, "answered"))
     return Made { view: merge(b.view, Obj.new().j("tree", tree).done()), problems: b.problems, warnings: b.warnings }
@@ -1348,4 +1531,53 @@ fn a_frame_sends_only_what_changed() {
     assert(changes(now.copy(), now.copy()) == some(List<Json>()))
     // Another root goes as the tree.
     assert(changes(had, parse(String(#"{"t":"box","id":"n9"}"#))!) == none)
+}
+
+@test
+fn a_view_keeps_its_fields_as_its_state() {
+    let src = String(#"<view id="pack" keep><label><input type="checkbox" name="Wool socks" /> Wool socks</label><select name="Bag"><option>Big</option><option>Small</option></select><form action="reply"><input name="Note" /></form></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(keeps(m.view.copy(), String("Wool socks")) and keeps(m.view.copy(), String("Bag")))
+    // A form's fields are sent with it, not kept.
+    assert(not keeps(m.view.copy(), String("Note")) and not keeps(m.view.copy(), String("nope")))
+    let ticked = with_field(m.view.copy(), String("Wool socks"), Json.Bool(true))!
+    assert(int_at(ticked.copy(), "rev") == some(1) and at(at(ticked.copy(), "state"), "Wool socks") == Json.Bool(true))
+    assert("{at(ticked.copy(), "tree")}".contains(#""name":"Wool socks","keep":"Wool socks","value":true"#), "{at(ticked.copy(), "tree")}")
+    let wrong = match with_field(ticked.copy(), String("Bag"), Json.Array(List<Json>())) {
+        ok(_) => false,
+        err(_) => true,
+    }
+    assert(wrong)
+    // Drawn again, as for a filter, it still shows what's kept.
+    assert("{at(seen(ticked.copy(), Json.Null, Json.Null, Json.Null).view, "tree")}".contains(#""keep":"Wool socks","value":true"#))
+    // update_view's patch sets a field of its state, the rest kept.
+    let patched = changed(ticked, Obj.new().j("patch", Obj.new().s("Bag", String("Small")).done()).done(), Json.Null)
+    assert(at(at(patched.view.copy(), "state"), "Wool socks") == Json.Bool(true) and str_at(at(patched.view.copy(), "state"), "Bag") == some(String("Small")), "{at(patched.view, "state")}")
+}
+
+@test
+fn data_from_outside_changes_a_view_with_its_asks_and_errors() {
+    let src = String(#"<view id="w"><data name="wx" source="weather" place="Voss" /><data name="r" url="https://api.example.com/r.json" /><table data="wx" columns="hour temp" /></view>"#)
+    let asks = Json.Array([Obj.new().s("data", String("r")).s("host", String("api.example.com")).done()])
+    let m = made(Obj.new().s("source", src).j("asks", asks.copy()).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0 and at(m.view.copy(), "asks") == asks and bool_at(m.view.copy(), "outside") == some(true), "{m.problems}")
+    let rows = Obj.new().j("wx", Json.Array([Obj.new().i("hour", 14).i("temp", -4).done()])).s("wx_place", String("Voss")).done()
+    let fields = Obj.new().j("data_errors", Obj.new().s("r", String("not now")).done()).done()
+    let next = with_outside(m.view.copy(), rows.copy(), some(fields.copy()), Json.Null) ?? Made { view: Json.Null, problems: List<String>(), warnings: List<String>() }
+    assert(int_at(next.view.copy(), "rev") == some(1) and at(next.view.copy(), "asks") == Json.Null and str_at(at(next.view.copy(), "data_errors"), "r") == some(String("not now")))
+    assert("{at(next.view.copy(), "tree")}".contains("\"14\""), "{at(next.view.copy(), "tree")}")
+    // The same again changes nothing.
+    assert(with_outside(next.view.copy(), rows, some(fields), Json.Null) == none)
+    let told = described(next.view, String("msg_1"), [String("hi")])
+    assert(int_at(at(at(told.copy(), "data"), "wx"), "rows") == some(1) and str_at(at(told.copy(), "data"), "wx_place") == some(String("Voss")) and at(told, "log") != Json.Null)
+}
+
+@test
+fn a_view_names_the_agents_that_play_in_it() {
+    let m = made(Obj.new().s("source", String(#"<view agents="Juniper"><text>x</text></view>"#)).done(), String("v"), 0, Json.Null)
+    assert(names_agent(m.view.copy(), String("juniper")) and not names_agent(m.view.copy(), String("Pip")))
+    let note = play_note(String("noughts"), String("msg_3"), String("Moss vs Juniper"), String("Moss"), Obj.new().s("turn", String("Juniper")).done())
+    assert(note.starts_with("[loom: Moss's view noughts") and note.contains("view_call, id noughts and message msg_3"))
+    assert(play_text(Json.Str(String("your turn"))) == "your turn" and play_text(Obj.new().i("cell", 4).done()) == #"{"cell":4}"#)
 }

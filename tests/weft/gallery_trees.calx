@@ -3,7 +3,10 @@ module tests.weft.gallery_trees
 // Shows every view in the gallery on an instance with Weft on, as an agent's
 // show_view does, and writes the views as the instance sent them, each its
 // resolved tree, logic views drawn by their Worker and the live ones with
-// their tables' rows, to one JSON list. The iPhone app's sample core draws them
+// their tables' rows, to one JSON list. The weather is the fake's
+// (tests/fake_outside); the exchange rates wait for the person's yes to their
+// address, the packing list has three things ticked, and the game between two
+// agents is won. The iPhone app's sample core draws them
 // (ios/Loom/Core/SampleViews.json), for previews, screenshots and UI tests.
 //
 //     calx tests/weft/gallery_trees.calx ios/Loom/Core/SampleViews.json
@@ -12,9 +15,14 @@ import std.fs
 import std.json.{Json}
 import std.json
 import std.process.{exit}
+import std.thread.{sleep}
 import shared.obj.{Obj, at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, calx, loom}
+import tests.kit.{Instance, calx, fake_outside, loom}
+
+// The game between Moss and Juniper, won down the left column, as the launch
+// video plays it.
+const WON: str = #"{"board":["X","O","O","X","X","","X","","O"],"turn":"Moss","won":"Moss","line":[0,3,6]}"#
 
 const GALLERY: str = "design/weft/gallery"
 // The first view with logic waits while the instance fetches Deno.
@@ -48,6 +56,24 @@ fn view_in(m: Json) -> Json {
     return Json.Null
 }
 
+// The view in `message` as the instance keeps it once its tree or its state has
+// `what` in it, within a minute.
+fn kept_with(app: mut Session, chat: String, message: String, what: str) -> Json ! Error {
+    var tries = 0
+    loop {
+        let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat.copy()).done())
+        if let Json.Array(list) = at(at(r, "value"), "messages") {
+            for m in list {
+                let v = view_in(m.copy())
+                if str_at(m.copy(), "id") == some(message.copy()) and "{at(v.copy(), "tree")}{at(v.copy(), "state")}".contains(what) { return v }
+            }
+        }
+        tries += 1
+        if tries > 600 { fail "the view in {message} never had {what}" }
+        unsafe { sleep(100000000) }
+    }
+}
+
 fn run(i: Instance, out: String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Gallery")).s("acp_agent", String("fake")).s("instructions", String("You show views.")).done())
@@ -71,9 +97,31 @@ fn run(i: Instance, out: String) ! Error {
         n += 1
         let src = try fs.read_text("{GALLERY}/{name}") ?? String()
         let m = try say(mut app, chat.copy(), "m_{n}", "/mcp show_view {Obj.new().s("source", src).done()}")
-        let v = view_in(m.copy())
+        var v = view_in(m.copy())
         if v == Json.Null {
             fail "{name} wasn't shown: {reply_text(m)}"
+        }
+        let message = str_at(m.copy(), "id") ?? String()
+        let id = str_at(v.copy(), "id") ?? String()
+        if name == "weather-live.weft" {
+            // Once the forecast is read and drawn, which its Worker does while it's
+            // on screen.
+            let shown = Json.Array([Obj.new().s("message", message.copy()).s("view", id.copy()).done()])
+            _ = try app.cmd("w", "view.watch", Obj.new().j("views", shown).done())
+            v = try kept_with(mut app, chat.copy(), message.copy(), "°")
+            _ = try app.cmd("w", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
+        } else if name == "packing-list.weft" {
+            for field in ["boots", "wool", "torch"] {
+                _ = try app.cmd("k", "view.keep", Obj.new().s("message", message.copy()).s("view", id.copy()).s("name", String(field)).b("value", true).done())
+            }
+            v = try kept_with(mut app, chat.copy(), message.copy(), "\"torch\":true")
+        } else if name == "exchange-rates.weft" {
+            // Kept as it waits for the person's yes, so the sample shows the ask.
+            if not "{at(v.copy(), "asks")}".contains("api.example.com") { fail "exchange-rates has no ask: {v}" }
+        } else if name == "noughts-agents.weft" {
+            let state = try json.parse(String(WON))
+            _ = try say(mut app, chat.copy(), "u_{n}", "/mcp update_view {Obj.new().s("id", id.copy()).j("state", state).done()}")
+            v = try kept_with(mut app, chat.copy(), message.copy(), "Moss wins")
         }
         println("ok    {name}")
         views.push(Obj.new().s("name", name[..name.len() - 5].copy()).j("view", v).done())
@@ -90,13 +138,24 @@ fn main() ! Error {
     let fake = try fs.absolute(String("tests/fake_agent/main.calx"))
     let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), fake]).output()
     if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
-    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
-    let inst = try Instance.launch(data, cmd)
+    let (outside_child, outside) = try fake_outside()
+    var outside_server = outside_child
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-outside"), outside]).env(String("LOOM_WEFT"), String("1"))
+    let inst = match Instance.launch(data, cmd) {
+        ok(x) => x,
+        err(e) => {
+            outside_server.kill()
+            _ = outside_server.wait()
+            fail "{e}"
+        },
+    }
     let failure: String? = match run(inst.copy(), out) {
         ok => none,
         err(e) => some("{e}"),
     }
     inst.stop()
+    outside_server.kill()
+    _ = outside_server.wait()
     if let f = failure {
         eprintln("\n{f}")
         exit(1)

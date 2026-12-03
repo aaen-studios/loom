@@ -9,7 +9,8 @@ module tests.protocol.apps
 // person opens it on its own (app.open) and presses in it there; Juniper
 // changes it with update_view, which every reply it's in shows; and once the
 // person says yes to remove_app, it's gone, and the replies keep the view as
-// it was.
+// it was. Juniper's packing list, saved as an app, keeps a tick made in the
+// app on its own and one made in its reply, in both.
 //
 // Without Deno for this computer, or a network to fetch it, it's skipped, and
 // it says so.
@@ -37,6 +38,13 @@ export default function View() {
   </col>
 }
 </script></view>
+"#
+
+const PACKING: str = #"
+<view id="packing" title="Cabin packing" keep>
+  <toggle name="boots">Boots</toggle>
+  <toggle name="torch">Head torch</toggle>
+</view>
 "#
 
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
@@ -245,6 +253,22 @@ fn run(i: Instance) ! Error {
     try see(at(gone_chip.copy(), "gone") == Json.Bool(true), "and its chip is marked gone", "{gone_chip}")
     let none_left = try desk.cmd("a_5", "app.list", Obj.new().done())
     try see("{at(at(none_left, "value"), "apps")}" == "[]", "app.list has none", String())
+
+    // --- A packing list saved as an app keeps its ticks wherever they're made ---
+    let packing = try call(mut desk, chat_j.copy(), "m_10", "show_view", Obj.new().s("source", String(PACKING)).done())
+    let pack_msg = str_at(packing.copy(), "id") ?? String()
+    let pack_saved = try call(mut desk, chat_j.copy(), "m_11", "save_view", Obj.new().s("id", String("packing")).s("name", String("packing list")).done())
+    let pack_app = str_at(at(block_in(pack_saved.copy(), "app"), "app"), "id") ?? String()
+    try see(pack_app.len() > 0, "Juniper saves its packing list, a view that keeps its fields, as an app", reply_text(pack_saved))
+    let ticked = try desk.cmd("p_1", "view.keep", Obj.new().s("app", pack_app.copy()).s("name", String("boots")).b("value", true).done())
+    try see(at(ticked.copy(), "error") == Json.Null, "a field ticked in the app on its own is kept", "{ticked}")
+    let pack_kept = view_in(try kept(mut desk, "k_5", chat_j.copy(), pack_msg.copy()))
+    try see(at(at(pack_kept.copy(), "state"), "boots") == Json.Bool(true), "and the reply it's open in keeps it", "{pack_kept}")
+    let from_reply = try phone.cmd("p_2", "view.keep", Obj.new().s("message", pack_msg.copy()).s("view", String("packing")).s("name", String("torch")).b("value", true).done())
+    try see(at(from_reply.copy(), "error") == Json.Null, "a field ticked in the reply is kept", "{from_reply}")
+    let pack_own = at(at(try desk.cmd("p_3", "app.open", Obj.new().s("app", pack_app.copy()).done()), "value"), "view")
+    try see(at(at(pack_own.copy(), "state"), "boots") == Json.Bool(true) and at(at(pack_own.copy(), "state"), "torch") == Json.Bool(true), "and the app has both ticks", "{pack_own}")
+    _ = try desk.cmd("p_4", "app.close", Obj.new().s("app", pack_app).done())
     phone.close()
     desk.close()
 }

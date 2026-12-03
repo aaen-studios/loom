@@ -1,0 +1,7 @@
+<view title="Exchange rates" width="fit">
+  <data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />
+  <col class="gap-3 p-4 w-72 rounded-card bg-raised border border-line">
+    <h3>Kroner for one</h3>
+    <table data="rates" columns="code rate" class="text-sm" />
+  </col>
+</view>

@@ -1,0 +1,440 @@
+module server.outside
+
+// Data from outside loom for views (docs/weft-spec.md, "Data from outside"). A
+// view has no network, so the instance reads for it, on a thread of its own:
+//
+// - the weather where a view says (`<data source="weather" place="Voss">`), the
+//   place found by its name with Open-Meteo's geocoding, its forecast from MET
+//   Norway's Locationforecast, as rows an hour each for two days;
+// - rows at an https address on a public host (`<data url="…" pick="…">`), JSON
+//   or CSV, 1 MB at most, in 5 seconds, with no cookies or secrets.
+//
+// Each read is asked of the services with loom's own User-Agent, which names
+// loom and loom.rip, never the person. A test points every address at a fake
+// of its own (`--test-outside`): https://HOST/PATH is asked of BASE/HOST/PATH.
+import std.csv
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.math.{pow}
+import std.thread.{Task}
+import std.text.utf8.{decode_lossy}
+import std.time.{TimeZone, Timestamp}
+import std.url.{Url, encode}
+import shared.obj.{Obj, at, str_at}
+import server.links.{lookable}
+import shared.weft.draw
+
+// Where the place is found, and its forecast.
+pub const GEOCODE: str = "https://geocoding-api.open-meteo.com/v1/search"
+pub const FORECAST: str = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
+// Who the services are told reads them: loom, with its site.
+pub const USER_AGENT: str = "loom (+https://loom.rip)"
+// Who to credit for the weather, which a view shows, small.
+pub const CREDIT: str = "MET Norway"
+
+// How often it's read again unless the view says, in seconds.
+pub const WEATHER_EVERY: i64 = 1800
+pub const URL_EVERY: i64 = 900
+// The most of an address's answer, how long it's waited for, and the most rows.
+pub const URL_MOST: usize = 1048576
+pub const URL_MS: u32 = 5000
+pub const ROWS_MOST: usize = 10000
+// The weather's answers are bigger, and from services loom knows.
+const WEATHER_MOST: usize = 4194304
+const WEATHER_MS: u32 = 10000
+// The hours of a forecast: two days.
+pub const HOURS: i64 = 48
+
+// --- What a view reads ---
+
+// One <data> read from outside, as its binding says.
+pub struct Source {
+    pub weather: bool
+    pub place: String    // the place's name, or "" for lat and lon
+    pub zone: String    // the place's time zone once it's been found, so it's looked up once, or ""
+    pub lat: f64
+    pub lon: f64
+    pub url: String
+    pub pick: String
+    pub every_ms: i64
+}
+
+// The source a view's binding reads, or none for a table's.
+pub fn source_of(bind: Json) -> Source? {
+    let every = (at(bind.copy(), "every").as_i64() ?? 0) * 1000
+    if str_at(bind.copy(), "source") == some(String("weather")) {
+        return some(Source { weather: true, place: str_at(bind.copy(), "place") ?? String(), lat: at(bind.copy(), "lat").as_f64() ?? 0.0, lon: at(bind, "lon").as_f64() ?? 0.0, url: String(), pick: String(), zone: String(), every_ms: if every > 0 { every } else { WEATHER_EVERY * 1000 } })
+    }
+    let url = str_at(bind.copy(), "url") else return none
+    return some(Source { weather: false, place: String(), lat: 0.0, lon: 0.0, url: url, pick: str_at(bind, "pick") ?? String(), zone: String(), every_ms: if every > 0 { every } else { URL_EVERY * 1000 } })
+}
+
+// What a source is read and kept by, so every view that shows the same
+// place or address shares one read: the place's name in small letters, or its
+// spot to two decimals; or the address and the path to its rows.
+pub fn key_of(s: Source) -> String {
+    if s.weather {
+        if s.place.len() > 0 { return "weather {s.place.trim().to_lower_root()}" }
+        return "weather {s.lat:.2},{s.lon:.2}"
+    }
+    return "url {s.url} {s.pick}"
+}
+
+// How often a source is read, in the words the apps show with its ask: "every
+// 5 min", "every hour", "every 2 days".
+pub fn often(seconds: i64) -> String {
+    let day: i64 = 86400
+    if seconds >= day and seconds % day == 0 { return if seconds == day { String("every day") } else { "every {seconds / day} days" } }
+    if seconds >= 3600 and seconds % 3600 == 0 { return if seconds == 3600 { String("every hour") } else { "every {seconds / 3600} hours" } }
+    if seconds >= 60 and seconds % 60 == 0 { return if seconds == 60 { String("every minute") } else { "every {seconds / 60} min" } }
+    return "every {seconds} s"
+}
+
+// The host an address is on, in small letters, or "".
+pub fn host_of(url: String) -> String {
+    return match Url.parse(url) {
+        ok(u) => (u.host ?? String()).trim_suffix(".").to_lower_root().copy(),
+        err(_) => String(),
+    }
+}
+
+// --- The weather ---
+
+// The address that finds a place by its name: its first match, in English.
+pub fn geocode_url(place: String) -> String {
+    return "{GEOCODE}?name={encode(place.trim(), safe: "")}&count=1&language=en&format=json"
+}
+
+// The address of a spot's forecast, to four decimals, as MET asks.
+pub fn forecast_url(lat: f64, lon: f64) -> String {
+    return "{FORECAST}?lat={lat:.4}&lon={lon:.4}"
+}
+
+// A place geocoding found: its name, where it is, and its time zone.
+pub struct Place {
+    pub name: String
+    pub lat: f64
+    pub lon: f64
+    pub zone: String
+}
+
+// The place an answer of Open-Meteo's geocoding names first, or none.
+pub fn place_of(answer: Json) -> Place? {
+    let Json.Array(found) = at(answer, "results") else return none
+    if found.len() == 0 { return none }
+    let first = found[0].copy()
+    let lat = at(first.copy(), "latitude").as_f64() else return none
+    let lon = at(first.copy(), "longitude").as_f64() else return none
+    return some(Place { name: str_at(first.copy(), "name") ?? String(), lat: lat, lon: lon, zone: str_at(first, "timezone") ?? String() })
+}
+
+// The Lucide icon for one of MET's symbols (clearsky_day, lightsnowshowers_night…).
+pub fn icon_of(symbol: String) -> String {
+    let s = symbol.copy()
+    let night = s.ends_with("_night") or s.ends_with("_polartwilight")
+    if s.contains("thunder") { return String("cloud-lightning") }
+    if s.contains("snow") { return String("cloud-snow") }
+    if s.contains("sleet") { return String("cloud-hail") }
+    if s.contains("rainshowers") { return String(if night { "cloud-moon-rain" } else { "cloud-sun-rain" }) }
+    if s.contains("lightrain") or s.contains("drizzle") { return String("cloud-drizzle") }
+    if s.contains("rain") { return String("cloud-rain") }
+    if s.starts_with("fog") { return String("cloud-fog") }
+    if s.starts_with("cloudy") { return String("cloud") }
+    if s.starts_with("fair") or s.starts_with("partlycloudy") { return String(if night { "cloud-moon" } else { "cloud-sun" }) }
+    if s.starts_with("clearsky") { return String(if night { "moon" } else { "sun" }) }
+    return String("cloud")
+}
+
+// How cold it feels at `temp` °C in a wind of `wind` m/s: the wind chill, at
+// 10° and under with some wind, and the air's own otherwise.
+pub fn feels(temp: f64, wind: f64) -> f64 {
+    let kmh = wind * 3.6
+    if temp > 10.0 or kmh <= 4.8 { return temp }
+    let v = pow(kmh, 0.16)
+    return 13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * temp * v
+}
+
+fn round1(x: f64) -> Json {
+    return Json.Float(f64.nearest(i64.round(x * 10.0)) / 10.0)
+}
+
+// A forecast of MET's (`answer`) as a view's rows: one an hour, from the hour
+// that's now for HOURS hours, each `{time, day, hour, temp, feels, precip,
+// snow, wind, gust, cloud, symbol, icon, now}` as the place's clock has it
+// (`offset_of`): `time` with its offset, `day` the weekday's name and `hour`
+// 0 to 23; temperatures in °C, rain and snow in mm and cm the hour, wind and
+// gusts in m/s, cloud in percent, `now` true on the hour that's now.
+pub fn weather_rows(answer: Json, zone: String, lon: f64, now_ms: i64) -> List<Json> {
+    var out = List<Json>()
+    let Json.Array(series) = answer.pointer(String("/properties/timeseries")) ?? Json.Null else return out
+    let hour_ms: i64 = 3600000
+    let first = now_ms - now_ms % hour_ms
+    for item in series {
+        let when = Timestamp.parse_iso(str_at(item.copy(), "time") ?? String()) else continue
+        if when.unix_ms < first or when.unix_ms >= first + HOURS * hour_ms { continue }
+        let next = item.pointer(String("/data/next_1_hours")) ?? Json.Null
+        if next == Json.Null { continue }
+        let d = item.pointer(String("/data/instant/details")) ?? Json.Null
+        let temp = at(d.copy(), "air_temperature").as_f64() ?? 0.0
+        let wind = at(d.copy(), "wind_speed").as_f64() ?? 0.0
+        let gust = at(d.copy(), "wind_speed_of_gust").as_f64() ?? wind
+        let cloud = at(d, "cloud_area_fraction").as_f64() ?? 0.0
+        let symbol = (next.pointer(String("/summary/symbol_code")) ?? Json.Null).as_str() ?? String()
+        let precip = (next.pointer(String("/details/precipitation_amount")) ?? Json.Null).as_f64() ?? 0.0
+        // About a centimetre of snow for each millimetre that falls as snow.
+        let snow = if symbol.contains("snow") { precip } else if symbol.contains("sleet") { precip / 2.0 } else { 0.0 }
+        let offset = offset_of(zone.copy(), lon, when)
+        let row = Obj.new().s("time", when.iso(offset)).s("day", when.format("%A", offset)).i("hour", i64.parse(when.format("%H", offset)) ?? 0).j("temp", round1(temp)).j("feels", round1(feels(temp, wind))).j("precip", round1(precip)).j("snow", round1(snow)).j("wind", round1(wind)).j("gust", round1(gust)).i("cloud", i64.round(cloud)).s("symbol", symbol.copy()).s("icon", icon_of(symbol)).b("now", when.unix_ms == first)
+        out.push(row.done())
+    }
+    return out
+}
+
+// The seconds a place's clock is ahead of UTC at `when`: its time zone's, or,
+// for a spot with no zone, an hour for each 15° east, as the sun has it.
+pub fn offset_of(zone: String, lon: f64, when: Timestamp) -> i32 {
+    if let z = TimeZone.named(zone) { return z.offset(when) }
+    return i32.wrap(i64.round(lon / 15.0) * 3600)
+}
+
+// --- An address ---
+
+// The rows an address's answer holds: JSON, the list at `pick` (fields by
+// dots, `data.items`), or the whole of it; or CSV, a row a line after its
+// names, numbers as numbers. Each row an object; a value that isn't one is
+// `{value}`.
+pub fn rows_of(body: String, kind: String, url: String, pick: String) -> List<Json> ! Error {
+    let csv_kind = kind.contains("csv") or (not kind.contains("json") and url.to_lower_root().split("?")[0].ends_with(".csv"))
+    if csv_kind { return try csv_rows(body) }
+    let j = match parse(body.copy()) {
+        ok(j) => j,
+        err(_) => fail "it isn't JSON or CSV",
+    }
+    var list = j.copy()
+    if pick.len() > 0 {
+        for part in pick.split(".") {
+            let k = part.trim()
+            if k.len() == 0 { continue }
+            let next = match list.copy() {
+                Json.Object(_) => list.get(k.copy()) ?? Json.Null,
+                Json.Array(xs) => if let n = i64.parse(k) { if n >= 0 and usize.wrap(u64.wrap(n)) < xs.len() { xs[usize.wrap(u64.wrap(n))].copy() } else { Json.Null } } else { Json.Null },
+                _ => Json.Null,
+            }
+            if next == Json.Null { fail "it has nothing at {pick}" }
+            list = next
+        }
+    }
+    let Json.Array(items) = list else {
+        if let Json.Object(m) = j {
+            var keys = List<String>()
+            for (k, _) in m { keys.push(k.copy()) }
+            fail "its rows aren't a list{if pick.len() > 0 { " at {pick}" } else { String() }}: pick names the list in it, one of {keys.join(", ")}"
+        }
+        fail "its rows aren't a list"
+    }
+    if items.len() > ROWS_MOST { fail "it has {items.len()} rows: {ROWS_MOST} at most" }
+    var out = List<Json>()
+    for it in items {
+        match it.copy() {
+            Json.Object(_) => out.push(it.copy()),
+            _ => out.push(Obj.new().j("value", it.copy()).done()),
+        }
+    }
+    return out
+}
+
+// A CSV cell as a number: whole, or with a fraction; none for one that isn't.
+fn number_of(t: String) -> Json? {
+    if let n = i64.parse(t.copy()) { return some(Json.Int(n)) }
+    if let n = f64.parse(t) { return some(Json.Float(n)) }
+    return none
+}
+
+fn csv_rows(body: String) -> List<Json> ! Error {
+    let records = csv.parse_records(body)
+    if records.len() > ROWS_MOST { fail "it has {records.len()} rows: {ROWS_MOST} at most" }
+    var out = List<Json>()
+    for r in records {
+        var o = Obj.new()
+        for (k, v) in r {
+            let t = v.trim()
+            let looks = t.len() > 0 and t.len() < 40 and (not t.starts_with("0") or t == "0" or t.starts_with("0."))
+            o.m.insert(k.copy(), if looks { number_of(t) ?? Json.Str(v.copy()) } else { Json.Str(v.copy()) })
+        }
+        out.push(o.done())
+    }
+    return out
+}
+
+// --- Reading, on a thread of its own ---
+
+pub struct Job {
+    pub key: String
+    pub source: Source
+    pub base: String    // a test's fake, which every address goes to, or ""
+    pub now_ms: i64
+}
+
+pub struct Done {
+    pub key: String
+    pub rows: List<Json>
+    pub place: Place    // the weather's: the place found, or where it was found before
+    pub error: String    // why it couldn't be read, or ""
+}
+
+struct Worker {
+    jobs: Receiver<Job>
+    done: Sender<Done>
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        while let job = w.jobs.wait() {
+            w.done.send(read(job))
+        }
+    }
+}
+
+pub fn start() -> (Sender<Job>, Receiver<Done>) {
+    let jobs = Receiver<Job>()
+    let to = jobs.sender()
+    let done = Receiver<Done>()
+    _ = unsafe { Thread.spawn(Worker { jobs: jobs, done: done.sender() }) }
+    return (to, done)
+}
+
+// `url` as it's asked: as it is, or of a test's fake.
+pub fn asked_at(url: String, base: String) -> String {
+    if base.len() == 0 or not url.starts_with("https://") { return url.copy() }
+    return "{base.trim_suffix("/")}/{url["https://".len()..]}"
+}
+
+struct Got {
+    body: String
+    kind: String
+}
+
+// No redirect is followed: the person's yes is for the host asked, and no other.
+fn fetch(url: String, base: String, accept: str, most: usize, ms: u32) -> Got ! Error {
+    var req = get(asked_at(url, base), [Header { name: String("Accept"), value: String(accept) }, Header { name: String("User-Agent"), value: String(USER_AGENT) }], ms, most, redirects: 0)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(e) => fail "{host_of(url.copy())} didn't answer: {e}",
+    }
+    if r.status >= 300 and r.status < 400 { fail "{host_of(url)} sent it elsewhere ({r.status}), and only {host_of(url)} was allowed" }
+    if r.status != 200 { fail "{host_of(url)} answered {r.status}" }
+    return Got { body: decode_lossy(r.body.copy(), 0, r.body.len()), kind: (r.header(String("content-type")) ?? String()).to_lower_root().copy() }
+}
+
+pub fn read(job: Job) -> Done {
+    return match read_either(job.source.copy(), job.base.copy(), job.now_ms) {
+        ok((rows, place)) => Done { key: job.key.copy(), rows: rows, place: place, error: String() },
+        err(e) => Done { key: job.key.copy(), rows: List<Json>(), place: Place { name: String(), lat: 0.0, lon: 0.0, zone: String() }, error: "{e}" },
+    }
+}
+
+fn read_either(s: Source, base: String, now_ms: i64) -> (List<Json>, Place) ! Error {
+    if s.weather { return try read_weather(s, base, now_ms) }
+    return try read_url(s, base)
+}
+
+// A place found once is where it was: only its forecast is read again.
+fn read_weather(s: Source, base: String, now_ms: i64) -> (List<Json>, Place) ! Error {
+    var place = Place { name: String(), lat: s.lat, lon: s.lon, zone: s.zone.copy() }
+    if s.place.len() > 0 and s.zone.len() == 0 {
+        let got = try fetch(geocode_url(s.place.copy()), base.copy(), "application/json", WEATHER_MOST, WEATHER_MS)
+        let answer = match parse(got.body) {
+            ok(j) => j,
+            err(_) => fail "the place couldn't be looked up",
+        }
+        let found = place_of(answer) else fail "there's no place called {s.place}"
+        place = found
+    }
+    let got = try fetch(forecast_url(place.lat, place.lon), base, "application/json", WEATHER_MOST, WEATHER_MS)
+    let answer = match parse(got.body) {
+        ok(j) => j,
+        err(_) => fail "MET Norway's forecast wasn't JSON",
+    }
+    let rows = weather_rows(answer, place.zone.copy(), place.lon, now_ms)
+    if rows.len() == 0 { fail "MET Norway's forecast had no hours" }
+    return (rows, place)
+}
+
+fn read_url(s: Source, base: String) -> (List<Json>, Place) ! Error {
+    if not lookable(s.url.copy()) { fail "{s.url} isn't an https address on a public host" }
+    let got = try fetch(s.url.copy(), base, "application/json, text/csv;q=0.9", URL_MOST, URL_MS)
+    let rows = try rows_of(got.body, got.kind, s.url.copy(), s.pick.copy())
+    return (rows, Place { name: String(), lat: 0.0, lon: 0.0, zone: String() })
+}
+
+@test
+fn a_binding_is_read_by_its_key() {
+    let wx = source_of(Obj.new().s("source", String("weather")).s("place", String(" Voss ")).i("every", 3600).done()) ?? Source { weather: false, place: String(), lat: 0.0, lon: 0.0, url: String(), pick: String(), zone: String(), every_ms: 0 }
+    assert(wx.weather and wx.every_ms == 3600000 and key_of(wx.copy()) == "weather voss")
+    let spot = source_of(Obj.new().s("source", String("weather")).j("lat", Json.Float(60.6291)).j("lon", Json.Float(6.4106)).done()) ?? wx.copy()
+    assert(key_of(spot.copy()) == "weather 60.63,6.41" and spot.every_ms == WEATHER_EVERY * 1000)
+    let rates = source_of(Obj.new().s("url", String("https://api.example.com/rates.json")).s("pick", String("items")).done()) ?? wx.copy()
+    assert(not rates.weather and key_of(rates) == "url https://api.example.com/rates.json items")
+    assert(source_of(Obj.new().s("table", String("sales")).done()) == none)
+    assert(host_of(String("https://API.example.com./x?y")) == "api.example.com")
+    assert(often(300) == "every 5 min" and often(60) == "every minute" and often(3600) == "every hour" and often(5400) == "every 90 min" and often(7200) == "every 2 hours" and often(172800) == "every 2 days")
+    assert(geocode_url(String("Voss")) == "https://geocoding-api.open-meteo.com/v1/search?name=Voss&count=1&language=en&format=json")
+    assert(forecast_url(60.62906, 6.41092) == "https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=60.6291&lon=6.4109")
+    assert(asked_at(String("https://api.met.no/a?b=1"), String("http://127.0.0.1:9/")) == "http://127.0.0.1:9/api.met.no/a?b=1")
+}
+
+@test
+fn a_forecast_is_rows_by_the_hour() {
+    let answer = parse(String(#"
+{"properties":{"timeseries":[
+      {"time":"2026-12-05T12:00:00Z","data":{"instant":{"details":{"air_temperature":-5.2,"wind_speed":4.0,"wind_speed_of_gust":7.1,"cloud_area_fraction":80.4}},"next_1_hours":{"summary":{"symbol_code":"cloudy"},"details":{"precipitation_amount":0.0}}}},
+      {"time":"2026-12-05T13:00:00Z","data":{"instant":{"details":{"air_temperature":-4.1,"wind_speed":3.0,"cloud_area_fraction":100}},"next_1_hours":{"summary":{"symbol_code":"heavysnow"},"details":{"precipitation_amount":2.4}}}},
+      {"time":"2026-12-08T00:00:00Z","data":{"instant":{"details":{"air_temperature":-9}},"next_6_hours":{"summary":{"symbol_code":"clearsky_night"}}}}
+    ]}}
+"#))!
+    // 12:20 UTC, 13:20 in Oslo.
+    let now = Timestamp.parse_iso(String("2026-12-05T12:20:00Z"))!.unix_ms
+    let rows = weather_rows(answer, String("Europe/Oslo"), 6.4, now)
+    assert(rows.len() == 2, "{rows}")
+    let first = "{rows[0]}"
+    assert(first.contains(#""time":"2026-12-05T13:00:00+01:00","day":"Saturday","hour":13,"temp":-5.2"#) and first.contains(#""gust":7.1,"cloud":80,"symbol":"cloudy","icon":"cloud","now":true"#), first)
+    let second = "{rows[1]}"
+    assert(second.contains(#""snow":2.4"#) and second.contains(#""icon":"cloud-snow","now":false"#) and second.contains(#""gust":3.0"#), second)
+    // A spot with no zone keeps the sun's time.
+    assert(offset_of(String(), 6.4, Timestamp { unix_ms: now }) == 0 and offset_of(String(), 150.0, Timestamp { unix_ms: now }) == 36000)
+    assert(feels(-5.0, 5.0) < -9.0 and feels(15.0, 10.0) == 15.0)
+}
+
+@test
+fn every_symbol_has_an_icon_weft_draws() {
+    for (symbol, icon) in [("clearsky_day", "sun"), ("clearsky_night", "moon"), ("fair_day", "cloud-sun"), ("partlycloudy_night", "cloud-moon"), ("cloudy", "cloud"), ("fog", "cloud-fog"), ("lightrain", "cloud-drizzle"), ("heavyrain", "cloud-rain"), ("rainshowers_day", "cloud-sun-rain"), ("lightrainshowers_night", "cloud-moon-rain"), ("sleet", "cloud-hail"), ("lightsnowshowers_day", "cloud-snow"), ("rainandthunder", "cloud-lightning")] {
+        assert(icon_of(String(symbol)) == icon and draw.icon(String(icon)) != none, "{symbol}: {icon_of(String(symbol))}")
+    }
+}
+
+@test
+fn a_place_is_found_by_its_name() {
+    let p = place_of(parse(String(#"{"results":[{"name":"Voss","latitude":60.62906,"longitude":6.41092,"timezone":"Europe/Oslo","country":"Norway"}]}"#))!) ?? Place { name: String(), lat: 0.0, lon: 0.0, zone: String() }
+    assert(p.name == "Voss" and p.zone == "Europe/Oslo" and p.lat > 60.0)
+    assert(place_of(parse(String(#"{"generationtime_ms":0.2}"#))!) == none)
+}
+
+@test
+fn an_address_gives_its_rows() {
+    let j = String(#"{"data":{"items":[{"code":"EUR","rate":11.7},{"code":"USD","rate":10.9}]},"at":"today"}"#)
+    let rows = rows_of(j.copy(), String("application/json"), String("https://x.example.com/r"), String("data.items"))!
+    assert(rows.len() == 2 and "{rows[1]}" == #"{"code":"USD","rate":10.9}"#)
+    let wrong = match rows_of(j, String("application/json"), String("https://x.example.com/r"), String()) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(wrong.contains("pick names the list in it, one of data, at"), wrong)
+    let plain = rows_of(String("[1, 2]"), String(), String("https://x.example.com/r"), String())!
+    assert("{plain[0]}" == #"{"value":1}"#)
+    let table = rows_of(String("day,total,code\nMon,412,007\nTue,0.5,x\n"), String("text/csv"), String("https://x.example.com/r"), String())!
+    assert("{table[0]}" == #"{"day":"Mon","total":412,"code":"007"}"#, "{table[0]}")
+    assert("{table[1]}" == #"{"day":"Tue","total":0.5,"code":"x"}"#, "{table[1]}")
+    let by_name = rows_of(String("a\n1\n"), String("text/plain"), String("https://x.example.com/r.csv?x=1"), String())!
+    assert(by_name.len() == 1)
+}

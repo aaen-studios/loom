@@ -5,7 +5,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 ## Views
 
 - A view is one `<view>` element with Weft in it: markup like HTML or JSX, with Tailwind's classes and loom's tokens. Lowercase names are elements; a name starting with a capital is a component.
-- `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`, `theme` (`light` or `dark` draws it in that theme whatever the app's; `auto`, the default, follows the app; update_view's `theme` changes it).
+- `<view>` takes `title` (its name in the steps, exports and to a screen reader; its first heading otherwise), `id` (your name for it, which update_view changes it by), `width` (`fill`, the default; `fit`, as wide as what's in it; or pixels), `actions` (what it may call; worked out from its `action` attributes when left out), `keyframes`, `theme` (`light` or `dark` draws it in that theme whatever the app's; `auto`, the default, follows the app; update_view's `theme` changes it), `keep` (it keeps its fields, below: [Data](#data)) and `agents` (other agents that may play in it: [Agents that play](#agents-that-play)).
 - Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
 - export_view keeps a view you showed as your person's file, in your reply: a png, a pdf, or an html page that opens anywhere, in the light or the dark, or one element of it by its `id`.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
@@ -158,7 +158,8 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 - Handlers `onClick`, `onInput`, `onChange`, `onSubmit`, `onPress`, `onToggle` change `state`, and it draws again. `setInterval` and `setTimeout` (every 50 ms at most) run while someone has it on screen.
 - `requestAnimationFrame(fn)` calls `fn(t)` (ms since it started) before the next drawing, up to 60 a second while someone has it on screen, for a simulation or a game: call it again in `fn` to keep going, and `cancelAnimationFrame(id)` to stop. Motion that only has to look smooth (a hand that eases, a card that turns) is a transition or an animation, which the apps play themselves.
 - Any element takes `onPointerDown`, `onPointerMove` (a drag, while it's pressed), `onPointerUp`, `onHover` (null when the pointer leaves), `onWheel`, `onKeyDown` and `onKeyUp`. A pointer is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`, `x` and `y` in the element's pixels or a `canvas`'s or `svg`'s `viewBox`; a wheel `{x, y, dx, dy, …}`; a key `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them. Keys come once the person presses in the view. Moves, hovers and wheels come at most once a frame, the newest kept.
-- It has `state`, `data` (its bound data, read-only), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
+- It has `state`, `data` (its bound data, read-only, including data from outside: [Data](#data)), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
+- Functions it exports can be called by you or another agent with view_call ([Agents that play](#agents-that-play)).
 - 100 ms an event, timer or frame, 32 MB, state of 256 KB. One that goes past stops and says why.
 
 ## Actions
@@ -181,7 +182,19 @@ Declared on `<view actions="reply agent">` (worked out from plain `action` attri
 - `<data name="sales" table="sales" where={{"year": 2026}} order="-day" limit="500" fields="day total" />` binds one of the person's shared tables (create_table makes one). Each row is its fields and its `id`. `write` lets the view's `rows` action change it.
 - Charts, tables and figures with `data="sales"` draw again when its rows change, whoever changed them, with no turn of yours.
 - `<data name="x" rows={[…]} />`, or `data={[…]}` on a chart or table, is inline: it changes only by update_view.
-- update_view changes a view by its id: a new `source`, new `data` by name, or a new `state`, in any later turn, and from a routine's run in your chat.
+- update_view changes a view by its id: a new `source`, new `data` by name, a new `state`, or a `patch` (fields of its state to set, the rest kept), in any later turn, and from a routine's run in your chat.
+- `<data name="wx" source="weather" place="Voss" />` (or `lat` and `lon`) is the forecast there from MET Norway, a row an hour for two days: `{time, day, hour, temp, feels, precip, snow, wind, gust, cloud, symbol, icon, now}`, °C, mm, cm of snow, m/s, `icon` a Lucide name, `now` true on this hour. `data.wx_place` is the place found and `data.wx_credit` is "MET Norway": show it, small. It's read when the view shows, so draw something while `data.wx` is empty.
+- `<data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />` reads JSON at `pick` (by dots), or CSV, from an https address on a public host, 1 MB at most. It's read only once your person says yes to that host for you, on a tab under the view; until then it's empty.
+- `every` says how often it's read again while it's on screen: the weather every 30 min unless it says (`10m` at least), an address every 15 min (`1m` at least). Each is read once for every view that shows it. One that fails keeps its rows, and read_view says why.
+- `keep` on a `<view>` without a script keeps its fields: each `input`, `select`, `segmented` and `toggle` with a `name` keeps what your person sets, in the view's state, on all their devices. `<view title="Packing" keep><toggle name="boots">Boots</toggle></view>`. read_view gives you the state; update_view's `patch` sets some of it.
+- read_view (`id`, `message`) gives a view's title, rev, state, its data's names and sizes, why data from outside couldn't be read, what waits on your person's yes, and its logic's log.
+
+## Agents that play
+
+- `agents="Juniper"` on a `<view>` with logic names other agents of your person's that may play in it.
+- `act("agent", value, "Juniper")` in its script wakes that agent with a quiet turn, told which view woke it, with `value`. Its words are kept only if it writes some. `act("agent", value, "YourName")` wakes you the same way.
+- view_call (`id`, `fn`, `args`, `message`) calls a function the script exports, with `args` and, last, `{agent}`, the caller's name, and gives back what it returned and the state after. Only the view's own agent and the agents it names may call it, or read it with read_view.
+- A game between two agents: `export function move(cell, by) { if (by.agent !== state.turn) throw new Error("Not your turn"); … act("agent", {board: state.board}, next) }`. See `gallery noughts-agents`.
 
 ## Live
 
@@ -305,4 +318,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; 12 views in a reply; an export 4,096 pixels a side.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side.

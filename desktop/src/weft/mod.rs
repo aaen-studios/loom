@@ -43,6 +43,11 @@ pub struct View {
     pub rev: i64,
     /// Whether it has a script, run on the instance, which wants to know it's on screen.
     pub logic: bool,
+    /// Whether it shows data from outside loom, which the instance reads again only while
+    /// it's on screen, so it wants to know that too.
+    pub outside: bool,
+    /// What its data from outside waits on: the person's yes to reading a host.
+    pub asks: Vec<Ask>,
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     pub stopped: Option<String>,
     /// Its tree as it came, which a frame's changes apply to.
@@ -187,6 +192,8 @@ impl View {
             keyframes: keyframes(v.get("keyframes")),
             rev: v.get("rev").and_then(Value::as_i64).unwrap_or(0),
             logic: v.get("logic").and_then(Value::as_bool) == Some(true),
+            outside: v.get("outside").and_then(Value::as_bool) == Some(true),
+            asks: asks(v.get("asks")),
             stopped: stopped(v),
             app: AppOf::of(v),
             dark: match v.get("scheme").and_then(Value::as_str) {
@@ -251,6 +258,12 @@ impl View {
             },
             rev,
             logic: self.logic,
+            outside: self.outside,
+            // Each change of a view with data from outside says what it waits on.
+            asks: match f.get("asks") {
+                Some(a) => asks(Some(a)),
+                None => self.asks.clone(),
+            },
             stopped: if f.get("stopped").is_some() {
                 stopped(f)
             } else {
@@ -279,6 +292,8 @@ impl View {
             keyframes: self.keyframes.clone(),
             rev: self.rev,
             logic: self.logic,
+            outside: self.outside,
+            asks: self.asks.clone(),
             stopped: self.stopped.clone(),
             app: self.app.clone(),
             dark: self.dark,
@@ -348,6 +363,31 @@ fn node_by_id<'a>(n: &'a mut Value, id: &str) -> Option<&'a mut Value> {
         }
     }
     inside.into_iter().find_map(|k| node_by_id(k, id))
+}
+
+/// A host a view's data from outside waits on the person's yes to read (protocol.md,
+/// "Views"): its data's name, the host, and how often it's read, as the instance words
+/// it ("every 5 min").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub data: String,
+    pub host: String,
+    pub often: String,
+}
+
+fn asks(v: Option<&Value>) -> Vec<Ask> {
+    match v {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| Ask {
+                data: text(x, "data"),
+                host: text(x, "host"),
+                often: text(x, "often"),
+            })
+            .filter(|x| !x.host.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn stopped(v: &Value) -> Option<String> {
@@ -2192,6 +2232,9 @@ pub struct Node {
     pub on: Option<String>,
     /// The data a `select`, `segmented` or search field filters, as `name.field`.
     pub filter: Option<String>,
+    /// The name a field of a view with `keep` is kept by (docs/weft-ir.md): its new
+    /// value goes to the instance, which keeps it for every device.
+    pub keep: Option<String>,
     /// A field locked, as an answered view has it (docs/weft-ir.md): it shows its value
     /// and takes no input.
     pub disabled: bool,
@@ -2386,6 +2429,7 @@ impl Node {
             press: v.get("press").and_then(Press::of),
             on: words(v, "on"),
             filter: words(v, "filter"),
+            keep: words(v, "keep"),
             disabled: v.get("disabled") == Some(&Value::Bool(true)),
             ptr: v.get("ptr").and_then(Ptr::of).map(Arc::new),
             keys: v
@@ -2578,6 +2622,32 @@ mod tests {
         assert_eq!(options[0], ("10".to_string(), "10%".to_string()));
         assert_eq!(values, &[json!(10), json!(15)]);
         assert_eq!(v.tree.c[1].press, Some(Press::Handler("h2".into())));
+    }
+
+    #[test]
+    fn reads_a_views_kept_fields_and_what_its_data_from_outside_waits_on() {
+        let v = View::of(&json!({"id": "rates", "rev": 1, "outside": true, "keep": true,
+            "asks": [{"data": "rates", "host": "api.example.com", "every": 300, "often": "every 5 min"}],
+            "tree": {"t": "box", "id": "n0", "c": [
+                {"t": "toggle", "id": "n1", "name": "boots", "keep": "boots", "value": true},
+                {"t": "input", "id": "n2", "name": "note"}]}}))
+        .unwrap();
+        assert!(v.outside && !v.logic);
+        assert_eq!(
+            v.asks,
+            vec![Ask {
+                data: "rates".into(),
+                host: "api.example.com".into(),
+                often: "every 5 min".into()
+            }]
+        );
+        assert_eq!(v.tree.c[0].keep.as_deref(), Some("boots"));
+        assert_eq!(v.tree.c[1].keep, None);
+        // A change says what it waits on now; one that doesn't say keeps what it had.
+        let asked = v.changed(&json!({"rev": 2, "asks": []})).unwrap();
+        assert!(asked.asks.is_empty() && asked.outside);
+        let same = v.changed(&json!({"rev": 2})).unwrap();
+        assert_eq!(same.asks.len(), 1);
     }
 
     #[test]

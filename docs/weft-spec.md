@@ -18,16 +18,19 @@ Contents:
 10. [Logic](#logic)
 11. [Actions](#actions)
 12. [Live data](#live-data)
-13. [Components and templates](#components-and-templates)
-14. [The escape hatch](#the-escape-hatch)
-15. [Export](#export)
-16. [Security](#security)
-17. [The protocol](#the-protocol)
-18. [The tree the apps draw](#the-tree-the-apps-draw)
-19. [Teaching agents](#teaching-agents)
-20. [The component shop](#the-component-shop)
-21. [Limits](#limits)
-22. [Examples](#examples)
+13. [Data from outside](#data-from-outside)
+14. [State without a script](#state-without-a-script)
+15. [Agents that play](#agents-that-play)
+16. [Components and templates](#components-and-templates)
+17. [The escape hatch](#the-escape-hatch)
+18. [Export](#export)
+19. [Security](#security)
+20. [The protocol](#the-protocol)
+21. [The tree the apps draw](#the-tree-the-apps-draw)
+22. [Teaching agents](#teaching-agents)
+23. [The component shop](#the-component-shop)
+24. [Limits](#limits)
+25. [Examples](#examples)
 
 ## What a view is
 
@@ -366,7 +369,7 @@ What a view can make happen outside itself is a short list, each declared on the
 | Action | What it does | How |
 |---|---|---|
 | `reply` | Sends words as the person's answer, as a choice card's tile does: the view keeps it, locked ([Answers](#answers)), and the agent gets the words | `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, one a line, "Size: Large"), or `act("reply", text)` |
-| `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON. A form sent with it is the view's answer too | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)` |
+| `agent` | Tells the agent something without a message from the person: the chat shows one quiet line ("Pressed Approve"), and the agent is woken with the value as JSON. A form sent with it is the view's answer too. From a script, with a name, it wakes that agent to play ([Agents that play](#agents-that-play)) | `<button action="agent" value={{"approve": "pr-418"}}>Approve</button>`, `act("agent", value)`, `act("agent", value, "Juniper")` |
 | `open` | Opens an `https` address in the person's browser, on their click only | `<a href>`, or `act("open", url)` from a click's handler |
 | `copy` | Puts words on the clipboard of the device pressed on, or a picture of an element or the whole view ([Export](#export)) | `<button action="copy" value="…">`, `act("copy", text)`, or `act("copy", {node: "art"})` |
 | `export` | Keeps a picture or a PDF of an element or the whole view as the person's file ([Export](#export)) | `act("export", {node: "art", name: "my art"})` from a click's handler |
@@ -410,6 +413,47 @@ A view the person wants to keep becomes one of their apps: the drum machine Bisc
 - **Other agents** open it with `show_view({app: "drum machine"})` (its name or id), which puts it in their reply with its state, live; `list_apps` gives each app's id, name, icon, the view's title, the agent that made it, when and whether it has logic. `update_view` with the id of a view open from an app changes the app, wherever it's open. `remove_app` (`app`) takes one away once the person says yes, and the views it was open in stay as they were, no longer the app.
 - **The person opens it from anywhere.** On the desktop, Ctrl+K finds the person's apps under Apps, and an app opens in the panel beside the chat, as the browser does, with the chat as it was; from there it goes to a small window at the chat's corner or big over the window. On the iPhone, the agents list's search finds apps first, by their name or their view's title, then agents by name, and an app opens in a sheet sized to it, over the chat or the list, with its icon and name over it, the agent that made it and Full height in its menu, and Close; a tap on its chip opens the same sheet.
 - IR: a view open from an app has `app` ([weft-ir.md](weft-ir.md#the-view)). Protocol: the `app` block, `app.list`, `app.open`, `app.close`, `app.remove`, `app.changed` and `app.removed` ([protocol.md, "Apps"](../protocol/protocol.md#apps)).
+
+## Data from outside
+
+A view still has no network. The instance reads for it, on the terms its `<data>` declares, and only while someone has it on screen.
+
+```html
+<data name="wx" source="weather" place="Voss" />
+<data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />
+```
+
+- **The weather.** `source="weather"` with `place` (a place's name), or `lat` and `lon`, is the forecast there, a row an hour for two days, from MET Norway's Locationforecast, the place found once by its name with Open-Meteo's geocoding. Each row is `{time, day, hour, temp, feels, precip, snow, wind, gust, cloud, symbol, icon, now}`: the time on the place's clock, its weekday and hour, °C, the wind chill, mm, cm of snow, m/s, the cloud in percent, MET's symbol, a Lucide icon for it, and whether it's this hour. `data.NAME_place` is the place found and `data.NAME_credit` who to credit ("MET Norway"), which a view shows, small. It needs no yes: it says nothing of the person but a place.
+- **An address.** `url` is JSON or CSV at an https address on a public host, 1 MB at most, read within 5 seconds, with no cookies or secrets. A redirect isn't followed, since the person's yes is for that host alone. `pick` is the path to the list of rows in JSON, by dots (`data.items`); CSV is a row a line under its names, its numbers as numbers. An address is read only once the person has said yes to its host for the view's agent. Until then the view draws without it, and the apps show a tab hanging from its bottom edge with the host, how often, **Allow** and **Not now**. A yes is kept for that agent and host; Not now, for that view.
+- **How often.** `every` (`90s`, `5m`, `2h`) says how often it's read again: the weather every 30 minutes unless it says, 10 at least, and an address every 15 minutes unless it says, a minute at least. Each place or address is read once for every view that shows it, again only while one of them is on screen, with loom's own User-Agent, which names loom and loom.rip and never the person.
+- **A read that fails** keeps the rows it had, and the view's `data_errors` says why, by name, for the agent (`read_view`).
+- **From an agent.** `update_view` with `data` stays the way an agent or a routine feeds a view what loom doesn't read itself.
+
+## State without a script
+
+`keep` on a `<view>` without a script keeps its fields: each `input`, `select`, `segmented` and `toggle` with a `name` keeps what the person sets in the view's `state`, on the instance, and every device of theirs shows it.
+
+```html
+<view title="Cabin packing" keep>
+  <toggle name="boots">Boots</toggle>
+  <toggle name="torch">Head torch</toggle>
+</view>
+```
+
+- The apps send each change (`view.keep`). The instance keeps it and sends the view, one rev on, to every device, with the field's value in its tree.
+- A field in a `form` is sent with the form, not kept. A view with a script keeps its own state, so `keep` on one is a mistake.
+- `read_view` gives the agent its state, and `update_view`'s `patch` sets some of it, keeping the rest.
+
+## Agents that play
+
+A view can name other agents of the person's that may act on it, besides its own, and wake them to play.
+
+- **`agents="Juniper"`** on a `<view>` names them.
+- **The view wakes an agent** with `act("agent", value, "Juniper")` from its script: that agent is woken with a quiet turn, as a watch wakes one, in the view's chat when it's that agent's, otherwise in its own newest. Its prompt says which view woke it (its id, title, message and state) and gives `value`. Its reply is kept only if it writes words. The view's own agent is woken the same way, by its name, and each agent at most once a second.
+- **An agent plays** with `view_call` (`id`, `fn`, `args`, `message`): the instance calls the function `fn` the script exports with `args` and, last, `{agent}`, the agent's name, and answers with what it returned and the state after. One that throws answers with why. An agent the view doesn't name, or a function it doesn't export, is refused.
+- **An agent reads it** with `read_view` (`id`, `message`): its title, `rev` and `state`, its data's names and sizes, `data_errors`, what waits on the person's yes, the agents it names, and its logic's log and why it stopped.
+
+So noughts and crosses between Moss and Juniper is one view in Moss's reply (the gallery's `noughts-agents`): its script keeps the board and whose turn it is, each move wakes the other with `act("agent", …)`, and each plays with `view_call`.
 
 ## Components and templates
 
@@ -498,8 +542,8 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 { "kind": "view", "view": { "id": "view_2", "v": 1, "title": "Build health", "width": "fill", "tree": { … }, "state": { … }, "data": { … }, "actions": ["reply"], "logic": false, "rev": 3, "picture": "9c1e…", "picture_dark": "4b0a…" } }
 ```
 
-- **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
-- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers and logic run only for what someone sees, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action` and `view.filter` take `app` in place of `message` and `view`.
+- **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run, a kept field or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`, and for a view with data from outside its `asks` and `data_errors`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers, logic and data from outside run only for what someone sees, `view.keep` (`message`, `view`, `name`, `value`) for a kept field, `view.allow` (`message`, `view`, `host`, `allow`) for the person's yes or Not now to an address, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action`, `view.keep` and `view.filter` take `app` in place of `message` and `view`.
 - **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
 - **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects` and `pixels`, and `particles`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
@@ -635,6 +679,8 @@ file = "examples/budget.weft"
 | Pictures | 30 a view, 10 MB each, fetched within 5 s |
 | Inline data | 2 MB |
 | A bound table | 10,000 rows |
+| The weather | read every 10 minutes at least |
+| An address | read every minute at least, 1 MB, 5 s, 10,000 rows |
 | A chart | 12 series, 2,000 points |
 | A drawing | 20,000 ops or commands; 50,000 shapes in batches a view |
 | Pixels | 256 × 256 cells a command, 262,144 a view |

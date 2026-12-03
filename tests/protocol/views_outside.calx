@@ -1,0 +1,330 @@
+module tests.protocol.views_outside
+
+// Views' data from outside loom (docs/weft-spec.md, "Data from outside"), with
+// a fake of MET Norway, Open-Meteo and the addresses (tests/fake_outside), so
+// nothing reaches the network:
+//
+// - The weather for a place by its name: the place found once, its forecast
+//   as rows by the hour, its credit and place, asked with loom's own
+//   User-Agent; one read for every view that shows the same place; read again
+//   only while a view of it is on screen; a read that fails keeps its rows and
+//   says why in data_errors; a place that isn't one says so.
+// - An address: nothing read until the person says yes to its host for the
+//   view's agent (view.allow), the view carrying what waits in `asks`; not now
+//   for one view; JSON at `pick` and CSV with numbers as numbers; an answer
+//   over 1 MB refused; an address that isn't https a mistake in the view.
+// - read_view gives the agent a view's data by name and size.
+//
+//     calx tests/protocol/views_outside.calx
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.process.{exit}
+import std.text.utf8.{decode_lossy}
+import std.thread.{sleep}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, fake_outside, loom}
+
+const WEATHER: str = #"
+<view id="wx" title="Voss">
+  <data name="wx" source="weather" place="Voss" every="10m" />
+  <table data="wx" columns="hour temp icon" limit="3" />
+</view>
+"#
+
+const NOWHERE: str = #"
+<view id="nw" title="Nowhere">
+  <data name="nw" source="weather" place="Nowhere" />
+  <table data="nw" columns="hour temp" limit="3" />
+</view>
+"#
+
+const RATES: str = #"
+<view id="rates" title="Rates">
+  <data name="rates" url="https://api.example.com/rates.json" pick="items" every="5m" />
+  <table data="rates" columns="code rate" />
+</view>
+"#
+
+const MOVED: str = #"
+<view id="moved" title="Moved">
+  <data name="moved" url="https://api.example.com/moved.json" pick="items" />
+  <table data="moved" columns="code" />
+</view>
+"#
+
+const SALES: str = #"
+<view id="sales" title="Sales">
+  <data name="sales" url="https://data.example.com/sales.csv" />
+  <table data="sales" columns="day region total" />
+</view>
+"#
+
+const BIG: str = #"
+<view id="big" title="Big">
+  <data name="big" url="https://big.example.com/big.json" pick="items" />
+  <table data="big" columns="n" limit="3" />
+</view>
+"#
+
+const PLAIN: str = #"
+<view id="plain" title="Plain">
+  <data name="plain" url="http://api.example.com/rates.json" />
+  <table data="plain" columns="code" />
+</view>
+"#
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+fn show(app: mut Session, conversation: String, cid: str, source: str) -> Json ! Error {
+    return try say(mut app, conversation, cid, "/mcp show_view {Obj.new().s("source", String(source)).done()}")
+}
+
+// The view `id` in the message `m`, or null.
+fn view_of(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            let v = at(b.copy(), "view")
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(v.copy(), "id") == some(String(id)) { return v }
+        }
+    }
+    return Json.Null
+}
+
+// The view `id` in `message` of `chat`, as the instance keeps it now.
+fn kept(app: mut Session, chat: String, message: String, id: str) -> Json ! Error {
+    let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat).done())
+    if let Json.Array(list) = at(at(r, "value"), "messages") {
+        for m in list {
+            if str_at(m.copy(), "id") == some(message.copy()) { return view_of(m.copy(), id) }
+        }
+    }
+    return Json.Null
+}
+
+fn ms_since(began: Instant) -> u64 {
+    return unsafe { Instant.now() }.nanos_since(began) / 1000000
+}
+
+// The view as it's kept once it has `what` in it, within `ms`, or as it is then.
+fn kept_with(app: mut Session, chat: String, message: String, id: str, what: str, ms: u64) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let v = try kept(mut app, chat.copy(), message.copy(), id)
+        if "{v}".contains(what) or ms_since(began) >= ms { return v }
+        unsafe { sleep(100000000) }
+    }
+}
+
+fn stats(fake: String) -> Json ! Error {
+    var r = get("{fake}/test/stats", List<Header>(), 5000, 1048576)
+    let res = try r.wait()
+    return try parse(decode_lossy(res.body.copy(), 0, res.body.len()))
+}
+
+fn fake_fails(fake: String, on: bool) ! Error {
+    var r = get("{fake}/test/fail?on={if on { 1 } else { 0 }}", List<Header>(), 5000, 65536)
+    _ = try r.wait()
+}
+
+// How many times the fake was asked for `what`: geocode, forecast, or an address's path.
+fn asked(fake: String, what: str) -> i64 ! Error {
+    let s = try stats(fake)
+    if what.starts_with("/") { return int_at(at(s, "addresses"), what) ?? 0 }
+    return int_at(s, what) ?? 0
+}
+
+// `what` asked more than `than` times, within `ms`: how many.
+fn asked_over(fake: String, what: str, than: i64, ms: u64) -> i64 ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let n = try asked(fake.copy(), what)
+        if n > than or ms_since(began) >= ms { return n }
+        unsafe { sleep(100000000) }
+    }
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn rows_of(view: Json, name: str) -> List<Json> {
+    if let Json.Array(rows) = at(at(view, "data"), name) { return rows }
+    return List<Json>()
+}
+
+fn watch(app: mut Session, views: List<(String, str)>) ! Error {
+    var list = List<Json>()
+    for (message, id) in views {
+        list.push(Obj.new().s("message", message.copy()).s("view", String(id)).done())
+    }
+    let r = try app.cmd("w", "view.watch", Obj.new().j("views", Json.Array(list)).done())
+    if at(r.copy(), "error") != Json.Null { fail "view.watch was refused: {r}" }
+}
+
+fn allow(app: mut Session, message: String, id: str, host: str, yes: bool) -> Json ! Error {
+    return try app.cmd("a", "view.allow", Obj.new().s("message", message).s("view", String(id)).s("host", String(host)).b("allow", yes).done())
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // --- The weather, by the place's name ---
+    let first = try show(mut app, chat.copy(), "m_1", WEATHER)
+    let first_id = str_at(first.copy(), "id") ?? String()
+    try see(bool_is(at(view_of(first.copy(), "wx"), "outside")), "a view with data from outside says so", reply_text(first))
+    let wx = try kept_with(mut app, chat.copy(), first_id.copy(), "wx", "\"now\":true", 20000)
+    let rows = rows_of(wx.copy(), "wx")
+    try see(rows.len() == 48, "the weather is read: rows an hour each, for two days", "{wx}")
+    let now_row = rows[0].copy()
+    var fields = true
+    for f in ["time", "day", "hour", "temp", "feels", "precip", "snow", "wind", "gust", "cloud", "symbol", "icon", "now"] {
+        if at(now_row.copy(), f) == Json.Null { fields = false }
+    }
+    let time = str_at(now_row.copy(), "time") ?? String()
+    try see(fields and at(now_row.copy(), "now") == Json.Bool(true) and (time.ends_with("+01:00") or time.ends_with("+02:00")), "each with its fields, the first this hour, on the place's clock", "{now_row}")
+    var snowing = Json.Null
+    for r in rows {
+        if str_at(r.copy(), "symbol") == some(String("heavysnow")) and snowing == Json.Null { snowing = r.copy() }
+    }
+    try see(str_at(snowing.copy(), "icon") == some(String("cloud-snow")) and "{at(snowing.copy(), "snow")}" == "1.6", "MET's symbol as a Lucide icon, and snow in centimetres", "{snowing}")
+    let data = at(wx.copy(), "data")
+    try see(str_at(data.copy(), "wx_place") == some(String("Voss")) and str_at(data.copy(), "wx_credit") == some(String("MET Norway")), "with the place it found and who to credit", "{data}")
+    let s1 = try stats(fake.copy())
+    try see(int_at(s1.copy(), "geocode") == some(1) and int_at(s1.copy(), "forecast") == some(1) and "{at(s1.copy(), "agents")}" == "[\"loom (+https://loom.rip)\"]", "asked once of each, as loom, never the person", "{s1}")
+
+    // A second view of the same place shares the read.
+    let second = try show(mut app, chat.copy(), "m_2", WEATHER)
+    try see(rows_of(view_of(second.copy(), "wx"), "wx").len() == 48 and try asked(fake.copy(), "forecast") == 1, "a second view of the same place shows the same read at once", reply_text(second))
+
+    // Read again only while one of its views is on screen; the place found once.
+    try watch(mut app, [(first_id.copy(), "wx")])
+    let again = try asked_over(fake.copy(), "forecast", 1, 10000)
+    try see(again >= 2 and try asked(fake.copy(), "geocode") == 1, "on screen, it's read again as often as its every says, the place found once", "{try stats(fake.copy())}")
+    try watch(mut app, List<(String, str)>())
+    unsafe { sleep(1500000000) }
+    let off = try asked(fake.copy(), "forecast")
+    unsafe { sleep(4000000000) }
+    try see(try asked(fake.copy(), "forecast") == off, "and not once no one has it on screen", "{try stats(fake.copy())}")
+
+    // A read that fails keeps the rows it had, and says why.
+    try fake_fails(fake.copy(), true)
+    try watch(mut app, [(first_id.copy(), "wx")])
+    let failed = try kept_with(mut app, chat.copy(), first_id.copy(), "wx", "answered 500", 15000)
+    try see(str_at(at(failed.copy(), "data_errors"), "wx") == some(String("api.met.no answered 500")) and rows_of(failed.copy(), "wx").len() == 48, "a read that fails keeps its rows, and data_errors says why", "{at(failed, "data_errors")}")
+    try fake_fails(fake.copy(), false)
+    let mended = try kept_with(mut app, chat.copy(), first_id.copy(), "wx", "\"data_errors\":\{\}", 15000)
+    try see(not "{mended}".contains("answered 500"), "and once it's read again, it no longer does", "{at(mended, "data_errors")}")
+    try watch(mut app, List<(String, str)>())
+
+    let nowhere = try show(mut app, chat.copy(), "m_3", NOWHERE)
+    let nowhere_id = str_at(nowhere, "id") ?? String()
+    let lost = try kept_with(mut app, chat.copy(), nowhere_id, "nw", "no place called", 15000)
+    try see(str_at(at(lost.copy(), "data_errors"), "nw") == some(String("there's no place called Nowhere")), "a place that isn't one says so", "{lost}")
+
+    // --- An address, read once the person says yes to its host ---
+    let rates = try show(mut app, chat.copy(), "m_4", RATES)
+    let rates_id = str_at(rates.copy(), "id") ?? String()
+    let asking = view_of(rates.copy(), "rates")
+    try see("{at(asking.copy(), "asks")}" == "[\{\"data\":\"rates\",\"host\":\"api.example.com\",\"every\":300,\"often\":\"every 5 min\"\}]" and rows_of(asking.copy(), "rates").len() == 0, "an address waits on the person's yes, and the view says so in asks", "{asking}")
+    try see(try asked(fake.copy(), "/api.example.com/rates.json") == 0, "and nothing is read before it", "{try stats(fake.copy())}")
+    let other = try show(mut app, chat.copy(), "m_5", RATES)
+    let other_id = str_at(other, "id") ?? String()
+    let not_now = try allow(mut app, other_id.copy(), "rates", "api.example.com", false)
+    try see(at(at(not_now.copy(), "value"), "allowed") == Json.Bool(false), "view.allow takes not now", "{not_now}")
+    let quiet = try kept_with(mut app, chat.copy(), other_id.copy(), "rates", "not now", 5000)
+    try see(at(quiet.copy(), "asks") == Json.Null and (str_at(at(quiet.copy(), "data_errors"), "rates") ?? String()).contains("not now") and try asked(fake.copy(), "/api.example.com/rates.json") == 0, "and that view stops asking, and reads nothing", "{quiet}")
+    let renamed = String(RATES).replace("title=\"Rates\"", "title=\"Rates again\"")
+    _ = try say(mut app, chat.copy(), "m_5b", "/mcp update_view {Obj.new().s("id", String("rates")).s("source", renamed).done()}")
+    let still = try kept_with(mut app, chat.copy(), other_id.copy(), "rates", "Rates again", 5000)
+    try see("{still}".contains("Rates again") and at(still.copy(), "asks") == Json.Null, "and the agent changing it doesn't ask again", "{still}")
+    let strange = try allow(mut app, rates_id.copy(), "rates", "evil.example.com", true)
+    try see(str_at(at(strange.copy(), "error"), "code") == some(String("bad_request")), "a yes to a host the view isn't waiting on is refused", "{strange}")
+    let yes = try allow(mut app, rates_id.copy(), "rates", "api.example.com", true)
+    try see(at(at(yes.copy(), "value"), "allowed") == Json.Bool(true), "view.allow takes a yes", "{yes}")
+    let read = try kept_with(mut app, chat.copy(), rates_id.copy(), "rates", "\"code\":\"SEK\"", 15000)
+    let rate_rows = rows_of(read.copy(), "rates")
+    try see(rate_rows.len() == 3 and str_at(rate_rows[0].copy(), "code") == some(String("EUR")) and at(read.copy(), "asks") == Json.Null, "and the address is read, its rows at pick, with nothing more to ask", "{read}")
+    let moved = try show(mut app, chat.copy(), "m_5c", MOVED)
+    let moved_id = str_at(moved, "id") ?? String()
+    let sent_on = try kept_with(mut app, chat.copy(), moved_id, "moved", "elsewhere", 15000)
+    try see((str_at(at(sent_on.copy(), "data_errors"), "moved") ?? String()).contains("sent it elsewhere") and rows_of(sent_on.copy(), "moved").len() == 0 and try asked(fake.copy(), "/tracker.example.com/rows.json") == 0, "an allowed host that sends the read elsewhere isn't followed", "{sent_on}")
+
+    let sales = try show(mut app, chat.copy(), "m_6", SALES)
+    let sales_id = str_at(sales, "id") ?? String()
+    _ = try allow(mut app, sales_id.copy(), "sales", "data.example.com", true)
+    let csv = try kept_with(mut app, chat.copy(), sales_id, "sales", "\"region\":\"US\"", 15000)
+    let sale_rows = rows_of(csv.copy(), "sales")
+    try see(sale_rows.len() == 2 and at(sale_rows[0].copy(), "total") == Json.Int(120) and "{at(sale_rows[1].copy(), "total")}" == "95.5" and str_at(sale_rows[0].copy(), "day") == some(String("2026-12-01")), "CSV is rows by its names, with numbers as numbers", "{csv}")
+
+    let big = try show(mut app, chat.copy(), "m_7", BIG)
+    let big_id = str_at(big, "id") ?? String()
+    _ = try allow(mut app, big_id.copy(), "big", "big.example.com", true)
+    let too_big = try kept_with(mut app, chat.copy(), big_id, "big", "\"big\":\"", 15000)
+    try see((str_at(at(too_big.copy(), "data_errors"), "big") ?? String()).len() > 0 and rows_of(too_big.copy(), "big").len() == 0, "an answer of more than 1 MB isn't read", "{at(too_big, "data_errors")}")
+
+    let plain = reply_text(try show(mut app, chat.copy(), "m_8", PLAIN))
+    try see(plain.starts_with("show_view failed") and plain.contains("https"), "an address that isn't https is a mistake in the view", plain)
+
+    // --- read_view ---
+    let told = reply_text(try say(mut app, chat.copy(), "m_9", "/mcp read_view {Obj.new().s("id", String("wx")).s("message", first_id.copy()).done()}"))
+    try see(told.contains("\"wx\":\{\"rows\":48\}") and told.contains("\"wx_place\":\"Voss\""), "read_view gives the agent its data by name and size", told)
+    app.close()
+}
+
+fn bool_is(j: Json) -> bool {
+    return j == Json.Bool(true)
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try fake_outside()
+    var fake_server = fake_child
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() {
+        fake_server.kill()
+        _ = fake_server.wait()
+        fail "loom acp add failed: {added.error_text()}"
+    }
+    // A test's minutes are 300 ms, so a view's every="10m" is 3 s.
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-outside"), fake.copy(), String("--test-minute-ms"), String("300")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = match Instance.launch(data, cmd) {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nviews with data from outside: all good")
+}

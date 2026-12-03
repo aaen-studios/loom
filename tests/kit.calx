@@ -32,6 +32,18 @@ pub fn check(passed: bool, what: str) ! Error {
     println("ok    {what}")
 }
 
+/// The fake of MET Norway, Open-Meteo and the addresses views read data from
+/// (tests/fake_outside), started, with its address for `--test-outside`.
+pub fn fake_outside() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_outside/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake outside: "), WAIT) else {
+        child.kill()
+        fail "the fake outside service didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
 /// A running instance with the fake agent added as `fake`, and its owner set up.
 pub struct Instance {
     pub server: Child

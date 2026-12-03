@@ -1,0 +1,284 @@
+module tests.protocol.views_play
+
+// Views' shared state and agents that play in them (docs/weft-spec.md, "State
+// without a script" and "Agents that play"), with Weft on:
+//
+// - A view with `keep` and no script keeps its named fields: view.keep sets
+//   one, every session has the view one rev on by view.changed, with the
+//   field's value in its tree, and the message keeps it; a field it doesn't
+//   keep, or a value that isn't one, is refused; read_view gives the agent
+//   its state, and update_view's patch changes some of it. A script keeps its
+//   own state, so `keep` on one is a mistake.
+// - A game of noughts and crosses between two fake agents: Moss shows it,
+//   naming Juniper (`agents="Juniper"`), and makes the first move with
+//   view_call; each move wakes the other with act("agent", value, name), and
+//   the woken agent plays with view_call, Juniper saying nothing, so its turns
+//   are kept nowhere, and Moss saying what came of it, so its are kept, until
+//   Moss wins. A function the script doesn't export, a move out of turn, an
+//   agent the view doesn't name, and a wake of one are each refused.
+//
+// The game needs Deno for this computer: without it, or a network to fetch
+// it, that part is skipped, and it says so.
+//
+//     calx tests/protocol/views_play.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, loom}
+
+// The first view with logic waits while the instance fetches Deno.
+const LONG: u32 = 600000
+
+const PACKING: str = #"
+<view id="pack" title="Cabin packing" keep>
+  <col class="gap-2">
+    <toggle name="boots">Boots</toggle>
+    <toggle name="socks">Wool socks</toggle>
+    <input name="note" placeholder="Anything else" />
+  </col>
+</view>
+"#
+
+const KEEPS_A_SCRIPT: str = #"
+<view id="kept" keep><script>
+export const state = { n: 0 }
+export default function View() { return <text>{state.n}</text> }
+</script></view>
+"#
+
+// The game, as the test plays it: each move's wake tells the fake agent woken
+// what to play, as its steps. Moss plays the middle, then a corner, then the
+// other corner of that diagonal, and wins.
+const GAME: str = #"
+<view id="game" title="Noughts and crosses" agents="Juniper" actions="agent"><script>
+export const state = { board: ["", "", "", "", "", "", "", "", ""], turn: "Moss", won: "" }
+const marks: Record<string, string> = { Moss: "X", Juniper: "O" }
+const plan: Record<string, number[]> = { Moss: [4, 2, 6], Juniper: [0, 1] }
+const lines = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
+function winner() {
+  for (const [a, b, c] of lines) if (state.board[a] && state.board[a] === state.board[b] && state.board[a] === state.board[c]) return state.board[a]
+  return ""
+}
+function ask() {
+  const mine = state.board.filter((m) => m === marks[state.turn]).length
+  const say = state.turn === "Juniper" ? "/mcpquiet" : "/mcp"
+  act("agent", "/sleep 700\n" + say + " view_call " + JSON.stringify({ id: "game", fn: "move", args: [plan[state.turn][mine]] }), state.turn)
+}
+export function move(cell: number, who: { agent: string }) {
+  if (state.won) throw new Error("the game is over")
+  if (who.agent !== state.turn) throw new Error("it's " + state.turn + "'s turn")
+  if (state.board[cell]) throw new Error("that cell is taken")
+  state.board[cell] = marks[who.agent]
+  if (winner()) state.won = who.agent
+  else if (state.board.every((m) => m)) state.won = "nobody"
+  else { state.turn = who.agent === "Moss" ? "Juniper" : "Moss"; ask() }
+  return state.board.map((m) => m || "-").join("")
+}
+export async function poke(name: string) {
+  try { await act("agent", "hi", name); return "woke " + name } catch (e) { return (e as Error).message }
+}
+export default function View() {
+  return <col class="gap-2">
+    <text>{state.won ? state.won + " wins" : state.turn + " to play"}</text>
+    <grid class="grid-cols-3 gap-2">{state.board.map((m) => <text>{m || "-"}</text>)}</grid>
+  </col>
+}
+</script></view>
+"#
+
+fn reply_in(app: mut Session, conversation: String, ms: u32) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", ms)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation, LONG)
+}
+
+fn mcp(tool: str, args: Json) -> String {
+    return "/mcp {tool} {args}"
+}
+
+// The view `id` in the message `m`, or null.
+fn view_of(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            let v = at(b.copy(), "view")
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(v.copy(), "id") == some(String(id)) { return v }
+        }
+    }
+    return Json.Null
+}
+
+fn messages(app: mut Session, chat: String) -> List<Json> ! Error {
+    let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat).done())
+    if let Json.Array(list) = at(at(r, "value"), "messages") { return list }
+    return List<Json>()
+}
+
+// The view `id` in `message` of `chat`, as the instance keeps it now.
+fn kept(app: mut Session, chat: String, message: String, id: str) -> Json ! Error {
+    for m in try messages(mut app, chat) {
+        if str_at(m.copy(), "id") == some(message.copy()) { return view_of(m.copy(), id) }
+    }
+    return Json.Null
+}
+
+// The field named `name` in `tree`.
+fn field(tree: Json, name: str) -> Json {
+    match tree.copy() {
+        Json.Object(m) => {
+            if str_at(tree.copy(), "keep") == some(String(name)) { return tree.copy() }
+            for (_, v) in m {
+                let f = field(v.copy(), name)
+                if f != Json.Null { return f }
+            }
+        },
+        Json.Array(list) => {
+            for v in list {
+                let f = field(v.copy(), name)
+                if f != Json.Null { return f }
+            }
+        },
+        _ => {},
+    }
+    return Json.Null
+}
+
+// The next view.changed for `view`.
+fn changed(app: mut Session, view: str, ms: u32) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "view.changed", ms)
+        if str_at(e.copy(), "view") == some(String(view)) { return e }
+    }
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+fn agent_named(app: mut Session, id: str, name: str) -> (String, String) ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd(id, "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    return (agent, str_at(at(c, "value"), "conversation") ?? String())
+}
+
+fn agent_words(list: List<Json>) -> List<String> {
+    var out = List<String>()
+    for m in list {
+        if str_at(m.copy(), "role") == some(String("agent")) { out.push(reply_text(m.copy())) }
+    }
+    return out
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var phone = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let (_, chat) = try agent_named(mut app, "q_1", "Moss")
+    let (_, juniper_chat) = try agent_named(mut app, "q_2", "Juniper")
+    let (_, pip_chat) = try agent_named(mut app, "q_3", "Pip")
+
+    // --- Fields a view without a script keeps ---
+    let packed = try say(mut app, chat.copy(), "m_1", mcp("show_view", Obj.new().s("source", String(PACKING)).done()))
+    let pack = view_of(packed.copy(), "pack")
+    let message = str_at(packed.copy(), "id") ?? String()
+    try see(at(pack.copy(), "keep") == Json.Bool(true) and str_at(field(at(pack.copy(), "tree"), "boots"), "t") == some(String("toggle")) and str_at(field(at(pack.copy(), "tree"), "note"), "t") == some(String("input")), "a view with keep marks each named field it keeps", "{at(pack.copy(), "tree")}")
+    let rev = int_at(pack.copy(), "rev") ?? 0
+    let set = try app.cmd("k_1", "view.keep", Obj.new().s("message", message.copy()).s("view", String("pack")).s("name", String("boots")).b("value", true).done())
+    try see(at(set.copy(), "error") == Json.Null, "view.keep sets a field", "{set}")
+    let seen = try changed(mut phone, "pack", 10000)
+    try see(at(at(seen.copy(), "state"), "boots") == Json.Bool(true) and at(field(at(seen.copy(), "tree"), "boots"), "value") == Json.Bool(true) and int_at(seen.copy(), "rev") == some(rev + 1), "and every device has it, one rev on, the field's value in the tree", "{seen}")
+    let unknown = try app.cmd("k_2", "view.keep", Obj.new().s("message", message.copy()).s("view", String("pack")).s("name", String("tent")).b("value", true).done())
+    try see(str_at(at(unknown.copy(), "error"), "code") == some(String("bad_request")), "a field it doesn't keep is refused", "{unknown}")
+    let odd = try app.cmd("k_3", "view.keep", Obj.new().s("message", message.copy()).s("view", String("pack")).s("name", String("note")).j("value", Obj.new().i("a", 1).done()).done())
+    try see(str_at(at(odd.copy(), "error"), "code") == some(String("bad_request")), "and so is a value that isn't a field's", "{odd}")
+    let noted = try app.cmd("k_4", "view.keep", Obj.new().s("message", message.copy()).s("view", String("pack")).s("name", String("note")).s("value", String("Head torch")).done())
+    try see(at(noted.copy(), "error") == Json.Null, "a field of words is kept too", "{noted}")
+    let stored = try kept(mut app, chat.copy(), message.copy(), "pack")
+    try see(at(at(stored.copy(), "state"), "boots") == Json.Bool(true) and str_at(field(at(stored.copy(), "tree"), "note"), "value") == some(String("Head torch")), "and the message keeps them", "{stored}")
+    let read = reply_text(try say(mut app, chat.copy(), "m_2", mcp("read_view", Obj.new().s("id", String("pack")).done())))
+    try see(read.starts_with("read_view:") and read.contains("\"boots\":true") and read.contains("\"note\":\"Head torch\"") and read.contains("\"keep\":true"), "read_view gives the agent its state", read)
+    let patched = reply_text(try say(mut app, chat.copy(), "m_3", mcp("update_view", Obj.new().s("id", String("pack")).j("patch", Obj.new().b("socks", true).done()).done())))
+    let after = try kept(mut app, chat.copy(), message.copy(), "pack")
+    try see(patched.starts_with("update_view: Changed") and at(at(after.copy(), "state"), "socks") == Json.Bool(true) and at(at(after.copy(), "state"), "boots") == Json.Bool(true) and at(field(at(after.copy(), "tree"), "socks"), "value") == Json.Bool(true), "update_view's patch changes some of its state, and keeps the rest", "{patched} {at(after, "state")}")
+    let script_keeps = reply_text(try say(mut app, chat.copy(), "m_4", mcp("show_view", Obj.new().s("source", String(KEEPS_A_SCRIPT)).done())))
+    try see(script_keeps.starts_with("show_view failed") and script_keeps.contains("keep is for a view without a script"), "keep on a view with a script is a mistake", script_keeps)
+    phone.close()
+
+    // --- A game between two agents ---
+    let shown = try say(mut app, chat.copy(), "m_5", "{mcp("show_view", Obj.new().s("source", String(GAME)).done())}\n{mcp("view_call", Obj.new().s("id", String("game")).s("fn", String("move")).j("args", Json.Array([Json.Int(4)])).done())}")
+    let said = reply_text(shown.copy())
+    if said.contains("Deno couldn't be fetched") or said.contains("Deno has no build") or said.contains("Deno didn't start") {
+        println("skip  agents that play: {said}")
+        app.close()
+        return
+    }
+    let game_message = str_at(shown.copy(), "id") ?? String()
+    try see(said.contains("view_call: \{\"returned\":\"----X----\"") and said.contains("\"turn\":\"Juniper\""), "the agent that shows a view plays in it with view_call, given what it returned and the state after", said)
+    try see("{at(view_of(shown.copy(), "game"), "agents")}" == "[\"Juniper\"]", "and the view names the agent it plays with", "{view_of(shown, "game")}")
+    var won = Json.Null
+    while won == Json.Null {
+        let e = try changed(mut app, "game", 60000)
+        if str_at(at(e.copy(), "state"), "won") == some(String("Moss")) { won = e }
+    }
+    try see("{at(at(won.copy(), "state"), "board")}" == "[\"O\",\"O\",\"X\",\"\",\"X\",\"\",\"X\",\"\",\"\"]" and "{at(won.copy(), "tree")}".contains("Moss wins"), "each move wakes the other agent, which plays with view_call, until one wins", "{won}")
+    // Moss's turns have words, and are kept in its chat, its last once it ends;
+    // Juniper's have none.
+    var moss_said = List<String>()
+    var moves = 0
+    var tries = 0
+    while moves < 3 and tries < 100 {
+        if tries > 0 { unsafe { sleep(100000000) } }
+        tries += 1
+        moss_said = agent_words(try messages(mut app, chat.copy()))
+        moves = 0
+        for w in moss_said {
+            if w.contains("view_call: \{\"returned\"") { moves += 1 }
+        }
+    }
+    try see(moves == 3, "a woken agent's turn with words is kept, in the view's chat", "{moss_said}")
+    try see(agent_words(try messages(mut app, juniper_chat.copy())).len() == 0, "and one with none is kept nowhere", "{try messages(mut app, juniper_chat.copy())}")
+
+    // The agent it names reads it by its message, as the note that woke it says.
+    let juniper_read = reply_text(try say(mut app, juniper_chat.copy(), "m_6", mcp("read_view", Obj.new().s("id", String("game")).s("message", game_message.copy()).done())))
+    try see(juniper_read.contains("\"won\":\"Moss\"") and juniper_read.contains("\"agents\":[\"Juniper\"]") and juniper_read.contains("\"logic\":true"), "read_view gives an agent the view names its state", juniper_read)
+    let over = reply_text(try say(mut app, juniper_chat.copy(), "m_7", mcp("view_call", Obj.new().s("id", String("game")).s("message", game_message.copy()).s("fn", String("move")).j("args", Json.Array([Json.Int(8)])).done())))
+    try see(over.starts_with("view_call failed") and over.contains("the game is over"), "a function that throws is answered with why", over)
+    let pip = reply_text(try say(mut app, pip_chat.copy(), "m_8", mcp("view_call", Obj.new().s("id", String("game")).s("message", game_message.copy()).s("fn", String("move")).j("args", Json.Array([Json.Int(8)])).done())))
+    try see(pip.starts_with("view_call failed") and pip.contains("names you"), "an agent the view doesn't name can't call it", pip)
+    let pip_read = reply_text(try say(mut app, pip_chat.copy(), "m_9", mcp("read_view", Obj.new().s("id", String("game")).s("message", game_message.copy()).done())))
+    try see(pip_read.starts_with("read_view failed"), "or read it", pip_read)
+    let hidden = reply_text(try say(mut app, chat.copy(), "m_10", mcp("view_call", Obj.new().s("id", String("game")).s("fn", String("winner")).done())))
+    try see(hidden.starts_with("view_call failed") and hidden.contains("winner isn't a function its script exports"), "a function the script doesn't export can't be called", hidden)
+    let poked = reply_text(try say(mut app, chat.copy(), "m_11", mcp("view_call", Obj.new().s("id", String("game")).s("fn", String("poke")).j("args", Json.Array([Json.Str(String("Pip"))])).done())))
+    try see(poked.contains("The view doesn't name Pip"), "and a view can't wake an agent it doesn't name", poked)
+    app.close()
+}
+
+fn main() ! Error {
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1"))
+    let inst = try Instance.launch(data, cmd)
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nviews' state and agents that play: all good")
+}
