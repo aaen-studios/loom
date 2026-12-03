@@ -1,0 +1,337 @@
+module server.spool_first
+
+// Spool first (PLAN.md, "Spool first", LOO-692): an agent that needs a
+// service, such as Cloudflare or PostHog, reaches it through an MCP server
+// before a key. This finds what there is for a service an agent names, by a
+// secret's name (CLOUDFLARE_API_TOKEN) or in words ("Hugging Face"): the
+// agent's MCP servers for it, the person's that it doesn't have, Spools'
+// entries for it the person hasn't connected, and the names it goes by, which
+// their secrets are matched with. Then it says in a line which to use.
+// list_secrets, ask_secret and check_access give it (server/instance.calx),
+// with names only, never a value.
+import std.json.{Json}
+import shared.obj.{Obj, str_at}
+import server.catalog
+import server.codemode
+
+// Words that name no service, left out when a name is matched with the
+// person's servers and secrets.
+const GENERIC: str = " api key keys token tokens secret secrets access auth oauth password pat mcp server servers account login user your my the for and to of in on with "
+
+// One of Spools' entries: its id, name, server name and sign-in, the names it
+// goes by (catalog.aliases_of) and the hosts its service is at.
+pub struct Spool {
+    pub id: String
+    pub name: String
+    pub server: String
+    pub sign_in: String
+    pub aliases: List<String>
+    pub hosts: List<String>
+}
+
+// One of the person's MCP servers: its name, the entry it's from ("" for one
+// that's none of Spools'), whether the agent has it, and how it stands
+// (connected, sign_in, failing or untested).
+pub struct Server {
+    pub name: String
+    pub entry: String
+    pub yours: bool
+    pub status: String
+}
+
+// What there is for a service. `named` are Spools' entries it names;
+// `yours` the agent's servers for it, and `theirs` the person's it doesn't
+// have; `spools` the entries it names that the person has no server of;
+// `keys` the names it goes by, which a secret's name is matched with.
+pub struct Found {
+    pub named: List<Spool>
+    pub yours: List<Server>
+    pub theirs: List<Server>
+    pub spools: List<Spool>
+    pub keys: List<String>
+}
+
+// Spools' entries as matching needs them, KNOWN read once.
+pub fn spools_of(entries: List<Json>) -> List<Spool> {
+    let known = catalog.known_marks()
+    var out = List<Spool>()
+    for e in entries {
+        out.push(Spool { id: str_at(e.copy(), "id") ?? String(), name: str_at(e.copy(), "name") ?? String(), server: str_at(e.copy(), "server") ?? String(), sign_in: str_at(e.copy(), "sign_in") ?? String(), aliases: catalog.aliases_of(e.copy(), known.copy()), hosts: catalog.hosts_known(e.copy(), known.copy()) })
+    }
+    return out
+}
+
+// What `text` may name a service by: its words (words_of), and each two side
+// by side together, so HOME_ASSISTANT_TOKEN has homeassistant, and PostHogKey
+// posthog.
+pub fn spoken(text: String) -> List<String> {
+    let words = words_of(text)
+    var out = words.copy()
+    var k: usize = 0
+    while k + 1 < words.len() {
+        let pair = "{words[k]}{words[k + 1]}"
+        if not out.contains(pair.copy()) { out.push(pair) }
+        k += 1
+    }
+    return out
+}
+
+// The words of `text`, split where there's something other than a letter or a
+// digit and where a small letter meets a capital, lowercased.
+fn words_of(text: String) -> List<String> {
+    var words = List<String>()
+    var word = String()
+    var was_small = false
+    for r in text.runes() {
+        let small = r >= 'a' and r <= 'z'
+        let big = r >= 'A' and r <= 'Z'
+        let digit = r >= '0' and r <= '9'
+        if (big and was_small) or not (small or big or digit) {
+            if word.len() > 0 { words.push(word.to_lower_root()) }
+            word = String()
+        }
+        if small or big or digit { word.push(r) }
+        was_small = small
+    }
+    if word.len() > 0 { words.push(word.to_lower_root()) }
+    return words
+}
+
+// Whether any of `said` is one of `names`.
+fn any_of(said: List<String>, names: List<String>) -> bool {
+    for s in said {
+        if names.contains(s.copy()) { return true }
+    }
+    return false
+}
+
+// Whether `server` is `spool`'s: made from its entry, or named for it, as a
+// `posthog` added by hand is PostHog's.
+fn of_spool(server: Server, spool: Spool) -> bool {
+    return server.entry == spool.id or any_of(spoken(server.name.copy()), spool.aliases.copy())
+}
+
+// What there is for the service `text` names, with `hosts` it's used at (a
+// call's, such as api.cloudflare.com), among the person's `servers` and
+// Spools' `spools`.
+pub fn found(text: String, hosts: List<String>, servers: List<Server>, spools: List<Spool>) -> Found {
+    let said = spoken(text.copy())
+    var named = List<Spool>()
+    for s in spools {
+        var hit = any_of(said.copy(), s.aliases.copy())
+        for h in hosts {
+            for known in s.hosts.copy() {
+                if catalog.under(h.trim().to_lower_root(), known) { hit = true }
+            }
+        }
+        if hit { named.push(s.copy()) }
+    }
+    // The names it goes by: its entries', then its own words that name a service.
+    var keys = List<String>()
+    for s in named.copy() {
+        for a in s.aliases {
+            if not keys.contains(a.copy()) { keys.push(a.copy()) }
+        }
+    }
+    for w in words_of(text) {
+        if w.len() > 2 and not GENERIC.contains(" {w} ") and not keys.contains(w.copy()) { keys.push(w.copy()) }
+    }
+    var yours = List<Server>()
+    var theirs = List<Server>()
+    for sv in servers {
+        var hit = any_of(spoken(sv.name.copy()), keys.copy())
+        for s in named.copy() {
+            if of_spool(sv.copy(), s) { hit = true }
+        }
+        if not hit { continue }
+        if sv.yours { yours.push(sv.copy()) } else { theirs.push(sv.copy()) }
+    }
+    var unconnected = List<Spool>()
+    for s in named.copy() {
+        var had = false
+        for sv in servers {
+            if of_spool(sv.copy(), s.copy()) { had = true }
+        }
+        if not had { unconnected.push(s.copy()) }
+    }
+    return Found { named: named, yours: yours, theirs: theirs, spools: unconnected, keys: keys }
+}
+
+// Whether the secret `name` is for the service `f` is about.
+pub fn for_secret(name: String, f: Found) -> bool {
+    return any_of(spoken(name), f.keys.copy())
+}
+
+// The name of the entry `server` is of, among those `f` names, or "".
+fn spool_name(f: Found, server: Server) -> String {
+    for s in f.named.copy() {
+        if of_spool(server.copy(), s.copy()) { return s.name.copy() }
+    }
+    return String()
+}
+
+// The entry `server` is of, among those `f` names, as spool_connect names it,
+// or "".
+fn spool_id(f: Found, server: Server) -> String {
+    for s in f.named.copy() {
+        if of_spool(server.copy(), s.copy()) { return s.id.copy() }
+    }
+    return String()
+}
+
+// Where an agent in Code Mode reaches a server's tools.
+fn in_scripts(server: String) -> String {
+    return "mcp.{codemode.ident(server)}"
+}
+
+// What a server's standing adds to a line that points the agent at it.
+fn standing(status: String) -> String {
+    if status == "sign_in" { return String(" It waits for your person to sign in to it, in Spools.") }
+    if status == "failing" { return String(" Its last test failed, so your person may need to reconnect it in Spools.") }
+    return String()
+}
+
+// The line that says what to use for the service `f` is about, or "" when
+// there's no MCP server for it, the agent's, its person's or Spools'. `kept`:
+// the person keeps a key for it already (list_secrets says this of one).
+// `code_mode`: the agent reaches its servers' tools under mcp. in run_code.
+pub fn hint(f: Found, kept: bool, code_mode: bool) -> String {
+    let instead = if kept { "this key" } else { "a key" }
+    if not f.yours.is_empty() {
+        let s = f.yours[0].copy()
+        let called = spool_name(f.copy(), s.copy())
+        let where = if code_mode { " ({in_scripts(s.name.copy())} in run_code)" } else { String() }
+        let what = if called.len() > 0 { "a {called} spool, the MCP server {s.name}{where}" } else { "the MCP server {s.name}{where}, which looks like it's for this" }
+        return "You have {what}: use it instead of {instead}.{standing(s.status.copy())}"
+    }
+    if not f.theirs.is_empty() {
+        let s = f.theirs[0].copy()
+        let called = spool_name(f.copy(), s.copy())
+        let id = spool_id(f.copy(), s.copy())
+        let what = if called.len() > 0 { "a {called} spool, the MCP server {s.name}," } else { "the MCP server {s.name}, which looks like it's for this," }
+        let rather = if kept { "before using this key" } else { "rather than for a key" }
+        var named_as = String()
+        for spool in f.named.copy() {
+            if spool.id == id and spool.server != s.name { named_as = " and name {s.name}" }
+        }
+        let how = if id.len() > 0 { "spool_connect with entry {id}{named_as} puts Spools' card for it in your reply, and their Sign in there gives it to you; or they give it to you in Spools › Installed." } else { String("They give it to you in Spools › Installed.") }
+        return "Your person has {what} but hasn't given it to you: ask them for it {rather}. {how}"
+    }
+    if not f.spools.is_empty() {
+        let s = f.spools[0].copy()
+        if kept { return "Spools has {s.name} too, as an MCP server: where its tools do the job, connect it with spool_connect (entry {s.id}) rather than using this key." }
+        return "Spools has {s.name}: connect it with spool_connect (entry {s.id}) instead of asking for a key."
+    }
+    return String()
+}
+
+// What check_access answers for `service`: the agent's servers for it, its
+// person's that it doesn't have, Spools' entries for it that they haven't
+// connected, `secrets`, their secrets for it as list_secrets gives each, and
+// `use`, what to use, in a line.
+pub fn listed(service: String, f: Found, secrets: List<Json>, secret_names: List<String>, code_mode: bool) -> Json {
+    var yours = List<Json>()
+    for s in f.yours.copy() {
+        var o = Obj.new().s("server", s.name.copy()).s("status", s.status.copy())
+        let called = spool_name(f.copy(), s.copy())
+        if called.len() > 0 { o = o.s("spool", called) }
+        if code_mode { o = o.s("in_scripts", in_scripts(s.name.copy())) }
+        yours.push(o.done())
+    }
+    var theirs = List<Json>()
+    for s in f.theirs.copy() {
+        var o = Obj.new().s("server", s.name.copy()).s("status", s.status.copy())
+        let called = spool_name(f.copy(), s.copy())
+        if called.len() > 0 { o = o.s("spool", called) }
+        theirs.push(o.done())
+    }
+    var spools = List<Json>()
+    for s in f.spools.copy() {
+        spools.push(Obj.new().s("entry", s.id.copy()).s("name", s.name.copy()).s("signs_in", s.sign_in.copy()).done())
+    }
+    return Obj.new().s("service", service).j("your_servers", Json.Array(yours)).j("their_servers", Json.Array(theirs)).j("spools", Json.Array(spools)).j("secrets", Json.Array(secrets.copy())).s("use", next_step(f, secret_names, code_mode)).done()
+}
+
+// What check_access says to use, in a line: the MCP server first (hint), else
+// one of the person's secrets for it, else how to get one.
+pub fn next_step(f: Found, secret_names: List<String>, code_mode: bool) -> String {
+    let said = hint(f, false, code_mode)
+    if said.len() > 0 { return said }
+    if not secret_names.is_empty() { return "There's no MCP server for it, so use your person's secret {secret_names.join(" or ")} by name: run_with_secrets, fetch_with_secrets, or a script's or a gate's secrets." }
+    return String("There's no MCP server for it, of yours, your person's or in Spools, and your person keeps no secret for it. Ask them for a key with ask_secret, or, where the service has an MCP server of its own, propose it with add_mcp_server.")
+}
+
+fn made(name: str, entry: str, yours: bool, status: str) -> Server {
+    return Server { name: String(name), entry: String(entry), yours: yours, status: String(status) }
+}
+
+@test
+fn hears_a_service_in_a_name() {
+    assert(spoken(String("CLOUDFLARE_API_TOKEN")) == [String("cloudflare"), String("api"), String("token"), String("cloudflareapi"), String("apitoken")])
+    assert(spoken(String("PostHogKey")).contains(String("posthog")))
+    assert(spoken(String("HOME_ASSISTANT_TOKEN")).contains(String("homeassistant")))
+    assert(spoken(String("notion.NOTION_TOKEN")).contains(String("notion")))
+    assert(spoken(String("Hugging Face")).contains(String("huggingface")))
+    assert(spoken(String("")).is_empty())
+}
+
+@test
+fn finds_the_spool_for_a_key() {
+    let spools = spools_of(catalog.entries())
+    // An entry by a word of the name, or two together, or by its alias.
+    for (text, id) in [("CLOUDFLARE_API_TOKEN", "cloudflare"), ("POSTHOG_PERSONAL_KEY", "posthog"), ("PostHogKey", "posthog"), ("HOME_ASSISTANT_TOKEN", "home-assistant"), ("HASS_TOKEN", "home-assistant"), ("HF_TOKEN", "huggingface"), ("JIRA_API_TOKEN", "atlassian"), ("your Sentry token", "sentry")] {
+        let f = found(String(text), List<String>(), List<Server>(), spools.copy())
+        assert(f.named.len() == 1 and f.named[0].id == id and f.spools.len() == 1, text)
+    }
+    // Nothing for a service Spools hasn't, or a word inside another.
+    for text in ["FIKEN_TOKEN", "NEONATAL_KEY", "OPENAI_API_KEY"] {
+        assert(found(String(text), List<String>(), List<Server>(), spools.copy()).named.is_empty(), text)
+    }
+    // By the host a call goes to.
+    let by_host = found(String("DNS_TOKEN"), [String("api.cloudflare.com")], List<Server>(), spools.copy())
+    assert(by_host.named.len() == 1 and by_host.named[0].id == "cloudflare")
+}
+
+@test
+fn knows_the_agents_servers_from_its_persons() {
+    let spools = spools_of(catalog.entries())
+    let servers: List<Server> = [made("cloudflare", "cloudflare", true, "connected"), made("cf-work", "cloudflare", false, "sign_in"), made("posthog", "", false, "connected"), made("fiken", "", true, "untested"), made("acta", "acta", true, "connected")]
+    let cf = found(String("CLOUDFLARE_API_TOKEN"), List<String>(), servers.copy(), spools.copy())
+    assert(cf.yours.len() == 1 and cf.yours[0].name == "cloudflare" and cf.theirs.len() == 1 and cf.theirs[0].name == "cf-work" and cf.spools.is_empty())
+    // One added by hand is its entry's by its name, and the entry isn't offered again.
+    let ph = found(String("POSTHOG_KEY"), List<String>(), servers.copy(), spools.copy())
+    assert(ph.yours.is_empty() and ph.theirs.len() == 1 and ph.theirs[0].name == "posthog" and ph.spools.is_empty())
+    // A service Spools hasn't is matched by its name alone.
+    let fiken = found(String("FIKEN_TOKEN"), List<String>(), servers.copy(), spools.copy())
+    assert(fiken.yours.len() == 1 and fiken.yours[0].name == "fiken" and fiken.named.is_empty())
+    // Its secrets, by name.
+    assert(for_secret(String("CLOUDFLARE_DNS_TOKEN"), cf.copy()) and not for_secret(String("FIKEN_TOKEN"), cf.copy()) and not for_secret(String("API_TOKEN"), cf))
+    let nothing = found(String("SOME_TOKEN"), List<String>(), servers, spools)
+    assert(nothing.yours.is_empty() and nothing.theirs.is_empty() and nothing.spools.is_empty() and hint(nothing, false, true) == "")
+}
+
+@test
+fn says_which_to_use() {
+    let spools = spools_of(catalog.entries())
+    let mine: List<Server> = [made("cloudflare", "cloudflare", true, "connected")]
+    assert(hint(found(String("CLOUDFLARE_API_TOKEN"), List<String>(), mine.copy(), spools.copy()), false, true) == "You have a Cloudflare spool, the MCP server cloudflare (mcp.cloudflare in run_code): use it instead of a key.")
+    assert(hint(found(String("CLOUDFLARE_API_TOKEN"), List<String>(), mine, spools.copy()), true, false) == "You have a Cloudflare spool, the MCP server cloudflare: use it instead of this key.")
+    let waiting: List<Server> = [made("home-assistant", "home-assistant", true, "sign_in")]
+    assert(hint(found(String("HASS_TOKEN"), List<String>(), waiting, spools.copy()), false, true) == "You have a Home Assistant spool, the MCP server home-assistant (mcp.home_assistant in run_code): use it instead of a key. It waits for your person to sign in to it, in Spools.")
+    let theirs: List<Server> = [made("cf-work", "cloudflare", false, "connected")]
+    assert(hint(found(String("CLOUDFLARE_API_TOKEN"), List<String>(), theirs, spools.copy()), false, true) == "Your person has a Cloudflare spool, the MCP server cf-work, but hasn't given it to you: ask them for it rather than for a key. spool_connect with entry cloudflare and name cf-work puts Spools' card for it in your reply, and their Sign in there gives it to you; or they give it to you in Spools › Installed.")
+    let by_hand: List<Server> = [made("grafana", "", false, "connected")]
+    assert(hint(found(String("GRAFANA_TOKEN"), List<String>(), by_hand, spools.copy()), true, true) == "Your person has the MCP server grafana, which looks like it's for this, but hasn't given it to you: ask them for it before using this key. They give it to you in Spools › Installed.")
+    let none_had = found(String("POSTHOG_KEY"), List<String>(), List<Server>(), spools)
+    assert(hint(none_had.copy(), false, true) == "Spools has PostHog: connect it with spool_connect (entry posthog) instead of asking for a key.")
+    assert(hint(none_had.copy(), true, true) == "Spools has PostHog too, as an MCP server: where its tools do the job, connect it with spool_connect (entry posthog) rather than using this key.")
+    assert(next_step(found(String("FIKEN"), List<String>(), List<Server>(), List<Spool>()), [String("FIKEN_TOKEN")], true).contains("use your person's secret FIKEN_TOKEN by name"))
+}
+
+@test
+fn lists_what_there_is() {
+    let spools = spools_of(catalog.entries())
+    let f = found(String("cloudflare"), List<String>(), [made("cloudflare", "cloudflare", true, "connected"), made("cf-work", "cloudflare", false, "failing")], spools)
+    let l = listed(String("cloudflare"), f, [Obj.new().s("name", String("CLOUDFLARE_API_TOKEN")).done()], [String("CLOUDFLARE_API_TOKEN")], true)
+    assert("{l}" == #"{"service":"cloudflare","your_servers":[{"server":"cloudflare","status":"connected","spool":"Cloudflare","in_scripts":"mcp.cloudflare"}],"their_servers":[{"server":"cf-work","status":"failing","spool":"Cloudflare"}],"spools":[],"secrets":[{"name":"CLOUDFLARE_API_TOKEN"}],"use":"You have a Cloudflare spool, the MCP server cloudflare (mcp.cloudflare in run_code): use it instead of a key."}"#)
+}

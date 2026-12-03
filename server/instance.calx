@@ -45,6 +45,7 @@ import server.names as ask_ids
 import server.drafts
 import server.failed as turn_failed
 import server.catalog
+import server.spool_first
 import server.composio
 import server.codemode
 import server.commands
@@ -2109,7 +2110,11 @@ const TASK_UPDATE_FAILED: str = "[loom: loom stopped your turn on this task for 
 const TASK_RESUMED: str = "[loom: Your person paused this task, and has resumed it now. Carry on from where you stopped.]"
 // The methods fetch_with_secrets makes a call with.
 const FETCH_METHODS: str = "GET POST PUT PATCH DELETE"
-const SECRETS_TOLD: str = "[loom: Never ask your person for a password or a code in the chat, and never hand them your browser or computer to type one they keep. Use their secrets by name (list_secrets), without seeing them: browser_fill_secret in your browser, computer_type_secret on your computer, computer_run's secrets, run_with_secrets and fetch_with_secrets, in scripts and gates too. For one they don't keep, ask on a card: browser_ask_secret, computer_ask_secret or ask_secret.]"
+// What an agent is told of services and secrets (PLAN.md, "Spool first"), once a
+// session. SECRETS_TOLD_REV is kept with the session, so one told an older note
+// is told this one.
+const SECRETS_TOLD: str = "[loom: When a task needs a service, such as Cloudflare, PostHog or GitHub, reach it through an MCP server before a key, in this order: your own MCP servers for it (spools); one your person has that you don't, which spool_connect asks them to give you; Spools' entry for it, connected with spool_connect; and only then a key, one they keep (list_secrets) or a new one asked for with ask_secret. check_access looks in all of these at once. Never ask your person for a password or a code in the chat, and never hand them your browser or computer to type one they keep. Use their secrets by name (list_secrets), without seeing them: browser_fill_secret in your browser, computer_type_secret on your computer, computer_run's secrets, run_with_secrets and fetch_with_secrets, in scripts and gates too. For one they don't keep, ask on a card: browser_ask_secret, computer_ask_secret or ask_secret.]"
+const SECRETS_TOLD_REV: str = "2"
 // What an agent is told of the calx in its shell (PLAN.md, "Calx for agents"), once a session.
 const CALX_TOLD: str = "[loom: `calx` in your shell runs Calx scripts (https://calxlang.com, every page as Markdown from https://calxlang.com/llms.txt). loom gives you it, so don't install it: the first run on a computer that had none can take a minute while loom fetches it.]"
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
@@ -2427,7 +2432,7 @@ fn tool_reads(name: String, args: Json) -> bool {
         let command = str_at(args, "name") ?? String()
         return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
-    let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "read_view", "list_tables", "query_rows", "list_commands", "list_secrets"]
+    let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "read_view", "list_tables", "query_rows", "list_commands", "list_secrets", "check_access"]
     for r in reads {
         if name == r { return true }
     }
@@ -6446,19 +6451,80 @@ impl Instance {
     // --- The person's secrets as a vault (PLAN.md, "Secrets") ---
 
     // list_secrets, ask_secret, run_with_secrets and fetch_with_secrets: what an
-    // agent does with its person's secrets, never seeing a value.
+    // agent does with its person's secrets, never seeing a value; and
+    // check_access, what it has for a service, MCP servers first.
     fn secret_tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
         if name == "list_secrets" {
+            // A key to a service there's an MCP server for says so, in its
+            // `spool` (PLAN.md, "Spool first"); a seed for one-time codes is
+            // no service's key.
+            let (servers, code_mode) = try i.access_servers(g.user.copy(), g.agent.copy())
+            let spools = spool_first.spools_of(catalog.entries())
             var out = List<Json>()
             for s in try i.store.secret_rows(g.user.copy()) {
                 let codes = totp.is_address(try i.secret(g.user.copy(), s.name.copy()) ?? String())
-                out.push(agent_view(s, g.agent.copy(), codes))
+                var shown = agent_view(s, g.agent.copy(), codes)
+                if s.kind == "key" and not codes {
+                    let said = spool_first.hint(spool_first.found(s.name.copy(), List<String>(), servers.copy(), spools.copy()), true, code_mode)
+                    if said.len() > 0 { shown = merge(shown, Obj.new().s("spool", said).done()) }
+                }
+                out.push(shown)
             }
-            if out.len() == 0 { return some(tool_text(String("Your person keeps no secrets yet. Ask for one with ask_secret."))) }
+            if out.len() == 0 { return some(tool_text(String("Your person keeps no secrets yet. For a service, look for an MCP server for it first, with check_access; ask for a key with ask_secret only when there's none."))) }
             return some(tool_text("{Json.Array(out)}"))
         }
+        if name == "check_access" { return some(try i.check_access(g, args)) }
         if name == "ask_secret" { return try i.ask_secret(req, g, args) }
         return try i.use_secrets(req, g, name, args)
+    }
+
+    // --- Spool first (PLAN.md, "Spool first", server/spool_first.calx) ---
+
+    // The person's MCP servers as spool first sees them: each with the entry
+    // it's from, whether `agent` has it and how it stands; and whether the
+    // agent is in Code Mode. A secluded agent has none of them.
+    fn access_servers(i: Instance, user: String, agent: String) -> (List<spool_first.Server>, bool) ! Error {
+        let a = try i.store.agent(user.copy(), agent) ?? Json.Null
+        let code_mode = bool_at(a.copy(), "code_mode") ?? true
+        let walled = bool_at(a.copy(), "private") == some(true)
+        var out = List<spool_first.Server>()
+        for s in try i.store.mcp_servers(user.copy()) {
+            let name = str_at(s.copy(), "name") ?? String()
+            out.push(spool_first.Server { name: name.copy(), entry: try i.catalog_of(user.copy(), s.copy()), yours: not walled and has_server(a.copy(), name.copy()), status: try i.standing(user.copy(), s.copy()) })
+        }
+        return (out, code_mode)
+    }
+
+    // How `user`'s MCP server `s` stands, as mcp.list says it (server_status):
+    // connected, sign_in, failing or untested.
+    fn standing(i: Instance, user: String, s: Json) -> String ! Error {
+        let name = str_at(s.copy(), "name") ?? String()
+        var signed = String()
+        if str_at(s.copy(), "url") != none and not own_auth(s.copy()) {
+            let g = i.grant_of(user.copy(), name.copy())
+            signed = if oauth.signed_in(g.copy()) { String("signed_in") } else if g != Json.Null { String("needed") } else { String() }
+        }
+        return str_at(server_status(signed, try i.tested_of(user, name)), "status") ?? String()
+    }
+
+    // check_access: what the agent has to reach a service, from every place at
+    // once: its MCP servers for it, its person's it doesn't have, Spools'
+    // entries for it they haven't connected, and their secrets for it, by name,
+    // with which to use.
+    fn check_access(i: Instance, g: Grant, args: Json) -> Json ! Error {
+        let service = (str_at(args, "service") ?? String()).trim().copy()
+        if service.len() == 0 { return tool_error(String("service is the service's name, such as cloudflare.")) }
+        let (servers, code_mode) = try i.access_servers(g.user.copy(), g.agent.copy())
+        let f = spool_first.found(service.copy(), List<String>(), servers, spool_first.spools_of(catalog.entries()))
+        var secrets = List<Json>()
+        var names = List<String>()
+        for s in try i.store.secret_rows(g.user.copy()) {
+            if not spool_first.for_secret(s.name.copy(), f.copy()) { continue }
+            let codes = totp.is_address(try i.secret(g.user.copy(), s.name.copy()) ?? String())
+            names.push(s.name.copy())
+            secrets.push(agent_view(s, g.agent.copy(), codes))
+        }
+        return tool_text("{spool_first.listed(service, f, secrets, names, code_mode)}")
     }
 
     // ask_secret: a card in the agent's reply asks its person for a new secret,
@@ -6475,6 +6541,21 @@ impl Instance {
         if not vault.good_kind(kind.copy()) { return some(tool_error("kind is \"{kind}\": it's password, key, card or note.")) }
         let (offers, why) = vault.offers_of(name.copy(), at(args.copy(), "use"))
         if why.len() > 0 { return some(tool_error(why)) }
+        // A key comes after an MCP server (PLAN.md, "Spool first"): for a service
+        // the agent, its person or Spools has one for, no card goes in, and the
+        // agent hears which to use, unless spool_lacks says why that won't do.
+        let lacks = (str_at(args.copy(), "spool_lacks") ?? String()).trim().copy()
+        if kind == "key" and lacks.len() == 0 {
+            let (servers, code_mode) = try i.access_servers(g.user.copy(), g.agent.copy())
+            var hosts = List<String>()
+            for u in catalog.list(at(args.copy(), "use")) {
+                if let h = str_at(u.copy(), "host") { hosts.push(h) }
+                if let address = str_at(u, "url") { hosts.push(catalog.host_of(address)) }
+            }
+            let named = "{name} {str_at(args.copy(), "what") ?? String()}"
+            let said = spool_first.hint(spool_first.found(named, hosts, servers, spool_first.spools_of(catalog.entries())), false, code_mode)
+            if said.len() > 0 { return some(tool_error("Not asked: {said} If that can't do what you need the key for, ask again with spool_lacks saying why.")) }
+        }
         let call = try i.store.new_id("tc")
         let card = vault.ask_card(call.copy(), g.agent.copy(), name, kind, str_at(args.copy(), "what") ?? String(), str_at(args, "why") ?? String(), offers)
         i.hold_call(call.copy(), req)
@@ -10031,8 +10112,9 @@ impl Instance {
         if mine {
             if let why = walls.never_tool(name.copy()) { return some(rule_refusal("private", why)) }
         }
-        // The person's secrets, used by name (PLAN.md, "Secrets").
-        if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" { return try i.secret_tool(req, g, name, args) }
+        // The person's secrets, used by name (PLAN.md, "Secrets"), and what an
+        // agent has for a service, MCP servers first (PLAN.md, "Spool first").
+        if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" or name == "check_access" { return try i.secret_tool(req, g, name, args) }
         if name == "list_agents" {
             // Each agent's name and what it's for; with `agent`, that one with its
             // instructions too (PLAN.md, "Brief answers").
@@ -26279,11 +26361,14 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", systems.told(i.computer_system(user.copy(), agent.copy()))).done())
             told = merge(told, Obj.new().s("computer", String("1")).done())
         }
-        // That a password or a code is never asked for in the chat (PLAN.md, "The
-        // agent's browser"), once a session.
-        if str_at(told.copy(), "secrets") == none {
+        // That a service is reached through an MCP server before a key (PLAN.md,
+        // "Spool first"), and a password or a code is never asked for in the chat
+        // (PLAN.md, "The agent's browser"), once a session, and again to one told
+        // an older note. A secluded agent has no servers or secrets of its person's.
+        let secrets_rev = String(if private { "1" } else { SECRETS_TOLD_REV })
+        if str_at(told.copy(), "secrets") != some(secrets_rev.copy()) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { SECRETS_TOLD_PRIVATE } else { SECRETS_TOLD })).done())
-            told = merge(told, Obj.new().s("secrets", String("1")).done())
+            told = merge(told, Obj.new().s("secrets", secrets_rev).done())
         }
         // That `calx` is in its shell, with nothing to install (PLAN.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
