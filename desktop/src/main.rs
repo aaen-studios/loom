@@ -492,9 +492,12 @@ gpui_kit::assets::icon_assets!(
         PictureInPicture2,
         Maximize2,
         Minimize2,
-        // The chat header's chip while a view plays, and muted (app.rs, sound_chip).
+        // The chat header's chip while a view plays, and muted (app.rs, sound_chip), and
+        // a video's bar (weft/draw/players.rs).
         Volume2,
         VolumeX,
+        // A video's full screen (weft/draw/players.rs).
+        Fullscreen,
         // A view's colour, picked from the screen (weft/draw/colour.rs).
         Pipette
     ]

@@ -17665,27 +17665,99 @@ impl Instance {
                         continue
                     }
                     _ = i.view_pictures.remove(key.copy())
-                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false })
+                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false, media: false })
                     i.folder_reads.insert(key, FolderRead { agent: agent.copy(), src: p.copy(), stamp: stamp, views: List<ViewWait>(), previews: List<String>(), lives: List<String>(), apps: List<String>() })
                 },
                 err(e) => i.picture_missed(key, p, "{e}", mut told),
             }
         }
+        // Its sounds and videos from paths, each looked at here and read on the
+        // picture thread as a picture is, and kept as the person's file as it is.
+        for (p, kind) in views.media_paths(view) {
+            let key = "{user} path:{agent}:{p}"
+            if i.folder_reads.contains(key.copy()) { continue }
+            let kept = i.view_pictures.contains(key.copy())
+            if not fresh and (kept or i.view_picture_whys.contains(key.copy())) {
+                if kept { any = true }
+                continue
+            }
+            match i.folder_media(user.copy(), agent.copy(), p.copy(), kind.copy()) {
+                ok((path, stamp)) => {
+                    var same = false
+                    if let had = i.folder_stamps.find(key.copy()) { same = kept and had == stamp }
+                    if same {
+                        any = true
+                        continue
+                    }
+                    _ = i.view_pictures.remove(key.copy())
+                    i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: p.copy(), path: path, key: key.copy(), side: 0, view: true, rgba: false, media: true })
+                    i.folder_reads.insert(key, FolderRead { agent: agent.copy(), src: p.copy(), stamp: stamp, views: List<ViewWait>(), previews: List<String>(), lives: List<String>(), apps: List<String>() })
+                },
+                err(e) => {
+                    if i.view_picture_whys.len() > VIEW_PICTURES_KEPT { i.view_picture_whys = Map<String, String>() }
+                    i.view_picture_whys.insert(key, "{e}")
+                    told.push("<{kind} src=\"{p}\"> can't be played: {e}.")
+                },
+            }
+        }
+        // The name of each loom file it plays, which the apps keep it by.
+        for (sha, _) in views.media_files(view) {
+            let key = "{user} {views.media_key(sha.copy())}"
+            if i.view_pictures.contains(key.copy()) {
+                any = true
+                continue
+            }
+            let f = try i.store.file(user.copy(), sha.copy()) else continue
+            if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
+            i.view_pictures.insert(key, Obj.new().s("name", str_at(f, "name") ?? String()).done())
+            any = true
+        }
         if not fresh { return (any, told) }
-        for sha in views.picture_files(view) {
+        for sha in views.picture_files(view.copy()) {
             if try i.store.file(user.copy(), sha.copy()) != none { continue }
             i.picture_missed("{user} file:{sha}", "loom:file/{sha}", String("it isn't one of your person's files: loom:file/ takes a file of theirs by its SHA-256. To show a file from your folder, give its path, as src=\"pictures/avatar.jpg\""), mut told)
+        }
+        // And each loom file it plays one of the person's that loom plays.
+        for (sha, kind) in views.media_files(view) {
+            let why = match try i.store.file(user.copy(), sha.copy()) {
+                some(f) => views.media_unplayable(kind.copy(), str_at(f.copy(), "mime") ?? String(), str_at(f.copy(), "name") ?? String(), int_at(f, "size") ?? 0),
+                none => some(String("it isn't one of your person's files: loom:file/ takes a file of theirs by its SHA-256. To play a file from your folder, give its path, as src=\"clips/voss.mp4\"")),
+            }
+            if let w = why { told.push("<{kind} src=\"loom:file/{sha}\"> can't be played: {w}.") }
         }
         return (any, told)
     }
 
-    // A picture a view shows, kept as `user`'s file under `key` ("user key"),
-    // or false when they haven't room for it.
+    // The sound or video (`kind`) a view of `agent`'s plays by `path`, a path in
+    // its folder or the shared folder, or a file a reply mentions
+    // (`loom:file/AGENT/PATH`), as folder_picture finds a picture: where it is,
+    // and its size and time, or why not. The picture thread reads it.
+    fn folder_media(i: Instance, user: String, agent: String, path: String, kind: String) -> (String, String) ! Error {
+        var given = path.copy()
+        if path.starts_with("loom:file/") {
+            let rest = path[10..].copy()
+            let cut = rest.find("/") ?? 0
+            if rest[..cut] != agent { fail "it's a file in another agent's folder: give a path in your own folder or the shared folder" }
+            given = url.decode(rest[cut + 1..].copy())
+        }
+        if remote_path(given.copy()) { fail "it's a path on another computer: give a path in your own folder or the shared folder" }
+        let found = handoff_path(given, i.folder_of(user.copy(), agent.copy()), i.shared_of(user, agent)) else { fail "there's no such file in your folder or the shared folder" }
+        let meta = match fs.metadata(found.copy()) {
+            ok(m) => m,
+            err(_) => fail "there's no such file in your folder or the shared folder",
+        }
+        let name = if let cut = found.replace("\\", "/").find_last("/") { found[cut + 1..].copy() } else { found.copy() }
+        if let why = views.media_unplayable(kind, content_type(name.copy()), name, i64.wrap(meta.size)) { fail why }
+        return (found, "{meta.size} {meta.modified.unix_ms}")
+    }
+
+    // A picture, a sound or a video a view shows, kept as `user`'s file under
+    // `key` ("user key"), or false when they haven't room for it.
     fn keep_view_picture(i: mut Instance, user: String, key: String, name: String, mime: String, data: List<u8>) -> bool ! Error {
         if let room = try i.space_left(user.copy()) {
-            if i64.wrap(u64(data.len())) > room and try i.store.file(user.copy(), bytes.hex(sha256(data.copy()))) == none { return false }
+            if i64.wrap(u64(data.len())) > room and try i.store.file(user.copy(), bytes.hex(sha256(data))) == none { return false }
         }
-        let (iw, ih) = files.picture_size(data.copy()) ?? (0u32, 0u32)
+        let (iw, ih) = files.picture_size(data) ?? (0u32, 0u32)
         let kept = try i.agent_file(user, name, mime, data)
         if i.view_pictures.len() > VIEW_PICTURES_KEPT { i.view_pictures = Map<String, Json>() }
         _ = i.view_picture_whys.remove(key.copy())
@@ -17741,9 +17813,14 @@ impl Instance {
                 let stem = if let dot = name.find_last(".") { name[..dot].copy() } else { name.copy() }
                 name = "{stem}{ext}"
             }
-            if try i.keep_view_picture(d.user.copy(), d.key.copy(), name, d.mime.copy(), d.thumb.copy()) {
+            if try i.keep_view_picture(d.user.copy(), d.key.copy(), name.copy(), d.mime.copy(), d.thumb) {
                 if i.folder_stamps.len() > VIEW_PICTURES_KEPT { i.folder_stamps = Map<String, String>() }
                 i.folder_stamps.insert(d.key.copy(), r.stamp.copy())
+                // A sound's or a video's name, which the apps keep it by.
+                if not d.mime.starts_with("image/") {
+                    let sha = if let k = i.view_pictures.find(d.key.copy()) { str_at(k.copy(), "file") ?? String() } else { String() }
+                    i.view_pictures.insert("{d.user} {views.media_key(sha)}", Obj.new().s("name", name).done())
+                }
             } else {
                 why = String(NO_ROOM_FOR_PICTURE)
             }
@@ -17791,13 +17868,15 @@ impl Instance {
         try i.event(user, "app.changed", Obj.new().s("app", id).j("rev", at(m.view.copy(), "rev")).j("tree", at(m.view, "tree")).done())
     }
 
-    // The keys of the pictures `view` shows from `agent`'s folder being read
-    // for `user` now.
+    // The keys of the pictures, sounds and videos `view` shows from `agent`'s
+    // folder being read for `user` now.
     fn folder_reading(i: Instance, user: String, agent: String, view: Json) -> List<String> {
         var out = List<String>()
-        for p in views.path_urls(view) {
+        var paths = views.path_urls(view)
+        for (p, _) in views.media_paths(view) { paths.push(p.copy()) }
+        for p in paths {
             let key = "{user} path:{agent}:{p}"
-            if i.folder_reads.contains(key.copy()) { out.push(key) }
+            if i.folder_reads.contains(key.copy()) and not out.contains(key.copy()) { out.push(key) }
         }
         return out
     }
@@ -18250,7 +18329,7 @@ impl Instance {
                 eprintln("loom: a picture in a view is {size} bytes, too big to go in the view's picture, so it goes without it: {sha}")
                 i.keep_inlined(key, String())
             } else {
-                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false, rgba: false })
+                i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha.copy(), path: "{i.data}/files/{sha}", key: key.copy(), side: side, view: false, rgba: false, media: false })
                 i.view_inlining.push(key)
                 waiting = true
             }
@@ -19734,7 +19813,7 @@ impl Instance {
             i.next_job += 1
             let read_key = "rgba {i.next_job}"
             i.file_reads.insert(read_key.copy(), (key.copy(), id))
-            i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha, path: path, key: read_key, side: files.RGBA_SIDE, view: false, rgba: true })
+            i.picture_to.send(files.Picture { user: user.copy(), message: String(), named: sha, path: path, key: read_key, side: files.RGBA_SIDE, view: false, rgba: true, media: false })
             return
         }
         let data = match fs.read(path) {
@@ -30158,7 +30237,7 @@ impl Instance {
             // A watch's wake in a session of its own, which the chat's own session
             // hears of with its next turn.
             if woke_alone { try i.store.post_untold(r.user.copy(), r.conversation.copy(), r.message.copy(), String(), r.prompt.copy()) }
-            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false }) }
+            for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false, media: false }) }
         }
         // Its session went to another model: loom's card goes under the reply (PLAN.md,
         // "A model fallback").

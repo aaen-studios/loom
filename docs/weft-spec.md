@@ -106,6 +106,8 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `avatar` | A round picture (`src`), or initials (`name`) on a thread colour picked from the name, as loom's badges are |
 | `progress` | A bar: `value` from 0 to 1 (or 0 to `max`), `tone` |
 | `ring` | A ring that fills: `value` from 0 to 1, `size`, `tone`, with its children in its middle |
+| `audio` | A person's sound file, with loom's player: a play button, its waveform and the time ([Audio and video](#audio-and-video)) |
+| `video` | A person's video, its picture with loom's bar under it ([Audio and video](#audio-and-video)) |
 | `kbd` | A key, as the app draws its shortcuts |
 | `skeleton` | A shimmering placeholder, for what's still coming |
 
@@ -144,7 +146,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `script` | The view's logic ([Logic](#logic)) |
 | `web` | An HTML region, the escape hatch ([The escape hatch](#the-escape-hatch)) |
 
-`sound` and `sequencer` make sound ([Sound](#sound)). Anything else of HTML's (`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<video>` → a picture, or `attach_files` for the video itself, `<iframe>` → `web`.
+`sound` and `sequencer` make sound ([Sound](#sound)), and `audio` and `video` play a person's file ([Audio and video](#audio-and-video)). Anything else of HTML's (`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<iframe>` → `web`.
 
 ## Classes and styles
 
@@ -588,6 +590,22 @@ A view can make sound: loom's drums, a person's sound files and voices the app m
 - **Settings › App & notifications › Sounds** (the iPhone's Settings › Sounds) has **Views can play sound**, on, under Volume. The app's volume applies.
 - **The iPhone** plays through an ambient audio session, so the ring switch silences it and it mixes with other audio.
 
+### Audio and video
+
+`<audio>` and `<video>` play a person's file in the view with loom's own player, the same on the desktop, the iPhone and loom.rip.
+
+```html
+<audio src="loom:file/03231ab3…" loop />
+<video src="clips/voss.mp4" poster="pictures/voss.jpg" loop />
+<video src="loom:file/5306de9f…" autoplay loop controls={false} fit="cover" class="aspect-square" />
+```
+
+- **The file** is `src`: one of the person's files (`loom:file/<sha256>`), or a path in the agent's folder or the shared folder (`clips/voss.mp4`, an absolute path in one, or a reply's link to the agent's own file, `loom:file/<agent>/<path>`), read once the view is shown and kept as the person's file. A sound is a WAV, MP3, M4A or FLAC, or a video's sound; a video is an MP4, MOV or M4V (H.264 or HEVC). 64 MB at most. `show_view` and `update_view` say which can't be played and why, and one that can't is drawn as its player with nothing to play.
+- **A sound** is a row: a round play button, its waveform as the scrubber (the played part in ink, the rest faint) and the time. `loop` plays it round again.
+- **A video** is its picture with a bar under it, never over it: play and pause, the scrubber, the time, volume and full screen. Pressing the picture plays or pauses it too. `poster` is a picture shown until it first plays, as an `img`'s `src` is; `fit` is `contain` (the default), `cover` or `fill`; its picture is 16:9 unless its classes give it another shape (`aspect-square`, `aspect-[4/3]`) or a height. `controls={false}` leaves the bar off, for a picture that plays by itself with `autoplay` and `loop`. A phone's video kept on its side is shown upright.
+- **When it plays** follows sound's rules: once the person presses its play, and only while its view is on screen and the app is in front; off screen it pauses where it is. `autoplay` lets a video play by itself on screen, muted. A video is muted until its volume is pressed, and a muted view, the chat header's chip and Views can play sound silence it as they do a view's sounds, while it plays on. loom.rip plays no sound: there a video plays muted, and a sound's file isn't fetched and its play starts nothing. Full screen is over the window on the desktop (Escape leaves), the system's own player on the iPhone, and the browser's on loom.rip.
+- **At most** 8 a view.
+
 ## Files
 
 A view can take the person's files: a photo, a receipt, their bank's CSV. They pick them in a file field, drop them on a box or paste them, and the view gets each as one of the person's files.
@@ -699,7 +717,7 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run, a kept field or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`, and for a view with data from outside its `asks` and `data_errors`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw, and what a drag's moves draw when they change only what's drawn, goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
 - **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers, logic and data from outside run only for what someone sees, `view.keep` (`message`, `view`, `name`, `value`) for a kept field, `view.allow` (`message`, `view`, `host`, `allow`) for the person's yes or Not now to an address, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action`, `view.keep` and `view.filter` take `app` in place of `message` and `view`. Files picked, dropped or pasted in a view are uploaded first and go as a list of `{file, name, mime, size, w?, h?}`: the `value` of `view.event` and `view.keep`, `files` on `view.action`, and `answer.values` or `answer.files` on the person's `send` ([Files](#files)).
 - **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
-- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects` and `pixels`, `particles`, and file fields and drop boxes. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
+- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects` and `pixels`, `particles`, file fields and drop boxes, and `audio` and `video`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
 
 ## The tree the apps draw
@@ -715,7 +733,7 @@ What the instance sends is a tree of nodes, each with what it is, its style reso
   ] }
 ```
 
-- `t` is one of `box`, `text`, `img`, `icon`, `svg`, `canvas`, `chart`, `table`, `button`, `input`, `select`, `toggle`, `segmented`, `tabs`, `details`, `progress`, `ring`, `badge`, `avatar`, `divider`, `scroll`, `skeleton`, `tooltip`, `md`, `code`, `web` and `particles`. HTML's names and the templates are already turned into these.
+- `t` is one of `box`, `text`, `img`, `icon`, `svg`, `canvas`, `chart`, `table`, `button`, `input`, `select`, `toggle`, `segmented`, `tabs`, `details`, `progress`, `ring`, `badge`, `avatar`, `divider`, `scroll`, `skeleton`, `tooltip`, `md`, `code`, `web`, `particles` and `media`. HTML's names and the templates are already turned into these.
 - `s` is the style: sizes in pixels, colours as `@token`, `@token/alpha` or `#rrggbbaa`, and the rest as [the IR's reference](weft-ir.md) lists. `v` holds what changes under each variant.
 - Text is a node of `runs`, each its words and what's different about it (`b`, `i`, `u`, `s`, `code`, `fg`, `href`, `size`), so the apps lay out a paragraph, never inline boxes.
 - A chart node carries its worked-out scales and marks (each line's points and each bar's place from 0 to 1, the ticks and their words, the legend), so drawing it is only drawing.
@@ -845,6 +863,7 @@ file = "examples/budget.weft"
 | An export | 4,096 px a side, laid out 240 to 1,600 px wide |
 | Apps | 200 a person, each open in the newest 50 replies |
 | Sound | 32 sounds and 32 voices at once a view; a file 10 MB and 60 s; 4 sequencers of 8 tracks of 64 steps; `play` 60 a second |
+| Audio and video | 8 a view, 64 MB a file |
 | Files | 10 a pick, a drop or a paste, 25 MB each; `act("file")` reads 1 MB as words and a picture fit within 256 × 256, of the newest 200 a view was given |
 | Reminders | 20 a view and 200 a person, a year ahead at most; a view's notifications a minute apart |
 
