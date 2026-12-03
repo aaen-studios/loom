@@ -110,7 +110,7 @@ pub const SOURCE: str = #"
 </component>
 
 <component name="Kanban" props="data status columns title meta? table?">
-  <row class="gap-3 items-start flex-wrap">
+  <row class="gap-3 items-stretch flex-wrap">
     <col each="columns" as="column" class="flex-1 min-w-48 gap-2 p-2 rounded-card bg-raised" drop="{table ? 'card' : ''}" action="{table ? 'rows' : ''}" value={{"table": "{table}", "set": {"{status}": "{column}"}, "where": {"id": "{drag.id}"}}}>
       <text class="px-1 pt-0.5 text-sm font-medium capitalize">{column}</text>
       <col each="data" if="item[status] == column" key="card-{item.id}" drag="{table ? 'card' : ''}" value={{"id": "{item.id}"}} class="gap-1 p-3 rounded-lg bg-bg border border-line">
