@@ -159,6 +159,7 @@ pub fn access(name: String) -> Access {
     if name.starts_with("shop.") { return Access.Never(String("The component shop is your person's, in Spools. Use search_components, read_component, install_component and publish_component.")) }
     if name == "plugin.allow" { return Access.Never(String("Only your person allows what a plugin asks for, in the app.")) }
     if name == "plugin.message" or name == "chat.ask" { return Access.Never(String("Use message_agent.")) }
+    if name.starts_with("chat.") { return Access.Never(String("Chat apps are your person's to connect and set up, in the app's Settings.")) }
     if name.starts_with("push.") or name.starts_with("plugin.data.") or name == "plugin.cmd" { return Access.Never(String("That's for an app or a plugin's panel, not an agent.")) }
     if name.starts_with("browser.") { return Access.Never(String("Use your browser_ tools.")) }
     if name.starts_with("computer.") { return Access.Never(String("Use your computer_ tools. Setting computers up, and watching yours, are your person's, in the app.")) }

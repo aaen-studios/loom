@@ -40,7 +40,7 @@ pub const LONGEST: usize = 500
 
 pub const CONDITIONS: str = "site path command tool effect started_by"
 pub const OUTCOMES: str = "allow ask deny"
-pub const STARTERS: str = "person owner admin member agent routine webhook script plugin"
+pub const STARTERS: str = "person owner admin member agent routine webhook script plugin chat"
 
 // What an action touches, as far as the rules go. A fact an action doesn't
 // have is none (or empty); one it has but can't be read is marked unreadable.
