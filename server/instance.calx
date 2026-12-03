@@ -18816,13 +18816,23 @@ impl Instance {
 
     // view.keep (protocol.md, "Views"): one of a view's kept fields, as the
     // person set it: kept in its state, and the view, one rev on, sent to every
-    // device as view.changed.
+    // device as view.changed. An app's field is kept in the app, wherever it's
+    // open, whether it's set on its own (`app`) or in a reply it's open in.
     fn view_keep_field(i: mut Instance, user: String, args: Json) -> Answer ! Error {
         let message = str_at(args.copy(), "message") ?? String()
         let id = str_at(args.copy(), "view") ?? String()
         let name = str_at(args.copy(), "name") ?? String()
+        let app_asked = (str_at(args.copy(), "app") ?? String()).trim().copy()
+        if app_asked.len() > 0 {
+            let app = try i.app_named(user.copy(), app_asked.copy()) else return Answer.Refused(String("not_found"), "There's no app {app_asked}.")
+            return try i.app_keep_field(user, app, name, at(args, "value"))
+        }
         let (view, _, _, run_id) = try i.view_where(user.copy(), message.copy(), id.copy())
         if view == Json.Null { return Answer.Refused(String("not_found"), "There's no view {id} in that message.") }
+        let app_id = saved_apps.of_view(view.copy())
+        if app_id.len() > 0 {
+            if let app = try i.store.weft_app(user.copy(), app_id) { return try i.app_keep_field(user, app, name, at(args, "value")) }
+        }
         if not views.keeps(view.copy(), name.copy()) { return Answer.Refused(String("bad_request"), "That view doesn't keep a field named {name}.") }
         let now_view = match views.with_field(view.copy(), name, at(args, "value")) {
             ok(v) => v,
@@ -18853,6 +18863,19 @@ impl Instance {
         }
         try i.store.put_message(user.copy(), merge(msg, Obj.new().j("blocks", Json.Array(blocks)).done()))
         try i.event(user, "view.changed", Obj.new().s("message", message).s("view", id).j("rev", at(now_view.copy(), "rev")).j("tree", at(now_view.copy(), "tree")).j("state", at(now_view, "state")).done())
+        return Answer.Value(Obj.new().b("ok", true).done())
+    }
+
+    // view.keep of the app `app`'s field: kept in the app and in each reply it's
+    // open in, as update_view keeps an app, and sent as app.changed.
+    fn app_keep_field(i: mut Instance, user: String, app: Json, name: String, value: Json) -> Answer ! Error {
+        let view = at(app.copy(), "view")
+        if not views.keeps(view.copy(), name.copy()) { return Answer.Refused(String("bad_request"), "That app doesn't keep a field named {name}.") }
+        let now_view = match views.with_field(view, name, value) {
+            ok(v) => v,
+            err(e) => return Answer.Refused(String("bad_request"), "{e}."),
+        }
+        try i.app_keep(user, merge(app, Obj.new().j("view", now_view).done()), true)
         return Answer.Value(Obj.new().b("ok", true).done())
     }
 
@@ -30968,7 +30991,7 @@ impl Instance {
                 if action == "rows" { return try i.view_rows(user, agent, view, at(args, "value")) }
                 if action != "agent" { return Answer.Refused(String("bad_request"), "A view's {action} isn't sent to the instance.") }
                 if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that made it is gone.")) }
-                i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(app.copy(), "conversation") ?? String(), came: views.pressed(str_at(view, "id") ?? String(), at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE) })
+                i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: str_at(app.copy(), "conversation") ?? String(), came: views.pressed(str_at(view, "id") ?? String(), at(args, "value")), until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(views.FROM), told: String(views.NOTE), play: false })
                 try i.wakes_waited()
                 return Answer.Value(Obj.new().b("ok", true).done())
             }

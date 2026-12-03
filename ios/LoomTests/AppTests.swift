@@ -79,6 +79,9 @@ struct AppTests {
         #expect(press["name"] == "view.event" && press["args"]["app"] == "app_1" && press["args"]["handler"] == "h1")
         let action = try #require(m.appAction(WAct(action: "agent", value: "more", node: "n2")))
         #expect(action["name"] == "view.action" && action["args"]["app"] == "app_1" && action["args"]["node"] == "n2")
+        // A kept field goes by the app too.
+        let kept = try #require(m.appAction(WAct(action: "keep", value: ["name": "boots", "value": true])))
+        #expect(kept["name"] == "view.keep" && kept["args"]["app"] == "app_1" && kept["args"]["name"] == "boots" && kept["args"]["value"] == true)
         // A reply, a filter and a sort are a chat's.
         #expect(m.appAction(WAct(action: "reply", value: "yes")) == nil)
         #expect(m.appAction(WAct(action: "filter", value: .null)) == nil)

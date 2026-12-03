@@ -125,8 +125,8 @@ extension Model {
     }
 
     /// A press or a field's change in the app open on its own: `view.event` with its
-    /// handler, or `view.action` for an action of a view without logic. A reply, a filter
-    /// and a sort are a chat's, so do nothing here.
+    /// handler, `view.keep` for a kept field, or `view.action` for an action of a view
+    /// without logic. A reply, a filter and a sort are a chat's, so do nothing here.
     func appAction(_ a: WAct) -> JSON? {
         guard let app = apps.open?.id else { return nil }
         switch a.action {
@@ -135,6 +135,9 @@ extension Model {
         case "event":
             let args: JSON = ["app": JSON(app), "node": a.value["node"], "handler": a.value["handler"], "value": a.value["value"]]
             return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.event", "args": args]
+        case "keep":
+            let args: JSON = ["app": JSON(app), "name": a.value["name"], "value": a.value["value"]]
+            return ["t": "cmd", "id": JSON(id("app.view_action")), "name": "view.keep", "args": args]
         default:
             var args: [String: JSON] = ["app": JSON(app), "action": JSON(a.action), "value": a.value]
             if !a.node.isEmpty { args["node"] = JSON(a.node) }

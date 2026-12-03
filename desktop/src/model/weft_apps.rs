@@ -124,7 +124,8 @@ impl Model {
     }
 
     /// A press or a field's change in the app open on its own: `view.event` with its
-    /// handler, or `view.action` for an action of a view without logic.
+    /// handler, `view.keep` for a kept field, or `view.action` for an action of a view
+    /// without logic.
     pub fn app_action(&mut self, action: &str, value: Value, node: &str) -> Option<Value> {
         let app = self.apps.open.as_ref()?.app.id.clone();
         let cmd = self.id("app.view_action");
@@ -133,6 +134,11 @@ impl Model {
             (
                 "view.event",
                 json!({"app": app, "node": part("node"), "handler": part("handler"), "value": part("value")}),
+            )
+        } else if action == "keep" {
+            (
+                "view.keep",
+                json!({"app": app, "name": part("name"), "value": part("value")}),
             )
         } else {
             let mut args = json!({"app": app, "action": action, "value": value});
@@ -364,6 +370,19 @@ mod tests {
             (press["name"].as_str(), press["args"]["app"].as_str()),
             (Some("view.event"), Some("app_1"))
         );
+        // A kept field goes by the app too.
+        let kept = m
+            .app_action("keep", json!({"name": "boots", "value": true}), "")
+            .unwrap();
+        assert_eq!(
+            (
+                kept["name"].as_str(),
+                kept["args"]["app"].as_str(),
+                kept["args"]["name"].as_str()
+            ),
+            (Some("view.keep"), Some("app_1"), Some("boots"))
+        );
+        assert_eq!(kept["args"]["value"], true);
         // Gone, it's opened again on reconnect; then closed.
         assert!(m.reopen_app().is_none());
         m.apps.lost();
