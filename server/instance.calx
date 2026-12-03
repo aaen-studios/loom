@@ -981,7 +981,8 @@ pub struct Instance {
     next_due: i64    // when to look for routines that are due
     routine_runs: Map<String, RoutineRun>    // run -> the routine it's for
     routine_work: RoutineWork    // routine runs' gates, and their sessions to close
-    routine_marks: Map<String, (String, String)>    // a routine run -> how its agent said it went: quiet or failed, and why
+    routine_marks: Map<String, (String, String)>    // a routine run -> how its agent said it went: quiet or failed, and why, or needs_yes when loom stopped it
+    routine_stops: List<String>    // routines' runs to stop, which would have waited for their person's yes (#532)
     quiet_turns: Map<String, QuietTurn>    // a run the person doesn't see, a routine's or a step of its flow -> what it's for
     looking_back: Map<String, String>    // the quiet turn an agent looks back over its chat in, once it paused -> the reply it goes under
     pause_turns: Map<String, (String, bool, bool)>    // that turn -> its seat, whether it looks back, and whether it writes the seat's summary
@@ -2317,6 +2318,14 @@ fn json_response(status: u16, body: Json) -> Response {
 // A tool's result: text for the agent to read.
 fn tool_text(text: String) -> Json {
     return Obj.new().j("content", Json.Array([Obj.new().s("type", String("text")).s("text", text).done()])).done()
+}
+
+// `result`, a tool's, with `more` after its text, unless it failed.
+fn told_more(result: own Json, more: String) -> Json {
+    if more.len() == 0 or bool_at(result.copy(), "isError") == some(true) { return result }
+    let Json.Array(parts) = at(result.copy(), "content") else return result
+    if parts.len() == 0 { return result }
+    return tool_text("{str_at(parts[0].copy(), "text") ?? String()}{more}")
 }
 
 // A tool's result when it couldn't do what was asked, and why.
@@ -3864,7 +3873,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -5438,6 +5447,15 @@ impl Instance {
                 let (user, conversation, message, from) = i.topic_resends.remove(0)
                 if let err(e) = i.resend_topic(user, conversation, message, from) { eprintln("loom: carrying a new topic on in a fresh session: {e}") }
             }
+            // A routine's run that would have waited for its person's yes stops,
+            // failed (#532): its program may have been in the middle of being
+            // handled when it asked.
+            while i.routine_stops.len() > 0 {
+                let run = i.routine_stops.remove(0)
+                if let _ = i.runs.find(run.copy()) {
+                    if let err(e) = i.stop_run(run) { eprintln("loom: stopping a routine's run that needed a yes: {e}") }
+                }
+            }
             // What routines posted during the turn goes in after it, before
             // what the person queued behind it.
             while i.turns_ended.len() > 0 and not holding {
@@ -6332,6 +6350,56 @@ impl Instance {
         try i.store.put_secret_info(user, name, row.kind, row.username, row.note, sites, vault.with_use(row.uses, u))
     }
 
+    // Whether `agent` of `user` doesn't ask: its permission mode, its own or the
+    // person's default, is `allow` ("Doesn't ask").
+    fn doesnt_ask(i: Instance, user: String, agent: String) -> bool ! Error {
+        let a = try i.store.agent(user.copy(), agent) ?? Json.Null
+        return defaults.mode_of(a, try i.store.defaults(user)) == "allow"
+    }
+
+    // Whether `agent` may use a secret with `uses` `how`, at `place`, as
+    // `as_name`, without asking (PLAN.md, "Secrets"), and whether its permission
+    // mode is what lets it: a place the person allowed it, or, for an agent that
+    // doesn't ask, anywhere once they've let it use the secret at all (#532).
+    // Every other mode asks in each new place, as before.
+    fn secret_lets(i: Instance, user: String, agent: String, uses: List<Json>, how: String, place: String, as_name: String) -> (bool, bool) ! Error {
+        if vault.allowed(uses.copy(), agent.copy(), how, place, as_name) { return (true, false) }
+        if vault.available_to(uses, agent.copy()) and try i.doesnt_ask(user, agent) { return (true, true) }
+        return (false, false)
+    }
+
+    // What a secret's use adds to its line in the activity log when no one was
+    // asked because its agent doesn't ask (`by_mode` in `given`, from
+    // use_secrets), so each such use can be looked back on (#532).
+    fn asked_no_one(i: Instance, user: String, agent: String, given: Json) -> String {
+        let names = vault.texts(at(given, "by_mode"))
+        if names.len() == 0 { return String() }
+        return ", without asking for {names.join(" and ")}: {i.agent_name(user, agent)} doesn't ask"
+    }
+
+    // A routine's run, or a step of its flow, can't wait for its person's yes
+    // (#532): no one is there to give it, and while it waits the routine's next
+    // runs are skipped. So what would ask in one instead fails the run at once:
+    // it's kept as failed, saying what it needed (`what`) and how to let it
+    // (`how`), its person is told now, whether or not the routine notifies, and
+    // the run stops once the loop gets to it. Gives what the call that would have
+    // asked answers, or none when run `run_id` isn't a routine's.
+    fn no_one_to_ask(i: mut Instance, user: String, agent: String, run_id: String, what: String, how: String) -> String? {
+        let routine = if let q = i.quiet_turns.find(run_id.copy()) { q.routine.copy() } else { return none }
+        let rname = match i.store.routine(user.copy(), routine) {
+            ok(some(r)) => str_at(r, "name") ?? String("A routine"),
+            _ => String("A routine"),
+        }
+        let aname = i.agent_name(user.copy(), agent.copy())
+        let why = "{aname} needed your yes to {what}, and a routine's run has no one to ask, so it stopped. {how}"
+        i.routine_marks.insert(run_id.copy(), (String(routines.NEEDS_YES), why.copy()))
+        if not i.routine_stops.contains(run_id.copy()) { i.routine_stops.push(run_id.copy()) }
+        let conversation = if let r = i.runs.find(run_id.copy()) { r.conversation.copy() } else { String() }
+        i.log(user.copy(), agent.copy(), "routine", "Stopped a run of the routine {rname}: {why}", agent.copy())
+        if let err(e) = i.event(user, "notify", Obj.new().s("agent", agent).s("conversation", conversation).s("title", "{rname} needs you").s("body", why).s("about", String("routine.failed")).done()) { eprintln("loom: telling a person their routine needs them: {e}") }
+        return some("That needs your person's yes, and this is a routine's run, with no one to ask, so loom stopped it here as failed and told them why. Do nothing more, and end your turn now.")
+    }
+
     // Lets `user`'s secret `name` be filled on `site` by `agent`, as well as where
     // it was.
     fn allow_secret_on(i: Instance, user: String, name: String, site: String, agent: String) ! Error {
@@ -6389,17 +6457,32 @@ impl Instance {
     // browser_fill_secret on a site its secret hasn't gone to: the person is
     // asked, in the agent's chat, and the call waits for their answer.
     fn fill_needs_yes(i: mut Instance, call: String, f: Fill, host: String) {
+        let site = if host.len() > 0 { host.copy() } else { String("a file on this computer") }
+        let fill_args = Obj.new().s("secret", f.name.copy()).s("site", host.copy()).s("ref", f.ref_id.copy()).b("submit", f.submit).b("code", f.code).s("agent", f.agent.copy()).done()
+        let row = match i.store.secret_row(f.user.copy(), f.name.copy()) {
+            ok(r) => r,
+            _ => none,
+        }
+        // An agent that doesn't ask fills in a secret it may use anywhere, with
+        // no one asked, and the activity log says so (#532).
+        if let kept = row.copy() {
+            let (lets, _) = match i.secret_lets(f.user.copy(), f.agent.copy(), kept.uses, String("site"), host.copy(), String()) {
+                ok(l) => l,
+                err(_) => (false, false),
+            }
+            if lets {
+                i.log(f.user.copy(), f.agent.copy(), "tool", "Filled {f.name} in on {site}, without asking: {i.agent_name(f.user.copy(), f.agent.copy())} doesn't ask", f.agent.copy())
+                if let err(e) = i.fill_go(f.user.copy(), f.agent.copy(), call.copy(), fill_args, host) { i.answer_call(call, tool_error("{e}")) }
+                return
+            }
+        }
         let req = i.calls.remove(call.copy()) else return
         // The call's action goes on with the question it now waits on.
         i.acting = i.call_actions.remove(call) ?? 0
-        let site = if host.len() > 0 { host.copy() } else { String("a file on this computer") }
-        let action = Obj.new().s("name", String("browser.fill")).j("args", Obj.new().s("secret", f.name.copy()).s("site", host.copy()).s("ref", f.ref_id.copy()).b("submit", f.submit).b("code", f.code).s("agent", f.agent.copy()).done()).done()
+        let action = Obj.new().s("name", String("browser.fill")).j("args", fill_args).done()
         let g = Grant { user: f.user.copy(), agent: f.agent.copy(), conversation: String(), gate: String() }
         // The question is the first use of a secret somewhere new (PLAN.md, "Secrets").
-        let kind = match i.store.secret_row(f.user.copy(), f.name.copy()) {
-            ok(some(row)) => row.kind,
-            _ => String("password"),
-        }
+        let kind = if let kept = row { kept.kind } else { String("password") }
         let asked = vault.first_use(f.name.copy(), kind, String("site"), host, String(), "Fill {f.name} into the field on {site}")
         let answer = match i.ask_person_with(req.copy(), g, "Fill your secret {f.name} on {site}", "other", action, String(), Obj.new().j("secret", asked).done()) {
             ok(a) => a,
@@ -6422,30 +6505,38 @@ impl Instance {
         let secret_name = str_at(args.copy(), "secret") ?? String()
         let site = str_at(args.copy(), "site") ?? String()
         if not once { try i.allow_secret_on(user.copy(), secret_name.copy(), site.copy(), if every { String() } else { a.agent.copy() }) }
-        var hosts = List<Json>()
-        if let Json.Array(had) = try i.fill_hosts(user.copy(), secret_name.copy(), a.agent.copy()) { hosts = had }
-        if not hosts.contains(Json.Str(site.copy())) { hosts.push(Json.Str(site.copy())) }
-        try i.store.secret_used(user.copy(), secret_name.copy(), now())
         i.log(user.copy(), a.agent.copy(), "approval", if once { "Allowed once: {a.title}" } else if every { "Allowed every agent: {a.title}" } else { "Allowed: {a.title}" }, by.copy())
         try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", true).b("always", not once).s("by", by).done())
         try i.event(user.copy(), "tool.finished", Obj.new().s("call", a.call.copy()).s("status", String("done")).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", "Allowed on {site}.").done()])).done())
+        try i.fill_go(user, a.agent.copy(), a.call.copy(), args, site)
+    }
+
+    // A secret's fill on `site`, allowed, goes to the agent's browser again,
+    // with that site beside the ones it may go to, for call `call` (`args` as
+    // browser.fill has them).
+    fn fill_go(i: mut Instance, user: String, agent: String, call: String, args: Json, site: String) ! Error {
+        let secret_name = str_at(args.copy(), "secret") ?? String()
+        var hosts = List<Json>()
+        if let Json.Array(had) = try i.fill_hosts(user.copy(), secret_name.copy(), agent.copy()) { hosts = had }
+        if not hosts.contains(Json.Str(site.copy())) { hosts.push(Json.Str(site.copy())) }
+        try i.store.secret_used(user.copy(), secret_name.copy(), now())
         // A seed's code is made now, once they've said yes, so it's still good.
         let kept = try i.secret(user.copy(), secret_name.copy()) ?? String()
         let (typed, why) = totp.typed(secret_name.copy(), kept, bool_at(args.copy(), "code") ?? false, now() / 1000)
         let value = typed else {
-            i.answer_call(a.call.copy(), tool_error(why))
+            i.answer_call(call, tool_error(why))
             return
         }
-        let key = "{user}/{a.agent}"
-        let o = browser.Op { call: a.call.copy(), name: String("fill"), args: Obj.new().s("ref", str_at(args.copy(), "ref") ?? String()).b("submit", bool_at(args.copy(), "submit") ?? false).s("name", secret_name.copy()).s("value", value).j("hosts", Json.Array(hosts)).done() }
+        let key = "{user}/{agent}"
+        let o = browser.Op { call: call.copy(), name: String("fill"), args: Obj.new().s("ref", str_at(args.copy(), "ref") ?? String()).b("submit", bool_at(args.copy(), "submit") ?? false).s("name", secret_name.copy()).s("value", value).j("hosts", Json.Array(hosts)).done() }
         if let b = mut i.browsers.find(key) {
             b.busy += 1
             b.used = now()
-            i.fills.insert(a.call.copy(), Fill { user: user.copy(), agent: a.agent.copy(), name: secret_name, ref_id: str_at(args.copy(), "ref") ?? String(), submit: bool_at(args.copy(), "submit") ?? false, code: bool_at(args, "code") ?? false })
+            i.fills.insert(call.copy(), Fill { user: user.copy(), agent: agent.copy(), name: secret_name, ref_id: str_at(args.copy(), "ref") ?? String(), submit: bool_at(args.copy(), "submit") ?? false, code: bool_at(args, "code") ?? false })
             if b.person { b.held.push(o) } else { b.to.send(browser.In.Do(o)) }
             return
         }
-        i.answer_call(a.call.copy(), tool_error(String("The browser closed.")))
+        i.answer_call(call, tool_error(String("The browser closed.")))
     }
 
     // --- The person's secrets as a vault (PLAN.md, "Secrets") ---
@@ -6678,6 +6769,7 @@ impl Instance {
         // Each is the person's, and each not allowed here for this agent waits for their yes.
         var asking = List<Json>()
         var asked_names = List<String>()
+        var by_mode = List<Json>()
         var kind = String()
         for n in needs {
             let s = str_at(n.copy(), "secret") ?? String()
@@ -6688,12 +6780,19 @@ impl Instance {
                 let (_, why) = totp.seed_of(value)
                 if why.len() > 0 { return some(tool_error("{s} isn't a seed for one-time codes: {why}. Leave out code to type it as it is.")) }
             }
-            if vault.allowed(row.uses, g.agent.copy(), str_at(n.copy(), "how") ?? String(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String()) { continue }
+            let (lets, mode_lets) = try i.secret_lets(g.user.copy(), g.agent.copy(), row.uses, str_at(n.copy(), "how") ?? String(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String())
+            if lets {
+                // Its use is logged as one no one was asked about (#532).
+                if mode_lets and not by_mode.contains(Json.Str(s.copy())) { by_mode.push(Json.Str(s)) }
+                continue
+            }
             if kind.len() == 0 { kind = row.kind.copy() }
             if not asked_names.contains(s.copy()) { asked_names.push(s) }
             asking.push(n.copy())
         }
-        let given = Obj.new().s("tool", name.copy()).j("arguments", args.copy()).j("needs", Json.Array(needs)).done()
+        var giving = Obj.new().s("tool", name.copy()).j("arguments", args.copy()).j("needs", Json.Array(needs))
+        if by_mode.len() > 0 and asking.len() == 0 { giving = giving.j("by_mode", Json.Array(by_mode)) }
+        let given = giving.done()
         if asking.len() == 0 {
             let call = try i.store.new_id("sr")
             i.hold_call(call.copy(), req)
@@ -6767,7 +6866,8 @@ impl Instance {
             if try i.secret(g.user.copy(), s.copy()) == none { return (true, some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets."))) }
             let n = Obj.new().s("secret", s.copy()).s("how", String("env")).s("place", String()).s("as", var_name.copy()).done()
             needs.push(n.copy())
-            if vault.allowed(row.uses, agent_id.copy(), String("env"), String(), var_name.copy()) { continue }
+            let (lets, _) = try i.secret_lets(g.user.copy(), agent_id.copy(), row.uses.copy(), String("env"), String(), var_name.copy())
+            if lets { continue }
             if kind.len() == 0 { kind = row.kind.copy() }
             if not asked_names.contains(s.copy()) { asked_names.push(s.copy()) }
             asking.push(n)
@@ -6781,6 +6881,44 @@ impl Instance {
         let detail = vault.first_use(names, kind, String("env"), String(), str_at(asking[0].copy(), "as") ?? String(), shown)
         let action = Obj.new().s("name", String("secret.use")).j("args", Obj.new().s("tool", String("schedule")).j("arguments", a).j("needs", Json.Array(needs)).j("asking", Json.Array(asking)).s("for", agent_id).done()).done()
         return (true, try i.ask_person_with(req, g, title, "execute", action, String(), Obj.new().j("secret", detail).done()))
+    }
+
+    // schedule's `secrets` (#532): the names of the person's secrets its
+    // routine's runs use, checked as it's made or changed, since a run has no one
+    // to ask. Each is one they keep, with a value, or it says why not (the
+    // first of the pair). Else it gives what the agent is told of those a run
+    // would stop on: one its agent hasn't been let use at all, and, for an agent
+    // that asks, one it may use only where it was let.
+    fn run_secrets_check(i: Instance, user: String, a: Json) -> (String, String) ! Error {
+        let given = at(a.copy(), "secrets")
+        if given == Json.Null { return (String(), String()) }
+        let want = String("secrets is a list of the names of your person's secrets its runs use, such as [\"CLOUDFLARE_TOKEN\"].")
+        let Json.Array(list) = given else return (want.copy(), String())
+        let agent = try i.find_agent(user.copy(), str_at(a, "agent") ?? String()) else return (String(), String())
+        let agent_id = str_at(agent.copy(), "id") ?? String()
+        let aname = str_at(agent, "name") ?? String("Its agent")
+        let free = try i.doesnt_ask(user.copy(), agent_id.copy())
+        var not_yet = List<String>()
+        var only_there = List<String>()
+        for v in list {
+            let s = v.as_str() else return (want.copy(), String())
+            let row = try i.store.secret_row(user.copy(), s.copy()) else return ("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one.", String())
+            if try i.secret(user.copy(), s.copy()) == none { return ("{s} has no value yet: your person adds it in Settings › Secrets.", String()) }
+            if not vault.available_to(row.uses.copy(), agent_id.copy()) {
+                not_yet.push(s)
+            } else if not free {
+                var places = List<String>()
+                for u in row.uses {
+                    let who = str_at(u.copy(), "agent") ?? String()
+                    if who.len() == 0 or who == agent_id { places.push(vault.use_words(u)) }
+                }
+                only_there.push("{s} only {places.join(", or ")}")
+            }
+        }
+        var told = String()
+        if not_yet.len() > 0 { told.push_str(" {aname} hasn't been let use {not_yet.join(" or ")} yet, so a run that uses it would stop, failed, as it would need your person's yes with no one there to give it: use each once now, in this chat, the way the routine will, so your person can allow it.") }
+        if only_there.len() > 0 { told.push_str(" {aname} asks before using a secret anywhere it hasn't been let, so a run stops, failed, where it would ask: it may use {only_there.join("; ")}. Have the routine use each the same way, or use it the new way once now, in this chat, so your person can allow that too.") }
+        return (String(), told)
     }
 
     // routine.put with schedule's arguments `a`, from `caller`'s call in run
@@ -6838,7 +6976,7 @@ impl Instance {
             used.push(name)
         } else {
             var env = List<Json>()
-            if let Json.Array(needs) = at(given, "needs") {
+            if let Json.Array(needs) = at(given.copy(), "needs") {
                 for need in needs {
                     let s = str_at(need.copy(), "secret") ?? String()
                     let value = try i.secret(user.copy(), s.copy()) else return some("Your person has no secret {s} any more.")
@@ -6861,7 +6999,7 @@ impl Instance {
         }
         if not sent { return some(String("Your computer isn't on.")) }
         for s in used.copy() { try i.store.secret_used(user.copy(), s, now()) }
-        i.log(user, agent_id.copy(), "computer", if op == "type_secret" { "Typed {used.join(", ")} on its computer" } else { "Ran a command on its computer with {used.join(", ")}" }, agent_id)
+        i.log(user.copy(), agent_id.copy(), "computer", "{if op == "type_secret" { "Typed {used.join(", ")} on its computer" } else { "Ran a command on its computer with {used.join(", ")}" }}{i.asked_no_one(user, agent_id.copy(), given)}", agent_id)
         return none
     }
 
@@ -7048,7 +7186,7 @@ impl Instance {
                     sent.push(Obj.new().s("name", header).s("text", str_at(h, "text") ?? String()).done())
                 }
             }
-        } else if let Json.Array(needs) = at(given, "needs") {
+        } else if let Json.Array(needs) = at(given.copy(), "needs") {
             for need in needs {
                 let s = str_at(need.copy(), "secret") ?? String()
                 let var_name = str_at(need, "as") ?? String()
@@ -7098,7 +7236,7 @@ impl Instance {
         i.secret_runs.insert(id, SecretRun { user: user.copy(), agent: agent_id.copy(), call: call.copy(), names: used.copy(), hide: hide, fetch: fetch, body: body })
         routine_gate.start(job, i.routine_work.done.sender(), i.waker)
         for s in used.copy() { try i.store.secret_used(user.copy(), s, now()) }
-        i.log(user, agent_id.copy(), "tool", if fetch { "Called {vault.host_of(address)} with {used.join(", ")}" } else { "Ran a command with {used.join(", ")}" }, agent_id)
+        i.log(user.copy(), agent_id.copy(), "tool", "{if fetch { "Called {vault.host_of(address)} with {used.join(", ")}" } else { "Ran a command with {used.join(", ")}" }}{i.asked_no_one(user, agent_id.copy(), given)}", agent_id)
         return none
     }
 
@@ -10525,12 +10663,17 @@ impl Instance {
                     if str_at(a.copy(), "agent") == some(g.agent.copy()) { a = merge(a, Obj.new().s("agent", str_at(old, "agent") ?? String()).done()) }
                 }
             }
+            // The secrets its runs use, checked now, since a run has no one to
+            // ask (#532); they're the routine's setup, not kept with it.
+            let (wrong, told) = try i.run_secrets_check(g.user.copy(), a.copy())
+            if wrong.len() > 0 { return some(tool_error(wrong)) }
+            a = without(a, "secrets")
             // Secrets its gate names that its agent may not use in commands yet: the
             // person is asked first, as run_with_secrets asks (schedule_asks).
             let (asked, answer) = try i.schedule_asks(req, g.copy(), a.copy())
             if asked { return answer }
             let run_id = i.calling_run(g.copy())
-            return some(try i.schedule_put(g.user.copy(), g.agent.copy(), run_id, a))
+            return some(told_more(try i.schedule_put(g.user.copy(), g.agent.copy(), run_id, a), told))
         }
         if name == "list_routines" {
             return some(answer_text(try i.command(g.user, g.agent, String("routine.list"), Obj.new().done())))
@@ -13505,7 +13648,8 @@ impl Instance {
         for (var_name, name) in secrets.copy() {
             let row = try i.store.secret_row(user.copy(), name.copy()) else { fail "it uses the secret {name}, which your person doesn't keep any more" }
             let value = try i.secret(user.copy(), name.copy()) else { fail "it uses the secret {name}, which has no value yet" }
-            if not vault.allowed(row.uses, agent_id.copy(), String("env"), String(), var_name.copy()) {
+            let (lets, _) = try i.secret_lets(user.copy(), agent_id.copy(), row.uses, String("env"), String(), var_name.copy())
+            if not lets {
                 let who = i.agent_name(user.copy(), agent_id.copy())
                 fail "it uses the secret {name} as {var_name}, which your person hasn't let {who} use in commands, and a gate has no one to ask. They're asked when an agent keeps the routine with schedule, or uses {name} with run_with_secrets."
             }
@@ -14041,6 +14185,7 @@ impl Instance {
         let r = try i.store.routine(rr.user.copy(), rr.routine.copy()) else return
         let name = str_at(r.copy(), "name") ?? String("A routine")
         let has_flow = if let Json.Array(steps) = at(r.copy(), "flow") { steps.len() > 0 } else { false }
+        let needed_yes = mark == routines.NEEDS_YES
         let (status, error) = routines.outcome(turn_status, turn_error, mark, why, posted.len() > 0, has_flow)
         try i.store.routine_run_went(run_id.copy(), status.copy())
         // Its run in the routine's runs, for the person to look back on: how it
@@ -14090,8 +14235,8 @@ impl Instance {
             if steps.len() > 0 { try i.start_flow(rr.user.copy(), r.copy(), run_id.copy(), agent.copy(), status == "done", said.copy()) }
         }
         // What it posted was notified as it came (routine_post), so only a
-        // failure is told here.
-        if off or bool_at(r.copy(), "notify") != some(true) or (status != "failed" and status != "limit") { return }
+        // failure is told here; one that needed a yes was told as loom stopped it.
+        if off or needed_yes or bool_at(r.copy(), "notify") != some(true) or (status != "failed" and status != "limit") { return }
         let body = "It didn't finish ({status}): {error.copy() ?? String("it stopped")}"
         i.log(rr.user.copy(), agent.copy(), "notify", "Notified you: {name}", agent.copy())
         try i.event(rr.user, "notify", Obj.new().s("agent", agent).s("conversation", conversation).s("title", name).s("body", body).s("about", String("routine.failed")).done())
@@ -20272,6 +20417,7 @@ impl Instance {
         }
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
+        if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), String("add an MCP server"), String("Add it in a chat, or from Spools.")) { return some(rule_refusal("no-one-to-ask", said)) }
         for (_, a) in i.mcp_adds {
             if a.run == run_id and a.state == "asking" { return some(tool_error(String("You've a server waiting for your person's answer in this reply already. Wait for that one."))) }
         }
@@ -27873,6 +28019,18 @@ impl Instance {
             try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", true).b("always", false).s("by", String("auto")).done())
             return
         }
+        // A routine's run asks no one: the call is refused, and the run fails
+        // with why, which its person is told (#532).
+        let aname = i.agent_name(user.copy(), p.agent.copy())
+        let how = if v.then == "ask" { String("One of your rules asks before it: change that rule on the Rules page to let it run alone.") } else { "Allow it with Always allow in a chat with {aname}, or with a rule on the Rules page, or set {aname} to Doesn't ask." }
+        if let said = i.no_one_to_ask(user.copy(), p.agent.copy(), run.copy(), first_lower(title.copy()), how) {
+            let option = acp.pick_option(options, false, false) ?? String("reject_once")
+            p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))
+            if let denied_run = mut i.runs.find(run.copy()) { denied_run.denied.push(call.copy()) }
+            if let act = i.tool_actions.remove(call.copy()) { i.settle(act, String("refused"), "no-one-to-ask: {said}") }
+            try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("routine")).done())
+            return
+        }
         // A yes for always would let the program stop asking, past the rule that asked.
         let can_always = v.then != "ask" and acp.pick_option(options.copy(), true, true) != acp.pick_option(options.copy(), true, false)
         i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run.copy(), agent: p.agent.copy(), rpc: rpc.copy(), options: options, title: title.copy(), action: Json.Null, proc: p.key.copy(), always: String() })
@@ -27987,6 +28145,10 @@ impl Instance {
         let tool_args = at(args, "args")
         let run_id = i.calling_run(g.copy())
         if mode == "ask" and run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
+        // A routine's run asks no one (#532).
+        if mode == "ask" {
+            if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), "use {tool_name} on {device_name}", "{device_name} asks before {tool_name}: set it to allow in that device's settings for routines to use it.") { return some(rule_refusal("no-one-to-ask", said)) }
+        }
         let call = try i.store.new_id("tc")
         var asked = Obj.new().s("call", call.copy()).s("device", device.copy())
         if host.len() > 0 { asked = asked.s("host", host.copy()) }
@@ -28052,6 +28214,7 @@ impl Instance {
         if mode != "ask" and mode != "allow" { return some(rule_refusal("device-tool-off", "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts.")) }
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
+        if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), "install loom on {host}", String("An install always asks, so do it in a chat.")) { return some(rule_refusal("no-one-to-ask", said)) }
         // The plan as the device will sign it, with the person's username here
         // for the owner the link makes there.
         var given = Obj.new().s("domain", str_at(args.copy(), "domain") ?? String()).s("import", str_at(args.copy(), "import") ?? String()).s("from_user", str_at(args.copy(), "from_user") ?? String("openbot"))
@@ -28623,6 +28786,10 @@ impl Instance {
     fn ask_person_with(i: mut Instance, req: Request, g: Grant, title: String, kind: str, action: Json, tool: String, extra: Json) -> Json? ! Error {
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
+        // A routine's run asks no one: it fails, and its person is told (#532).
+        let aname = i.agent_name(g.user.copy(), g.agent.copy())
+        let how = if at(extra.copy(), "secret") != Json.Null { "Let {aname} use it once in a chat, with Allow, and its runs use it there without asking from then on." } else { "Do it in a chat with {aname}, or allow it with a rule on the Rules page where one can." }
+        if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), first_lower(title.trim_suffix("?").copy()), how) { return some(rule_refusal("no-one-to-ask", said)) }
         let call = try i.store.new_id("tc")
         var place: i64 = 0
         var said = String()
@@ -28870,7 +29037,11 @@ impl Instance {
         if let q = i.quiet_turns.remove(r.id.copy()) {
             posted = q.posted.copy()
             keep = false
-            if q.step.len() > 0 { try i.step_ran(r.user.copy(), q, r.id.copy(), r.agent.copy(), status.copy(), error.copy(), said.copy()) }
+            if q.step.len() > 0 {
+                // A step loom stopped where it would have waited for a yes failed, with why (#532).
+                let (step_status, step_error) = if mark == routines.NEEDS_YES { (String("failed"), some(why.copy())) } else { (status.copy(), error.copy()) }
+                try i.step_ran(r.user.copy(), q, r.id.copy(), r.agent.copy(), step_status, step_error, said.copy())
+            }
         }
         // A pause's quiet turn that ended well: its chat is looked back over up to
         // now, and its answer is its seat's summary, when it was asked for one.
@@ -32824,6 +32995,14 @@ fn names_in(chain: List<String>, names: Map<String, String>) -> String {
 // How much a permission mode lets an agent do alone: ask, then auto, then allow.
 fn mode_rank(mode: String) -> i64 {
     return if mode == "allow" { 2 } else if mode == "auto" { 1 } else { 0 }
+}
+
+// `text` with its first letter lowercase, for a title said inside a sentence:
+// "Delete the routine Inbox" as "delete the routine Inbox".
+fn first_lower(text: own String) -> String {
+    let b = text.to_bytes()
+    if b.len() == 0 or b[0] < 65 or b[0] > 90 { return text }
+    return "{text[..1].to_lower_root()}{text[1..]}"
 }
 
 // Text on one line, at most about `most` bytes, with "…" when it's cut.

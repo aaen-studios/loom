@@ -122,6 +122,18 @@ pub fn allowed(uses: List<Json>, agent: String, how: String, place: String, as_n
     return false
 }
 
+// Whether the person has let `agent` use the secret at all: a use of its own,
+// or one for every agent, anywhere. An agent that doesn't ask (`allow`) uses
+// such a secret anywhere without asking, while every other mode asks in each
+// new place (#532).
+pub fn available_to(uses: List<Json>, agent: String) -> bool {
+    for u in uses {
+        let who = str_at(u, "agent") ?? String()
+        if who.len() == 0 or who == agent { return true }
+    }
+    return false
+}
+
 // `uses` with `u` in them, once. One for every agent takes the place of each
 // agent's own at the same place.
 pub fn with_use(uses: List<Json>, u: Json) -> List<Json> {
@@ -476,6 +488,15 @@ fn a_use_lets_its_agent_or_every_agent() {
     assert(off.len() == 2 and not allowed(off, String("a_1"), String("header"), String("api.fiken.no"), String("Authorization")))
     assert(on_sites(uses.copy(), List<String>()).len() == 2)
     assert(use_words(mine) == "in commands, as FIKEN_TOKEN" and use_words(everyone) == "fills it in on github.com")
+}
+
+@test
+fn a_secret_is_an_agent_s_to_use_once_it_has_a_use_of_its_own_or_every_agent_s() {
+    let mine = use_of(String("a_1"), String("env"), String(), String("FIKEN_TOKEN"))
+    assert(available_to([mine.copy()], String("a_1")))
+    assert(not available_to([mine], String("a_2")))
+    assert(available_to([use_of(String(), String("site"), String("github.com"), String())], String("a_2")))
+    assert(not available_to(List<Json>(), String("a_1")))
 }
 
 @test
