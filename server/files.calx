@@ -7,6 +7,7 @@ module server.files
 // written beside the file as <sha256>.thumb.
 import std.bytes
 import std.fs
+import std.http.server.{content_type}
 import std.image.{Color, Filter, Image, Kind, decode_ico, encode_ico}
 import std.net.{Waker as LoopWaker}
 import std.thread.{Task}
@@ -76,7 +77,8 @@ pub fn thumb_of(data: List<u8>) -> (List<u8>, String) ! Error {
 /// `user`, names it as `named`, and it's at `path`); or, with a `side`, a person's file
 /// a view draws (`named` its SHA), for the page its pictures are taken of
 /// (`shot_picture`); or, with `view`, one a view shows from an agent's folder, to
-/// keep as the person's file (`folder_picture`).
+/// keep as the person's file (`folder_picture`), and with `media` too, a sound or a
+/// video one plays, read as it is.
 pub struct Picture {
     pub user: String
     pub message: String
@@ -86,6 +88,7 @@ pub struct Picture {
     pub side: usize    // 0 for a thumbnail; else at most this many pixels a side, for a view's page
     pub view: bool
     pub rgba: bool    // a view's script reads it as RGBA, at most `side` a side (rgba_of)
+    pub media: bool    // a view's sound or video from a folder, kept as it is
 }
 
 /// Its thumbnail, or a view's picture of it, or why there's none.
@@ -105,7 +108,8 @@ pub struct Pictured {
     pub h: u32
 }
 
-fn picture_thumb(path: String, side: usize, view: bool) -> (List<u8>, String) ! Error {
+fn picture_thumb(path: String, side: usize, view: bool, media: bool) -> (List<u8>, String) ! Error {
+    if media { return (try fs.read(path.copy()), content_type(path)) }
     if view {
         let size = (try fs.metadata(path.copy())).size
         if size > FOLDER_PICTURE_MOST { fail "it's {size / 1000000} MB, and a picture in a view is {FOLDER_PICTURE_MOST / 1000000} MB at most" }
@@ -125,7 +129,7 @@ fn picture_made(job: own Picture) -> Pictured {
             err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}", rgba: true, w: 0, h: 0 },
         }
     }
-    return match picture_thumb(job.path.copy(), job.side, job.view) {
+    return match picture_thumb(job.path.copy(), job.side, job.view, job.media) {
         ok(t) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: t.0.copy(), mime: t.1.copy(), error: String(), rgba: false, w: 0, h: 0 },
         err(e) => Pictured { user: job.user, message: job.message, named: job.named, path: job.path, key: job.key, side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: "{e}", rgba: false, w: 0, h: 0 },
     }

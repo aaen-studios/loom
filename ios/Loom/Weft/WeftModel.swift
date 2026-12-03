@@ -277,6 +277,11 @@ extension Model {
         Set(blocks.compactMap(\.view).flatMap(\.pictures))
     }
 
+    /// The names of the files views' sounds and videos play, by SHA-256.
+    func weftMediaNames(_ views: [WeftView]) -> [String: String] {
+        views.reduce(into: [:]) { out, v in out.merge(v.mediaNames) { a, _ in a } }
+    }
+
     // MARK: Files
 
     /// Files the person picked into view `view` of `message`, or the app open on its own,
