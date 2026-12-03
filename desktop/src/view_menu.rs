@@ -90,11 +90,20 @@ mod tests {
 
     #[test]
     fn a_view_with_sounds_can_be_muted_from_its_menu() {
-        let v = crate::weft::View::of(&serde_json::json!({"id": "v1", "title": "Beat", "tree": {"t": "box", "id": "n0"},
-            "sounds": {"kick": {"src": "drum:kick"}}})).unwrap();
+        let v = crate::weft::View::of(
+            &serde_json::json!({"id": "v1", "title": "Beat", "tree": {"t": "box", "id": "n0"},
+            "sounds": {"kick": {"src": "drum:kick"}}}),
+        )
+        .unwrap();
         let pictures = [Some(Item::CopyPicture), Some(Item::SavePicture)];
-        assert_eq!(items(&v, false), [&pictures[..], &[None, Some(Item::Mute)]].concat());
-        assert_eq!(items(&v, true), [&pictures[..], &[None, Some(Item::Unmute)]].concat());
+        assert_eq!(
+            items(&v, false),
+            [&pictures[..], &[None, Some(Item::Mute)]].concat()
+        );
+        assert_eq!(
+            items(&v, true),
+            [&pictures[..], &[None, Some(Item::Unmute)]].concat()
+        );
     }
 
     #[test]
