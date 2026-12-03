@@ -526,6 +526,33 @@ pub fn place_name(p: Json) -> String {
     return "#{str_at(p, "name") ?? String()}"
 }
 
+/// Where an agent's post goes (its chat_post tool): of the channels it answers
+/// in, the one `given` names, by id or name, with or without its #, or the only
+/// one when it names none. Direct messages are never one. Gives the place, or
+/// why there's none, as the agent is told it.
+pub fn post_place(doc: Json, agent: String, given: String) -> (Json?, String) {
+    var mine = List<Json>()
+    for p in places_of(doc) {
+        if str_at(p.copy(), "id") == some(String("dm")) { continue }
+        if agents_of(p.copy()).contains(agent.copy()) { mine.push(p.copy()) }
+    }
+    if mine.len() == 0 { return (none, String("Your person hasn't set you up in a Discord channel. They do that in loom's Settings, under Chat apps.")) }
+    let want = given.trim().trim_prefix("#").to_lower_root()
+    if want.len() == 0 {
+        if mine.len() == 1 { return (some(mine[0].copy()), String()) }
+    } else {
+        for p in mine {
+            if str_at(p.copy(), "id") == some(want.copy()) { return (some(p.copy()), String()) }
+            if (str_at(p.copy(), "name") ?? String()).to_lower_root() == want { return (some(p.copy()), String()) }
+        }
+    }
+    var names = List<String>()
+    for p in mine { names.push(place_name(p.copy())) }
+    let yours = names.join(", ")
+    if want.len() == 0 { return (none, "Say which channel: you're in {yours}.") }
+    return (none, "You aren't in #{want} on Discord. You're in {yours}.")
+}
+
 // --- What's posted to Discord ---
 
 /// A Discord message's body: `content`, with nobody pinged by it.
@@ -1011,6 +1038,22 @@ fn a_place_is_checked() {
     assert(str_at(one, "loom") == some(String()))
     let (_, bad_person) = place_put(p, Obj.new().s("id", String("501")).j("people", Json.Array([Obj.new().s("id", String("ola")).done()])).done(), agents, String("77"), String("mc-admins"))
     assert(bad_person.contains("Discord id"))
+}
+
+@test
+fn an_agent_posts_where_it_answers() {
+    let doc = doc_for_test()
+    // a_1 answers in #mc-admins and in direct messages, and posts only in the channel.
+    let (only, _) = post_place(doc.copy(), String("a_1"), String())
+    assert(str_at(only ?? Json.Null, "id") == some(String("501")))
+    let (named, _) = post_place(doc.copy(), String("a_2"), String("#MC-Admins"))
+    assert(str_at(named ?? Json.Null, "id") == some(String("501")))
+    let (by_id, _) = post_place(doc.copy(), String("a_2"), String("501"))
+    assert(by_id != none)
+    let (elsewhere, why) = post_place(doc.copy(), String("a_2"), String("general"))
+    assert(elsewhere == none and why.contains("#general") and why.contains("#mc-admins"))
+    let (nowhere, unset) = post_place(doc, String("a_9"), String())
+    assert(nowhere == none and unset.contains("Chat apps"))
 }
 
 fn doc_for_test() -> Json {

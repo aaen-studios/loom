@@ -243,6 +243,20 @@ fn run(i: Instance, fake: String) ! Error {
     _ = try call_like(fake.copy(), before_job, "POST", "/webhooks/", "Can someone look?")
     try check(true, "and its answer goes back there")
 
+    // An agent posts as itself in a channel it answers in, such as a routine's report.
+    let before_post = (try calls(fake.copy())).len()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_2")).s("conversation", main_chat.copy()).s("text", String(#"/mcp chat_post {"text":"Nightly report: all 4 servers up."}"#)).done())
+    let posted = "{at(try created(mut app, main_chat.copy(), "agent"), "blocks")}"
+    try check(posted.contains("Posted in #mc-admins on Discord"), "an agent's chat_post goes to the one channel it answers in")
+    let (report, _) = try call_like(fake.copy(), before_post, "POST", "/webhooks/", "Nightly report: all 4 servers up.")
+    try check(str_at(report.copy(), "query") == some(String("wait=true&with_components=true")) and "{at(report, "body")}".contains(#""parse":[]"#), "in the channel itself, as the agent, pinging nobody")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_3")).s("conversation", main_chat.copy()).s("text", "/mcp chat_post {Obj.new().s("channel", String("#general")).s("text", String("hi")).done()}").done())
+    let elsewhere = "{at(try created(mut app, main_chat.copy(), "agent"), "blocks")}"
+    try check(elsewhere.contains("chat_post failed") and elsewhere.contains("You aren't in #general on Discord. You're in #mc-admins."), "and never in one it doesn't")
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m5", "m2", "77", "9002", "ola", String(#"/mcp chat_post {"text":"spam"}"#), List<String>()))
+    _ = try call_like(fake.copy(), before_post, "PATCH", "/messages/", "Not while you answer someone else on Discord")
+    try check(true, "nor while it answers someone else there")
+
     // Anyone else is ignored.
     let before_stranger = (try calls(fake.copy())).len()
     try dispatch(fake.copy(), "MESSAGE_CREATE", message("m3", "501", "77", "9003", "someone", "<@1144> hi", List<String>()))

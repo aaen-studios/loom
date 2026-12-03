@@ -405,11 +405,10 @@ fn posted(api: String, token: String, p: Post, buckets: mut Map<String, i64>, ho
             thread = p.start.copy()
         }
     }
+    // The webhook this bot last posted through there is newer than what loom
+    // kept, as when it made it again.
     let hook_key = "{p.channel}/{p.agent}"
-    var known = p.hook.copy()
-    if known == Json.Null {
-        if let h = hooks.find(hook_key.copy()) { known = h.copy() }
-    }
+    let known = if let h = hooks.find(hook_key.copy()) { h.copy() } else { p.hook.copy() }
     var hook_id = str_at(known.copy(), "id") ?? String()
     var hook_token = str_at(known, "token") ?? String()
     var made = Json.Null
@@ -436,6 +435,7 @@ fn posted(api: String, token: String, p: Post, buckets: mut Map<String, i64>, ho
             continue
         }
         if status != 200 { return merge_thread(failed(status, j), thread) }
+        hooks.insert(hook_key.copy(), Obj.new().s("id", hook_id.copy()).s("token", hook_token.copy()).done())
         return Obj.new().s("thread", thread).s("message", str_at(j, "id") ?? String()).j("hook", made).s("error", String()).done()
     }
 }

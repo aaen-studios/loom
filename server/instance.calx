@@ -1558,6 +1558,7 @@ enum ChatKey {
     Question(String)    // an approval's question, by its call
     Role(String, String, String, String, String)    // a role for an agent: the person, the server, the agent, its name and colour
     Job(ChatWait)    // what was said before the person's "start a job on this"
+    Post(String, String, String, String)    // an agent's post in a channel (chat_post): the place, the agent, its name and colour
     Nothing
 }
 
@@ -10551,6 +10552,9 @@ impl Instance {
             i.log(g.user.copy(), g.agent.copy(), "notify", "Notified you: {title}", g.agent.copy())
             try i.event(g.user, "notify", Obj.new().s("agent", g.agent).s("title", title).s("body", body).done())
             return some(tool_text(String("Sent.")))
+        }
+        if name == "chat_post" {
+            return some(try i.chat_post_tool(g, str_at(args.copy(), "channel") ?? String(), str_at(args, "text") ?? String()))
         }
         // A short update said aloud in live mode, never kept (PLAN.md, "Live mode"):
         // to each of the person's devices, as `say`, and only during a turn they said
@@ -30670,18 +30674,11 @@ impl Instance {
                 if thread.len() > 0 {
                     if let b = mut i.chat.bots.find(user.copy()) { b.parents.insert(thread, parent) }
                 }
-                var doc = try i.store.chat_app(user.copy())
-                if made != Json.Null {
-                    let (channel, agent, name, color) = hook_at
-                    doc = chats.with_hook(doc, channel, agent, made, name, color)
-                }
-                // Why loom can't post there shows on the place, until it can.
-                let was = str_at(chats.place_in(doc.copy(), place.copy()) ?? Json.Null, "error") ?? String()
-                let now_error = if error.len() > 0 { "The bot couldn't post there: {error}. Let it see the channel, send messages, make threads and manage webhooks there." } else { String() }
-                if was != now_error { doc = chats.with_error(doc, place.copy(), now_error) }
-                try i.store.put_chat_app(user.copy(), doc)
-                if was != now_error { try i.chat_updated(user) }
+                try i.chat_post_kept(user, place, hook_at, made, error)
                 if finished { try i.chat_finish(run) }
+            },
+            ChatKey.Post(place, agent, name, color) => {
+                try i.chat_post_kept(user, place.copy(), (place, agent, name, color), at(data, "hook"), error)
             },
             ChatKey.Answer(owner, reply, sent_to) => {
                 if error.len() > 0 { return }
@@ -30695,6 +30692,56 @@ impl Instance {
             },
             _ => {},
         }
+    }
+
+    // What a post told of its place: a webhook it made for an agent there, (the
+    // channel, the agent, its name and colour), is kept, and why loom can't post
+    // there shows on the place, until it can.
+    fn chat_post_kept(i: Instance, user: String, place: String, hook_at: (String, String, String, String), made: Json, error: String) ! Error {
+        var doc = try i.store.chat_app(user.copy())
+        if made != Json.Null {
+            let (channel, agent, name, color) = hook_at
+            doc = chats.with_hook(doc, channel, agent, made, name, color)
+        }
+        let was = str_at(chats.place_in(doc.copy(), place.copy()) ?? Json.Null, "error") ?? String()
+        let now_error = if error.len() > 0 { "The bot couldn't post there: {error}. Let it see the channel, send messages, make threads and manage webhooks there." } else { String() }
+        if was != now_error { doc = chats.with_error(doc, place.copy(), now_error) }
+        try i.store.put_chat_app(user.copy(), doc)
+        if was != now_error { try i.chat_updated(user) }
+    }
+
+    // An agent's post in a Discord channel it answers in, as itself, such as a
+    // routine's report (its chat_post tool): through its webhook there, in the
+    // channel rather than a thread, pinging nobody. Never while it answers
+    // someone else's ask, whose answer goes back to them by itself.
+    fn chat_post_tool(i: mut Instance, g: Grant, channel: String, text: String) -> Json ! Error {
+        let words = text.trim().copy()
+        if words.len() == 0 { return tool_error(String("text is empty.")) }
+        if let r = i.runs.find(i.calling_run(g.copy())) {
+            if r.starter == "chat" { return tool_error(String("Not while you answer someone else on Discord: your answer goes back to them by itself.")) }
+        }
+        let user = g.user.copy()
+        let doc = try i.store.chat_app(user.copy())
+        if doc == Json.Null or not i.chat.bots.contains(user.copy()) { return tool_error(String("Your person hasn't connected Discord to loom. They do that in loom's Settings, under Chat apps.")) }
+        let (found, why) = chats.post_place(doc.copy(), g.agent.copy(), channel)
+        let p = found else return tool_error(why)
+        let place = str_at(p.copy(), "id") ?? String()
+        let where = chats.place_name(p)
+        let a = try i.store.agent(user.copy(), g.agent.copy()) else return tool_error(String("You aren't one of your person's agents."))
+        let name = str_at(a.copy(), "name") ?? String("Agent")
+        let color = str_at(a, "color") ?? String()
+        let hook = chats.hook_of(doc, place.copy(), g.agent.copy())
+        var refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
+        let picture = chats.picture_data(color.copy())
+        // A long one goes on in more messages, in order: the bot posts one at a time.
+        for part in chats.answer_parts(words.copy(), 0, String()) {
+            let post = discord.Post { channel: place.copy(), dm: false, start: String(), thread: String(), thread_name: String(), agent: g.agent.copy(), name: name.copy(), picture: picture.copy(), hook: hook.copy(), refresh: refresh, edit: String(), body: chats.say(part.copy()) }
+            let key = i.chat_key(ChatKey.Post(place.copy(), g.agent.copy(), name.copy(), color.copy()))
+            i.chat_order(user.copy(), discord.Job.Posting(key, post))
+            refresh = false
+        }
+        i.log(user, g.agent.copy(), "message", "Posted on Discord, in {where}: {cut_short(words, 80)}", g.agent.copy())
+        return tool_text("Posted in {where} on Discord.")
     }
 
     // A call of Discord's HTTP API answered: a role made for an agent is kept,
