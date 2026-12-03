@@ -1,0 +1,255 @@
+module tests.protocol.weft_web
+
+// Weft's web renderer (design/weft.js) in a headless browser, off screen: a
+// range being dragged keeps its drag while the view is drawn again under it,
+// from whole trees and from view.frame (LOO-622, LOO-621); weft.frame draws a
+// frame's changes and leaves a stale one; and a bar across's tip never covers
+// its own row on a phone's narrow chart (LOO-618).
+//
+// It uses the browser loom would (server/browser.calx, `find`), and without
+// one it's skipped, and says so.
+//
+//     calx tests/protocol/weft_web.calx
+import std.env
+import std.fs
+import std.http.{fetch}
+import std.http.websocket.{Message, WebSocket, connect}
+import std.json.{Json, parse}
+import std.process.{Command, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, int_at}
+import shared.weft.tree.{build}
+import server.browser
+import tests.kit.{check}
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+struct Tab {
+    sock: WebSocket
+    next: i64
+}
+
+impl Tab {
+    fn call(t: mut Tab, method: str, params: Json) -> Json ! Error {
+        t.next += 1
+        let id = t.next
+        try t.sock.send_text("{Obj.new().i("id", id).s("method", String(method)).j("params", params).done()}")
+        loop {
+            let m = try t.sock.receive(30000) else fail "the browser didn't answer {method}"
+            let Message.Text(said) = m else continue
+            let reply = try parse(said)
+            if reply.get(String("method")) != none { continue }
+            if int_at(reply.copy(), "id") != some(id) { continue }
+            if let e = reply.get(String("error")) { fail "{method}: {e}" }
+            return at(reply, "result")
+        }
+    }
+
+    // What `js` gives, as JSON, waiting for a promise.
+    fn eval(t: mut Tab, js: String) -> Json ! Error {
+        let r = try t.call("Runtime.evaluate", Obj.new().s("expression", js).b("returnByValue", true).b("awaitPromise", true).done())
+        if let ex = r.get(String("exceptionDetails")) { fail "the page's script threw: {ex}" }
+        return at(at(r, "result"), "value")
+    }
+
+    // The mouse `kind` (pressed, moved or released) at the point `js` gives, [x, y].
+    fn mouse(t: mut Tab, kind: str, js: String) ! Error {
+        let p = try t.eval(js)
+        let x = p.at(0) ?? Json.Int(0)
+        let y = p.at(1) ?? Json.Int(0)
+        let name = if kind == "pressed" { "mousePressed" } else if kind == "released" { "mouseReleased" } else { "mouseMoved" }
+        let held: i64 = if kind == "released" { 0 } else { 1 }
+        _ = try t.call("Input.dispatchMouseEvent", Obj.new().s("type", String(name)).j("x", x).j("y", y).s("button", String("left")).i("buttons", held).i("clickCount", if kind == "moved" { 0 } else { 1 }).done())
+    }
+
+    // The pointer over the point `js` gives, nothing pressed.
+    fn hover(t: mut Tab, js: String) ! Error {
+        let p = try t.eval(js)
+        _ = try t.call("Input.dispatchMouseEvent", Obj.new().s("type", String("mouseMoved")).j("x", p.at(0) ?? Json.Int(0)).j("y", p.at(1) ?? Json.Int(0)).s("button", String("none")).i("buttons", 0).done())
+    }
+
+    fn page(t: mut Tab, html: String) ! Error {
+        let tree = try t.call("Page.getFrameTree", Obj.new().done())
+        _ = try t.call("Page.setDocumentContent", Obj.new().j("frameId", at(at(at(tree, "frameTree"), "frame"), "id")).s("html", html).done())
+        wait_ms(200)
+    }
+}
+
+// The page: weft.js, a view with a range whose onInput the "instance" answers
+// 20 ms later with a new tree, whole or as a frame (window.useFrame), and a
+// chart's tip checks.
+const PAGE: str = ##"
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c{width:340px;padding:16px}</style>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><script>
+window.sent = []; window.useFrame = false;
+let rev = 0;
+const root = document.getElementById("v");
+function view(v) {
+  return { id: "view_1", rev, logic: true, tree: { t: "box", id: "n0", s: { dir: "col", gap: 8 }, c: [
+    { t: "input", id: "n1", kind: "range", min: 0, max: 100, step: 1, value: v, on: "h1" },
+    { t: "text", id: "n2", runs: [{ text: "Value " + v }] } ] } };
+}
+const opts = { onPress(press, value) {
+  if (!press || press.handler !== "h1") return true;
+  window.sent.push(Number(value));
+  setTimeout(() => {
+    rev += 1;
+    if (window.useFrame) weft.frame(root, { t: "view.frame", rev, tree: view(Number(value)).tree });
+    else weft.render(view(Number(value)), root, opts);
+  }, 20);
+  return true;
+} };
+window.start = (frames) => { window.sent = []; window.useFrame = frames; rev = 0; root.__weft = null; weft.render(view(10), root, opts); return true; };
+window.along = (f) => { const r = root.querySelector('input[type="range"]').getBoundingClientRect(); return [r.left + 2 + (r.width - 4) * f, r.top + r.height / 2]; };
+// The chart's bars, the filled paths (a goal is a line).
+window.bars = () => [...document.querySelectorAll("#c svg path")].filter((p) => p.style.fill && p.style.fill !== "none");
+// The chart's rows of bars across, by their middles, top first.
+window.rows = () => {
+  const ys = window.bars().map((p) => p.getBBox()).map((b) => Math.round(b.y + b.height / 2));
+  return [...new Set(ys)].sort((a, b) => a - b);
+};
+window.rowAt = (k) => { const svg = document.querySelector("#c svg").getBoundingClientRect(); return [svg.left + svg.width * 0.7, svg.top + window.rows()[k]]; };
+// Whether the tip shown covers any bar in its row.
+window.tipClear = (k) => {
+  const tip = document.querySelector("#c .weft-tip");
+  if (!tip) return "no tip";
+  const t = tip.getBoundingClientRect(), svg = document.querySelector("#c svg").getBoundingClientRect(), y = window.rows()[k];
+  for (const p of window.bars()) {
+    const b = p.getBBox();
+    if (Math.abs(b.y + b.height / 2 - y) > 1) continue;
+    const l = svg.left + b.x, top = svg.top + b.y;
+    if (t.left < l + b.width && t.right > l && t.top < top + b.height && t.bottom > top) return "covers row " + k;
+  }
+  return "clear";
+};
+</script></body></html>
+"##
+
+// The chart LOO-618 was found with: four rows, the last short, and a goal.
+const CHART: str = ##"<view id="builds"><chart type="hbar" x="step" y="seconds" unit="s" data={[{"step": "Before today", "seconds": 235}, {"step": "Skip unchanged builds", "seconds": 93}, {"step": "+ both sides at once", "seconds": 60}, {"step": "+ vanilla cache", "seconds": 31}]} goal={{"value": 60, "label": "Goal"}} /></view>"##
+
+fn run(tab: mut Tab) ! Error {
+    let weft = try fs.read_text(String("design/weft.js")) ?? String()
+    try tab.page(String(PAGE).replace("<script>WEFT</script>", "<script>\n{weft}\n</script>"))
+
+    // --- A range dragged while its answers draw the view again ---
+    for frames in [false, true] {
+        _ = try tab.eval("start({frames})")
+        let how = if frames { "as view.frame" } else { "as whole trees" }
+        try tab.mouse("moved", String("along(0.1)"))
+        try tab.mouse("pressed", String("along(0.1)"))
+        wait_ms(60)
+        var f = 2
+        while f <= 9 {
+            try tab.mouse("moved", "along(0.{f})")
+            wait_ms(60)
+            f += 1
+        }
+        try tab.mouse("released", String("along(0.9)"))
+        wait_ms(150)
+        let said = try tab.eval(String(#"JSON.stringify({sent: window.sent, value: document.querySelector('#v input').value, words: document.querySelector('#v').textContent, views: document.querySelectorAll('#v .weft-view').length})"#))
+        let got = try parse("{said.as_str() ?? ""}")
+        let sent = match at(got.copy(), "sent") {
+            Json.Array(l) => l,
+            _ => List<Json>(),
+        }
+        if sent.len() < 6 { eprintln("it said: {said}") }
+        try see(sent.len() >= 6, "a range dragged keeps its drag while its answers come back {how}")
+        let last = if sent.len() > 0 { sent[sent.len() - 1].as_i64() ?? 0 } else { 0 }
+        let words = "{at(got.copy(), "words")}"
+        if last < 85 or not words.contains("Value {last}") or int_at(got.copy(), "views") != some(1) { eprintln("it said: {said}") }
+        try check(last >= 85 and words.contains("Value {last}") and int_at(got, "views") == some(1), "and the view shows what came back, drawn once")
+    }
+
+    // --- A frame's changes, and a stale one ---
+    let ops = try tab.eval(String(#"(() => { const r = document.getElementById('v'); const at = r.__weft.view.rev; return [weft.frame(r, {rev: at + 1, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Changed'}]}]}), r.textContent, weft.frame(r, {rev: at + 2, base: at, ops: [{op: 'runs', id: 'n2', runs: [{text: 'Stale'}]}]}), r.textContent, weft.frame(r, {rev: at, tree: {t: 'text', id: 'x', runs: []}}), r.textContent]; })()"#))
+    try check("{ops}" == #"[true,"Changed",false,"Changed",false,"Changed"]"#, "weft.frame draws a frame's changes, and leaves one from a rev it doesn't have, or older")
+
+    // --- A bar across's tip, on a phone's narrow chart ---
+    let b = build(String(CHART), Json.Null, Json.Null)
+    try check(b.problems.len() == 0, "the chart builds")
+    _ = try tab.eval("weft.render({b.view}, document.getElementById('c'), \{\}) || true")
+    wait_ms(100)
+    let rows = try tab.eval(String("rows().length"))
+    try check(rows == Json.Int(4), "the chart has four rows of bars")
+    var k = 0
+    while k < 4 {
+        try tab.hover("rowAt({k})")
+        wait_ms(80)
+        let clear = try tab.eval("tipClear({k})")
+        if clear != Json.Str(String("clear")) { eprintln("row {k}: {clear}") }
+        try see(clear == Json.Str(String("clear")), "the tip of row {k + 1} of 4 doesn't cover its bars")
+        k += 1
+    }
+}
+
+fn main() ! Error {
+    let exe = browser.find() else {
+        println("skip  Weft's web renderer: no Chrome, Edge or Chromium here")
+        return
+    }
+    let profile = try fs.temp_dir()
+    var args: List<String> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--window-size=800,900"]
+    if env.os() == "linux" { args.push(String("--no-sandbox")) }
+    args.push(String("about:blank"))
+    var child = try Command.new(exe).args(args).own_group().ends_with_this().spawn()
+    let failure: String? = match drive(profile.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    child.kill_tree()
+    _ = child.wait()
+    wait_ms(300)
+    match fs.remove_dir_all(profile) {
+        ok => {},
+        err(_) => {},
+    }
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nWeft's web renderer: all good")
+}
+
+fn drive(profile: String) ! Error {
+    var port = String()
+    var tries = 0
+    while port.len() == 0 and tries < 150 {
+        wait_ms(100)
+        let read = match fs.read_text("{profile}/DevToolsActivePort") {
+            ok(t) => t ?? String(),
+            err(_) => String(),
+        }
+        let lines = read.lines()
+        if lines.len() > 1 { port = lines[0].trim().copy() }
+        tries += 1
+    }
+    if port.len() == 0 { fail "the browser didn't start" }
+    let listed = try fetch("http://127.0.0.1:{port}/json/list")
+    let list = try parse(String.from_utf8(listed.body) ?? String())
+    var ws = String()
+    if let Json.Array(targets) = list {
+        for t in targets {
+            if at(t.copy(), "type") == Json.Str(String("page")) {
+                if let Json.Str(u) = at(t, "webSocketDebuggerUrl") { ws = u }
+            }
+        }
+    }
+    if ws.len() == 0 { fail "the browser has no page" }
+    var tab = Tab { sock: try connect(ws), next: 0 }
+    _ = try tab.call("Page.enable", Obj.new().done())
+    _ = try tab.call("Emulation.setDeviceMetricsOverride", Obj.new().i("width", 800).i("height", 900).i("deviceScaleFactor", 1).b("mobile", false).done())
+    let r: String? = match run(mut tab) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    tab.sock.close()
+    if let e = r { fail e }
+}
+
+fn see(passed: bool, what: String) ! Error {
+    if not passed { fail "failed: {what}" }
+    println("ok    {what}")
+}
