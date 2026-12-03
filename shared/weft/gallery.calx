@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp sales-explorer services snow stat stats-row support-dashboard theme ticket tilt timeline trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -1409,6 +1409,76 @@ pub fn source(name: String) -> str? {
     </label>
     <button type="submit" variant="primary" class="self-end">Send</button>
   </form>
+</view>
+"#)
+    }
+    if name == "sales-explorer" {
+        return some(#"
+<view title="Sales explorer">
+  <data name="sales" rows={[
+    {"day": "2026-11-03", "region": "Nordics", "channel": "Web", "total": 33400},
+    {"day": "2026-11-03", "region": "Nordics", "channel": "Shop", "total": 21450},
+    {"day": "2026-11-03", "region": "UK", "channel": "Web", "total": 26100},
+    {"day": "2026-11-03", "region": "UK", "channel": "Shop", "total": 17800},
+    {"day": "2026-11-03", "region": "DACH", "channel": "Web", "total": 38800},
+    {"day": "2026-11-03", "region": "DACH", "channel": "Shop", "total": 15600},
+    {"day": "2026-11-06", "region": "Nordics", "channel": "Web", "total": 48000},
+    {"day": "2026-11-06", "region": "Nordics", "channel": "Shop", "total": 20200},
+    {"day": "2026-11-06", "region": "UK", "channel": "Web", "total": 24900},
+    {"day": "2026-11-06", "region": "UK", "channel": "Shop", "total": 17200},
+    {"day": "2026-11-06", "region": "DACH", "channel": "Web", "total": 38900},
+    {"day": "2026-11-06", "region": "DACH", "channel": "Shop", "total": 15650},
+    {"day": "2026-11-09", "region": "Nordics", "channel": "Web", "total": 45500},
+    {"day": "2026-11-09", "region": "Nordics", "channel": "Shop", "total": 18950},
+    {"day": "2026-11-09", "region": "UK", "channel": "Web", "total": 40800},
+    {"day": "2026-11-09", "region": "UK", "channel": "Shop", "total": 16600},
+    {"day": "2026-11-09", "region": "DACH", "channel": "Web", "total": 39000},
+    {"day": "2026-11-09", "region": "DACH", "channel": "Shop", "total": 24250},
+    {"day": "2026-11-12", "region": "Nordics", "channel": "Web", "total": 43000},
+    {"day": "2026-11-12", "region": "Nordics", "channel": "Shop", "total": 26250},
+    {"day": "2026-11-12", "region": "UK", "channel": "Web", "total": 39600},
+    {"day": "2026-11-12", "region": "UK", "channel": "Shop", "total": 16000},
+    {"day": "2026-11-12", "region": "DACH", "channel": "Web", "total": 39100},
+    {"day": "2026-11-12", "region": "DACH", "channel": "Shop", "total": 24300},
+    {"day": "2026-11-15", "region": "Nordics", "channel": "Web", "total": 40500},
+    {"day": "2026-11-15", "region": "Nordics", "channel": "Shop", "total": 25000},
+    {"day": "2026-11-15", "region": "UK", "channel": "Web", "total": 38400},
+    {"day": "2026-11-15", "region": "UK", "channel": "Shop", "total": 15400},
+    {"day": "2026-11-15", "region": "DACH", "channel": "Web", "total": 56300},
+    {"day": "2026-11-15", "region": "DACH", "channel": "Shop", "total": 24350},
+    {"day": "2026-11-18", "region": "Nordics", "channel": "Web", "total": 55100},
+    {"day": "2026-11-18", "region": "Nordics", "channel": "Shop", "total": 23750},
+    {"day": "2026-11-18", "region": "UK", "channel": "Web", "total": 37200},
+    {"day": "2026-11-18", "region": "UK", "channel": "Shop", "total": 23350},
+    {"day": "2026-11-18", "region": "DACH", "channel": "Web", "total": 56400},
+    {"day": "2026-11-18", "region": "DACH", "channel": "Shop", "total": 24400},
+    {"day": "2026-11-21", "region": "Nordics", "channel": "Web", "total": 52600},
+    {"day": "2026-11-21", "region": "Nordics", "channel": "Shop", "total": 22500},
+    {"day": "2026-11-21", "region": "UK", "channel": "Web", "total": 36000},
+    {"day": "2026-11-21", "region": "UK", "channel": "Shop", "total": 22750},
+    {"day": "2026-11-21", "region": "DACH", "channel": "Web", "total": 56500},
+    {"day": "2026-11-21", "region": "DACH", "channel": "Shop", "total": 33000},
+    {"day": "2026-11-24", "region": "Nordics", "channel": "Web", "total": 50100},
+    {"day": "2026-11-24", "region": "Nordics", "channel": "Shop", "total": 21250},
+    {"day": "2026-11-24", "region": "UK", "channel": "Web", "total": 51900},
+    {"day": "2026-11-24", "region": "UK", "channel": "Shop", "total": 22150},
+    {"day": "2026-11-24", "region": "DACH", "channel": "Web", "total": 56600},
+    {"day": "2026-11-24", "region": "DACH", "channel": "Shop", "total": 33050}
+  ]} />
+  <col class="gap-4">
+    <row class="items-center gap-3 flex-wrap">
+      <h2>November sales</h2><spacer />
+      <segmented filter="sales.channel" value="All"><option>All</option><option>Web</option><option>Shop</option></segmented>
+    </row>
+    <grid class="grid-cols-3 gap-3">
+      <Stat label="Revenue" sum="sales.total" format="currency:NOK" />
+      <Stat label="Orders" count="sales" />
+      <Stat label="Average" avg="sales.total" format="currency:NOK" />
+    </grid>
+    <chart class="h-44" type="bar" data="sales" x="region" y="total" series="channel" stacked pick="sales.region" format="compact" />
+    <chart class="h-48" type="area" data="sales" x="day" y="total" series="region" stacked brush="sales.day" format="compact" />
+    <table data="sales" columns="day region channel total" order="-day" limit="6" sort class="text-sm" />
+  </col>
 </view>
 "#)
     }
