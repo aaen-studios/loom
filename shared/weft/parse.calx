@@ -50,7 +50,12 @@ impl P {
 
     fn looking_at(self, t: str) -> bool {
         if self.i + t.len() > self.src.len() { return false }
-        return self.src[self.i..self.i + t.len()] == t
+        // Byte by byte: a slice that long could end inside a character, as
+        // after the `<` in `<ø–` (LOO-655).
+        for k in 0usize..t.len() {
+            if self.src.byte_at(self.i + k) != t.byte_at(k) { return false }
+        }
+        return true
     }
 
     fn step(mut self) {
@@ -409,6 +414,16 @@ fn reads_a_view() {
     assert(col.pointer(String("/k/3/el")) == some(Json.Str(String("img"))))
     assert(col.pointer(String("/k/5/a/data/1")) == some(Json.Int(2)))
     assert(col.pointer(String("/k/5/a/big")) == some(Json.Bool(true)))
+}
+
+@test
+fn reads_a_less_than_before_any_character() {
+    // `<`, then a two-byte and a three-byte character: "<!--" is four bytes
+    // from the `<`, which ends inside the `€`.
+    for src in ["<view><text>a <é€ b</text></view>", "<view><text>under <ø– 5 km</text></view>", "<view>€<</view>"] {
+        let got = parse(String(src))
+        assert(got.root.get(String("el")) == some(Json.Str(String("view"))), src)
+    }
 }
 
 @test
