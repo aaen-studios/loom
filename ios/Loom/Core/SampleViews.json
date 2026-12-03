@@ -16598,6 +16598,601 @@
   }
  },
  {
+  "name": "collage",
+  "view": {
+   "v": 2,
+   "title": "Collage",
+   "width": "fit",
+   "actions": [
+    "export"
+   ],
+   "logic": true,
+   "id": "view_1",
+   "rev": 1,
+   "source": "<view title=\"Collage\" width=\"fit\" actions=\"export\">\n<script>\n  type Photo = { file: string, name: string, w?: number, h?: number }\n  export const state = { photos: [] as Photo[], saved: \"\" }\n\n  // Photos picked or dropped fill the grid in order, the newest nine kept.\n  function add(files: Photo[]) {\n    state.photos = [...state.photos, ...files].slice(-9)\n    state.saved = \"\"\n  }\n\n  async function save() {\n    const f = await act(\"export\", { node: \"grid\", name: \"Collage\" })\n    state.saved = f.name\n  }\n\n  export default function View() {\n    const cells = Array.from({ length: 9 }, (_, i) => state.photos[i])\n    return (\n      <col class=\"w-[320px] gap-3 p-4 rounded-2xl border border-line bg-raised\">\n        <row class=\"items-center gap-2\">\n          <h3 class=\"text-[15px] font-semibold\">Collage</h3>\n          <spacer />\n          <text class=\"text-xs text-ink-3 tabular-nums\">{state.photos.length} of 9</text>\n        </row>\n        <box id=\"grid\" drop accept=\"image/*\" onDrop={add} class=\"grid grid-cols-3 gap-1 p-1 rounded-xl bg-raised-2\">\n          {cells.map((p) => p\n            ? <img src={\"loom:file/\" + p.file} alt={p.name} fit=\"cover\" class=\"w-full aspect-square rounded-md\" />\n            : <box class=\"w-full aspect-square rounded-md bg-bg\" />)}\n        </box>\n        <input type=\"file\" accept=\"image/*\" multiple onPick={add} />\n        <row class=\"gap-2 items-center\">\n          <button variant=\"ghost\" disabled={state.photos.length === 0} onClick={() => { state.photos = []; state.saved = \"\" }}>Clear</button>\n          <spacer />\n          {state.saved && <text class=\"text-xs text-ink-3\">Saved {state.saved}</text>}\n          <button disabled={state.photos.length === 0} onClick={save}>Export</button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "w": 320,
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bw": [
+        1,
+        1,
+        1,
+        1
+       ],
+       "r": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "bc": "@line",
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 15,
+           "weight": 600,
+           "lh": 1.375
+          },
+          "runs": [
+           {
+            "text": "Collage"
+           }
+          ],
+          "heading": 3
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n5",
+          "s": {
+           "fg": "@ink-3",
+           "size": 12,
+           "lh": 1.4,
+           "num": "tabular"
+          },
+          "runs": [
+           {
+            "text": "6 of 9"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          4,
+          4
+         ],
+         "p": [
+          4,
+          4,
+          4,
+          4
+         ],
+         "r": [
+          14,
+          14,
+          14,
+          14
+         ],
+         "bg": "@raised-2"
+        },
+        "c": [
+         {
+          "t": "img",
+          "id": "n7",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-tall",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n8",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-dusk",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n9",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-leaf",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n10",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-noon",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n11",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-rain",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "img",
+          "id": "n12",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ]
+          },
+          "file": "sample-night",
+          "alt": "photo.png",
+          "fit": "cover"
+         },
+         {
+          "t": "box",
+          "id": "n13",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n14",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         },
+         {
+          "t": "box",
+          "id": "n15",
+          "s": {
+           "w": "full",
+           "aspect": 1,
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bg": "@bg"
+          },
+          "c": []
+         }
+        ],
+        "drop": {
+         "accept": "image/*",
+         "multiple": true,
+         "on": "h0"
+        },
+        "ref": "grid"
+       },
+       {
+        "t": "input",
+        "id": "n16",
+        "s": {
+         "h": 34,
+         "fg": "@ink",
+         "size": 13,
+         "lh": 1.45,
+         "p": [
+          0,
+          12,
+          0,
+          12
+         ],
+         "bw": [
+          1,
+          1,
+          1,
+          1
+         ],
+         "r": [
+          8,
+          8,
+          8,
+          8
+         ],
+         "bc": "@line-strong",
+         "bg": "@bg"
+        },
+        "kind": "file",
+        "accept": "image/*",
+        "multiple": true,
+        "on": "h1"
+       },
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "align": "center",
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n18",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink-2",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "runs": [
+           {
+            "text": "Clear"
+           }
+          ],
+          "press": {
+           "handler": "h2"
+          }
+         },
+         {
+          "t": "box",
+          "id": "n19",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "text",
+          "id": "n20",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "runs": [
+           {
+            "text": "Export"
+           }
+          ],
+          "press": {
+           "handler": "h3"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "photos": [
+     {
+      "file": "sample-tall",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-dusk",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-leaf",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 132,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-noon",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 131,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-rain",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 133,
+      "w": 60,
+      "h": 60
+     },
+     {
+      "file": "sample-night",
+      "name": "photo.png",
+      "mime": "image/png",
+      "size": 133,
+      "w": 60,
+      "h": 60
+     }
+    ],
+    "saved": ""
+   },
+   "picked": [
+    {
+     "file": "sample-tall",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-dusk",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-leaf",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 132,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-noon",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 131,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-rain",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 133,
+     "w": 60,
+     "h": 60
+    },
+    {
+     "file": "sample-night",
+     "name": "photo.png",
+     "mime": "image/png",
+     "size": 133,
+     "w": 60,
+     "h": 60
+    }
+   ]
+  }
+ },
+ {
   "name": "compare",
   "view": {
    "v": 1,

@@ -135,6 +135,7 @@ final class Session {
             model.toSignIn = nil
             openSignIn(s.url, server: s.server)
         }
+        viewsGiven()
         #if DEBUG
         fromLaunch()
         #endif

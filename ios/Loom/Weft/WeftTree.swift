@@ -153,6 +153,10 @@ struct WeftView: Equatable, Sendable {
             if case .draw(let d) = n.kind {
                 for op in d.ops { if case .image(let file, _) = op { out.append(file) } }
             }
+            // A file field's pictures, drawn small in it.
+            if case .input(let i) = n.kind {
+                for f in i.files where f["mime"].text.hasPrefix("image/") { out.append(f["file"].text) }
+            }
         }
         for s in sounds.values { if case .file(let sha) = s.src { out.append(sha) } }
         return out
@@ -1490,6 +1494,68 @@ struct WInput: Equatable, Sendable {
     var max: Double?
     var step: Double?
     var rows: Int
+    /// A file field's (docs/weft-ir.md, "Files"): the kinds it takes (`image/*,.csv`),
+    /// whether more than one, and the files it holds, `{file, name, mime, size, w, h}`.
+    var accept = ""
+    var multiple = false
+    var files: [JSON] = []
+}
+
+/// What a box takes dropped on it, or picked with a tap of it (docs/weft-ir.md,
+/// "Files"): the kinds, whether more than one, and where they go.
+struct WDrop: Equatable, Sendable {
+    var accept: String
+    var multiple: Bool
+    var to: WFilesTo
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        if let h = v["on"].string, !h.isEmpty {
+            to = .handler(h)
+        } else if let a = v["press"]["action"].string, !a.isEmpty {
+            to = .action(a, v["press"]["value"])
+        } else {
+            return nil
+        }
+        accept = v["accept"].text
+        multiple = v["multiple"].bool != false
+    }
+}
+
+/// Where a view's files go once they're up (docs/weft-spec.md, "Files"), as
+/// desktop/src/weft/mod.rs's `FilesTo`: its logic's handler, a field the view keeps,
+/// the form the field's in, which sends them with it, or, for a box without a script,
+/// one of the view's actions with its value.
+enum WFilesTo: Equatable, Sendable {
+    case handler(String)
+    case keep(String)
+    case form
+    case action(String, JSON)
+
+    /// As the app is told it, with a pick: `{handler}`, `{keep}`, `{form}` or
+    /// `{action, value}`.
+    var json: JSON {
+        switch self {
+        case .handler(let h): return ["handler": JSON(h)]
+        case .keep(let k): return ["keep": JSON(k)]
+        case .form: return ["form": .bool(true)]
+        case .action(let a, let v): return ["action": JSON(a), "value": v]
+        }
+    }
+
+    init?(_ v: JSON) {
+        if let h = v["handler"].string, !h.isEmpty {
+            self = .handler(h)
+        } else if let k = v["keep"].string, !k.isEmpty {
+            self = .keep(k)
+        } else if v["form"].bool == true {
+            self = .form
+        } else if let a = v["action"].string, !a.isEmpty {
+            self = .action(a, v["value"])
+        } else {
+            return nil
+        }
+    }
 }
 
 struct WOption: Equatable, Sendable {
@@ -1568,6 +1634,8 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// The sequencer and step it lights, with `current`, and a press's own sound and haptic.
     var step: WStep?
     var fx: WPressFx?
+    /// What it takes dropped on it, or picked with a tap of it, a box's.
+    var drop: WDrop?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1629,7 +1697,11 @@ struct WNode: Equatable, Sendable, Identifiable {
             let mins = v["scroll"].string == "x" ? v["mins"].array.map { max($0.double ?? 0, 0) } : []
             kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins)
         case "input":
-            kind = .input(WInput(kind: v["kind"].string ?? "text", name: v["name"].text, value: plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1)))
+            let k = v["kind"].string ?? "text"
+            // A file field's value is its files, not words.
+            let files = k == "file" ? v["value"].array.filter { !$0["file"].text.isEmpty } : []
+            kind = .input(WInput(kind: k, name: v["name"].text, value: k == "file" ? "" : plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1),
+                                 accept: v["accept"].text, multiple: v["multiple"].bool == true, files: files))
         case "select":
             let options = v["options"].array.map { WOption(value: plain($0["value"]), label: $0["label"].string ?? plain($0["value"]), raw: $0["value"]) }
             kind = .select(WSelect(name: v["name"].text, value: plain(v["value"]), options: options, segmented: v["style"].string == "segmented"))
@@ -1662,13 +1734,14 @@ struct WNode: Equatable, Sendable, Identifiable {
                      on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 },
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
-                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]))
+                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.
     func fields(_ out: inout [WField]) {
         switch kind {
         case .input(let i) where !i.name.isEmpty && i.kind == "checkbox": out.append(WField(node: id, name: i.name, start: .bool(i.value == "true")))
+        case .input(let i) where !i.name.isEmpty && i.kind == "file": out.append(WField(node: id, name: i.name, start: .array(i.files)))
         case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
         case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
         case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))
@@ -1773,6 +1846,8 @@ func replyLines(_ fields: [(String, JSON)]) -> String {
         case .bool(true): said = "yes"
         case .bool(false): said = "no"
         case .null: said = ""
+        // A file field's files, by name.
+        case .array(let files): said = files.map { $0["name"].string ?? "file" }.joined(separator: ", ")
         default: said = plain(v)
         }
         return "\(name): \(said)"

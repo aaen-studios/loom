@@ -256,6 +256,121 @@ extension Model {
     func weftPictures(_ blocks: [Block]) -> Set<String> {
         Set(blocks.compactMap(\.view).flatMap(\.pictures))
     }
+
+    // MARK: Files
+
+    /// Files the person picked into view `view` of `message`, or the app open on its own,
+    /// `app`, for what `spec` says takes them: each goes up as the composer's do, and once
+    /// they're all up, they're in `weft.given`. The frames that send them.
+    func viewUpload(message: String, view: String, app: String = "", spec: JSON, paths: [String]) -> [JSON] {
+        guard !paths.isEmpty else { return [] }
+        let batch = id("app.view.up")
+        weft.uploads[batch] = WeftUpload(message: message, view: view, app: app, spec: spec, paths: paths, got: Array(repeating: nil, count: paths.count))
+        return paths.enumerated().map { i, p in ["t": "file.upload", "id": JSON("\(batch):\(i)"), "path": JSON(p)] }
+    }
+
+    /// One of a view's files, up, if it's one: once all of its batch are, the view has
+    /// them. One that didn't go up says so, and the rest still go.
+    func viewFileCame(_ f: JSON) -> Bool {
+        let id = f["id"].text
+        guard let colon = id.lastIndex(of: ":") else { return false }
+        let batch = String(id[..<colon])
+        guard var u = weft.uploads[batch] else { return false }
+        let at = Int(id[id.index(after: colon)...]) ?? -1
+        let error = f["error"].isNull ? nil : f["error"]["message"].text
+        if error == nil, case .object = f["file"], at >= 0, at < u.got.count {
+            u.got[at] = f["file"]
+        } else {
+            u.failed += 1
+        }
+        guard u.got.compactMap({ $0 }).count + u.failed >= u.paths.count else {
+            weft.uploads[batch] = u
+            return true
+        }
+        weft.uploads[batch] = nil
+        if u.failed > 0 {
+            notice = u.failed == u.paths.count ? error ?? "The files didn't go up." : "\(u.failed) of the files didn't go up."
+        }
+        if u.got.contains(where: { $0 != nil }) { weft.given.append(u) }
+        return true
+    }
+
+    /// What a view's files that are up are sent as (docs/weft-spec.md, "Files"), as what
+    /// takes them says: its logic's handler hears them (`view.event`), a field the view
+    /// keeps keeps them (`view.keep`), a box without a script sends its action with them,
+    /// to the agent (`view.action`) or as the person's answer (`send`). A form's field
+    /// holds them until the form is sent: nothing yet.
+    func viewGiven(_ u: WeftUpload) -> JSON? {
+        guard let to = WFilesTo(u.spec["to"]) else { return nil }
+        let files = JSON.array(u.files)
+        let node = u.spec["node"]
+        var args: [String: JSON] = u.app.isEmpty ? ["message": JSON(u.message), "view": JSON(u.view)] : ["app": JSON(u.app)]
+        let name: String
+        switch to {
+        case .handler(let h):
+            name = "view.event"
+            args["node"] = node
+            args["handler"] = JSON(h)
+            args["value"] = files
+        case .keep(let k):
+            name = "view.keep"
+            args["name"] = JSON(k)
+            args["value"] = files
+        case .form:
+            return nil
+        case .action(let a, let value) where a == "agent":
+            name = "view.action"
+            args["action"] = JSON(a)
+            args["value"] = value
+            args["node"] = node
+            args["files"] = files
+        case .action(let a, let value) where a == "reply" && u.app.isEmpty:
+            // Its words, or the files' names.
+            let words = value.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let said = words.isEmpty ? u.files.map { $0["name"].text }.joined(separator: ", ") : words
+            return choose(said, about: ["message": JSON(u.message), "view": JSON(u.view), "node": node, "files": files])
+        case .action:
+            return nil
+        }
+        return ["t": "cmd", "id": JSON(id("app.view_action")), "name": JSON(name), "args": .object(args)]
+    }
+}
+
+/// Files a person picked into a view, going up as the composer's do (`file.upload`):
+/// where the view is (a message's, or the app open on its own), what takes them (a
+/// `files` act's spec: the view state's `key`, the `node`, and where they go, `to`),
+/// each file's path here, and each once it's up, as the core gives it.
+struct WeftUpload: Equatable, Sendable {
+    var message: String
+    var view: String
+    var app: String
+    var spec: JSON
+    var paths: [String]
+    var got: [JSON?]
+    var failed = 0
+
+    /// The files that went up, as a view gets them: `{file, name, mime, size, w, h}`.
+    var files: [JSON] {
+        got.compactMap { $0 }.map { f in
+            var g: [String: JSON] = ["file": JSON(f["file"].text), "name": JSON(f["name"].text), "mime": JSON(f["mime"].text), "size": JSON(f["size"].int ?? 0)]
+            if let w = f["width"].int, let h = f["height"].int {
+                g["w"] = JSON(w)
+                g["h"] = JSON(h)
+            }
+            return .object(g)
+        }
+    }
+
+    /// Each picture that went up, by its SHA-256, and its file here, which the field
+    /// draws small.
+    var local: [String: String] {
+        var out: [String: String] = [:]
+        for (f, path) in zip(got, paths) {
+            guard let f, f["mime"].text.hasPrefix("image/") else { continue }
+            out[f["file"].text] = path
+        }
+        return out
+    }
 }
 
 extension Session {
@@ -263,6 +378,10 @@ extension Session {
     /// goes to the instance.
     func viewAct(message: String, view: String, _ a: WAct) {
         if ownAct(a) { return }
+        if a.action == "files" {
+            viewFiles(message: message, view: view, app: "", a)
+            return
+        }
         // The screen's theme, for an export the press asks for.
         let dark = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.traitCollection.userInterfaceStyle == .dark
         send(model.viewAct(message: message, view: view, a, scheme: dark ? "dark" : "light"))
@@ -281,8 +400,31 @@ extension Session {
         case "copy":
             UIPasteboard.general.string = plain(a.value)
             return true
+        case "notice":
+            // Why files picked in it didn't go.
+            model.notice = plain(a.value)
+            return true
         default:
             return false
+        }
+    }
+
+    /// Files picked into a view, or the app open on its own, `app` (docs/weft-spec.md,
+    /// "Files"): each goes up as the composer's attachments do.
+    func viewFiles(message: String, view: String, app: String, _ a: WAct) {
+        let paths = a.value["paths"].array.compactMap(\.string)
+        for f in model.viewUpload(message: message, view: view, app: app, spec: a.value, paths: paths) { send(f) }
+    }
+
+    /// A view's files that are all up: its field shows them, and they're sent on as what
+    /// takes them says (`Model.viewGiven`).
+    func viewsGiven() {
+        let given = model.weft.given
+        guard !given.isEmpty else { return }
+        model.weft.given = []
+        for u in given {
+            WeftUi.give(u.spec["key"].text, node: u.spec["node"].text, files: u.files, local: u.local)
+            send(model.viewGiven(u))
         }
     }
 
