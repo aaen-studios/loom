@@ -444,7 +444,7 @@ pub fn source(name: String) -> str? {
             {s.defs.map((d, i) => (
               <row class="gap-2.5">
                 <text class="font-mono text-[13px] text-ink-3 tabular-nums">{i + 1}</text>
-                <text class="text-sm flex-1">{d}</text>
+                <text class="text-sm flex-1 min-w-0">{d}</text>
               </row>
             ))}
           </col>
