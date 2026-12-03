@@ -1886,6 +1886,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     loom.route_updates(cx);
                     loom.fetch();
                     loom.open_fetched(cx);
+                    loom.views_given(cx);
                     loom.views_waiting(cx);
                     // A sign-in page, in the person's own browser.
                     let mut to_browse = std::mem::take(&mut loom.model.to_browse);
@@ -22733,6 +22734,20 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
             }
             "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
+            // Files for a field or a box (docs/weft-spec.md, "Files"): asked for with
+            // the system's open dialog, or dropped on it, then uploaded and sent on.
+            "pick" => self.view_pick(message, view, act.value, cx),
+            "files" => {
+                let paths = match act.value.get("paths") {
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(std::path::PathBuf::from)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.view_files(message, view, act.value, paths, cx)
+            }
             // A filter or a sort, kept here; the instance sends the tree for it.
             "filter" | "sort" => {
                 if let Some(frame) = self.model.view_pick(message, view, &act.action, &act.value) {
@@ -22752,6 +22767,165 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.send(frame);
             }
         }
+    }
+
+    /// Asks the system for files for a view's field or box, as `spec` says what it
+    /// takes (`files_spec`), and sends them on (`view_files`). In the perf build, the
+    /// files listed one a line in the file `LOOM_ATTACH` names, as the composer's +
+    /// takes them, so it can be checked off screen.
+    fn view_pick(&mut self, message: &str, view: &str, spec: Value, cx: &mut Context<Self>) {
+        if let (true, Ok(list)) = (cfg!(feature = "perf"), std::env::var("LOOM_ATTACH")) {
+            let paths = std::fs::read_to_string(list)
+                .unwrap_or_default()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect();
+            self.view_files(message, view, spec, paths, cx);
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: spec.get("multiple") == Some(&Value::Bool(true)),
+            prompt: None,
+        });
+        let (message, view) = (message.to_string(), view.to_string());
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.view_files(&message, &view, spec, paths, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Files picked, dropped or pasted for a view's field or box: those it takes go up,
+    /// as the composer's do, and on to the view once they're all up (`views_given`).
+    fn view_files(
+        &mut self,
+        message: &str,
+        view: &str,
+        spec: Value,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let accept = spec
+            .get("accept")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let multiple = spec.get("multiple") != Some(&Value::Bool(false));
+        let taken = crate::weft::taken(&paths, &accept, multiple);
+        if taken.is_empty() {
+            if !paths.is_empty() {
+                self.model.notices.push(if accept.is_empty() {
+                    "Those files are over 25 MB.".to_string()
+                } else {
+                    format!("It takes {accept}, 25 MB at most.")
+                });
+                cx.notify();
+            }
+            return;
+        }
+        let paths = taken
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        for frame in self.model.view_upload(message, view, spec, paths) {
+            self.send(frame);
+        }
+    }
+
+    /// A view's files that are all up: its field shows them, and they're sent on as
+    /// what takes them says (`Model::view_given`).
+    fn views_given(&mut self, cx: &mut Context<Self>) {
+        for u in std::mem::take(&mut self.model.views_given) {
+            let key = u
+                .spec
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let node = u
+                .spec
+                .get("node")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::weft::draw::give(key, node, u.files(), u.local());
+            if let Some(frame) = self.model.view_given(&u) {
+                self.send(frame);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Ctrl+V after a press in a view that takes files: the files copied, or the
+    /// picture, go to the drop nearest the press, or the view's first (docs/weft-spec.md,
+    /// "Files"). Gives whether it took the paste.
+    fn paste_into_view(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((on_act, spec)) = crate::weft::draw::aim() else {
+            return false;
+        };
+        let Some(item) = cx.read_from_clipboard() else {
+            return false;
+        };
+        let go = move |paths: Vec<std::path::PathBuf>, cx: &mut App| {
+            let mut v = spec.clone();
+            v["paths"] = json!(paths
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>());
+            on_act(crate::weft::draw::Act::action("files", v, ""), cx);
+        };
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::ExternalPaths(paths) => {
+                    let paths = paths.paths().to_vec();
+                    // After this, as the view's acts go to the app.
+                    cx.defer(move |cx| go(paths, cx));
+                    return true;
+                }
+                ClipboardEntry::Image(image) => {
+                    let (format, raw) = (image.format, image.bytes.clone());
+                    let ext = match format {
+                        ImageFormat::Jpeg => "jpg",
+                        ImageFormat::Webp => "webp",
+                        ImageFormat::Gif => "gif",
+                        _ => "png",
+                    };
+                    let at = chrono::Local::now().format("%Y-%m-%d %H.%M.%S%.3f");
+                    let path = std::path::Path::new(&data_dir())
+                        .join("pasted")
+                        .join(at.to_string())
+                        .join(format!("image.{ext}"));
+                    let task = cx.background_executor().spawn(async move {
+                        let bytes = match format {
+                            ImageFormat::Jpeg
+                            | ImageFormat::Webp
+                            | ImageFormat::Gif
+                            | ImageFormat::Png => raw,
+                            _ => shell::to_png(&raw)?,
+                        };
+                        let dir = path.parent()?.to_path_buf();
+                        std::fs::create_dir_all(&dir)
+                            .and_then(|_| std::fs::write(&path, &bytes))
+                            .ok()?;
+                        Some(path)
+                    });
+                    cx.spawn(async move |_, cx| {
+                        if let Some(path) = task.await {
+                            cx.update(|cx| go(vec![path], cx));
+                        }
+                    })
+                    .detach();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// A view the person filtered changed under its filtered tree: that tree stays a
@@ -32311,8 +32485,22 @@ impl Render for Loom {
             // page's or a panel's web view, which kept it after a click into it, so the
             // composer took no typing until the window was opened again (LOO-472).
             .capture_any_mouse_down(|_, window, _| {
-                crate::panel::take_keys(crate::shell::hwnd(window))
+                crate::panel::take_keys(crate::shell::hwnd(window));
+                // No view takes a paste of files until one is pressed in, after this.
+                crate::weft::draw::disarm();
             })
+            // Ctrl+V after a press in a view that takes files gives it them, wherever the
+            // keyboard is (docs/weft-spec.md, "Files").
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let paste = k.key == "v"
+                    && (k.modifiers.control || k.modifiers.platform)
+                    && !k.modifiers.alt
+                    && !k.modifiers.shift;
+                if paste && this.paste_into_view(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // While a picture is open big, ← and → go between the chat's pictures, and + −
             // and 0 zoom it, before the composer can take them.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {

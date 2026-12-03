@@ -7316,6 +7316,53 @@ pub struct LinkAsk {
     pub expires: i64,
 }
 
+/// Files a person picked, dropped or pasted into a view, going up as the composer's
+/// do (`file.upload`): what takes them (a `files` act's spec: the view's `key`, the
+/// `node`, and where they go, `to`), each file's path here, and each once it's up,
+/// as the core gives it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewUpload {
+    pub message: String,
+    pub view: String,
+    pub spec: Value,
+    pub paths: Vec<String>,
+    pub got: Vec<Option<Value>>,
+    pub failed: usize,
+}
+
+impl ViewUpload {
+    /// The files that went up, as a view gets them: `{file, name, mime, size, w, h}`.
+    pub fn files(&self) -> Vec<Value> {
+        self.got
+            .iter()
+            .flatten()
+            .map(|f| {
+                let mut g = json!({"file": s(f, "file"), "name": s(f, "name"), "mime": s(f, "mime"), "size": f.get("size").and_then(Value::as_i64).unwrap_or(0)});
+                if let (Some(w), Some(h)) = (f.get("width").and_then(Value::as_i64), f.get("height").and_then(Value::as_i64)) {
+                    g["w"] = json!(w);
+                    g["h"] = json!(h);
+                }
+                g
+            })
+            .collect()
+    }
+
+    /// Each picture that went up, by its SHA-256, and its file here, which the field
+    /// draws small.
+    pub fn local(&self) -> Vec<(String, String)> {
+        self.got
+            .iter()
+            .zip(&self.paths)
+            .filter_map(|(f, path)| {
+                let f = f.as_ref()?;
+                s(f, "mime")
+                    .starts_with("image/")
+                    .then(|| (s(f, "file"), path.clone()))
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct Model {
     /// The person's own emoji, the suggestion row and the picker (src/emoji.rs).
@@ -7526,6 +7573,10 @@ pub struct Model {
     getting: HashMap<String, (String, bool)>,
     /// Files fetched to be opened, for the app to open.
     pub to_open: Vec<String>,
+    /// Files going up for a view (docs/weft-spec.md, "Files"), by their batch, and
+    /// those whose files are all up, for the app to give the view and send on.
+    view_uploads: HashMap<String, ViewUpload>,
+    pub views_given: Vec<ViewUpload>,
     /// What a view's script copied, from a press on this device (`view.copy`), for the
     /// app to put on the clipboard; and the file.get requests of pictures it copied.
     pub to_copy: Vec<Copied>,
@@ -12533,6 +12584,36 @@ impl Model {
     fn file_came(&mut self, f: &Value) {
         let id = s(f, "id");
         let error = f.get("error").map(|e| s(e, "message"));
+        // One of a view's files, up: once all of its batch are, the view has them.
+        if let Some((batch, at)) = id
+            .rsplit_once(':')
+            .filter(|(b, _)| self.view_uploads.contains_key(*b))
+        {
+            let at = at.parse::<usize>().unwrap_or(usize::MAX);
+            let batch = batch.to_string();
+            if let Some(u) = self.view_uploads.get_mut(&batch) {
+                match (f.get("file"), &error) {
+                    (Some(file), None) if at < u.got.len() => u.got[at] = Some(file.clone()),
+                    _ => u.failed += 1,
+                }
+                let done = u.got.iter().filter(|g| g.is_some()).count() + u.failed >= u.paths.len();
+                if done {
+                    if let Some(u) = self.view_uploads.remove(&batch) {
+                        if u.failed > 0 {
+                            self.notices.push(if u.failed == u.paths.len() {
+                                error.unwrap_or_else(|| "The files didn't go up.".into())
+                            } else {
+                                format!("{} of the files didn't go up.", u.failed)
+                            });
+                        }
+                        if u.got.iter().any(Option::is_some) {
+                            self.views_given.push(u);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Some(a) = self
             .attachments
             .iter_mut()
@@ -13892,6 +13973,88 @@ impl Model {
             ("view.action", args)
         };
         json!({"t": "cmd", "id": cmd, "name": name, "args": args})
+    }
+
+    /// Files the person picked, dropped or pasted into view `view` of `message`, for
+    /// what `spec` says takes them: each goes up as the composer's do, and once they're
+    /// all up, they're in `views_given`. The frames that send them.
+    pub fn view_upload(
+        &mut self,
+        message: &str,
+        view: &str,
+        spec: Value,
+        paths: Vec<String>,
+    ) -> Vec<Value> {
+        let batch = self.id("app.view.up");
+        let frames = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| json!({"t": "file.upload", "id": format!("{batch}:{i}"), "path": p}))
+            .collect();
+        let got = vec![None; paths.len()];
+        self.view_uploads.insert(
+            batch,
+            ViewUpload {
+                message: message.to_string(),
+                view: view.to_string(),
+                spec,
+                paths,
+                got,
+                failed: 0,
+            },
+        );
+        frames
+    }
+
+    /// What a view's files that are up are sent as (docs/weft-spec.md, "Files"), as
+    /// what takes them says: its logic's handler hears them (`view.event`), a field
+    /// the view keeps keeps them (`view.keep`), a box without a script sends its
+    /// action with them, to the agent (`view.action`) or as the person's answer
+    /// (`send`). A form's field holds them until the form is sent: nothing yet.
+    pub fn view_given(&mut self, u: &ViewUpload) -> Option<Value> {
+        let files = Value::Array(u.files());
+        let node = s(&u.spec, "node");
+        let (message, view) = (u.message.as_str(), u.view.as_str());
+        match crate::weft::FilesTo::of(u.spec.get("to").unwrap_or(&Value::Null))? {
+            crate::weft::FilesTo::Handler(h) => Some(self.view_action(
+                message,
+                view,
+                "event",
+                json!({"node": node, "handler": h, "value": files}),
+                "",
+            )),
+            crate::weft::FilesTo::Keep(k) => Some(self.view_action(
+                message,
+                view,
+                "keep",
+                json!({"name": k, "value": files}),
+                "",
+            )),
+            crate::weft::FilesTo::Form => None,
+            crate::weft::FilesTo::Action(a, value) if a == "agent" => {
+                let cmd = self.id("app.view_action");
+                Some(
+                    json!({"t": "cmd", "id": cmd, "name": "view.action", "args": {"message": message, "view": view, "action": a, "value": value, "node": node, "files": files}}),
+                )
+            }
+            crate::weft::FilesTo::Action(a, value) if a == "reply" => {
+                // Its words, or the files' names.
+                let words = match value.as_str().map(str::trim) {
+                    Some(w) if !w.is_empty() => w.to_string(),
+                    _ => u
+                        .files()
+                        .iter()
+                        .map(|f| s(f, "name"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                };
+                self.send_choice(
+                    &words,
+                    json!({"message": message, "view": view, "node": node, "files": files}),
+                )
+            }
+            crate::weft::FilesTo::Action(..) => None,
+        }
     }
 
     /// The person's Allow, or Not now, on a view's ask to read `host` (protocol.md,
@@ -18475,6 +18638,107 @@ mod tests {
             Some("The picture couldn't be made: the browser didn't start")
         );
         assert_eq!(m.to_copy.len(), 1);
+    }
+
+    #[test]
+    fn a_views_files_go_up_then_on_as_what_takes_them_says() {
+        let mut m = in_chat();
+        let spec = |to: Value| json!({"key": "msg_1-0", "node": "n2", "accept": "image/*", "multiple": true, "to": to});
+        // Each goes up as the composer's do.
+        let frames = m.view_upload(
+            "msg_1",
+            "split",
+            spec(json!({"handler": "h1"})),
+            vec!["C:/p/a.jpg".into(), "C:/p/b.csv".into()],
+        );
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            (&frames[0]["t"], &frames[1]["path"]),
+            (&json!("file.upload"), &json!("C:/p/b.csv"))
+        );
+        m.take(&json!({"t": "core.file", "id": frames[0]["id"], "file": {"file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "width": 4, "height": 3}}));
+        assert!(m.views_given.is_empty(), "not until they're all up");
+        m.take(&json!({"t": "core.file", "id": frames[1]["id"], "file": {"file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5}}));
+        let u = m.views_given.pop().unwrap();
+        assert!(m.attachments.is_empty(), "they aren't the composer's");
+        assert_eq!(
+            u.files(),
+            vec![
+                json!({"file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "w": 4, "h": 3}),
+                json!({"file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5})
+            ]
+        );
+        assert_eq!(
+            u.local(),
+            vec![("aa".to_string(), "C:/p/a.jpg".to_string())]
+        );
+        // A handler hears them; a kept field keeps them; a form's field holds them.
+        let f = m.view_given(&u).unwrap();
+        assert_eq!(
+            (
+                f["name"].as_str(),
+                &f["args"]["handler"],
+                &f["args"]["value"][1]["file"]
+            ),
+            (Some("view.event"), &json!("h1"), &json!("bb"))
+        );
+        let kept = ViewUpload {
+            spec: spec(json!({"keep": "photos"})),
+            ..u.clone()
+        };
+        let f = m.view_given(&kept).unwrap();
+        assert_eq!(
+            (f["name"].as_str(), &f["args"]["name"]),
+            (Some("view.keep"), &json!("photos"))
+        );
+        assert_eq!(
+            m.view_given(&ViewUpload {
+                spec: spec(json!({"form": true})),
+                ..u.clone()
+            }),
+            None
+        );
+        // A box without a script sends its action with them: to the agent, or as the answer.
+        let f = m
+            .view_given(&ViewUpload {
+                spec: spec(json!({"action": "agent", "value": "the export"})),
+                ..u.clone()
+            })
+            .unwrap();
+        assert_eq!(f["name"], "view.action");
+        assert_eq!(
+            (
+                &f["args"]["node"],
+                &f["args"]["value"],
+                f["args"]["files"].as_array().map(Vec::len)
+            ),
+            (&json!("n2"), &json!("the export"), Some(2))
+        );
+        let f = m
+            .view_given(&ViewUpload {
+                spec: spec(json!({"action": "reply", "value": null})),
+                ..u.clone()
+            })
+            .unwrap();
+        assert_eq!(
+            (f["t"].as_str(), f["text"].as_str()),
+            (Some("send"), Some("a.jpg, b.csv"))
+        );
+        assert_eq!(f["answer"]["files"][0]["file"], "aa");
+        // One that didn't go up says so, and the rest still go.
+        let frames = m.view_upload(
+            "msg_1",
+            "split",
+            spec(json!({"form": true})),
+            vec!["C:/p/a.jpg".into(), "C:/p/c.jpg".into()],
+        );
+        m.take(&json!({"t": "core.file", "id": frames[0]["id"], "error": {"message": "too big"}}));
+        m.take(&json!({"t": "core.file", "id": frames[1]["id"], "file": {"file": "cc", "name": "c.jpg", "mime": "image/jpeg", "size": 9}}));
+        assert_eq!(m.views_given.pop().map(|u| u.files().len()), Some(1));
+        assert_eq!(
+            m.notices.last().map(String::as_str),
+            Some("1 of the files didn't go up.")
+        );
     }
 
     #[test]
