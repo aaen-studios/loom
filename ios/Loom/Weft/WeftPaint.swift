@@ -708,7 +708,11 @@ struct WChartPlot: View {
             if left + bw > size.width { left = anchorX - 10 - bw }
             left = max(left, 0)
             var top = max(2, min(tipTop, y0 + h - bh))
-            if let row { (left, top) = WPlot.tipAcross(row, bw, bh, size.width, size.height, anchorX) }
+            if let row {
+                let at = WPlot.tipAcross(row, bw, bh, size.width, size.height, anchorX)
+                left = at.0
+                top = at.1
+            }
             let box = CGRect(x: left, y: top, width: bw, height: bh)
             g.fill(RoundedRectangle(cornerRadius: 8).path(in: box), with: .color(P.raised))
             g.stroke(RoundedRectangle(cornerRadius: 8).path(in: box.insetBy(dx: 0.5, dy: 0.5)), with: .color(P.line), lineWidth: 1)

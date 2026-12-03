@@ -316,7 +316,7 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 | `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…, or `{prefix, suffix, decimals}`), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time` (a time of day), `duration` (seconds as `m:ss`, or `h:mm:ss` from an hour up, with ticks a whole number of seconds, minutes or hours apart)), `goal` (a line across at a value, with its label), `labels` (each bar's or slice's value on it) | How it's drawn |
 
 - **The instance works the chart out**: it checks the fields exist, sorts dates, picks nice ticks and their words, sets the domain, and gives each point and bar its place from 0 to 1. The apps draw lines, bars and words where it says, at their size, so every app draws the same chart, and a chart is cheap to redraw.
-- **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x.
+- **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x. Bars across have a line along the row, and the tip goes under the row where it fits, else over it, else beside the bars' end, so it never covers the bar it's for.
 - **A chart is as wide as its place** and as tall as its class says (`h-48`), 200 px otherwise. A `sparkline` is 32 px tall by default.
 - **Up to 12 series and 2,000 points**; past that the instance refuses it and says to sum the data first.
 
