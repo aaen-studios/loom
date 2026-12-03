@@ -1,0 +1,46 @@
+module shared.space
+
+// Sizes on the disk, as the server's and the app's clean-ups say them (PLAN.md,
+// "Room on the disk"): in decimal units, as `df -h --si` and the system's own
+// disk settings count them, with one decimal from GB up.
+
+/// `n` bytes, as a person reads them: "1.6 GB", "376 MB", "12 KB".
+pub fn size_text(n: i64) -> String {
+    if n >= 1000000000 {
+        let tenths = (n + 50000000) / 100000000
+        return "{tenths / 10}.{tenths % 10} GB"
+    }
+    if n >= 1000000 { return "{(n + 500000) / 1000000} MB" }
+    if n >= 1000 { return "{(n + 500) / 1000} KB" }
+    return "{if n > 0 { n } else { 0 }} bytes"
+}
+
+/// Whether `s` is a release's version: three numbers, as "0.6.1", maybe with a
+/// `-` part after, as "0.7.0-beta.1".
+pub fn is_version(s: String) -> bool {
+    let (nums, _) = s.split_once("-") ?? (s.copy(), String())
+    let parts = nums.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.len() == 0 { return false }
+        for c in p.chars() {
+            if c < '0' or c > '9' { return false }
+        }
+    }
+    return true
+}
+
+@test
+fn sizes_read_as_a_person_says_them() {
+    assert(size_text(1650000000) == "1.7 GB")
+    assert(size_text(25000000000) == "25.0 GB")
+    assert(size_text(376000000) == "376 MB")
+    assert(size_text(12400) == "12 KB")
+    assert(size_text(0) == "0 bytes")
+}
+
+@test
+fn versions_are_told_from_other_names() {
+    assert(is_version(String("0.6.1")) and is_version(String("0.7.0-beta.1")) and is_version(String("10.20.30")))
+    assert(not is_version(String("latest")) and not is_version(String("0.6")) and not is_version(String("a.b.c")) and not is_version(String("failed.json")))
+}

@@ -167,7 +167,7 @@ impl Runtime {
         return c
     }
 
-    fn output(self, args: List<String>) -> (bool, String, String) {
+    pub fn output(self, args: List<String>) -> (bool, String, String) {
         return match self.command().args(args).output() {
             ok(o) => (o.status.success(), o.text().trim().copy(), o.error_text().trim().copy()),
             err(e) => (false, String(), "{e}"),
