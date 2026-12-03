@@ -211,7 +211,7 @@ function view() {
     if (typeof type === "function") return type({ ...p, children: kids.length === 1 ? kids[0] : kids });
     const a = {};
     for (const [k, v] of Object.entries(p)) {
-      if (k === "key" || k === "ref" || k === "children" || v === undefined) continue;
+      if (k === "ref" || k === "children" || v === undefined) continue;
       if (type === "canvas" && k === "draw" && typeof v === "function") {
         a[k] = plain(record(v));
       } else if (typeof v === "function") {
