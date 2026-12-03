@@ -88,6 +88,10 @@ impl Shift {
     }
 }
 
+/// Where each node a drag needs is on the screen, by node, which its nodes note as
+/// they're drawn.
+pub(super) type Spots = HashMap<String, Rc<Cell<Bounds<Pixels>>>>;
+
 /// A view's drags, in its `Ui`.
 #[derive(Default)]
 pub(super) struct State {
@@ -97,7 +101,7 @@ pub(super) struct State {
     settle: Option<Settle>,
     /// Where each node that drags, each sortable's child and each box that takes a group
     /// is on the screen, as drawn last.
-    spots: HashMap<String, Rc<Cell<Bounds<Pixels>>>>,
+    spots: Spots,
     /// The boxes that take a group, by id, as drawn last: the group, and where what's
     /// dropped on it goes.
     takes: HashMap<String, String>,
@@ -157,10 +161,7 @@ pub(super) fn ready(
     ui: &Entity<Ui>,
     tree: &Node,
     cx: &mut App,
-) -> (
-    HashMap<String, Grab>,
-    Rc<HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
-) {
+) -> (HashMap<String, Grab>, Rc<Spots>) {
     let found = grabs(tree);
     let mut takes = Vec::new();
     each(tree, &mut |n| {

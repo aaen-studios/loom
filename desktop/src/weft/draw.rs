@@ -891,7 +891,7 @@ struct Draw {
     /// What lifts in it, by node, and where each node that drags or takes a drop is,
     /// as drawn last.
     grabs: Rc<HashMap<String, drag::Grab>>,
-    spots: Rc<HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
+    spots: Rc<drag::Spots>,
 }
 
 impl RenderOnce for WeftView {

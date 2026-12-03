@@ -1740,7 +1740,7 @@ enum WSortTo: Equatable, Sendable {
 
     /// The act for its children's new order, from place `from` to place `to`.
     func act(_ box: String, from: Int, to: Int) -> WAct {
-        let value: JSON = ["from": .int(from), "to": .int(to)]
+        let value: JSON = ["from": JSON(from), "to": JSON(to)]
         switch self {
         case .handler(let h): return .event(box, h, value)
         case .rows: return WAct(action: "rows", value: value, node: box)
