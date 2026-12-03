@@ -594,9 +594,10 @@ export function play(app: HTMLElement) {
 	// A message's ⋯ by its corner opens its menu: Reply, Copy, Pin or Unpin, Branch from here,
 	// Make a card… and, after a line, Delete, which goes at once and leaves a quiet mark where it
 	// was (PLAN.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
-	// in it opens the same menu with the view's own items first, Copy as picture and Save as
-	// picture…, then a line (view_menu.rs), and a live view's controls before those, then a line.
-	// Branch from here, Make a card… and the view's picture items only close it here.
+	// in it opens the same menu with the view's own items first, Copy as picture, Save as
+	// picture… and Save as app…, then a line (view_menu.rs), and a live view's controls before
+	// those, then a line. Branch from here, Make a card… and the view's picture and app items
+	// only close it here.
 	let menu: HTMLElement | null = null;
 	const unmenu = () => {
 		menu?.remove();
