@@ -13623,7 +13623,7 @@ impl Instance {
         i.next_space += 1
         let n = i.next_space
         let job = i.space_job(n, free) else {
-            return Answer.Value(Obj.new().j("images", Json.Array(List<Json>())).i("total", 0).done())
+            return Answer.Value(merge(Obj.new().j("images", Json.Array(List<Json>())).i("total", 0).done(), space.disk_json(i.data.copy())))
         }
         let w = i.update_waiter.copy() else return Answer.Refused(String("not_here"), String("Free up space from the app."))
         i.update_waiter = none
@@ -13661,7 +13661,8 @@ impl Instance {
             return
         }
         if let c = b.cleaned.copy() { space.log(space.told(c)) }
-        i.answer_cmd(w, Answer.Value(space.plan_json(b)))
+        let said = merge(space.plan_json(b), space.disk_json(i.data.copy()))
+        i.answer_cmd(w, Answer.Value(said))
     }
 
     // Runs the store has running that the loop no longer does: those an update

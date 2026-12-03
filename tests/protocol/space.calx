@@ -102,6 +102,7 @@ fn main() ! Error {
     let listed = "{at(plan.copy(), "images")}"
     try check(listed.contains("ghcr.io/aaen-studios/loom:0.5.3") and listed.contains(#""size":1200000000"#) and not listed.contains("debian:12") and not listed.contains("loom:0.6.1\"") and not listed.contains("loom-computer:0.6.1\""), "instance.space says what would go, with sizes")
     try check((int_at(plan.copy(), "total") ?? 0) == 1200000000 + 1300000000 + 1300000000 + 1600000000 + 2400000000 + 2700000000, "and the room it would free, counting an image once its every name goes")
+    try check((int_at(plan.copy(), "disk_total") ?? 0) > 0 and (int_at(plan.copy(), "disk_free") ?? -1) >= 0, "with the server disk's size and what's free on it, for the bar")
     try check(images_left(state.copy()) == vps_images(), "and changes nothing")
     let freed = try app.cmd("s_2", "instance.space", Obj.new().b("free", true).done())
     let v = at(freed, "value")

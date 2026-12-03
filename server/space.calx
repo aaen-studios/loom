@@ -245,6 +245,14 @@ pub fn clean(rt: Runtime, f: Found, gone: List<Image>) -> Cleaned {
     return Cleaned { removed: removed, refused: refused, freed: freed }
 }
 
+/// The disk that holds `path`, the instance's data folder, as the app shows it: how
+/// much is free and how big it is, in bytes; nothing where it can't be told.
+pub fn disk_json(path: String) -> Json {
+    return match unsafe { fs.disk_usage(path) } {
+        ok(d) => Obj.new().i("disk_free", i64.wrap(d.available)).i("disk_total", i64.wrap(d.total)).done(),
+        err(_) => Obj.new().done(),
+    }
+}
 /// The line for the log, and the app, after a clean-up.
 pub fn told(c: Cleaned) -> String {
     if c.removed.len() == 0 { return String("loom: no old images to remove") }
@@ -319,7 +327,6 @@ pub fn plan_json(b: Back) -> Json {
         items.push(Obj.new().s("name", im.name.copy()).i("size", im.size).done())
     }
     var o = Obj.new().j("images", Json.Array(items)).i("total", b.total)
-    if b.disk >= 0 { o = o.i("disk_free", b.disk) }
     if let c = b.cleaned {
         o = o.j("removed", Json.Array(c.removed.map(|n| Json.Str(n.copy())))).i("freed", c.freed)
         if c.refused.len() > 0 { o = o.j("refused", Json.Array(c.refused.map(|n| Json.Str(n.copy())))) }
