@@ -14525,8 +14525,8 @@
            ],
            [
             "L",
-            111.789,
-            81.293
+            151.976,
+            82.872
            ]
           ],
           "stroke": "@ink",
@@ -14543,8 +14543,8 @@
            ],
            [
             "L",
-            198.088,
-            168.053
+            66.657,
+            84.484
            ]
           ],
           "stroke": "@ink",
@@ -14556,13 +14556,13 @@
           "d": [
            [
             "M",
-            142.044,
-            143.377
+            133.773,
+            147.6
            ],
            [
             "L",
-            69.778,
-            63.117
+            111.134,
+            42
            ]
           ],
           "stroke": "@accent",
@@ -15994,7 +15994,7 @@
           },
           "runs": [
            {
-            "text": "2"
+            "text": "1"
            }
           ]
          },
@@ -16048,7 +16048,7 @@
           },
           "runs": [
            {
-            "text": "0"
+            "text": "23"
            }
           ]
          },
@@ -16102,7 +16102,7 @@
           },
           "runs": [
            {
-            "text": "40"
+            "text": "9"
            }
           ]
          },
@@ -16156,7 +16156,7 @@
           },
           "runs": [
            {
-            "text": "6"
+            "text": "1"
            }
           ]
          },
@@ -16182,7 +16182,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796293193014
+    "now": 1796298658160
    }
   }
  },
@@ -53840,14 +53840,16 @@
  {
   "name": "pixel-art",
   "view": {
-   "v": 1,
+   "v": 2,
    "title": "Pixel art",
    "width": "fit",
-   "actions": [],
+   "actions": [
+    "export"
+   ],
    "logic": true,
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"Pixel art\" width=\"fit\">\n<script>\n  const W = 11, H = 10, CELL = 24\n  const SWATCHES = [\"#e893c9\", \"#f29286\", \"#e8d27a\", \"#74d6a6\", \"#7cc8f0\"]\n  export const state = { cells: Array<string>(W * H).fill(\"\"), color: SWATCHES[0] }\n\n  // A press or a drag paints the cell under it, in the canvas's own space.\n  function paint(p: { x: number, y: number }) {\n    const x = Math.floor(p.x / CELL), y = Math.floor(p.y / CELL)\n    if (x < 0 || y < 0 || x >= W || y >= H) return\n    state.cells[y * W + x] = state.color\n  }\n\n  export default function View() {\n    return (\n      <col class=\"w-[300px] gap-3.5 p-[18px] rounded-2xl border border-line bg-raised\">\n        <canvas class=\"w-[262px]\" viewBox=\"0 0 262 238\" onPointerDown={paint} onPointerMove={paint}\n          draw={state.cells.map((c, i) => ({ op: \"rect\", x: (i % W) * CELL, y: Math.floor(i / W) * CELL, w: 22, h: 22, r: 4, fill: c || \"raised-2\" }))} />\n        <row class=\"gap-3 items-center\">\n          {SWATCHES.map((c) => (\n            <box class={c === state.color ? \"size-[26px] rounded-full ring-2 ring-ink ring-offset-2\" : \"size-[26px] rounded-full\"}\n              style={{ background: c }} onClick={() => (state.color = c)} />\n          ))}\n        </row>\n        <row class=\"gap-3 items-center\">\n          <input type=\"color\" value={state.color} onInput={(v: string) => (state.color = v)} />\n          <spacer />\n          <button variant=\"ghost\" onClick={() => state.cells.fill(\"\")}>Clear</button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "source": "<view title=\"Pixel art\" width=\"fit\" actions=\"export\">\n<script>\n  const W = 11, H = 10, CELL = 24\n  const SWATCHES = [\"#e893c9\", \"#f29286\", \"#e8d27a\", \"#74d6a6\", \"#7cc8f0\"]\n  export const state = { cells: Array<string>(W * H).fill(\"\"), color: SWATCHES[0], saved: false }\n\n  // A press or a drag paints the cell under it, in the canvas's own space.\n  function paint(p: { x: number, y: number }) {\n    const x = Math.floor(p.x / CELL), y = Math.floor(p.y / CELL)\n    if (x < 0 || y < 0 || x >= W || y >= H) return\n    state.cells[y * W + x] = state.color\n    state.saved = false\n  }\n\n  // The art alone, a pixel a cell and a clear cell clear: what Export keeps.\n  function art(g: any) {\n    const rgba = new Uint8Array(W * H * 4)\n    state.cells.forEach((c, i) => {\n      if (c) rgba.set([parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16), 255], i * 4)\n    })\n    g.pixels(0, 0, W, H, W, H, null, rgba)\n  }\n\n  async function save() {\n    await act(\"export\", { node: \"art\", name: \"pixel art\", scale: 24 })\n    state.saved = true\n  }\n\n  export default function View() {\n    return (\n      <col class=\"w-[300px] gap-3.5 p-[18px] rounded-2xl border border-line bg-raised\">\n        <canvas class=\"w-[262px]\" viewBox=\"0 0 262 238\" onPointerDown={paint} onPointerMove={paint}\n          draw={state.cells.map((c, i) => ({ op: \"rect\", x: (i % W) * CELL, y: Math.floor(i / W) * CELL, w: 22, h: 22, r: 4, fill: c || \"raised-2\" }))} />\n        <row class=\"gap-3 items-center\">\n          {SWATCHES.map((c) => (\n            <box class={c === state.color ? \"size-[26px] rounded-full ring-2 ring-ink ring-offset-2\" : \"size-[26px] rounded-full\"}\n              style={{ background: c }} onClick={() => (state.color = c)} />\n          ))}\n        </row>\n        <row class=\"gap-2 items-center\">\n          <input type=\"color\" value={state.color} onInput={(v: string) => (state.color = v)} />\n          <spacer />\n          <canvas id=\"art\" class=\"w-[33px] h-[30px] mr-1\" viewBox=\"0 0 11 10\" draw={art} />\n          <button variant=\"ghost\" onClick={() => { state.cells.fill(\"\"); state.saved = false }}>Clear</button>\n          <button onClick={save}>{state.saved ? \"Saved\" : \"Export\"}</button>\n        </row>\n      </col>\n    )\n  }\n</script>\n</view>\n",
    "tree": {
     "t": "box",
     "id": "n0",
@@ -61739,40 +61741,15 @@
          "dir": "row",
          "align": "center",
          "gap": [
-          12,
-          12
+          8,
+          8
          ]
         },
         "c": [
          {
           "t": "input",
           "id": "n10",
-          "s": {
-           "h": 34,
-           "fg": "@ink",
-           "size": 13,
-           "lh": 1.45,
-           "p": [
-            0,
-            12,
-            0,
-            12
-           ],
-           "bw": [
-            1,
-            1,
-            1,
-            1
-           ],
-           "r": [
-            8,
-            8,
-            8,
-            8
-           ],
-           "bc": "@line-strong",
-           "bg": "@bg"
-          },
+          "s": {},
           "kind": "color",
           "value": "#e893c9",
           "on": "h7"
@@ -61788,8 +61765,41 @@
           "c": []
          },
          {
-          "t": "text",
+          "t": "draw",
           "id": "n12",
+          "s": {
+           "w": 33,
+           "h": 30,
+           "m": [
+            0,
+            4,
+            0,
+            0
+           ]
+          },
+          "vb": [
+           0,
+           0,
+           11,
+           10
+          ],
+          "ops": [
+           {
+            "op": "pixels",
+            "x": 0,
+            "y": 0,
+            "w": 11,
+            "h": 10,
+            "cols": 11,
+            "rows": 10,
+            "rgba": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+           }
+          ],
+          "ref": "art"
+         },
+         {
+          "t": "text",
+          "id": "n13",
           "s": {
            "display": "flex",
            "align": "center",
@@ -61843,6 +61853,72 @@
           ],
           "press": {
            "handler": "h8"
+          }
+         },
+         {
+          "t": "text",
+          "id": "n14",
+          "s": {
+           "display": "flex",
+           "align": "center",
+           "justify": "center",
+           "shrink": 0,
+           "h": 34,
+           "fg": "@ink",
+           "size": 13,
+           "weight": 500,
+           "lh": 1.45,
+           "gap": [
+            6,
+            6
+           ],
+           "p": [
+            0,
+            12,
+            0,
+            12
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            8,
+            8,
+            8,
+            8
+           ],
+           "bc": "@line-strong",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "colors"
+            ],
+            "ms": 150,
+            "ease": "in-out",
+            "delay": 0
+           }
+          },
+          "v": {
+           "disabled": {
+            "opacity": 0.5
+           },
+           "hover": {
+            "bg": "@hover"
+           },
+           "pressed": {
+            "bg": "@active"
+           }
+          },
+          "runs": [
+           {
+            "text": "Export"
+           }
+          ],
+          "press": {
+           "handler": "h9"
           }
          }
         ]
@@ -61964,7 +62040,8 @@
      "",
      ""
     ],
-    "color": "#e893c9"
+    "color": "#e893c9",
+    "saved": false
    }
   }
  },
@@ -68088,9 +68165,9 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-03T11:00:00+01:00",
+      "time": "2026-12-03T12:00:00+01:00",
       "day": "Thursday",
-      "hour": 11,
+      "hour": 12,
       "temp": -4.0,
       "feels": -9.2,
       "precip": 0.0,
@@ -68103,26 +68180,11 @@
       "now": true
      },
      {
-      "time": "2026-12-03T12:00:00+01:00",
-      "day": "Thursday",
-      "hour": 12,
-      "temp": -5.0,
-      "feels": -10.4,
-      "precip": 0.0,
-      "snow": 0.0,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 40,
-      "symbol": "cloudy",
-      "icon": "cloud",
-      "now": false
-     },
-     {
       "time": "2026-12-03T13:00:00+01:00",
       "day": "Thursday",
       "hour": 13,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68136,8 +68198,8 @@
       "time": "2026-12-03T14:00:00+01:00",
       "day": "Thursday",
       "hour": 14,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68151,8 +68213,8 @@
       "time": "2026-12-03T15:00:00+01:00",
       "day": "Thursday",
       "hour": 15,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68166,8 +68228,8 @@
       "time": "2026-12-03T16:00:00+01:00",
       "day": "Thursday",
       "hour": 16,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68181,8 +68243,8 @@
       "time": "2026-12-03T17:00:00+01:00",
       "day": "Thursday",
       "hour": 17,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68196,8 +68258,8 @@
       "time": "2026-12-03T18:00:00+01:00",
       "day": "Thursday",
       "hour": 18,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68211,8 +68273,8 @@
       "time": "2026-12-03T19:00:00+01:00",
       "day": "Thursday",
       "hour": 19,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68226,8 +68288,8 @@
       "time": "2026-12-03T20:00:00+01:00",
       "day": "Thursday",
       "hour": 20,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68241,8 +68303,8 @@
       "time": "2026-12-03T21:00:00+01:00",
       "day": "Thursday",
       "hour": 21,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68256,8 +68318,8 @@
       "time": "2026-12-03T22:00:00+01:00",
       "day": "Thursday",
       "hour": 22,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68271,8 +68333,8 @@
       "time": "2026-12-03T23:00:00+01:00",
       "day": "Thursday",
       "hour": 23,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68286,8 +68348,8 @@
       "time": "2026-12-04T00:00:00+01:00",
       "day": "Friday",
       "hour": 0,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68301,8 +68363,8 @@
       "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
       "hour": 1,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68316,8 +68378,8 @@
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68331,8 +68393,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68346,8 +68408,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68361,8 +68423,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68376,8 +68438,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68391,8 +68453,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68406,8 +68468,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68421,8 +68483,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68436,8 +68498,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68451,8 +68513,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68466,8 +68528,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68481,8 +68543,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68496,8 +68558,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68511,8 +68573,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68526,8 +68588,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68541,8 +68603,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68556,8 +68618,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68571,8 +68633,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68586,8 +68648,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68601,8 +68663,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -68616,8 +68678,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68631,8 +68693,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68646,8 +68708,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68661,8 +68723,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68676,8 +68738,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68691,8 +68753,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68706,8 +68768,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68721,8 +68783,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68736,8 +68798,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68751,8 +68813,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68766,8 +68828,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68781,8 +68843,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -68796,6 +68858,21 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "cloudy",
+      "icon": "cloud",
+      "now": false
+     },
+     {
+      "time": "2026-12-05T11:00:00+01:00",
+      "day": "Saturday",
+      "hour": 11,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 0.0,
@@ -69041,7 +69118,7 @@
             },
             "runs": [
              {
-              "text": "14"
+              "text": "15"
              }
             ]
            },
@@ -69266,7 +69343,7 @@
             },
             "runs": [
              {
-              "text": "17"
+              "text": "18"
              }
             ]
            },
@@ -69491,7 +69568,7 @@
             },
             "runs": [
              {
-              "text": "20"
+              "text": "21"
              }
             ]
            },
@@ -69716,7 +69793,7 @@
             },
             "runs": [
              {
-              "text": "23"
+              "text": "00"
              }
             ]
            },
