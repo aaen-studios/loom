@@ -250,6 +250,9 @@ final class WeftUi {
     /// The pointer's moves and hovers, paced by handler and finger, with the node each
     /// came from.
     @ObservationIgnored var pacers: [String: (node: String, handler: String, t: WThrottle)] = [:]
+    /// The presses held now on the view's nodes with pointer handlers: its hovers stay
+    /// quiet while one is, as the desktop's and the web's do.
+    @ObservationIgnored var pressing = 0
     /// The node with key handlers the keys go to, once it was touched, and how deep in
     /// the tree it is, so a touch goes to the deepest.
     @ObservationIgnored var keyTo: (id: String, depth: Int, at: Date)?
@@ -350,6 +353,18 @@ final class WeftUi {
             }
         case .held: break
         }
+    }
+
+    /// A press on a node with pointer handlers held (`down`) or let go.
+    func press(_ down: Bool) {
+        pressing = max(0, pressing + (down ? 1 : -1))
+    }
+
+    /// The pointer over a node with a hover handler, or leaving it (`value` nil), unless a
+    /// press on the view is held, as an iPad's trackpad drag that leaves the node is.
+    func hover(_ node: String, _ handler: String, _ value: JSON?) {
+        if pressing > 0 { return }
+        if let value { soon(node, handler, value) } else { now(node, handler, .null) }
     }
 
     /// What goes at once, a press, a letting go or a key, after the moves before it.
