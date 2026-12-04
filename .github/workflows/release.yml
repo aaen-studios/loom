@@ -7,6 +7,11 @@ name: release
 # manifest.json naming each with its SHA-256, signed with the release key
 # (scripts/release.calx). The desktop apps, the installer and `loom update`
 # take only what that signature covers.
+#
+# A tag publishes only once the full run (full.yml: every job on every platform) is
+# green on its exact commit: `gate` waits for one that's running, and with none this
+# release runs it itself (`full`). The builds go on beside it; publishing waits.
+# docs/releasing.md has how to cut one.
 
 on:
   push:
@@ -26,6 +31,60 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
+  # Whether the full run passed on this commit: green, and it's done; running, and it
+  # waits for it; failed, and the release stops; none, and `full` runs it here.
+  gate:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          while true; do
+            runs="$(gh run list --workflow full.yml --commit "$SHA" --limit 50 --json databaseId,status,conclusion,url)"
+            green="$(echo "$runs" | jq -r '[.[] | select(.conclusion == "success")][0].url // empty')"
+            if [ -n "$green" ]; then
+              echo "The full run on $SHA is green: $green"
+              echo run=false >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if echo "$runs" | jq -e 'any(.[]; .status != "completed")' > /dev/null; then
+              echo "Waiting for the full run on $SHA to finish"
+              sleep 60
+              continue
+            fi
+            failed="$(echo "$runs" | jq -r '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out")][0].url // empty')"
+            if [ -n "$failed" ]; then
+              echo "::error::The full run on $SHA failed ($failed), so this release doesn't publish. Fix it, or re-run that run's failed jobs, then re-run this release's failed jobs."
+              exit 1
+            fi
+            echo "No full run on $SHA, so this release runs one"
+            echo run=true >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+
+  # The full run, for a tag that has none: ci.yml with `full`, as full.yml runs it.
+  full:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+
   desktop:
     runs-on: windows-latest
     steps:
@@ -47,7 +106,7 @@ jobs:
       - name: Rust
         run: rustup update stable && rustup default stable
 
-      # What main's ci built as a release does (ci.yml, desktop-release), so only what
+      # What the nightly full run on main built as a release does (ci.yml, desktop-release), so only what
       # changed since is built again.
       - uses: ./.github/actions/cargo
         with:
@@ -107,7 +166,7 @@ jobs:
       - name: Rust
         run: rustup update stable && rustup default stable
 
-      # What main's ci built for the Mac, a release build among it (ci.yml, desktop-macos).
+      # What the nightly full run on main built for the Mac, a release build among it (ci.yml, desktop-macos).
       - uses: ./.github/actions/cargo
         with:
           job: desktop-macos
@@ -155,7 +214,7 @@ jobs:
       - name: Rust
         run: rustup update stable && rustup default stable
 
-      # What main's ci built for Linux, a release build among it (ci.yml, desktop-linux).
+      # What the nightly full run on main built for Linux, a release build among it (ci.yml, desktop-linux).
       - uses: ./.github/actions/cargo
         with:
           job: desktop-linux
@@ -244,8 +303,13 @@ jobs:
           path: dist/
 
   publish:
-    needs: [desktop, desktop-macos, desktop-linux, server]
-    if: github.ref_type == 'tag'
+    needs: [gate, full, desktop, desktop-macos, desktop-linux, server]
+    # Every build, and the full run green on this commit, before or here.
+    if: >-
+      always() && github.ref_type == 'tag' && needs.gate.result == 'success'
+      && (needs.full.result == 'success' || needs.full.result == 'skipped')
+      && needs.desktop.result == 'success' && needs.desktop-macos.result == 'success'
+      && needs.desktop-linux.result == 'success' && needs.server.result == 'success'
     runs-on: ubuntu-latest
     # Reading the release's pull requests and issues, for its credits.
     permissions:
@@ -347,7 +411,10 @@ jobs:
   # The Docker image, on GitHub's registry: ghcr.io/<owner>/loom, tagged with the
   # version, and latest for a release that isn't a pre-release.
   image:
-    if: github.ref_type == 'tag'
+    needs: [gate, full]
+    if: >-
+      always() && github.ref_type == 'tag' && needs.gate.result == 'success'
+      && (needs.full.result == 'success' || needs.full.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -398,6 +465,11 @@ jobs:
   # Containerfile in server/computer/ on an x86-64 and an arm64 runner, and pushed by
   # digest alone; computer-image tags them. A dry run builds them and pushes nothing.
   computer:
+    needs: [gate, full]
+    # A tag pushes them only once the full run is green; a dry run builds them.
+    if: >-
+      always() && (github.ref_type != 'tag' || (needs.gate.result == 'success'
+      && (needs.full.result == 'success' || needs.full.result == 'skipped')))
     strategy:
       fail-fast: false
       matrix:
