@@ -94,7 +94,9 @@ pub const SCRIPT: str = ###"
 :root{${vars("light")}}
 @media (prefers-color-scheme: dark){:root:not([data-loom-theme="light"]){${vars("dark")}}}
 :root[data-loom-theme="dark"]{${vars("dark")}}
-.weft-view{--weft-accent:var(--weft-periwinkle);position:relative;font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55;color:var(--ink);text-align:left;min-width:0;overflow-wrap:break-word}
+.weft-view{--weft-accent:var(--weft-periwinkle);position:relative;font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55;color:var(--ink);text-align:left;min-width:0;overflow-wrap:break-word;-webkit-user-select:text;user-select:text}
+.weft-view [data-weft-control],.weft-view .weft-b{-webkit-user-select:none;user-select:none}
+.weft-view input,.weft-view textarea{-webkit-user-select:text;user-select:text}
 .weft-view,.weft-view *,.weft-view *::before,.weft-view *::after{box-sizing:border-box}
 .weft-view ::placeholder{color:var(--ink-3);opacity:1}
 .weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
@@ -626,6 +628,9 @@ pub const SCRIPT: str = ###"
       el.setAttribute("aria-invalid", "true");
     }
     stateRules(n, states, cx);
+    // Words a press on is the control's aren't words to select, as a button's aren't
+    // (docs/weft-spec.md, "Selecting and copying").
+    if (presses(n)) el.setAttribute("data-weft-control", "");
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
     if (n.drop && typeof n.drop === "object") {
@@ -682,6 +687,43 @@ pub const SCRIPT: str = ###"
       cx.after.push(() => el.querySelectorAll("path").forEach((p) => p.setAttribute("pathLength", "1")));
     }
     return el;
+  }
+
+  // Whether a press on `n` does something, or a drag from it lifts it: a button, a box
+  // with an action, a sound or particles, pointer handlers, a menu it opens, files it
+  // picks, a cell it changes, something that drags, or a switch. A field selects its own
+  // words as a browser has it, which the CSS keeps so. A sortable's children lift too
+  // (`sortable`).
+  function presses(n) {
+    const obj = (v) => !!v && typeof v === "object";
+    return obj(n.press) || obj(n.fx) || obj(n.ptr) || obj(n.drop) || obj(n.edit) || obj(n.drag) || (obj(n.menu) && n.menu.on !== "context") || n.t === "toggle";
+  }
+
+  // What a copy of a selection in a view puts on the clipboard: the words alone, as
+  // plain text, with no markup, no spaces left at the ends of its lines and no empty
+  // lines before or after it (docs/weft-spec.md, "Selecting and copying").
+  function plainWords(s) {
+    const lines = String(s).replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
+    const out = [];
+    for (const l of lines) if (l || (out.length && out[out.length - 1])) out.push(l);
+    while (out.length && !out[out.length - 1]) out.pop();
+    return out.join("\n");
+  }
+
+  // A copy of words selected in a view: plain text only, never the page's markup, so it
+  // pastes as words wherever it goes. A copy from a field, or of a selection that isn't
+  // all in one view, is the browser's.
+  function copyPlain(e) {
+    const sel = document.getSelection ? document.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+    const at = e.target && e.target.nodeType === 1 ? e.target : null;
+    if (at && (at.closest("input,textarea,select,[contenteditable]") || at.isContentEditable)) return;
+    const common = sel.getRangeAt(0).commonAncestorContainer;
+    const host = common && (common.nodeType === 1 ? common : common.parentElement);
+    if (!host || !host.closest(".weft-view")) return;
+    e.clipboardData.clearData();
+    e.clipboardData.setData("text/plain", plainWords(sel.toString()));
+    e.preventDefault();
   }
 
   // Whether the keyframes `name` (the view's, or loom's own) animate `prop`.
@@ -2691,6 +2733,8 @@ pub const SCRIPT: str = ###"
     el.append(svg, mid);
     el.setAttribute("role", "progressbar");
     el.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+    // The room inside its stroke, which the lint holds what's in its middle to.
+    el.setAttribute("data-weft-inside", String(Math.max(0, size - 2 * w)));
     return el;
   }
 
@@ -4267,9 +4311,10 @@ pub const SCRIPT: str = ###"
   // it'd land.
   function sortable(el, n, cx) {
     const items = () => [...el.children].filter((c) => c.hasAttribute("data-weft"));
-    // Its children lift to sort, not to drag elsewhere.
+    // Its children lift to sort, not to drag elsewhere, and their words don't select.
     el.__weftSorts = true;
     for (const child of items()) {
+      child.setAttribute("data-weft-control", "");
       liftable(child, cx, (e) => {
         // A new order that shows before the view is drawn again waits for it: its places
         // now aren't the instance's.
@@ -6438,6 +6483,11 @@ pub const SCRIPT: str = ###"
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
+    // Once a page: a copy of words selected in a view is plain text.
+    if (!document.__weftCopy) {
+      document.__weftCopy = true;
+      document.addEventListener("copy", copyPlain);
+    }
     opts = opts || {};
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
@@ -6651,6 +6701,8 @@ pub const SCRIPT: str = ###"
         const past = most > edge + 1 && far !== top ? `; ${named(far)} reaches ${Math.round(most - edge)}px past its edge` : "";
         add("overflow", far.getAttribute("data-weft"), `The view is ${Math.round(wide)}px wide but has ${Math.round(room)}px${past}. Make it narrower, or let it wrap or shrink.`);
       }
+      // Before the overflow check, whose finding for the same words says less.
+      rings(view, add);
       overflow(els, add);
       textChecks(view, els, add, resolveColor);
       crowding(els, add);
@@ -6742,6 +6794,24 @@ pub const SCRIPT: str = ###"
     }
   }
 
+
+  // What's in a ring's middle wider than the circle inside its stroke: its words run into
+  // the ring, or past it, on every app. Measured by what it draws, so a box as wide as
+  // the ring with short words in it is fine.
+  function rings(view, add) {
+    for (const ring of view.querySelectorAll("[data-weft-kind=ring][data-weft-inside]")) {
+      const inside = +ring.getAttribute("data-weft-inside");
+      const mid = ring.lastElementChild;
+      if (!mid || !(inside > 0)) continue;
+      for (const k of mid.children) {
+        if (!k.hasAttribute("data-weft")) continue;
+        const r = document.createRange();
+        r.selectNodeContents(k);
+        const wide = r.getBoundingClientRect().width;
+        if (wide > inside + 1) add("overflow", k.getAttribute("data-weft"), `${named(k)} is ${Math.round(wide)}px wide, but ring ${ring.getAttribute("data-weft")} has ${Math.round(inside)}px inside its stroke, so it runs into the ring. Make its words smaller or fewer, or the ring bigger (size, or w- and h- classes).`);
+      }
+    }
+  }
 
   // The colour behind a point of an element: its backgrounds, nearest last, laid over
   // the page's.

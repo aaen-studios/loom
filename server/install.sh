@@ -4,8 +4,12 @@
 # manifest; `loom install` (server/setup.calx) does the rest: the loom user,
 # the service, and Caddy or Tailscale in front.
 #
-#   curl -fsSL https://github.com/aaen-studios/loom/releases/latest/download/install.sh | sudo sh
+#   curl -fsSL https://loom.rip/download/install.sh | sudo sh
 #   curl -fsSL …/install.sh | sudo sh -s -- --domain loom.example.com
+#
+# loom.rip counts the download and sends it on to the newest release's
+# install.sh (stats/README.md), which is where it's fetched from without it:
+# https://github.com/aaen-studios/loom/releases/latest/download/install.sh
 #
 # Every argument goes on to `loom install`. LOOM_RELEASES names another place
 # to fetch from, such as a release of a fork.

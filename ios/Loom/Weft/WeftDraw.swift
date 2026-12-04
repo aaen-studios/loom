@@ -245,6 +245,9 @@ struct WCtx {
     var space = WCtx.root
     /// What the table it's in does with a change to a cell, for a cell's field.
     var edits: WTableEdit?
+    /// Whether a press on it is something's around it, a button's or a row's that drags
+    /// (`WNode.presses`): its words don't copy with a long press then.
+    var pressed = false
 
     static let root = "weft-root"
     static func space(_ id: String) -> String { "weft-layout-\(id)" }
@@ -376,6 +379,9 @@ struct WCtx {
         let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
         c.column = !(grid || row)
         if case .box(_, _, let form?) = n.kind { c.form = form }
+        // What's in a control, or in a sortable whose children lift, is the control's; a
+        // long press in a node with a menu of its own opens that menu.
+        c.pressed = pressed || n.presses || n.sort != nil || n.menu != nil
         return c
     }
 
@@ -956,6 +962,9 @@ struct WContent: View {
     let s: WStyle
     let ctx: WCtx
 
+    /// Whether its words copy with a long press: not a control's, nor in one.
+    private var copies: Bool { !ctx.pressed }
+
     var body: some View {
         switch node.kind {
         case .box:
@@ -963,6 +972,8 @@ struct WContent: View {
         case .text(let runs, let heading):
             WWords(runs: runs, s: s, t: ctx.text, theme: ctx.theme)
                 .accessibilityAddTraits(heading > 0 ? .isHeader : [])
+                // A long press copies its words, unless a press on them is a control's.
+                .modifier(WCopyable(words: copies ? WWords.plain(runs, t: ctx.text) : ""))
         case .img(let i) where node.zoom != nil:
             // Zoomed, drawn bigger and moved in its box, the part on show in it. The box
             // is the size the picture takes unzoomed.
@@ -1050,6 +1061,8 @@ struct WContent: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
+            // A command or a key to copy, as a text's words.
+            .modifier(WCopyable(words: copies ? text : ""))
         case .particles(let emit, let burst, let spill):
             WeftLeafLayout(least: 0, flexible: true) {
                 WParticlesView(node: node, emit: emit, burst: burst, spill: spill, ctx: ctx)
@@ -1156,13 +1169,21 @@ struct WWords: View {
         }
     }
 
-    private func cased(_ text: String) -> String {
+    private func cased(_ text: String) -> String { Self.cased(text, t) }
+
+    private static func cased(_ text: String, _ t: WText) -> String {
         switch t.textCase {
         case "upper": return text.uppercased()
         case "lower": return text.lowercased()
         case "cap": return text.split(separator: " ", omittingEmptySubsequences: false).map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         default: return text
         }
+    }
+
+    /// The words of `runs` as they show in text styled `t`, plain, with nothing at either
+    /// end: what a long press copies.
+    static func plain(_ runs: [WRun], t: WText) -> String {
+        runs.map { cased($0.text, t) }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var attributed: AttributedString {
@@ -1451,6 +1472,8 @@ struct WTableView: View {
         let inner = {
             var i = ctx.inner(n, cs)
             i.edits = edit
+            // A head cell that sorts takes the press.
+            if cell.sort != nil { i.pressed = true }
             return i
         }()
         let face = WBoxView(node: n, s: cs, ctx: inner)

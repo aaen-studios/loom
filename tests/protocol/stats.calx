@@ -1,0 +1,217 @@
+module tests.protocol.stats
+
+// loom.rip's counts (stats/), run as `loom-stats`: downloads by people are
+// counted once a day each, by file and system, and sent on to the release;
+// bots, CI, programs and HEAD go to the bots' count; files that aren't loom's
+// are 404. Daily reports are taken only as the contract says, at most once a
+// day from one place, and added up. The summary has it all, and so does the
+// service started again on the same folder.
+//
+// Above all: the address a request came from (CF-Connecting-IP) and its user
+// agent are never written anywhere, in the folder or in what the service
+// prints, and the folder holds only one file a day. Midnight, when the hashes
+// and their key go, is in stats/count.calx's tests, which set the clock.
+//
+//     calx tests/protocol/stats.calx
+import std.fs
+import std.http.{Header, request}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import std.time.{Timestamp}
+import stats.count.{day_name, day_of}
+import tests.kit.{calx, check, end, remove_scratch}
+
+const WAIT: u64 = 180000    // the first start builds the service
+const RELEASES: str = "http://releases.invalid/latest"
+// What no file or output may hold: the addresses and the user agents' own words.
+const IPS: [str; 3] = ["203.0.113.71", "198.51.100.72", "192.0.2.73"]
+const FIREFOX: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0 TraceFox"
+const SAFARI: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15 TraceSafari"
+const BOT: str = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html) TraceBot"
+const CURL: str = "curl/8.5.0-TraceCurl"
+const LOOM: str = "loom/0.7.1 TraceLoom"
+const TRACES: [str; 5] = ["TraceFox", "TraceSafari", "TraceBot", "TraceCurl", "TraceLoom"]
+
+struct Got {
+    status: u32
+    headers: List<Header>
+    body: String
+}
+
+impl Got {
+    fn header(self, name: str) -> String {
+        let want = String(name).to_lower_root()
+        for h in self.headers {
+            if h.name.to_lower_root() == want { return h.value.copy() }
+        }
+        return String()
+    }
+
+    fn json(self) -> Json {
+        return match parse(self.body.copy()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+    }
+}
+
+fn ask(method: str, url: String, ua: str, ip: str, body: String) -> Got ! Error {
+    var headers: List<Header> = [Header { name: String("User-Agent"), value: String(ua) }]
+    if ip.len() > 0 { headers.push(Header { name: String("CF-Connecting-IP"), value: String(ip) }) }
+    if body.len() > 0 { headers.push(Header { name: String("Content-Type"), value: String("application/json") }) }
+    var r = request(String(method), url, headers, body.to_bytes(), 10000, 1 << 20, redirects: 0)
+    let got = try r.wait()
+    return Got { status: got.status, headers: got.headers.copy(), body: String.from_utf8(got.body.copy()) ?? String() }
+}
+
+fn start(data: String) -> (Child, String, String) ! Error {
+    let service = try Command.new(calx()).arg(String("stats/main.calx")).args([String("serve"), String("--data"), data.copy(), String("--port"), String("0"), String("--releases"), String(RELEASES)]).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group().spawn()
+    let line = service.wait_for_line(String("loom-stats: serving on"), WAIT) else {
+        service.kill_tree()
+        fail "loom-stats didn't start: {String.from_utf8(service.read_errors(1000)) ?? String()}"
+    }
+    // loom-stats: serving on http://127.0.0.1:PORT/, counts in DIR
+    let from = line.find("http://") ?? 0
+    let to = line.find("/, counts") ?? line.len()
+    return (service, line[from..to].copy(), line.copy())
+}
+
+// Stops the service, and gives everything it printed after `first`.
+fn stop(service: Child, first: String) -> String ! Error {
+    if not end(service) { fail "loom-stats didn't stop when asked" }
+    var s = service
+    let out = s.wait()
+    return "{first}\n{out.text()}\n{out.error_text()}"
+}
+
+fn report(day: String) -> String {
+    return String(#"{"v":1,"day":"DAY","version":"0.7.1","os":"linux","kind":"desktop","counts":{"agents":3,"messages":"10-49","views":2,"routines":1}}"#).replace("DAY", day)
+}
+
+fn int_in(j: Json, path: str) -> i64 {
+    return (j.pointer(String(path)) ?? Json.Null).as_i64() ?? -1
+}
+
+// Today in the summary.
+fn today_in(base: String) -> Json ! Error {
+    let s = try ask("GET", "{base}/t/v1/summary", FIREFOX, "", String())
+    if s.status != 200 { fail "the summary answered {s.status}" }
+    let days = s.json().get(String("days")) ?? Json.Null
+    return days.at(days.len() - 1) ?? Json.Null
+}
+
+// Whether `text` holds an address or a user agent's words.
+fn traced(text: String) -> bool {
+    for ip in IPS {
+        if text.contains(ip) { return true }
+    }
+    for t in TRACES {
+        if text.contains(t) { return true }
+    }
+    return false
+}
+
+fn run(data: String) ! Error {
+    let (service, base, first) = try start(data.copy())
+    let today = day_name(day_of(unsafe { Timestamp.now() }.unix_ms))
+
+    // Downloads.
+    let got = try ask("GET", "{base}/download/loom-setup.exe", FIREFOX, IPS[0], String())
+    try check(got.status == 302 and got.header("location") == "{RELEASES}/loom-setup.exe" and got.header("cache-control") == "no-store", "a download is sent on to the release's file, and not cached")
+    _ = try ask("GET", "{base}/download/loom-setup.exe", FIREFOX, IPS[0], String())
+    _ = try ask("GET", "{base}/download/loom-setup.exe", FIREFOX, IPS[1], String())
+    _ = try ask("GET", "{base}/download/loom-setup.exe", SAFARI, IPS[0], String())
+    _ = try ask("GET", "{base}/download/install.sh", CURL, IPS[2], String())
+    _ = try ask("GET", "{base}/download/install.sh", CURL, IPS[2], String())
+    let bot = try ask("GET", "{base}/download/loom-setup.exe", BOT, IPS[2], String())
+    let tool = try ask("GET", "{base}/download/loom-linux", CURL, IPS[2], String())
+    let head = try ask("HEAD", "{base}/download/loom-mac.dmg", SAFARI, IPS[1], String())
+    try check(bot.status == 302 and tool.status == 302 and head.status == 302, "bots, programs and HEAD are sent on too")
+    let missing = try ask("GET", "{base}/download/manifest.json", FIREFOX, IPS[0], String())
+    let sig = try ask("GET", "{base}/download/loom-setup.exe.sig", FIREFOX, IPS[0], String())
+    let bare = try ask("GET", "{base}/download/", FIREFOX, IPS[0], String())
+    try check(missing.status == 404 and sig.status == 404 and bare.status == 404, "a file that isn't one of loom's downloads is 404")
+    let posted = try ask("POST", "{base}/download/loom-setup.exe", FIREFOX, IPS[0], String("x"))
+    try check(posted.status == 405, "a download is GET")
+
+    var day = try today_in(base.copy())
+    try check(int_in(day.copy(), "/downloads/loom-setup.exe/windows") == 2 and int_in(day.copy(), "/downloads/loom-setup.exe/macos") == 1, "each person's download is counted once a day, by the system they're on")
+    try check(int_in(day.copy(), "/downloads/install.sh/other") == 1, "curl counts for install.sh")
+    try check(int_in(day.copy(), "/bots/loom-setup.exe") == 1 and int_in(day.copy(), "/bots/loom-linux") == 1 and int_in(day.copy(), "/bots/loom-mac.dmg") == 1 and int_in(day.copy(), "/downloads/loom-linux/other") == -1, "a crawler, curl for anything else, and HEAD are bots, not downloads")
+
+    // Reports.
+    let sent = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[0], report(today.copy()))
+    try check(sent.status == 204 and sent.body.len() == 0, "a report is taken with 204")
+    let again = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[0], report(today.copy()))
+    try check(again.status == 204, "the same instance's report again is answered the same")
+    let other = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[1], report(today.copy()).replace(#""agents":3"#, #""agents":7"#))
+    try check(other.status == 204, "another instance's report is taken")
+    let unknown = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[2], report(today.copy()).replace(#""routines":1"#, #""routines":1,"path":"/home/someone""#))
+    try check(unknown.status == 400 and (unknown.json().pointer(String("/error/code")) ?? Json.Null).as_str() == some(String("bad_report")), "a report with a field the contract doesn't have is 400")
+    let wrong = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[2], report(today.copy()).replace(#""os":"linux""#, #""os":"plan9""#))
+    let not_json = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[2], String("hello"))
+    try check(wrong.status == 400 and not_json.status == 400, "a report that isn't as the contract says is 400")
+    let big = try ask("POST", "{base}/t/v1/daily", LOOM, IPS[2], "{report(today.copy())}{" ".repeat(1100)}")
+    try check(big.status == 413, "a body over 1 KB is 413")
+    let get = try ask("GET", "{base}/t/v1/daily", LOOM, IPS[2], String())
+    let options = try ask("OPTIONS", "{base}/t/v1/daily", FIREFOX, IPS[2], String())
+    try check(get.status == 405 and options.status == 204 and options.header("access-control-allow-origin") == "*", "reports are POST, and a page may send one")
+    let nothing = try ask("GET", "{base}/admin", FIREFOX, IPS[2], String())
+    try check(nothing.status == 404, "nothing else is served")
+
+    day = try today_in(base.copy())
+    try check(int_in(day.copy(), "/reports/total") == 2 and int_in(day.copy(), "/reports/agents/sum") == 10 and int_in(day.copy(), "/reports/agents/buckets/2-4") == 1 and int_in(day.copy(), "/reports/agents/buckets/5-9") == 1, "reports are added up once each")
+    try check(int_in(day.copy(), "/reports/messages/10-49") == 2 and int_in(day.copy(), "/reports/views/sum") == 4 and int_in(day.copy(), "/reports/routines/sum") == 2, "with each count's sum and buckets")
+    try check("{day.pointer(String("/reports/by")) ?? Json.Null}" == #"[{"version":"0.7.1","os":"linux","kind":"desktop","reports":2}]"#, "and by version, system and kind")
+
+    // What's on disk: today's file, once it's written, and nothing else.
+    let file = "{data}/days/{today}.json"
+    var waited: u64 = 0
+    loop {
+        let text = if fs.exists(file.copy()) { try fs.read_text(file.copy()) ?? String() } else { String() }
+        if text.contains(#""total":2"#) { break }
+        if waited >= 10000 { fail "{file} didn't get today's counts" }
+        unsafe { sleep(200000000) }
+        waited += 200
+    }
+    let printed = try stop(service, first)
+    try check(not traced(printed), "what the service prints has no address and no user agent")
+    var files = List<String>()
+    for e in try fs.walk(data.copy()) {
+        if e.kind == fs.Kind.Dir { continue }
+        let text = try fs.read_text(e.path.copy()) ?? String()
+        if traced(text) { fail "{e.path} holds an address or a user agent" }
+        files.push(e.path.replace("\\", "/")[data.len()..].copy())
+    }
+    try check(files.len() == 1 and files[0] == "/days/{today}.json", "the folder holds today's counts and nothing else")
+    let stored = try parse(try fs.read_text(file) ?? String())
+    try check(int_in(stored.copy(), "/downloads/loom-setup.exe/windows") == 2 and int_in(stored, "/reports/total") == 2, "and they're the counts")
+
+    // The counts are read back when it starts again.
+    let (again_service, again_base, again_first) = try start(data.copy())
+    let back = try today_in(again_base)
+    _ = try stop(again_service, again_first)
+    try check(int_in(back.copy(), "/downloads/loom-setup.exe/windows") == 2 and int_in(back, "/reports/total") == 2, "the counts are there when it starts again")
+}
+
+fn main() {
+    let data = match fs.temp_dir() {
+        ok(d) => d,
+        err(e) => {
+            eprintln("{e}")
+            exit(1)
+        },
+    }
+    match run(data.copy()) {
+        ok => {
+            remove_scratch(data)
+            println("stats: all passed")
+        },
+        err(e) => {
+            remove_scratch(data)
+            eprintln("{e}")
+            exit(1)
+        },
+    }
+}

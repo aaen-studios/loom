@@ -9,16 +9,16 @@ export const GITHUB = 'https://github.com/aaen-studios/loom';
 /** The user guides, which stay on GitHub. */
 export const GUIDES = `${GITHUB}/tree/main/site/docs`;
 
-/** The newest release's files: each stays the newest without the site being built again. */
-export const LATEST = `${GITHUB}/releases/latest/download`;
+/** The newest release's files, through loom.rip, which counts each download and sends it on to the release (stats/README.md): each stays the newest without the site being built again. */
+export const DOWNLOAD = `${ORIGIN}/download`;
 
 /** The desktop apps' downloads in a release: Windows' installer, the Mac's disk image and Linux's AppImage. */
 export const WINDOWS_APP = 'loom-setup.exe';
 export const MAC_APP = 'loom-mac.dmg';
 export const LINUX_APP = 'loom-linux-x86_64.AppImage';
 
-/** What a server runs to install loom. The web server sends it on to the newest release's script. */
-export const INSTALL = `curl -fsSL ${ORIGIN}/install.sh | sudo sh`;
+/** What a server runs to install loom: the newest release's script, through loom.rip. */
+export const INSTALL = `curl -fsSL ${DOWNLOAD}/install.sh | sudo sh`;
 
 /** The Docker image, and the command that runs it. */
 export const IMAGE = 'ghcr.io/aaen-studios/loom';
