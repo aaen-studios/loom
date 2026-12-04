@@ -45,11 +45,18 @@ final class Session {
 
     /// The core's config (core/README.md, "Config"): its cache in the app's own folder, and
     /// the phone's time zone and language, which the core gives the instance in `hello`.
+    /// A build for the App Store or TestFlight also gives its bundle ID and version, for
+    /// the core to look for its updates on the App Store (core/store.calx).
     private static func config() -> JSON {
         var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "locale": JSON(Locale.current.identifier(.bcp47)), "weft": JSON(Weft.version)]
         if let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
             config["server"] = JSON(server)
         }
+        #if !DEBUG
+        if let bundle = Bundle.main.bundleIdentifier, let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            config["store"] = ["bundle": JSON(bundle), "version": JSON(version)]
+        }
+        #endif
         return .object(config)
     }
 

@@ -26,6 +26,7 @@ import shared.obj.{Obj, bool_at, int_at, merge, str_at, without}
 import server.counts
 import server.defaults.{blank, filled}
 import server.routines.{RESTARTED_WAITING}
+import server.star
 import shared.checkpoint
 import server.vault
 import server.fill
@@ -353,6 +354,11 @@ CREATE TABLE IF NOT EXISTS code_tools (
     sig TEXT NOT NULL, used INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (user, agent, path));
 -- What's new: the newest release each person hid its notes for (server/whatsnew.calx).
 CREATE TABLE IF NOT EXISTS whatsnew (user TEXT PRIMARY KEY, seen TEXT NOT NULL);
+-- The star card: how many days each person used a desktop app, and how the card went
+-- (server/star.calx).
+CREATE TABLE IF NOT EXISTS star (
+    user TEXT PRIMARY KEY, days INTEGER NOT NULL, day TEXT NOT NULL, asks INTEGER NOT NULL,
+    at INTEGER NOT NULL, answer TEXT NOT NULL);
 -- Views' reminders (server/reminders.calx): each by its person, its place (the app it's
 -- of, or its message and view) and its id, with when it's due next.
 CREATE TABLE IF NOT EXISTS view_reminders (
@@ -3453,6 +3459,16 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO whatsnew (user, seen) VALUES (?, ?) ON CONFLICT(user) DO UPDATE SET seen = excluded.seen"), [t(user), t(version)])
     }
 
+    // The person's star card, as server/star.calx has it: fresh for one who has none yet.
+    pub fn star(self, user: String) -> star.Star ! Error {
+        let r = try self.db.query_one(String("SELECT days, day, asks, at, answer FROM star WHERE user = ?"), [t(user)]) else return star.fresh()
+        return star.Star { days: int(r[0].copy()), day: text(r[1].copy()), asks: int(r[2].copy()), at: int(r[3].copy()), answer: text(r[4].copy()) }
+    }
+
+    pub fn set_star(self, user: String, s: star.Star) ! Error {
+        _ = try self.db.execute(String("INSERT INTO star (user, days, day, asks, at, answer) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user) DO UPDATE SET days = excluded.days, day = excluded.day, asks = excluded.asks, at = excluded.at, answer = excluded.answer"), [t(user), Value.Int(s.days), t(s.day.copy()), Value.Int(s.asks), Value.Int(s.at), t(s.answer.copy())])
+    }
+
     // --- Invites (PLAN.md, "Accounts and invites") ---
 
     // An invite whose code's SHA-256 is `hash`, giving `role`, for `uses`
@@ -3598,7 +3614,7 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "view_reminders", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "star", "view_reminders", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])

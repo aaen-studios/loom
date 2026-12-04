@@ -7,6 +7,9 @@ include:
   # Without it the app is built on sample frames, for working on the screens alone.
   - path: core.yml
     enable: ${LOOM_CORE}
+  # Signing for the App Store, which CI turns on (ios/RELEASING.md).
+  - path: signing.yml
+    enable: ${LOOM_SIGNING}
 options:
   bundleIdPrefix: no.aaenz
   deploymentTarget:
@@ -15,9 +18,13 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # CI gives each build its version and number (ios/RELEASING.md).
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
+    # The APNs environment the push entitlement names: production for the App Store's
+    # and TestFlight's builds (signing.yml).
+    LOOM_APS_ENVIRONMENT: development
 targets:
   Loom:
     type: application

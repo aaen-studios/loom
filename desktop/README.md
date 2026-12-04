@@ -103,6 +103,7 @@ Run an instance (`calx server/main.calx serve`), then start the app and sign in 
 - `LOOM_THEME`: `dark` or `light`, instead of following the system.
 - `LOOM_UPDATE`: a release manifest's address, for trying updates in a build from source, which doesn't update itself otherwise.
 - `LOOM_UPDATE_KEY`: the public key, in hex, a test's releases at `LOOM_UPDATE` are signed with. And `LOOM_TOKEN`: a device token to start with, instead of signing in. A build from source alone reads them.
+- `LOOM_STAR`: set to anything, a build from source takes the star card as due once it has caught up, as if the instance said so (PLAN.md, "Asking for a star"). It comes up at the foot of the whole sidebar after 20 quiet seconds with the window focused, and the instance hears neither that it was shown nor how it was answered (`src/star_ui.rs`).
 
 ## Measuring
 
