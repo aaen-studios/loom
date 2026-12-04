@@ -344,6 +344,9 @@ struct WCtx {
             s.h = .px(320)
             s.r = [10, 10, 10, 10]
             s.bg = .color(.token("raised-2", 1))
+        case .map:
+            // Its rounded corners clip it.
+            s.overflow = "hidden"
         case .media:
             s.w = .full
         case .img(let i):
@@ -793,7 +796,7 @@ struct WPointer: ViewModifier {
     static func takesTouches(_ n: WNode) -> Bool {
         if n.press != nil || n.burst != nil || n.on != nil || n.ptr != nil { return true }
         switch n.kind {
-        case .input, .select, .toggle, .tabs, .details: return true
+        case .input, .select, .toggle, .tabs, .details, .map: return true
         default: return n.c.contains(where: takesTouches)
         }
     }
@@ -1054,6 +1057,10 @@ struct WContent: View {
         case .media(let m):
             WeftLeafLayout(least: 0, flexible: true) {
                 WMediaView(node: node, media: m, s: s, ctx: ctx)
+            }
+        case .map(let m):
+            WeftLeafLayout(least: 0, flexible: true) {
+                WMapView(node: node, map: m, ctx: ctx)
             }
         case .web, .other, .sheet:
             WBoxView(node: node, s: s, ctx: ctx)

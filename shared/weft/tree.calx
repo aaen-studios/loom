@@ -17,6 +17,7 @@ import shared.weft.css
 import shared.weft.colors.{class_color, css_color, css_gradient}
 import shared.weft.draw
 import shared.weft.chart
+import shared.weft.map as wmap
 import shared.weft.templates
 import shared.weft.sound
 import shared.weft.fields as wf
@@ -55,7 +56,7 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart map particles data component slot script web sound sequencer audio video "
 const REFUSED: str = "iframe object embed style link meta template dialog frame frameset noscript"
 
 struct B {
@@ -107,6 +108,8 @@ struct B {
     menus: bool
     // How many <audio> and <video> it has.
     media: i64
+    // The places its maps find by name, each once.
+    places: List<String>
     // How many sortables, draggables and drops it has (docs/weft-spec.md, "Dragging").
     drags: i64
     // The view's keyframes as the tree has them, for the drawings they morph.
@@ -119,7 +122,7 @@ struct B {
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, drags: 0, keyframes: Json.Null, raw: LinkedMap<String, Json>(), charts: 0 }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, drags: 0, places: List<String>(), keyframes: Json.Null, raw: LinkedMap<String, Json>(), charts: 0 }
 }
 
 impl B {
@@ -1843,6 +1846,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     } else if name == "chart" {
         built = chart_node(mut b, el.copy(), sty)
         if built == Json.Null { return List<Json>() }
+    } else if name == "map" {
+        built = map_node(mut b, el.copy(), sty)
+        if built == Json.Null { return List<Json>() }
     } else if name == "particles" {
         built = particles_node(mut b, el.copy(), sty)
     } else if name == "audio" or name == "video" {
@@ -2338,6 +2344,73 @@ fn chart_node(b: mut B, el: Json, sty: Sty) -> Json {
     var s = sty.s.copy()
     if s.get(String("h")) == none { s = set_field(s, "h", Json.Int(if kind == "sparkline" { 32 } else if kind == "pie" or kind == "donut" { 180 } else { 200 })) }
     if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
+    n = set_field(n, "s", s)
+    if sty.v != Json.Null { n = set_field(n, "v", sty.v.copy()) }
+    return n
+}
+
+// --- Maps (docs/weft-spec.md, "Maps") ---
+
+// A <map>: its markers (`markers`, or a <data>'s rows by `data`), `route` and
+// `area`, centred on `place`, or `lat`, `lon` and `zoom`, or fitting what's on
+// it. Its places by name are found by the instance; a press on a marker goes to
+// `onPick` with logic, or the marker's `action` without.
+fn map_node(b: mut B, el: Json, sty: Sty) -> Json {
+    var markers = a_json(el.copy(), "markers") ?? Json.Null
+    if let d = a_json(el.copy(), "data") {
+        if markers != Json.Null {
+            b.problem(el.copy(), String("a map's markers come from markers or from data, not both"))
+            return Json.Null
+        }
+        var rows = d.copy()
+        if let name = d.as_str() {
+            rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            if rows == Json.Null {
+                b.problem(el.copy(), "data=\"{name}\" names no <data name=\"{name}\"> in this view")
+                return Json.Null
+            }
+        }
+        let left = if b.places.len() < wmap.PLACES_MOST { wmap.PLACES_MOST - b.places.len() } else { 0 }
+        let (ms, left_off) = wmap.rows_as_markers(rows, left)
+        if left_off > 0 { b.warnings.push("a map shows {wmap.MARKERS_MOST} markers and finds {wmap.PLACES_MOST} places by name a view at most: {left_off} of its rows are left off") }
+        markers = ms
+    }
+    var picks: String? = none
+    if b.logic {
+        picks = handler_of(el.copy(), ["onPick"])
+        if picks == none and has(el.copy(), "onPick") { b.problem(el.copy(), String("onPick takes a function, as onPick=\{(m) => (state.picked = m.title)\}")) }
+    } else if has(el.copy(), "onPick") {
+        b.problem(el.copy(), String("onPick needs logic: put the view in a <script>, or give each marker its action, as \{\"title\": \"Reine\", \"action\": \"reply\", \"value\": \"Book Reine\"\}"))
+    }
+    var s = sty.s.copy()
+    if s.get(String("h")) == none { s = set_field(s, "h", num(wmap.HEIGHT)) }
+    if s.get(String("w")) == none { s = set_field(s, "w", Json.Str(String("full"))) }
+    if s.get(String("r")) == none { s = set_field(s, "r", Json.Array([Json.Int(12), Json.Int(12), Json.Int(12), Json.Int(12)])) }
+    let height = (s.get(String("h")) ?? Json.Null).as_f64() ?? wmap.HEIGHT
+    let place = (a_str(el.copy(), "place") ?? String()).trim().copy()
+    let r = wmap.read(markers, a_json(el.copy(), "route") ?? Json.Null, a_json(el.copy(), "area") ?? Json.Null, place, a_num(el.copy(), "lat"), a_num(el.copy(), "lon"), a_num(el.copy(), "zoom"), picks, height)
+    for p in r.problems {
+        b.problem(el.copy(), "this map: {p}")
+    }
+    // Each marker's action is one the view uses.
+    var o = Obj.new().s("t", String("map"))
+    for (k, v) in r.fields.m {
+        o.m.insert(k.copy(), v.copy())
+    }
+    var n = o.done()
+    if let Json.Array(ms) = n.get(String("markers")) ?? Json.Null {
+        for mk in ms {
+            if let a = (mk.pointer(String("/press/action")) ?? Json.Null).as_str() { b.uses(el.copy(), a) }
+        }
+    }
+    for name in wmap.waiting(n.copy()) {
+        if b.places.contains(name.copy()) { continue }
+        if b.places.len() >= wmap.PLACES_MOST {
+            b.problem(el.copy(), "a view's maps find {wmap.PLACES_MOST} places by name at most: give the others lat and lon")
+            break
+        }
+        b.places.push(name.copy())
+    }
     n = set_field(n, "s", s)
     if sty.v != Json.Null { n = set_field(n, "v", sty.v.copy()) }
     return n
@@ -4558,7 +4631,7 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
     // A view with what an older app can't draw (Weft 2's drawings, particles,
-    // a file field or a drop box, audio or video, menus or sheets, dragging) is Weft 2's, which such an app
+    // a file field or a drop box, audio or video, menus or sheets, dragging, maps) is Weft 2's, which such an app
     // shows as its picture.
     var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus or b.drags > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
@@ -4593,7 +4666,7 @@ fn weigh(n: Json, w: mut Weight) {
     if m.contains(String("menu")) { w.v2 = true }
     if let t = m.find(String("t")) {
         let kind = t.as_str() ?? String()
-        if kind == "sheet" { w.v2 = true }
+        if kind == "sheet" or kind == "map" { w.v2 = true }
         if kind == "draw" {
             if let ops = m.find(String("ops")) {
                 if draw.needs_v2(ops) { w.v2 = true }
@@ -5833,4 +5906,20 @@ fn drawings_move_morph_and_draw_in() {
     assert(wrong.problems[1].contains("fill can't be \"nope\""), "{wrong.problems}")
     // Nor can a subpath one closes and another leaves open.
     assert(wrong.problems[2].contains("keyframes \"shut\" can't morph: its d's subpath 1 is closed with Z at one of from and to and open at the other"), "{wrong.problems}")
+}
+
+@test
+fn a_map_is_weft_2_and_waits_on_its_places() {
+    let src = String(##"<view title="Lofoten"><data name="stops" rows={[{"name": "Reine", "lat": 67.9327, "lon": 13.0888, "icon": "bed"}, {"name": "Svolvær", "place": "Svolvær"}]} /><map class="h-72" data="stops" route={[[67.93, 13.09], [68.23, 14.57]]} /></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let m = at_path(b.view.get(String("tree")) ?? Json.Null, "/c/0")
+    assert(at_path(m.copy(), "/t") == Json.Str(String("map")) and at_path(m.copy(), "/s/h") == Json.Int(288) and at_path(m.copy(), "/places/0") == Json.Str(String("Svolvær")), "{m}")
+    assert(at_path(m.copy(), "/markers/0/title") == Json.Str(String("Reine")) and at_path(m.copy(), "/markers/1/place") == Json.Str(String("Svolvær")) and at_path(m.copy(), "/center") == Json.Null, "{m}")
+    // A marker's action is one the view uses; onPick needs logic.
+    let acts = build(String(##"<view><map markers={[{"lat": 60.63, "lon": 6.41, "title": "Voss", "action": "reply", "value": "Book Voss"}]} /></view>"##), Json.Null, Json.Null)
+    assert(acts.problems.len() == 0 and "{acts.view}".contains(#""actions":["reply"]"#) and "{acts.view}".contains(#""press":{"action":"reply","value":"Book Voss"}"#) and "{acts.view}".contains(#""center":"#), "{acts.view}")
+    let bad = build(String(##"<view><map onPick="go()" markers={[{"title": "x"}]} /></view>"##), Json.Null, Json.Null)
+    assert(bad.problems.any(|p| p.contains("onPick needs logic")) and bad.problems.any(|p| p.contains("each needs lat and lon, or place")), "{bad.problems}")
 }

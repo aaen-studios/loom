@@ -1,0 +1,217 @@
+module tests.protocol.views_maps
+
+// Maps in views (docs/weft-spec.md, "Maps"), with a fake of Open-Meteo and the
+// tile server (tests/fake_outside), so nothing reaches the network:
+//
+// - A map naming places goes out waiting on them, Weft 2; the instance finds
+//   each once, then the view has its markers there, the one that isn't
+//   anywhere left out, and is framed. Another view naming the same place
+//   doesn't ask again.
+// - GET /tiles/<z>/<x>/<y>: login needed; a tile fetched from the tile
+//   address once, given inflated and kept; one the tile server hasn't got
+//   empty, and kept too; one that isn't a tile 404.
+//
+//     calx tests/protocol/views_maps.calx
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.process.{exit}
+import std.text.utf8.{decode_lossy}
+import std.thread.{sleep}
+import std.time.{Instant}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check, fake_outside, loom}
+
+const TRIP: str = #"
+<view id="trip" title="Trip">
+  <map markers={[
+    {"place": "Voss", "title": "Voss", "icon": "bed"},
+    {"lat": 60.39299, "lon": 5.32415, "title": "Bergen", "tone": "apricot"},
+    {"place": "Nowhere", "title": "Nowhere"}
+  ]} route={[[60.39299, 5.32415], [60.62906, 6.41092]]} />
+</view>
+"#
+
+const AGAIN: str = #"
+<view id="again" title="Again">
+  <map place="Voss" />
+</view>
+"#
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn show(app: mut Session, conversation: String, cid: str, source: str) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", "/mcp show_view {Obj.new().s("source", String(source)).done()}").done())
+    return try reply_in(mut app, conversation)
+}
+
+// The view `id` in the message `m`, or null.
+fn view_of(m: Json, id: str) -> Json {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            let v = at(b.copy(), "view")
+            if str_at(b.copy(), "kind") == some(String("view")) and str_at(v.copy(), "id") == some(String(id)) { return v }
+        }
+    }
+    return Json.Null
+}
+
+// The view `id` in `message` of `chat`, as the instance keeps it now.
+fn kept(app: mut Session, chat: String, message: String, id: str) -> Json ! Error {
+    let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat).done())
+    if let Json.Array(list) = at(at(r, "value"), "messages") {
+        for m in list {
+            if str_at(m.copy(), "id") == some(message.copy()) { return view_of(m.copy(), id) }
+        }
+    }
+    return Json.Null
+}
+
+fn ms_since(began: Instant) -> u64 {
+    return unsafe { Instant.now() }.nanos_since(began) / 1000000
+}
+
+// The view as it's kept once it has `what` in it, within `ms`, or as it is then.
+fn kept_with(app: mut Session, chat: String, message: String, id: str, what: str, ms: u64) -> Json ! Error {
+    let began = unsafe { Instant.now() }
+    loop {
+        let v = try kept(mut app, chat.copy(), message.copy(), id)
+        if "{v}".contains(what) or ms_since(began) >= ms { return v }
+        unsafe { sleep(100000000) }
+    }
+}
+
+// How many times the fake was asked for `what`: geocode, or an address's path.
+fn asked(fake: String, what: str) -> i64 ! Error {
+    var r = get("{fake}/test/stats", List<Header>(), 5000, 1048576)
+    let res = try r.wait()
+    let s = try parse(decode_lossy(res.body.copy(), 0, res.body.len()))
+    if what.starts_with("/") { return int_at(at(s, "addresses"), what) ?? 0 }
+    return int_at(s, what) ?? 0
+}
+
+// The tile the fake gives (tests/fake_outside): one layer, `earth`, with nothing in it.
+fn tile() -> List<u8> {
+    let b: List<u8> = [26, 9, 10, 5, 101, 97, 114, 116, 104, 120, 2]
+    return b
+}
+
+fn see(passed: bool, what: str, said: String) ! Error {
+    if not passed { eprintln("it said: {said}") }
+    try check(passed, what)
+}
+
+// The map node in a view's tree.
+fn map_in(view: Json) -> Json {
+    if let Json.Array(kids) = at(at(view, "tree"), "c") {
+        for k in kids {
+            if str_at(k.copy(), "t") == some(String("map")) { return k.copy() }
+        }
+    }
+    return Json.Null
+}
+
+// GET /tiles/`path` of the instance, with `token` when there is one: its status,
+// content type and body.
+fn tile_at(base: String, token: String?, path: str) -> (u32, String, List<u8>) ! Error {
+    var headers = List<Header>()
+    if let t = token { headers.push(Header { name: String("Authorization"), value: "Bearer {t}" }) }
+    var r = get("http://{base}/tiles/{path}", headers, 20000, 4194304)
+    let res = try r.wait()
+    var kind = String()
+    for h in res.headers {
+        if h.name.to_lower_root() == "content-type" { kind = h.value.copy() }
+    }
+    return (res.status, kind, res.body.copy())
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // --- Places found by name ---
+    let first = try show(mut app, chat.copy(), "m_1", TRIP)
+    let first_id = str_at(first.copy(), "id") ?? String()
+    let shown = view_of(first.copy(), "trip")
+    let waiting = map_in(shown.copy())
+    try see(int_at(shown.copy(), "v") == some(2) and "{at(waiting.copy(), "places")}".contains("Voss") and at(waiting.copy(), "center") == Json.Null, "a map naming places is Weft 2 and goes out waiting on them", "{shown}{reply_text(first.copy())}")
+    let trip = try kept_with(mut app, chat.copy(), first_id.copy(), "trip", "\"fit\"", 20000)
+    let m = map_in(trip.copy())
+    var titles = List<String>()
+    var voss = false
+    if let Json.Array(ms) = at(m.copy(), "markers") {
+        for mk in ms {
+            titles.push(str_at(mk.copy(), "title") ?? String())
+            if str_at(mk.copy(), "title") == some(String("Voss")) and at(mk.copy(), "lat").as_f64() == some(60.62906) and at(mk.copy(), "place") == Json.Null { voss = true }
+        }
+    }
+    try see(voss and titles.len() == 2 and not titles.contains(String("Nowhere")), "the places are found: Voss where it is, the one that isn't anywhere left out", "{m}")
+    try see(at(m.copy(), "places") == Json.Null and at(m.copy(), "center") != Json.Null and at(m.copy(), "zoom") != Json.Null and "{at(m.copy(), "fit")}".contains("5.32415"), "and the map is framed round its markers and route", "{m}")
+    let asked_first = try asked(fake.copy(), "geocode")
+    try see(asked_first == 2, "each place is asked for once", "{asked_first}")
+    let again = try show(mut app, chat.copy(), "m_2", AGAIN)
+    let again_id = str_at(again.copy(), "id") ?? String()
+    let centred = map_in(try kept_with(mut app, chat.copy(), again_id, "again", "\"center\"", 20000))
+    let asked_again = try asked(fake.copy(), "geocode")
+    try see("{at(centred.copy(), "center")}".contains("60.62906") and asked_again == asked_first, "a place found once isn't asked for again", "{centred} {asked_again}")
+
+    // --- Tiles ---
+    let (refused, _, _) = try tile_at(i.base.copy(), none, "9/272/120")
+    try see(refused == 401, "a tile needs a login", "{refused}")
+    let (status, kind, body) = try tile_at(i.base.copy(), some(i.token.copy()), "9/272/120")
+    try see(status == 200 and kind == "application/x-protobuf" and body == tile(), "a tile comes from the tile address, inflated", "{status} {kind} {body.len()}")
+    let (status2, _, body2) = try tile_at(i.base.copy(), some(i.token.copy()), "9/272/120")
+    let fetched = try asked(fake.copy(), "/tiles.loom.rip/v4/9/272/120.mvt")
+    try see(status2 == 200 and body2 == tile() and fetched == 1, "and it's kept, so it's fetched once", "{fetched}")
+    try see(fs.exists("{i.data}/tiles/9/272/120.mvt"), "in the data folder's tiles", i.data.copy())
+    let (empty, _, nothing) = try tile_at(i.base.copy(), some(i.token.copy()), "3/4/2")
+    let (empty_again, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "3/4/2")
+    let empty_fetched = try asked(fake.copy(), "/tiles.loom.rip/v4/3/4/2.mvt")
+    try see(empty == 200 and nothing.len() == 0 and empty_again == 200 and empty_fetched == 1, "a tile the tile server hasn't got is empty, and kept too", "{empty} {nothing.len()} {empty_fetched}")
+    let (deep, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "16/0/0")
+    let (outside, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "2/4/0")
+    try see(deep == 404 and outside == 404, "a tile past zoom 15, or off the world, isn't one", "{deep} {outside}")
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try fake_outside()
+    var fake_server = fake_child
+    let data = try fs.temp_dir()
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let added = try loom(data.copy(), [String("acp"), String("add"), String("fake"), calx(), agent]).output()
+    if not added.status.success() {
+        fake_server.kill()
+        _ = fake_server.wait()
+        fail "loom acp add failed: {added.error_text()}"
+    }
+    let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root"), String("--test-outside"), fake.copy()]).env(String("LOOM_WEFT"), String("1"))
+    let inst = match Instance.launch(data, cmd) {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+}

@@ -8,6 +8,7 @@ pub mod dates;
 pub mod draw;
 pub mod input;
 pub mod logic;
+pub mod map;
 mod motion;
 mod paint;
 pub mod particles;
@@ -2971,6 +2972,8 @@ pub enum Kind {
         moves: bool,
     },
     Chart(Arc<Chart>),
+    /// A map: its tiles, places, route and markers (`map`).
+    Map(Arc<map::MapNode>),
     Table {
         cols: usize,
         rows: Vec<Vec<Cell>>,
@@ -3475,6 +3478,7 @@ impl Node {
                 }
             }
             "chart" => Kind::Chart(Arc::new(Chart::of(v))),
+            "map" => Kind::Map(Arc::new(map::MapNode::of(v, ops))),
             "table" => {
                 let mut rows = Vec::new();
                 if let Some(Value::Array(a)) = v.get("rows") {

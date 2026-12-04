@@ -1,0 +1,11 @@
+<view title="Three nights in Lofoten">
+  <map markers={[
+    {"lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed"},
+    {"lat": 68.0364, "lon": 13.3483, "title": "Nusfjord", "icon": "utensils", "tone": "apricot"},
+    {"lat": 68.1544, "lon": 14.2069, "title": "Henningsvær", "icon": "bed"},
+    {"lat": 68.2342, "lon": 14.5683, "title": "Svolvær", "icon": "ship"}
+  ]} route={[
+    [67.9326, 13.0885], [68.0050, 13.1500], [68.0364, 13.3483], [68.1470, 13.6110],
+    [68.2050, 13.9800], [68.1544, 14.2069], [68.2342, 14.5683]
+  ]} />
+</view>

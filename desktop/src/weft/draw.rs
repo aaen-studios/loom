@@ -288,6 +288,8 @@ type Pick = Rc<dyn Fn(usize, &mut App)>;
 
 /// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
 pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+/// A press on a map let go at a point in the window, as `Ui::map` hears it.
+type LetGo = Rc<dyn Fn(f32, f32, &mut Window, &mut App)>;
 
 /// Files given to a field, as the view gets them, and each picture's own file here
 /// by its SHA-256.
@@ -451,6 +453,9 @@ pub struct Ui {
     fx: HashMap<String, (System, Option<Instant>)>,
     /// Where each particles node's box is on the screen, as it was drawn last.
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
+    /// Where each map shows, and where its markers were drawn last, for a press.
+    maps: HashMap<String, Rc<Cell<super::map::Cam>>>,
+    map_hits: HashMap<String, Rc<RefCell<super::map::Hits>>>,
     /// Its colour inputs' swatches, and the popover open over one.
     colours: colour::Colours,
     /// What's open of its menus, and its sheets (docs/weft-spec.md, "Menus and sheets").
@@ -1851,6 +1856,7 @@ impl Draw {
             Kind::Img { .. } => self.picture(n, l, cx),
             Kind::Draw { .. } => self.drawn(n, l, cx),
             Kind::Chart(_) => self.chart(n, l, cx),
+            Kind::Map(_) => self.map(n, l, cx),
             Kind::Table { .. } => self.table(n, l, window, cx),
             Kind::Input { .. } => self.input_node(n, l, window, cx),
             Kind::Select { .. } => self.select(n, l, window, cx),
@@ -4557,6 +4563,258 @@ impl Draw {
         .left(px(-out))
         .right(px(-out));
         let d = self.start(&l).child(picture);
+        self.done(d, n, l)
+    }
+
+    /// A map (docs/weft-ir.md, "Maps"): its tiles, places' names, route and markers
+    /// painted (`map::paint`), moved by a drag and zoomed by Ctrl or ⌘ with the wheel, a
+    /// pinch, or a double press, as a zoomed drawing is. A press on a marker sends its
+    /// logic's pick or its own action, and on a map with many markers shows its label.
+    /// The basemap's credit sits in its bottom-left corner over a fade, linked.
+    #[inline(never)]
+    fn map(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Map(m) = &n.kind else {
+            return div().into_any_element();
+        };
+        let (cam, hits, room) = self.ui.update(cx, |u, _| {
+            (
+                u.maps.entry(n.id.clone()).or_default().clone(),
+                u.map_hits.entry(n.id.clone()).or_default().clone(),
+                u.boxes.entry(n.id.clone()).or_default().clone(),
+            )
+        });
+        let p = self.t.p;
+        let s = self.scale;
+        let radius = l.base.r.map_or(12.0, |r| r[0]) * s;
+        let look = super::map::Look {
+            dark: p.dark,
+            bg: p.bg,
+            ink: p.ink,
+            line: p.line_strong,
+            tint: self.t.tint,
+            scale: s,
+        };
+        let theme = self.t;
+        // A press let go: on a marker, its pick or its own action; on nothing, a double
+        // press zooms in about it. Heard from the window while a drag is held, and from
+        // the map itself for a press let go before the map is painted again.
+        let release: LetGo = {
+            let (cam_u, hits_u, act_u, m_u, id_u, room_u) = (
+                cam.clone(),
+                hits.clone(),
+                self.on_act.clone(),
+                m.clone(),
+                n.id.clone(),
+                room.clone(),
+            );
+            Rc::new(move |x, y, window, cx| {
+                let mut c = cam_u.get();
+                let Some(d) = c.drag.take() else {
+                    return;
+                };
+                if !d.moved {
+                    match super::map::hit(&hits_u.borrow(), x, y) {
+                        Some(i) => {
+                            if let Some(mk) = m_u.markers.get(i) {
+                                if !m_u.labels {
+                                    c.shown = if c.shown == Some(i) { None } else { Some(i) };
+                                }
+                                let sent = match (&m_u.on, &mk.press) {
+                                    (Some(h), _) => {
+                                        let v = if mk.value.is_null() {
+                                            json!({"title": mk.title, "lat": mk.lat, "lon": mk.lon})
+                                        } else {
+                                            mk.value.clone()
+                                        };
+                                        Some(Act::event(&id_u, h, v))
+                                    }
+                                    (None, Some(Press::Action { action, value, .. })) => {
+                                        Some(Act::action(action, value.clone(), &id_u))
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(a) = sent {
+                                    act_u(a, cx);
+                                }
+                            }
+                            c.last_press = None;
+                        }
+                        None => {
+                            // A double press zooms in about where it was.
+                            let now = Instant::now();
+                            let double = c.last_press.is_some_and(|(t, px_, py_)| {
+                                now.duration_since(t) < Duration::from_millis(400)
+                                    && (px_ - x).abs() < 8.0
+                                    && (py_ - y).abs() < 8.0
+                            });
+                            if double {
+                                c = c.zoomed(1.0, x, y, room_u.get());
+                                c.last_press = None;
+                            } else {
+                                c.last_press = Some((now, x, y));
+                                c.shown = None;
+                            }
+                        }
+                    }
+                }
+                cam_u.set(c);
+                window.refresh();
+            })
+        };
+        let release1 = release.clone();
+        let (m1, cam1, hits1, room1) = (m.clone(), cam.clone(), hits.clone(), room.clone());
+        let id = n.id.clone();
+        let room0 = room.clone();
+        let picture = canvas(
+            move |b, _, _| room0.set(b),
+            move |b, _, window, cx| {
+                let mut c = cam1.get();
+                let sz = (b.size.width.f(), b.size.height.f());
+                let frame = super::map::frame_key(&m1);
+                if c.from == 0 || (!c.moved && (c.from != frame || c.size != sz)) {
+                    let drag = c.drag;
+                    c = super::map::start(&m1, sz.0, sz.1);
+                    c.drag = drag;
+                    cam1.set(c);
+                }
+                if m1.center.is_none() && m1.fit.is_none() {
+                    // Its place is still being found.
+                    window.paint_quad(fill(b, p.raised_2).corner_radii(px(radius)));
+                    return;
+                }
+                let (h, wanted, coming) =
+                    super::map::paint(&m1, &c, b, radius, look, theme, window, cx);
+                *hits1.borrow_mut() = h;
+                if !wanted.is_empty() {
+                    cx.defer(move |cx| super::map::ask(&wanted, cx));
+                }
+                if coming {
+                    window.request_animation_frame();
+                }
+                if c.drag.is_none() {
+                    return;
+                }
+                // While a press on it is held, its moves and its letting go anywhere in
+                // the window move it, or press what's under it when it didn't move.
+                let (cam_m, room_m) = (cam1.clone(), room1.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let mut c = cam_m.get();
+                    let Some(mut d) = c.drag else {
+                        return;
+                    };
+                    let (dx, dy) = (e.position.x.f() - d.at.0, e.position.y.f() - d.at.1);
+                    if !d.moved && dx.abs().max(dy.abs()) < 3.0 {
+                        return;
+                    }
+                    d.moved = true;
+                    let k = super::map::world_px(c.zoom);
+                    c.x = d.from.0 - dx as f64 / k;
+                    c.y = d.from.1 - dy as f64 / k;
+                    c.drag = Some(d);
+                    c.moved = true;
+                    let _ = room_m.get();
+                    cam_m.set(c.kept());
+                    window.refresh();
+                });
+                let let_go = release1.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let_go(e.position.x.f(), e.position.y.f(), window, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        // Its credit: plain words over a fade from the view's background, each linked.
+        let link = |words: &'static str, url: &'static str, key: &str| {
+            div()
+                .id(ElementId::Name(
+                    format!("{}-{}-{}", self.key, id, key).into(),
+                ))
+                .cursor_pointer()
+                .hover(|d| d.text_color(p.ink_2))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| cx.open_url(url))
+                .child(words)
+        };
+        let credit = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(30.0 * s))
+            .rounded_bl(px(radius))
+            .rounded_br(px(radius))
+            .bg(linear_gradient(
+                180.0,
+                linear_color_stop(p.bg.opacity(0.0), 0.0),
+                linear_color_stop(p.bg.opacity(0.78), 1.0),
+            ))
+            .flex()
+            .items_end()
+            .gap(px(3.0 * s))
+            .pl(px(8.0 * s))
+            .pb(px(5.0 * s))
+            .text_size(px(10.5 * s))
+            .line_height(px(13.0 * s))
+            .text_color(p.ink_3)
+            .child(link(
+                "Protomaps",
+                "https://github.com/protomaps/basemaps",
+                "protomaps",
+            ))
+            .child(link(
+                "© OpenStreetMap",
+                "https://www.openstreetmap.org/copyright",
+                "osm",
+            ));
+        let (cam_d, cam_w, room_w) = (cam.clone(), cam.clone(), room.clone());
+        let d = self
+            .start(&l)
+            .relative()
+            .overflow_hidden()
+            .cursor(CursorStyle::OpenHand)
+            .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                cx.stop_propagation();
+                let mut c = cam_d.get();
+                c.drag = Some(super::map::Drag {
+                    at: (e.position.x.f(), e.position.y.f()),
+                    from: (c.x, c.y),
+                    moved: false,
+                });
+                cam_d.set(c);
+                window.refresh();
+            })
+            .on_mouse_up(MouseButton::Left, move |e, window, cx| {
+                release(e.position.x.f(), e.position.y.f(), window, cx)
+            })
+            .on_scroll(move |e, window, cx| {
+                // Ctrl or ⌘ with the wheel, or a pinch, zooms about the pointer; the
+                // wheel alone scrolls the chat.
+                if !(e.modifiers.control || e.modifiers.platform) {
+                    return;
+                }
+                cx.stop_propagation();
+                let dy = e.delta.pixel_delta(px(20.0)).y.f();
+                if dy == 0.0 {
+                    return;
+                }
+                let c = cam_w.get().zoomed(
+                    (dy / 120.0) as f64,
+                    e.position.x.f(),
+                    e.position.y.f(),
+                    room_w.get(),
+                );
+                cam_w.set(c);
+                window.refresh();
+            })
+            .child(picture)
+            .child(credit);
         self.done(d, n, l)
     }
 

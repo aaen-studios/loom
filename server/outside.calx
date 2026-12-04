@@ -8,6 +8,8 @@ module server.outside
 //   Norway's Locationforecast, as rows an hour each for two days;
 // - rows at an https address on a public host (`<data url="…" pick="…">`), JSON
 //   or CSV, 1 MB at most, in 5 seconds, with no cookies or secrets.
+// - where a place a view's map names is (`<map place="Lofoten">`), found the
+//   way the weather's place is.
 //
 // And a view's script fetches as it goes (`act("fetch")`, docs/weft-spec.md,
 // "Fetch"): a GET, or a POST of JSON, to such an address, with the same limits
@@ -342,6 +344,7 @@ pub fn read(job: Job) -> Done {
 
 fn read_either(s: Source, base: String, now_ms: i64) -> (List<Json>, Place) ! Error {
     if s.weather { return try read_weather(s, base, now_ms) }
+    if s.url.len() == 0 { return try find_place(s.place.copy(), base) }
     return try read_url(s, base)
 }
 
@@ -365,6 +368,24 @@ fn read_weather(s: Source, base: String, now_ms: i64) -> (List<Json>, Place) ! E
     let rows = weather_rows(answer, place.zone.copy(), place.lon, now_ms)
     if rows.len() == 0 { fail "MET Norway's forecast had no hours" }
     return (rows, place)
+}
+
+// What finds the place a view's map names, `name`, on the thread that reads
+// from outside: a Source with its name alone.
+pub fn finding(name: String) -> Source {
+    return Source { weather: false, place: name.trim().copy(), zone: String(), lat: 0.0, lon: 0.0, url: String(), pick: String(), every_ms: 0 }
+}
+
+// Where `name` is: the place found, or one with no name when there's none by
+// it. Why not, when geocoding couldn't be asked.
+fn find_place(name: String, base: String) -> (List<Json>, Place) ! Error {
+    let got = try fetch(geocode_url(name.copy()), base, "application/json", WEATHER_MOST, WEATHER_MS)
+    let answer = match parse(got.body) {
+        ok(j) => j,
+        err(_) => fail "the place couldn't be looked up",
+    }
+    let found = place_of(answer) ?? Place { name: String(), lat: 0.0, lon: 0.0, zone: String() }
+    return (List<Json>(), found)
 }
 
 fn read_url(s: Source, base: String) -> (List<Json>, Place) ! Error {
