@@ -18,6 +18,8 @@ struct AgentsView: View {
     @State private var makingPrivate: Agent?
     /// What's typed in the search, which finds apps and agents.
     @State private var query = ""
+    /// What's sent, from the usage counts card.
+    @State private var countsOpen = false
 
     private static let insets = EdgeInsets(top: 0, leading: Tokens.PhoneSpace.gutter, bottom: 0, trailing: Tokens.PhoneSpace.gutter)
 
@@ -32,6 +34,16 @@ struct AgentsView: View {
                 if !query.isEmpty {
                     found(model)
                 } else {
+                    // The owner of a server that hasn't said whether it sends usage counts is asked.
+                    if model.counts.ask && !model.agents.isEmpty {
+                        CountsCard(answer: { session.send(model.setCounts($0)) }, see: {
+                            session.send(model.loadCounts())
+                            countsOpen = true
+                        })
+                        .listRowBackground(P.bg)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(Self.insets)
+                    }
                     if !pinned.isEmpty {
                         pinRow(pinned)
                     }
@@ -169,6 +181,9 @@ struct AgentsView: View {
         }
         .sheet(isPresented: $newRoom) {
             NewRoomSheet()
+        }
+        .sheet(isPresented: $countsOpen) {
+            NavigationStack { CountsView() }
         }
         // A group chat made here opens.
         .onChange(of: model.room) { _, id in

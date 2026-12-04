@@ -26,6 +26,8 @@ What's about the server rather than you (Add a device, People, Move, Add a serve
 
 For the server's owner or an admin, its **This server** page has **Storage**: how much of the server's disk is free, and **Free up space**, which first lists what it would remove, old loom images on the server and old app updates on this computer, each with its size, then **Cancel** and **Remove**. Loom also removes these itself after an update, and once a day.
 
+This server also has **Usage counts**: whether your server sends loom.rip a few anonymous counts a day, which only its owner can change, and **See exactly what's sent**, the last report byte for byte and the next one ([What loom counts](counts.md)).
+
 ## This device's settings
 
 Appearance (but your emoji), Chat, App & notifications, and Voice's two Shortcuts and Hold to talk belong to the device you set them on, not to your account. They're kept in `prefs.json` in the app's data folder, so your laptop and your desktop can each be set their own way.

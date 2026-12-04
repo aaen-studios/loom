@@ -119,6 +119,7 @@ import server.fallback as fallbacks
 import server.egress
 import server.sandbox
 import server.space
+import server.counts as daily
 import server.fence
 import server.stage
 import server.tokenfile
@@ -162,6 +163,7 @@ pub struct Config {
     pub composio: String    // for tests only: the address Composio's entry connects to (`--test-composio`), or ""
     pub outside: String    // for tests only: the fake every read of views' data from outside goes to (`--test-outside`), or ""
     pub discord: String    // for tests only: a fake Discord's HTTP API (`--test-discord`), or ""
+    pub counts: String    // for tests only: a fake of loom.rip that usage reports go to (`--test-counts`), or ""
 }
 
 // An update of the instance's own program (server/update.calx), while one is
@@ -1137,6 +1139,10 @@ pub struct Instance {
     space_waits: Map<i64, Waiter>    // instance.space asks waiting for theirs, by number; 0 is the instance's own
     next_space: i64    // the last ask's number
     space_due: i64    // when the instance next removes the images it no longer needs by itself
+    counts_site: String    // where usage reports go: loom.rip, but for tests (server/counts.calx)
+    counts_back: Receiver<daily.Back>    // how a usage report went
+    counts_due: i64    // when the instance next looks whether a usage report is due
+    counts_sending: bool    // a usage report is on its way
     notes: List<whatsnew.Release>    // every release's notes, for What's new: those it carries, and its own when it had to read them
     notes_back: Receiver<whatsnew.Release>
     updating: Updating
@@ -4219,7 +4225,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -5796,6 +5802,8 @@ impl Instance {
             while let back = i.update_back.next() { i.update_came(back) }
             while let back = i.space_back.next() { i.space_came(back) }
             i.space_tick()
+            while let back = i.counts_back.next() { i.counts_came(back) }
+            i.counts_tick()
             i.update_tick()
             i.program_tick()
             // Background mode: long lead turns move to workers, and workers' notes go
@@ -13628,6 +13636,127 @@ impl Instance {
             ok => none,
             err(e) => some("{e}. On a server set up with loom install, run sudo loom install again, which puts the program where the service can update it."),
         }
+    }
+
+    // --- Usage counts (docs/updates.md, "Usage counts"; server/counts.calx) ---
+
+    // Whether the owner said yes (some(true)), no (some(false)), or hasn't answered.
+    fn counts_on(i: Instance) -> bool? ! Error {
+        return match try i.store.meta(String("counts")) {
+            some(v) => some(v == "on"),
+            none => none,
+        }
+    }
+
+    // The report for the UTC day that starts at `from`, as it would go.
+    fn counts_report(i: Instance, from: i64) -> String ! Error {
+        return daily.body(daily.day_of(from), i.version.copy(), daily.os_name(os()), daily.kind_of(i.in_app), try i.store.usage_counts(from))
+    }
+
+    // How usage counts stand, for `user`: instance.counts' answer, and its frame.
+    fn counts_json(i: Instance, user: String) -> Json ! Error {
+        let on = try i.counts_on()
+        let t = now()
+        let last_day = try i.store.meta(String("counts_day")) ?? String()
+        // The next report: yesterday's while it's due and not gone yet, else today's so far,
+        // which goes after midnight.
+        let due = daily.due(on == some(true), last_day, t)
+        let from = if due { daily.day_start(t) - daily.DAY_MS } else { daily.day_start(t) }
+        let goes = if due { t } else { daily.day_start(t) + daily.DAY_MS }
+        let next = Obj.new().s("body", try i.counts_report(from)).s("day", daily.day_of(from)).i("at", goes).done()
+        var o = Obj.new().j("on", match on {
+            some(b) => Json.Bool(b),
+            none => Json.Null,
+        }).b("may", try i.store.role(user) == some(String("owner"))).j("next", next)
+        if let kept = try i.store.meta(String("counts_last")) {
+            match parse(kept) {
+                ok(last) => o = o.j("last", last),
+                err(_) => {},
+            }
+        }
+        return o.done()
+    }
+
+    // Tells every device connected how usage counts stand now: the owner changed them,
+    // or a report went.
+    fn tell_counts(i: Instance) {
+        for (_, s) in i.sessions {
+            if not s.live { continue }
+            match i.counts_json(s.user.copy()) {
+                ok(j) => _ = i.server.send_text(s.socket, "{merge(Obj.new().s("t", String("counts")).done(), j)}"),
+                err(e) => eprintln("loom: usage counts: {e}"),
+            }
+        }
+    }
+
+    // instance.counts: how usage counts stand, to anyone; with `on`, the owner, from a
+    // device, says yes or no. Saying yes starts with today: its report goes after midnight.
+    fn counts_cmd(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        if let on = bool_at(args, "on") {
+            if try i.store.role(user.copy()) != some(String("owner")) { return Answer.Refused(String("not_allowed"), String("Only the instance's owner decides whether it sends usage counts.")) }
+            if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only the owner, on one of their devices, decides whether the instance sends usage counts.")) }
+            if on {
+                try i.store.set_meta(String("counts"), String("on"))
+                let today = daily.day_of(now())
+                if (try i.store.meta(String("counts_day")) ?? String()) < today { try i.store.set_meta(String("counts_day"), today) }
+            } else {
+                try i.store.set_meta(String("counts"), String("off"))
+            }
+            i.counts_due = 0
+            let answer = try i.counts_json(user)
+            i.tell_counts()
+            return Answer.Value(answer)
+        }
+        return Answer.Value(try i.counts_json(user))
+    }
+
+    // Once a loop: while the owner has said yes, sends the day before's report, once,
+    // when the UTC day has turned since the last. The day is kept before it goes, so
+    // one that doesn't go isn't sent again.
+    fn counts_tick(i: mut Instance) {
+        let t = now()
+        if t < i.counts_due or i.counts_sending { return }
+        i.counts_due = t + 10 * i.minute_ms
+        let on = match i.counts_on() {
+            ok(v) => v == some(true),
+            err(e) => {
+                eprintln("loom: usage counts: {e}")
+                return
+            },
+        }
+        if not on { return }
+        let last_day = match i.store.meta(String("counts_day")) {
+            ok(v) => v ?? String(),
+            err(_) => return,
+        }
+        if not daily.due(true, last_day, t) {
+            i.counts_due = daily.next_look(t, daily.random_part(), i.minute_ms)
+            return
+        }
+        let from = daily.day_start(t) - daily.DAY_MS
+        let body = match i.counts_report(from) {
+            ok(b) => b,
+            err(e) => {
+                eprintln("loom: usage counts: {e}")
+                return
+            },
+        }
+        if let err(e) = i.store.set_meta(String("counts_day"), daily.day_of(t)) {
+            eprintln("loom: usage counts: {e}")
+            return
+        }
+        i.counts_sending = true
+        daily.start(daily.Job { site: i.counts_site.copy(), day: daily.day_of(from), body: body, version: i.version.copy() }, i.counts_back.sender(), i.waker)
+    }
+
+    // How a report went: kept as it was sent, for Settings to show byte for byte.
+    fn counts_came(i: mut Instance, b: daily.Back) {
+        i.counts_sending = false
+        i.counts_due = daily.next_look(now(), daily.random_part(), i.minute_ms)
+        if b.why.len() > 0 { eprintln("loom: the usage counts for {b.day} didn't go: {b.why}") }
+        let last = Obj.new().s("body", b.body.copy()).s("day", b.day.copy()).i("at", b.at).b("sent", b.why.len() == 0).maybe("why", if b.why.len() > 0 { some(b.why.copy()) } else { none }).done()
+        if let err(e) = i.store.set_meta(String("counts_last"), "{last}") { eprintln("loom: usage counts: {e}") }
+        i.tell_counts()
     }
 
     // Asks the update thread to look for a newer release, and stage it.
@@ -25762,6 +25891,8 @@ impl Instance {
         try i.store.touch_device(device.id.copy(), now())
         var welcome = Obj.new().s("t", String("welcome")).i("version", i64(version)).s("loom", i.version.copy()).s("user", user.copy()).s("device", device.id.copy()).i("seq", last).b("reset", reset).s("key", try i.public_key()).maybe("relay", try i.relay_key()).b("has_password", try i.store.has_password(user.copy()))
         if i.updating.state.len() > 0 and i.updating.state != "latest" and try i.may_update(user.copy()) { welcome = welcome.j("update", i.update_json()) }
+        // To the owner, while they haven't said whether it sends usage counts: the apps ask.
+        if try i.counts_on() == none and try i.store.role(user.copy()) == some(String("owner")) { welcome = welcome.b("counts_ask", true) }
         // The releases the person hasn't seen the notes of, newest first.
         let unseen = try i.unseen_notes(user.copy())
         if unseen.len() > 0 { welcome = welcome.j("whatsnew", Json.Array(unseen)) }
@@ -35378,6 +35509,7 @@ impl Instance {
             }
             return Answer.Value(try i.phones())
         }
+        if name == "instance.counts" { return try i.counts_cmd(user, device, args) }
         // The push relay (docs/architecture.md, "The push relay"): anyone sees whether it's on and
         // its key, to seal their phone's token with; only the owner turns it on or off.
         if name == "instance.relay" {

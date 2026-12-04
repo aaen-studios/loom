@@ -14,6 +14,7 @@ pub mod attached;
 pub mod chat;
 pub mod computer;
 pub mod context;
+pub mod counts;
 pub mod draft_card;
 pub mod drafts;
 pub mod gates;
@@ -7918,6 +7919,9 @@ pub struct Model {
     pub adding: Option<(String, i64)>,
     /// What's new: the releases the person hasn't seen, and the popup (model/whatsnew.rs).
     pub whatsnew: whatsnew::WhatsNew,
+    /// Usage counts: what the owner said, the last report and the next, and whether
+    /// What's sent is open (model/counts.rs).
+    pub counts: counts::Counts,
     /// The star card: whether the instance says it may come up, and whether it's up here
     /// (model/star.rs).
     pub star: star::Star,
@@ -9338,12 +9342,15 @@ impl Model {
                 self.me = s(f, "device");
                 self.has_password = f.get("has_password").and_then(Value::as_bool);
                 self.whatsnew_welcome(f);
+                self.counts_welcome(f);
                 self.star_said(f);
                 // An update under way, to an owner or admin; none once it's done.
                 self.server_update = f.get("update").map(ServerUpdate::of);
             }
             // Release notes the instance read after this connection's welcome.
             "whatsnew" => self.whatsnew_came(f),
+            // Usage counts changed, or a report went.
+            "counts" => self.counts_came(f),
             // How the star card stands, told to the desktop apps as it changes.
             "star" => self.star_said(f),
             "core.server" => {
@@ -10156,6 +10163,9 @@ impl Model {
     fn result(&mut self, f: &Value) {
         let id = s(f, "id");
         if self.whatsnew_result(&id, f) {
+            return;
+        }
+        if self.counts_result(&id, f) {
             return;
         }
         // A list page's Save: saved, its draft goes; refused, it stays, and the branch

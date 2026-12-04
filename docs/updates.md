@@ -43,6 +43,16 @@ Once someone has used the desktop app for a few days, it asks them once for a st
 - **About** in Settings → App & notifications (the group that was Credits) has a plain **Star loom on GitHub ↗** link, above Twemoji's credit.
 - **To see it by hand**, start a build from source with `LOOM_STAR=1`: it takes the card as due once it has caught up, comes up at the next quiet moment, and keeps that card to itself, so the instance hears neither that it was shown nor how it was answered.
 
+## Usage counts
+
+loom can't tell how many people use it otherwise, so an instance whose owner says yes sends loom.rip one small report a day (#600, `server/counts.calx`, [protocol.md](../protocol/protocol.md#usage-counts), [site/docs/counts.md](../site/docs/counts.md)). Nothing in it can tell a person or an instance apart.
+
+- **Off until the owner says yes.** One choice for the instance, kept on it, whichever device it's made on; only its owner makes it, and everyone there sees it. It's asked once, as "Help improve loom by sending anonymous daily counts?", with Yes and No as equal buttons and neither picked, and See what's sent under them: on the desktop as the last step of making the first agent, after its name and before the weaving; for an owner whose instance was set up before loom asked, as a small card at the foot of the sidebar, until they answer on any device, the star card waiting meanwhile; and on the iPhone, which never sets an instance up, as a card at the top of the agent list. Members are never asked.
+- **Settings.** This server has Usage counts: Send anonymous daily counts, a switch the owner changes (others see it, with "Your server's owner decides"), and See exactly what's sent, with when the last report went under it. It opens What's sent, over the window on the desktop and a page of its own on the iPhone: the last report byte for byte, as it went, with when and whether loom.rip took it, and the next one as it would go now, with when; and What these mean, which opens the docs page.
+- **What's sent.** `{"v":1,"day":…,"version":…,"os":…,"kind":…,"counts":{"agents":…,"messages":…,"views":…,"routines":…}}` and nothing else: the UTC day before, loom's version, the instance's system, `desktop` or `server`, how many agents it has, how many messages people sent from their devices that day as a range (`0`, `1-9`, `10-49`, `50-199`, `200+`), how many views agents showed and how many times routines ran that day. They come from what the instance keeps anyway, so nothing more is kept for them. It goes with `User-Agent: loom/<version>`, no cookie and no id.
+- **Once a day, at most.** Within the hour after UTC midnight, at a time picked afresh each day, or when the instance next runs. The day is kept before the report goes, so a restart doesn't send it twice and one that didn't get through isn't sent again. Saying yes starts with that day.
+- **loom.rip keeps only the day's totals**, never the reports or an address (the stats service, part 1 of #600).
+
 ## What happens to v0.1
 
 Nothing from v0.1's code carries over: the engine was Rust with its own model loop, and the UI was React. It stays reachable at a tag (`v0.1`) for reference. Some of what it had may come back later in the new stack, each decided on its own:

@@ -1,0 +1,218 @@
+module server.counts
+
+// Usage counts (docs/updates.md, "Usage counts"; protocol.md, "Usage counts"): while the
+// instance's owner has said yes, it sends loom.rip one small report a day, for
+// the UTC day before. The report is a handful of counts loom keeps anyway, with
+// loom's version, the system and whether it's a server or the desktop app's:
+// no id, no names, no words, no paths, no addresses. It goes once, with no
+// cookie and a User-Agent that's only loom's version, and isn't sent again if
+// it doesn't go: the next day's goes as usual.
+//
+// What the report says and when it goes is decided here; the instance gives it
+// the counts from its database and keeps the last report as it went, which
+// Settings shows byte for byte.
+import std.crypto.{random_bytes}
+import std.http.{Header, post}
+import std.net.{Waker as LoopWaker}
+import std.thread.{Task}
+import std.time.{Timestamp}
+import shared.obj.{Obj}
+
+/// Where reports go: loom.rip, which keeps only each day's totals.
+pub const SITE: str = "https://loom.rip"
+pub const PATH: str = "/t/v1/daily"
+pub const DAY_MS: i64 = 86400000
+// How long a report may take to go, and the most of an answer read.
+const WAIT_MS: u32 = 15000
+const ANSWER_MOST: usize = 4096
+// After UTC midnight, a report goes within this many minutes, at a time picked
+// afresh each day, so every instance doesn't send in the same second.
+const SPREAD_MINUTES: i64 = 60
+
+/// One day's counts, from what the instance keeps anyway.
+pub struct Counts {
+    pub agents: i64    // agents on the instance, not deleted
+    pub messages: i64    // messages people sent from their devices that day
+    pub views: i64    // views agents showed in their replies that day
+    pub routines: i64    // routine runs that day
+}
+
+/// How many messages, as a range, never the number itself.
+pub fn bucket(n: i64) -> str {
+    if n <= 0 { return "0" }
+    if n < 10 { return "1-9" }
+    if n < 50 { return "10-49" }
+    if n < 200 { return "50-199" }
+    return "200+"
+}
+
+/// The UTC day `ms` falls on, as `2026-12-03`.
+pub fn day_of(ms: i64) -> String {
+    return Timestamp { unix_ms: ms }.iso(0)[0..10].copy()
+}
+
+/// When the UTC day `ms` falls on starts, in Unix ms.
+pub fn day_start(ms: i64) -> i64 {
+    return ms - ms % DAY_MS
+}
+
+/// The system as a report names it: `linux`, `macos` or `windows`.
+pub fn os_name(os: String) -> String {
+    if os == "macos" or os == "windows" { return os.copy() }
+    return String("linux")
+}
+
+/// What runs the instance: `desktop` for the desktop app's, `server` otherwise.
+pub fn kind_of(in_app: bool) -> String {
+    return if in_app { String("desktop") } else { String("server") }
+}
+
+/// The report for `day`, exactly as it's sent: its fields in this order, and
+/// nothing else.
+pub fn body(day: String, version: String, os: String, kind: String, c: Counts) -> String {
+    let counts = Obj.new().i("agents", c.agents).s("messages", String(bucket(c.messages))).i("views", c.views).i("routines", c.routines).done()
+    return "{Obj.new().i("v", 1).s("day", day).s("version", version).s("os", os).s("kind", kind).j("counts", counts).done()}"
+}
+
+/// Whether a report is due at `now`: it's on, and the day it last sent for (or
+/// was turned on) is before today. `last` is that day, "" for none.
+pub fn due(on: bool, last: String, now: i64) -> bool {
+    if not on { return false }
+    return last < day_of(now)
+}
+
+/// The most `next_look`'s `part` is: the whole hour after midnight.
+pub const PARTS: i64 = 65535
+
+/// When to look again once today's has gone: after the next UTC midnight, `part`
+/// of `PARTS` of the way into the hour after it.
+pub fn next_look(now: i64, part: i64, minute_ms: i64) -> i64 {
+    return day_start(now) + DAY_MS + SPREAD_MINUTES * minute_ms * part / PARTS
+}
+
+/// A part from 0 to `PARTS`, picked at random, for `next_look`.
+pub fn random_part() -> i64 {
+    let b = random_bytes(2)
+    return i64(b[0]) * 256 + i64(b[1])
+}
+
+/// A report to send: where to, its body, and loom's version for the User-Agent.
+pub struct Job {
+    pub site: String
+    pub day: String
+    pub body: String
+    pub version: String
+}
+
+/// How it went: the report as it was sent, when, and the answer's status, or why
+/// it didn't go.
+pub struct Back {
+    pub day: String
+    pub body: String
+    pub at: i64
+    pub status: u32    // 0 when nothing answered
+    pub why: String    // "" when it went
+}
+
+/// The headers a report goes with: its type, and loom's version as the
+/// User-Agent. No cookie, no id.
+pub fn headers(version: String) -> List<Header> {
+    let h: List<Header> = [
+        Header { name: String("Content-Type"), value: String("application/json") },
+        Header { name: String("User-Agent"), value: "loom/{version}" },
+    ]
+    return h
+}
+
+/// Sends `job` here and now, once, and says how it went.
+pub fn send(job: Job) -> Back {
+    let at = unsafe { Timestamp.now() }.unix_ms
+    var req = post("{job.site}{PATH}", headers(job.version.copy()), job.body.to_bytes(), WAIT_MS, ANSWER_MOST, redirects: 0)
+    return match req.wait() {
+        ok(r) => {
+            let why = if r.status >= 200 and r.status < 300 { String() } else { "loom.rip answered {r.status}" }
+            Back { day: job.day.copy(), body: job.body.copy(), at: at, status: r.status, why: why }
+        },
+        err(e) => Back { day: job.day.copy(), body: job.body.copy(), at: at, status: 0, why: "it didn't reach loom.rip: {e}" },
+    }
+}
+
+struct Worker {
+    job: Job
+    back: Sender<Back>
+    wake: LoopWaker
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        var w = self
+        w.back.send(send(w.job.copy()))
+        w.wake.wake()
+    }
+}
+
+/// Sends `job` on a thread of its own, which tells `back` how it went and wakes
+/// the loop.
+pub fn start(job: own Job, back: own Sender<Back>, wake: LoopWaker) {
+    _ = unsafe { Thread.spawn(Worker { job: job, back: back, wake: wake }) }
+}
+
+// --- Tests ---
+
+@test
+fn the_report_is_the_contract_byte_for_byte() {
+    let c = Counts { agents: 4, messages: 23, views: 3, routines: 12 }
+    let made = body(String("2026-12-03"), String("0.7.1"), String("linux"), String("server"), c)
+    assert(made == #"{"v":1,"day":"2026-12-03","version":"0.7.1","os":"linux","kind":"server","counts":{"agents":4,"messages":"10-49","views":3,"routines":12}}"#)
+    let quiet = body(String("2026-12-04"), String("0.7.2"), String("windows"), String("desktop"), Counts { agents: 0, messages: 0, views: 0, routines: 0 })
+    assert(quiet == #"{"v":1,"day":"2026-12-04","version":"0.7.2","os":"windows","kind":"desktop","counts":{"agents":0,"messages":"0","views":0,"routines":0}}"#)
+    assert(made.len() < 1024)
+}
+
+@test
+fn messages_go_as_a_range() {
+    assert(bucket(0) == "0" and bucket(-3) == "0")
+    assert(bucket(1) == "1-9" and bucket(9) == "1-9")
+    assert(bucket(10) == "10-49" and bucket(49) == "10-49")
+    assert(bucket(50) == "50-199" and bucket(199) == "50-199")
+    assert(bucket(200) == "200+" and bucket(100000) == "200+")
+}
+
+@test
+fn days_are_utc() {
+    let midnight = Timestamp.parse_iso(String("2026-12-04T00:00:00Z"))!.unix_ms
+    assert(day_of(midnight) == "2026-12-04")
+    assert(day_of(midnight - 1) == "2026-12-03")
+    assert(day_start(midnight + 5000) == midnight)
+    assert(day_of(midnight - DAY_MS) == "2026-12-03")
+}
+
+@test
+fn one_report_a_day_and_none_while_off() {
+    let t = Timestamp.parse_iso(String("2026-12-04T09:30:00Z"))!.unix_ms
+    assert(not due(false, String(), t))
+    assert(not due(false, String("2026-12-01"), t))
+    assert(due(true, String(), t))
+    assert(due(true, String("2026-12-03"), t))
+    assert(not due(true, String("2026-12-04"), t))
+    // Once it's sent for today, it waits for tomorrow, within the hour after midnight.
+    assert(next_look(t, 0, 60000) == Timestamp.parse_iso(String("2026-12-05T00:00:00Z"))!.unix_ms)
+    assert(next_look(t, PARTS, 60000) == Timestamp.parse_iso(String("2026-12-05T01:00:00Z"))!.unix_ms)
+    let half = next_look(t, PARTS / 2, 60000) - Timestamp.parse_iso(String("2026-12-05T00:00:00Z"))!.unix_ms
+    assert(half > 29 * 60000 and half < 31 * 60000)
+    let p = random_part()
+    assert(p >= 0 and p <= PARTS)
+}
+
+@test
+fn a_report_names_no_one() {
+    let h = headers(String("0.7.1"))
+    assert(h.len() == 2)
+    for x in h {
+        let name = x.name.to_lower_root()
+        assert(name != "cookie" and name != "authorization")
+        if name == "user-agent" { assert(x.value == "loom/0.7.1") }
+    }
+    assert(os_name(String("linux")) == "linux" and os_name(String("macos")) == "macos" and os_name(String("windows")) == "windows" and os_name(String("freebsd")) == "linux")
+    assert(kind_of(true) == "desktop" and kind_of(false) == "server")
+}

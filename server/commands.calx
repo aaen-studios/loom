@@ -169,6 +169,7 @@ pub fn access(name: String) -> Access {
     if name == "room.resend" or name == "room.forget" { return Access.Never(String("Where a message in a group chat goes is your person's to correct, in the app. To give one to another member, use hand_off.")) }
     if name.starts_with("scripts.") { return Access.Never(String("Scripts are your person's own: they turn them on in the app.")) }
     if name.starts_with("t3.") { return Access.Never(String("T3's threads in the chat are your person's app's. To work with T3, use the T3 tools you have, if you have them.")) }
+    if name == "instance.counts" { return Access.Never(String("Whether loom sends its daily usage counts is your person's to say, in the app's settings.")) }
     if name.starts_with("whatsnew.") { return Access.Never(String("What's new is your person's to read and hide, in the app.")) }
     if name.starts_with("star.") { return Access.Never(String("The star card is your person's to answer, in the app.")) }
     if name.starts_with("view.") { return Access.Never(String("A view's buttons are your person's to press. To change a view you showed, use update_view.")) }
@@ -301,7 +302,7 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {

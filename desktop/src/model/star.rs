@@ -61,9 +61,14 @@ impl Model {
     /// The model's part of the app being quiet enough for the card: someone is looking
     /// at it, it has caught up and has an agent (so it's past setting up), no reply is
     /// being written, no question, approval or card in the open chat waits on the
-    /// person, and What's new isn't open.
+    /// person, What's new isn't open, and the card asking about usage counts isn't up.
     pub fn star_quiet(&self) -> bool {
-        if self.unseen || !self.synced || self.agents.is_empty() || self.whatsnew.open {
+        if self.unseen
+            || !self.synced
+            || self.agents.is_empty()
+            || self.whatsnew.open
+            || self.counts.ask
+        {
             return false;
         }
         if self.runs.iter().any(|r| !r.quiet) || !self.approvals.is_empty() {

@@ -1,0 +1,115 @@
+module tests.fake_counts.main
+
+// A fake of loom.rip's end of usage counts (protocol.md, "Usage counts"), for
+// testing without a network. It listens on 127.0.0.1 and prints
+// `fake counts: http://127.0.0.1:PORT` once it does. An instance started with
+// `--test-counts` and that address sends its reports here.
+//
+//     POST /t/v1/daily    a report: 204 when it's the contract's exactly, its
+//                         fields and nothing else, at most 1 KB of JSON; 400
+//                         otherwise
+//
+// For tests: GET /test/got gives every report it was sent, oldest first, each
+// `{body, agent, cookie, type, status}`: the body as it came, the User-Agent,
+// whether it came with a Cookie, its Content-Type and what was answered.
+// /test/fail?on=1 makes it answer 503 until /test/fail?on=0.
+//
+//     calx tests/fake_counts/main.calx
+import std.http.server.{Request, Response, Server}
+import std.io
+import std.json.{Json, parse}
+import std.url
+import shared.obj.{Obj, at, int_at, str_at}
+
+struct Fake {
+    got: List<Json>
+    failing: bool
+}
+
+fn one_of(v: String, allowed: List<str>) -> bool {
+    for a in allowed {
+        if v == a { return true }
+    }
+    return false
+}
+
+fn keys(j: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Object(m) = j {
+        for (k, _) in m { out.push(k.copy()) }
+    }
+    return out
+}
+
+fn is_count(j: Json) -> bool {
+    return match j {
+        Json.Int(n) => n >= 0,
+        _ => false,
+    }
+}
+
+// Whether `text` is a report as the contract has it, and nothing more.
+pub fn valid(text: String) -> bool {
+    if text.len() > 1024 { return false }
+    let j = match parse(text) {
+        ok(j) => j,
+        err(_) => return false,
+    }
+    let want: List<String> = [String("v"), String("day"), String("version"), String("os"), String("kind"), String("counts")]
+    if keys(j.copy()) != want { return false }
+    if int_at(j.copy(), "v") != some(1) { return false }
+    let day = str_at(j.copy(), "day") ?? String()
+    if day.len() != 10 or day[4..5] != "-" or day[7..8] != "-" { return false }
+    if (str_at(j.copy(), "version") ?? String()).len() == 0 { return false }
+    if not one_of(str_at(j.copy(), "os") ?? String(), ["linux", "macos", "windows", "ios"]) { return false }
+    if not one_of(str_at(j.copy(), "kind") ?? String(), ["desktop", "server", "ios", "web"]) { return false }
+    let c = at(j, "counts")
+    let counted: List<String> = [String("agents"), String("messages"), String("views"), String("routines")]
+    if keys(c.copy()) != counted { return false }
+    if not is_count(at(c.copy(), "agents")) or not is_count(at(c.copy(), "views")) or not is_count(at(c.copy(), "routines")) { return false }
+    return one_of(str_at(c, "messages") ?? String(), ["0", "1-9", "10-49", "50-199", "200+"])
+}
+
+impl Fake {
+    fn handle(self: mut Fake, req: Request) -> Response {
+        let p = req.path.copy()
+        if p == "/test/got" { return Response.json("{Json.Array(self.got.copy())}") }
+        if p == "/test/fail" {
+            var on = false
+            for (k, v) in url.form_decode(req.query.copy()) {
+                if k == "on" { on = v == "1" }
+            }
+            self.failing = on
+            return Response.json("{Obj.new().b("failing", self.failing).done()}")
+        }
+        if p != "/t/v1/daily" or req.method != "POST" { return Response.new(404, String("text/plain"), "not found".to_bytes()) }
+        let body = req.text() ?? String()
+        let status: u16 = if self.failing { 503 } else if valid(body.copy()) { 204 } else { 400 }
+        self.got.push(Obj.new().s("body", body).s("agent", req.header(String("user-agent")) ?? String()).b("cookie", req.header(String("cookie")) != none).s("type", req.header(String("content-type")) ?? String()).i("status", i64(status)).done())
+        if status == 204 { return Response.new(204, String("text/plain"), List<u8>()) }
+        return Response.new(status, String("text/plain"), "no".to_bytes())
+    }
+}
+
+fn main() ! Error {
+    var server = try Server.listen(0)
+    server.log = false
+    let base = server.url().trim_suffix("/").copy()
+    var fake = Fake { got: List<Json>(), failing: false }
+    println("fake counts: {base}")
+    io.flush()
+    loop {
+        if let req = server.next() {
+            let res = fake.handle(req.copy())
+            server.respond(req, res)
+        }
+    }
+}
+
+@test
+fn only_the_contract_is_taken() {
+    assert(valid(String(#"{"v":1,"day":"2026-12-03","version":"0.7.1","os":"linux","kind":"server","counts":{"agents":4,"messages":"10-49","views":3,"routines":12}}"#)))
+    assert(not valid(String(#"{"v":1,"day":"2026-12-03","version":"0.7.1","os":"linux","kind":"server","id":"x","counts":{"agents":4,"messages":"10-49","views":3,"routines":12}}"#)))
+    assert(not valid(String(#"{"v":1,"day":"2026-12-03","version":"0.7.1","os":"linux","kind":"server","counts":{"agents":4,"messages":23,"views":3,"routines":12}}"#)))
+    assert(not valid(String(#"{"v":1,"day":"2026-12-03","version":"0.7.1","os":"plan9","kind":"server","counts":{"agents":4,"messages":"0","views":3,"routines":12}}"#)))
+}
