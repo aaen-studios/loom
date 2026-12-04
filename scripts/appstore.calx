@@ -225,10 +225,10 @@ impl Api {
 }
 
 /// The API's token (a JWT): ES256, naming the key and its issuer, made at `now` (Unix
-/// seconds) and good for twenty minutes.
+/// seconds) and good for 19 minutes, inside the 20 Apple takes.
 fn token(key: P256Key, key_id: String, issuer: String, now: i64) -> String {
     let head = Obj.new().s("alg", String("ES256")).s("kid", key_id).s("typ", String("JWT")).done()
-    let claims = Obj.new().s("iss", issuer).i("iat", now).i("exp", now + 1200).s("aud", String("appstoreconnect-v1")).done()
+    let claims = Obj.new().s("iss", issuer).i("iat", now).i("exp", now + 1140).s("aud", String("appstoreconnect-v1")).done()
     let signing = "{base64_url("{head}".to_bytes())}.{base64_url("{claims}".to_bytes())}"
     return "{signing}.{base64_url(key.sign(signing.to_bytes()))}"
 }
@@ -667,7 +667,7 @@ fn newest_tag() -> String ! Error {
 
 /// The open review submission that holds version `v`, to cancel.
 fn submission_of(api: mut Api, app: String, v: Version) -> String? ! Error {
-    let subs = try api.all("/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES&include=items&limit=20")
+    let subs = try api.all("/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES&limit=20")
     for s in subs {
         let sid = id_of(s.copy())
         let its = try api.all("/v1/reviewSubmissions/{sid}/items?include=appStoreVersion")
@@ -712,6 +712,11 @@ fn submit(given: String?) ! Error {
         },
         Plan.Send(_) => {},
     }
+    // The app's first version on the App Store can't have What's New.
+    var first = true
+    for v in all {
+        if live(v.state.copy()) or v.state == "REPLACED_WITH_NEW_VERSION" { first = false }
+    }
     // Sent from the version that can be changed, renamed, or a new one.
     let send = match plan(target.copy(), all) {
         Plan.Send(v) => v,
@@ -721,7 +726,6 @@ fn submit(given: String?) ! Error {
         },
         Plan.Replace(v) => { fail "{v.version} is still in review" },
     }
-    let first = (try api.all("/v1/apps/{app}/appStoreVersions?filter[appVersionState]=READY_FOR_DISTRIBUTION&limit=1")).len() == 0
     let version = if let v = send {
         if v.version != target {
             _ = try api.must("PATCH", "/v1/appStoreVersions/{v.id}", some(change("appStoreVersions", v.id.copy(), Obj.new().s("versionString", target.copy()).done())))
@@ -904,7 +908,7 @@ fn a_token_is_signed_with_the_key_and_says_whose_it_is() {
     let head = String.from_utf8(from_base64_url(parts[0].copy()) ?? List<u8>()) ?? String()
     let claims = String.from_utf8(from_base64_url(parts[1].copy()) ?? List<u8>()) ?? String()
     assert(head.contains(#""kid":"ABC123""#) and head.contains(#""alg":"ES256""#))
-    assert(claims.contains(#""iss":"issuer-1""#) and claims.contains(#""exp":2200"#) and claims.contains(#""aud":"appstoreconnect-v1""#))
+    assert(claims.contains(#""iss":"issuer-1""#) and claims.contains(#""exp":2140"#) and claims.contains(#""aud":"appstoreconnect-v1""#))
     let sig = from_base64_url(parts[2].copy()) ?? List<u8>()
     assert(key.public_key().verify("{parts[0]}.{parts[1]}".to_bytes(), sig))
 }
