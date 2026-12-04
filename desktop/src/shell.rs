@@ -1124,7 +1124,7 @@ pub fn pick_display() {
 }
 
 /// Where the Wayland socket `name` is: itself when absolute, else in the runtime folder.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 fn wayland_socket(
     name: &std::path::Path,
     runtime: Option<&std::ffi::OsStr>,
@@ -1644,8 +1644,10 @@ mod tests {
         assert!(odd.contains("\nExec=\"/home/a/\\\\$x 100%%/lo\\\\\"om\" %u\n"));
     }
 
-    /// The Wayland socket a session names: absolute, or in the runtime folder.
+    /// The Wayland socket a session names: absolute, or in the runtime folder. Unix
+    /// paths, as Linux has them.
     #[test]
+    #[cfg(unix)]
     fn finds_the_wayland_socket() {
         use std::path::Path;
         let run = std::ffi::OsStr::new("/run/user/1000");
