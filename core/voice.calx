@@ -1,6 +1,6 @@
 module core.voice
 
-// loom's voice on this device (PLAN.md, "Voice"): dictation and speech, run in the
+// loom's voice on this device (docs/voice.md, "Voice"): dictation and speech, run in the
 // core so the apps only record the mic, play audio and draw. The app sends the mic's
 // PCM (`voice.audio`); the core brings it to 24 kHz mono and hears it with the engine
 // the person picked, streaming it over a WebSocket to a service that writes words as
@@ -979,7 +979,7 @@ impl Voice {
 }
 
 /// The words of an agent's reply to read aloud: its answer, the last of its own text,
-/// as the apps show it (PLAN.md, "It's a chat: one answer at the end").
+/// as the apps show it (docs/design.md, "It's a chat: one answer at the end").
 pub fn answer_of(message: Json) -> String {
     var last = String()
     if let Json.Array(blocks) = at(message, "blocks") {

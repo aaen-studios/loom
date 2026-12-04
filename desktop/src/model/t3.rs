@@ -1,4 +1,4 @@
-//! T3 Code's threads in the chat (PLAN.md, "T3 threads"): a thread a message names, or
+//! T3 Code's threads in the chat (docs/integrations.md, "T3 threads"): a thread a message names, or
 //! one an agent's T3 tool call started, as the instance keeps it on the message
 //! (`threads`), and what its card shows (LOO-435): a band across its top with where it
 //! is in words, its run, its steps and its time; T3's mark and its title; where it runs,
@@ -451,7 +451,7 @@ pub struct Provider {
     pub models: Vec<ModelChoice>,
 }
 
-/// The start form in the right panel (PLAN.md, "T3 threads"): Server when the person
+/// The start form in the right panel (docs/integrations.md, "T3 threads"): Server when the person
 /// has several, Project, Model, Effort and Task, and Start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StartForm {
@@ -660,7 +660,7 @@ pub struct T3 {
 }
 
 impl Model {
-    /// The frames the T3 cards need (PLAN.md, "T3 threads"): which messages of the shown
+    /// The frames the T3 cards need (docs/integrations.md, "T3 threads"): which messages of the shown
     /// chat have threads, so the instance follows those still going, said again when
     /// they change and after the app catches up.
     pub fn t3_fetches(&mut self) -> Vec<Value> {

@@ -1,6 +1,6 @@
 module server.browser
 
-// The agent's browser (PLAN.md, "The agent's browser"): a headless Chrome,
+// The agent's browser (docs/agents-that-do-things.md, "The agent's browser"): a headless Chrome,
 // Edge or Chromium for each agent that uses one, which the instance drives
 // over the DevTools protocol. Each runs on a thread of its own, which starts
 // the browser on its first call, does each call in turn, and answers the
@@ -708,7 +708,7 @@ impl Worker {
         w.refs.clear()
     }
 
-    // Starts or stops recording what the person does (PLAN.md, "Teach a
+    // Starts or stops recording what the person does (docs/acp.md, "Teach a
     // task"). Stopping sends what was kept, as the recording's end.
     fn record(w: mut Worker, on: bool) {
         if on {

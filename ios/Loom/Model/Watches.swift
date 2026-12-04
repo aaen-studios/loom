@@ -1,6 +1,6 @@
 import Foundation
 
-/// A watch's line in a chat (PLAN.md, "Watching outside events"): a `loom` message's
+/// A watch's line in a chat (docs/routines.md, "Watching outside events"): a `loom` message's
 /// `update` block, what happened outside loom, as desktop/src/model/watch.rs reads it.
 struct WatchLine: Equatable, Sendable {
     /// `acta` or `t3`.

@@ -1,6 +1,6 @@
 module shared.notices
 
-// Notifications (PLAN.md, "Notifications and push"): whether a live event is worth
+// Notifications (docs/notifications.md, "Notifications and push"): whether a live event is worth
 // one on a device, and which of those it showed are read once the person reads a
 // conversation, on any device, so they're withdrawn. The core asks it for each live
 // event, and the instance whether one of the person's devices is looking at a chat,

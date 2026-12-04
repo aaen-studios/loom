@@ -1,6 +1,6 @@
 module tests.protocol.sounds
 
-// loom's sounds through the core against a real instance (PLAN.md, "Sounds";
+// loom's sounds through the core against a real instance (docs/notifications.md, "Sounds";
 // shared/sounds.calx): the core says the prefs back whole; a reply while the app is
 // looked at sounds with core.sound, but not while its chat is in front, nor for an
 // agent muted with agent.mute, which every device hears of; a reply while no one looks

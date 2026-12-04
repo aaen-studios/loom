@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// Live mode (PLAN.md, "Live mode"), as the phone reads what the core says of it
+/// Live mode (docs/voice.md, "Live mode"), as the phone reads what the core says of it
 /// (`core.live`), and the Live tab of Settings › Voice.
 @MainActor
 @Suite struct LiveTests {

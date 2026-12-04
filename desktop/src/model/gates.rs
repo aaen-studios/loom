@@ -1,4 +1,4 @@
-//! A routine's ready-made gate as the routine form edits it (PLAN.md, "Routines";
+//! A routine's ready-made gate as the routine form edits it (docs/routines.md, "Routines";
 //! protocol.md, `routine.put`): new mail, new items from a tool, a page that changes, or
 //! GitHub issues and pull requests; and what a routine will cost, as the instance works
 //! it out (`estimate`, on `routine.list` and `routine.next`). The instance checks a gate

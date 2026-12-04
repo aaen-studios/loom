@@ -1,6 +1,6 @@
 import Foundation
 
-// A routine's ready-made gate as the routine's page edits it (PLAN.md, "Routines";
+// A routine's ready-made gate as the routine's page edits it (docs/routines.md, "Routines";
 // protocol.md, `routine.put`): new mail, new items from a tool, a page that changes, or
 // GitHub issues and pull requests; and what a routine will cost, as the instance works it
 // out (`estimate`, on `routine.list` and `routine.next`). As desktop/src/model/gates.rs

@@ -1,6 +1,6 @@
 module server.watches
 
-// Watching outside events (PLAN.md, "Watching outside events"): what a watch
+// Watching outside events (docs/routines.md, "Watching outside events"): what a watch
 // holds, what Acta's activity and T3's thread waits say, and what a watch
 // posts in its chat and tells what it wakes. The instance keeps the watches,
 // looks at each as its person through `server/mcpcall.calx`, off its loop, and

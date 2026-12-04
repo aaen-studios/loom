@@ -1,6 +1,6 @@
 module server.routine_gate
 
-// A routine's gate, run off the loop (PLAN.md, "Routines"): the command that
+// A routine's gate, run off the loop (docs/routines.md, "Routines"): the command that
 // says whether anything is new before its agent wakes. Each runs on a thread
 // of its own, since one may take up to its timeout, and its end comes back to
 // the loop, which it wakes. What decides what the end means is

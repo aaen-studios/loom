@@ -1,6 +1,6 @@
 module server.rooms
 
-// Group chats (PLAN.md, "Group chats"): chats where several of the person's
+// Group chats (docs/chat.md, "Group chats"): chats where several of the person's
 // agents take part, and a router picks which one answers each message. What's
 // here only reads and makes JSON and text: a room as it's kept, its members,
 // the pick a mention makes, the router's prompt and how its answer is read,

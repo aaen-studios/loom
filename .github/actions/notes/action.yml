@@ -1,7 +1,7 @@
 name: Release notes
 description: >
   Every release's notes, from the release tags, into server/release_notes.calx, which the
-  server carries for What's new (PLAN.md, "What's new"; scripts/notes.calx). Run after the
+  server carries for What's new (docs/updates.md, "What's new"; scripts/notes.calx). Run after the
   Calx action and before anything that builds the server. For a release's version it fails
   unless that release's own tag is among them, so no release ships without its notes.
 

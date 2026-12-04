@@ -500,7 +500,7 @@ jobs:
       - name: Setup, end to end
         run: calx tests/setup/e2e.calx
 
-      # A panel that tries every way out of its sandbox (PLAN.md, "The panel sandbox").
+      # A panel that tries every way out of its sandbox (docs/plugins.md, "The panel sandbox").
       # A run that hangs before it finishes, which WebView2 on a CI runner sometimes
       # does, is tried once more; one that finishes and fails isn't.
       - name: Panel break-out test
@@ -605,7 +605,7 @@ jobs:
           calx scripts/mac.calx app desktop/target/debug/loom "$LOOM_VERSION" build/mac
           ls -l build/mac
 
-      # The same break-out test as on Windows, with WKWebView (PLAN.md, "The panel
+      # The same break-out test as on Windows, with WKWebView (docs/plugins.md, "The panel
       # sandbox"). macOS has no timeout command, so perl's alarm stands in.
       - name: Panel break-out test
         env:

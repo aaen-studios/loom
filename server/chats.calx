@@ -1,6 +1,6 @@
 module server.chats
 
-// Chat apps (PLAN.md, "Chat apps"; protocol.md, "Chat apps"): what a person's
+// Chat apps (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"): what a person's
 // connection to Discord and the places they link are, what makes a Discord
 // message an ask and whose, what loom posts back there, and what an agent is
 // told of an ask that isn't its person's. The instance keeps each person's

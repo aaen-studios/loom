@@ -1,4 +1,4 @@
-//! A draft card in an agent's reply (PLAN.md, "Drafts"), as `model/draft_card.rs` works
+//! A draft card in an agent's reply (docs/agents-that-do-things.md, "Drafts"), as `model/draft_card.rs` works
 //! it out. Open, the whole of what goes out: a head with the service's mark, "Draft
 //! email" and the thread a reply goes in; From, To, Cc and Subject as rows, a label
 //! beside each value; the body; then a foot with "The message it answers", folded, and

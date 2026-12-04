@@ -1,6 +1,6 @@
 module server.flows
 
-// Routine flows (PLAN.md, "Routine flows"): a routine's answer goes on to
+// Routine flows (docs/routines.md, "Routine flows"): a routine's answer goes on to
 // other agents, step by step. Each step waits for every step it comes after,
 // and gets their answers; a failed one is skipped, and a step whose inputs all
 // failed is skipped too. The first step is the routine itself, "routine". The

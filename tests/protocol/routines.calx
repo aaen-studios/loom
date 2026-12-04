@@ -1,6 +1,6 @@
 module tests.protocol.routines
 
-// Routines on a schedule (PLAN.md, "Routines"). A minute lasts 100 ms here,
+// Routines on a schedule (docs/routines.md, "Routines"). A minute lasts 100 ms here,
 // so a routine every 5 minutes runs every half second. It sends its agent the
 // prompt in a quiet turn in the agent's chat (its newest conversation, or a
 // new one when it has none), tells it the routine sent it and that the person

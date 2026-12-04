@@ -1,4 +1,4 @@
-//! Live views on screen (PLAN.md, "Live views"): the line under a live view, with its
+//! Live views on screen (docs/weft.md, "Live views"): the line under a live view, with its
 //! thread mark, what it says and its controls; the line a view that follows the chat or
 //! sits at its top leaves in its message; the strip under the chat's header with the
 //! view pinned there; and the live views on the Routines page. What each says and does

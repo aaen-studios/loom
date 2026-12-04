@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings › Voice on the phone (PLAN.md, "Voice"): Dictation and Speech, each its engines
+// Settings › Voice on the phone (docs/voice.md, "Voice"): Dictation and Speech, each its engines
 // as tiles in black and white with Use, Add key or Change key, and its rows under them;
 // Live, live mode's rows; and the voice_setup card, the same tile and rows read only, with
 // Add key while it waits on one. The model (Voice.swift) reads `voice.get` and says what
@@ -368,7 +368,7 @@ struct VoiceKeyField: View {
     }
 }
 
-/// loom's own card for an agent's voice_setup (PLAN.md, "Voice"): the engine's tile and
+/// loom's own card for an agent's voice_setup (docs/voice.md, "Voice"): the engine's tile and
 /// the rows as the agent set them, read only, as Settings › Voice draws them; while it
 /// waits on a key, its field and Add; and Voice settings, which opens the page.
 struct VoiceSetupCard: View {

@@ -1,6 +1,6 @@
 module server.walls
 
-// Secluded agents (PLAN.md, "Secluded agents"): an agent marked private has only
+// Secluded agents (docs/agents.md, "Secluded agents"): an agent marked private has only
 // its own notes, conversations, files and tools. It reaches nothing another
 // agent of the person's left for the rest, and no other agent reaches it. The
 // instance keeps the wall; this says where it runs.

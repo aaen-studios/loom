@@ -641,7 +641,7 @@ fn shape_points(
         .collect()
 }
 
-/// An agent's thread as the sidebar draws it (PLAN.md, "Its shape"): in its shape,
+/// An agent's thread as the sidebar draws it (docs/architecture.md, "Its shape"): in its shape,
 /// `pts` in a box from -1 to 1 fitted into `w` by `STRAND_H`, or the plain thread
 /// `h` high in the middle when it has none. Either moves with `mood`.
 pub fn strand(

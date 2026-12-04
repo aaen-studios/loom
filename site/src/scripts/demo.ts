@@ -227,7 +227,7 @@ export function play(app: HTMLElement) {
 		pill.addEventListener('pointerenter', place);
 		pill.addEventListener('focus', place);
 	}
-	// A card's pill, or Open in its preview, opens its side preview beside the chat (PLAN.md,
+	// A card's pill, or Open in its preview, opens its side preview beside the chat (docs/integrations.md,
 	// "Acta beside the chat"; acta_ui.rs, card_side). Its status chip's menu moves the card, and
 	// its pill's dot and preview with it; a tick ticks a subtask, and the counts follow; the tabs
 	// show Details, Comments and Activity, and Comment adds what was typed to the comments.
@@ -513,11 +513,11 @@ export function play(app: HTMLElement) {
 		});
 	}
 
-	// Replying (PLAN.md, "Replying to a message"): a message's Reply, or words selected in it,
+	// Replying (docs/chat.md, "Replying to a message"): a message's Reply, or words selected in it,
 	// put a bar over the composer's words (app.rs, reply_bar).
 	const replyBar = app.querySelector<HTMLElement>('[data-reply-bar]')!;
 	/** A message's words, on one line: an agent's answer, or what the person wrote, with an
-	 *  Acta card's pill as its id, as it was written (PLAN.md, "Cards in messages"). */
+	 *  Acta card's pill as its id, as it was written (docs/chat.md, "Cards in messages"). */
 	const wordsOf = (row: HTMLElement) => {
 		const said = row.querySelector('.said, .bubble')?.cloneNode(true) as HTMLElement | undefined;
 		for (const pill of said?.querySelectorAll<HTMLElement>('.acta-pill') ?? []) pill.replaceWith(pill.dataset.card ?? '');
@@ -590,7 +590,7 @@ export function play(app: HTMLElement) {
 	});
 	// A message's ⋯ by its corner opens its menu: Reply, Copy, Pin or Unpin, Branch from here,
 	// Make a card… and, after a line, Delete, which goes at once and leaves a quiet mark where it
-	// was (PLAN.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
+	// was (docs/chat.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
 	// in it opens the same menu with the view's own items first, Copy as picture, Save as
 	// picture… and Save as app…, then a line (view_menu.rs), and a live view's controls before
 	// those, then a line. Branch from here, Make a card… and the view's picture and app items
@@ -781,7 +781,7 @@ export function play(app: HTMLElement) {
 		drawContext();
 		fitHeader();
 	};
-	// The mic: loom's own dictation (PLAN.md, "Voice"), on Deepgram Nova-3, which streams. A click
+	// The mic: loom's own dictation (docs/voice.md, "Voice"), on Deepgram Nova-3, which streams. A click
 	// starts it, and the words come into the composer as they're said, each coming into focus
 	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
 	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
@@ -873,7 +873,7 @@ export function play(app: HTMLElement) {
 	};
 	spoolBtn?.addEventListener('click', () => connectSpool(false));
 
-	// The chat's pins (PLAN.md, "Pinned messages"): the header's pin opens them in a popover under
+	// The chat's pins (docs/chat.md, "Pinned messages"): the header's pin opens them in a popover under
 	// it, the newest first, each drawn as the chat draws its message under who said it and when,
 	// cut at about four lines with Show more. Jump goes to the message and lights it, Copy copies
 	// it, and Unpin takes it off with Undo for a few seconds (app.rs, pins_pop, pin_row).
@@ -1501,7 +1501,7 @@ export function play(app: HTMLElement) {
 		{ capture: true },
 	);
 
-	// Live mode (PLAN.md, "Live mode"; desktop/src/model/live.rs), from the composer's voice mode, in an
+	// Live mode (docs/voice.md, "Live mode"; desktop/src/model/live.rs), from the composer's voice mode, in an
 	// agent's chat: its view in the chat's place, its head in the header's, and a talk on a clock
 	// of its own, which stops off screen and in a hidden tab. You ask, a word at a time, the thread
 	// moving lightly in grey by a mic's level; quiet for 0.8 s sends it, and the agent thinks for a
@@ -1744,12 +1744,12 @@ export function play(app: HTMLElement) {
 		fitHeader();
 	}
 
-	// Agents' Weft views (PLAN.md, "Weft"), drawn by Weft's web renderer from the trees built
+	// Agents' Weft views (docs/weft.md, "Weft"), drawn by Weft's web renderer from the trees built
 	// at build time (scripts/site_views.calx), with the agent's colour as their accent. The
 	// renderer follows `data-loom-theme`, so it's the site's theme, or none to follow the
 	// system's, and each is drawn again when that changes.
 	const views = [...app.querySelectorAll<HTMLElement>('[data-weft]')];
-	// A view marked `data-live-view` is a live view (PLAN.md, "Live views"): Juniper's 5k view keeps
+	// A view marked `data-live-view` is a live view (docs/weft.md, "Live views"): Juniper's 5k view keeps
 	// itself up to date from the runs until 22:00, with its line under it as the apps draw it
 	// (weft.js, `opts.live`). Its controls, and the same in its menu, do what they do in the app:
 	// Update now updates it a moment later, Renew updates it and starts it over, Pause and Resume,

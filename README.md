@@ -106,7 +106,7 @@ Pull requests are welcome from anyone, including ones written with AI agents. [C
 | Desktop app | Rust and [GPUI](https://www.gpui.rs) | Windows and macOS. Draws screens and reaches the system |
 | iPhone app | Swift and SwiftUI | Links the same core |
 
-The apps hold no logic, so the desktop and the phone can't disagree about data or the protocol. [PLAN.md](PLAN.md) is the plan and [protocol/protocol.md](protocol/protocol.md) the wire protocol.
+The apps hold no logic, so the desktop and the phone can't disagree about data or the protocol. [docs/](docs/README.md) says how loom works, and [protocol/protocol.md](protocol/protocol.md) is the wire protocol.
 
 ## License
 

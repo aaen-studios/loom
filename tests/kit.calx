@@ -264,7 +264,7 @@ pub fn write_program(path: String, data: List<u8>) ! Error {
 }
 
 /// What a sandbox or an agent's computer, run for real, must find closed and open
-/// (PLAN.md, "Sandboxes", "Its network"; server/fence.calx): a listener on every
+/// (docs/accounts.md, "Sandboxes", "Its network"; server/fence.calx): a listener on every
 /// IPv4 address of this computer's, which each of its own addresses reaches, and
 /// in CI, a dummy interface with a tailnet's address, a home's and a cloud's, and
 /// a public one, as a server has besides its main one. Each is `host:port`.

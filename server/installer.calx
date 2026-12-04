@@ -1,6 +1,6 @@
 module server.installer
 
-// ACP agents from the ACP Registry (PLAN.md, "Agents run on ACP"), on a thread
+// ACP agents from the ACP Registry (docs/acp.md, "Agents run on ACP"), on a thread
 // of its own: fetching the registry, and downloading, checking and unpacking an
 // agent's archive, take seconds, while the instance's loop carries on. The
 // registry is https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json,

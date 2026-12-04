@@ -1,6 +1,6 @@
 module tests.protocol.webhooks
 
-// Routines on a webhook (PLAN.md, "Routines"): a routine with a webhook runs
+// Routines on a webhook (docs/routines.md, "Routines"): a routine with a webhook runs
 // when something posts to /hooks/<id> with its secret, as a bearer token or
 // signing the body as GitHub's webhooks do, and its agent gets what was sent
 // after the prompt. A wrong secret, a wrong signature, a paused routine and

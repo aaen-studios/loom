@@ -1,6 +1,6 @@
 name: release
 
-# A tag like v0.3.0 makes a release (PLAN.md, "Updates and versions"): the
+# A tag like v0.3.0 makes a release (docs/updates.md, "Updates and versions"): the
 # Windows app and its installer (desktop/setup), the Mac app in its disk image
 # (scripts/mac.calx), the Linux app as an AppImage and a tarball
 # (scripts/linux.calx), the `loom` server for Linux, Windows and macOS, and
@@ -304,7 +304,7 @@ jobs:
           calx scripts/release.calx pack dist/loom-setup-stub.exe dist/loom.exe "${GITHUB_REF_NAME#v}" dist/loom-setup.exe
           rm -f -- dist/loom-setup-stub.exe
 
-      # The way over from v0.1 (PLAN.md, "What happens to v0.1"): v0.1's own updater
+      # The way over from v0.1 (docs/updates.md, "What happens to v0.1"): v0.1's own updater
       # reads latest/download/update.json, and takes a payload signed with its minisign
       # key, here the CI secret LOOM_V01_KEY (the text of v0.1's ~/.loom/keys/loom.key).
       # The payload is this release's setup, which v0.1 starts as loom.exe.
@@ -394,7 +394,7 @@ jobs:
             exit 1
           fi
 
-  # Agents' computers' images (PLAN.md, "Agent computers"), each system's built from its
+  # Agents' computers' images (docs/computers.md, "Agent computers"), each system's built from its
   # Containerfile in server/computer/ on an x86-64 and an arm64 runner, and pushed by
   # digest alone; computer-image tags them. A dry run builds them and pushes nothing.
   computer:

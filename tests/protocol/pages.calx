@@ -1,6 +1,6 @@
 module tests.protocol.pages
 
-// Pages in the chat (PLAN.md, "Pages in the chat"): html_render puts a page of
+// Pages in the chat (docs/agents-that-do-things.md, "Pages in the chat"): html_render puts a page of
 // HTML the agent made in its reply, with loom's theme in it, as a file block the
 // apps draw in the message, kept as the person's file, with its pictures where a
 // browser can take them. html_preview, which needs one, is in browser.calx.

@@ -1,6 +1,6 @@
 module tests.protocol.groups
 
-// The sidebar's folders and hidden agents (PLAN.md, "The sidebar"): a folder is
+// The sidebar's folders and hidden agents (docs/chat.md, "The sidebar"): a folder is
 // made, renamed, collapsed and deleted for the person, every device hears it as
 // group.updated or group.deleted, and synced brings them all. agent.group puts
 // an agent in a folder or takes it out, agent.hide hides it or shows it again;

@@ -1,4 +1,4 @@
-//! Watches in the app (PLAN.md, "Watching outside events"; protocol.md, "Watches"): a
+//! Watches in the app (docs/routines.md, "Watching outside events"; protocol.md, "Watches"): a
 //! watch's quiet lines in a chat, the watches an agent or a group chat follows, to see
 //! and take away, and a routine that runs on an event. The instance does the watching;
 //! this reads what it says and puts what the person picks into its commands.

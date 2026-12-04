@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Where the person writes: text, photos and files, and Send, or Stop while the agent
 /// answers. What's attached, mentioned or pasted as a link shows as the sent message will
-/// (PLAN.md, "Files and images", "Mentions" and "Links in the composer"): each one piece
+/// (docs/chat.md, "Files and images", "Mentions" and "Links in the composer"): each one piece
 /// in the words, and over them its picture, its fan, its pill or its card.
 struct Composer: View {
     @Environment(Session.self) private var session
@@ -34,7 +34,7 @@ struct Composer: View {
     @AppStorage(Prefs.emoticons) private var emoticons = false
     @AppStorage(Prefs.skinTone) private var skinTone = 0
     @AppStorage(Prefs.holdToTalk) private var holdToTalk = false
-    /// loom's dictation (PLAN.md, "Voice"): which one puts its words here, where they are
+    /// loom's dictation (docs/voice.md, "Voice"): which one puts its words here, where they are
     /// in the field, what they took the place of, and whether the mic is held.
     @State private var dictating = 0
     @State private var dictated: NSRange?
@@ -69,7 +69,7 @@ struct Composer: View {
             }
             composerBox
             // The emoji picker, in the keyboard's place and as tall, under the composer,
-            // which stays where the keyboard had it (PLAN.md, "Emoji").
+            // which stays where the keyboard had it (docs/chat.md, "Emoji").
             if model.emoji.up {
                 EmojiPicker(close: closeEmoji) { pickEmoji($0) }
                     .frame(height: max(Composer.keyboard - homeIndicator, 200))
@@ -231,7 +231,7 @@ struct Composer: View {
                     .overlay(alignment: .topLeading) {
                         if box.typed.isEmpty, model.attachments.isEmpty, let words = model.suggestion {
                             // The next message the chat's program suggests, in the
-                            // placeholder's place, with Use to fill it in (PLAN.md, "A
+                            // placeholder's place, with Use to fill it in (docs/chat.md, "A
                             // suggested next message").
                             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                                 Text(words)
@@ -288,7 +288,7 @@ struct Composer: View {
                 mic
 
                 // The main button (LOO-443): voice mode while the composer is empty, which
-                // starts live mode with the agent (PLAN.md, "Live mode"), Send once there's
+                // starts live mode with the agent (docs/voice.md, "Live mode"), Send once there's
                 // something to send, and Stop while the agent answers.
                 Button {
                     switch main {
@@ -598,7 +598,7 @@ struct Composer: View {
 
     /// A card's id typed for one of the person's boards, then a space or a mark that ends
     /// a word, becomes its piece, its pill as the message will show it, and is looked up
-    /// (PLAN.md, "Cards in messages").
+    /// (docs/chat.md, "Cards in messages").
     private func trackCard() {
         let model = session.model
         guard model.hasActa, box.view?.markedTextRange == nil, let before = box.beforeCaret(),
@@ -607,7 +607,7 @@ struct Composer: View {
         box.make(cardPiece(typed.id), from: typed.start, count: typed.id.count)
     }
 
-    /// Follows what's typed for emoji (PLAN.md, "Emoji"): an emoji from the keyboard
+    /// Follows what's typed for emoji (docs/chat.md, "Emoji"): an emoji from the keyboard
     /// becomes its piece, drawn with Twemoji, and the words up to the cursor go to the
     /// core, which answers with the suggestion row or a replacement.
     private func trackEmoji() {
@@ -685,7 +685,7 @@ struct Composer: View {
         if let a = model.attachments.last { box.put(attachPiece(a)) }
     }
 
-    /// A photo goes up as a JPEG, which every agent's model takes (PLAN.md, "Files and
+    /// A photo goes up as a JPEG, which every agent's model takes (docs/chat.md, "Files and
     /// images"), from a copy in the app's temporary folder.
     private func attachPhoto(_ item: PhotosPickerItem) async {
         guard let data = try? await item.loadTransferable(type: Data.self) else {
@@ -1005,7 +1005,7 @@ final class PieceTextView: UITextView {
     }
 
     /// An Acta card's link pasted on its own: first as its address, then, as an edit of
-    /// its own, as its pill, as the desktop's composer makes it (PLAN.md, "Cards in
+    /// its own, as its pill, as the desktop's composer makes it (docs/chat.md, "Cards in
     /// messages").
     func pasteCard(_ url: String) {
         let at = selectedRange.location
@@ -1021,7 +1021,7 @@ final class PieceTextView: UITextView {
     }
 
     /// The first emoji typed as a character, from the keyboard's emoji or a paste, made
-    /// its piece, so it's drawn with Twemoji as the message will show it (PLAN.md,
+    /// its piece, so it's drawn with Twemoji as the message will show it (docs/chat.md,
     /// "Emoji"). Gives whether there was one; the field's change brings the next.
     func pieceEmoji() -> Bool {
         guard markedTextRange == nil else { return false }
@@ -1311,7 +1311,7 @@ struct PieceArt {
     }
 }
 
-/// Over the composer's words while a reply is written (PLAN.md, "Replying to a message"):
+/// Over the composer's words while a reply is written (docs/chat.md, "Replying to a message"):
 /// whom it replies to and the first line of what, along a thin line in the colour of who
 /// said it, and its ×.
 private struct ReplyBar: View {
@@ -1606,7 +1606,7 @@ private struct FilePill: View {
     }
 }
 
-/// The @ picker, over the composer (PLAN.md, "Mentions"): the person's other agents that
+/// The @ picker, over the composer (docs/chat.md, "Mentions"): the person's other agents that
 /// match, each with its thread and its name in its colour and the first line of its
 /// instructions, then the files in this agent's folder and the shared one, each with its
 /// icon, its name and its folder. A tap takes one.

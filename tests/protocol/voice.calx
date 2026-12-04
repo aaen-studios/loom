@@ -1,7 +1,7 @@
 module tests.protocol.voice
 
 // loom's voice through the core against a real instance and the fake services
-// (tests/fake_voice; PLAN.md, "Voice"): with no engine the mic opens the settings,
+// (tests/fake_voice; docs/voice.md, "Voice"): with no engine the mic opens the settings,
 // as it does for a model on the device this core has nowhere to keep, which needs no
 // key; a key kept with voice.key and an engine picked with voice.put reach every
 // device as voice.updated, and never a key; each service uses its newest model

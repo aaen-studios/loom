@@ -1,4 +1,4 @@
-//! Emoji in the window (PLAN.md, "Emoji"): the suggestion row over the composer while
+//! Emoji in the window (docs/chat.md, "Emoji"): the suggestion row over the composer while
 //! a name is typed after a colon, the picker the smiley opens, each emoji as a piece in
 //! the composer, the card over one in the chat, and Settings → Emoji. What an emoji is
 //! called, what matches and the picker's groups come from the core (`crate::emoji`).

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What's new (PLAN.md, "What's new"): a sheet from the bottom with a thread over its
+/// What's new (docs/updates.md, "What's new"): a sheet from the bottom with a thread over its
 /// title, the version and date in mono and the release's one line, each area of its notes
 /// under its name as Markdown, the releases before the newest collapsed under it, and a
 /// wide Got it.
@@ -124,7 +124,7 @@ struct WhatsNewNotes: View {
 
 /// One release's areas: each area's name in small capitals in the thread's colour, then
 /// what's under it as the chat draws Markdown, each item's bold headline in ink over
-/// quieter words, and an item's own items quieter still (PLAN.md, "What's new").
+/// quieter words, and an item's own items quieter still (docs/updates.md, "What's new").
 struct ReleaseNotes: View {
     var release: Release
     /// Its one line first, as for a release under the newest, whose own line is under the

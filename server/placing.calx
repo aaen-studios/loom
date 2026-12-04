@@ -1,6 +1,6 @@
 module server.placing
 
-// Where the things an agent puts in its reply go (PLAN.md, "Where things go in a
+// Where the things an agent puts in its reply go (docs/agents-that-do-things.md, "Where things go in a
 // reply"): the pages html_render shows, the files attach_files puts in it and the
 // cards show_card makes.
 //

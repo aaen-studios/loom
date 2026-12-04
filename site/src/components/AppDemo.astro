@@ -23,12 +23,12 @@ const agents = [
 	// Open.
 	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true, for: 'Plans, running and the week' },
 	{ name: 'Moss', color: 'mint', shape: 'heart', for: 'Code' },
-	// Secluded: cut off from what the other agents share, with a lock after its name (PLAN.md, "Secluded agents").
+	// Secluded: cut off from what the other agents share, with a lock after its name (docs/agents.md, "Secluded agents").
 	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Private', private: true, for: 'Bank and taxes' },
 ];
 const pinned = agents.filter((a) => a.pinned);
 const rest = agents.filter((a) => !a.pinned && !a.folder);
-// A folder the person made, under its name (PLAN.md, "The sidebar").
+// A folder the person made, under its name (docs/chat.md, "The sidebar").
 const FOLDER = 'Private';
 const inFolder = agents.filter((a) => a.folder === FOLDER);
 // The brain chip: the program's icon from the ACP Registry, and what the agent is set to on it.
@@ -58,7 +58,7 @@ function mentionThread(shape: keyof typeof shapes): string {
 const BISCUIT = mentionThread('star');
 // An agent with no shape of its own has the app's plain thread there (mention_thread).
 const PIP = 'M1 8 C 3.5 4, 5.5 4, 7 7 S 10.5 10.5, 13 6';
-// The group chats (PLAN.md, "Group chats"), each with its members' threads woven together,
+// The group chats (docs/chat.md, "Group chats"), each with its members' threads woven together,
 // four at most, as desktop/src/room_view.rs draws them with thread::weave: Flat has Pip and
 // Biscuit.
 const rooms = [
@@ -67,7 +67,7 @@ const rooms = [
 // The group chat the demo opens and writes in.
 const flat = rooms[0];
 // The one list under the tiles: agents and group chats in the person's order, as they dragged
-// them (PLAN.md, "The sidebar").
+// them (docs/chat.md, "The sidebar").
 const listed = ['Juniper', 'Flat', 'Moss'].map((name) => ({
 	room: rooms.find((r) => r.name === name),
 	agent: rest.find((a) => a.name === name),
@@ -393,7 +393,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			     plays, neither is there. -->
 			<div class="msgs mine" aria-live="off">
 				<!-- Yesterday, a Weft view Juniper showed in its reply: three stat cards and the best
-				     5 km each month as a chart, in the light or the dark as the site is (PLAN.md,
+				     5 km each month as a chart, in the light or the dark as the site is (docs/weft.md,
 				     "Weft"; demo.ts). -->
 				<div class="time-line">Yesterday 17:20</div>
 				<div class="row you" data-msg data-when="Yesterday 17:20">
@@ -411,10 +411,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
-						<!-- Juniper placed its view inside its words, between two paragraphs (PLAN.md,
+						<!-- Juniper placed its view inside its words, between two paragraphs (docs/agents-that-do-things.md,
 						     "Where things go in a reply"; app.rs, held), built from src/weft/5k.weft
 						     (scripts/site_views.calx) and drawn by Weft's web renderer (demo.ts). It's
-						     live, with its line under it (PLAN.md, "Live views"; demo.ts). -->
+						     live, with its line under it (docs/weft.md, "Live views"; demo.ts). -->
 						<div class="said wide">
 							<p>You're down from 29:40 in April to 26:05 last week.</p>
 							<div class="placed-view" data-weft={JSON.stringify(fiveK)} data-accent="sky" data-live-view></div>
@@ -784,7 +784,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				</div>
 			</div>
 		</div>
-		<!-- Live mode (PLAN.md, "Live mode"; desktop/src/model/live.rs), in place of the chat and its
+		<!-- Live mode (docs/voice.md, "Live mode"; desktop/src/model/live.rs), in place of the chat and its
 		     composer while it runs: one thread held at both ends across the view, waving in ink by
 		     the speech's level while the agent speaks and lightly in grey by the mic's while you talk,
 		     the words being said under it, and Text, Mute and End (demo.ts). -->
@@ -807,7 +807,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 		</div>
 	</div>
-	<!-- A card's side preview beside the chat, from its pill or Open in its preview (PLAN.md,
+	<!-- A card's side preview beside the chat, from its pill or Open in its preview (docs/integrations.md,
 	     "Acta beside the chat"; acta_ui.rs, card_side): its head with Open in Acta and ⋯, its
 	     title, its properties as chips, and the tabs Details, Comments and Activity. The status
 	     chip's menu moves it, a tick ticks a subtask, and Comment adds a comment. -->
@@ -1986,7 +1986,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.said :global(p + p) {
 		margin-top: 12px;
 	}
-	/* Words with a view the agent placed inside them (PLAN.md, "Where things go in a reply";
+	/* Words with a view the agent placed inside them (docs/agents-that-do-things.md, "Where things go in a reply";
 	   app.rs, held): one bubble across the message, the view in it on the chat's own
 	   background, with a thin edge and corners of its own. Weft's web renderer draws it in
 	   loom's fonts (demo.ts). */
@@ -2059,7 +2059,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		vertical-align: -2px;
 		margin-right: 4px;
 	}
-	/* An Acta card a message names (PLAN.md, "Cards in messages"; app.rs, card_pill): Acta's
+	/* An Acta card a message names (docs/chat.md, "Cards in messages"; app.rs, card_pill): Acta's
 	   mark in ink, its id in mono, its title cut to fit and a dot in its status's colour, on
 	   the bubble's fill with a line around it. Under the pointer, or focused by a tap, its
 	   preview opens under it (app.rs, card_preview), and stays while the pointer is on it. */
@@ -2668,7 +2668,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.55);
 	}
 
-	/* Replying (PLAN.md, "Replying to a message"). By a message's corner, just outside the
+	/* Replying (docs/chat.md, "Replying to a message"). By a message's corner, just outside the
 	   column, as the app has them (app.rs, chat_row): its pin, there while it's pinned and on
 	   hover to pin it, then Reply, Branch from here and the ⋯ under it, on hover. */
 	.msgs .row[data-msg] {
@@ -2776,7 +2776,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			display: none;
 		}
 	}
-	/* The Pinned popover (PLAN.md, "Pinned messages"; app.rs, pins_pop, pins_placed): over the
+	/* The Pinned popover (docs/chat.md, "Pinned messages"; app.rs, pins_pop, pins_placed): over the
 	   chat, which keeps its width, 8px under the header and centred under the header's pin as the
 	   window lets it, 12px inside its edges, with a nub on the pin (demo.ts, placePins). It comes
 	   in from the pin, growing a little as it fades in. */

@@ -1,4 +1,4 @@
-//! What's new (PLAN.md, "What's new"; render A of LOO-558): a popup over the window, as the
+//! What's new (docs/updates.md, "What's new"; render A of LOO-558): a popup over the window, as the
 //! shortcut list is, 660 px wide, its head and foot staying put while the notes scroll
 //! between them. The head has a thread over its title, the version and date in mono and
 //! the release's one line; the notes have each area's name in small capitals in the

@@ -1,7 +1,7 @@
 module server.tokenfile
 
 // A token loom saves to a file on its computer for its person, as an agent
-// asked and the person allowed (PLAN.md, "Scripts"; protocol.md,
+// asked and the person allowed (docs/agents-that-do-things.md, "Scripts"; protocol.md,
 // `token.make_to_file`). The agent names the path and never sees the token:
 // loom makes it, writes it here, and answers "Saved to <path>".
 //

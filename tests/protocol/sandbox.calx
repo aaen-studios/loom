@@ -1,6 +1,6 @@
 module tests.protocol.sandbox
 
-// Sandboxes (PLAN.md, "Sandboxes: where members' agents run"), with Podman and with Docker, each that's here. A
+// Sandboxes (docs/accounts.md, "Sandboxes: where members' agents run"), with Podman and with Docker, each that's here. A
 // member's agent runs in their own container, made from a small image with
 // `loom` and the fake agent in it. It gets the member's own secrets, never the
 // owner's program settings, has its home in the member's folder, and reaches
@@ -112,7 +112,7 @@ done
 echo none
 "#
 
-// Code Mode in a member's sandbox (PLAN.md, "Code Mode"): her loom mcp, in the
+// Code Mode in a member's sandbox (docs/acp.md, "Code Mode"): her loom mcp, in the
 // sandbox, runs her scripts in the instance's Deno, which the sandbox sees in
 // acp/, and starts her MCP server there too, a program only the image has.
 // The script has no environment there either, and Deno runs in the sandbox,
@@ -130,7 +130,7 @@ fn code_mode(runtime: String, ann: mut Session, owner: mut Session, ann_id: Stri
 
     // A server her agent proposes goes in her own list once she says Add on its
     // card, never the owner's, and runs in her sandbox, where her session finds
-    // its tools at once (PLAN.md, "Signing in to MCP servers").
+    // its tools at once (docs/acp.md, "Signing in to MCP servers").
     let extra = Obj.new().s("name", String("extra")).s("command", String("/usr/local/bin/fake-mcp")).j("env", Obj.new().j("FAKE_KEY", Obj.new().s("secret", String("FAKE_KEY")).done()).done()).done()
     try ann.send(Obj.new().s("t", String("send")).s("cid", String("c_1a")).s("conversation", chat.copy()).s("text", "/mcpkeep add_mcp_server {extra}\n{#"/mcpkeep search_tools {"query":"echo text back"}"#}").done())
     var card = Json.Null
@@ -167,7 +167,7 @@ fn code_mode(runtime: String, ann: mut Session, owner: mut Session, ann_id: Stri
     try check(reply_text(try reply_in(mut ann, LONG)) == "run_code: Returned:\n5", "and her yes lets it go on")
 }
 
-// Her sandbox's fence (PLAN.md, "Sandboxes"; server/fence.calx): her agent, from
+// Her sandbox's fence (docs/accounts.md, "Sandboxes"; server/fence.calx): her agent, from
 // her sandbox, reaches the internet, by address and by name, but none of what `f`
 // keeps it from: the server's loopback and own addresses, the networks it's on
 // and a cloud's metadata. Its root can't take the fence down.
@@ -200,7 +200,7 @@ fn mounts(runtime: own String, box: own String) -> String ! Error {
     return "{out.text().trim()} "
 }
 
-// A secluded agent (PLAN.md, "Secluded agents"): one of hers runs in a sandbox of
+// A secluded agent (docs/agents.md, "Secluded agents"): one of hers runs in a sandbox of
 // its own, which sees only its own folder, beside hers, and acp/, so it reaches
 // none of her folder, and her other agents none of its. Its instructions, her
 // skills and what it writes are in its folder, and a file it links to is read
@@ -260,7 +260,7 @@ fn private_agent(runtime: String, ann: mut Session, data: String, ann_id: String
 // What the instance says of an agent while its files move.
 const MOVING: str = "Its files are moving; try again in a moment."
 
-// An agent of hers made secluded takes its files with it (PLAN.md, "Secluded agents"):
+// An agent of hers made secluded takes its files with it (docs/agents.md, "Secluded agents"):
 // what its folder in hers held goes to its own folder beside hers, out of her other
 // agents' reach, and back when it's made normal again. Links her sandbox put in its
 // folder aren't followed or moved: one to a file of the instance's, one to her shared
@@ -411,7 +411,7 @@ fn run(runtime: String, f: Fenced) ! Error {
 
     try code_mode(runtime.copy(), mut ann, mut owner, ann_id.copy())
 
-    // An agent closed to the network (PLAN.md, "Rules, records and limits"):
+    // An agent closed to the network (docs/agents-that-do-things.md, "Rules, records and limits"):
     // one of hers with a list runs in a sandbox of its own, with no network but
     // its egress, which lets out only what the list lets, and loom's tools.
     let listed_made = try ann.cmd("q_20", "agent.create", Obj.new().s("name", String("Listed")).s("acp_agent", String("boxed")).s("instructions", String("")).b("code_mode", false).j("network", Json.Array([Json.Str(String("github.com"))])).done())
@@ -475,7 +475,7 @@ fn run(runtime: String, f: Fenced) ! Error {
     // An update: the instance starts again as a newer loom, whose image is another.
     // The sandboxes made from the older one's go, so their loom mcp and loom egress
     // aren't the older loom's, and the next agent makes each again from the new
-    // image, with its person's folder as it was (PLAN.md, "Sandboxes").
+    // image, with its person's folder as it was (docs/accounts.md, "Sandboxes").
     let before = image_of(runtime.copy(), "loom-{owner_id}")
     try build_image(runtime.copy(), "2")
     let newer = (try Command.new(runtime.copy()).args([String("image"), String("inspect"), String("--format"), String(#"{{.Id}}"#), String(IMAGE)]).read()).trim().copy()

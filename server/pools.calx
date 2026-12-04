@@ -1,6 +1,6 @@
 module server.pools
 
-// Usage pools (PLAN.md, "Usage pools"): an agent program whose settings point
+// Usage pools (docs/agents-that-do-things.md, "Usage pools"): an agent program whose settings point
 // it at a proxy that spreads its turns over several accounts, such as
 // CLIProxyAPI (router-for-me/CLIProxyAPI) round-robin over several Claude
 // logins, draws from all of them. The owner links the program to its pool

@@ -1,6 +1,6 @@
 module tests.protocol.mcp_versions
 
-// The versions of MCP loom speaks (PLAN.md, "MCP versions"), with the fake MCP
+// The versions of MCP loom speaks (docs/acp.md, "MCP versions"), with the fake MCP
 // server in each era it can be in (tests/fake_mcp). Loom asks a server
 // server/discover first, and speaks 2026-07-28 to one of the modern era, over
 // stdio and over Streamable HTTP, where a request's headers mirror its body

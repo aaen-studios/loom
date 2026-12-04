@@ -200,7 +200,7 @@ const SPACE_EVERY_MINUTES: i64 = 1440
 const ROWS_KEPT_MIN_MS: i64 = 3024000000
 const ROWS_PRUNED_MOST: i64 = 10000
 
-// How long events are kept (PLAN.md, "Sync"): `age_ms`, but always each
+// How long events are kept (docs/README.md, "Sync"): `age_ms`, but always each
 // person's newest `keep`, looked at every `every_ms`. A device further behind
 // gets reset: true and a snapshot.
 pub struct EventLife {
@@ -243,7 +243,7 @@ struct DeviceCall {
     due: i64
 }
 
-// loom going onto one of the person's hosts, for install_server (PLAN.md,
+// loom going onto one of the person's hosts, for install_server (docs/architecture.md,
 // "Several servers in one app"): the run its plan card is in, and each step's
 // line on the card, by the step the device names in `device.progress`.
 struct Setup {
@@ -253,7 +253,7 @@ struct Setup {
     steps: List<(String, String, bool)>    // step, its line, done
 }
 
-// An MCP server an agent proposed with add_mcp_server (PLAN.md, "Signing in to
+// An MCP server an agent proposed with add_mcp_server (docs/acp.md, "Signing in to
 // MCP servers"), from its card's ask until its turn ends: what it would add,
 // and how it stands. The agent's call is held under `call` until it hears.
 struct McpAdd {
@@ -285,7 +285,7 @@ struct SignedWait {
     who: String    // whom the person signed in as, or ""
 }
 
-// A spool an agent asked to connect with spool_connect (PLAN.md, "An agent
+// A spool an agent asked to connect with spool_connect (docs/acp.md, "An agent
 // connects a spool"), from the person's Sign in on its card until the connect
 // settles: where its card is, and who to wake. Kept by "user/server", until
 // the instance stops; the card itself is kept in its message.
@@ -297,7 +297,7 @@ struct SpoolAsk {
     device: String    // the device whose Sign in started it
 }
 
-// Composio's apps on a spool card (PLAN.md, "Composio's apps"): what's being
+// Composio's apps on a spool card (docs/acp.md, "Composio's apps"): what's being
 // asked of its MANAGE_CONNECTIONS, kept by "user\nmessage\ncard" until each
 // app being linked is, or its link has run out.
 struct ComposioAsk {
@@ -321,7 +321,7 @@ const SPOOL_WOKEN_FROM: str = "the card you put in this chat with spool_connect,
 // What a turn voice_setup's card wakes its agent for says it comes from.
 const VOICE_WOKEN_FROM: str = "the card you put in this chat with voice_setup, once your person added their key on it; your person isn't writing this"
 
-// A server the person is connecting from the catalog (PLAN.md, "The
+// A server the person is connecting from the catalog (docs/acp.md, "The
 // integrations catalog"), from catalog.connect until they've picked its agents:
 // `step` is `adding` (kept, and being tried), `sign_in` (it waits for them to
 // sign in), `agents` (it works: which agents get it?), `failed` (it didn't
@@ -620,7 +620,7 @@ fn named_again(o: own Obj, blocks: List<Block>, call: String, u: Json) -> Obj {
     return step_words(o.s("title", title.copy()), said_before(blocks, call), title, named, kind, at(u, "rawInput"))
 }
 
-// A message one agent sends another with message_agent (PLAN.md, "Agents talk to
+// A message one agent sends another with message_agent (docs/agents.md, "Agents talk to
 // each other"), by the run that answers it. It goes in the other agent's chat with
 // the person once that chat is free and nothing of the person's waits there, and
 // its answer goes back to the asking agent.
@@ -665,7 +665,7 @@ struct Run {
     since: i64    // the person's last event before run.started: its calls' events come after
     started: i64    // when it started, so the files its answer names that it made since are attached
     prompted: i64    // when its program was given the prompt, after starting and readying its session, or 0 before
-    routed: Json    // in a group chat, how its agent was picked (PLAN.md, "Group chats"), or null
+    routed: Json    // in a group chat, how its agent was picked (docs/chat.md, "Group chats"), or null
     seat: String    // what its ACP sessions are kept under: its conversation, or in a group chat CONVERSATION/AGENT
     handed: List<String>    // in a group chat, the agents that had its message before, handed on with hand_off
     room_intro: String    // in a group chat, where its agent is and who's there, said once a session (prompt), or ""
@@ -677,7 +677,7 @@ struct Run {
 }
 
 // A message in a group chat for a member still answering there: it starts once
-// that member's turn ends (PLAN.md, "Group chats").
+// that member's turn ends (docs/chat.md, "Group chats").
 struct RoomWait {
     user: String
     conversation: String
@@ -718,7 +718,7 @@ struct Pick {
 }
 
 // A screenshot an agent took, with browser_screenshot or a device's screenshot, kept
-// for a while for attach_files (PLAN.md, "Files and images").
+// for a while for attach_files (docs/chat.md, "Files and images").
 struct Shot {
     name: String    // what the agent's told it's called, such as browser-screenshot-3.jpg
     mime: String
@@ -797,7 +797,7 @@ struct Proc {
     routes: List<String>    // the router's picks waiting for it to start, by their runs
     compactions: Map<String, String>    // a compaction its program reports, by its call -> the line in the chat that says so
     lowered: Map<String, String>    // ACP session -> the effort it had before a turn of plain talk in live mode lowered it, set again on its next turn that isn't one
-    meant: Map<String, String>    // ACP session -> the model loom set it to, or found it on, so one its program moved it to is seen (PLAN.md, "A model fallback")
+    meant: Map<String, String>    // ACP session -> the model loom set it to, or found it on, so one its program moved it to is seen (docs/agents-that-do-things.md, "A model fallback")
     fell: Map<String, String>    // ACP session -> what its program said of a fallback, until the model it moved to is known
     quiet: List<String>    // ACP sessions whose last turn was one the person doesn't see, whose suggested next message isn't theirs
 }
@@ -960,8 +960,8 @@ pub struct Instance {
     acta_single: Map<String, i64>    // a person whose Acta had no get_tasks -> when, so cards go one at a time
     acta_waits: Map<i64, ActaWait>    // each call for Acta beside the chat under way -> what waits on it
     watch: Watches    // what the person follows outside loom, and what that has under way (server/watches.calx)
-    t3: T3State    // T3 Code's threads on messages (PLAN.md, "T3 threads")
-    chat: ChatState    // the people's chat apps (PLAN.md, "Chat apps")
+    t3: T3State    // T3 Code's threads on messages (docs/integrations.md, "T3 threads")
+    chat: ChatState    // the people's chat apps (docs/integrations.md, "Chat apps")
     t3finds: T3Finds    // T3 Code found on its own (server/t3find.calx)
     in_app: bool    // inside the desktop app, where the browser is on the same machine
     t3_home: String    // for tests only: the only T3 home looked in (Config.t3_home)
@@ -984,7 +984,7 @@ pub struct Instance {
     device_calls: Map<String, DeviceCall>    // tc_ id -> a call sent to a device
     setups: Map<String, Setup>    // tc_ id -> loom going onto one of the person's hosts
     mcp_adds: LinkedMap<String, McpAdd>    // tc_ id -> an MCP server an agent proposed, while its turn goes on
-    drafts_due: List<DraftDue>    // drafts the person sent, or set to send later, waiting for their time (PLAN.md, "Drafts")
+    drafts_due: List<DraftDue>    // drafts the person sent, or set to send later, waiting for their time (docs/agents-that-do-things.md, "Drafts")
     accounts_asks: Map<String, AccountsAsk>    // "USER/SERVER/TOOLKIT" -> a look at which accounts a draft can go from (LOO-529)
     draft_said: String    // what the last draft put_draft made tells its agent of the accounts it can go from
     connects: LinkedMap<String, Connect>    // user/server -> a server being connected from the catalog
@@ -1009,7 +1009,7 @@ pub struct Instance {
     shop_asks: Map<String, ShopAsk>    // what waits on its answers, by job
     shop_links: Map<String, ShopLink>    // a link code each person waits on
     next_shop_check: i64    // when the takedown list and updates are read next
-    emojis: emoji.Table    // the built-in emoji, for an agent's `:name:` (PLAN.md, "Emoji")
+    emojis: emoji.Table    // the built-in emoji, for an agent's `:name:` (docs/chat.md, "Emoji")
     sealer: XChaCha20Poly1305    // seals and opens secrets, with secret.key, which only the instance reads
     next_sweep: i64
     minute_ms: i64
@@ -1087,7 +1087,7 @@ pub struct Instance {
     open_forms: Map<String, List<String>>    // each person's secret values in every form they show in, for the backstop that hides them in all an agent is given
     page_shots: Map<String, PageShot>    // html_render pictures being taken, by the browser call that takes each
     turns_ended: List<(String, String, String)>    // a person, a conversation and how its turn ended, for the queue
-    // Background mode (PLAN.md, "Background mode"): lead runs loom moved to a worker,
+    // Background mode (docs/agents.md, "Background mode"): lead runs loom moved to a worker,
     // by run, with the worker's id; lead runs that couldn't be moved; when each lead
     // chat's inbox goes (by "USER\nCONVERSATION", when it goes and when its first
     // note came); lead runs answering their inbox, with its notes; what a lead told a
@@ -1099,7 +1099,7 @@ pub struct Instance {
     inbox_runs: Map<String, String>
     worker_tells: List<(String, String, String)>
     next_worker_tick: i64
-    // A new topic in a long chat (PLAN.md, "One endless chat"): the runs that move
+    // A new topic in a long chat (docs/acp.md, "One endless chat"): the runs that move
     // to a fresh session once they end, the seats whose next turn starts one for it,
     // and the messages to send again there, each a person, a conversation, the
     // message and where it came from.
@@ -1136,7 +1136,7 @@ pub struct Instance {
     handoffs: Map<String, (String, String)>    // a run whose agent called hand_off -> the member it goes to next, and why
     fallback_cards: Map<String, (String, String, Json)>    // a run whose session went to another model -> its chat, its agent and the model it's on, for the card under its reply
     backup_cards: Map<String, (String, String, String, String)>    // a group chat member's run that went to its backup -> its chat, the member, and the programs it went from and to, for the card under its reply
-    computers: computer.Fleet    // agents' computers (PLAN.md, "Agent computers")
+    computers: computer.Fleet    // agents' computers (docs/computers.md, "Agent computers")
 }
 
 // An agent's browser (server/browser.calx), on its thread.
@@ -1164,7 +1164,7 @@ struct Browser {
     cast: (i64, i64)    // the size its frames are asked for now, as watch_changed last told it
 }
 
-// A view in a reply (PLAN.md, "Weft"), as the agent that showed it reaches it: its
+// A view in a reply (docs/weft.md, "Weft"), as the agent that showed it reaches it: its
 // grant, the run it went in and its id, to change it where it is then, as a
 // picture it shows by address comes in, or its own pictures are taken.
 struct ViewWait {
@@ -1542,7 +1542,7 @@ enum PageWait {
 // A browser_fill_secret call, until its secret is in: what it fills, for the
 // person's yes when the page is on a site the secret hasn't gone to.
 // A page html_render shows, while the agent's browser takes its pictures: one in the
-// light, then one in the dark (PLAN.md, "Pages in the chat").
+// light, then one in the dark (docs/agents-that-do-things.md, "Pages in the chat").
 struct PageShot {
     g: Grant
     call: String    // the html_render call, answered once both are in
@@ -1566,7 +1566,7 @@ struct Fill {
 }
 
 // A command or a call an agent runs with its person's secrets (run_with_secrets,
-// fetch_with_secrets, PLAN.md "Secrets"), while it runs: whose, the call it
+// fetch_with_secrets, docs/agents-that-do-things.md "Secrets"), while it runs: whose, the call it
 // answers, the secrets it holds, every value of the person's to hide in what it
 // prints, and the file a call's body went in, removed once it's done.
 struct SecretRun {
@@ -1579,7 +1579,7 @@ struct SecretRun {
     body: String
 }
 
-// T3 Code's threads (PLAN.md, "T3 threads"): how long starting a T3 server's MCP
+// T3 Code's threads (docs/integrations.md, "T3 threads"): how long starting a T3 server's MCP
 // session, and a call to it, may each take; how long answering an approval over
 // its /ws may take; how often the threads on the messages a device shows are
 // looked up again; how old a card may be before a thread still going is looked
@@ -1651,7 +1651,7 @@ struct T3State {
     machines: Map<String, (Json, i64)>    // "user/server" -> the computers that T3 reaches (t3.machines_of), and when they came
 }
 
-// The people's chat apps while the instance runs (PLAN.md, "Chat apps"): each
+// The people's chat apps while the instance runs (docs/integrations.md, "Chat apps"): each
 // person's bot (server/discord.calx), and the asks it's answering. What a
 // connection and its places are is server/chats.calx's, kept in the store.
 struct ChatState {
@@ -1793,7 +1793,7 @@ fn chat_channels_of(cs: Json) -> List<Json> {
     return List<Json>()
 }
 
-// The person's T3 Code as loom found it on its own (PLAN.md, "T3 Code, found on
+// The person's T3 Code as loom found it on its own (docs/acp.md, "T3 Code, found on
 // its own"): what the last look found, when, and the spool_connect calls
 // waiting on a look. Only the owner's: it's their machine and their tailnet.
 struct T3Finds {
@@ -1819,7 +1819,7 @@ struct T3FindWait {
 const T3_FOUND_MS: i64 = 60000
 // A T3's computers this old are asked for again.
 const T3_MACHINES_MS: i64 = 600000
-// How long a server whose mark wasn't found waits before it's looked for again (PLAN.md, "A mark for every server").
+// How long a server whose mark wasn't found waits before it's looked for again (docs/acp.md, "A mark for every server").
 const MARK_AGAIN_MS: i64 = 604800000
 
 fn t3_finds() -> T3Finds {
@@ -1904,7 +1904,7 @@ struct CardAsk {
     previews: List<Waiter>
 }
 
-// What the watches have under way (PLAN.md, "Watching outside events"). The
+// What the watches have under way (docs/routines.md, "Watching outside events"). The
 // watches themselves are in the store; a call for one is an OutCall of kind
 // `watch` (a look), `watch.read` (a T3 thread whose run ended, read for what it
 // said) or `watch.since` (status.since), with the watch's `at` as its `board`.
@@ -1931,7 +1931,7 @@ struct Poll {
 }
 
 // A draft the person sent, or set to send later, waiting for its time
-// (PLAN.md, "Drafts"): whose, the reply it's in, its card's id, and when.
+// (docs/agents-that-do-things.md, "Drafts"): whose, the reply it's in, its card's id, and when.
 struct DraftDue {
     user: String
     message: String
@@ -1986,7 +1986,7 @@ const WOKEN_NOTE: str = "[loom: Your person sees your answer in this chat, under
 // The most messages of a chat looked through for answers kept as messages,
 // from before answers stayed on their cards (fold_old_answers).
 const FOLD_MESSAGES_MOST: usize = 20000
-// Who a draft's wake says its prompt is from, and the note it's given (PLAN.md, "Drafts").
+// Who a draft's wake says its prompt is from, and the note it's given (docs/agents-that-do-things.md, "Drafts").
 const DRAFT_FROM: str = "loom, saying what your person did with a draft you made; your person isn't writing this"
 const DRAFT_NOTE: str = "[loom: Your person sees your answer in this chat, under the draft's card. Say what matters about it in a few words, or do what it calls for. Don't send the draft again.]"
 // How long sending a draft through the person's MCP server may take.
@@ -2053,7 +2053,7 @@ struct RoutineRun {
 }
 
 // What a routine's run posted in its chat while a turn went on there, which
-// goes in once that turn ends (PLAN.md, "Routines").
+// goes in once that turn ends (docs/routines.md, "Routines").
 struct HeldPost {
     user: String
     conversation: String
@@ -2064,7 +2064,7 @@ struct HeldPost {
     notify: bool    // whether the routine notifies
 }
 
-// A routine's run whose gate is running (PLAN.md, "Routines"): its agent wakes
+// A routine's run whose gate is running (docs/routines.md, "Routines"): its agent wakes
 // only if the gate says something is new.
 struct GateWait {
     user: String
@@ -2136,7 +2136,7 @@ fn own_seat_of(seat: String) -> bool {
 }
 
 // A routine's run, or a step of its flow, which the person doesn't see
-// (PLAN.md, "Routines"): neither its prompt nor its answer is kept in the
+// (docs/routines.md, "Routines"): neither its prompt nor its answer is kept in the
 // chat, only what its agent posts there with routine_post.
 struct QuietTurn {
     routine: String
@@ -2149,7 +2149,7 @@ struct QuietTurn {
 }
 
 // A chat the person wrote in, which pauses `at` unless something more is
-// said, when its agent looks back over it (PLAN.md, "Memory").
+// said, when its agent looks back over it (docs/agents.md, "Memory").
 struct Paused {
     user: String
     conversation: String
@@ -2197,7 +2197,7 @@ const SIDE_TRANSCRIPT_MOST: usize = 24000
 
 // How full a session's context may get, in percent of its window, before the
 // next prompt goes to a fresh session that carries on from the newest of the
-// chat (PLAN.md, "One endless chat").
+// chat (docs/acp.md, "One endless chat").
 const CONTEXT_RENEW_PERCENT: i64 = 80
 
 // How long a chat's prompt cache stays warm after its session's last turn, in
@@ -2211,7 +2211,7 @@ const CACHE_HOUR_MINUTES: i64 = 59
 const CACHE_SHORT_MINUTES: i64 = 4
 
 // A long chat swaps to a small session only when its prompt cache has gone cold
-// (PLAN.md, "One endless chat"), since a cold turn writes the whole context to the
+// (docs/acp.md, "One endless chat"), since a cold turn writes the whole context to the
 // cache again whatever it holds. Once a session holds SWAP_TOKENS or more, the
 // quiet turn at its pause, while the cache is warm, has the agent write a summary
 // of it; its first turn once the cache is cold goes to a fresh session given that
@@ -2229,7 +2229,7 @@ fn swap_tokens() -> i64 {
 // What new_topic answers an agent whose turn's message moves to a fresh session.
 const TOPIC_MOVED: str = "Loom carries your person's message on in a fresh session, which starts from your summary of this chat. End your turn now, without a word."
 
-// Idle sessions (PLAN.md, "Idle sessions"). Claude's adapter compacts a session
+// Idle sessions (docs/acp.md, "Idle sessions"). Claude's adapter compacts a session
 // itself shortly before its one-hour prompt cache runs out, 54 minutes after its
 // last model call, when its context is 100,000 tokens or more, as loom asks
 // (acp.compact_env, #429). An idle program with such a session is kept past
@@ -2267,7 +2267,7 @@ fn seat_parts(seat: String) -> (String, String) {
     return (seat[..cut].copy(), seat[cut + 1..].copy())
 }
 
-// Where the program a chat was moved to is kept (PLAN.md, "A backup brain"): the
+// Where the program a chat was moved to is kept (docs/agents-that-do-things.md, "A backup brain"): the
 // chat, or in a group chat its member's seat there, CONVERSATION/AGENT, so each
 // member answers on its own.
 fn program_seat(conversation: String, agent: String, in_room: bool) -> String {
@@ -2373,16 +2373,16 @@ fn a_session_idle_for_12_hours_is_closed() {
     assert(not idle_too_long(last + 30 * hour, 0))
 }
 
-// Tasks (PLAN.md, "Work that waits its turn"): how many an agent may have
+// Tasks (docs/agents-that-do-things.md, "Work that waits its turn"): how many an agent may have
 // running that it started itself, and what it's told when one carries on.
 const TASKS_RUNNING_MOST: i64 = 3
 const TASK_RESULT_MOST: usize = 2000
 
-// Proposals (PLAN.md, "Teach a task"): how many may wait for the person at once.
+// Proposals (docs/acp.md, "Teach a task"): how many may wait for the person at once.
 const PROPOSALS_WAITING_MOST: usize = 50
 const TASK_RESTARTED: str = "[loom: The instance restarted while you worked on this task. Carry on from where you were.]"
 
-// Background mode (PLAN.md, "Background mode"): who a worker is told writes to
+// Background mode (docs/agents.md, "Background mode"): who a worker is told writes to
 // it, who a lead is told brings it its workers' notes, and the line a lead's
 // reply ends with when loom moves its long turn to a worker.
 const WORKER_FROM: str = "you yourself, from your chat with your person: you set this job aside there, to work on in the background"
@@ -2406,19 +2406,19 @@ const TASK_UPDATE_FAILED: str = "[loom: loom stopped your turn on this task for 
 const TASK_RESUMED: str = "[loom: Your person paused this task, and has resumed it now. Carry on from where you stopped.]"
 // The methods fetch_with_secrets makes a call with.
 const FETCH_METHODS: str = "GET POST PUT PATCH DELETE"
-// What an agent is told of services and secrets (PLAN.md, "Spool first"), once a
+// What an agent is told of services and secrets (docs/acp.md, "Spool first"), once a
 // session. SECRETS_TOLD_REV is kept with the session, so one told an older note
 // is told this one.
 const SECRETS_TOLD: str = "[loom: When a task needs a service, such as Cloudflare, PostHog or GitHub, reach it through an MCP server before a key, in this order: your own MCP servers for it (spools); one your person has that you don't, which spool_connect asks them to give you; Spools' entry for it, connected with spool_connect; and only then a key, one they keep (list_secrets) or a new one asked for with ask_secret. check_access looks in all of these at once. Never ask your person for a password or a code in the chat, and never hand them your browser or computer to type one they keep. Use their secrets by name (list_secrets), without seeing them: browser_fill_secret in your browser, computer_type_secret on your computer, computer_run's secrets, run_with_secrets and fetch_with_secrets, in scripts and gates too. For one they don't keep, ask on a card: browser_ask_secret, computer_ask_secret or ask_secret.]"
 const SECRETS_TOLD_REV: str = "2"
-// What an agent is told of the calx in its shell (PLAN.md, "Calx for agents"), once a session.
+// What an agent is told of the calx in its shell (docs/agents-that-do-things.md, "Calx for agents"), once a session.
 const CALX_TOLD: str = "[loom: `calx` in your shell runs Calx scripts (https://calxlang.com, every page as Markdown from https://calxlang.com/llms.txt). loom gives you it, so don't install it: the first run on a computer that had none can take a minute while loom fetches it.]"
 const SECRETS_TOLD_PRIVATE: str = "[loom: Never ask your person for a password or a code in the chat. When a page in your browser wants one, ask with browser_ask_secret: they type it on a card in your reply, and it goes into the page without you seeing it.]"
 const ATTACH_TOLD: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder or the shared one, or a screenshot you took with browser_screenshot or use_device, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 const ATTACH_TOLD_PRIVATE: str = "[loom: To give your person a file you made, such as a picture, a PDF, a spreadsheet or a zip, put it in your reply with attach_files: a file in your folder, or a screenshot you took with browser_screenshot, by the name its result gives. Its place and fit say where in your reply it goes and how it sits there, and a line [[its name]] in your answer puts it between your paragraphs. A file of those kinds that you made this turn and that your answer names, by its whole path, a file:// link or in `code`, is put at the end by itself.]"
 
 const STEPS_TOLD: str = "[loom: While you work, your person sees each step you take as one short line, in your own words: give every call of loom's tools its doing, and a tool of your own that takes a description, as a shell command does, its description. One plain, specific line of under 10 words that says what the step does and why, such as \"Comparing the three cabins by price and distance\". The calls inside a run_code script aren't steps of their own: give run_code's.]"
-// What an agent is told of views while Weft is on (PLAN.md, "Weft"), once a
+// What an agent is told of views while Weft is on (docs/weft.md, "Weft"), once a
 // session: a view is its answer to anything richer than a sentence or two,
 // asked for or not (LOO-654). WEFT_TOLD_REV is kept with the session, so one
 // told an older note is told this one.
@@ -2629,7 +2629,7 @@ fn tool_error(text: String) -> Json {
 }
 
 // A tool's result when a rule refused it. `rule` names the rule for the
-// activity log (PLAN.md, "Every action is recorded before it happens"), and
+// activity log (docs/agents-that-do-things.md, "Every action is recorded before it happens"), and
 // is taken off before the agent gets the result.
 // The tile of the `kind` engine `engine` with the keys the person has, as
 // Settings › Voice shows it, and whether it's in use.
@@ -2693,7 +2693,7 @@ fn hosts_a_device_gives_are_checked() {
     assert("{hosts_given(given)}" == #"[{"name":"vps","target":"root@vps","via":"ssh","tools":{"run_command":"ask"}},{"name":"box","target":"box","via":"ssh","tools":{"run_command":"off"}}]"#)
 }
 
-// A tool's result when one of the person's rules denied it (PLAN.md, "Rules,
+// A tool's result when one of the person's rules denied it (docs/agents-that-do-things.md, "Rules,
 // records and limits"): the activity log names the rule as `rule <id>`.
 fn denied_by(v: rules.Verdict) -> Json {
     return merge(tool_error(v.why.copy()), Obj.new().s("loom_rule", "rule {str_at(v.rule, "id") ?? String()}").done())
@@ -2743,7 +2743,7 @@ fn tool_reads(name: String, args: Json) -> bool {
     return false
 }
 
-// One of the person's secrets as `agent` sees it (PLAN.md, "Secrets"): its name,
+// One of the person's secrets as `agent` sees it (docs/agents-that-do-things.md, "Secrets"): its name,
 // kind and sites, and where it may use it without asking. Never its value, its
 // username or its note. `codes`: it's an authenticator's seed, kept as its address,
 // which fills a one-time code (server/totp.calx).
@@ -2892,7 +2892,7 @@ fn config_allowed(options: Json, id: String, value: String) -> bool {
 }
 
 // Where routine `r`'s live view is, as a change looks for it: in the turn
-// that showed it while that goes on, else in its message (PLAN.md, "Live views").
+// that showed it while that goes on, else in its message (docs/weft.md, "Live views").
 fn live_wait(user: String, r: Json) -> ViewWait {
     let l = at(r.copy(), "live")
     let g = Grant { user: user.copy(), agent: str_at(r, "agent") ?? String(), conversation: str_at(l.copy(), "conversation") ?? String(), gate: String() }
@@ -2934,7 +2934,7 @@ fn answer_text(a: Answer) -> Json {
     }
 }
 
-// What an agent hears of command `name`, run with `args`, kept brief (PLAN.md,
+// What an agent hears of command `name`, run with `args`, kept brief (docs/acp.md,
 // "Brief answers"): a routine as schedule says it, and what server/brief.calx
 // shortens, such as an agent made or changed, or a server's many tools.
 fn command_text(name: String, args: Json, a: Answer) -> Json {
@@ -3008,7 +3008,7 @@ fn from_here(req: Request) -> bool {
     return true
 }
 
-// A routine that fails this many times in a row turns itself off (PLAN.md,
+// A routine that fails this many times in a row turns itself off (docs/agents-that-do-things.md,
 // "Routines say when there's nothing to say").
 const FAILURES_OFF: i64 = 5
 
@@ -3019,7 +3019,7 @@ const STATUS_RUNS_MOST: i64 = 2000
 // The most a routine's agent posts into the chat at once, in bytes.
 const POST_MOST: usize = 20000
 
-// How many agents may ask on the way to a run, with message_agent (PLAN.md,
+// How many agents may ask on the way to a run, with message_agent (docs/agents-that-do-things.md,
 // "Agents talking to agents have limits").
 const CHAIN_MOST: usize = 4
 
@@ -3098,7 +3098,7 @@ fn handoff_path(given: String, mine: String, shared: String) -> String? {
     return none
 }
 
-// --- Mentions (PLAN.md, "Mentions") ---
+// --- Mentions (docs/chat.md, "Mentions") ---
 
 // How many files agent.files gives, and how many entries it looks through.
 const FOUND_MOST: usize = 20
@@ -3323,7 +3323,7 @@ fn a_reply_names_paths_in_code() {
     assert(named_paths(String("no code here")).len() == 0)
 }
 
-// --- Files an agent puts in its reply (PLAN.md, "Files and images") ---
+// --- Files an agent puts in its reply (docs/chat.md, "Files and images") ---
 
 // What an agent is told of a screenshot it took, kept as `name` for attach_files.
 fn shot_told(name: String) -> String {
@@ -3350,7 +3350,7 @@ const SHOTS_KEPT: usize = 10
 // How wide a picture of an agent's page is taken, in CSS pixels: as wide as the
 // desktop draws the page across a message in its column at its usual width (740), so
 // the picture is laid out as the page will be, and the place the desktop keeps from it
-// is as tall as the page turns out (PLAN.md, "Pages in the chat"; LOO-481).
+// is as tall as the page turns out (docs/agents-that-do-things.md, "Pages in the chat"; LOO-481).
 const PAGE_WIDTH: i64 = 708
 // And of one placed inside its words, in their bubble, or beside them
 // (server/placing.calx).
@@ -3698,7 +3698,7 @@ fn has_server(agent: Json, server: String) -> bool {
     return false
 }
 
-// A person's MCP server as the Installed list has it (PLAN.md, "The
+// A person's MCP server as the Installed list has it (docs/acp.md, "The
 // integrations catalog"): `status` from its sign-in and its last test,
 // `connected`, `sign_in`, `failing` (with `why`) or `untested`, and the tools
 // that test found. `signed` is its sign-in as mcp.list gives it, and `tested`
@@ -3787,7 +3787,7 @@ fn names_of(j: Json) -> Json {
 }
 
 // The hosts an agent's network lets it reach, or none for everything: its
-// `network`, a list (PLAN.md, "Rules, records and limits"), empty for none.
+// `network`, a list (docs/agents-that-do-things.md, "Rules, records and limits"), empty for none.
 fn hosts_of(agent: Json) -> List<String>? {
     let Json.Array(items) = at(agent, "network") else return none
     var out = List<String>()
@@ -3865,7 +3865,7 @@ fn no_sandboxes() -> String {
 }
 
 // A secluded agent runs in a sandbox of its own, which sees only its folder
-// (PLAN.md, "Secluded agents", LOO-462). Why one can't be made secluded here, and
+// (docs/agents.md, "Secluded agents", LOO-462). Why one can't be made secluded here, and
 // why one made secluded before that held doesn't run.
 const PRIVATE_NOT_HERE: str = "This computer can't keep an agent to its own folder yet, so it can't be made secluded here. A secluded agent runs in a sandbox of its own: on Linux, the owner starts loom with --sandboxes podman or --sandboxes docker."
 const PRIVATE_CANT_RUN: str = "This agent is secluded, and this computer can't keep it to its own folder yet, so it doesn't run here. Make it normal to use it."
@@ -4021,7 +4021,7 @@ fn proc_key(agent: String, program: String) -> String {
 }
 
 // The context, in tokens, at which an agent's Claude Code sessions compact: its own
-// `compact_at`, or acp.COMPACT_AT (PLAN.md, "Compacting sooner"). 0 leaves it to
+// `compact_at`, or acp.COMPACT_AT (docs/acp.md, "Compacting sooner"). 0 leaves it to
 // Claude Code.
 fn compact_at(agent: Json) -> i64 {
     return int_at(agent, "compact_at") ?? acp.COMPACT_AT
@@ -4073,7 +4073,7 @@ fn restarted_reply(store: Store, user: String, run: String, conversation: String
     _ = try store.append(user, "message.created", Obj.new().s("conversation", conversation).j("message", message).done())
 }
 
-// Once, when loom first starts with every agent having every server (PLAN.md,
+// Once, when loom first starts with every agent having every server (docs/acp.md,
 // "Every agent has every server"): each person's agents but the secluded get
 // each of their MCP servers they don't have yet. Which agents had a server was
 // the person's pick until now, but a pick and the old default of only the
@@ -4280,7 +4280,7 @@ impl Instance {
     }
 
     // Answers kept as plain messages, from before answers stayed on their cards
-    // (PLAN.md, "An answer stays on its card"), folded into them once: each
+    // (docs/agents-that-do-things.md, "An answer stays on its card"), folded into them once: each
     // person's message that answered the reply just before it (answers.old_answer)
     // gets `answer`, and the reply's card or view keeps the answer, so the apps
     // draw the card and not the message. Every device hears each as
@@ -4312,7 +4312,7 @@ impl Instance {
         try i.store.set_meta("answers_folded", String("1"))
     }
 
-    // --- Phones on the network (PLAN.md, "Reaching an instance in a desktop app") ---
+    // --- Phones on the network (docs/accounts.md, "Reaching an instance in a desktop app") ---
 
     fn noise_key(i: Instance) -> X25519Key ! Error {
         let seed = try i.store.meta("key") ?? String()
@@ -4345,7 +4345,7 @@ impl Instance {
         i.lan_port = 0
     }
 
-    // --- Sandboxes (PLAN.md, "Sandboxes: where members' agents run") ---
+    // --- Sandboxes (docs/accounts.md, "Sandboxes: where members' agents run") ---
 
     // Starts the gate and sets up sandboxes run by `runtime`, from `image`.
     fn sandboxes_on(i: mut Instance, runtime: String, image: String) ! Error {
@@ -4368,7 +4368,7 @@ impl Instance {
 
     // Sandboxes keep running across a restart, so after an update, those made from
     // the image an older loom ran have that loom's `loom mcp` and `loom egress`
-    // (PLAN.md, "Sandboxes"). Each is made again from this loom's image, keeping the
+    // (docs/accounts.md, "Sandboxes"). Each is made again from this loom's image, keeping the
     // person's folder, once nothing runs in it: at the start, nothing does. An image
     // that isn't here yet is fetched on a thread first, while the sandboxes go on
     // as they are, and those it finds stale go once they're free.
@@ -4453,14 +4453,14 @@ impl Instance {
         }
     }
 
-    // Whether `agent` runs in a sandbox (PLAN.md, "Rules, records and limits"):
+    // Whether `agent` runs in a sandbox (docs/agents-that-do-things.md, "Rules, records and limits"):
     // every member's, and the owner's that are marked isolated.
     fn isolated(i: Instance, user: String, agent: Json) -> bool {
         return i.sandboxed(user) or bool_at(agent, "isolated") == some(true)
     }
 
     // How much a person's sandbox folders hold, in bytes: their own folder and each
-    // of their secluded agents' (PLAN.md, "Secluded agents"), which `p`'s is one of.
+    // of their secluded agents' (docs/agents.md, "Secluded agents"), which `p`'s is one of.
     // `p`'s is measured in its sandbox at most once every DISK_LOOK_MS, and the
     // others are as they were last measured, or 0 when they can't be told.
     fn sandbox_used(i: mut Instance, p: sandbox.Place) -> i64 {
@@ -4499,7 +4499,7 @@ impl Instance {
         }
     }
 
-    // The folder all of `user`'s agents read and write (PLAN.md, "Sharing and
+    // The folder all of `user`'s agents read and write (docs/agents-that-do-things.md, "Sharing and
     // learning"), made when it's first given. A sandbox's is in its person's
     // own folder, so the sandbox has it: a member's agents share it, and the
     // owner's isolated ones share one apart from the rest of the owner's.
@@ -4517,7 +4517,7 @@ impl Instance {
         }
     }
 
-    // The shared folder as `agent` sees it. A secluded agent has none (PLAN.md,
+    // The shared folder as `agent` sees it. A secluded agent has none (docs/agents.md,
     // "Secluded agents"): its own folder stands in, so whatever names the
     // shared folder reaches only its own files.
     fn shared_of(i: Instance, user: String, agent: String) -> String {
@@ -4613,7 +4613,7 @@ impl Instance {
         if let err(e) = Confine.remove(name) { eprintln("loom: taking back a secluded agent's confinement: {e}") }
     }
 
-    // Whether `user`'s agent `agent` is secluded (PLAN.md, "Secluded agents").
+    // Whether `user`'s agent `agent` is secluded (docs/agents.md, "Secluded agents").
     fn is_private(i: Instance, user: String, agent: String) -> bool {
         return match i.store.agent(user, agent) {
             ok(some(a)) => bool_at(a, "private") == some(true),
@@ -4720,7 +4720,7 @@ impl Instance {
     }
 
     // What moving `user`'s isolated agent's folder takes when it's made secluded or normal
-    // again, and so moves between its person's folder and one of its own (PLAN.md,
+    // again, and so moves between its person's folder and one of its own (docs/agents.md,
     // "Secluded agents"): from where `old` had it to where `new` has it, through the
     // sandboxes that see each, never following a link (sandbox.move_folder). The
     // sandboxes, the one that sees the old folder, it, the one that sees the new, and it;
@@ -4865,7 +4865,7 @@ impl Instance {
         return Answer.Value(Obj.new().j("agent", agent).done())
     }
 
-    // --- Budgets (PLAN.md, "Agents and keys") ---
+    // --- Budgets (docs/accounts.md, "Agents and keys") ---
 
     // The budget `user`'s agents on `program` run under: the owner shares its
     // settings with everyone else, and the person hasn't their own secret for
@@ -5184,13 +5184,13 @@ impl Instance {
             session = r.session.copy()
         }
         persons = persons and not i.looking_back.contains(run.copy())
-        // Counted by the model its session was on as it ended (PLAN.md, "A model fallback").
+        // Counted by the model its session was on as it ended (docs/agents-that-do-things.md, "A model fallback").
         var model = String()
         if let c = p.configs.find(session) {
             if let id = acp.option_in(c.copy(), "model") { model = acp.current(c.copy(), id) ?? String() }
         }
         if let err(e) = i.store.add_usage_on(p.user.copy(), p.program.copy(), run, input, output, total, p.shared, model) { eprintln("loom: usage: {e}") }
-        // A chat's tokens go to the apps with its context (PLAN.md, "One endless
+        // A chat's tokens go to the apps with its context (docs/acp.md, "One endless
         // chat"): its person's last turn's, and the last 24 hours', quiet turns too.
         if chat.len() == 0 { return }
         if persons {
@@ -5282,7 +5282,7 @@ impl Instance {
         return some(code)
     }
 
-    // For an instance in the desktop app (PLAN.md, "An instance in the desktop app"):
+    // For an instance in the desktop app (docs/architecture.md, "An instance in the desktop app"):
     // its owner, made on the first start with a password no one knows, since the person's
     // account on the computer is the lock; and a token for this launch, on the one device
     // that is this computer. The last launch's token stops working.
@@ -5780,7 +5780,7 @@ impl Instance {
             i.space_tick()
             i.update_tick()
             // Background mode: long lead turns move to workers, and workers' notes go
-            // to their leads (PLAN.md, "Background mode").
+            // to their leads (docs/agents.md, "Background mode").
             if not holding { i.workers_tick() }
             // Tasks first: what waits in a task's conversation goes after it.
             while i.resumes.len() > 0 and not holding {
@@ -5863,7 +5863,7 @@ impl Instance {
         i.server.shutdown()
     }
 
-    // --- The agent's browser (PLAN.md, "The agent's browser") ---
+    // --- The agent's browser (docs/agents-that-do-things.md, "The agent's browser") ---
 
     // browser_*: the call goes to the agent's browser, started if it isn't
     // open, and its result comes back to the loop.
@@ -6010,7 +6010,7 @@ impl Instance {
         return none
     }
 
-    // --- Agents' computers (PLAN.md, "Agent computers") ---
+    // --- Agents' computers (docs/computers.md, "Agent computers") ---
 
     // Looks once, as the instance starts, for what runs computers here: the
     // sandboxes' runtime, or Podman or Docker. Any computer a loom left running or
@@ -6144,7 +6144,7 @@ impl Instance {
         let agent = i.agent_or_id(g.user.copy(), g.agent.copy())
         if let why = i.computer_why(g.user.copy(), agent.copy()) { return some(tool_error("You have no computer here. {why}")) }
         // One of the person's secrets typed on it, or given to a command there, by
-        // name (PLAN.md, "Secrets"): its first use there asks the person, as
+        // name (docs/agents-that-do-things.md, "Secrets"): its first use there asks the person, as
         // run_with_secrets' does. A secluded agent's person's secrets are out of its
         // reach (walls.never_tool says so for computer_type_secret).
         let with_secrets = op == "run" and at(args.copy(), "secrets") != Json.Null
@@ -6363,7 +6363,7 @@ impl Instance {
     }
 
     // Pauses each computer nothing needs, and stops each that's been paused a
-    // while (PLAN.md, "Limits, sleep and waking"). A test's short minute makes
+    // while (docs/computers.md, "Limits, sleep and waking"). A test's short minute makes
     // the times shorter with it.
     fn sweep_computers(i: mut Instance) {
         let t = now()
@@ -6707,7 +6707,7 @@ impl Instance {
     }
 
     // Whether `agent` may use a secret with `uses` `how`, at `place`, as
-    // `as_name`, without asking (PLAN.md, "Secrets"), and whether its permission
+    // `as_name`, without asking (docs/agents-that-do-things.md, "Secrets"), and whether its permission
     // mode is what lets it: a place the person allowed it, or, for an agent that
     // doesn't ask, anywhere once they've let it use the secret at all (#532).
     // Every other mode asks in each new place, as before.
@@ -6830,7 +6830,7 @@ impl Instance {
         i.acting = i.call_actions.remove(call) ?? 0
         let action = Obj.new().s("name", String("browser.fill")).j("args", fill_args).done()
         let g = Grant { user: f.user.copy(), agent: f.agent.copy(), conversation: String(), gate: String() }
-        // The question is the first use of a secret somewhere new (PLAN.md, "Secrets").
+        // The question is the first use of a secret somewhere new (docs/agents-that-do-things.md, "Secrets").
         let kind = if let kept = row { kept.kind } else { String("password") }
         let asked = vault.first_use(f.name.copy(), kind, String("site"), host, String(), "Fill {f.name} into the field on {site}")
         let answer = match i.ask_person_with(req.copy(), g, "Fill your secret {f.name} on {site}", "other", action, String(), Obj.new().j("secret", asked).done()) {
@@ -6888,7 +6888,7 @@ impl Instance {
         i.answer_call(call, tool_error(String("The browser closed.")))
     }
 
-    // --- The person's secrets as a vault (PLAN.md, "Secrets") ---
+    // --- The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets") ---
 
     // list_secrets, ask_secret, run_with_secrets and fetch_with_secrets: what an
     // agent does with its person's secrets, never seeing a value; and
@@ -6896,7 +6896,7 @@ impl Instance {
     fn secret_tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
         if name == "list_secrets" {
             // A key to a service there's an MCP server for says so, in its
-            // `spool` (PLAN.md, "Spool first"); a seed for one-time codes is
+            // `spool` (docs/acp.md, "Spool first"); a seed for one-time codes is
             // no service's key.
             let (servers, code_mode) = try i.access_servers(g.user.copy(), g.agent.copy())
             let spools = spool_first.spools_of(catalog.entries())
@@ -6918,7 +6918,7 @@ impl Instance {
         return try i.use_secrets(req, g, name, args)
     }
 
-    // --- Spool first (PLAN.md, "Spool first", server/spool_first.calx) ---
+    // --- Spool first (docs/acp.md, "Spool first", server/spool_first.calx) ---
 
     // The person's MCP servers as spool first sees them: each with the entry
     // it's from, whether `agent` has it and how it stands; and whether the
@@ -6981,7 +6981,7 @@ impl Instance {
         if not vault.good_kind(kind.copy()) { return some(tool_error("kind is \"{kind}\": it's password, key, card or note.")) }
         let (offers, why) = vault.offers_of(name.copy(), at(args.copy(), "use"))
         if why.len() > 0 { return some(tool_error(why)) }
-        // A key comes after an MCP server (PLAN.md, "Spool first"): for a service
+        // A key comes after an MCP server (docs/acp.md, "Spool first"): for a service
         // the agent, its person or Spools has one for, no card goes in, and the
         // agent hears which to use, unless spool_lacks says why that won't do.
         let lacks = (str_at(args.copy(), "spool_lacks") ?? String()).trim().copy()
@@ -7616,7 +7616,7 @@ impl Instance {
         i.answer_call(s.call.copy(), if failed { tool_error(shown) } else { tool_text(shown) })
     }
 
-    // The person's secrets' commands (PLAN.md, "Secrets"). Only secret.list and
+    // The person's secrets' commands (docs/agents-that-do-things.md, "Secrets"). Only secret.list and
     // secret.delete are an agent's (server/commands.calx), and an agent's list has
     // only what agent_view gives. A value goes only to one of the person's devices,
     // with secret.reveal, which the app gives only after the system's own check,
@@ -8066,7 +8066,7 @@ impl Instance {
         if name == "browser.record" {
             // Teaching a task: what the person does while they have the
             // browser is kept as steps, and the agent writes them up as a
-            // skill once they stop (PLAN.md, "Teach a task").
+            // skill once they stop (docs/acp.md, "Teach a task").
             let on = bool_at(args, "on") ?? true
             var refused = (String(), String())
             if let b = mut i.browsers.find(key.copy()) {
@@ -8137,7 +8137,7 @@ impl Instance {
 
     // A browser call's result, with the notes tied to `host`'s site, where
     // its page is now, the first time the agent's there since it was on
-    // another (PLAN.md, "Teach a task"). A result that failed, or that waits
+    // another (docs/acp.md, "Teach a task"). A result that failed, or that waits
     // on the person's yes, gets none.
     fn with_site_notes(i: mut Instance, key: String, host: String, result: own Json) -> Json {
         if result.get(String("content")) == none or result.get(String("isError")) != none { return result }
@@ -8153,7 +8153,7 @@ impl Instance {
         }
         if not fresh { return plain }
         let (user, agent) = key.split_once("/") ?? (String(), String())
-        // A secluded agent is shown only its own (PLAN.md, "Secluded agents").
+        // A secluded agent is shown only its own (docs/agents.md, "Secluded agents").
         let mine = i.is_private(user.copy(), agent.copy())
         let notes = match i.store.site_notes(user, agent, here.copy()) {
             ok(n) => n,
@@ -8176,7 +8176,7 @@ impl Instance {
     }
 
     // A browser call's result, with what the agent should know of secrets on
-    // `host`, where its page is now (PLAN.md, "The agent's browser"): the names
+    // `host`, where its page is now (docs/agents-that-do-things.md, "The agent's browser"): the names
     // of those its person keeps for it, the first call there since it was on
     // another; and, the first time a page there wants a password or a code
     // (`field`), that it fills one or asks for it on a card, never in the chat.
@@ -8257,7 +8257,7 @@ impl Instance {
         return try parse(text)
     }
 
-    // --- What an agent learns from a chat (PLAN.md, "Memory" and "Sharing and learning") ---
+    // --- What an agent learns from a chat (docs/agents.md, "Memory" and "Sharing and learning") ---
 
     // Keeps an agent's proposal of a skill, a note or a fix to a skill that
     // failed, under the reply of the turn that made it, and tells the person's
@@ -8440,7 +8440,7 @@ impl Instance {
     }
 
     // `p`'s agent looks back over its paused chat, in a turn of the chat its
-    // person doesn't see (PLAN.md, "Memory"), told the skills it said failed.
+    // person doesn't see (docs/agents.md, "Memory"), told the skills it said failed.
     // In a group chat it's a member, in its own session there, while it's still one.
     //
     // It looks back only when enough was said since it last did, or a skill it
@@ -8624,7 +8624,7 @@ impl Instance {
         }
     }
 
-    // --- Push (PLAN.md, "Notifications and push") ---
+    // --- Push (docs/notifications.md, "Notifications and push") ---
 
     // Whether `device` is connected now.
     fn connected(i: Instance, device: String) -> bool {
@@ -8652,7 +8652,7 @@ impl Instance {
     }
 
     // A message from `upto` that came into `conversation` while someone looks at it is
-    // read at once (PLAN.md, "Unread"), and every device hears so before the run that
+    // read at once (docs/design.md, "Unread"), and every device hears so before the run that
     // made it ends, so none of them notifies for what the person has seen.
     fn read_if_looked_at(i: Instance, user: String, conversation: String, upto: i64) ! Error {
         if not i.looked_at(user.copy(), conversation.copy()) { return }
@@ -8855,7 +8855,7 @@ impl Instance {
 
     // A loom tool's result as the agent that called it gets it, for its call
     // `req`: with every value of its person's secrets hidden in it, in each form
-    // one can show in, whatever tool gave it (PLAN.md, "Secrets"). Each tool
+    // one can show in, whatever tool gave it (docs/agents-that-do-things.md, "Secrets"). Each tool
     // takes care of its own already; this is the backstop, so a value that turns
     // up anyway, in a page, a command's output or another agent's reply, never
     // reaches a model, a transcript or a log.
@@ -8887,7 +8887,7 @@ impl Instance {
         return secrets
     }
 
-    // Records an action before it happens (PLAN.md, "Every action is recorded
+    // Records an action before it happens (docs/agents-that-do-things.md, "Every action is recorded
     // before it happens"), with what it was given, the person's secrets shown
     // only as their length. Gives the entry's id, or 0 if the log couldn't
     // take it.
@@ -8992,10 +8992,10 @@ impl Instance {
         return some(http_error(404, "not_found", String("There's nothing here.")))
     }
 
-    // --- Loom's own tools (PLAN.md, "Loom's own tools") ---
+    // --- Loom's own tools (docs/acp.md, "Loom's own tools") ---
 
     // The command that runs `loom hook`, Claude Code's hook that cuts a long MCP
-    // result (PLAN.md, "Brief answers"), with the program each session's `loom mcp`
+    // result (docs/acp.md, "Brief answers"), with the program each session's `loom mcp`
     // runs: the image's `loom` in a sandbox, else the desktop app's small one where
     // it has written it, else this one.
     fn hook_for(i: Instance, boxed: bool) -> String {
@@ -9038,7 +9038,7 @@ impl Instance {
             }
         }
         // In Code Mode, the agent's other servers are reached through `loom mcp`
-        // (PLAN.md, "Code Mode"), so it's the only one.
+        // (docs/acp.md, "Code Mode"), so it's the only one.
         let code_mode = bool_at(wanted.copy(), "code_mode") ?? true
         var env: List<Json> = [Obj.new().s("name", String("LOOM_URL")).s("value", base).done(), Obj.new().s("name", String("LOOM_MCP_TOKEN")).s("value", token).done()]
         if code_mode { env.push(Obj.new().s("name", String("LOOM_CODE_MODE")).s("value", String("1")).done()) }
@@ -9052,10 +9052,10 @@ impl Instance {
         // it went directly beside Code Mode's (LOO-384).
         if code_mode and routine { env.push(Obj.new().s("name", String("LOOM_ROUTINE")).s("value", String("1")).done()) }
         // An agent with a computer has its tools directly in Code Mode too, named
-        // for its system, whose id it's given (PLAN.md, "Agent computers").
+        // for its system, whose id it's given (docs/computers.md, "Agent computers").
         if i.computer_why(user.copy(), wanted.copy()) == none { env.push(Obj.new().s("name", String("LOOM_COMPUTER")).s("value", i.system_of(user.copy(), wanted.copy()).id).done()) }
         // A lead in Background mode, or a worker, has its tools directly in Code
-        // Mode too (PLAN.md, "Background mode").
+        // Mode too (docs/agents.md, "Background mode").
         let role = i.worker_role(user.copy(), agent.copy(), conversation.copy())
         if role.len() > 0 { env.push(Obj.new().s("name", String("LOOM_WORKERS")).s("value", role).done()) }
         let loom = Obj.new().s("name", String("loom")).s("command", exe).j("args", Json.Array([Json.Str(String("mcp"))])).j("env", Json.Array(env)).done()
@@ -9160,7 +9160,7 @@ impl Instance {
         i.answer_cmd(t.waiter, Answer.Value(value.done()))
     }
 
-    // --- MCP servers' own icons (PLAN.md, "Cards in the chat") ---
+    // --- MCP servers' own icons (docs/agents-that-do-things.md, "Cards in the chat") ---
 
     // The icons kept for the person's server `name`, as its badge has them:
     // its own, and the one for a dark background, each a file's SHA-256 or "".
@@ -9200,7 +9200,7 @@ impl Instance {
         return sha
     }
 
-    // --- A mark for every server (PLAN.md, "A mark for every server") ---
+    // --- A mark for every server (docs/acp.md, "A mark for every server") ---
 
     // The mark found for the person's server `name` at `address`, one-colour
     // SVG: kept with the server, else found for its address since the
@@ -9300,7 +9300,7 @@ impl Instance {
         }
     }
 
-    // --- Signing in to MCP servers (PLAN.md, "Signing in to MCP servers") ---
+    // --- Signing in to MCP servers (docs/acp.md, "Signing in to MCP servers") ---
 
     // The person's sign-in to their MCP server `name`, opened, or null.
     fn grant_of(i: Instance, user: String, name: String) -> Json {
@@ -9415,7 +9415,7 @@ impl Instance {
         i.oauth_to.send(oauth.Job { id: i.next_job, work: oauth.Work.Begin(address, redirect, client_id, client_secret, had, i.sandboxed(user)) })
     }
 
-    // How a server's card draws it, as Spools does (PLAN.md, "One card for every
+    // How a server's card draws it, as Spools does (docs/acp.md, "One card for every
     // server"): its address, or the program that starts it, and its mark, its
     // entry's or the one loom knows it by, as `icon_svg`.
     fn server_look(i: Instance, user: String, server: Json) -> Json {
@@ -9439,7 +9439,7 @@ impl Instance {
     }
 
     // Takes the key headers (Authorization, x-api-key) off `user`'s server
-    // `name`, whose address signs in in the browser instead (PLAN.md, "A key
+    // `name`, whose address signs in in the browser instead (docs/acp.md, "A key
     // never goes where a sign-in does"); its other headers stay.
     fn drop_key(i: Instance, user: String, name: String) ! Error {
         let server = try i.store.mcp_server(user.copy(), name) else return
@@ -9657,7 +9657,7 @@ impl Instance {
         if run_id.len() == 0 { return }
         let (icon, dark) = i.icon_of(g.user.copy(), server.copy())
         let plain_card = cards.sign_in_card(server, icon, dark)
-        // Its address and its mark, as Spools draws a server (PLAN.md, "One card for every server").
+        // Its address and its mark, as Spools draws a server (docs/acp.md, "One card for every server").
         var card = plain_card
         if let s = (match i.store.mcp_server(g.user.copy(), str_at(card.copy(), "server") ?? String()) { ok(f) => f, err(_) => none }) {
             card = merge(card, i.server_look(g.user.copy(), s))
@@ -9708,7 +9708,7 @@ impl Instance {
 
     // The MCP server the old MCP servers page's Add a browser set up, Microsoft's
     // Playwright MCP, goes once, for each person who has it as that button
-    // added it, now that every agent has loom's own browser (PLAN.md, "The
+    // added it, now that every agent has loom's own browser (docs/agents-that-do-things.md, "The
     // agent's browser"); and with it, each agent's pick of it. One changed in
     // any way is left as it is.
     fn drop_mcp_browser(i: Instance) ! Error {
@@ -9736,7 +9736,7 @@ impl Instance {
     }
 
     // Everyone, the group chat loom once made for each person with two agents,
-    // goes once, as loom makes no group chat of its own now (PLAN.md, "Group
+    // goes once, as loom makes no group chat of its own now (docs/chat.md, "Group
     // chats"). Its conversation is put away as a deleted one is: its messages,
     // pins and room stay in the data, out of every list, and each device is told
     // it's gone. One the person renamed goes too, since it was still Everyone.
@@ -9762,7 +9762,7 @@ impl Instance {
         var out = List<Json>()
         // A secluded agent gets none of its person's MCP servers, which reach their
         // accounts with their secrets, and none of the plugins' that every agent
-        // gets (PLAN.md, "Secluded agents", LOO-462): only loom's own tools.
+        // gets (docs/agents.md, "Secluded agents", LOO-462): only loom's own tools.
         if bool_at(agent.copy(), "private") == some(true) { return out }
         if let Json.Array(names) = at(agent, "mcp") {
             for n in names {
@@ -9884,7 +9884,7 @@ impl Instance {
 
     // GET /api/mcp/tools and POST /api/mcp/call, from `loom mcp`. A call
     // that waits on another agent is answered when that agent's run ends.
-    // /api/scripts/*: the person's own scripts on the instance's computer (PLAN.md,
+    // /api/scripts/*: the person's own scripts on the instance's computer (docs/agents-that-do-things.md,
     // "Scripts"), with the script token they made in the app. Only from this
     // computer, straight: not through a proxy in front of the instance, nor the
     // phones' bridge, which say so in their headers.
@@ -10069,10 +10069,10 @@ impl Instance {
         }
         if req.path == "/api/mcp/tools" and req.method == "GET" {
             // The same for every agent, so it's made once, not for each session (LOO-230).
-            // Weft's tools, while it's on (PLAN.md, "Weft"), and an agent with a computer
-            // has its tools too (PLAN.md, "Agent computers").
+            // Weft's tools, while it's on (docs/weft.md, "Weft"), and an agent with a computer
+            // has its tools too (docs/computers.md, "Agent computers").
             // A lead in Background mode has its tools in its chat, and a worker its
-            // own in its conversation (PLAN.md, "Background mode").
+            // own in its conversation (docs/agents.md, "Background mode").
             let role = i.worker_role(grant.user.copy(), grant.agent.copy(), grant.conversation.copy())
             let computer_on = i.has_computer(grant.user.copy(), grant.agent.copy())
             if computer_on or role.len() > 0 {
@@ -10097,7 +10097,7 @@ impl Instance {
             return some(Response.new(200, String("application/json"), i.tools_body.to_bytes()))
         }
         // A routine's gate: its routine's state and posts, and only the person's
-        // MCP servers' tools, never loom's own (PLAN.md, "Routines").
+        // MCP servers' tools, never loom's own (docs/routines.md, "Routines").
         if req.path == "/api/mcp/state" or req.path == "/api/mcp/post" {
             if grant.gate.len() == 0 or req.method != "POST" { return some(http_error(404, "not_found", String("There's nothing here."))) }
             let body = match parse(req.text() ?? String()) {
@@ -10176,7 +10176,7 @@ impl Instance {
         }
     }
 
-    // Code Mode's routes, from `loom mcp` (PLAN.md, "Code Mode"): the servers
+    // Code Mode's routes, from `loom mcp` (docs/acp.md, "Code Mode"): the servers
     // it's the client of, where Deno is, and a script's calls to those servers,
     // which the agent's permission mode allows or the person does.
     fn code_route(i: mut Instance, req: Request, g: Grant, token: String) -> Response? ! Error {
@@ -10282,7 +10282,7 @@ impl Instance {
             i.t3_from_script(g, at(body, "threads"))
             return some(json_response(200, Obj.new().done()))
         }
-        // A server that answered 401 (PLAN.md, "Signing in to MCP servers"):
+        // A server that answered 401 (docs/acp.md, "Signing in to MCP servers"):
         // `token` renews the person's sign-in and gives the new header, or
         // says they must sign in; `sign_in` shows them a card for it in the
         // agent's reply.
@@ -10333,7 +10333,7 @@ impl Instance {
                 none => none,
             }
         }
-        // A tool that sends an email or a message (PLAN.md, "Drafts") goes on a
+        // A tool that sends an email or a message (docs/agents-that-do-things.md, "Drafts") goes on a
         // draft card at the end of the reply instead, for the person to send,
         // edit or reject, and loom sends it as them. Only a rule that allows the
         // tool, their Always allow for that account, lets the agent send it
@@ -10404,7 +10404,7 @@ impl Instance {
         }
     }
 
-    // --- A routine's script reaching out (PLAN.md, "Routines") ---
+    // --- A routine's script reaching out (docs/routines.md, "Routines") ---
 
     // The gate running for run `run`: its routine, whether it's a test run, what
     // ran it, and the conversation its routine posts in; none once it has ended.
@@ -10672,19 +10672,19 @@ impl Instance {
     // later (message_agent, when the other agent's run ends).
     fn tool(i: mut Instance, req: Request, g: Grant, name: String, args: Json) -> Json? ! Error {
         // A secluded agent's calls never reach another agent, or write what
-        // every agent reads (PLAN.md, "Secluded agents").
+        // every agent reads (docs/agents.md, "Secluded agents").
         let private = i.private_ids(g.user.copy())
         let mine = private.contains(g.agent.copy())
         if mine {
             if let why = walls.never_tool(name.copy()) { return some(rule_refusal("private", why)) }
         }
-        // The person's secrets, used by name (PLAN.md, "Secrets"), and what an
-        // agent has for a service, MCP servers first (PLAN.md, "Spool first").
+        // The person's secrets, used by name (docs/agents-that-do-things.md, "Secrets"), and what an
+        // agent has for a service, MCP servers first (docs/acp.md, "Spool first").
         if name == "list_secrets" or name == "ask_secret" or name == "run_with_secrets" or name == "fetch_with_secrets" or name == "check_access" { return try i.secret_tool(req, g, name, args) }
         if name == "list_agents" {
             // Each agent by the name its person gave it and its id, the program it
             // runs on, what it's for, and which is the one asking (LOO-701); with
-            // `agent`, that one with its instructions too (PLAN.md, "Brief answers").
+            // `agent`, that one with its instructions too (docs/acp.md, "Brief answers").
             let one = str_at(args, "agent") ?? String()
             if one.len() > 0 {
                 let a = try i.seen_agent(g.user.copy(), g.agent.copy(), one.copy()) else return some(tool_error(try i.no_agent(g.user.copy(), g.agent.copy(), one)))
@@ -10748,7 +10748,7 @@ impl Instance {
             return some(tool_text(str_at(skill, "body") ?? String()))
         }
         // A skill written from what the person recorded, or one an agent
-        // proposes, waits for the person's yes (PLAN.md, "Teach a task").
+        // proposes, waits for the person's yes (docs/acp.md, "Teach a task").
         var from_recording = (str_at(args.copy(), "recording") ?? String()).trim().copy()
         if name == "save_skill" and from_recording.len() == 0 { from_recording = try i.recording_of_run(g.copy()) }
         if name == "propose_skill" or (name == "save_skill" and from_recording.len() > 0) {
@@ -10787,7 +10787,7 @@ impl Instance {
             let where = if str_at(p, "message") != none { "from the line under your reply" } else { "in their app" }
             return some(tool_text("Kept: it's a note {whose} now, and your person can forget it {where}."))
         }
-        // A skill that failed at a step, which its agent fixes (PLAN.md, "Memory").
+        // A skill that failed at a step, which its agent fixes (docs/agents.md, "Memory").
         if name == "skill_failed" {
             let skill_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
             if try i.store.skill(g.user.copy(), skill_name.copy()) == none { return some(tool_error("There's no skill {skill_name}. list_skills gives their names.")) }
@@ -10830,7 +10830,7 @@ impl Instance {
         if name == "chat_post" {
             return some(try i.chat_post_tool(g, str_at(args.copy(), "channel") ?? String(), str_at(args, "text") ?? String()))
         }
-        // A short update said aloud in live mode, never kept (PLAN.md, "Live mode"):
+        // A short update said aloud in live mode, never kept (docs/voice.md, "Live mode"):
         // to each of the person's devices, as `say`, and only during a turn they said
         // there. The core in live mode in that chat speaks it.
         if name == "say" {
@@ -10864,7 +10864,7 @@ impl Instance {
             let title = if code.len() > 0 { "Add the server {address} to your app, and sign in there" } else { "Add the server {address} to your app" }
             return try i.ask_person(req, g, title, "other", action)
         }
-        // A T3 thread's question or approval (PLAN.md, "T3 threads"), answered when T3 has it.
+        // A T3 thread's question or approval (docs/integrations.md, "T3 threads"), answered when T3 has it.
         if name == "t3_answer" {
             let call = try i.store.new_id("t3")
             i.hold_call(call.copy(), req)
@@ -10935,13 +10935,13 @@ impl Instance {
         if name.starts_with("computer_") {
             // In Background mode the screen, mouse and keys are one worker's at a
             // time: the one working on the computer, while it runs. Its shell and
-            // files are anyone's (PLAN.md, "Where workers work").
+            // files are anyone's (docs/agents.md, "Where workers work").
             if name != "computer_run" and name != "computer_read_file" and name != "computer_write_file" {
                 if let why = try i.screen_taken(g.copy()) { return some(tool_error(why)) }
             }
             return try i.use_computer(req, g, name, args)
         }
-        // Background mode's tools (PLAN.md, "Background mode").
+        // Background mode's tools (docs/agents.md, "Background mode").
         if name == "start_worker" or name == "list_workers" or name == "read_worker" or name == "tell_worker" or name == "stop_worker" or name == "report" {
             return some(try i.worker_tool(g, name, args))
         }
@@ -10985,7 +10985,7 @@ impl Instance {
         if name == "update_view" and views.on() {
             return try i.update_view(req, g, args)
         }
-        // A live view's routine, by its view's id (PLAN.md, "Live views").
+        // A live view's routine, by its view's id (docs/weft.md, "Live views").
         if name == "live_view" and views.on() {
             return some(try i.live_view_tool(g, args))
         }
@@ -11115,7 +11115,7 @@ impl Instance {
             return none
         }
         // A routine's quiet run, or a step of its flow, posts what the person
-        // should hear into the chat (PLAN.md, "Routines"): the only part of the
+        // should hear into the chat (docs/routines.md, "Routines"): the only part of the
         // turn they see, as the agent's message, notified when the routine notifies.
         if name == "routine_post" {
             let run_id = i.calling_run(g.copy())
@@ -11139,7 +11139,7 @@ impl Instance {
             }
             return some(tool_text(String("Posted in your chat with your person, who was notified if the routine notifies. Post again only for something new.")))
         }
-        // A routine run says how it went (PLAN.md, "Routines say when there's
+        // A routine run says how it went (docs/agents-that-do-things.md, "Routines say when there's
         // nothing to say"): only the run answering for a routine.
         if name == "routine_quiet" or name == "routine_failed" or name == "pause_routine" {
             let run_id = i.calling_run(g.copy())
@@ -11157,7 +11157,7 @@ impl Instance {
             let routine_id = i.routine_runs[run_id.copy()].routine.copy()
             let r = try i.store.routine(g.user.copy(), routine_id) else return some(tool_error(String("The routine is gone.")))
             let rname = str_at(r.copy(), "name") ?? String("A routine")
-            // A card in the chat where it posts turns it back on (PLAN.md, "Routines").
+            // A card in the chat where it posts turns it back on (docs/routines.md, "Routines").
             let ran_in = if let run = i.runs.find(run_id) { run.conversation.copy() } else { String() }
             let (conversation, card) = try i.routine_off_card(g.user.copy(), r.copy(), ran_in, why.copy(), g.agent.copy())
             try i.routine_ran(g.user.copy(), merge(r, Obj.new().b("on", false).i("next", 0).s("off_card", card).done()))
@@ -11246,7 +11246,7 @@ impl Instance {
         return some(tool_error("loom has no tool {name}."))
     }
 
-    // --- Plugins (PLAN.md, "Plugins") ---
+    // --- Plugins (docs/plugins.md, "Plugins") ---
 
     // plugin.*: a person's plugins, made and changed by them or their agents.
     // A person's device allows what the plugin it puts asks for. What an agent
@@ -11408,7 +11408,7 @@ impl Instance {
         // isn't there says why, with those that are.
         let to = try i.seen_agent(g.user.copy(), g.agent.copy(), key.copy()) else {
             // No agent messages a secluded one, nor learns it's there by its name or
-            // id (PLAN.md, "Secluded agents"), but a mention the person wrote names it,
+            // id (docs/agents.md, "Secluded agents"), but a mention the person wrote names it,
             // and the agent was told then that neither reaches the other.
             let (_, mentioned) = agent_named_in(key.copy())
             if mentioned {
@@ -11420,9 +11420,9 @@ impl Instance {
         }
         let to_id = str_at(to.copy(), "id") ?? String()
         if to_id == g.agent { return some(tool_error(String("That's you."))) }
-        // No agent messages a private one (PLAN.md, "Secluded agents").
+        // No agent messages a private one (docs/agents.md, "Secluded agents").
         if bool_at(to.copy(), "private") == some(true) { return some(rule_refusal("private", "Not allowed: {str_at(to.copy(), "name") ?? key} is secluded, so no other agent messages it, and it messages none. {walls.SECLUDED_OFF}")) }
-        // The agents that asked on the way here, oldest first (PLAN.md, "Agents
+        // The agents that asked on the way here, oldest first (docs/agents-that-do-things.md, "Agents
         // talking to agents have limits"): at most CHAIN_MOST deep, and never
         // back to one already in it.
         var chain = List<String>()
@@ -11458,7 +11458,7 @@ impl Instance {
                 return some(tool_error("{to_name} is waiting on an answer from you, so it can't answer you until your turn ends. Answer with what you have; what it asked you comes next."))
             }
         }
-        // Files it hands over (PLAN.md, "Sharing and learning"): from its own
+        // Files it hands over (docs/agents-that-do-things.md, "Sharing and learning"): from its own
         // folder or the shared one, kept as the person's and sent with the
         // message, as the person's own are.
         var handed = List<Json>()
@@ -11511,7 +11511,7 @@ impl Instance {
     }
 
     // The asking agent's step for ask `run` says who it asked, where, and once it's
-    // answered, `status` and `answer` (PLAN.md, "Agents talk to each other"), so its
+    // answered, `status` and `answer` (docs/agents.md, "Agents talk to each other"), so its
     // chat shows the answer and opens the other's chat at the message.
     fn ask_marked(i: mut Instance, run: String, status: String, reply: Json) ! Error {
         var a = i.ask_of(run.copy()) else return
@@ -11605,7 +11605,7 @@ impl Instance {
         return out.join("\n\n")
     }
 
-    // --- Links and sources (PLAN.md, "Links and sources") ---
+    // --- Links and sources (docs/chat.md, "Links and sources") ---
 
     // The pages a message names: the links in its own words (not a subagent's)
     // and its sources.
@@ -11687,7 +11687,7 @@ impl Instance {
         var any = false
         var asked: usize = 0
         let pages = Instance.pages_in(message.copy())
-        // A card's link shows as its card, with Acta connected (PLAN.md, "Cards in messages").
+        // A card's link shows as its card, with Acta connected (docs/chat.md, "Cards in messages").
         var card_links = false
         for u in pages {
             if acta.is_card_link(u.copy()) { card_links = true }
@@ -11756,7 +11756,7 @@ impl Instance {
         }
     }
 
-    // --- Cards from Acta (PLAN.md, "Cards in messages") ---
+    // --- Cards from Acta (docs/chat.md, "Cards in messages") ---
 
     // The person's Acta: their MCP server at Acta's address that the instance can
     // call as them, signed in or sending a key of their own. Its name, its spec as a
@@ -12195,7 +12195,7 @@ impl Instance {
         return Answer.Value(Obj.new().done())
     }
 
-    // --- Acta beside the chat (PLAN.md, "Acta beside the chat") ---
+    // --- Acta beside the chat (docs/integrations.md, "Acta beside the chat") ---
 
     // card.get, card.update, card.create, acta.board and acta.tasks: each asks the
     // person's Acta, as them, and is answered once Acta has.
@@ -12380,7 +12380,7 @@ impl Instance {
     }
 
     // Why an agent can't give another agent permission mode `mode`, when it's
-    // looser than its own (PLAN.md, "Agents talking to agents have limits"):
+    // looser than its own (docs/agents-that-do-things.md, "Agents talking to agents have limits"):
     // ask, then auto, then allow.
     fn more_than_it_has(i: Instance, g: Grant, mode: String) -> String? ! Error {
         let mine = defaults.mode_of(try i.store.agent(g.user.copy(), g.agent) ?? Json.Null, try i.store.defaults(g.user))
@@ -12389,13 +12389,13 @@ impl Instance {
     }
 
     // What an agent that makes or changes another gives it of where it runs,
-    // no more than its own (PLAN.md, "Agents talking to agents have limits"):
+    // no more than its own (docs/agents-that-do-things.md, "Agents talking to agents have limits"):
     // an isolated agent's new agents are isolated, with its network unless
     // they name a narrower one. The text is why not, when it isn't empty.
     fn reach_for(i: Instance, g: Grant, asked: Json, making: bool) -> (Json, String) ! Error {
         let me = try i.store.agent(g.user.copy(), g.agent.copy()) ?? Json.Null
         // A secluded agent's new agents are secluded too, or it would reach the
-        // rest through them (PLAN.md, "Secluded agents").
+        // rest through them (docs/agents.md, "Secluded agents").
         var a = asked.copy()
         if bool_at(me.copy(), "private") == some(true) {
             if bool_at(a.copy(), "private") == some(false) { return (a.copy(), String("You're secluded, so an agent you make is secluded too: no more than you have yourself. Your person can change that, in the app.")) }
@@ -12424,7 +12424,7 @@ impl Instance {
     }
 
     // run_command: one of loom's commands, run as the person's app runs it,
-    // with their rights (PLAN.md, "Agents can do anything the app can"). server/commands.calx
+    // with their rights (docs/agents.md, "Agents can do anything the app can"). server/commands.calx
     // says which go at once, which ask the person first, and which are
     // theirs alone. A change that would give an agent more than it had, a
     // looser permission mode or a folder, asks too.
@@ -12469,7 +12469,7 @@ impl Instance {
             if let why = try i.more_than_it_has(g.copy(), m) { return some(rule_refusal("no-more-than-its-own", why)) }
         }
         if name == "agent.delete" and str_at(a.copy(), "agent") == some(g.agent.copy()) { return some(rule_refusal("not-itself", String("An agent can't delete itself. Your person can, in the app."))) }
-        // Whether an agent is secluded is the person's (PLAN.md, "Secluded agents"):
+        // Whether an agent is secluded is the person's (docs/agents.md, "Secluded agents"):
         // an agent never changes its own, and asks them to change another's.
         if (name == "agent.update" or name == "agent.create") and defaults.has(a.copy(), "private") {
             if name == "agent.update" and str_at(a.copy(), "agent") == some(g.agent.copy()) { return some(rule_refusal("own-private", String("An agent can't change whether it's secluded. Your person can, in the app."))) }
@@ -12633,7 +12633,7 @@ impl Instance {
     }
 
     // conversation.branch: a new conversation with the same agent that goes on
-    // from `message` (PLAN.md, "Branching a chat"). Its first turn hands the
+    // from `message` (docs/chat.md, "Branching a chat"). Its first turn hands the
     // agent the chat up to there.
     fn branch(i: Instance, user: String, device: String, args: Json) -> Answer ! Error {
         let id = str_at(args.copy(), "message") ?? String()
@@ -12659,7 +12659,7 @@ impl Instance {
         return Answer.Value(Obj.new().s("conversation", made_id).done())
     }
 
-    // import.scan and import.run (PLAN.md, "Importing from OpenBot and Grok
+    // import.scan and import.run (docs/moving.md, "Importing from OpenBot and Grok
     // Bot"): what another agent app keeps on the instance's computer, read by
     // server.importer and brought into the person's data. Only the owner, since
     // it reads the computer's files. What came before, by the other app's ids,
@@ -13197,7 +13197,7 @@ impl Instance {
         return some(try i.agent_file(user, file_name, mime, data))
     }
 
-    // table.*: the person's shared tables (PLAN.md, "Shared tables"). Every
+    // table.*: the person's shared tables (docs/agents-that-do-things.md, "Shared tables"). Every
     // agent of theirs reads and writes every table, but a table is its owner's:
     // only the owner, the person or a row's writer changes or deletes a row,
     // and what other agents wrote is marked untrusted when it's read.
@@ -13205,7 +13205,7 @@ impl Instance {
         // The agent writing, or empty for the person.
         let writer = if device.starts_with("a_") { device.copy() } else { String() }
         // A secluded agent's tables are its own, and it reaches no other's
-        // (PLAN.md, "Secluded agents"); the person reaches all of them.
+        // (docs/agents.md, "Secluded agents"); the person reaches all of them.
         let private = if writer.len() > 0 { i.private_ids(user.copy()) } else { List<String>() }
         if name == "table.list" {
             var listed = List<Json>()
@@ -13303,7 +13303,7 @@ impl Instance {
         return Answer.Refused(String("bad_request"), "There's no command {name}.")
     }
 
-    // chat.ask: a side question about a chat (PLAN.md, "Side questions"). The
+    // chat.ask: a side question about a chat (docs/chat.md, "Side questions"). The
     // agent answers it in a conversation of its own for them, with the chat's
     // newest messages to go on and no tools that ask, and the command is
     // answered with the reply, so neither goes in the chat.
@@ -13423,7 +13423,7 @@ impl Instance {
         try i.start_run(user, conversation, run_id, message_id, text, List<Json>(), context, String(), "plugin")
     }
 
-    // --- Moving (PLAN.md, "Moving an instance") ---
+    // --- Moving (docs/moving.md, "Moving an instance") ---
 
     // instance.move: the instance goes to `to`, a new place running `loom
     // receive`, with the `code` it printed. Only the owner moves it, and not
@@ -13504,7 +13504,7 @@ impl Instance {
         }
     }
 
-    // --- Updating itself (PLAN.md, "Updates and versions"; server/update.calx) ---
+    // --- Updating itself (docs/updates.md, "Updates and versions"; server/update.calx) ---
 
     // Whether `user` may update the instance: the owner and admins.
     fn may_update(i: Instance, user: String) -> bool ! Error {
@@ -13753,7 +13753,7 @@ impl Instance {
         i.restart = true
     }
 
-    // --- Room on the disk (PLAN.md, "Room on the disk"; server/space.calx) ---
+    // --- Room on the disk (docs/updates.md, "Room on the disk"; server/space.calx) ---
 
     // What runs the instance's containers: its computers', which is the sandboxes'
     // where it has them, or the sandboxes' before computers have looked; none for neither.
@@ -13904,7 +13904,7 @@ impl Instance {
         return bytes.hex(key.sign(message.to_bytes()))
     }
 
-    // --- Routines (PLAN.md, "Routines") ---
+    // --- Routines (docs/routines.md, "Routines") ---
 
     // Runs the routines that are due, and sets when each runs next.
     fn due(i: mut Instance) {
@@ -14002,7 +14002,7 @@ impl Instance {
 
     // routine.test: runs routine `id`'s script now as a test, or the script
     // `gate` given (as routine.put takes it), before the routine is kept, for
-    // `w` to hear how it went (PLAN.md, "Routines"). Nothing of it is kept: its
+    // `w` to hear how it went (docs/routines.md, "Routines"). Nothing of it is kept: its
     // posts aren't posted, its state isn't written, and its agent isn't woken.
     // Its loom tool calls only read.
     fn test_routine(i: mut Instance, w: Waiter, user: String, device: String, args: Json) ! Error {
@@ -14120,7 +14120,7 @@ impl Instance {
         return folder
     }
 
-    // --- The Calx loom gives its agents and gates (PLAN.md, "Calx for agents") ---
+    // --- The Calx loom gives its agents and gates (docs/agents-that-do-things.md, "Calx for agents") ---
 
     // Where loom's own Calx goes on this computer (server/calx_kit.calx), or
     // none where Calx has no release for it.
@@ -14201,7 +14201,7 @@ impl Instance {
     }
 
     // How routine `routine`'s gate runs for its run `run`: where its agent's own
-    // commands run, in its folder, and in its sandbox when it has one (PLAN.md,
+    // commands run, in its folder, and in its sandbox when it has one (docs/accounts.md,
     // "Sandboxes"), with the environment its program has, so the gate can do no
     // more than its agent could; with LOOM_URL and LOOM_MCP_TOKEN, its grant, for
     // loom tool, loom state and loom post; and with the person's secrets it
@@ -14446,7 +14446,7 @@ impl Instance {
 
     // What routine runs posted in `conversation` while a turn went on there,
     // which goes in once the turn is over, in the order it was posted, so a post
-    // never lands in the middle of a reply (PLAN.md, "Routines").
+    // never lands in the middle of a reply (docs/routines.md, "Routines").
     fn posts_held_go(i: mut Instance, user: String, conversation: String) ! Error {
         if i.routine_work.held.len() == 0 or i.answering(user.copy(), conversation.copy()) != none { return }
         var k: usize = 0
@@ -14525,7 +14525,7 @@ impl Instance {
     }
 
     // Starts routine `r`'s run `run_id`, due at `t`, in `conversation`, which
-    // is free. The run is quiet (PLAN.md, "Routines"): its prompt isn't kept in
+    // is free. The run is quiet (docs/routines.md, "Routines"): its prompt isn't kept in
     // the chat, and neither is its answer, only what its agent posts with
     // routine_post. It's a session of its own (start_run_as), given how the
     // routine's last run went and, when its gate woke it, what the gate
@@ -14684,7 +14684,7 @@ impl Instance {
     // failures in a row, or its agent `by` with pause_routine. A card goes in
     // the chat where it posts, `conversation` when its run said, or else where
     // routine_chat has it: a `loom` message with one `routine_off` card, its
-    // name, `why` and Turn on (PLAN.md, "Routines"). Gives that chat and the
+    // name, `why` and Turn on (docs/routines.md, "Routines"). Gives that chat and the
     // card's message, which the routine keeps as `off_card` while it's off.
     fn routine_off_card(i: Instance, user: String, r: Json, conversation: String, why: String, by: String) -> (String, String) ! Error {
         var place = conversation.copy()
@@ -14734,7 +14734,7 @@ impl Instance {
         var posts = List<Json>()
         for p in posted { posts.push(Json.Str(routines.cut(p.copy(), routines.SAID_MOST))) }
         let kept = try i.store.routine_run(rr.user.copy(), rr.routine.copy(), run_id.copy()) ?? Obj.new().s("run", run_id.copy()).s("routine", rr.routine.copy()).done()
-        // Counted for its stats by day, which outlast its runs (PLAN.md, "Routines").
+        // Counted for its stats by day, which outlast its runs (docs/routines.md, "Routines").
         let woke = bool_at(kept.copy(), "woke") != some(false)
         let spent = if woke { try i.store.run_tokens(rr.user.copy(), run_id.copy()) } else { 0 }
         try i.store.count_routine_day(rr.user.copy(), rr.routine.copy(), routines.day_of(now()), spent == 0, woke, spent, i64.wrap(posted.len()))
@@ -14795,7 +14795,7 @@ impl Instance {
         try i.store.put_routine_run(user, q.routine.copy(), merge(kept, Obj.new().j("steps", Json.Array(steps)).done()))
     }
 
-    // --- Routine flows (PLAN.md, "Routine flows") ---
+    // --- Routine flows (docs/routines.md, "Routine flows") ---
 
     // The routine `r` ran, and its flow starts: the routine is its first step,
     // done or failed, and the steps after it go as their inputs finish.
@@ -14889,7 +14889,7 @@ impl Instance {
     }
 
     // Keeps a running flow in the store, so a restart picks it up again
-    // (PLAN.md, "Routine flows"). A failure is said, not passed up: the flow
+    // (docs/routines.md, "Routine flows"). A failure is said, not passed up: the flow
     // goes on while the instance runs.
     fn keep_flow(i: Instance, f: flows.Flow) {
         if let err(e) = i.store.keep_flow(f.id.copy(), f.user.copy(), flows.kept(f.copy())) { eprintln("loom: keeping a flow: {e}") }
@@ -15002,7 +15002,7 @@ impl Instance {
         }
         model = kept[0].copy()
         effort = kept[1].copy()
-        // The flow after it (PLAN.md, "Routine flows"), its steps' agents found by name or id.
+        // The flow after it (docs/routines.md, "Routine flows"), its steps' agents found by name or id.
         var flow = at(m.copy(), "flow")
         if flow != Json.Null {
             var steps = match flows.read(flow.copy()) {
@@ -15022,7 +15022,7 @@ impl Instance {
         let s = routines.read(schedule.copy())
         if schedule != Json.Null and s == none { return Answer.Refused(String("bad_request"), routines.shape()) }
         let webhook = bool_at(m.copy(), "webhook") ?? (str_at(old.copy(), "hook") != none)
-        // Or an event outside loom (PLAN.md, "Watching outside events"), kept as a
+        // Or an event outside loom (docs/routines.md, "Watching outside events"), kept as a
         // watch that wakes it: on the person's Acta when it names no server.
         var event = at(m.copy(), "event")
         if event != Json.Null {
@@ -15083,7 +15083,7 @@ impl Instance {
     }
 
     // POST /hooks/<id>: runs a routine from outside, such as GitHub Actions
-    // saying a build failed (PLAN.md, "Routines"). The routine's secret comes
+    // saying a build failed (docs/routines.md, "Routines"). The routine's secret comes
     // as a bearer token, or signs the body as GitHub does: X-Hub-Signature-256
     // is sha256= and the hex of the body's HMAC-SHA256 under the secret. What
     // was sent goes to the agent after the routine's prompt.
@@ -15106,7 +15106,7 @@ impl Instance {
         }
     }
 
-    // --- Watches (PLAN.md, "Watching outside events") ---
+    // --- Watches (docs/routines.md, "Watching outside events") ---
 
     // One of the person's MCP servers over HTTP, by name, as the instance calls it
     // as them (server/mcpcall.calx): its spec as a session takes it, their sign-in
@@ -15427,7 +15427,7 @@ impl Instance {
         }
     }
 
-    // Whether a watch's wake goes on in `conversation`'s own session (PLAN.md,
+    // Whether a watch's wake goes on in `conversation`'s own session (docs/routines.md,
     // "Watching outside events"): its program's prompt cache still holds it
     // (cache_warm), so the turn reads the chat from the cache, or it has none yet,
     // so starting it costs no more than one of the wake's own. Once it's cold, the
@@ -15566,7 +15566,7 @@ impl Instance {
         }
     }
 
-    // --- Live views (PLAN.md, "Live views") ---
+    // --- Live views (docs/weft.md, "Live views") ---
     //
     // A live view is a routine bound to a view (server/live.calx): its `live`
     // says which view, how it updates and until when, and it runs on routines'
@@ -16398,7 +16398,7 @@ impl Instance {
         return (out, String(), String())
     }
 
-    // --- The person's own emoji (PLAN.md, "Emoji"; protocol.md, "Emoji") ---
+    // --- The person's own emoji (docs/chat.md, "Emoji"; protocol.md, "Emoji") ---
 
     // GET /emoji/<id>: an emoji's picture, for anyone signed in here, since everyone in
     // a chat sees the emoji in it. One deleted isn't there.
@@ -16632,7 +16632,7 @@ impl Instance {
         return Answer.Refused(String("unknown_command"), "There's no command {name}.")
     }
 
-    // html_render (PLAN.md, "Pages in the chat"): the page, with loom's theme in it
+    // html_render (docs/agents-that-do-things.md, "Pages in the chat"): the page, with loom's theme in it
     // (server/pages.calx), goes in the chat as a file block, after what the agent has
     // said so far in its newest turn, and the apps draw it in the message, walled
     // off. The agent's browser takes a picture of it first, in the light and in the
@@ -16670,7 +16670,7 @@ impl Instance {
         return none
     }
 
-    // show_card (PLAN.md, "Cards in the chat"): a card goes in the reply where
+    // show_card (docs/agents-that-do-things.md, "Cards in the chat"): a card goes in the reply where
     // its `place` says, or, given the id of one it showed earlier in the same
     // reply, takes that one's place, wherever that is. One `here` goes after
     // what the agent has said so far, and the apps get each change at once, as
@@ -16760,7 +16760,7 @@ impl Instance {
         return (shown, at_end, String())
     }
 
-    // show_view (PLAN.md, "Weft"): the view is built from its source here, and
+    // show_view (docs/weft.md, "Weft"): the view is built from its source here, and
     // goes in the reply where its `place` says, as a card does, or takes the
     // place of the one with its id earlier in the same reply. The apps get it
     // at once, as a `view` frame. One that can't be built goes nowhere, and the
@@ -16782,7 +16782,7 @@ impl Instance {
                 if b.kind == "view" { count += 1 }
             }
         }
-        // A live view (PLAN.md, "Live views"): what it asks for is checked first,
+        // A live view (docs/weft.md, "Live views"): what it asks for is checked first,
         // and it gets an id of its own, so a later view_1 is never taken for it.
         let live_given = at(args.copy(), "live")
         if live_given != Json.Null {
@@ -16877,14 +16877,14 @@ impl Instance {
         return tool_text("It {where}, as {shown}. To change it, now or in a later turn, call update_view with id {shown}. {placing.marker_told(shown.copy())}{views.advice(warnings)}")
     }
 
-    // update_view (PLAN.md, "Weft"): changes a view by its id, in the reply
+    // update_view (docs/weft.md, "Weft"): changes a view by its id, in the reply
     // being written or in one of the agent's earlier replies in its chat.
     // A view with logic, as it changes, is drawn by a Worker first, as
     // show_view's is, and its own Worker starts again from what it's now.
     fn update_view(i: mut Instance, req: Request, g: Grant, args: Json) -> Json? ! Error {
         let id = (str_at(args.copy(), "id") ?? String()).trim().copy()
         if id.len() == 0 { return some(tool_error(String("id is empty: give the id of the view to change."))) }
-        // Its `live` (PLAN.md, "Live views"): checked before anything changes.
+        // Its `live` (docs/weft.md, "Live views"): checked before anything changes.
         let live_given = at(args.copy(), "live")
         let stops = live_given == Json.Bool(false)
         if live_given != Json.Null and not stops {
@@ -17771,7 +17771,7 @@ impl Instance {
 
     // The messages of `w`'s chat a view of its agent's is looked for in, oldest
     // first: the newest 200, and before them the message of the agent's live
-    // view with `w`'s id, when that's older (PLAN.md, "Live views").
+    // view with `w`'s id, when that's older (docs/weft.md, "Live views").
     fn view_messages(i: Instance, w: ViewWait) -> List<Json> ! Error {
         let (messages, _) = try i.store.messages(w.g.user.copy(), w.g.conversation.copy(), none, 200)
         for m in messages {
@@ -17882,7 +17882,7 @@ impl Instance {
         return none
     }
 
-    // Fetches the pictures `view` shows by address (PLAN.md, "Weft"), on the
+    // Fetches the pictures `view` shows by address (docs/weft.md, "Weft"), on the
     // links thread, each once however many views wait on it; one the person has
     // already goes in at once. Each is kept as the person's file, and the view
     // `w` says changes to show it, where it is then, as it does for each it
@@ -18507,7 +18507,7 @@ impl Instance {
         }
     }
 
-    // --- Views' logic (PLAN.md, "Weft"; server/view_host.calx) ---
+    // --- Views' logic (docs/weft.md, "Weft"; server/view_host.calx) ---
 
     // preview_view of a view that's built (and drawn, for one with logic). The
     // pictures it shows by address are fetched first, as show_view's are, and
@@ -19595,7 +19595,7 @@ impl Instance {
     // Words a view's logic sends as the person's message, from their press:
     // after the reply being written, if one is, as a message they queued. It
     // answers the view (`answer`), which shows it as its script draws it, so
-    // the apps don't draw the message (PLAN.md, "An answer stays on its card").
+    // the apps don't draw the message (docs/agents-that-do-things.md, "An answer stays on its card").
     fn view_reply(i: mut Instance, user: String, conversation_id: String, device: String, text: String, answer: Json) ! Error {
         let conversation = try i.store.conversation(user.copy(), conversation_id.copy()) else return
         let message_id = try i.store.new_id("msg")
@@ -21228,7 +21228,7 @@ impl Instance {
     // A view's script calls a tool of its agent's MCP servers with act("tool"),
     // one its <view tools="…"> names. The instance calls it as the person
     // (server/mcpcall.calx), over HTTP, as it runs the agent's calls in a script
-    // (PLAN.md, "Code Mode"): the person's rules first, then the agent's
+    // (docs/acp.md, "Code Mode"): the person's rules first, then the agent's
     // permission mode, of kind read for a tool marked readOnlyHint and other for
     // the rest; one the mode asks about asks the person in the view's chat. One
     // that reads goes any time the view is on screen, and one that changes
@@ -21740,7 +21740,7 @@ impl Instance {
         return true
     }
 
-    // --- Drafts (PLAN.md, "Drafts") ---
+    // --- Drafts (docs/agents-that-do-things.md, "Drafts") ---
 
     // The person's MCP server `name` as the instance calls it as them: its spec,
     // their sign-in to it, and whether its headers carry a key of their own. A
@@ -22199,7 +22199,7 @@ impl Instance {
         return out
     }
 
-    // add_mcp_server (PLAN.md, "Signing in to MCP servers"): the server the
+    // add_mcp_server (docs/acp.md, "Signing in to MCP servers"): the server the
     // agent names, checked as mcp.put checks one, goes in its reply as a card
     // with Add and Cancel. Nothing is kept until the person says Add, and a key
     // it needs is theirs to fill in there. The agent's call waits for them, and
@@ -22399,7 +22399,7 @@ impl Instance {
                 _ => {},
             }
         }
-        // How many tools, and a few of them (PLAN.md, "Brief answers").
+        // How many tools, and a few of them (docs/acp.md, "Brief answers").
         let offered = if offers.len() > 0 { ", with {brief.few(offers, "tool")}" } else { String() }
         if not code_mode { return "Your person added {server}{offered}. Your tools come with your session, so its tools are yours from your person's next message, which starts a fresh one." }
         return "Your person added {server}{offered}. They're yours now: search_tools finds them, under mcp.{codemode.ident(server.copy())}."
@@ -22520,7 +22520,7 @@ impl Instance {
         }
     }
 
-    // --- Voice (PLAN.md, "Voice") ---
+    // --- Voice (docs/voice.md, "Voice") ---
 
     // The person's voice settings, as kept, whole.
     fn voice_kept(i: Instance, user: String) -> Json ! Error {
@@ -22692,7 +22692,7 @@ impl Instance {
         return Answer.Value(Obj.new().j("voice", listed).done())
     }
 
-    // --- A spool an agent connects (PLAN.md, "An agent connects a spool") ---
+    // --- A spool an agent connects (docs/acp.md, "An agent connects a spool") ---
 
     // spool_connect: Spools' card for a catalog entry, with the fields the
     // agent filled in, the server's name and the agents that get it, goes in
@@ -22793,7 +22793,7 @@ impl Instance {
         let entry = if theirs { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
         var given_name = (str_at(args.copy(), "name") ?? String()).trim().copy()
         var fields_given = at(args.copy(), "fields")
-        // T3 with no address (PLAN.md, "T3 Code, found on its own"): the one the
+        // T3 with no address (docs/acp.md, "T3 Code, found on its own"): the one the
         // person has, or else the one loom found, with the others to pick on the
         // card; with none, the card asks for its address.
         var t3s = List<Json>()
@@ -22859,7 +22859,7 @@ impl Instance {
             let value = ((fields_given.get(name.copy()) ?? Json.Null).as_str() ?? String()).trim().copy()
             if value.len() > 0 { fields.m.insert(name, Json.Str(value)) }
         }
-        // Composio's apps (PLAN.md, "Composio's apps"): those the agent asked
+        // Composio's apps (docs/acp.md, "Composio's apps"): those the agent asked
         // for first, marked asked, then the rest the entry lists, each linked
         // from the card once it's connected.
         let offered = catalog.apps_of(entry.copy())
@@ -22909,7 +22909,7 @@ impl Instance {
         let entry_name = str_at(listed, "name") ?? id
         let asked = if manual { String("with a field for its address, as a last resort, and Sign in") } else { String("with Sign in") }
         // An address only loom's machine reaches, on an instance on a server,
-        // where the person's browser is on another device (PLAN.md, "An agent
+        // where the person's browser is on another device (docs/acp.md, "An agent
         // connects a spool").
         let careful = if i.in_app { String() } else { reach.agent_warning(str_at(spec.copy(), "url") ?? String(), reach.in_docker()) }
         let arrive = try i.tools_arrive(g.user.copy(), g.agent.copy(), server.copy())
@@ -22997,7 +22997,7 @@ impl Instance {
         let entry = if theirs { catalog.own_of(found_entry.copy()) ?? found_entry } else { found_entry }
         var server = str_at(asked_card.copy(), "server") ?? String()
         // Another T3 picked on the card, or one typed in where loom found none
-        // (PLAN.md, "T3 Code, found on its own"): the person's own pick, on their device.
+        // (docs/acp.md, "T3 Code, found on its own"): the person's own pick, on their device.
         let picked = (str_at(args.copy(), "address") ?? String()).trim().copy()
         let pickable = bool_at(asked_card.copy(), "manual") == some(true) or at(asked_card.copy(), "found") != Json.Null
         if picked.len() > 0 and pickable {
@@ -23131,7 +23131,7 @@ impl Instance {
         try i.wakes_waited()
     }
 
-    // --- The integrations catalog (PLAN.md, "The integrations catalog") ---
+    // --- The integrations catalog (docs/acp.md, "The integrations catalog") ---
 
     // The catalog entry `user`'s server `server` came from: the one it was
     // connected from, or the one whose fixed address or program it has, or the
@@ -24337,7 +24337,7 @@ impl Instance {
                     let warning = i.connect_warning(key.copy())
                     i.connect_to(key, "sign_in", warning)
                 } else if code == "key_rejected" {
-                    // A new key, or Sign in, on the card (PLAN.md, "A key never goes where a sign-in does").
+                    // A new key, or Sign in, on the card (docs/acp.md, "A key never goes where a sign-in does").
                     if let c = mut i.connects.find(key.copy()) { c.rekey = true }
                     i.connect_to(key, "failed", message)
                 } else if code == "key_not_taken" {
@@ -24363,7 +24363,7 @@ impl Instance {
     // What the person is told as their browser opens to sign in at `page`: on
     // an instance on a server, their browser is on another device, which an
     // address only loom's machine reaches (its loopback, a Docker network's)
-    // isn't (PLAN.md, "Signing in to MCP servers"). "" for any other.
+    // isn't (docs/acp.md, "Signing in to MCP servers"). "" for any other.
     fn browser_warning(i: Instance, page: String) -> String {
         if i.in_app { return String() }
         return reach.browser_warning(page, reach.in_docker())
@@ -24440,7 +24440,7 @@ impl Instance {
     }
 
     // A new MCP server goes to every one of `user`'s agents but the
-    // secluded (PLAN.md, "Every agent has every server"), each changed as
+    // secluded (docs/acp.md, "Every agent has every server"), each changed as
     // agent.update changes it, as `device`.
     fn give_everyone(i: mut Instance, user: String, device: String, server: String) -> Answer ! Error {
         try i.store.delete_meta("mcp_narrowed/{user}/{server}")
@@ -24631,7 +24631,7 @@ impl Instance {
         return sized(Obj.new().s("kind", String("file")).s("file", sha).s("name", name).s("mime", mime).i("size", size), shown).done()
     }
 
-    // --- Files an agent puts in its reply (PLAN.md, "Files and images") ---
+    // --- Files an agent puts in its reply (docs/chat.md, "Files and images") ---
 
     // A screenshot `key`'s agent (user/agent) just took, kept under a name of its own
     // for attach_files, the newest SHOTS_KEPT. Gives the name.
@@ -24900,7 +24900,7 @@ impl Instance {
         return Obj.new().s("user", user).s("device", device.id).s("token", token).done()
     }
 
-    // --- People (PLAN.md, "Accounts and invites") ---
+    // --- People (docs/accounts.md, "Accounts and invites") ---
 
     // invite.create, invite.list and invite.delete; user.list, user.role,
     // user.remove and people.log; and account.delete. Owners and admins invite and manage
@@ -25084,7 +25084,7 @@ impl Instance {
         i.server.respond(auth.req, json_response(200, try i.new_device(who.id, auth.body.copy())))
     }
 
-    // POST /api/join/<code>: an account from an invite (PLAN.md, "Accounts and
+    // POST /api/join/<code>: an account from an invite (docs/accounts.md, "Accounts and
     // invites"), with the username and password the person picked.
     fn join(i: mut Instance, req: Request, body: Json) -> Response? ! Error {
         let address = client_address(req.client.copy())
@@ -25186,7 +25186,7 @@ impl Instance {
         return none
     }
 
-    // The instance's public key, base64: its identity (PLAN.md, "Connecting devices").
+    // The instance's public key, base64: its identity (docs/accounts.md, "Connecting devices").
     fn public_key(i: Instance) -> String ! Error {
         let seed = try i.store.meta("key") ?? String()
         let key = Ed25519Key.from_seed(bytes.from_hex(seed) ?? List<u8>()) else {
@@ -25196,7 +25196,7 @@ impl Instance {
     }
 
     // The push relay's key, base64, when the instance pushes through it: a phone
-    // seals its APNs token for it (PLAN.md, "The push relay").
+    // seals its APNs token for it (docs/architecture.md, "The push relay").
     fn relay_key(i: Instance) -> String? ! Error {
         if (try i.store.meta("relay_url") ?? String()).len() == 0 { return none }
         let key = try i.store.meta("relay_key") ?? String()
@@ -25205,7 +25205,7 @@ impl Instance {
     }
 
     // A device joins with the one-time code from another device's QR code
-    // (PLAN.md, "Connecting devices"), and gets a token of its own for the
+    // (docs/accounts.md, "Connecting devices"), and gets a token of its own for the
     // same account. A wrong code counts against the address, as a wrong
     // password does.
     fn link(i: mut Instance, req: Request, body: Json) -> Response ! Error {
@@ -25755,7 +25755,7 @@ impl Instance {
                 sent_files.push(file)
             }
         }
-        // The message it replies to (PLAN.md, "Replying to a message"), in
+        // The message it replies to (docs/chat.md, "Replying to a message"), in
         // this chat, kept with it as its quote.
         var replying = Json.Null
         if at(f.copy(), "reply") != Json.Null {
@@ -25770,10 +25770,10 @@ impl Instance {
             }
             replying = replies.kept(at(f.copy(), "reply"), original)
         }
-        // A form's answers (PLAN.md, "Cards in the chat"): checked against its
+        // A form's answers (docs/agents-that-do-things.md, "Cards in the chat"): checked against its
         // card, which keeps them, and said in the message's own words.
         var form = Json.Null
-        // What the message answers (PLAN.md, "An answer stays on its card"): the
+        // What the message answers (docs/agents-that-do-things.md, "An answer stays on its card"): the
         // card or the view shows it, and the apps don't draw the message.
         var answer = Json.Null
         if at(f.copy(), "form") != Json.Null {
@@ -25833,7 +25833,7 @@ impl Instance {
             let busy = defaults.busy_of(agent, try i.store.defaults(user.copy()))
             // In Background mode it waits only for the lead's answer, which loom
             // moves to a worker once it's run 30 s; a lead reading its workers'
-            // notes stops for it, quietly, and reads them again after (PLAN.md,
+            // notes stops for it, quietly, and reads them again after (docs/agents.md,
             // "The lead and its workers").
             var reading = String()
             if busy == "background" and not compacting {
@@ -25858,7 +25858,7 @@ impl Instance {
             _ = i.server.send_text(s, "{ack.done()}")
             try i.queue_changed(user, conversation_id)
             // A turn said in live mode never cuts a tool call short, as talking over the
-            // agent would (PLAN.md, "Live mode"): it stops the turn once no call of the
+            // agent would (docs/voice.md, "Live mode"): it stops the turn once no call of the
             // turn's is running (steers_due).
             if steer {
                 if live and not looking and not quiet and i.calls_running(running.copy()) {
@@ -26099,7 +26099,7 @@ impl Instance {
         var note = if steered { String("[loom: Your person stopped you to say this. Carry on from where you were, with it in mind.]") } else { String() }
         // Said in live mode: its reply is spoken, with this turn only (server/spoken.calx).
         if i.spoken.contains(run_id.copy()) { note = if note.len() > 0 { "{note}\n{spoken.NOTE}" } else { String(spoken.NOTE) } }
-        // An answer on a card or a view (PLAN.md, "An answer stays on its card").
+        // An answer on a card or a view (docs/agents-that-do-things.md, "An answer stays on its card").
         if form != Json.Null or answer != Json.Null {
             let answered = card_answers.told(answer, form)
             note = if note.len() > 0 { "{note}\n{answered}" } else { answered }
@@ -26110,11 +26110,11 @@ impl Instance {
             let answered = replies.told(replying, emoji.as_names(quoted))
             note = if note.len() > 0 { "{note}\n{answered}" } else { answered }
         }
-        // What it mentions, as the agent reads it (PLAN.md, "Mentions"), and the
-        // person's own emoji as `:name:` (PLAN.md, "Emoji").
+        // What it mentions, as the agent reads it (docs/chat.md, "Mentions"), and the
+        // person's own emoji as `:name:` (docs/chat.md, "Emoji").
         let (with_tokens, mentioned) = mentions_in(text.copy())
         let said = emoji.as_names(with_tokens)
-        // In a group chat, one member answers, picked for it (PLAN.md, "Group chats").
+        // In a group chat, one member answers, picked for it (docs/chat.md, "Group chats").
         if at(conversation.copy(), "room") != Json.Null {
             try i.route(user, conversation, run_id, message_id, said, sent_files, from, note, String("person"), text)
             return
@@ -26142,7 +26142,7 @@ impl Instance {
                     continue
                 }
                 let name = str_at(other.copy(), "name") ?? m.shown.copy()
-                // Neither reaches the other when either is secluded (PLAN.md, "Secluded agents").
+                // Neither reaches the other when either is secluded (docs/agents.md, "Secluded agents").
                 // Which of them, and the setting that ends it (LOO-701).
                 if i.is_private(user.copy(), agent.copy()) {
                     parts.push("@{m.shown} is {name}, another of your person's agents, which you can't reach: you're secluded, until your person turns that off with Make normal in your menu or the Secluded switch under Runs in your settings")
@@ -26171,7 +26171,7 @@ impl Instance {
         return "[loom: In this message, {parts.join("; ")}.]"
     }
 
-    // --- Group chats (PLAN.md, "Group chats") ---
+    // --- Group chats (docs/chat.md, "Group chats") ---
 
     // The ids of `user`'s agents, in the order they were made.
     fn agent_ids(i: Instance, user: String) -> List<String> ! Error {
@@ -26200,7 +26200,7 @@ impl Instance {
     }
 
     // `made`, a new agent or a group chat's room, at the end of the person's
-    // sidebar once they've put anything in order there (PLAN.md, "The
+    // sidebar once they've put anything in order there (docs/chat.md, "The
     // sidebar"). Until then, everything is listed as it was made.
     fn at_the_end(i: Instance, user: String, made: own Json) -> Json ! Error {
         var most: i64? = none
@@ -26277,7 +26277,7 @@ impl Instance {
         return "[loom: This message in the group chat is yours. What was said there since you last answered, newest last:\n\n{if said.len() > 0 { said } else { String("(Nothing since.)") }}]"
     }
 
-    // A person's message in a group chat goes to one member (PLAN.md, "Group
+    // A person's message in a group chat goes to one member (docs/chat.md, "Group
     // chats"): the only one; the first one it mentions; or the router's pick,
     // asked for here and answered later, with the chat's fallback when it
     // can't pick. `said` is its words as the agent reads them, `text` as sent.
@@ -26594,7 +26594,7 @@ impl Instance {
     }
 
     // A person's message in a group chat goes to each member picked for it, with
-    // how it was picked (PLAN.md, "Group chats"): at most the chat's `at_once`, the
+    // how it was picked (docs/chat.md, "Group chats"): at most the chat's `at_once`, the
     // first in their order. They answer at once, each its own reply; the first
     // starts `run_id`, which the send's ack named. Each is told it's answering
     // with the others, and can't hand the message to one of them.
@@ -26702,7 +26702,7 @@ impl Instance {
         }
     }
 
-    // hand_off (PLAN.md, "Group chats"): the agent answering in a group chat
+    // hand_off (docs/chat.md, "Group chats"): the agent answering in a group chat
     // gives the message to another member, who answers it once this turn ends.
     fn hand_off(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
         let run_id = i.calling_run(g.copy())
@@ -26739,7 +26739,7 @@ impl Instance {
     fn room_cmd(i: Instance, user: String, _device: String, name: String, args: Json) -> Answer ! Error {
         let all = try i.agent_ids(user.copy())
         // A secluded agent isn't in group chats, where agents read each other
-        // (PLAN.md, "Secluded agents").
+        // (docs/agents.md, "Secluded agents").
         for m in rooms.ids_in(at(args.copy(), "members")) {
             if let a = try i.store.agent(user.copy(), m) {
                 if bool_at(a.copy(), "private") == some(true) { return Answer.Refused(String("private"), "{str_at(a, "name") ?? String("That agent")} is secluded, so it isn't in group chats, where agents read each other.") }
@@ -26837,12 +26837,12 @@ impl Instance {
         return Answer.Value(Obj.new().s("run", run_id).done())
     }
 
-    // --- Tasks (PLAN.md, "Work that waits its turn") ---
+    // --- Tasks (docs/agents-that-do-things.md, "Work that waits its turn") ---
 
     // Keeps a task as it is now, and tells the person's devices.
     fn task_changed(i: Instance, user: String, task: Json) ! Error {
         try i.store.put_task(user.copy(), task.copy())
-        // A worker is a hidden task: the apps hear of it as a worker (PLAN.md,
+        // A worker is a hidden task: the apps hear of it as a worker (docs/agents.md,
         // "Background mode").
         if str_at(task.copy(), "lead") != none {
             try i.event(user, "worker.updated", Obj.new().j("worker", workers.listed(task, now())).done())
@@ -26959,7 +26959,7 @@ impl Instance {
         return Answer.Refused(String("unknown_command"), "There's no command {name}.")
     }
 
-    // --- Background mode (PLAN.md, "Background mode") ---
+    // --- Background mode (docs/agents.md, "Background mode") ---
     //
     // An agent whose `busy` says background is the lead in its chat: it answers
     // at once and starts workers, hidden tasks with a `lead` (its chat), for
@@ -27203,7 +27203,7 @@ impl Instance {
         }
     }
 
-    // A lead's turn still going after HAND_ON_MS goes on in a worker (PLAN.md,
+    // A lead's turn still going after HAND_ON_MS goes on in a worker (docs/agents.md,
     // "The lead and its workers"): the worker starts with what the lead was
     // asked and loom's summary of what it had done, the turn ends with a line
     // saying so, and the lead's chat is free for the next message. A turn that
@@ -27457,7 +27457,7 @@ impl Instance {
     }
 
     // worker.list, worker.peek, worker.stop and worker.stop_all, for the person's
-    // apps: the "Working on N things" line and its list (PLAN.md, "What the
+    // apps: the "Working on N things" line and its list (docs/agents.md, "What the
     // person sees").
     fn worker_cmd(i: mut Instance, user: String, name: String, args: Json) -> Answer ! Error {
         let t = now()
@@ -27498,7 +27498,7 @@ impl Instance {
         return Answer.Refused(String("unknown_command"), "There's no command {name}.")
     }
 
-    // --- The queue (PLAN.md, "Work that waits its turn") ---
+    // --- The queue (docs/agents-that-do-things.md, "Work that waits its turn") ---
 
     // queue.changed, with the conversation's whole queue, to every device.
     fn queue_changed(i: Instance, user: String, conversation: String) ! Error {
@@ -27596,14 +27596,14 @@ impl Instance {
 
     // A run of `agent_id`'s in `conversation`: its own chat's agent, or in a
     // group chat the member picked for it, with `routed`, how, and `handed`,
-    // the members that had its message before (PLAN.md, "Group chats").
+    // the members that had its message before (docs/chat.md, "Group chats").
     fn start_run_as(i: mut Instance, user: String, conversation: Json, run_id: String, answering: String, text: String, sent_files: List<Json>, from: String, first_note: String, starter: String, agent_id: String, routed: Json, handed: List<String>) ! Error {
         let conversation_id = str_at(conversation.copy(), "id") ?? String()
         let in_room = at(conversation.copy(), "room") != Json.Null
         // A routine's run, or a step of its flow, is a session of its own, never
-        // its chat's (PLAN.md, "Routines"): what was said in the chat isn't
+        // its chat's (docs/routines.md, "Routines"): what was said in the chat isn't
         // carried with it, and what it does isn't carried with the chat. So is a
-        // watch's wake once the chat's session has gone cold (PLAN.md, "Watching
+        // watch's wake once the chat's session has gone cold (docs/routines.md, "Watching
         // outside events").
         let own_session = i.quiet_turns.contains(run_id.copy()) or i.watch.alone.contains(run_id.copy())
         let seat = if own_session { own_seat(run_id.copy()) } else if in_room { "{conversation_id}/{agent_id}" } else { conversation_id.copy() }
@@ -27709,7 +27709,7 @@ impl Instance {
         if routed != Json.Null { started = started.j("routed", routed.copy()) }
         if looks_back { started = started.b("quiet", true) }
         // A worker's turn says whose it is, so the apps keep it out of sight
-        // (PLAN.md, "Background mode").
+        // (docs/agents.md, "Background mode").
         if let w = i.worker_in(user.copy(), conversation_id.copy()) { started = started.s("worker", str_at(w, "id") ?? String()) }
         // A turn answering another agent's message: the apps notify of it quietly.
         if let a = i.asks.find(run_id.copy()) { started = started.s("asked_by", a.from.copy()) }
@@ -27942,7 +27942,7 @@ impl Instance {
             fail "there's no ACP agent named {program}; add one with `loom acp add`"
         }
         let folder = i.agent_folder(user.copy(), agent.copy())
-        // Only the owner's agents run as the instance's own user (PLAN.md,
+        // Only the owner's agents run as the instance's own user (docs/accounts.md,
         // "Sandboxes"), unless they're isolated. Anyone else's would reach
         // everyone's data and the owner's keys, so theirs run in their sandbox,
         // with their own secrets for settings. An agent closed to the network
@@ -27950,7 +27950,7 @@ impl Instance {
         let place = i.place(user.copy(), agent.copy())
         let boxed = place != none
         // A secluded agent runs only where the computer keeps it to its own folder
-        // (PLAN.md, "Secluded agents", LOO-462). One made secluded before that held, or
+        // (docs/agents.md, "Secluded agents", LOO-462). One made secluded before that held, or
         // on an instance with no sandboxes, doesn't run as the person.
         let private = bool_at(agent.copy(), "private") == some(true)
         // On a desktop, which has no sandboxes, it's confined to its folder by the
@@ -27972,14 +27972,14 @@ impl Instance {
         // secret with its value.
         var settings = acp.program_env(try i.settings_filled(acp_agent.env.copy()))
         // Claude Code compacts at the agent's window, and while idle from 100,000
-        // tokens (acp.compact_env, PLAN.md, "Compacting sooner").
+        // tokens (acp.compact_env, docs/acp.md, "Compacting sooner").
         let claude = acp.runs_claude(acp_agent.name.copy(), acp_agent.command.copy(), acp_agent.args.copy(), acp_agent.source.copy())
         let window = compact_at(agent.copy())
         if claude { settings = acp.compact_env(settings, window, acp.outside_compacting()) }
         // On the login the person picked, or the only one there is, which its
         // settings can still name themselves (server/logins.calx).
         if not boxed and not confined { settings = merge(try i.login_env(acp_agent.copy()), settings) }
-        // Loom's own `calx` on its PATH, where this computer has none (PLAN.md,
+        // Loom's own `calx` on its PATH, where this computer has none (docs/agents-that-do-things.md,
         // "Calx for agents"); in a sandbox, loom's image has one.
         if not boxed and not confined {
             if let d = try i.calx_bin() {
@@ -28086,9 +28086,9 @@ impl Instance {
     }
 
     // The tools an agent's sessions start with: "code" in Code Mode, the
-    // default, or "plain" (PLAN.md, "Code Mode"), and a secluded agent's
+    // default, or "plain" (docs/acp.md, "Code Mode"), and a secluded agent's
     // "code private" or "plain private", which have no plugins' tools and
-    // were told they're secluded (PLAN.md, "Secluded agents"). Without Code
+    // were told they're secluded (docs/agents.md, "Secluded agents"). Without Code
     // Mode a session has its MCP servers only from its start, so "plain" is
     // followed by a mark of the servers the agent has now (servers_mark): a
     // server given, taken, changed or signed in to since then is a change of
@@ -28103,13 +28103,13 @@ impl Instance {
         let base = if code { "code" } else { "plain" }
         var kind = if private { "{base} private" } else { String(base) }
         // With its computer's tools, or without, and the system they're told of
-        // where it isn't the default (PLAN.md, "Agent computers").
+        // where it isn't the default (docs/computers.md, "Agent computers").
         if i.computer_why(user.copy(), wanted.copy()) == none {
             let sys = i.system_of(user.copy(), wanted.copy()).id
             kind = if sys == "debian" { "{kind} computer" } else { "{kind} computer {sys}" }
         }
         // A lead in Background mode has its tools, and its workers theirs, which
-        // come and go with it (PLAN.md, "Background mode").
+        // come and go with it (docs/agents.md, "Background mode").
         let kept_defaults = match i.store.defaults(user.copy()) {
             ok(d) => d,
             err(_) => defaults.blank(),
@@ -28155,7 +28155,7 @@ impl Instance {
 
     // Whether `conversation`'s session `session` on `program` holds SWAP_TOKENS or
     // more and its prompt cache has gone cold since its last turn (cache_warm): its
-    // next turn goes to a fresh session (PLAN.md, "One endless chat").
+    // next turn goes to a fresh session (docs/acp.md, "One endless chat").
     fn long_and_cold(i: Instance, user: String, conversation: String, program: String, session: String) -> bool {
         let (used, _): (i64, i64) = match i.store.context(user.copy(), conversation.copy()) {
             ok(some(c)) => c,
@@ -28170,7 +28170,7 @@ impl Instance {
     }
 
     // Whether `conversation`'s session `session` has been idle too long to be
-    // picked up again (PLAN.md, "Long-idle sessions are closed").
+    // picked up again (docs/acp.md, "Long-idle sessions are closed").
     fn left_idle(i: Instance, user: String, conversation: String, session: String) -> bool {
         let last = match i.store.acp_session_at(user, conversation, session) {
             ok(a) => a,
@@ -28274,7 +28274,7 @@ impl Instance {
         if let session = p.sessions.find(conversation.copy()) {
             known = session.copy()
         }
-        // A chat that went to another program since (PLAN.md, "A backup brain")
+        // A chat that went to another program since (docs/agents-that-do-things.md, "A backup brain")
         // comes back to a fresh session, which loom's summary starts: the one it
         // had here missed what the other program said.
         if known.len() > 0 {
@@ -28289,7 +28289,7 @@ impl Instance {
                 known = String()
             }
         }
-        // One endless chat (PLAN.md): a session whose context is nearly full
+        // One endless chat (docs/acp.md): a session whose context is nearly full
         // gives way to a fresh one, which carries on from the newest of the
         // chat, so the conversation never overflows or resends all of itself.
         // So does one whose tools aren't the ones its agent's sessions start
@@ -28345,7 +28345,7 @@ impl Instance {
             return
         }
         // After a restart: the session the conversation had, picked up again
-        // where the program can (PLAN.md, "Agents run on ACP").
+        // where the program can (docs/acp.md, "Agents run on ACP").
         if p.resume or p.load {
             let kept = match i.store.acp_session(user.copy(), conversation.copy(), p.program.copy()) {
                 ok(s) => s,
@@ -28629,7 +28629,7 @@ impl Instance {
             p.to.send(Out.Prompt(id, session.copy(), prompt, List<acp.Image>()))
             return
         }
-        // What's said once a session is kept with the session (PLAN.md, "One
+        // What's said once a session is kept with the session (docs/acp.md, "One
         // endless chat"), so a program started again on it, or the instance,
         // doesn't say it again, and is said again after a compaction, whose
         // summary may have left it out: each as it was when it was said.
@@ -28638,12 +28638,12 @@ impl Instance {
             err(_) => Json.Object(LinkedMap<String, Json>()),
         }
         var told = had.copy()
-        // A secluded agent is a fresh start (PLAN.md, "Secluded agents", LOO-462): it's
+        // A secluded agent is a fresh start (docs/agents.md, "Secluded agents", LOO-462): it's
         // told nothing of its person's but what they say in its chat, not their
         // device's name, profile or the instructions they give every agent.
         let private = i.is_private(user.copy(), agent.copy())
         // Where the person is writing from, when the session hasn't been told
-        // yet (PLAN.md, "Your devices"): with the prompt, never in the
+        // yet (docs/accounts.md, "Your devices"): with the prompt, never in the
         // instructions. A secluded agent is told only the time.
         if from.len() > 0 and str_at(told.copy(), "from") != some(from.copy()) {
             let utc = Timestamp { unix_ms: now() }.date_time(0).format("%Y-%m-%d %H:%M")
@@ -28651,9 +28651,9 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", said).done())
             told = merge(told, Obj.new().s("from", from).done())
         }
-        // The folder the person's agents share (PLAN.md, "Sharing and
+        // The folder the person's agents share (docs/agents-that-do-things.md, "Sharing and
         // learning"), once a session.
-        // A secluded agent is told it has none, and what it can't reach (PLAN.md,
+        // A secluded agent is told it has none, and what it can't reach (docs/agents.md,
         // "Secluded agents"); its sessions start fresh when that changes.
         if private {
             if str_at(told.copy(), "shared") != some(String("private")) {
@@ -28665,40 +28665,40 @@ impl Instance {
             told = merge(told, Obj.new().s("shared", String("1")).done())
         }
         // That it can put files in its reply, and that the files its answer names are
-        // put there (PLAN.md, "Files and images"), once a session.
+        // put there (docs/chat.md, "Files and images"), once a session.
         if str_at(told.copy(), "attach") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { ATTACH_TOLD_PRIVATE } else { ATTACH_TOLD })).done())
             told = merge(told, Obj.new().s("attach", String("1")).done())
         }
-        // That rich content is a view first while Weft is on (PLAN.md, "Weft"), once a
+        // That rich content is a view first while Weft is on (docs/weft.md, "Weft"), once a
         // session, and again to one told an older note: not a routine's run, whose
         // answer nobody sees (a live view's run is told how to update its view).
         if views.on() and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "weft") != some(String(WEFT_TOLD_REV)) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(WEFT_TOLD)).done())
             told = merge(told, Obj.new().s("weft", String(WEFT_TOLD_REV)).done())
         }
-        // That it has a computer, and what it is (PLAN.md, "Agent computers"), once a session.
+        // That it has a computer, and what it is (docs/computers.md, "Agent computers"), once a session.
         if str_at(told.copy(), "computer") == none and i.has_computer(user.copy(), agent.copy()) {
             prompt.push(Obj.new().s("type", String("text")).s("text", systems.told(i.computer_system(user.copy(), agent.copy()))).done())
             told = merge(told, Obj.new().s("computer", String("1")).done())
         }
-        // That a service is reached through an MCP server before a key (PLAN.md,
+        // That a service is reached through an MCP server before a key (docs/acp.md,
         // "Spool first"), and a password or a code is never asked for in the chat
-        // (PLAN.md, "The agent's browser"), once a session, and again to one told
+        // (docs/agents-that-do-things.md, "The agent's browser"), once a session, and again to one told
         // an older note. A secluded agent has no servers or secrets of its person's.
         let secrets_rev = String(if private { "1" } else { SECRETS_TOLD_REV })
         if str_at(told.copy(), "secrets") != some(secrets_rev.copy()) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { SECRETS_TOLD_PRIVATE } else { SECRETS_TOLD })).done())
             told = merge(told, Obj.new().s("secrets", secrets_rev).done())
         }
-        // That `calx` is in its shell, with nothing to install (PLAN.md, "Calx for
+        // That `calx` is in its shell, with nothing to install (docs/agents-that-do-things.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
         // time, which would pay for it at every run.
         if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "calx") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(CALX_TOLD)).done())
             told = merge(told, Obj.new().s("calx", String("1")).done())
         }
-        // That each step's line is the agent's own (PLAN.md, "Steps in plain
+        // That each step's line is the agent's own (docs/acp.md, "Steps in plain
         // words"), once a session: a session from before it was said is told too.
         if str_at(told.copy(), "steps") == none {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(STEPS_TOLD)).done())
@@ -28722,7 +28722,7 @@ impl Instance {
             if said.len() > 0 { prompt.push(Obj.new().s("type", String("text")).s("text", said).done()) }
             told = merge(told, Obj.new().s("used", String("1")).done())
         }
-        // How emoji are written, and the person's own (PLAN.md, "Emoji"), when the
+        // How emoji are written, and the person's own (docs/chat.md, "Emoji"), when the
         // session hasn't been told them as they are now.
         let own_emoji = i.custom_emoji(user.copy()).map(|c| ":{c.name}:")
         let emoji_said = if own_emoji.is_empty() { String(EMOJI_TOLD) } else { "{EMOJI_TOLD} Your person's own emoji, written the same way: {own_emoji.join(", ")}." }
@@ -28730,7 +28730,7 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", "[loom: {emoji_said}]").done())
             told = merge(told, Obj.new().s("emoji", emoji_said).done())
         }
-        // The instructions every agent of the person's follows (PLAN.md,
+        // The instructions every agent of the person's follows (docs/agents.md,
         // "Agent defaults"), when the session hasn't had them as they are now.
         let every = if private {
             String()
@@ -28745,7 +28745,7 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", said).done())
             told = merge(told, Obj.new().s("every", every).done())
         }
-        // The person's profile (PLAN.md, "Memory"), when the session hasn't
+        // The person's profile (docs/agents.md, "Memory"), when the session hasn't
         // had this revision of it.
         let profile = if private {
             Json.Null
@@ -28770,7 +28770,7 @@ impl Instance {
             if let err(e) = i.store.put_acp_session_told(user.copy(), seat.copy(), session.copy(), told) { eprintln("loom: keeping what a session was told: {e}") }
         }
         if note.len() > 0 { prompt.push(Obj.new().s("type", String("text")).s("text", note).done()) }
-        // In a long session, that the message may start something new (PLAN.md, "One
+        // In a long session, that the message may start something new (docs/acp.md, "One
         // endless chat"), which new_topic says, first.
         if let said = i.topic_note(run_id.copy(), session.copy()) { prompt.push(Obj.new().s("type", String("text")).s("text", said).done()) }
         if text.len() > 0 {
@@ -28799,7 +28799,7 @@ impl Instance {
         if let r = mut i.runs.find(run_id) { r.prompted = now() }
     }
 
-    // --- A new topic in a long chat (PLAN.md, "One endless chat") ---
+    // --- A new topic in a long chat (docs/acp.md, "One endless chat") ---
     //
     // A message in a session that holds SWAP_TOKENS or more may start something
     // new, which needs none of what fills the session. The agent knows best, so
@@ -29138,7 +29138,7 @@ impl Instance {
             },
             Pending.Prompt(run) => {
                 // When the session's last turn ended, for compacting it and
-                // closing it once idle (PLAN.md, "Idle sessions").
+                // closing it once idle (docs/acp.md, "Idle sessions").
                 if let r = i.runs.find(run.copy()) {
                     if r.session.len() > 0 {
                         p.turned.insert(r.session.copy(), now())
@@ -29284,7 +29284,7 @@ impl Instance {
             _ => Json.Null,
         }
         // A routine's own run takes the model and effort the routine picked, over
-        // its agent's (PLAN.md, "Routines"), and what its gate chose for this run
+        // its agent's (docs/routines.md, "Routines"), and what its gate chose for this run
         // over both. Handed to another agent, only what the gate chose.
         if let q = i.quiet_turns.find(run.copy()) {
             if q.step.len() == 0 and wanted != Json.Null {
@@ -29303,7 +29303,7 @@ impl Instance {
             }
         }
         // A worker runs on the model and effort its lead picked for it, over its
-        // agent's (PLAN.md, "The lead and its workers").
+        // agent's (docs/agents.md, "The lead and its workers").
         if wanted != Json.Null {
             let chat = if let r = i.runs.find(run.copy()) { r.conversation.copy() } else { String() }
             if let w = i.worker_in(p.user.copy(), chat) {
@@ -29318,7 +29318,7 @@ impl Instance {
             }
         }
         // A chat its program moved to another model stays there until its person
-        // moves it (PLAN.md, "A model fallback"), and one they switched back while
+        // moves it (docs/agents-that-do-things.md, "A model fallback"), and one they switched back while
         // it had no session goes back now.
         if wanted != Json.Null {
             if let model = acp.option_in(config.copy(), "model") {
@@ -29401,9 +29401,9 @@ impl Instance {
     }
 
     // What a session says of itself, whether a run is going or not: how full
-    // its context is, to start a fresh one before it overflows (PLAN.md, "One
+    // its context is, to start a fresh one before it overflows (docs/acp.md, "One
     // endless chat"), which a compaction while idle changes with no run, and
-    // whether its program offers /compact (PLAN.md, "Idle sessions"). How
+    // whether its program offers /compact (docs/acp.md, "Idle sessions"). How
     // full it is goes to the person's apps too, and a compaction its program
     // reports becomes a line in the chat.
     fn note_session(i: mut Instance, p: mut Proc, params: Json) {
@@ -29434,7 +29434,7 @@ impl Instance {
             // What session/load plays back happened before.
             return
         } else if kind == "notice" and fallbacks.is_notice(u.copy()) {
-            // Its program answered on another model (PLAN.md, "A model fallback").
+            // Its program answered on another model (docs/agents-that-do-things.md, "A model fallback").
             if let err(e) = i.fallback_said(mut p, session, fallbacks.notice_text(u)) { eprintln("loom: saying a session went to another model: {e}") }
         } else if kind == "agent_message_chunk" {
             // The same, for a client without notices: a line in the reply's words,
@@ -29450,7 +29450,7 @@ impl Instance {
         }
     }
 
-    // --- A suggested next message (PLAN.md, "A suggested next message") ---
+    // --- A suggested next message (docs/chat.md, "A suggested next message") ---
     //
     // Claude's adapter predicts the person's next message after each turn, for a
     // client that takes them (acp.initialize_params), as a request of its own on
@@ -29790,7 +29790,7 @@ impl Instance {
     // A chat goes on in a fresh session: its context starts again from nothing,
     // never compacted, with nothing counted in it, and when the last one was nearly
     // full, or the person's message started something new, a line in the chat says
-    // so (PLAN.md, "One endless chat"); one the person asked for has its line
+    // so (docs/acp.md, "One endless chat"); one the person asked for has its line
     // already. In a group chat it's one member's seat that does, which the chat
     // shows while that member answers there, and its line names the member.
     fn went_fresh(i: Instance, user: String, conversation: String, seat: String, renew: Renew) ! Error {
@@ -29872,7 +29872,7 @@ impl Instance {
         }
     }
 
-    // The limits of the person's plan with `p`'s program (PLAN.md, "Usage limits"):
+    // The limits of the person's plan with `p`'s program (docs/agents-that-do-things.md, "Usage limits"):
     // what a usage_update's rate-limit info, `info`, says of them, or the plan's
     // name, `plan`, as the program's `_auth/status_update` gives it ("" for a login
     // that isn't a plan's, as an API key's, which has none of its limits). Kept as
@@ -29920,7 +29920,7 @@ impl Instance {
         let kind = str_at(u.copy(), "sessionUpdate") ?? String()
         // A compaction is a line in the chat (note_session), not a step of the reply.
         if (kind == "tool_call" or kind == "tool_call_update") and compaction(u.copy()) { return }
-        // A T3 tool that started a thread puts its card on the reply (PLAN.md, "T3 threads").
+        // A T3 tool that started a thread puts its card on the reply (docs/integrations.md, "T3 threads").
         if kind == "tool_call" or kind == "tool_call_update" { i.t3_tool_output(r.id.copy(), u.copy()) }
         // What its calls put into its session, for what fills it (server/fill.calx).
         if kind == "tool_call" or kind == "tool_call_update" { count_call(mut r, u.copy()) }
@@ -30168,7 +30168,7 @@ impl Instance {
             try i.event(user, "approval.answered", Obj.new().s("call", call).b("allow", false).b("always", false).s("by", String("rule")).s("rule", rule_id).s("why", v.why).done())
             return
         }
-        // A call to one of the person's send tools (PLAN.md, "Drafts") goes on a
+        // A call to one of the person's send tools (docs/agents-that-do-things.md, "Drafts") goes on a
         // draft card at the end of the reply, as a Code Mode script's does: the
         // program's call is refused, and loom sends it as the person if they say
         // Send. Only a rule that allows the tool lets the program send it itself.
@@ -30215,7 +30215,7 @@ impl Instance {
         let can_always = v.then != "ask" and acp.pick_option(options.copy(), true, true) != acp.pick_option(options.copy(), true, false)
         i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run.copy(), agent: p.agent.copy(), rpc: rpc.copy(), options: options, title: title.copy(), action: Json.Null, proc: p.key.copy(), always: String() })
         // A worker's question comes to the person in its lead's chat, naming it
-        // (PLAN.md, "Limits").
+        // (docs/agents.md, "Limits").
         let worker = i.worker_asking(user.copy(), run.copy())
         var needed = Obj.new().s("run", run).s("call", call).s("tool", kind).s("title", title).j("detail", cut_input(at(tool_call, "rawInput"))).b("can_always", can_always and not risky).b("risky", risky).maybe("rule", str_at(v.rule, "id"))
         if worker != Json.Null { needed = needed.j("worker", worker) }
@@ -30244,7 +30244,7 @@ impl Instance {
             try i.answer_device(call, allow, device, signed)
             return
         }
-        // The first use of a secret somewhere new (PLAN.md, "Secrets"): Allow keeps it
+        // The first use of a secret somewhere new (docs/agents-that-do-things.md, "Secrets"): Allow keeps it
         // for the agent there, `once` doesn't keep it, and `every` keeps it for every
         // agent.
         if allow {
@@ -30261,7 +30261,7 @@ impl Instance {
         try i.answer_approval(call, allow, always, device)
     }
 
-    // --- The person's devices as tools (PLAN.md, "Your devices") ---
+    // --- The person's devices as tools (docs/accounts.md, "Your devices") ---
 
     // The person's answer to a call to one of their devices. A yes goes to the
     // device with the signature the approving device made, and the device
@@ -30290,7 +30290,7 @@ impl Instance {
                 if let d = try i.store.device(user.copy(), s.device.copy()) {
                     out.push(Obj.new().s("id", d.id.copy()).s("name", d.name.copy()).s("kind", d.kind).j("tools", s.tools.copy()).done())
                     // Its hosts, each a device of its own that it reaches with
-                    // ssh (PLAN.md, "Your hosts").
+                    // ssh (docs/accounts.md, "Your hosts").
                     if let Json.Array(hs) = s.hosts.copy() {
                         for h in hs {
                             let name = str_at(h.copy(), "name") ?? String()
@@ -30374,7 +30374,7 @@ impl Instance {
         return none
     }
 
-    // install_server on one of the person's hosts (PLAN.md, "Several servers in
+    // install_server on one of the person's hosts (docs/architecture.md, "Several servers in
     // one app"): the plan as a card, then one question, which the device that
     // reaches the host signs, as a yes to a command there is. That device
     // makes the plan's commands itself and runs them, and says how each step
@@ -30656,7 +30656,7 @@ impl Instance {
             try i.slow_cmd(Waiter { socket: none, id: a.call.copy() }, user, name, at(a.action.copy(), "args"))
             return
         }
-        // A script's call to an MCP server (PLAN.md, "Code Mode"): `loom mcp`
+        // A script's call to an MCP server (docs/acp.md, "Code Mode"): `loom mcp`
         // makes it once it hears yes.
         if name == "code.call" {
             let act = int_at(at(a.action.copy(), "args"), "act") ?? 0
@@ -30677,7 +30677,7 @@ impl Instance {
             try i.tool_done(user, a.call, if allow { none } else { some(String("denied")) }, result)
             return
         }
-        // new_topic, in a long chat, for a person who's asked first (PLAN.md, "One
+        // new_topic, in a long chat, for a person who's asked first (docs/acp.md, "One
         // endless chat"): a yes moves the message to a fresh session once the turn
         // ends, and a no keeps it here.
         if name == "topic.fresh" {
@@ -30711,7 +30711,7 @@ impl Instance {
                 i.briefs.insert(a.call.copy(), (name, asked))
                 return
             }
-            // What it made or changed, brief (PLAN.md, "Brief answers").
+            // What it made or changed, brief (docs/acp.md, "Brief answers").
             result = match got {
                 Answer.Value(v) => if v == Obj.new().done() { tool_text(String("Done: your person said yes.")) } else { tool_text("Done: your person said yes. {brief_said(name, asked, v)}") },
                 Answer.Refused(_, message) => tool_error(message),
@@ -30766,7 +30766,7 @@ impl Instance {
         try i.event(user, "tool.finished", Obj.new().s("call", call).s("status", ended).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", str_at(at(at(result, "content"), "0"), "text") ?? String()).done()])).done())
     }
 
-    // --- Rules on what's touched (PLAN.md, "Rules, records and limits") ---
+    // --- Rules on what's touched (docs/agents-that-do-things.md, "Rules, records and limits") ---
 
     // The rules an agent works under: its own, and the person's for every agent.
     fn rules_for(i: Instance, user: String, agent: String) -> List<Json> ! Error {
@@ -30810,7 +30810,7 @@ impl Instance {
             if let p = str_at(inner, "path") { a.paths.push(p) }
         }
         // A command or a call with secrets in it: the command, or the site it goes
-        // to, so rules on either hold (PLAN.md, "Secrets").
+        // to, so rules on either hold (docs/agents-that-do-things.md, "Secrets").
         if name == "run_with_secrets" {
             if let c = str_at(args.copy(), "command") { a.command = some(c) }
         } else if name == "fetch_with_secrets" {
@@ -30967,7 +30967,7 @@ impl Instance {
     }
 
     // The same, with `extra`'s members on the question too, such as `secret`, what
-    // the first use of a secret somewhere new shows (PLAN.md, "Secrets").
+    // the first use of a secret somewhere new shows (docs/agents-that-do-things.md, "Secrets").
     fn ask_person_with(i: mut Instance, req: Request, g: Grant, title: String, kind: str, action: Json, tool: String, extra: Json) -> Json? ! Error {
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
@@ -30989,7 +30989,7 @@ impl Instance {
         try i.event(g.user.copy(), "tool.started", step_words(started, said, title.copy(), str_at(at(action.copy(), "args"), "tool") ?? tool.copy(), String(kind), Json.Null).done())
         i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run_id.copy(), agent: g.agent.copy(), rpc: Json.Null, options: Json.Null, title: title.copy(), action: action.copy(), proc: String(), always: tool.copy() })
         i.hold_call(call.copy(), req.copy())
-        // A risky one is allowed by holding Allow, not a click (PLAN.md, "Permissions").
+        // A risky one is allowed by holding Allow, not a click (docs/acp.md, "Permissions").
         let risky = rules.risky(String(kind), str_at(at(action.copy(), "args"), "command") ?? String(), action.copy())
         let needed = Obj.new().s("run", run_id).s("call", call).s("tool", String(kind)).s("title", title).j("detail", cut_input(at(action, "args"))).b("can_always", tool.len() > 0).b("risky", risky).done()
         try i.event(g.user, "approval.needed", if extra == Json.Null { needed } else { merge(needed, extra) })
@@ -31060,7 +31060,7 @@ impl Instance {
     // the agent working until the instance restarted.
     fn finish(i: mut Instance, run_id: String, ended: String, error: String?) ! Error {
         // A lead's turn loom moved to a worker didn't stop: it goes on there
-        // (PLAN.md, "The lead and its workers"), so what waits behind it goes now.
+        // (docs/agents.md, "The lead and its workers"), so what waits behind it goes now.
         let moved = i.handed.remove(run_id.copy()) != none
         let status = if moved and ended == "cancelled" { String("done") } else { ended.copy() }
         _ = i.inbox_runs.remove(run_id.copy())
@@ -31188,7 +31188,7 @@ impl Instance {
         var blocks = List<Json>()
         var said = String()
         // The emoji it wrote by name, `:sob:` or one of its person's own, are kept as
-        // the emoji (PLAN.md, "Emoji").
+        // the emoji (docs/chat.md, "Emoji").
         let own_emoji = i.custom_emoji(r.user.copy())
         for b in r.blocks {
             // A subagent's calls and words keep the call they sit inside, and its
@@ -31213,7 +31213,7 @@ impl Instance {
             }
         }
         // A routine's quiet run, or a step of its flow, leaves nothing in the chat
-        // but what its agent posted with routine_post (PLAN.md, "Routines"), failed
+        // but what its agent posted with routine_post (docs/routines.md, "Routines"), failed
         // or not: a failure reaches the person through its notification, the
         // routine's runs and, once it turns the routine off, its card.
         let (mark, why) = i.routine_marks.remove(r.id.copy()) ?? (String(), String())
@@ -31240,7 +31240,7 @@ impl Instance {
         // kept or proposed, which went under the reply it looked back from.
         if let _ = i.looking_back.remove(r.id.copy()) { keep = false }
         // A turn whose message moves to a fresh session leaves no reply: the turn
-        // there answers it (PLAN.md, "One endless chat").
+        // there answers it (docs/acp.md, "One endless chat").
         if i.topic_moves.contains(r.id.copy()) { keep = false }
         // A view woke it to play: its reply is kept only if it said something.
         if let k = i.view_plays.position(|x| x == r.id) {
@@ -31271,10 +31271,10 @@ impl Instance {
                 }
             }
             // What it placed goes where it asked: at the top, at the end, or at the
-            // markers in its answer (PLAN.md, "Where things go in a reply").
+            // markers in its answer (docs/agents-that-do-things.md, "Where things go in a reply").
             blocks = placing.placed(blocks)
             // Files its answer names that it made this turn go in the reply, as
-            // attach_files would put them there (PLAN.md, "Files and images").
+            // attach_files would put them there (docs/chat.md, "Files and images").
             for f in try i.answer_files(r.copy(), blocks.copy(), said.copy()) { blocks.push(f.copy()) }
             // Its questions go after all of it, whenever the agent made them.
             for b in r.ending {
@@ -31299,7 +31299,7 @@ impl Instance {
             if mentions.len() > 0 { o = o.j("mentions", Json.Array(mentions)) }
             // And each page it links to, by its title and its site's icon, and each card it names.
             let linked = try i.with_links(r.user.copy(), o.done())
-            // And each T3 thread it names or its tool calls started (PLAN.md, "T3 threads").
+            // And each T3 thread it names or its tool calls started (docs/integrations.md, "T3 threads").
             let carded = i.with_cards(r.user.copy(), linked)
             let message = i.with_threads(r.user.copy(), carded, r.id.copy())
             let replied = int_at(message.copy(), "at") ?? now()
@@ -31312,11 +31312,11 @@ impl Instance {
             if woke_alone { try i.store.post_untold(r.user.copy(), r.conversation.copy(), r.message.copy(), String(), r.prompt.copy()) }
             for (named, path, key) in pictures { i.picture_to.send(files.Picture { user: r.user.copy(), message: r.message.copy(), named: named.copy(), path: path.copy(), key: key.copy(), side: 0, view: false, rgba: false, media: false }) }
         }
-        // Its session went to another model: loom's card goes under the reply (PLAN.md,
+        // Its session went to another model: loom's card goes under the reply (docs/agents-that-do-things.md,
         // "A model fallback").
         if let (chat, agent, on) = i.fallback_cards.remove(run_id.copy()) { try i.fallback_card(r.user.copy(), chat, agent, on) }
         // A group chat member went on on its backup: loom's card goes under the reply,
-        // to move it back (PLAN.md, "A backup brain").
+        // to move it back (docs/agents-that-do-things.md, "A backup brain").
         if let (chat, member, from, to) = i.backup_cards.remove(run_id.copy()) { try i.member_backup_card(r.user.copy(), chat, member, from, to) }
         // A run an update stopped to restart keeps its reply so far, and the restart
         // does the rest, as for any run a restart cuts short: the run is failed, saying
@@ -31395,7 +31395,7 @@ impl Instance {
         return true
     }
 
-    // --- When a turn fails (PLAN.md, "When a turn fails") ---
+    // --- When a turn fails (docs/agents-that-do-things.md, "When a turn fails") ---
 
     // The run_failed card block a failed turn of `r` ends with. The chat's own
     // session is told of it with its next turn.
@@ -31480,7 +31480,7 @@ impl Instance {
         return Answer.Value(Obj.new().s("run", run_id).done())
     }
 
-    // --- T3 Code's threads (PLAN.md, "T3 threads") ---
+    // --- T3 Code's threads (docs/integrations.md, "T3 threads") ---
 
     // The person's T3 servers the instance can call as them: those added from T3's
     // entry in the catalog, or named t3 or t3-…, signed in or sending a key of their
@@ -31900,7 +31900,7 @@ impl Instance {
         i.t3_poll()
     }
 
-    // --- Chat apps (PLAN.md, "Chat apps"; protocol.md, "Chat apps") ---
+    // --- Chat apps (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps") ---
 
     // The permission mode a run's tools go by: an ask from a chat app that isn't
     // the person's is no looser than auto.
@@ -32819,7 +32819,7 @@ impl Instance {
         }
     }
 
-    // --- Composio's apps (PLAN.md, "Composio's apps") ---
+    // --- Composio's apps (docs/acp.md, "Composio's apps") ---
 
     // The catalog's entry `id`, with Composio's at a test's fake Composio
     // when there's one (`--test-composio`).
@@ -33580,7 +33580,7 @@ impl Instance {
             try i.shop_cmd(Waiter { socket: some(s), id: id }, user.copy(), device.copy(), name, args)
             return
         }
-        // T3 Code's threads (PLAN.md, "T3 threads"): only from a device.
+        // T3 Code's threads (docs/integrations.md, "T3 threads"): only from a device.
         if name.starts_with("t3.") {
             try i.t3_cmd(s.id(), Waiter { socket: some(s), id: id }, user, name, args)
             return
@@ -33654,7 +33654,7 @@ impl Instance {
             try i.preview_link(Waiter { socket: some(s), id: id }, user.copy(), args)
             return
         }
-        // Cards from Acta (PLAN.md, "Cards in messages"): only from a device.
+        // Cards from Acta (docs/chat.md, "Cards in messages"): only from a device.
         if name == "acta.boards" {
             i.acta_boards_cmd(Waiter { socket: some(s), id: id }, user.copy())
             return
@@ -33668,7 +33668,7 @@ impl Instance {
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }
-        // Acta beside the chat (PLAN.md, "Acta beside the chat"): only from a device.
+        // Acta beside the chat (docs/integrations.md, "Acta beside the chat"): only from a device.
         if name == "card.get" or name == "card.update" or name == "card.comment" or name == "card.create" or name == "acta.board" or name == "acta.tasks" {
             i.acta_panel_cmd(Waiter { socket: some(s), id: id }, user.copy(), name.copy(), args)
             return
@@ -33738,7 +33738,7 @@ impl Instance {
         if let t = views.for_app("{frame}", weft) { _ = i.server.send_text(s, t) }
     }
 
-    // --- ACP agents from the ACP Registry (PLAN.md, "Agents run on ACP") ---
+    // --- ACP agents from the ACP Registry (docs/acp.md, "Agents run on ACP") ---
 
     // acp.registry and acp.install, which the installer's thread answers.
     fn slow_cmd(i: mut Instance, w: Waiter, user: String, name: String, args: Json) ! Error {
@@ -33950,11 +33950,11 @@ impl Instance {
     }
 
     // Stops the agent programs that have had no run and said nothing for IDLE_PROC_MS,
-    // as the browser closes when unused (PLAN.md, "It runs only while it's used"): each
+    // as the browser closes when unused (docs/agents-that-do-things.md, "It runs only while it's used"): each
     // holds a program, and for a Node agent 60-200 MB, for as long as loom runs. The
     // next message starts it again and picks its session up. One whose adapter may
     // still compact a big session before its cache runs out is kept until then
-    // (PLAN.md, "Idle sessions"), unless it runs on settings the owner shared, whose
+    // (docs/acp.md, "Idle sessions"), unless it runs on settings the owner shared, whose
     // budget counts only the turns loom sees.
     fn stop_idle_procs(i: mut Instance) {
         let t = now()
@@ -34032,7 +34032,7 @@ impl Instance {
 
     // proposal.list, proposal.keep, proposal.drop and proposal.ask: what
     // agents propose waits for the person, who keeps or drops each, and asks an
-    // agent to look over its chats for more (PLAN.md, "Teach a task"). Only
+    // agent to look over its chats for more (docs/acp.md, "Teach a task"). Only
     // the person, on one of their devices.
     fn proposal_command(i: mut Instance, user: String, device: String, name: String, args: Json) -> Answer ! Error {
         if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Proposals are your person's to keep or drop, in the app.")) }
@@ -34130,7 +34130,7 @@ impl Instance {
     }
 
     // A command's value, or its error's code and message. One an agent runs is
-    // walled (PLAN.md, "Secluded agents"): when the person has a secluded agent,
+    // walled (docs/agents.md, "Secluded agents"): when the person has a secluded agent,
     // it never reaches across between that agent and the rest.
     fn command(i: mut Instance, user: String, device: String, name: String, args: Json) -> Answer ! Error {
         if not device.starts_with("a_") { return try i.command_of(user, device, name, args) }
@@ -34257,7 +34257,7 @@ impl Instance {
             }
             return Answer.Value(Obj.new().j("flows", Json.Array(out)).done())
         }
-        // Scripts (PLAN.md, "Scripts"): the person's own, on the instance's computer,
+        // Scripts (docs/agents-that-do-things.md, "Scripts"): the person's own, on the instance's computer,
         // with a token only they make, in the app.
         if name.starts_with("scripts.") {
             if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only the person turns scripts on or off, on one of their devices.")) }
@@ -34307,7 +34307,7 @@ impl Instance {
             if device.starts_with("a_") { i.log(user, device.copy(), "agent", if pin { "Pinned a message" } else { "Unpinned a message" }, device) }
             return Answer.Value(Obj.new().j("message", changed).done())
         }
-        // A message deleted from its chat (PLAN.md, "Deleting a message"): a mark stays
+        // A message deleted from its chat (docs/chat.md, "Deleting a message"): a mark stays
         // where it was, every device hears, and its agent is told with its next prompt.
         if name == "message.delete" {
             let id = str_at(args, "message") ?? String()
@@ -34360,7 +34360,7 @@ impl Instance {
             if let was = before {
                 try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", was).b("main", false).done()).done())
             }
-            // A new chat in place of one on a fallback (PLAN.md, "A model fallback"):
+            // A new chat in place of one on a fallback (docs/agents-that-do-things.md, "A model fallback"):
             // that one's card says so.
             if let from = str_at(args.copy(), "from") {
                 if try i.store.model_now(user.copy(), from.copy()) != none { try i.model_own(user, from, "moved", String()) }
@@ -34368,7 +34368,7 @@ impl Instance {
             return Answer.Value(Obj.new().s("conversation", id).done())
         }
         // A chat its program moved to another model goes back to the one it was
-        // on (PLAN.md, "A model fallback"): its live session now, or with none,
+        // on (docs/agents-that-do-things.md, "A model fallback"): its live session now, or with none,
         // its next session.
         if name == "conversation.model_back" {
             let id = str_at(args.copy(), "conversation") ?? String()
@@ -34398,7 +34398,7 @@ impl Instance {
             i.log(user.copy(), str_at(c.copy(), "agent") ?? String(), "session", "Switched a chat back to {from_name}", device)
             return Answer.Value(Obj.new().j("conversation", try i.store.conversation(user, id) ?? c).done())
         }
-        // A chat moved to another program by hand (PLAN.md, "A backup brain"):
+        // A chat moved to another program by hand (docs/agents-that-do-things.md, "A backup brain"):
         // its next turn there starts with loom's summary of it.
         if name == "conversation.move" {
             let id = str_at(args.copy(), "conversation") ?? String()
@@ -34428,7 +34428,7 @@ impl Instance {
             return Answer.Value(Obj.new().j("conversation", try i.store.conversation(user, id) ?? c).done())
         }
         // The person compacts a chat's session now, or starts its next turn in a
-        // fresh one (PLAN.md, "One endless chat"). In a group chat it's a member's
+        // fresh one (docs/acp.md, "One endless chat"). In a group chat it's a member's
         // own session there: the one named, or the one the chat shows.
         if name == "conversation.compact" or name == "conversation.fresh" {
             let id = str_at(args.copy(), "conversation") ?? String()
@@ -34467,7 +34467,7 @@ impl Instance {
             try i.start_run_as(user, c, run_id.copy(), String(), String("/compact"), List<Json>(), String(), String(), String("person"), agent, Json.Null, List<String>())
             return Answer.Value(Obj.new().s("run", run_id).done())
         }
-        // The person read a conversation up to a message from `at` (PLAN.md,
+        // The person read a conversation up to a message from `at` (docs/design.md,
         // "Unread"): kept with the conversation, so its dots agree on every
         // device and stay across a restart.
         if name == "conversation.read" {
@@ -34561,7 +34561,7 @@ impl Instance {
                     if let why = try i.backup_refused(user.copy(), b) { return why }
                 }
             }
-            // Where it runs (PLAN.md, "Rules, records and limits"): in a sandbox
+            // Where it runs (docs/agents-that-do-things.md, "Rules, records and limits"): in a sandbox
             // when it's isolated, as every member's agent is, and with a network
             // from everything to nothing.
             let member = i.sandboxed(user.copy())
@@ -34587,7 +34587,7 @@ impl Instance {
             // The sidebar folder it's made in, as a folder's New agent asks (#428).
             let group = str_at(args.copy(), "group") ?? String()
             if group.len() > 0 and try i.store.group(user.copy(), group.copy()) == none { return Answer.Refused(String("not_found"), "There's no folder {group}.") }
-            // When its Claude Code sessions compact (PLAN.md, "Compacting sooner"); left
+            // When its Claude Code sessions compact (docs/acp.md, "Compacting sooner"); left
             // out, at acp.COMPACT_AT.
             let window = int_at(args.copy(), "compact_at")
             if let w = window {
@@ -34606,7 +34606,7 @@ impl Instance {
             if group.len() > 0 { agent = merge(agent, Obj.new().s("group", group).done()) }
             if let w = window { agent = merge(agent, Obj.new().i("compact_at", w).done()) }
             agent = with_shape(agent, new_shape, drawing)
-            // Its computer is on unless it's made with it off (PLAN.md, "Agent computers").
+            // Its computer is on unless it's made with it off (docs/computers.md, "Agent computers").
             if bool_at(args.copy(), "computer") == some(false) { agent = merge(agent, Obj.new().b("computer", false).done()) }
             // What its program offers, as the person's other agents on it learned it.
             let offered = try i.program_options(user.copy(), program.copy())
@@ -34682,7 +34682,7 @@ impl Instance {
                 if not defaults.is_busy(busy.copy()) { return Answer.Refused(String("bad_request"), String("busy is queue, steer or background.")) }
                 o.m.insert(String("busy"), Json.Str(busy))
             }
-            // Background mode's limits (PLAN.md, "Limits"); null follows the default.
+            // Background mode's limits (docs/agents.md, "Limits"); null follows the default.
             if defaults.has(args.copy(), "workers") {
                 if at(args.copy(), "workers") == Json.Null {
                     _ = o.m.remove(String("workers"))
@@ -34718,16 +34718,16 @@ impl Instance {
             }
             if let Json.Array(_) = at(args.copy(), "mcp") { o.m.insert(String("mcp"), names_of(at(args.copy(), "mcp"))) }
             if let on = bool_at(args.copy(), "code_mode") { o.m.insert(String("code_mode"), Json.Bool(on)) }
-            // Its computer, on unless turned off (PLAN.md, "Agent computers").
+            // Its computer, on unless turned off (docs/computers.md, "Agent computers").
             if let on = bool_at(args.copy(), "computer") { o.m.insert(String("computer"), Json.Bool(on)) }
-            // Its system (PLAN.md, "Its system"); null (or "") follows the default's.
+            // Its system (docs/computers.md, "Its system"); null (or "") follows the default's.
             if defaults.follows(args.copy(), "computer_system") {
                 _ = o.m.remove(String("computer_system"))
             } else if let sys = str_at(args.copy(), "computer_system") {
                 if not systems.known_system(sys.copy()) { return Answer.Refused(String("bad_request"), "There's no system {sys} for computers: {defaults.system_ids()}.") }
                 o.m.insert(String("computer_system"), Json.Str(sys))
             }
-            // Private or not (PLAN.md, "Secluded agents"). Agents in a group chat read
+            // Private or not (docs/agents.md, "Secluded agents"). Agents in a group chat read
             // each other, so one in any is taken out of them first. Its next
             // message goes to a fresh session, which has its new tools.
             let was_private = bool_at(old.copy(), "private") == some(true)
@@ -34844,7 +34844,7 @@ impl Instance {
                     return Answer.Value(Json.Null)
                 }
             }
-            // A model picked in the header takes its chats off a fallback (PLAN.md,
+            // A model picked in the header takes its chats off a fallback (docs/agents-that-do-things.md,
             // "A model fallback"): their next turns are set to it.
             var picked: String? = none
             if let model = acp.option_in(at(agent.copy(), "options"), "model") {
@@ -34940,7 +34940,7 @@ impl Instance {
             return Answer.Value(merge(codemode.stats(runs), Obj.new().i("days", days).j("agents", Json.Array(agents)).done()))
         }
         // A routine's runs, newest first: when each ran, how it ended, what its
-        // agent answered and what it posted (PLAN.md, "Routines").
+        // agent answered and what it posted (docs/routines.md, "Routines").
         if name == "routine.runs" {
             let id = str_at(args.copy(), "id") ?? String()
             if try i.store.routine(user.copy(), id.copy()) == none { return Answer.Refused(String("not_found"), "There's no routine {id}.") }
@@ -35079,7 +35079,7 @@ impl Instance {
             let agent = str_at(m.copy(), "agent") ?? String()
             if agent.len() == 0 or try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), String("The agent that showed it is gone.")) }
             // A form sent to the agent is the view's answer: it shows it, locked
-            // (PLAN.md, "An answer stays on its card"). A button stays as it is.
+            // (docs/agents-that-do-things.md, "An answer stays on its card"). A button stays as it is.
             let node = str_at(args.copy(), "node") ?? String()
             // A form's file fields, or a drop box's files, go to the agent as
             // files, checked (docs/weft-spec.md, "Files").
@@ -35239,7 +35239,7 @@ impl Instance {
             }
             return Answer.Value(try i.phones())
         }
-        // The push relay (PLAN.md, "The push relay"): anyone sees whether it's on and
+        // The push relay (docs/architecture.md, "The push relay"): anyone sees whether it's on and
         // its key, to seal their phone's token with; only the owner turns it on or off.
         if name == "instance.relay" {
             if at(args.copy(), "url") == Json.Null {
@@ -35550,7 +35550,7 @@ impl Instance {
         }
         if name == "agent.files" {
             // The files in the agent's folder and the shared one whose path has
-            // `query` in it, for the composer's @ picker (PLAN.md, "Mentions").
+            // `query` in it, for the composer's @ picker (docs/chat.md, "Mentions").
             let id = str_at(args.copy(), "agent") ?? String()
             if try i.store.agent(user.copy(), id.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {id}.") }
             let query = str_at(args, "query") ?? String()
@@ -35562,7 +35562,7 @@ impl Instance {
         }
         if name == "files.recent" {
             // The files sent or received lately in any chat, for the composer's
-            // + menu (PLAN.md, "The composer's + menu").
+            // + menu (docs/chat.md, "The composer's + menu").
             let limit = int_at(args, "limit") ?? 20
             let n: i64 = if limit < 1 { 1 } else if limit > 50 { 50 } else { limit }
             return Answer.Value(Obj.new().j("files", Json.Array(try i.store.recent_files(user, usize.try_from(n) ?? 20))).done())
@@ -35574,7 +35574,7 @@ impl Instance {
             if try i.store.agent(user.copy(), id.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {id}.") }
             let moment = now()
             let counts = try i.store.agent_counts(user.copy(), id.copy(), period_start(String("day"), moment), period_start(String("month"), moment))
-            // What it used this month on each model (PLAN.md, "A model fallback").
+            // What it used this month on each model (docs/agents-that-do-things.md, "A model fallback").
             let agent = try i.store.agent(user.copy(), id.copy()) ?? Json.Null
             let month = period_start(String("month"), moment)
             let fell = try i.store.agent_fallbacks(user.copy(), id.copy(), month)
@@ -35631,7 +35631,7 @@ impl Instance {
         }
         if name == "agent.mute" {
             // Whether the agent's events make sounds, on every device and in push
-            // (PLAN.md, "Sounds"). Like a pin, not a change to the agent: no revision.
+            // (docs/notifications.md, "Sounds"). Like a pin, not a change to the agent: no revision.
             let id = str_at(args.copy(), "agent") ?? String()
             let old = try i.store.agent(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), "There's no agent {id}.")
             let agent = if bool_at(args, "muted") ?? true { merge(old.copy(), Obj.new().i("muted", int_at(old.copy(), "muted") ?? now()).done()) } else { without(old.copy(), "muted") }
@@ -35663,7 +35663,7 @@ impl Instance {
         }
         if name == "sidebar.order" {
             // The order the person dragged their agents and group chats into, one
-            // list in the sidebar (PLAN.md, "The sidebar"): each keeps its place as
+            // list in the sidebar (docs/chat.md, "The sidebar"): each keeps its place as
             // `order`, an agent on itself and a group chat on its room. Where one
             // sits isn't a change to it: no revision.
             let Json.Array(ids) = at(args.copy(), "items") else return Answer.Refused(String("bad_request"), String("items is the agents', group chats' and folders' ids, in order."))
@@ -35720,7 +35720,7 @@ impl Instance {
         }
         if name == "agent.group" or name == "agent.hide" {
             // Which of the sidebar's folders an agent is in, or whether it's hidden
-            // (PLAN.md, "The sidebar"). Like a pin, where an agent sits isn't a change
+            // (docs/chat.md, "The sidebar"). Like a pin, where an agent sits isn't a change
             // to it: no revision. Putting one in a folder, or out of them, shows it
             // where it's put, so it's no longer pinned or hidden; hiding one unpins it.
             let id = str_at(args.copy(), "agent") ?? String()
@@ -36007,7 +36007,7 @@ impl Instance {
                         env.m.insert(k.copy(), Json.Str(value))
                     } else if let secret_name = str_at(v.copy(), "secret") {
                         // One of the owner's secrets, by name, filled in only as the
-                        // program starts (PLAN.md, "Secrets").
+                        // program starts (docs/agents-that-do-things.md, "Secrets").
                         if try i.store.secret_row(user.copy(), secret_name.copy()) == none { return Answer.Refused(String("not_found"), "There's no secret {secret_name}.") }
                         env.m.insert(k.copy(), Obj.new().s("secret", secret_name).done())
                     }
@@ -36019,7 +36019,7 @@ impl Instance {
             return Answer.Value(Obj.new().j("program", program_json(changed)).done())
         }
         if name == "messages.search" {
-            // Full-text search over every conversation (PLAN.md, "Search").
+            // Full-text search over every conversation (docs/chat.md, "Search").
             return Answer.Value(try i.store.search_answer(user, args))
         }
         return Answer.Refused(String("unknown_command"), "Version 1 has no command {name}.")

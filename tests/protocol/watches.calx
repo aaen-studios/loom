@@ -1,6 +1,6 @@
 module tests.protocol.watches
 
-// Watches (PLAN.md, "Watching outside events"), against the fake Acta and its
+// Watches (docs/routines.md, "Watching outside events"), against the fake Acta and its
 // fake T3 (tests/fake_acta), which the person has as MCP servers. A watch on a
 // board posts a quiet line in its chat for each change on it, in words ("LOO-206
 // moved to In review · Ola"), and none for another board's. A routine with an

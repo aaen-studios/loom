@@ -158,7 +158,7 @@ struct SettingsView: View {
                             Text("New topic in a long chat").font(Fonts.body).foregroundStyle(P.ink)
                         }
                         .tint(P.ink3)
-                        // Kept for the person on the instance (PLAN.md, "A suggested next
+                        // Kept for the person on the instance (docs/chat.md, "A suggested next
                         // message").
                         Toggle(isOn: Binding(get: { model.suggestDefault }, set: { session.send(model.setSuggestDefault($0)) })) {
                             Text("Suggest my next message").font(Fonts.body).foregroundStyle(P.ink)
@@ -308,7 +308,7 @@ struct SettingsView: View {
 
 /// Add a device: the QR code another phone scans, and the code a computer pastes, for a
 /// device that joins this account once the person says yes here.
-/// Free up space (PLAN.md, "Room on the disk"): what goes from the server, each with the
+/// Free up space (docs/updates.md, "Room on the disk"): what goes from the server, each with the
 /// room it frees, and Remove; after, what that freed.
 private struct FreeUpSpaceSheet: View {
     @Environment(Session.self) private var session

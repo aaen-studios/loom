@@ -1,4 +1,4 @@
-// The app's keyboard shortcuts in the live copy (PLAN.md, "Keyboard shortcuts"; the app's
+// The app's keyboard shortcuts in the live copy (docs/chat.md, "Keyboard shortcuts"; the app's
 // desktop/src/switcher_ui.rs, model/switcher.rs and model/shortcuts.rs): Ctrl+K opens the quick
 // switcher, a wide palette over a scrim that finds the agents, the chats, the apps, the settings
 // pages and each skill, routine and secret, the actions and the messages, and Ctrl+/ the list of every

@@ -1,6 +1,6 @@
 module tests.protocol.asked
 
-// An agent's message to another (PLAN.md, "Agents talk to each other"):
+// An agent's message to another (docs/agents.md, "Agents talk to each other"):
 // message_agent puts it in the other agent's chat with the person, on the person's
 // side with `from` the asking agent, and the answer there goes back as the tool's
 // result. It never cuts in: while the agent answers the person, it waits for that

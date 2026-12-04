@@ -1,6 +1,6 @@
 module tests.protocol.browser_fonts
 
-// The fonts a Linux browser's start looks for (PLAN.md, "The agent's browser"):
+// The fonts a Linux browser's start looks for (docs/agents-that-do-things.md, "The agent's browser"):
 // with a stand-in for fc-list on the instance's PATH (tests/fake_fc_list) that
 // counts its runs, each start lists the fonts once, one run for each of its
 // three patterns, and the next start, after the turn closed the browser, once

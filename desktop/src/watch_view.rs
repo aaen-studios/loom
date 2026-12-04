@@ -1,4 +1,4 @@
-//! Watches on screen (PLAN.md, "Watching outside events"): a watch's quiet line in the
+//! Watches on screen (docs/routines.md, "Watching outside events"): a watch's quiet line in the
 //! chat, and Following in an agent's or a group chat's settings, as `model/watch.rs`
 //! works them out.
 

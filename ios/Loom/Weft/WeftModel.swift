@@ -81,7 +81,7 @@ extension Model {
     /// A press in the view `view` of reply `message` that goes to the instance: one of
     /// its actions, which wakes its agent, runs a routine or changes rows, or what its
     /// logic heard. A reply goes as the person's answer, which the view keeps, locked
-    /// (PLAN.md, "An answer stays on its card"). Open and copy are the app's. What its
+    /// (docs/agents-that-do-things.md, "An answer stays on its card"). Open and copy are the app's. What its
     /// logic heard goes with the theme it's drawn in, `scheme`, which an export from the
     /// press is made in.
     func viewAct(message: String, view: String, _ a: WAct, scheme: String? = nil) -> JSON? {

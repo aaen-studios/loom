@@ -1,11 +1,11 @@
 module server.mcptest
 
-// Testing one of the person's MCP servers (PLAN.md, "MCP servers"): started as
+// Testing one of the person's MCP servers (docs/design.md, "MCP servers"): started as
 // an agent's session would start it, with its secrets filled in, asked for its
 // tools, and stopped. It runs on a thread of its own, since a server may take
 // up to a minute to start, and the instance's loop never waits.
 //
-// A server the person signed in to (PLAN.md, "Signing in to MCP servers") is
+// A server the person signed in to (docs/acp.md, "Signing in to MCP servers") is
 // sent its access token. One that ends soon is renewed first, and so is one the
 // server answers 401 to, once; the renewed grant comes back for the instance
 // to keep.

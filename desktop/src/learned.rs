@@ -1,4 +1,4 @@
-//! What an agent kept or proposed from a reply, under it (PLAN.md, "Sharing and
+//! What an agent kept or proposed from a reply, under it (docs/agents-that-do-things.md, "Sharing and
 //! learning"): a quiet line for what was kept, which opens to list it with Forget or
 //! Undo, and a card for a fix that waits for the person. The model says which goes where
 //! (`Message::learned_view`); this only draws it.

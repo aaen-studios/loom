@@ -1,4 +1,4 @@
-//! What's new (PLAN.md, "What's new"): the notes of the releases the person hasn't seen,
+//! What's new (docs/updates.md, "What's new"): the notes of the releases the person hasn't seen,
 //! which `welcome` brings, or a `whatsnew` frame when the instance reads them later,
 //! shown in a popup until they hide them, which hides them on every device of theirs
 //! (`whatsnew.hide`, then `whatsnew.hidden`). Opened again from

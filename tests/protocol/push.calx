@@ -1,6 +1,6 @@
 module tests.protocol.push
 
-// Push (PLAN.md, "Notifications and push"): a phone hands the instance its
+// Push (docs/notifications.md, "Notifications and push"): a phone hands the instance its
 // APNs token with push.register, only for itself, and the owner sets up the
 // APNs key with `loom push key`, kept sealed, which `loom status` reports.
 // Then, to a fake APNs: an agent's reply comes to the phone when the person

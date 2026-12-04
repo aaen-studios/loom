@@ -1,6 +1,6 @@
 module tests.protocol.rooms
 
-// Group chats (PLAN.md, "Group chats"): loom makes none for a person with two
+// Group chats (docs/chat.md, "Group chats"): loom makes none for a person with two
 // agents, a group chat is made with some of them, and each message in one goes
 // to one member, or to several at once: the router's picks, among the members only, falling back to the
 // chat's default; the one an @mention names, with no router call; and the one

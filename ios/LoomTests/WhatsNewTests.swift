@@ -2,7 +2,7 @@ import SwiftUI
 import Testing
 @testable import Loom
 
-/// What's new (PLAN.md, "What's new"), as desktop/src/model/whatsnew.rs keeps it: notes
+/// What's new (docs/updates.md, "What's new"), as desktop/src/model/whatsnew.rs keeps it: notes
 /// the instance read after the app connected open the sheet once, and never again once
 /// it was hidden.
 @MainActor

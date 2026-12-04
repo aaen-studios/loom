@@ -1,6 +1,6 @@
 module tests.protocol.registry
 
-// ACP agents from the ACP Registry (PLAN.md, "Agents run on ACP"): a registry
+// ACP agents from the ACP Registry (docs/acp.md, "Agents run on ACP"): a registry
 // is served from a folder, as the CDN serves the real one, with the fake agent
 // built as a program and zipped, as a binary release is. The owner lists the
 // registry, installs an agent with a setting, and its agents run it with that

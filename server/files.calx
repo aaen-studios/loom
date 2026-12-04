@@ -1,6 +1,6 @@
 module server.files
 
-// Files and images (PLAN.md, "Files and images"). Each file is kept once, in
+// Files and images (docs/chat.md, "Files and images"). Each file is kept once, in
 // the data folder's files/ under its SHA-256, and belongs to everyone who
 // uploaded it. Thumbnails of PNG and JPEG images are made on a thread of their
 // own, since decoding a photo takes long enough to hold up the loop, and are
@@ -70,7 +70,7 @@ pub fn thumb_of(data: List<u8>) -> (List<u8>, String) ! Error {
     return (small.to(Kind.Rgb).encode_jpeg(80), String("image/jpeg"))
 }
 
-// --- Pictures a reply names (PLAN.md, "Mentions") ---
+// --- Pictures a reply names (docs/chat.md, "Mentions") ---
 
 /// A picture to make smaller on the picture thread: one in an agent's folder or the
 /// shared one that a reply names, to make a thumbnail of (the reply's `message`, of
@@ -502,7 +502,7 @@ pub fn rgba_of(data: List<u8>, side: usize) -> (u32, u32, List<u8>) ! Error {
     return (u32.wrap(u64(small.width())), u32.wrap(u64(small.height())), small.pixels.copy())
 }
 
-/// An MCP server's icon (PLAN.md, "Cards in the chat"), checked and made ready
+/// An MCP server's icon (docs/agents-that-do-things.md, "Cards in the chat"), checked and made ready
 /// to keep: a PNG or a JPEG of at most 1024 pixels a side, read, made at most
 /// `ICON` pixels a side, and written as a PNG. Anything else isn't one.
 pub fn icon_png(data: List<u8>) -> List<u8> ! Error {
@@ -519,7 +519,7 @@ pub fn icon_png(data: List<u8>) -> List<u8> ! Error {
 /// the 16 it's drawn at.
 pub const SITE_ICON: usize = 64
 
-/// A site's icon (PLAN.md, "Links and sources"), as its page or its
+/// A site's icon (docs/chat.md, "Links and sources"), as its page or its
 /// `/favicon.ico` gave it: a PNG, a JPEG or an ICO, whose biggest picture is
 /// taken, made at most `SITE_ICON` pixels a side and written as a PNG.
 pub fn site_icon_png(data: List<u8>) -> List<u8> ! Error {
@@ -554,14 +554,14 @@ pub const PAGE_PICTURE: usize = 480
 /// The most pixels a side of a page's picture may have before it's read.
 const PAGE_PICTURE_MOST: u32 = 8192
 
-/// A page's preview picture (its `og:image`, PLAN.md "Links and sources"), made
+/// A page's preview picture (its `og:image`, docs/chat.md "Links and sources"), made
 /// at most `PAGE_PICTURE` pixels a side: a JPEG, or a PNG when it has alpha. A
 /// PNG or a JPEG whose header says it's too big isn't read.
 pub fn page_picture(data: List<u8>) -> List<u8> ! Error {
     return try picture_at_most(data, PAGE_PICTURE)
 }
 
-/// The longest side of a picture a view shows by its address (PLAN.md, "Weft"), as
+/// The longest side of a picture a view shows by its address (docs/weft.md, "Weft"), as
 /// loom keeps it, in pixels: twice the chat's width, for a sharp one.
 pub const VIEW_PICTURE: usize = 1600
 
@@ -619,7 +619,7 @@ fn picture_at_most(data: List<u8>, side: usize) -> List<u8> ! Error {
     return small.to(Kind.Rgb).encode_jpeg(82)
 }
 
-/// The side a person's own emoji is kept at, in pixels (PLAN.md, "Emoji").
+/// The side a person's own emoji is kept at, in pixels (docs/chat.md, "Emoji").
 pub const EMOJI: usize = 128
 /// The most bytes a picture given for an emoji may have.
 pub const EMOJI_BYTES: usize = 262144
@@ -649,7 +649,7 @@ pub fn emoji_kind(data: List<u8>) -> String {
     }
 }
 
-/// A person's own emoji, from the picture they gave (PLAN.md, "Emoji"): a still PNG
+/// A person's own emoji, from the picture they gave (docs/chat.md, "Emoji"): a still PNG
 /// or JPEG of at most 256 KB and 1024 pixels a side, made as big as fits in
 /// `EMOJI` by `EMOJI` pixels without changing its shape, in the middle of a clear
 /// square that size, as a PNG. GIF, WebP and moving PNGs wait for std.image to

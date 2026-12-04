@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// The ring in the chat's header and its card (PLAN.md, "One endless chat"), as
+/// The ring in the chat's header and its card (docs/acp.md, "One endless chat"), as
 /// desktop/src/model.rs has them.
 @MainActor
 @Suite struct ContextTests {

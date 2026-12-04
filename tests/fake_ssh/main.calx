@@ -1,7 +1,7 @@
 module tests.fake_ssh.main
 
 // A stand-in for `ssh` and `tailscale`, for testing the person's hosts
-// (PLAN.md, "Your hosts") without reaching a real server.
+// (docs/accounts.md, "Your hosts") without reaching a real server.
 //
 //     calx tests/fake_ssh/main.calx [--install FILE] -o BatchMode=yes -o ConnectTimeout=15 TARGET -- COMMAND
 //         says "TARGET ran: COMMAND" and exits 0; for the target `down`, says

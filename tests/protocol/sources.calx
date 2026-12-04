@@ -1,6 +1,6 @@
 module tests.protocol.sources
 
-// A reply's sources (PLAN.md, "Links and sources"): the Sources list of links
+// A reply's sources (docs/chat.md, "Links and sources"): the Sources list of links
 // at the end of an agent's reply comes out of its words and goes with the
 // message as its `sources`, each with its title and site, for the app to show
 // on a tab under the reply. A list that isn't at the end, or has more than
@@ -63,7 +63,7 @@ fn run(i: Instance) ! Error {
     let kept = try reply_in(mut app, chat.copy())
     try check(words(kept.copy()).contains("and my own guess") and at(kept, "sources") == Json.Null, "a Sources list with more than links in it stays in the words")
 
-    // --- A link pasted in the composer (PLAN.md, "Links in the composer") ---
+    // --- A link pasted in the composer (docs/chat.md, "Links in the composer") ---
     let plain = try app.cmd("q_4", "link.preview", Obj.new().s("url", String("http://news.example.org/neon")).done())
     let link = at(at(plain, "value"), "link")
     try check(str_at(link.copy(), "site") == some(String("news.example.org")) and str_at(link, "title") == some(String("")), "a page that isn't looked up previews as its site, at once")

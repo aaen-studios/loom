@@ -1,6 +1,6 @@
 module tests.protocol.at_mentions
 
-// Mentions (PLAN.md, "Mentions"): the composer's @ picker finds files with
+// Mentions (docs/chat.md, "Mentions"): the composer's @ picker finds files with
 // agent.files, in the agent's folder and the shared one, leaving out hidden
 // folders and node_modules. A message keeps its mentions as links, and the
 // agent reads them as @ and a name, or a path in code, told who and what each

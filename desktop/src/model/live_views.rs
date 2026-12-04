@@ -1,4 +1,4 @@
-//! Live views (PLAN.md, "Live views"; protocol.md, "Live views"): views kept up to date
+//! Live views (docs/weft.md, "Live views"; protocol.md, "Live views"): views kept up to date
 //! for a while by a script, the agent or events. The instance runs them; this keeps each
 //! view's badge as the view carries it (`live`), which of them are updating now (the
 //! `live` frame), the person's list of them (`live.list`, `live.changed`), and says what

@@ -1,6 +1,6 @@
 module tests.protocol.summary
 
-// An agent's settings panel, counted (PLAN.md, "What an agent has"):
+// An agent's settings panel, counted (docs/agents.md, "What an agent has"):
 // agent.summary gives what it knows, its notes, the person's skills, its
 // tables, its files and their size, and what it does, its routines and the
 // tokens its runs used today and this month.

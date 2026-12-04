@@ -1,6 +1,6 @@
 module tests.protocol.events
 
-// Old events are pruned (PLAN.md, "Sync"), and a device whose cursor is from
+// Old events are pruned (docs/README.md, "Sync"), and a device whose cursor is from
 // before what's left gets reset: true and a snapshot instead, as does a new
 // device starting from 0. A device still within what's left catches up on the
 // events as usual. The instance runs with --test-keep-events 3, which keeps

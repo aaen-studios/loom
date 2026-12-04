@@ -1,6 +1,6 @@
 module server.fill
 
-// What fills a session's context (PLAN.md, "One endless chat", #429). A program
+// What fills a session's context (docs/acp.md, "One endless chat", #429). A program
 // says only how many tokens its session holds, so loom counts what went into it
 // itself, turn by turn, from what it saw of each: what the agent's tools gave
 // back, and the rest, the person's message, what loom told it, its words, its

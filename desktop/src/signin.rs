@@ -1,5 +1,5 @@
 //! Catching the person's browser as it comes back from signing in to an MCP server
-//! (PLAN.md, "Signing in to MCP servers"): a listener on 127.0.0.1 for one request to
+//! (docs/acp.md, "Signing in to MCP servers"): a listener on 127.0.0.1 for one request to
 //! `/callback`, whose query goes to the instance as it came, with `mcp.signed_in`. The
 //! instance holds the PKCE verifier, so the code in it is of no use to anything else.
 

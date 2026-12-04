@@ -1,6 +1,6 @@
 import Foundation
 
-// Each agent's computer on the phone (PLAN.md, "Agent computers", "Watching and taking
+// Each agent's computer on the phone (docs/computers.md, "Agent computers", "Watching and taking
 // over"), as desktop/src/model/computer.rs works it out: how it is, as `computer.state`
 // says it; the one the sheet watches, and its screen's newest picture; and taking
 // control, giving it back, and the person's taps, drags, scrolls and keys

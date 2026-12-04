@@ -1,6 +1,6 @@
 module core.asks
 
-// What an approval asks, as a few lines a person reads (PLAN.md, "Cards in the
+// What an approval asks, as a few lines a person reads (docs/agents-that-do-things.md, "Cards in the
 // chat"): the apps draw an approval's call from this rather than from its JSON,
 // so the desktop and the phone show the same. `shown` takes an approval.needed
 // event and gives
@@ -508,7 +508,7 @@ fn reason_of(given: LinkedMap<String, Json>) -> (String, String) {
 pub fn shown(e: Json) -> Json {
     let kind = str_at(e.copy(), "tool") ?? String()
     let asked = str_at(e.copy(), "title") ?? String()
-    // The first use of a secret somewhere new (PLAN.md, "Secrets"): the call it goes
+    // The first use of a secret somewhere new (docs/agents-that-do-things.md, "Secrets"): the call it goes
     // into is all the card shows, with the secret named in it, never its value.
     let secret = at(e.copy(), "secret")
     if let call = str_at(secret.copy(), "call") {

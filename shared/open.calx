@@ -1,6 +1,6 @@
 module shared.open
 
-// Links that open a chat in loom (PLAN.md, "Chat apps"): an agent's post on
+// Links that open a chat in loom (docs/integrations.md, "Chat apps"): an agent's post on
 // Discord links through loom.rip, whose page hands `loom://chat/...` to the app.
 // The instance writes them, and the core says which instance it's connected to,
 // so the app opens the link on the server it's for.

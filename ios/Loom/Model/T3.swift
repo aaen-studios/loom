@@ -1,6 +1,6 @@
 import Foundation
 
-// T3 Code's threads in the chat (PLAN.md, "T3 threads"), as desktop/src/model/t3.rs has
+// T3 Code's threads in the chat (docs/integrations.md, "T3 threads"), as desktop/src/model/t3.rs has
 // them: a thread a message names, or one an agent's T3 tool call started, as the instance
 // keeps it on the message (`threads`), and what its card shows (LOO-435): a band across
 // its top with where it is in words, its run, its steps and its time; T3's mark and its
@@ -326,7 +326,7 @@ func effortLabel(_ e: String) -> String {
     }
 }
 
-/// The start sheet (PLAN.md, "T3 threads"): Server when the person has several, Project,
+/// The start sheet (docs/integrations.md, "T3 threads"): Server when the person has several, Project,
 /// Model, Effort and Task, and Start.
 struct StartForm: Equatable, Sendable {
     var servers: [String] = []
@@ -434,7 +434,7 @@ struct T3State {
 }
 
 extension Model {
-    /// The frames the T3 cards need (PLAN.md, "T3 threads"): which messages of the shown
+    /// The frames the T3 cards need (docs/integrations.md, "T3 threads"): which messages of the shown
     /// chat have threads, so the instance follows those still going, said again when they
     /// change and after the app catches up.
     func t3Fetches() -> [JSON] {

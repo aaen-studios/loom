@@ -1,4 +1,4 @@
-//! Live mode in the desktop's model (PLAN.md, "Live mode"): what `core.live` says, kept
+//! Live mode in the desktop's model (docs/voice.md, "Live mode"): what `core.live` says, kept
 //! for the view that takes the chat's place while it runs, and the frames its buttons
 //! send. The core does the listening, the turn-taking and the speaking; this keeps what
 //! plays and works out from it, by the clock, which of its words are said and how far

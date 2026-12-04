@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import UserNotifications
 
-/// loom's sounds on the phone (PLAN.md, "Sounds"): the prefs as Settings → Sounds keeps
+/// loom's sounds on the phone (docs/notifications.md, "Sounds"): the prefs as Settings → Sounds keeps
 /// them, which the core decides every sound by (`app.sounds`, shared/sounds.calx), and
 /// playing what the core says (`core.sound`) or naming it in a notification.
 struct SoundPrefs: Equatable {

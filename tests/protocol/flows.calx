@@ -1,6 +1,6 @@
 module tests.protocol.flows
 
-// Routine flows (PLAN.md, "Routine flows"). A routine's answer goes on to
+// Routine flows (docs/routines.md, "Routine flows"). A routine's answer goes on to
 // other agents, step by step: each step is a quiet turn in its agent's chat,
 // which leaves nothing there, and the agent is told what the steps it comes
 // after answered, while the routine's runs keep what each step answered. A

@@ -1,6 +1,6 @@
 module tests.protocol.rooms_restart
 
-// A group chat after a restart (PLAN.md, "Group chats"): when one of the
+// A group chat after a restart (docs/chat.md, "Group chats"): when one of the
 // person's apps connects, the router's program starts and readies a session,
 // so the first pick doesn't wait for it; and a member whose session there
 // can't be picked up again goes on in a fresh one of its own, given its part

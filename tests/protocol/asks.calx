@@ -1,6 +1,6 @@
 module tests.protocol.asks
 
-// Agents talking to agents have limits (PLAN.md): an ask can say what the
+// Agents talking to agents have limits (docs/agents-that-do-things.md): an ask can say what the
 // task is, its bounds and what a good answer looks like, each under its own
 // heading. An agent that was asked can ask others, at most four deep, and
 // never back to one already in the chain, so asks can't loop. Once a chain

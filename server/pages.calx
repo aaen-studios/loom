@@ -1,6 +1,6 @@
 module server.pages
 
-// An agent's page as the chat shows it (PLAN.md, "Pages in the chat"): its HTML with
+// An agent's page as the chat shows it (docs/agents-that-do-things.md, "Pages in the chat"): its HTML with
 // loom's theme put in first, so a page with no CSS of its own looks like loom, in the
 // light or the dark as the app is. The theme is CSS variables (server/page_theme.calx,
 // from design/tokens.toml), light unless the system is dark, and as the app sets

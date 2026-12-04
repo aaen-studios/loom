@@ -486,7 +486,7 @@ struct Picked {
     agent: bool,
 }
 
-/// The Pinned popover while it's open (PLAN.md, "Pinned messages").
+/// The Pinned popover while it's open (docs/chat.md, "Pinned messages").
 #[derive(Clone, Default)]
 struct PinsPop {
     /// The conversation it opened on.
@@ -540,7 +540,7 @@ const PIN_ROOM: i32 = 248;
 /// then, for the popover to open centred under it.
 type PinAt = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
 
-/// The composer's + menu while it's open (PLAN.md, "The composer's + menu").
+/// The composer's + menu while it's open (docs/chat.md, "The composer's + menu").
 #[derive(Clone, Default)]
 struct PlusMenu {
     /// The row lit in the menu, by its place among the menu's rows, all groups counted.
@@ -630,7 +630,7 @@ pub struct Loom {
     /// The message a quote jumps to, once the chat has reached back to it.
     jumping: Option<String>,
     /// The Pinned popover while it's open, when a click outside last closed it, how far
-    /// its list is scrolled, and the keys it takes while it's open (PLAN.md, "Pinned
+    /// its list is scrolled, and the keys it takes while it's open (docs/chat.md, "Pinned
     /// messages").
     pins: Option<PinsPop>,
     pins_closed_at: Option<Instant>,
@@ -638,7 +638,7 @@ pub struct Loom {
     pins_keys: FocusHandle,
     pins_button: PinAt,
     /// The context card under the header's ring while it shows, and when a click outside
-    /// last closed it (PLAN.md, "One endless chat").
+    /// last closed it (docs/acp.md, "One endless chat").
     context_card: Option<ContextCard>,
     context_closed_at: Option<Instant>,
     /// How tall the window was at its last draw, for the popover's most height.
@@ -741,11 +741,11 @@ pub struct Loom {
     /// file's piece as it's attached, or take one out.
     composer_edits: Vec<ComposerEdit>,
     /// The @ being typed in the composer, for its picker: where it is and what follows
-    /// it (PLAN.md, "Mentions").
+    /// it (docs/chat.md, "Mentions").
     mention: Option<(usize, String)>,
     /// Which of the @ picker's choices is lit.
     mention_lit: usize,
-    /// The suggestion row and the picker (PLAN.md, "Emoji"), the picker's search, and
+    /// The suggestion row and the picker (docs/chat.md, "Emoji"), the picker's search, and
     /// the name of one of the person's own being renamed in Settings → Emoji.
     emoji_ui: emoji_ui::EmojiUi,
     emoji_search: Entity<InputState>,
@@ -2531,7 +2531,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// Ctrl+F: the find box over the open chat, finding what it found last time again
-    /// (PLAN.md, "Finding in a chat").
+    /// (docs/chat.md, "Finding in a chat").
     fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.conversation().is_none() || self.screen != Screen::Chat {
             return;
@@ -3017,7 +3017,7 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    // --- Servers (PLAN.md, "Several servers in one app") ---
+    // --- Servers (docs/architecture.md, "Several servers in one app") ---
 
     /// Brings in what the servers away said. Gives whether the window should redraw.
     fn pump_away(&mut self) -> bool {
@@ -5325,7 +5325,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// For an owner or admin: how full the server's disk is, and Free up space, which
-    /// opens a popup of what it would remove (PLAN.md, "Room on the disk").
+    /// opens a popup of what it would remove (docs/updates.md, "Room on the disk").
     fn storage_group(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.model.updates.as_ref().is_some_and(|u| u.may) {
             return None;
@@ -5591,7 +5591,7 @@ ACTA_KEY=secret:ACTA_KEY",
         Some(self.group(None, vec![row.into_any_element()]))
     }
 
-    /// Scripts on the instance's computer (PLAN.md, "Scripts"): off until turned on,
+    /// Scripts on the instance's computer (docs/agents-that-do-things.md, "Scripts"): off until turned on,
     /// with a token shown once, and how to use it.
     fn scripts_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
@@ -7574,7 +7574,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// What a lead in Background mode is working on, above the composer while any of
-    /// its workers is (PLAN.md, "Background mode"): "Working on N things", which
+    /// its workers is (docs/agents.md, "Background mode"): "Working on N things", which
     /// opens to a row each, with Peek and Stop, and Stop everything.
     fn workers_view(&self, agent: &model::Agent, cx: &mut Context<Self>) -> Option<Div> {
         let workers = self.model.workers_here();
@@ -8565,7 +8565,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// A secluded agent's lock, small and quiet after its name wherever agents are listed
-    /// (PLAN.md, "Secluded agents").
+    /// (docs/agents.md, "Secluded agents").
     fn lock_mark(&self) -> Div {
         div()
             .flex_none()
@@ -10533,7 +10533,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// What's attached to the next message, over the composer's words, as the sent
-    /// message shows it (PLAN.md, "Files and images"): a picture as itself, two or more as
+    /// message shows it (docs/chat.md, "Files and images"): a picture as itself, two or more as
     /// a fan, any other file as its pill. One row, however many there are. None with
     /// nothing attached. A link is never in it: it's a piece in the words.
     fn attached_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -10764,7 +10764,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// The attached row's items in a row that scrolls a whole item at a time, so none is
-    /// ever cut at an edge (PLAN.md, "Files and images"): an item that doesn't show whole
+    /// ever cut at an edge (docs/chat.md, "Files and images"): an item that doesn't show whole
     /// is left out, and an edge with more beyond it fades and has a round ‹ or › that
     /// steps by an item. The wheel and trackpad step by items too (`model::attached`).
     fn attached_strip(&mut self, items: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
@@ -10925,7 +10925,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// The next message the chat's program suggests, in grey where the composer's words
-    /// start, with Tab's key after it (PLAN.md, "A suggested next message"). It's over
+    /// start, with Tab's key after it (docs/chat.md, "A suggested next message"). It's over
     /// the empty textarea, on one line, so nothing moves.
     fn suggestion_ghost(&self, words: String) -> impl IntoElement {
         let p = self.p;
@@ -11080,7 +11080,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// A card id the person just finished typing, for one of their boards, becomes the
-    /// card's piece, as the sent message will show it (PLAN.md, "Cards in messages").
+    /// card's piece, as the sent message will show it (docs/chat.md, "Cards in messages").
     fn track_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prefixes = self.model.board_prefixes();
         if prefixes.is_empty() {
@@ -11150,7 +11150,7 @@ ACTA_KEY=secret:ACTA_KEY",
         )
     }
 
-    /// The @ picker's choices for what's typed after the @ (PLAN.md, "Mentions").
+    /// The @ picker's choices for what's typed after the @ (docs/chat.md, "Mentions").
     fn mention_picks(&self) -> Vec<model::Pick> {
         self.mention
             .as_ref()
@@ -11337,7 +11337,7 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    // --- The composer's + menu (PLAN.md, "The composer's + menu") ---
+    // --- The composer's + menu (docs/chat.md, "The composer's + menu") ---
 
     /// Opens the + menu with its search empty and the keys in it, and asks for what it
     /// lists, fresh.
@@ -11714,7 +11714,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// What Make secluded asks before it does, in the agent menu and under the edit page's
-    /// switch: what the agent loses, then Cancel and Make secluded (PLAN.md, "Secluded
+    /// switch: what the agent loses, then Cancel and Make secluded (docs/agents.md, "Secluded
     /// agents"). It runs in a sandbox of its own from then on (LOO-462).
     fn private_confirm(
         &self,
@@ -13818,7 +13818,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .map(|a| a.name.as_str())
             .unwrap_or("the agent");
         // The next message the chat's program suggests, in the empty composer in place
-        // of what it says (PLAN.md, "A suggested next message").
+        // of what it says (docs/chat.md, "A suggested next message").
         let ghost =
             if self.composer.read(cx).value().is_empty() && self.model.attachments.is_empty() {
                 self.model.suggestion()
@@ -14484,7 +14484,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(tiles)
     }
 
-    /// The step after picking a brain that isn't signed in (PLAN.md, "Signing a brain
+    /// The step after picking a brain that isn't signed in (docs/agents-that-do-things.md, "Signing a brain
     /// in"): which account, where several are signed in here; else Sign in, which runs
     /// the program's own sign-in in the browser, with an API key as the quiet other way;
     /// then waiting on the browser, the check that it answers, and Continue. Skip for
@@ -15699,7 +15699,7 @@ ACTA_KEY=secret:ACTA_KEY",
         row.child(own_slot)
     }
 
-    /// The agent's shape (PLAN.md, "Its shape"): a button with its thread in the shape
+    /// The agent's shape (docs/architecture.md, "Its shape"): a button with its thread in the shape
     /// it has, moving as it does, which opens the shapes: the plain thread and the
     /// eight that come with loom, and under them a pad that shows its drawing, picks
     /// it with a click, and takes a new one in one stroke.
@@ -16767,7 +16767,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .soft_hover(transparent_black(), p.hover, None)
     }
 
-    /// Signs in to the person's MCP server `name` (PLAN.md, "Signing in to MCP servers"):
+    /// Signs in to the person's MCP server `name` (docs/acp.md, "Signing in to MCP servers"):
     /// a listener on loopback waits for the browser, the instance gives the server's
     /// sign-in page, which opens in the person's own browser, and what the browser brings
     /// back goes to the instance, which swaps it for tokens. The same server's core gets
@@ -18084,7 +18084,7 @@ ACTA_KEY=secret:ACTA_KEY",
         .into_any_element()
     }
 
-    /// iPhone notifications through the push relay (PLAN.md, "The push relay"): whether the
+    /// iPhone notifications through the push relay (docs/architecture.md, "The push relay"): whether the
     /// instance uses one, and for the owner, a place to turn it on or off.
     fn relay_group(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = match self.model.relay.clone() {
@@ -18708,7 +18708,7 @@ ACTA_KEY=secret:ACTA_KEY",
         self.settings_page("add-server-page", "Add a server", None, groups)
     }
 
-    /// Moving the instance (PLAN.md, "Moving an instance"): the new place's address and the
+    /// Moving the instance (docs/moving.md, "Moving an instance"): the new place's address and the
     /// code its `loom receive` printed. The apps follow by themselves once it's there.
     fn move_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
@@ -19791,7 +19791,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// brain) a row with its tile and how it's signed in, with Sign in on one that isn't,
     /// which opens in place to its accounts, its plan and, behind Advanced, the usage
     /// pool it draws from, its settings and sharing; and under them more brains, the ACP
-    /// Registry's, to install (PLAN.md, "Signing a brain in").
+    /// Registry's, to install (docs/agents-that-do-things.md, "Signing a brain in").
     fn programs_page(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut groups = Vec::new();
@@ -21429,7 +21429,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// Opens the Pinned popover under the header's pin, with the keys, or closes it
-    /// (PLAN.md, "Pinned messages").
+    /// (docs/chat.md, "Pinned messages").
     fn toggle_pins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pins.is_some() {
             self.close_pins(cx);
@@ -21472,7 +21472,7 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// The header's context ring, after the model: how full the agent's session context
     /// is, warm from 70% and red from 90%, with its card under it while the pointer is
-    /// on it, or once it's clicked (PLAN.md, "One endless chat").
+    /// on it, or once it's clicked (docs/acp.md, "One endless chat").
     fn context_ring(&mut self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let chat = self.model.conversation();
         let Some(fill) = self.model.context_shown(self.prefs.show_context) else {
@@ -21670,7 +21670,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         ),
                     }),
             )
-            // What fills it (PLAN.md, "One endless chat"): its tools' output and the
+            // What fills it (docs/acp.md, "One endless chat"): its tools' output and the
             // rest, then the person's messages that filled it most, each going to its
             // message.
             .when_some(fill.split(), |d, (tools, rest)| {
@@ -22060,7 +22060,7 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    /// The Pinned popover under the header's pin, over the chat (PLAN.md, "Pinned
+    /// The Pinned popover under the header's pin, over the chat (docs/chat.md, "Pinned
     /// messages"): the chat's pins, the newest first, each drawn as the chat draws it,
     /// under who said it and when, its words cut at about four lines with Show more. On
     /// hover or the arrow keys, Jump, Copy and Unpin; older pins come as it's scrolled.
@@ -22747,7 +22747,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// Starts a reply to the chat's message `message`, to the part `quote` when one was
-    /// selected, with the composer ready to type in (PLAN.md, "Replying to a message").
+    /// selected, with the composer ready to type in (docs/chat.md, "Replying to a message").
     fn start_reply(
         &mut self,
         message: &str,
@@ -23102,7 +23102,7 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
-    /// A press in a view the agent showed (PLAN.md, "Weft"): `reply` sends its words as
+    /// A press in a view the agent showed (docs/weft.md, "Weft"): `reply` sends its words as
     /// the person's next message, as a choice does; `open` and `copy` happen here; a
     /// filter or a sort is kept here and asks for the view's tree; the rest go to the
     /// instance.
@@ -23119,7 +23119,7 @@ ACTA_KEY=secret:ACTA_KEY",
             other => other.to_string(),
         };
         match act.action.as_str() {
-            // The view keeps it as its answer, locked (PLAN.md, "An answer stays on its
+            // The view keeps it as its answer, locked (docs/agents-that-do-things.md, "An answer stays on its
             // card"), so it isn't a message of the person's.
             "reply" => {
                 let mut about = json!({"message": message, "view": view, "node": act.node});
@@ -23559,7 +23559,7 @@ fn quoted_by(
 /// The quote over a message that replies to another, on one line: the agent's thread,
 /// who said it in their colour ("You" quiet), a picture's thumbnail or a file's icon,
 /// and what, as plain words cut with "…" (picked words in curly quotes). A click goes
-/// to the original (PLAN.md, "Replying to a message").
+/// to the original (docs/chat.md, "Replying to a message").
 fn quote_view(
     p: Palette,
     r: &model::ReplyTo,
@@ -23899,7 +23899,7 @@ fn spined_quote(p: Palette, quote: Stateful<Div>) -> Div {
         )
 }
 
-/// What's left of a deleted message (PLAN.md, "Deleting a message"): a quiet line
+/// What's left of a deleted message (docs/chat.md, "Deleting a message"): a quiet line
 /// where it was, so replies to it still make sense. The person's on their side, an
 /// agent's level with its replies' words, past where its thread would be, as someone
 /// else's on a chat app is.
@@ -23934,7 +23934,7 @@ fn deleted_mark(p: Palette, m: &Message, name: &str, scale: f32) -> Div {
         )
 }
 
-/// How many lines a long message shows before it's cut (PLAN.md, "Long messages and
+/// How many lines a long message shows before it's cut (docs/chat.md, "Long messages and
 /// tables").
 const FOLD_LINES: f32 = 10.0;
 
@@ -24605,7 +24605,7 @@ struct FanCard {
 }
 
 /// The cards behind the first in a fan of `n` pictures, the ones furthest back first, each
-/// with its picture's place in the message (PLAN.md, "Pictures"):
+/// with its picture's place in the message (docs/weft.md, "Pictures"):
 /// - two: one behind, tilted to the right;
 /// - three: one each side, apart already;
 /// - four: tight, the third behind on the left, the side a reader starts from;
@@ -24807,7 +24807,7 @@ fn picture_stack(
 }
 
 /// The pictures a reply names that are in its agent's folder or the shared one, by their
-/// thumbnails, as the chat's pictures are (PLAN.md, "Mentions"): one alone at its own
+/// thumbnails, as the chat's pictures are (docs/chat.md, "Mentions"): one alone at its own
 /// size, two or more as a fan. Clicking opens them in the viewer once the instance has
 /// kept them as the person's.
 fn named_pictures(
@@ -24944,7 +24944,7 @@ impl AttachedLayout {
 const LINK_TIP_W: f32 = 280.0;
 
 /// A link's preview, under the pointer on its piece in the composer and on it in the
-/// chat (PLAN.md, "Links in the composer"): its page's picture, when it has one, over
+/// chat (docs/chat.md, "Links in the composer"): its page's picture, when it has one, over
 /// its title and its site with the site's icon.
 #[derive(Clone)]
 struct LinkTip {
@@ -25388,7 +25388,7 @@ struct Show {
     /// id, so text measures itself again when the column changes.
     room: i32,
     /// Drawn as a pin in the Pinned popover rather than in the chat, and whether its words
-    /// are cut there at about four lines (PLAN.md, "Pinned messages").
+    /// are cut there at about four lines (docs/chat.md, "Pinned messages").
     pin: Option<bool>,
 }
 
@@ -25449,7 +25449,7 @@ fn card_shadow(p: Palette) -> Vec<BoxShadow> {
     }]
 }
 
-/// The frame every card in the chat is drawn in (PLAN.md, "Cards in the chat"): loom's
+/// The frame every card in the chat is drawn in (docs/agents-that-do-things.md, "Cards in the chat"): loom's
 /// asks and its sign-in, an MCP server an agent proposed, an agent's `show_card`, and
 /// the asks above the composer. Its head has the service's badge, the title with the
 /// agent's thread beside it while the card waits for the person, and under the title,
@@ -26150,7 +26150,7 @@ fn choice_key(i: usize) -> String {
     }
 }
 
-/// A card an agent put in its reply (PLAN.md, "Cards in the chat"), or loom's own, in
+/// A card an agent put in its reply (docs/agents-that-do-things.md, "Cards in the chat"), or loom's own, in
 /// the card frame: choices as tiles that answer, loom's sign-in and the MCP server an
 /// agent proposed, and the rest in the frame.
 #[allow(clippy::too_many_arguments)]
@@ -26191,7 +26191,7 @@ fn card_view(
 
 /// Choices: the question with the agent's thread beside it, tugging while it waits, then
 /// the answers as tiles, two to a row, each with the key that picks it. Once answered
-/// (PLAN.md, "An answer stays on its card"), the one the person picked stays marked and
+/// (docs/agents-that-do-things.md, "An answer stays on its card"), the one the person picked stays marked and
 /// the rest go quiet, or their own words show under the tiles, and the head says when.
 fn choices_card(
     p: Palette,
@@ -26341,7 +26341,7 @@ fn choices_card(
     div().max_w(px(CARD_MOST)).child(frame.draw(p, scale))
 }
 
-/// One card for every MCP server in a chat (PLAN.md, "One card for every server"), as
+/// One card for every MCP server in a chat (docs/acp.md, "One card for every server"), as
 /// Spools draws one: loom's knot tied to the server's logo by a thread that hangs slack
 /// and dashed until it's connected and runs taut in ink once it is (`link`); its name and
 /// address (`head`); what it asks for or shows (`rows`); and a foot with how it stands
@@ -26823,7 +26823,7 @@ fn spool_connect_card(
         .map(|pg| sign_in_trouble(p, scale, key, pg));
     let again = !taut && page.as_ref().is_some_and(|pg| !pg.url.is_empty());
     // Composio's apps, once it's connected: a row each, the asked-for first, with
-    // Connect, or Linked (PLAN.md, "Composio's apps").
+    // Connect, or Linked (docs/acp.md, "Composio's apps").
     let app_rows = (taut && !apps.is_empty()).then(|| {
         let shown = if *more_apps {
             apps.len()
@@ -27075,7 +27075,7 @@ fn spool_connect_card(
             )
         }
         // A key the server turned away: a new one, typed in above, or Sign in instead
-        // for a server of the person's own (PLAN.md, "A key never goes where a sign-in
+        // for a server of the person's own (docs/acp.md, "A key never goes where a sign-in
         // does").
         Foot::Failed(_) if state != "sign_in" && *rekey => {
             let instead = own.then(|| {
@@ -27159,7 +27159,7 @@ fn spool_connect_card(
 /// What an app row's Connect does, given the app's slug.
 pub(crate) type AppConnect = Rc<dyn Fn(&str, &mut App)>;
 
-/// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
+/// Composio's apps as rows, each with Connect, or Linked (docs/acp.md, "Composio's apps"):
 /// on its card and on Spools' pane. `connect` is what a row's Connect does.
 fn app_list(
     p: Palette,
@@ -27778,7 +27778,7 @@ fn form_card(
         .child(frame.action(send).draw(p, scale))
 }
 
-/// A form once sent (PLAN.md, "An answer stays on its card"): its fields as the person
+/// A form once sent (docs/agents-that-do-things.md, "An answer stays on its card"): its fields as the person
 /// filled them in, locked, the choice picked marked, and at its foot when it was sent.
 #[allow(clippy::too_many_arguments)]
 fn form_sent_card(
@@ -28227,7 +28227,7 @@ fn badge_icon(sha: &str) -> Option<String> {
 const SOURCES_HANG: f32 = 19.0;
 
 /// How wide a page or a file the agent placed beside words is at most, and how much of
-/// their bubble's inside it takes at most when that's narrower (PLAN.md, "Where things
+/// their bubble's inside it takes at most when that's narrower (docs/agents-that-do-things.md, "Where things
 /// go in a reply"); and how wide that inside is at least for it to sit beside them,
 /// rather than over them.
 const BESIDE_W: f32 = 320.0;
@@ -28312,7 +28312,7 @@ fn site_icon(p: Palette, sha: Option<&str>, size: f32) -> AnyElement {
     }
 }
 
-// --- Cards from Acta (PLAN.md, "Cards in messages") ---
+// --- Cards from Acta (docs/chat.md, "Cards in messages") ---
 
 thread_local! {
     /// The cards the messages drawn name, by id, with the palette they're drawn in, for
@@ -28360,7 +28360,7 @@ fn card_id_text(id: &str, color: Hsla) -> Div {
         .child(id.to_string())
 }
 
-/// A card's pill, in a message or the composer (PLAN.md, "Cards in messages"): its board's
+/// A card's pill, in a message or the composer (docs/chat.md, "Cards in messages"): its board's
 /// tile, its id in mono, its title cut to fit and a dot in its status's colour, on the
 /// bubble's fill with a line around it. Under the pointer its preview shows under it, and
 /// a click opens its side preview. A card that isn't there, or that the person can't see, is
@@ -28849,7 +28849,7 @@ fn composer_edit(
     }
 }
 
-/// Pastes a link as its preview (PLAN.md, "Links in the composer"): first as the
+/// Pastes a link as its preview (docs/chat.md, "Links in the composer"): first as the
 /// address, then as one piece, so Ctrl+Z right after takes it back to the address.
 fn paste_link(
     c: &mut TextareaState,
@@ -28863,7 +28863,7 @@ fn paste_link(
     let _ = c.replace_range_with_token(at..at + url.len(), InlineToken::new(id, text), window, cx);
 }
 
-/// Pastes a card's link as its pill (PLAN.md, "Cards in messages"), the way `paste_link`
+/// Pastes a card's link as its pill (docs/chat.md, "Cards in messages"), the way `paste_link`
 /// pastes a link.
 fn paste_card(
     c: &mut TextareaState,
@@ -28908,7 +28908,7 @@ struct Thumb {
     size: (u32, u32),
 }
 
-/// What's in the composer as it's sent: each mention in it as its link (PLAN.md,
+/// What's in the composer as it's sent: each mention in it as its link (docs/chat.md,
 /// "Mentions"), and an agent's name typed after @ without the picker as one too, so the
 /// person sees what they meant and the agent is told who it is. A file goes as its
 /// name, a link pasted as a preview as its address, and one written or pasted as plain
@@ -29847,7 +29847,7 @@ impl ReplyDraw<'_> {
         group.into_any_element()
     }
 
-    /// Words with pages, files or views the agent placed inside them (PLAN.md, "Where
+    /// Words with pages, files or views the agent placed inside them (docs/agents-that-do-things.md, "Where
     /// things go in a reply"): one bubble across the reply holding them all in order,
     /// each page or view in it with its own rounded corners. Its sources under it.
     fn held(&self, run: &[usize]) -> AnyElement {
@@ -29866,7 +29866,7 @@ impl ReplyDraw<'_> {
         self.wide_bubble(held, run)
     }
 
-    /// A page or a file the agent placed beside words, and those words (PLAN.md, "Where
+    /// A page or a file the agent placed beside words, and those words (docs/agents-that-do-things.md, "Where
     /// things go in a reply"): one bubble across the reply with the words and, at their
     /// right, it, BESIDE_SHARE of the bubble and BESIDE_W at most; or it over the words,
     /// where the bubble is narrower than BESIDE_LEAST, as a phone's is.
@@ -29965,7 +29965,7 @@ impl ReplyDraw<'_> {
     fn words_of(&self, i: usize) -> (Div, bool) {
         let (p, show) = (self.p, self.show);
         {
-            // What it mentions shows as the person's mentions do (PLAN.md, "Mentions").
+            // What it mentions shows as the person's mentions do (docs/chat.md, "Mentions").
             let said = model::with_reply_mentions(
                 &self.m.blocks[i].text,
                 &mention_agents(),
@@ -30041,7 +30041,7 @@ impl ReplyDraw<'_> {
         }
     }
 
-    /// The tab with a reply's sources (PLAN.md, "Links and sources"): the first three
+    /// The tab with a reply's sources (docs/chat.md, "Links and sources"): the first three
     /// sites' icons and how many there are, or the site of one alone. A click opens
     /// their list under it, a line each, which opens the page.
     fn sources_tab(&self) -> AnyElement {
@@ -30418,7 +30418,7 @@ impl ReplyDraw<'_> {
         out.into_any_element()
     }
 
-    /// The turn's message_agent calls, each a line of its own under the steps (PLAN.md,
+    /// The turn's message_agent calls, each a line of its own under the steps (docs/agents.md,
     /// "Agents talk to each other").
     fn ask_lines(&self, parts: &[model::Part]) -> Vec<AnyElement> {
         let mut asks = Vec::new();
@@ -31068,7 +31068,7 @@ fn reply(
         .filter(|b| b.kind == "text")
         .map(|b| b.text.as_str())
         .collect();
-    // The pictures it names, as the chat's pictures are, opening in the viewer (PLAN.md,
+    // The pictures it names, as the chat's pictures are, opening in the viewer (docs/chat.md,
     // "Mentions").
     let pictured: Vec<model::Mention> = m
         .mentions
@@ -31218,7 +31218,7 @@ fn ask_icon(a: &Approval) -> Ico {
     }
 }
 
-/// A question the agent waits on (PLAN.md, "Permissions"), in the card frame, as the
+/// A question the agent waits on (docs/acp.md, "Permissions"), in the card frame, as the
 /// core put the call in words (`core/asks.calx`): the services it reaches as badges,
 /// what it does in plain words with the agent's thread tugging beside it, where it goes
 /// in small mono, and what loom knows it does in a pill; then the tools it runs as
@@ -31448,7 +31448,7 @@ fn approval(
 /// How wide the held Allow is: room for "Keep holding" and "Hold to allow".
 const HOLD_WIDE: f32 = 108.0;
 
-/// Allow on a risky question (PLAN.md, "Permissions"): pressed and held, it fills from
+/// Allow on a risky question (docs/acp.md, "Permissions"): pressed and held, it fills from
 /// the left, and once it's full the question is allowed. Let go sooner, it says to hold.
 /// With `focus`, Tab reaches it, and Enter or Space held while it has the focus holds it
 /// the same way (`holds_allow`), its edge in the fill's colour to show it has the focus.
@@ -33437,7 +33437,7 @@ fn program_maker(name: &str) -> &'static str {
 enum Step {
     #[default]
     Brain,
-    /// Signing the brain in, where it isn.t (PLAN.md, "Signing a brain in").
+    /// Signing the brain in, where it isn.t (docs/agents-that-do-things.md, "Signing a brain in").
     SignIn,
     Name,
     Weaving,
@@ -33463,7 +33463,7 @@ struct Making {
     first: bool,
     /// Whether the brain picked needed signing in, so the steps show that one.
     signs_in: bool,
-    /// Whether it's made secluded (PLAN.md, "Secluded agents").
+    /// Whether it's made secluded (docs/agents.md, "Secluded agents").
     private: bool,
     /// The sidebar folder whose menu it was made from, which it's made in (#428).
     group: Option<String>,
@@ -33618,7 +33618,7 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     if let Some(locale) = person_locale() {
         config["locale"] = locale.into();
     }
-    // The newest Weft its views are drawn in (PLAN.md, "Weft"), which the core tells the
+    // The newest Weft its views are drawn in (docs/weft.md, "Weft"), which the core tells the
     // instance, so a view comes as itself rather than its picture.
     config["weft"] = crate::weft::VERSION.into();
     if !dir.is_empty() {
@@ -33980,7 +33980,7 @@ fn page_input(k: &Keystroke, prefer_character_input: bool) -> PageKey {
 gpui_kit::actions!(loom_composer, [PastePlain]);
 
 /// Ctrl+Shift+V in the composer and every field (⌘⇧V on a Mac): what's copied, as plain
-/// text, so a link stays a link's words rather than its preview (PLAN.md, "Links in the
+/// text, so a link stays a link's words rather than its preview (docs/chat.md, "Links in the
 /// composer").
 pub fn bind_composer_keys(cx: &mut App) {
     cx.bind_keys([

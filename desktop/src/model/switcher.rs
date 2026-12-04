@@ -1,4 +1,4 @@
-//! The quick switcher, Ctrl+K (PLAN.md, "Keyboard shortcuts"): what's typed finds the
+//! The quick switcher, Ctrl+K (docs/chat.md, "Keyboard shortcuts"): what's typed finds the
 //! person's agents, their chats, their apps, the settings pages and each skill, routine
 //! and secret, the app's actions and messages, each group ranked, and where each goes. Everything
 //! but messages is found here, from what the app has; messages by the instance's search

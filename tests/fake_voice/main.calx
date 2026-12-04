@@ -1,6 +1,6 @@
 module tests.fake_voice.main
 
-// Fake voice services, for testing loom's dictation and speech (PLAN.md, "Voice";
+// Fake voice services, for testing loom's dictation and speech (docs/voice.md, "Voice";
 // shared/voice.calx) without the real ones, each at the path and with the key header
 // the real one has, and answering as its docs say it answers:
 //
