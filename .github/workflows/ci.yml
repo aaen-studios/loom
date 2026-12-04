@@ -606,13 +606,12 @@ jobs:
           ls -l build/mac
 
       # The same break-out test as on Windows, with WKWebView (PLAN.md, "The panel
-      # sandbox"). macOS has no timeout command, so perl's alarm stands in.
+      # sandbox"), run from the bundle, so under the hardened runtime a release has. macOS
+      # has no timeout command, so perl's alarm stands in.
       - name: Panel break-out test
-        env:
-          PROFILE: ${{ github.event_name == 'pull_request' && 'debug' || 'release' }}
         run: |
           status=0
-          perl -e 'alarm 180; exec @ARGV' "desktop/target/$PROFILE/loom" --panel-test panel-test.json || status=$?
+          perl -e 'alarm 180; exec @ARGV' build/mac/loom.app/Contents/MacOS/loom --panel-test panel-test.json || status=$?
           cat panel-test.json || true
           exit $status
 
