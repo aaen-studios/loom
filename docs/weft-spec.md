@@ -247,6 +247,7 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 - **Flexbox and grid are CSS's**, laid out by [Taffy](https://github.com/DioxusLabs/taffy) on the desktop (as GPUI lays out everything), by the same rules in a SwiftUI `Layout` of loom's own on the iPhone, and by the browser on the web. What differs between them is only how each system measures text.
 - **A view is as tall as what's in it.** It never scrolls as a whole; a `scroll` inside it does. Its width is its place's ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): 708 px across the desktop's column at its usual width, 670 inside an agent's words and 320 beside them; the iPhone's column, about 350; or what it's exported at.
 - **Block boxes** stack top to bottom, as HTML's; inline text flows. A `div` with only text in it is a paragraph.
+- **Text in a row shrinks and wraps.** As in CSS, a text's least width is its widest word: in a row too narrow for it, a long text shrinks to what the row leaves it and wraps, inside its card, and a short label beside it keeps its word whole. A box of text in a row does the same. Only a single word wider than the row runs past it, as in a browser, and the lint says so; `min-w-0` on the text lets it break there.
 - **Absolute positioning** places a child against its nearest `relative` box, and `stack` puts children over each other, each filling it unless sized, which is what badges on avatars, overlays and labels on pictures need.
 - **Nothing escapes its view.** What's drawn past a view's edges is cut, and the lint says so ([The lint](#the-lint)).
 
@@ -256,6 +257,15 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 - Fonts are loom's (Geist and Geist Mono), or the system's where the person picked them. A view can't bring its own: a font is a file the apps would have to load from the view, and 14 px Geist reads as loom.
 - Emoji are drawn as the chat draws them (Twemoji).
 - Numbers that change line up with `tabular-nums`, as a dashboard needs.
+
+### Selecting and copying
+
+A view's words can be selected and copied as a message's can, so a bundle ID, a command or an SKU it shows needs no copy button.
+
+- **On the desktop and the web** a drag selects them, on into the words around them, and Ctrl+C (⌘C) copies them. On the desktop a right click on a selection gives the message menu's actions on it, Copy among them.
+- **On the iPhone** a long press on a text or a code block lifts it with Copy, then the view's own items. SwiftUI's text can't select part of itself, so Copy takes the whole text. In a node with a context menu of its own, a long press opens that menu instead.
+- **A control's words stay the control's.** The words of a button, a box with an action, a field, a check box, a menu that opens on a press, a box that takes files, a table's head cell that sorts, and anything that drags or sits in a sortable, don't start a selection, so a press or a drag there does what it did.
+- **A copy is plain text only**: the words as they show, with no HTML, rich text or styling, no hidden words or labels, no icon names, and no blank lines or spaces at its ends. That holds for a selection copied with the keys or a menu, a long press's Copy, `action="copy"` and a script's `act("copy", text)`.
 
 ## Drawing: SVG and canvas
 
