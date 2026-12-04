@@ -1,0 +1,87 @@
+name: full
+
+# Every job, on every platform: ci.yml with `full` (Calx on Linux, Windows and macOS,
+# the Windows, Mac and Linux apps with their release builds, the iPhone app, every
+# computer image in both runtimes, Docker, an install). Pull requests run only the fast
+# part of ci.yml, so this is where the rest is checked:
+#
+# - each night at 03:00 in Oslo, on main. A failure opens one issue labelled
+#   ci-nightly, or updates the one that's open, with the jobs that failed and the
+#   commits since the last green full run, for whoever's change it was to fix the next
+#   day; a green run closes it.
+# - by hand, on main before a release (docs/releasing.md), or on a branch to check a
+#   change to CI or the pinned Calx before it merges: gh workflow run full.yml --ref BRANCH
+#
+# release.yml won't publish a tag until a full run on its commit is green.
+
+on:
+  # 02:00 UTC is 03:00 in Oslo in winter, 04:00 in summer: GitHub's schedules are in UTC.
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  matrix:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+    # What ci.yml's jobs ask for, all reading: the credits read pull requests and issues.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+
+  # The nightly's issue: one, labelled ci-nightly, opened or updated when a run on main
+  # fails and closed when one passes. The one write this workflow has.
+  report:
+    needs: matrix
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.matrix.result }}
+          RUN: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          open="$(gh issue list --label ci-nightly --state open --limit 1 --json number -q '.[0].number // empty')"
+          if [ "$RESULT" = success ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Green again at $SHA: $URL"
+            fi
+            exit 0
+          fi
+          # The jobs that failed, and the commits since the last green full run on main.
+          failed="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- [\(.name)](\(.html_url))"')"
+          if [ -z "$failed" ]; then failed="- the run itself, before its jobs: $URL"; fi
+          green="$(gh run list --workflow full.yml --branch main --status success --limit 1 --json headSha -q '.[0].headSha // empty')"
+          if [ -n "$green" ] && [ "$green" != "$SHA" ]; then
+            commits="$(gh api "repos/$GH_REPO/compare/$green...$SHA" -q '.commits[] | "- \(.sha[0:8]) \(.commit.message | split("\n")[0])"' | tail -n 60)"
+            range="Since the last green full run ($green): https://github.com/$GH_REPO/compare/$green...$SHA"
+          else
+            commits=""
+            range="No green full run on main to compare with yet."
+          fi
+          body="$(printf 'The full run on main failed at %s: %s\n\nFailed:\n%s\n\n%s\n%s\n' "$SHA" "$URL" "$failed" "$range" "$commits")"
+          gh label create ci-nightly --color B60205 --description "The nightly full CI run failed" --force > /dev/null
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --body "$body"
+            gh issue comment "$open" --body "Failed again at $SHA: $URL"
+          else
+            gh issue create --title "The nightly full CI run fails" --label ci-nightly --body "$body"
+          fi
