@@ -1,7 +1,7 @@
 module server.mcpcall
 
 // Calling a tool of one of the person's MCP servers as the person, for the
-// instance itself rather than for an agent (PLAN.md, "Calling MCP servers as
+// instance itself rather than for an agent (docs/acp.md, "Calling MCP servers as
 // the person"): a card's title and status for a pill in the chat, and next a
 // T3 thread's state. It runs on a thread of its own, so the instance's loop
 // never waits on a server.

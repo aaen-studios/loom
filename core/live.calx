@@ -1,6 +1,6 @@
 module core.live
 
-// Live mode (PLAN.md, "Live mode"; LOO-440): talking with an agent, in place of the
+// Live mode (docs/voice.md, "Live mode"; LOO-440): talking with an agent, in place of the
 // chat. The app records the mic and plays what it's told; everything between is here.
 //
 // - **The ear.** The mic's PCM comes as it does for dictation (`voice.audio`), brought
@@ -663,7 +663,7 @@ impl Live {
     // say it on from there (`resume`). The run goes on: it's never stopped here,
     // whatever it's doing, and the person's turn goes to it as any message sent while
     // it works, which the instance lets steer it only once no tool call of its is
-    // running (PLAN.md, "Live mode").
+    // running (docs/voice.md, "Live mode").
     fn barge(mut self) {
         if self.replying() {
             // What wasn't played yet, in order: written, being written, and to write.

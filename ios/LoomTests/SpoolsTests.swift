@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// Spools on the phone (PLAN.md, "The integrations catalog"), as desktop/src/model/spools.rs's
+/// Spools on the phone (docs/acp.md, "The integrations catalog"), as desktop/src/model/spools.rs's
 /// tests have it: the catalog, Find's cards, pills and tiles, the registry's search,
 /// connecting step by step, and Installed.
 @MainActor

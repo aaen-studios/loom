@@ -1,4 +1,4 @@
-//! T3 Code's threads in the chat (PLAN.md, "T3 threads"): each thread a message names or
+//! T3 Code's threads in the chat (docs/integrations.md, "T3 threads"): each thread a message names or
 //! started, as a card (LOO-435, option C) with a band across its top saying where it is,
 //! and the panel beside the chat that starts one. `model::t3` says what each shows and
 //! what to send; this draws it, in black and white as Spools and the Acta panel are.

@@ -1,4 +1,4 @@
-//! The sidebar (PLAN.md, "The sidebar"), as the core groups it (`core/sidebar.calx`):
+//! The sidebar (docs/chat.md, "The sidebar"), as the core groups it (`core/sidebar.calx`):
 //! the pinned agents as tiles, who's waiting on the person, then one list of agents and
 //! group chats in the person's order with the folders in it, and the hidden agents. What
 //! a drag does is here too: where the dragged one lands, and what the instance is told,

@@ -1,6 +1,6 @@
 module server.servermark
 
-// A mark for a server that isn't one of Spools' (PLAN.md, "A mark for every
+// A mark for a server that isn't one of Spools' (docs/acp.md, "A mark for every
 // server"): one colour, as Spools' marks are, so a server added by hand or by
 // an agent shows on its card, its tile and its Installed row in the same black
 // and white. It comes from the server's own icon (`serverInfo.icons`, which

@@ -1,7 +1,7 @@
 module server.importer
 
 // Reading what another agent app keeps on this computer, for import.run
-// (PLAN.md, "Importing from OpenBot and Grok Bot"). Each reader gives a
+// (docs/moving.md, "Importing from OpenBot and Grok Bot"). Each reader gives a
 // bundle, the same shape for every app, which the instance writes into the
 // person's data:
 //
@@ -458,7 +458,7 @@ fn beside_chat(c: Json, chats: List<Json>) -> Json {
     return c.copy()
 }
 
-// An OpenBot schedule as loom's (PLAN.md, "Routines"), and what changed on
+// An OpenBot schedule as loom's (docs/routines.md, "Routines"), and what changed on
 // the way, or "" when nothing did. Null for none.
 pub fn schedule_of(s: Json) -> (Json, String) {
     let kind = str_at(s.copy(), "kind") ?? String()

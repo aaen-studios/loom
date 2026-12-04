@@ -1,6 +1,6 @@
 module tests.protocol.reads
 
-// What the person has read (PLAN.md, "Unread"): conversation.read keeps, with
+// What the person has read (docs/design.md, "Unread"): conversation.read keeps, with
 // the conversation, when the newest message they've read there is from, never
 // going back, and tells every device with conversation.updated. A conversation
 // lists it as `read`, so after a restart, and on another device, its dots are

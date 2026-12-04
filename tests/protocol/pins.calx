@@ -1,6 +1,6 @@
 module tests.protocol.pins
 
-// Pinned messages (PLAN.md, "Pinned messages"): a person or an agent pins a
+// Pinned messages (docs/chat.md, "Pinned messages"): a person or an agent pins a
 // message in its conversation, every device hears it as message.updated, the
 // message keeps when and by whom, and messages.pinned lists a conversation's
 // pins, the newest first. Unpinning takes it off. agent.pin pins an agent to

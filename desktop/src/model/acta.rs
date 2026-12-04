@@ -1,4 +1,4 @@
-//! Acta beside the chat (PLAN.md, "Acta beside the chat"): a card's side preview, the
+//! Acta beside the chat (docs/integrations.md, "Acta beside the chat"): a card's side preview, the
 //! form that makes a card from a message, and a board's columns and list, each in the
 //! panel on the right. The model holds what each shows, the form's defaults and checks,
 //! the board's grouping and filters, and what the person's changes send; the instance
@@ -1052,7 +1052,7 @@ impl Model {
         true
     }
 
-    // --- Following (PLAN.md, "Watching outside events") ---
+    // --- Following (docs/routines.md, "Watching outside events") ---
 
     /// What Follow on the board, or its card, is in the chat shown. None with no chat.
     fn follow_on(&self, board: &str, card: Option<&str>) -> Option<FollowOn> {

@@ -1,6 +1,6 @@
 module core.device
 
-// This device as a tool for the person's agents (PLAN.md, "Your devices"):
+// This device as a tool for the person's agents (docs/accounts.md, "Your devices"):
 // running commands, reading files and folders, and opening a file or a link,
 // on the computer the app runs on. Each tool is off until the person turns it
 // on here, to ask each time or to be allowed. The device keeps its own key,

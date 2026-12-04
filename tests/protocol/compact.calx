@@ -1,6 +1,6 @@
 module tests.protocol.compact
 
-// Compacting sooner (PLAN.md, "Compacting sooner", #429): Claude Code's program
+// Compacting sooner (docs/acp.md, "Compacting sooner", #429): Claude Code's program
 // starts with a window of 200,000 tokens, at which its sessions compact, and
 // compacts an idle one from 100,000, unless the agent has its own window
 // (`compact_at`, 0 for Claude Code's own) or the program's settings say one. A new

@@ -1,6 +1,6 @@
 module tests.protocol.tasks
 
-// Tasks (PLAN.md, "Work that waits its turn"): a long job runs in a
+// Tasks (docs/agents-that-do-things.md, "Work that waits its turn"): a long job runs in a
 // conversation of its own, so the agent's chat stays free. The person pauses,
 // resumes, cancels and retries it, an agent starts one with start_task, and
 // one that was running when the instance stopped carries on after it starts.

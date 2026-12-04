@@ -6,7 +6,7 @@ import data from '../../data/commits.json';
 import { Palette } from '../tokens';
 import { mono, ui } from '../ui/type';
 
-/** The rewrite's first day on main (PLAN.md: 0.2 replaced v0.1 from the ground up). */
+/** The rewrite's first day on main (0.2 replaced v0.1 from the ground up). */
 export const REWRITE = '2026-11-20';
 const days = (data.days as [string, number][]).filter(([d]) => d >= REWRITE);
 export const REWRITE_COMMITS = days.reduce((n, [, k]) => n + k, 0);

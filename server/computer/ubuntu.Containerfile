@@ -1,4 +1,4 @@
-# An agent's computer on Ubuntu (PLAN.md, "Agent computers", "Its system"): as
+# An agent's computer on Ubuntu (docs/computers.md, "Agent computers", "Its system"): as
 # Debian's (Containerfile), Xfce on a virtual screen with Ubuntu's look, driven
 # the same way. Ubuntu's Firefox is a snap, which can't run in a container, so
 # it's Mozilla's own package.

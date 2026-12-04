@@ -1,6 +1,6 @@
 module server.icons
 
-// An MCP server's own icon, for its badge (PLAN.md, "Cards in the chat"): the
+// An MCP server's own icon, for its badge (docs/agents-that-do-things.md, "Cards in the chat"): the
 // one its `initialize` names in `serverInfo.icons` that suits a badge best,
 // fetched with a cap on its size and its time. The instance checks it's a
 // picture and keeps it as the person's file (`files.icon_png`).

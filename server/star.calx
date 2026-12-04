@@ -1,6 +1,6 @@
 module server.star
 
-// The star card (PLAN.md, "Asking for a star"; GitHub issue #601): once a person has
+// The star card (docs/updates.md, "Asking for a star"; GitHub issue #601): once a person has
 // used loom's desktop app on DAYS days, it asks them once, in a small card at the foot of
 // the sidebar, for a star on GitHub. The instance keeps how many days that was and how
 // they answered, so it asks once across all their devices; nothing is checked on GitHub

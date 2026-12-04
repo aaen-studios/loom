@@ -1,6 +1,6 @@
 module tests.protocol.defaults
 
-// Agent defaults (PLAN.md, "Agent defaults"): what every agent of the
+// Agent defaults (docs/agents.md, "Agent defaults"): what every agent of the
 // person's follows, live, unless it sets its own. A new agent runs on the
 // default brain; an agent's sessions start on the default model and effort
 // for its program, unless it picked its own, and null goes back to the

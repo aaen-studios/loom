@@ -1,4 +1,4 @@
-//! The card loom puts in an agent's reply when it makes or changes a routine (PLAN.md,
+//! The card loom puts in an agent's reply when it makes or changes a routine (docs/routines.md,
 //! "Routines"): its name, whether it's on, where it posts, and what it will cost: when it
 //! runs, what its gate wakes its agent for and checks, and the day in a line. Open goes
 //! to its page; Test the gate runs its gate once (`routine.test`) and shows how it went

@@ -1,4 +1,4 @@
-//! The card an agent's spool_connect puts in its reply (PLAN.md, "An agent connects a
+//! The card an agent's spool_connect puts in its reply (docs/acp.md, "An agent connects a
 //! spool"): Spools' card for the entry, loom's knot tied to its logo, its name, address
 //! and the agents it's for, with Sign in. Sign in is `spool.connect`; the instance
 //! moves the card along in place, and once it waits for the sign-in, the app that sent

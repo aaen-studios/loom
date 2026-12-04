@@ -1,7 +1,7 @@
 module tests.fake_mcp.main
 
-// A fake MCP server, for testing Code Mode (PLAN.md, "Code Mode") and the
-// versions of MCP loom speaks (PLAN.md, "MCP versions") without a real one. It
+// A fake MCP server, for testing Code Mode (docs/acp.md, "Code Mode") and the
+// versions of MCP loom speaks (docs/acp.md, "MCP versions") without a real one. It
 // speaks MCP over standard input and output, one message a line, and offers
 // three tools:
 //
@@ -13,7 +13,7 @@ module tests.fake_mcp.main
 // Its serverInfo gives the icons FAKE_ICON names (`icons`).
 //
 // With FAKE_SENT set to a file, it offers `send_email {to, subject, body, cc?}`
-// too, for draft cards (PLAN.md, "Drafts"), which adds a line of JSON with what
+// too, for draft cards (docs/agents-that-do-things.md, "Drafts"), which adds a line of JSON with what
 // it was given to that file, or fails for an address with "bounce" in it.
 // With FAKE_ACCOUNTS too (`gmail_work=work@example.com,...`), it offers
 // COMPOSIO_MULTI_EXECUTE_TOOL, which runs GMAIL_GET_PROFILE and
@@ -191,7 +191,7 @@ fn picture(r: u8, g: u8, b: u8) -> List<u8> {
 }
 
 // A dark ring on a clear ground: a picture with a shape, which a server's mark
-// is made from (PLAN.md, "A mark for every server").
+// is made from (docs/acp.md, "A mark for every server").
 fn ring() -> List<u8> {
     var p = Image.new(64, 64, Kind.Rgba, Color.rgba(0, 0, 0, 0))
     for y in 0..64usize {

@@ -1,6 +1,6 @@
 module server.views
 
-// Views in the chat (PLAN.md, "Weft"; docs/weft-spec.md): native UI an agent
+// Views in the chat (docs/weft.md, "Weft"; docs/weft-spec.md): native UI an agent
 // writes in Weft and puts in its reply with show_view. The instance builds the
 // source into the tree the apps draw (shared/weft/tree.calx) and keeps it as a
 // `view` block; a view it can't build never reaches an app, and the agent is
@@ -29,7 +29,7 @@ const SOURCE_MOST: usize = 200000
 const TOLD_MOST: usize = 12
 
 // Whether Weft is on: it is unless the instance's environment has LOOM_WEFT=0
-// (PLAN.md, "Weft"), and show_view and the rest are offered only then.
+// (docs/weft.md, "Weft"), and show_view and the rest are offered only then.
 pub fn on() -> bool {
     return variable(String("LOOM_WEFT")) != some(String("0"))
 }
@@ -1290,7 +1290,7 @@ pub fn declares(view: Json, action: String) -> bool {
     return false
 }
 
-// --- Answers (PLAN.md, "An answer stays on its card") ---
+// --- Answers (docs/agents-that-do-things.md, "An answer stays on its card") ---
 
 // The node `id` in `tree`, wherever it is: in a box, a table's cell, a tab.
 pub fn node_in(tree: Json, id: String) -> Json? {

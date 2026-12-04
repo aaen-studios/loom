@@ -1,6 +1,6 @@
 module tests.protocol.prestart
 
-// An agent program starts before the first message (PLAN.md, "Agents run on
+// An agent program starts before the first message (docs/acp.md, "Agents run on
 // ACP"): when one of the person's apps connects, the program of the chat they
 // last wrote in starts, and that chat's session is readied, picked up again
 // where the program can. The message that comes after goes straight to it.

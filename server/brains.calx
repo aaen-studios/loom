@@ -1,6 +1,6 @@
 module server.brains
 
-// A backup brain (PLAN.md, "A backup brain"): an agent's second
+// A backup brain (docs/agents-that-do-things.md, "A backup brain"): an agent's second
 // program, which takes over a turn when the first one's usage runs out or it
 // doesn't start, and the summary a chat that moves to another program starts
 // with. The instance does the moving; what's here only reads JSON and text.
@@ -69,7 +69,7 @@ pub fn member_line(from: String, to: String, why: str, name: String) -> String {
 }
 
 // Loom's card under the reply where a group chat member went on on its backup
-// (PLAN.md, "A backup brain"): in group chat `room`, member `agent` (`name`) is
+// (docs/agents-that-do-things.md, "A backup brain"): in group chat `room`, member `agent` (`name`) is
 // on program `to` now, moved from `from`, with Move back while its `state` is
 // `backup`.
 pub fn member_card(id: String, room: String, agent: String, name: String, from: String, to: String) -> Json {

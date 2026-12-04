@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// An agent's computer on the phone (PLAN.md, "Agent computers", "Watching and taking
+/// An agent's computer on the phone (docs/computers.md, "Agent computers", "Watching and taking
 /// over"), as desktop/src/model/computer.rs's tests have it: how it is, the sheet's watch
 /// and pictures, and taking control.
 @MainActor

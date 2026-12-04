@@ -1,6 +1,6 @@
 import Foundation
 
-// Acta's cards in the chat (PLAN.md, "Cards in messages" and "Acta beside the chat"), as
+// Acta's cards in the chat (docs/chat.md, "Cards in messages" and "Acta beside the chat"), as
 // desktop/src/model.rs and desktop/src/model/acta.rs have them: a card a message names,
 // as the instance looked it up, and the pill its words show it as; a card pasted or typed
 // in the composer; a card's preview sheet, the form that makes a card from a message, and
@@ -711,7 +711,7 @@ extension Model {
         return ["t": "cmd", "id": JSON(id("app.card") + "#" + ref), "name": "card.preview", "args": ["ref": JSON(ref)]]
     }
 
-    /// What the cards need asked of the instance (PLAN.md, "Cards in messages"): the
+    /// What the cards need asked of the instance (docs/chat.md, "Cards in messages"): the
     /// person's boards, every 10 minutes, for the composer's typed ids; each message of
     /// the shown chat, once it shows, whose cards were looked up over 5 minutes ago, and
     /// those whose pills a change here redrew; and the person's watches, once caught up,
@@ -920,7 +920,7 @@ extension Model {
         return actaCmd("card.update", ["board": JSON(b.board), "id": JSON(id), "status": JSON(status)], .move(board: b.board, id: id))
     }
 
-    // MARK: Following (PLAN.md, "Watching outside events")
+    // MARK: Following (docs/routines.md, "Watching outside events")
 
     /// Whether the person follows the board, or its card, in the chat shown: a watch on it
     /// posts there. Nil until their watches are known, or with no chat shown.
@@ -967,7 +967,7 @@ extension Model {
         acta.watches = watches
     }
 
-    /// What `who` follows, for Following (PLAN.md, "Watching outside events"), as the
+    /// What `who` follows, for Following (docs/routines.md, "Watching outside events"), as the
     /// desktop works it out: an agent's watches are those that wake it or post in one of
     /// its chats, and a group chat's those that post in it. A routine's event is the
     /// routine's, and a watch still being made isn't one to take away yet.

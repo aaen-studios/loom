@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import Loom
 
-/// Tables and the rest of GitHub's Markdown in a message (PLAN.md, "Long messages and
+/// Tables and the rest of GitHub's Markdown in a message (docs/chat.md, "Long messages and
 /// tables"), as desktop/src/model.rs reads them (`pieces`, `table_cells`, `table_copy`).
 @MainActor @Suite struct TableTests {
     @Test func aTableIsItsHeaderItsColumnsAlignmentsAndItsRows() {

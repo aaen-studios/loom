@@ -260,7 +260,7 @@ fn css(leaves: List<Leaf>) -> String {
     return out
 }
 
-// The colours of `theme` as an agent's page has them (PLAN.md, "Pages in the chat"):
+// The colours of `theme` as an agent's page has them (docs/agents-that-do-things.md, "Pages in the chat"):
 // loom's own names, and the plain ones docs/html-design.md gives agents.
 fn page_block(leaves: List<Leaf>, theme: String, indent: String) -> String {
     var out = "{indent}color-scheme: {theme};\n"

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Emoji as the app draws them (PLAN.md, "Emoji"), as desktop/src/emoji.rs does: built-in
+/// Emoji as the app draws them (docs/chat.md, "Emoji"), as desktop/src/emoji.rs does: built-in
 /// ones with Twemoji's pictures, which scripts/ios.calx puts in an asset catalog that keeps
 /// their vectors, and the person's own from their pictures. What an emoji is called, the
 /// shortcodes and the picker come from the core (`shared/emoji.calx`); this only finds

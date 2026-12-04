@@ -1,6 +1,6 @@
 module core.voice
 
-// loom's voice on this device (PLAN.md, "Voice"): dictation and speech, run in the
+// loom's voice on this device (docs/voice.md, "Voice"): dictation and speech, run in the
 // core so the apps only record the mic, play audio and draw. The app sends the mic's
 // PCM (`voice.audio`); the core brings it to 24 kHz mono and hears it with the engine
 // the person picked, streaming it over a WebSocket to a service that writes words as
@@ -978,19 +978,46 @@ impl Voice {
     }
 }
 
-/// The words of an agent's reply to read aloud: its answer, the last of its own text,
-/// as the apps show it (PLAN.md, "It's a chat: one answer at the end").
-pub fn answer_of(message: Json) -> String {
-    var last = String()
-    if let Json.Array(blocks) = at(message, "blocks") {
-        for b in blocks {
-            if (str_at(b.copy(), "kind") ?? String()) == "text" and str_at(b.copy(), "parent") == none {
-                let t = str_at(b, "text") ?? String()
-                if t.trim().len() > 0 { last = t }
-            }
+/// The words of an agent's reply to read aloud: its own words, in order, as the apps
+/// show them once its turn is done (docs/design.md, "Words in order, steps folded"),
+/// each after the other. A sentence a call after it made its step of is left out, as
+/// the apps leave it out, unless it's the last: `said` is the calls that were (`said`,
+/// as the cache keeps them).
+pub fn answer_of(message: Json, said: List<String>) -> String {
+    var blocks = List<Json>()
+    if let Json.Array(bs) = at(message, "blocks") {
+        for b in bs {
+            if str_at(b.copy(), "parent") == none { blocks.push(b.copy()) }
         }
     }
-    return last
+    let n = blocks.len()
+    var last = n
+    for k in 0usize..n {
+        if words_in(blocks[k].copy()).len() > 0 { last = k }
+    }
+    var out = List<String>()
+    for k in 0usize..n {
+        let t = words_in(blocks[k].copy())
+        if t.len() == 0 { continue }
+        if k != last {
+            // The next block that isn't a thought: a call whose step these words were.
+            var next = k + 1
+            while next < n and str_at(blocks[next].copy(), "kind") == some(String("thought")) { next += 1 }
+            if next < n and str_at(blocks[next].copy(), "kind") == some(String("tool")) {
+                if let c = str_at(blocks[next].copy(), "call") {
+                    if said.contains(c) { continue }
+                }
+            }
+        }
+        out.push(t)
+    }
+    return out.join("\n\n")
+}
+
+// A block's words, trimmed, where it's words: "" for anything else.
+fn words_in(b: Json) -> String {
+    if str_at(b.copy(), "kind") != some(String("text")) { return String() }
+    return (str_at(b, "text") ?? String()).trim().copy()
 }
 
 /// Whether the reply in a live `message.created` event is read aloud on this device:
@@ -1024,8 +1051,12 @@ fn dictation_says_which_words_are_kept() {
 
 @test
 fn a_reply_is_read_by_its_answer() {
-    let m = parse(#"{"role":"agent","conversation":"c_1","blocks":[{"kind":"text","text":"Looking."},{"kind":"tool","call":"x"},{"kind":"text","text":"Done: **it builds**."},{"kind":"text","text":"sub","parent":"x"}]}"#)!
-    assert(answer_of(m.copy()) == "Done: **it builds**.")
+    let m = parse(#"{"role":"agent","conversation":"c_1","blocks":[{"kind":"text","text":"Back up nightly.\n\nI'll add it to the checklist. "},{"kind":"tool","call":"x"},{"kind":"text","text":"Done: **it builds**."},{"kind":"text","text":"sub","parent":"x"}]}"#)!
+    // All its own words, the subagent's left out (#573).
+    assert(answer_of(m.copy(), List<String>()) == "Back up nightly.\n\nI'll add it to the checklist.\n\nDone: **it builds**.")
+    // A sentence a call made its step of isn't read, unless it's the last words.
+    let worded = parse(#"{"role":"agent","blocks":[{"kind":"text","text":"Let me check."},{"kind":"thought","text":"Hm."},{"kind":"tool","call":"x"},{"kind":"text","text":"Now let me fix it."},{"kind":"tool","call":"y"}]}"#)!
+    assert(answer_of(worded, [String("x"), String("y")]) == "Now let me fix it.")
     let always = engines.apply(Json.Null, parse(#"{"speech":{"engine":"openai","read_aloud":"always"}}"#)!)!
     assert(reads_aloud(always.copy(), m.copy(), true, String("c_1")))
     assert(not reads_aloud(always.copy(), m.copy(), false, String("c_1")))

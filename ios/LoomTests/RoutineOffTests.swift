@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// The card a routine leaves in the chat when it turns off on its own (PLAN.md,
+/// The card a routine leaves in the chat when it turns off on its own (docs/routines.md,
 /// "Routines"), as desktop/src/model/routine_off.rs reads it: what it says, Turn on, and
 /// its states.
 @MainActor

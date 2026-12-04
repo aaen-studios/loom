@@ -27,7 +27,7 @@ struct MarkdownView: View {
     var quiet: Color?
 
     var body: some View {
-        // A message of only one to three emoji shows them big (PLAN.md, "Emoji").
+        // A message of only one to three emoji shows them big (docs/chat.md, "Emoji").
         if !live, Emoji.jumbo(text) {
             MarkdownView.text(text.trimmingCharacters(in: .whitespacesAndNewlines), links: links, side: Emoji.jumboSide)
                 .font(font)
@@ -206,7 +206,7 @@ struct MarkdownView: View {
         }
     }
 
-    /// Inline Markdown with its links and mentions as the chat shows them (PLAN.md,
+    /// Inline Markdown with its links and mentions as the chat shows them (docs/chat.md,
     /// "Links and sources" and "Mentions"), as desktop/src/model.rs's `with_link_icons`:
     /// - a link with its site's icon before it, where `links` has one;
     /// - an agent it mentions as its thread and its name in its colour, a little
@@ -214,7 +214,7 @@ struct MarkdownView: View {
     /// - a file it mentions, or one sent with it, with its icon before its name, or a
     ///   tiny copy of a picture sent with it or a reply names once it's fetched;
     /// - each emoji outside code drawn with Twemoji, `side` points square, and the
-    ///   person's own as their pictures once fetched (PLAN.md, "Emoji").
+    ///   person's own as their pictures once fetched (docs/chat.md, "Emoji").
     static func text(_ s: String, links: Inline, side: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false) -> Text {
         let emoji = Emoji.mayHave(s)
         let s = emoji ? Emoji.linkTokens(s) : s
@@ -235,7 +235,7 @@ struct MarkdownView: View {
             let first = url != last
             last = url
             let address = url.absoluteString
-            // An Acta card the message names: its pill (PLAN.md, "Cards in messages").
+            // An Acta card the message names: its pill (docs/chat.md, "Cards in messages").
             if address.hasPrefix(cardLink) {
                 guard first else { continue }
                 let id = String(address.dropFirst(cardLink.count))
@@ -449,7 +449,7 @@ extension MarkdownView {
                 i += 1
                 continue
             }
-            // A table: a header, then its divider (PLAN.md, "Long messages and tables").
+            // A table: a header, then its divider (docs/chat.md, "Long messages and tables").
             if trimmed.contains("|"), let (table, end) = MarkdownTable.at(lines, i) {
                 flush()
                 parts.append(.table(table))
@@ -598,7 +598,7 @@ struct CodeBlock: View {
     }
 }
 
-/// The small pictures of mentions (PLAN.md, "Mentions").
+/// The small pictures of mentions (docs/chat.md, "Mentions").
 enum MentionGlyph {
     /// An agent's thread in its shape, 14 by 14 points, still, as a template image to be
     /// drawn in the agent's colour, as the desktop's `mention_thread`: fitted into the box

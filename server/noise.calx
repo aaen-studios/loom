@@ -1,6 +1,6 @@
 module server.noise
 
-// The network side of an instance in the desktop app (PLAN.md, "Reaching an
+// The network side of an instance in the desktop app (docs/accounts.md, "Reaching an
 // instance in a desktop app"), once the person turns phones on. The instance
 // itself listens only on 127.0.0.1. This bridge listens on every address, on
 // a thread of its own, and takes only /ws/noise there: the Noise handshake

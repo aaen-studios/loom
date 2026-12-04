@@ -1,7 +1,7 @@
 module tests.protocol.routine_off
 
 // A routine turned off by something other than its person leaves a card in the
-// chat where it posts (PLAN.md, "Routines"): five failures in a row, with the
+// chat where it posts (docs/routines.md, "Routines"): five failures in a row, with the
 // last error, or its agent's pause_routine, with the agent's reason. The card
 // is a `loom` message with one `routine_off` card, and Turn on is routine.put
 // with `on`: the routine runs again from its next time, its failures cleared,

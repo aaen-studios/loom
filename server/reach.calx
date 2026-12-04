@@ -1,7 +1,7 @@
 module server.reach
 
 // Where loom reaches an MCP server from, and where the person's browser does
-// (PLAN.md, "Signing in to MCP servers"). Loom tries a server from the
+// (docs/acp.md, "Signing in to MCP servers"). Loom tries a server from the
 // machine it runs on, in its container when that's Docker, while the person
 // signs in to it in their browser, on their own device. So an address only
 // loom's machine reaches, such as its loopback or a Docker network's, works

@@ -1,6 +1,6 @@
 module tests.protocol.tools
 
-// Loom's own tools (PLAN.md, "Loom's own tools"): every ACP session is given
+// Loom's own tools (docs/acp.md, "Loom's own tools"): every ACP session is given
 // `loom mcp`, and the fake agent calls it as a real agent would. An agent
 // lists the tools and the agents, hands work to another agent and gets its
 // reply, edits its own instructions, makes and changes agents but never their

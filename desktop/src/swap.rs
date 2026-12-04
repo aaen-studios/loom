@@ -1,4 +1,4 @@
-//! A Mac update, put in place by the new loom itself (PLAN.md, "Updates and versions").
+//! A Mac update, put in place by the new loom itself (docs/updates.md, "Updates and versions").
 //!
 //! The core downloads the new release's `loom-mac.dmg` and checks it against the signed
 //! manifest (core/update.calx). Restarting to update, the app copies the new `loom.app`

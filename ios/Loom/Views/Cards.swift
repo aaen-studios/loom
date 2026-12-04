@@ -540,7 +540,7 @@ struct Flow: Layout {
 
 // MARK: - Agents' cards
 
-/// A card an agent put in its reply (PLAN.md, "Cards in the chat"), or loom's own: choices
+/// A card an agent put in its reply (docs/agents-that-do-things.md, "Cards in the chat"), or loom's own: choices
 /// as tiles that answer, loom's sign-in and the MCP server an agent proposed, and the rest
 /// in the card frame.
 struct CardView: View {
@@ -583,7 +583,7 @@ struct CardView: View {
 
     /// The question with the agent's thread beside it, tugging while it waits, then the
     /// answers as tiles, two to a row, which answer while `choicesLive`. Once answered
-    /// (PLAN.md, "An answer stays on its card"), the one the person picked stays marked
+    /// (docs/agents-that-do-things.md, "An answer stays on its card"), the one the person picked stays marked
     /// and the rest go quiet, or their own words show under the tiles, and the head says
     /// when.
     private var choices: some View {
@@ -855,7 +855,7 @@ struct SpanView: View {
     }
 }
 
-/// One card for every MCP server in a chat (PLAN.md, "One card for every server"), as the
+/// One card for every MCP server in a chat (docs/acp.md, "One card for every server"), as the
 /// desktop's `server_card` draws it: loom's knot tied to the server's mark by a thread that
 /// hangs slack and dashed until it's connected and runs taut in ink once it is; its name
 /// and address; what it asks for or shows; a foot with how it stands and its buttons; then
@@ -945,7 +945,7 @@ struct ServerConnected: View {
     }
 }
 
-/// Composio's apps as rows, each with Connect, or Linked (PLAN.md, "Composio's apps"):
+/// Composio's apps as rows, each with Connect, or Linked (docs/acp.md, "Composio's apps"):
 /// on its card and on Spools' pane. `connect` is what a row's Connect does.
 struct AppRows: View {
     var apps: [SpoolApp]
@@ -1174,7 +1174,7 @@ struct SpoolConnectCard: View {
                 }
             }
             // Composio's apps, once it's connected: a row each, the asked-for first, with
-            // Connect, or Linked (PLAN.md, "Composio's apps").
+            // Connect, or Linked (docs/acp.md, "Composio's apps").
             if taut && !card.apps.isEmpty {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
                     AppRows(apps: card.moreApps ? card.apps : Array(card.apps.prefix(spoolAppsShown))) { toolkit in
@@ -1240,7 +1240,7 @@ struct SpoolConnectCard: View {
             }
             .buttonStyle(CardButtonStyle())
         // A key the server turned away: a new one, typed in above, or Sign in instead for
-        // a server of the person's own (PLAN.md, "A key never goes where a sign-in does").
+        // a server of the person's own (docs/acp.md, "A key never goes where a sign-in does").
         case .failed where card.state != "sign_in" && card.rekey:
             HStack(spacing: Tokens.Space.s) {
                 Button("Save key") { signIn() }.buttonStyle(CardButtonStyle())
@@ -1400,7 +1400,7 @@ func answerClock(_ ms: Int) -> String {
 /// `form_card`: each field under its label, text and numbers in a box, a choice as its
 /// options side by side, a toggle as a switch beside its label, then Send, which sends
 /// them as one answer. Sent, it shows the answers in its fields, locked, and when
-/// (PLAN.md, "An answer stays on its card"); once the chat has gone on without it, and
+/// (docs/agents-that-do-things.md, "An answer stays on its card"); once the chat has gone on without it, and
 /// while its reply is still being written, it's one quiet line.
 struct FormCard: View {
     @Environment(Session.self) private var session
@@ -1609,7 +1609,7 @@ extension View {
 
 // MARK: - Questions
 
-/// A question the agent waits on (PLAN.md, "Permissions"), in the card frame, as the core
+/// A question the agent waits on (docs/acp.md, "Permissions"), in the card frame, as the core
 /// put the call in words (core/asks.calx): the services it reaches as badges, what it
 /// does in plain words with the agent's thread tugging beside it, where it goes in small
 /// mono, and what loom knows it does in a pill; then the tools it runs as steps, or its
@@ -1715,7 +1715,7 @@ struct ApprovalCard: View {
     }
 }
 
-/// Allow on a risky question (PLAN.md, "Permissions"), as the desktop's `hold_button`:
+/// Allow on a risky question (docs/acp.md, "Permissions"), as the desktop's `hold_button`:
 /// pressed and held, it fills from its leading edge, and once it's full (`holdTime`) the
 /// question is allowed. Let go sooner, it says to hold.
 struct HoldButton: View {

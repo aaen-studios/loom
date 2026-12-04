@@ -1,6 +1,6 @@
 module tests.protocol.queue
 
-// The queue (PLAN.md, "Work that waits its turn"): a message to an agent
+// The queue (docs/agents-that-do-things.md, "Work that waits its turn"): a message to an agent
 // that's still answering waits in its conversation's queue, which the person
 // reorders, edits and drops from, and goes once the agent is free. Steering
 // stops the running turn and sends the message at once. A turn the person

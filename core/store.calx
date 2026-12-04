@@ -1,6 +1,6 @@
 module core.store
 
-// The iPhone app's updates (PLAN.md, "Updates and versions"). The app updates
+// The iPhone app's updates (docs/updates.md, "Updates and versions"). The app updates
 // through the App Store, not loom's releases, so the core asks the App Store which
 // version it has (`itunes.apple.com/lookup`) ten seconds after it starts, then every
 // six hours while the app runs and when it comes back after that long. It tells the

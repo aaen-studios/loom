@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// A watch's lines in a chat (PLAN.md, "Watching outside events"), as
+/// A watch's lines in a chat (docs/routines.md, "Watching outside events"), as
 /// desktop/src/model/watch.rs reads them: which mark, the words, which show, and which
 /// stack tight.
 @MainActor

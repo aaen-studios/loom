@@ -57,7 +57,7 @@ struct EmojiReplace: Equatable, Sendable {
     var with: String
 }
 
-/// The app's emoji (PLAN.md, "Emoji"), as desktop/src/emoji.rs's `Emojis`: the person's
+/// The app's emoji (docs/chat.md, "Emoji"), as desktop/src/emoji.rs's `Emojis`: the person's
 /// own, the suggestion row, the picker's groups and search, and where each of the
 /// person's own pictures is.
 @MainActor

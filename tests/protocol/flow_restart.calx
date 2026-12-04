@@ -1,6 +1,6 @@
 module tests.protocol.flow_restart
 
-// A routine's flow across a restart (PLAN.md, "Routine flows"): the instance
+// A routine's flow across a restart (docs/routines.md, "Routine flows"): the instance
 // keeps each running flow, and when it starts again the flow carries on. The
 // step the restart cut short goes again, and the steps after it follow.
 //

@@ -513,7 +513,7 @@ struct ChatView: View {
             }
         }
         // A card on one of the person's Acta boards, made from its words
-        // (PLAN.md, "Acta beside the chat").
+        // (docs/integrations.md, "Acta beside the chat").
         if model.hasActa && thread == nil && !m.live && !m.queued && !m.deleted && !isStartLine(m) && m.routineOff == nil && m.modelFallback == nil && m.memberBackup == nil && m.watchLine == nil {
             Button {
                 session.send(model.startCard(message: m.id, text: text))
@@ -521,7 +521,7 @@ struct ChatView: View {
                 Label("Make a card…", systemImage: "square.3.layers.3d")
             }
         }
-        // At once, leaving a mark where it was (PLAN.md, "Deleting a message").
+        // At once, leaving a mark where it was (docs/chat.md, "Deleting a message").
         if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
             Divider()
             Button(role: .destructive) {
@@ -897,7 +897,7 @@ func quotedBy(_ r: ReplyTo, model: Model) -> (String, Color) {
 /// The quote over a message that replies to another, on one line: the agent's thread, who
 /// said it in their colour ("You" quiet), a picture's thumbnail or a file's icon, and what,
 /// as plain words cut with "…" (picked words in curly quotes). A tap goes to the original
-/// (PLAN.md, "Replying to a message").
+/// (docs/chat.md, "Replying to a message").
 struct QuoteView: View {
     @Environment(Session.self) private var session
     var reply: ReplyTo
@@ -993,7 +993,7 @@ struct QuoteSpine: Shape {
 /// more with Vibrant bubbles, with its files above it. What another agent sent sits on
 /// the same side, its bubble a breath of the sender's colour, with the sender's thread
 /// and name in its colour over it.
-/// What's left of a deleted message (PLAN.md, "Deleting a message"): a quiet line where it
+/// What's left of a deleted message (docs/chat.md, "Deleting a message"): a quiet line where it
 /// was, so replies to it still make sense, on the side of who said it.
 struct DeletedMark: View {
     var message: Message
@@ -1015,7 +1015,7 @@ struct DeletedMark: View {
 
 extension View {
     /// A message's words in the chat, cut after about ten lines while `folds` says so
-    /// (PLAN.md, "Long messages and tables"); in a pin, the pin's own cut.
+    /// (docs/chat.md, "Long messages and tables"); in a pin, the pin's own cut.
     @ViewBuilder
     func foldLong(_ came: Came, key: String, pin: PinCut?) -> some View {
         if pin != nil {
@@ -1219,7 +1219,7 @@ struct Reply: View {
                 self.part(part, onTheWay: false)
             }
             // The pictures it names, as the chat's pictures are, opening in the viewer
-            // (PLAN.md, "Mentions").
+            // (docs/chat.md, "Mentions").
             let pictured = message.named.filter { $0.thumb != nil }
             if pictured.count == 1, let f = pictured[0].picture {
                 FileView(file: f, named: pictured)
@@ -1297,16 +1297,17 @@ struct Reply: View {
             block(message.blocks[i], key: "\(message.id)/\(i)")
         case .pictures(let run):
             PictureFan(files: run.compactMap { message.blocks[$0].file })
-        case .fold(let words, let icon, let working, let steps):
+        case .fold(let words, let icon, let working, let nth, let steps):
+            let key = foldKey(nth)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(foldKey), canOpen: !steps.isEmpty) {
-                    if openThoughts.contains(foldKey) { openThoughts.remove(foldKey) } else { openThoughts.insert(foldKey) }
+                Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(key), canOpen: !steps.isEmpty) {
+                    if openThoughts.contains(key) { openThoughts.remove(key) } else { openThoughts.insert(key) }
                 } steps: {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         AnyView(self.part(step, onTheWay: true))
                     }
                 }
-                // Each message_agent call, a line of its own under the steps (PLAN.md,
+                // Each message_agent call, a line of its own under the steps (docs/agents.md,
                 // "Agents talk to each other").
                 ForEach(asks(steps), id: \.self) { i in
                     if let asked = session.model.tool(message.blocks[i].call)?.asked {
@@ -1323,10 +1324,10 @@ struct Reply: View {
     }
 
     /// How wide a page or a file the agent placed beside words is at most, as on the
-    /// desktop (PLAN.md, "Where things go in a reply").
+    /// desktop (docs/agents-that-do-things.md, "Where things go in a reply").
     private let besideWidth: CGFloat = 320
 
-    /// Words with pages or files placed inside them (PLAN.md, "Where things go in a
+    /// Words with pages or files placed inside them (docs/agents-that-do-things.md, "Where things go in a
     /// reply"): one bubble the reply's width, holding them in order. Its sources under it.
     private func held(_ run: [Int]) -> some View {
         wideBubble(run) {
@@ -1334,7 +1335,7 @@ struct Reply: View {
         }
     }
 
-    /// A page or a file placed beside words, and those words (PLAN.md, "Where things go
+    /// A page or a file placed beside words, and those words (docs/agents-that-do-things.md, "Where things go
     /// in a reply"): one bubble the reply's width, it at the top, as it is on a desktop
     /// too narrow to have it beside them, and the words under it.
     private func beside(_ item: Int, _ run: [Int]) -> some View {
@@ -1423,7 +1424,9 @@ struct Reply: View {
         }
     }
 
-    private var foldKey: String { "steps/\(message.id)" }
+    /// What keeps a reply's fold open or shut: its first as `steps/ID`, as a reply's one
+    /// fold did before, and the others as `steps/ID/N`.
+    private func foldKey(_ nth: Int) -> String { nth == 0 ? "steps/\(message.id)" : "steps/\(message.id)/\(nth)" }
 
     @ViewBuilder
     private func block(_ b: Block, key: String) -> some View {
@@ -1855,7 +1858,7 @@ struct FileView: View {
 }
 
 /// A page an agent made, drawn in the message by its picture in the light or the dark,
-/// across the column and as tall as the page, never wider than it was taken (PLAN.md,
+/// across the column and as tall as the page, never wider than it was taken (docs/agents-that-do-things.md,
 /// "Pages in the chat"). Its place is kept from the picture's size while it comes.
 /// Tapping it opens the page.
 struct PagePictureView: View {
@@ -2319,7 +2322,7 @@ struct SiteIcon: View {
     }
 }
 
-/// The tab with a reply's sources (PLAN.md, "Links and sources"): the first three sites'
+/// The tab with a reply's sources (docs/chat.md, "Links and sources"): the first three sites'
 /// icons and how many there are, or the site of one alone. A tap opens their list in a
 /// sheet, a line each, which opens the page.
 struct SourcesTab: View {

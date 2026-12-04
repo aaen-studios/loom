@@ -1,4 +1,4 @@
-# An agent's computer on Fedora (PLAN.md, "Agent computers", "Its system"): as
+# An agent's computer on Fedora (docs/computers.md, "Agent computers", "Its system"): as
 # Debian's (Containerfile), Xfce on a virtual screen, as Fedora's Xfce spin has it,
 # driven the same way. Xfce's PolicyKit agent doesn't start: a container has no
 # polkit, so it put up an error at every start.

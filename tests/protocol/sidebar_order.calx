@@ -1,6 +1,6 @@
 module tests.protocol.sidebar_order
 
-// The sidebar's one list (PLAN.md, "The sidebar"): sidebar.order puts the
+// The sidebar's one list (docs/chat.md, "The sidebar"): sidebar.order puts the
 // person's agents and group chats in the order they dragged them into, each
 // keeping its place as `order`, an agent on itself and a group chat on its
 // room, so every device lists them the same; neither is a revision. A new agent

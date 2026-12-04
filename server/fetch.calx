@@ -1,6 +1,6 @@
 module server.fetch
 
-// `loom fetch`: the HTTP call fetch_with_secrets makes for an agent (PLAN.md,
+// `loom fetch`: the HTTP call fetch_with_secrets makes for an agent (docs/agents-that-do-things.md,
 // "Secrets"), run where the agent's own commands run, so it reaches only what
 // the agent could: on the instance's computer, or in the agent's sandbox. The
 // instance gives it LOOM_FETCH, the call as JSON (`url`, `method`, `headers`,

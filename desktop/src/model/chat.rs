@@ -1,4 +1,4 @@
-//! Chat apps in the app (PLAN.md, "Chat apps"; protocol.md, "Chat apps"): the person's
+//! Chat apps in the app (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"): the person's
 //! own Discord bot, connected to loom, and the places it answers in, as Settings → Chat
 //! apps shows them; and in an agent's chat, the person's own ask from Discord, the reply
 //! sent back there, and the quiet line someone else's ask leaves. The instance talks to

@@ -1,6 +1,6 @@
 module tests.weft.evals.run
 
-// Weft's eval suite (PLAN.md, "Weft"): sends a real agent the asks in
+// Weft's eval suite (docs/weft.md, "Weft"): sends a real agent the asks in
 // asks.toml, each in a chat of its own, two at once, and scores what it
 // answered: whether it showed a view where one was wanted and words where
 // they were, what the views' trees hold, their build warnings, the lint's
@@ -313,7 +313,7 @@ fn read_view(view: Json) -> (List<String>, String) {
     var kinds = List<String>()
     var words = String()
     walk(at(view.copy(), "tree"), mut kinds, mut words)
-    // A live view (PLAN.md, "Live views") keeps its badge in `live`.
+    // A live view (docs/weft.md, "Live views") keeps its badge in `live`.
     if at(view.copy(), "live") != Json.Null { kinds.push(String("live")) }
     words.push_str(str_at(view.copy(), "title") ?? String())
     if at(view.copy(), "logic") == Json.Bool(true) { kinds.push(String("logic")) }
@@ -442,7 +442,7 @@ fn warnings_of(view: Json) -> List<String> {
 fn findings_in(said: String) -> List<String> {
     var out = List<String>()
     for line in said.lines() {
-        for kind in ["overflow", "contrast", "crowding", "small"] {
+        for kind in ["overflow", "contrast", "crowding", "small", "crushed"] {
             if not line.starts_with("- {kind}:") { continue }
             // Without the note on the picture loom adds after the last.
             let end = line.find("[loom:") ?? line.len()
@@ -508,7 +508,7 @@ fn score(ask: Ask, s: Slot) -> Scored {
 }
 
 // The words of a slot's answers: in each reply, what it said after its last
-// tool call, the rest being its steps (PLAN.md, "It's a chat: one answer at
+// tool call, the rest being its steps (docs/design.md, "It's a chat: one answer at
 // the end").
 fn answer_of(messages: List<Json>) -> String {
     var out = String()

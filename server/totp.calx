@@ -1,6 +1,6 @@
 module server.totp
 
-// One-time codes from a seed the person keeps (PLAN.md, "Secrets"): TOTP, as
+// One-time codes from a seed the person keeps (docs/agents-that-do-things.md, "Secrets"): TOTP, as
 // RFC 6238 makes them and authenticator apps show them. A seed is kept as an
 // otpauth://totp/ address, as the QR code a site shows to set one up holds, or
 // as its key alone, base32, as the site shows it to type in ("JBSW Y3DP EHPK

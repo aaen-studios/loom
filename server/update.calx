@@ -1,6 +1,6 @@
 module server.update
 
-// Updating the server's own program (PLAN.md, "Updates and versions"), for
+// Updating the server's own program (docs/updates.md, "Updates and versions"), for
 // `loom update` and the instance's `instance.update`. The newest release's
 // manifest is used only once its Ed25519 signature is the release key's, and
 // its program only once its SHA-256 is the manifest's. The program goes beside
@@ -11,15 +11,21 @@ module server.update
 // loop never waits, and swaps once nothing runs. How it comes back depends on
 // how it runs (`host`): systemd starts it again, by hand it starts the new
 // program itself, and in Docker or the desktop app it doesn't update itself.
+//
+// The manifest it updated from, with its signature, stays beside the program as
+// `.release`. On a server `loom install` set up, root's command line takes the
+// same program from there at the service's next start (`follow`), once it has
+// checked that signature and the program's SHA-256 itself.
 import std.bytes
+import std.crypto.{Ed25519Key}
 import std.env
 import std.fs
 import std.hash.{sha256}
 import std.http.{Header, get}
-import std.json.{Json}
+import std.json.{Json, parse}
 import std.process.{Command, current_exe, exit}
 import std.thread.{Task}
-import shared.obj.{at, int_at, str_at}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.release.{MANIFEST, RELEASE_KEY, check_manifest, newer, signature_url}
 import shared.space.{size_text}
 import server.space
@@ -86,15 +92,30 @@ fn fetch(url: String, most: usize) -> List<u8> ! Error {
     return r.body.copy()
 }
 
+/// A manifest's exact bytes and their signature, in base64, as the release has them.
+pub struct Signed {
+    pub text: List<u8>
+    pub sig: String
+}
+
+const MANIFEST_MOST: usize = 1048576
+
 /// The newest release's manifest, once its signature is `src`'s key's.
 pub fn manifest(src: Source) -> Json ! Error {
-    let text = try fetch(src.manifest.copy(), 1048576)
+    let (m, _) = try manifest_signed(src)
+    return m
+}
+
+/// The same, with the bytes it was read from and their signature, to keep beside the
+/// program staged from it.
+pub fn manifest_signed(src: Source) -> (Json, Signed) ! Error {
+    let text = try fetch(src.manifest.copy(), MANIFEST_MOST)
     // From the release the manifest names, not through the latest link again.
     let sig = String.from_utf8(try fetch(signature_url(src.manifest.copy(), text.copy()), 4096)) ?? String()
-    let m = check_manifest(text, sig, src.key.copy()) else {
+    let m = check_manifest(text.copy(), sig.copy(), src.key.copy()) else {
         fail "the release manifest isn't signed with loom's release key, so it isn't used"
     }
-    return m
+    return (m, Signed { text: text, sig: sig })
 }
 
 /// The manifest's version.
@@ -127,19 +148,35 @@ pub fn writable(exe: String) ! Error {
     try fs.remove_file(probe)
 }
 
-/// Puts `data` beside `exe`, as `exe.new`, ready to swap in. Gives its SHA-256.
-pub fn stage(exe: String, data: List<u8>) -> String ! Error {
+/// Puts `data` beside `exe`, as `exe.new`, ready to swap in, with the manifest it came
+/// from as `exe.new.release` when there's one. Gives its SHA-256.
+pub fn stage(exe: String, data: List<u8>, release: Signed?) -> String ! Error {
     let new = "{exe}.new"
     let sha = bytes.hex(sha256(data.copy()))
     try fs.write(new.copy(), data)
     if env.os() != "windows" {
         try fs.set_mode(new, 0o755)
     }
+    // One left by an update that never went in isn't this program's.
+    let kept = "{exe}.new.release"
+    if let r = release {
+        try fs.write_text(kept, release_text(r))
+    } else if fs.exists(kept.copy()) {
+        try fs.remove_file(kept)
+    }
     return sha
 }
 
+/// A release as it's kept beside its program: the manifest's bytes in base64, so they
+/// stay exactly the ones signed, and the signature.
+pub fn release_text(r: Signed) -> String {
+    return "{Obj.new().s("manifest", bytes.base64(r.text.copy())).s("signature", r.sig.copy()).done()}\n"
+}
+
 /// Swaps the staged program in: `exe` becomes `exe.old`, and `exe.new` takes its place.
-/// A running program can be renamed on every system, though not written over.
+/// A running program can be renamed on every system, though not written over. The
+/// release staged with it becomes `exe.release`, and with none, one kept for the program
+/// before goes.
 pub fn swap(exe: String) ! Error {
     let new = "{exe}.new"
     let old = "{exe}.old"
@@ -157,6 +194,62 @@ pub fn swap(exe: String) ! Error {
             fail "the new program didn't take the old one's place: {e}"
         },
     }
+    // The program is in, so its release can only fail to follow it, which leaves
+    // root's command line where it was rather than the update undone.
+    let staged = "{exe}.new.release"
+    let kept = "{exe}.release"
+    if fs.exists(staged.copy()) {
+        if let err(e) = fs.rename(staged, kept.copy()) { eprintln("loom: the new program's release couldn't be kept beside it, as {kept}: {e}") }
+    } else if fs.exists(kept.copy()) {
+        if let err(e) = fs.remove_file(kept.copy()) { eprintln("loom: {kept}, the release of the program before, couldn't be removed: {e}") }
+    }
+}
+
+// --- Root's command line, on a server loom install set up ---
+
+/// How big a release kept beside its program may be: a manifest and its signature.
+const RELEASE_MOST: u64 = 1048576
+
+/// What `follow` did.
+pub enum Followed {
+    Nothing    // no release is kept beside the program, so there's nothing to check it by
+    Current(String)    // the release kept there is this version, no newer than the command line
+    Took(String)    // the command line is now that program, this version
+}
+
+/// Brings the program at `to`, loom `current`, up to the one at `from`, when the release
+/// kept beside `from` (`from.release`) is signed with `key`, is newer than `current`, and
+/// names exactly `from`'s bytes as this machine's program. The bytes checked are the ones
+/// written, read once into memory, so `from` changing meanwhile can't put anything else
+/// in. `to` keeps the program before as `to.old`, as `loom update` does.
+///
+/// Root runs it at each start of the service, whose user can write `from` (server/setup.calx,
+/// `unit`): so it only ever takes a release signed with loom's key, never an older one
+/// than it has, and never follows a link.
+pub fn follow(from: String, to: String, current: String, key: String) -> Followed ! Error {
+    let release = "{from}.release"
+    let found = try fs.kind(release.copy())
+    if found == none { return Followed.Nothing }
+    if found != some(fs.Kind.File) { fail "{release} isn't a file" }
+    if (try fs.metadata(release.copy())).size > RELEASE_MOST { fail "{release} is too big to be a release" }
+    let read = match parse(try fs.read_text(release.copy()) ?? String()) {
+        ok(j) => j,
+        err(_) => fail "{release} isn't a release kept by loom",
+    }
+    let text = bytes.from_base64(str_at(read.copy(), "manifest") ?? String()) ?? List<u8>()
+    let m = check_manifest(text, str_at(read, "signature") ?? String(), key) else {
+        fail "the release beside {from} isn't signed with loom's release key, so its program isn't taken"
+    }
+    let version = version_of(m.copy())
+    if not newer(version.copy(), current) { return Followed.Current(version) }
+    let want = str_at(at(m, "files").get(kind()) ?? Json.Null, "sha256") else { fail "release {version} has no program for {kind()}" }
+    if (try fs.kind(from.copy())) != some(fs.Kind.File) { fail "{from} isn't a file" }
+    if (try fs.metadata(from.copy())).size > u64(DOWNLOAD_MOST) { fail "{from} is too big to be loom" }
+    let data = try fs.read(from.copy())
+    if bytes.hex(sha256(data.copy())) != want { fail "{from} isn't the program release {version} names, so it isn't taken" }
+    _ = try stage(to.copy(), data, none)
+    try swap(to)
+    return Followed.Took(version)
 }
 
 /// The SHA-256 of the program running now, to tell after a restart whether the new
@@ -296,8 +389,8 @@ impl Task for Worker {
 }
 
 fn work(job: Job) -> Back {
-    let m = match manifest(job.source.copy()) {
-        ok(m) => m,
+    let (m, signed) = match manifest_signed(job.source.copy()) {
+        ok(got) => got,
         err(e) => return Back.Failed(String(), "{e}", job.auto),
     }
     let version = version_of(m.copy())
@@ -309,7 +402,7 @@ fn work(job: Job) -> Back {
         ok(d) => d,
         err(e) => return Back.Failed(version, "{e}", job.auto),
     }
-    return match stage(job.exe.copy(), data) {
+    return match stage(job.exe.copy(), data, some(signed)) {
         ok(sha) => Back.Staged(version, sha, job.auto),
         err(e) => Back.Failed(version, "the new program couldn't be kept beside the old one: {e}", job.auto),
     }
@@ -345,18 +438,80 @@ fn a_staged_program_takes_the_old_ones_place() {
     fs.write(exe.copy(), "old".to_bytes())!
     writable(exe.copy())!
     assert(not fs.exists("{exe}.new"))
-    let sha = stage(exe.copy(), "new".to_bytes())!
+    let sha = stage(exe.copy(), "new".to_bytes(), some(Signed { text: "manifest".to_bytes(), sig: String("c2ln") }))!
     assert(sha == bytes.hex(sha256("new".to_bytes())))
+    assert(fs.exists("{exe}.new.release"))
     swap(exe.copy())!
     assert(fs.read_text(exe.copy())! == some(String("new")))
     assert(fs.read_text("{exe}.old")! == some(String("old")))
-    assert(not fs.exists("{exe}.new"))
+    assert(not fs.exists("{exe}.new") and not fs.exists("{exe}.new.release"))
+    // Its release went with it.
+    assert(fs.read_text("{exe}.release")! == some(release_text(Signed { text: "manifest".to_bytes(), sig: String("c2ln") })))
     // A second swap with nothing staged changes nothing.
     assert(match swap(exe.copy()) {
         ok => false,
         err(_) => true,
     })
     assert(fs.read_text(exe.copy())! == some(String("new")))
+    // One staged with no release leaves none beside it, rather than the one before's.
+    _ = stage(exe.copy(), "newer".to_bytes(), none)!
+    swap(exe.copy())!
+    assert(not fs.exists("{exe}.release"))
+    fs.remove_dir_all(dir)!
+}
+
+// A release of `program` as `version`, signed with `key`, kept beside `exe` as an
+// update keeps it.
+fn kept_release(exe: String, version: str, program: List<u8>, key: Ed25519Key) ! Error {
+    let entry = Obj.new().s("sha256", bytes.hex(sha256(program))).done()
+    var files = Obj.new().done()
+    if let Json.Object(m) = mut files { m.insert(kind(), entry) }
+    let text = "{Obj.new().s("version", String(version)).j("files", files).done()}".to_bytes()
+    try fs.write_text("{exe}.release", release_text(Signed { text: text.copy(), sig: bytes.base64(key.sign(text)) }))
+}
+
+@test
+fn the_command_line_takes_only_a_signed_newer_program() {
+    let dir = fs.temp_dir()!
+    let service = "{dir}/service"
+    let line = "{dir}/line"
+    let key = Ed25519Key.generate()
+    let public = bytes.hex(key.public_key().bytes())
+    fs.write(service.copy(), "v2".to_bytes())!
+    fs.write(line.copy(), "v1".to_bytes())!
+    // Nothing kept beside it, nothing to go by.
+    assert(follow(service.copy(), line.copy(), String("1.0.0"), public.copy())! == Followed.Nothing)
+    // Signed with another key.
+    kept_release(service.copy(), "2.0.0", "v2".to_bytes(), Ed25519Key.generate())!
+    assert(match follow(service.copy(), line.copy(), String("1.0.0"), public.copy()) {
+        ok(_) => false,
+        err(e) => "{e}".contains("isn't signed"),
+    })
+    // Older than the command line, or as old.
+    kept_release(service.copy(), "1.0.0", "v2".to_bytes(), key)!
+    assert(follow(service.copy(), line.copy(), String("1.0.0"), public.copy())! == Followed.Current(String("1.0.0")))
+    // A program that isn't the one the release names.
+    kept_release(service.copy(), "2.0.0", "v3".to_bytes(), key)!
+    assert(match follow(service.copy(), line.copy(), String("1.0.0"), public.copy()) {
+        ok(_) => false,
+        err(e) => "{e}".contains("isn't the program"),
+    })
+    assert(fs.read_text(line.copy())! == some(String("v1")))
+    // The one it names, newer: taken, with the one before kept.
+    kept_release(service.copy(), "2.0.0", "v2".to_bytes(), key)!
+    assert(follow(service.copy(), line.copy(), String("1.0.0"), public.copy())! == Followed.Took(String("2.0.0")))
+    assert(fs.read_text(line.copy())! == some(String("v2")) and fs.read_text("{line}.old")! == some(String("v1")))
+    if env.os() != "windows" {
+        assert((fs.metadata(line.copy())!).mode & 0o777 == 0o755)
+        // Never through a link.
+        fs.remove_file(service.copy())!
+        fs.make_link("{dir}/elsewhere", service.copy())!
+        fs.write("{dir}/elsewhere", "v2".to_bytes())!
+        assert(match follow(service, line, String("1.0.0"), public) {
+            ok(_) => false,
+            err(e) => "{e}".contains("isn't a file"),
+        })
+    }
     fs.remove_dir_all(dir)!
 }
 

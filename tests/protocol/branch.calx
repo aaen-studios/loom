@@ -1,6 +1,6 @@
 module tests.protocol.branch
 
-// Branching a chat (PLAN.md, "Branching a chat"): conversation.branch makes a
+// Branching a chat (docs/chat.md, "Branching a chat"): conversation.branch makes a
 // conversation with the same agent that goes on from a message, marked with
 // the chat and the message it branches at. Its first turn hands the agent the
 // chat up to that message, and not after it; the chat goes on as it was.

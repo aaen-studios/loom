@@ -174,7 +174,7 @@ impl Theme {
 /// What a press in a view asks the app to do: one of the view's actions with its
 /// value, such as `reply` with the words to send, or `event`, for its logic. With the
 /// node pressed, or the form sent, and a form's values by field name, for the view to
-/// keep as its answer (PLAN.md, "An answer stays on its card").
+/// keep as its answer (docs/agents-that-do-things.md, "An answer stays on its card").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Act {
     pub action: String,

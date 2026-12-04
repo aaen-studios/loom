@@ -1,4 +1,4 @@
-//! Emoji as the app draws them (PLAN.md, "Emoji"): built-in ones with Twemoji's
+//! Emoji as the app draws them (docs/chat.md, "Emoji"): built-in ones with Twemoji's
 //! pictures, embedded from design/twemoji, and the person's own from their pictures.
 //!
 //! An SVG is rasterized at the size it's drawn, in device pixels, with GPUI's own
@@ -22,7 +22,7 @@ const SEQUENCES: &str = include_str!("../../design/twemoji/sequences.txt");
 pub const IN_TEXT: f32 = 1.25;
 /// How many of their own a person can have (protocol.md, "Emoji").
 pub const MOST: usize = 200;
-/// How big a message of only one to three emoji draws them (PLAN.md, "Emoji").
+/// How big a message of only one to three emoji draws them (docs/chat.md, "Emoji").
 pub const JUMBO: f32 = 48.0;
 
 struct Table {

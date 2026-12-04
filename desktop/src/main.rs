@@ -3,7 +3,7 @@
 
 //! loom for Windows, macOS and Linux: a GPUI window over the Calx core, which it links.
 //! The app draws screens and reaches the system; everything else is the core's
-//! (PLAN.md, "Architecture").
+//! (docs/architecture.md, "Architecture").
 
 mod app;
 mod autoscroll;

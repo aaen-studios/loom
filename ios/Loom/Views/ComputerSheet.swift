@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// An agent's computer, from the monitor in its chat's header (PLAN.md, "Agent computers",
+/// An agent's computer, from the monitor in its chat's header (docs/computers.md, "Agent computers",
 /// "Watching and taking over"), as the desktop's panel draws it (pick B): the screen first,
 /// as big as the sheet lets it be, with the controls in a pill on it. Take control at the
 /// bottom; once the person has it, a pill at the top says so, with the keyboard and Give

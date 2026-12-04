@@ -1,6 +1,6 @@
 module core.models
 
-// The voice models this device runs itself (PLAN.md, "Voice", "On the device"):
+// The voice models this device runs itself (docs/voice.md, "Voice", "On the device"):
 // Parakeet Ultra, v3 and v2 and Whisper large v3 turbo for dictation, Kokoro v1.1 and
 // v1.0, Supertonic 3 and Pocket TTS for speech (shared/voice.calx, ENGINES), and what they
 // all need, sherpa-onnx's C library for this system, and Silero's voice detector, which

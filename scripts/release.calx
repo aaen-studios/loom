@@ -1,6 +1,6 @@
 module scripts.release
 
-// Signs loom's releases (PLAN.md, "Updates and versions"). A release has a
+// Signs loom's releases (docs/updates.md, "Updates and versions"). A release has a
 // manifest.json naming each of its files with its SHA-256, and
 // manifest.json.sig, the Ed25519 signature of the manifest's exact bytes, as
 // base64. The apps and `loom update` check both before they use a file.
@@ -30,7 +30,7 @@ module scripts.release
 //         place of LOOM_RELEASE_KEY it signs with that seed instead, for trying a
 //         setup built with LOOM_SETUP_TEST_KEY set to the public key it prints.
 //     calx scripts/release.calx bridge SETUP VERSION BASE_URL OUT_DIR
-//         the way over from v0.1 (PLAN.md, "What happens to v0.1"): writes
+//         the way over from v0.1 (docs/updates.md, "What happens to v0.1"): writes
 //         OUT_DIR/update.json and the payload it names, a zip holding SETUP (the
 //         packed loom-setup.exe) as loom.exe, which v0.1's own updater swaps in and
 //         starts. v0.1 takes only a payload signed with its minisign key, so it's

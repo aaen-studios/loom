@@ -1,4 +1,4 @@
-//! The keyboard shortcuts on screen (PLAN.md, "Keyboard shortcuts"): the quick switcher,
+//! The keyboard shortcuts on screen (docs/chat.md, "Keyboard shortcuts"): the quick switcher,
 //! Ctrl+K, a wide palette in the middle of the window over a scrim, and the list of
 //! shortcuts, Ctrl+/, a narrow popup. What they find and where a row goes is the model's
 //! (`model/switcher.rs`, `model/shortcuts.rs`); this draws them and does what's picked.

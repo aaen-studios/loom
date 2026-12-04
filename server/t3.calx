@@ -1,6 +1,6 @@
 module server.t3
 
-// T3 Code's threads in loom (PLAN.md, "T3 threads"): the threads a message
+// T3 Code's threads in loom (docs/integrations.md, "T3 threads"): the threads a message
 // names, by T3's own thread links (`t3-thread://v2/ENV/THREAD`, which T3's
 // tools give and tell agents to mention a thread by) or because an agent's T3
 // tool call in that reply started one or sent it work, and a thread as T3's
@@ -473,7 +473,7 @@ pub fn projects_of(listed: Json) -> List<(String, String)> {
     return out
 }
 
-/// The person's other computers a T3 reaches (PLAN.md, "T3 Code, found on its
+/// The person's other computers a T3 reaches (docs/acp.md, "T3 Code, found on its
 /// own"), from its t3_environment_links: each one's name, its `environment`,
 /// which T3's tools take as `environmentId` to work there, and whether it
 /// answers now. One whose link has ended is left out.

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// The agents list (PLAN.md, "The sidebar"), each agent's chat, what its thread shows,
+/// The agents list (docs/chat.md, "The sidebar"), each agent's chat, what its thread shows,
 /// and the composer's @ picker, as desktop/src/model.rs has them.
 @MainActor
 @Suite struct AgentListTests {
