@@ -64,6 +64,7 @@ jobs:
               - 'core/**'
               - 'push/**'
               - 'shop/**'
+              - 'stats/**'
               - 'tests/**'
               - 'scripts/**'
               - 'design/**'
