@@ -1113,9 +1113,12 @@ pub fn loom_tools(prompt: String) -> String {
 // its answer goes on to the flow), quiet (nothing to say), failed with why, or
 // how the turn ended when it didn't end by itself. A run loom stopped because
 // it would have waited for its person's yes (`needs_yes`, #532) failed, with
-// why, however its turn ended.
+// why, however its turn ended. So did one loom stopped at its cap (`capped`,
+// #586). A run whose agent said it was quiet ends there, stopped by loom (#586),
+// so its turn ending cancelled is the quiet end it asked for.
 pub fn outcome(status: String, error: String?, mark: String, why: String, posted: bool, flow: bool) -> (String, String?) {
-    if mark == NEEDS_YES { return (String("failed"), some(why.copy())) }
+    if mark == NEEDS_YES or mark == CAPPED { return (String("failed"), some(why.copy())) }
+    if status == "cancelled" and mark == "quiet" { return outcome(String("done"), error, mark, why, posted, flow) }
     if status != "done" { return (status.copy(), error.copy()) }
     if mark == "failed" { return (String("failed"), some(why.copy())) }
     if posted { return (String("done"), none) }
@@ -1126,6 +1129,22 @@ pub fn outcome(status: String, error: String?, mark: String, why: String, posted
 // The mark of a routine's run that loom stopped, failed, because something in
 // it would have waited for its person's yes, with no one there to give it (#532).
 pub const NEEDS_YES: str = "needs_yes"
+
+// The mark of a routine's run that loom stopped, failed, because it went past
+// its cap: RUN_CALLS_MOST tool calls, or RUN_MINUTES_MOST minutes (#586). No
+// routine's run needs more, and one stuck in a loop otherwise goes on until its
+// program's provider stops it, spending its person's usage where no one sees.
+pub const CAPPED: str = "capped"
+pub const RUN_CALLS_MOST: usize = 300
+pub const RUN_MINUTES_MOST: i64 = 60
+
+// Why a routine's run that made `calls` tool calls and has gone on for
+// `minutes` is stopped, or none while it's under its cap.
+pub fn over_cap(calls: usize, minutes: i64) -> String? {
+    if calls > RUN_CALLS_MOST { return some("It made more than {RUN_CALLS_MOST} tool calls, so loom stopped it. A run that needs more is likely stuck in a loop.") }
+    if minutes >= RUN_MINUTES_MOST { return some("It ran for {RUN_MINUTES_MOST} minutes, so loom stopped it. A run that needs longer is likely stuck in a loop.") }
+    return none
+}
 
 // How long, in bytes, and in lines with something on them, an answer is when
 // it reads like a report rather than "Nothing new".
@@ -1179,7 +1198,19 @@ fn a_run_is_quiet_unless_it_posts() {
     assert(outcome(String("failed"), some(String("it crashed")), String("quiet"), String(), false, false) == (String("failed"), some(String("it crashed"))))
     assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given.copy()))
     // Stopped by loom where it would have waited for a yes: failed, with why.
-    assert(outcome(String("cancelled"), none_given, String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
+    assert(outcome(String("cancelled"), none_given.copy(), String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
+    // Said it was quiet, so loom ended its turn (#586): quiet, not cancelled.
+    assert(outcome(String("cancelled"), none_given.copy(), String("quiet"), String(), false, false) == (String("quiet"), none_given.copy()))
+    assert(outcome(String("cancelled"), none_given.copy(), String("quiet"), String(), true, false) == (String("done"), none_given.copy()))
+    // Stopped by loom at its cap: failed, with why, even after a post.
+    assert(outcome(String("cancelled"), none_given, String(CAPPED), String("too many calls"), true, false) == (String("failed"), some(String("too many calls"))))
+}
+
+@test
+fn a_run_past_its_cap_stops() {
+    assert(over_cap(RUN_CALLS_MOST, RUN_MINUTES_MOST - 1) == none)
+    assert(over_cap(RUN_CALLS_MOST + 1, 0)!.contains("more than {RUN_CALLS_MOST} tool calls"))
+    assert(over_cap(3, RUN_MINUTES_MOST)!.contains("ran for {RUN_MINUTES_MOST} minutes"))
 }
 
 @test

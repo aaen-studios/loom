@@ -5702,15 +5702,17 @@ pub enum Part {
     /// A page or a file placed `beside` words, and those words: side by side, or the
     /// page or file over them where the reply is narrow.
     Beside { item: usize, words: Vec<usize> },
-    /// The turn's steps, folded under one quiet line that opens to show them. While the
-    /// turn runs (`working`), the line is the step it's on and changes as it goes, after
-    /// its kind's icon when it's a call (`icon`), and it's there even with no steps to
-    /// open yet, with how many there have been (`count`). Once it's done, it says how many
-    /// it took.
+    /// Steps, folded under one quiet line that opens to show them. While the turn runs
+    /// (`working`), one holds them all, its line the step it's on, changing as it goes,
+    /// after its kind's icon when it's a call (`icon`), and it's there even with no steps
+    /// to open yet, with how many there have been (`count`). Once it's done, each run of
+    /// steps between its words is one, in its place, its line saying how many it took.
+    /// `nth` is which of the reply's folds it is, from 0, which keeps it open or shut.
     Fold {
         words: String,
         icon: String,
         working: bool,
+        nth: usize,
         parts: Vec<Part>,
     },
     /// A finished turn that only used tools the person's prefs hide, said in a line.
@@ -5734,7 +5736,7 @@ impl Part {
 }
 
 /// What Copy puts on the clipboard for a message: the words it shows, a paragraph each.
-/// For a reply that's its answer, not what it said on the way, folded under it. The
+/// For a reply that's its answer, all its words in order, not its steps. The
 /// person's own emoji are their `:name:`, but in code they stay as written, as copying a
 /// selection gives them (LOO-373).
 pub fn copy_text(m: &Message, tools: &Tools) -> String {
@@ -6179,12 +6181,13 @@ fn asks(text: &str) -> bool {
     text.trim_end().ends_with('?')
 }
 
-/// How a reply reads: one answer at the end, as a chat does (PLAN.md, "One answer at the
-/// end"). Its last words are the answer, wherever they came in the turn. What it said on
-/// the way there, its thoughts and its tool calls are steps, folded under one line; while
-/// it works, that line is the latest step. Cards, files, plans, notices and words that
-/// ask the person something stay in view, in their places. A turn cut short keeps all it
-/// had in view, and so does a person's message.
+/// How a reply reads, as a chat does (PLAN.md, "Words in order, steps folded"). Once its turn
+/// is done, its words are the answer, wherever they came in the turn, in the order they
+/// came: each run of steps between them (its thoughts and tool calls) folds under a line
+/// of its own, where it happened. While it works, what it said and did so far are steps,
+/// folded under one line that is the latest step. Cards, files, plans, notices and words
+/// that ask the person something stay in view, in their places. A turn cut short keeps
+/// all it had in view, and so does a person's message.
 pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     let n = m.blocks.len();
     // A subagent's calls and words are drawn inside the call that started it, not here.
@@ -6237,24 +6240,8 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     if m.role != "agent" || m.cut_short() {
         return quiet(lay_out(m, &all));
     }
-    let answer = if m.live {
-        None
-    } else {
-        (0..n).rev().find(|&i| said(i))
-    };
-    // What stays in view. While the turn runs, words that ask only count once more has
-    // come after them, so words still coming don't show and then fold away.
-    let stays = |i: usize| match m.blocks[i].kind.as_str() {
-        "text" => {
-            Some(i) == answer
-                || (m.blocks[i].answer && !m.live)
-                || (asks(&m.blocks[i].text) && (!m.live || i + 1 < n))
-        }
-        "thought" | "tool" => false,
-        _ => true,
-    };
-    let kept: Vec<usize> = all.iter().copied().filter(|&i| stays(i)).collect();
-    // Words the call after them says as its step (`Tool::said`) aren't a step of their own.
+    // Words the call after them says as its step (`Tool::said`) aren't the answer's or a
+    // step of their own.
     let worded = |i: usize| {
         m.blocks[i].kind == "text"
             && m.blocks[i + 1..]
@@ -6264,37 +6251,76 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 .and_then(|c| tools.get(c))
                 .is_some_and(|t| t.said)
     };
-    let steps: Vec<usize> = all
-        .iter()
-        .copied()
-        .filter(|&i| !stays(i) && !worded(i))
-        .collect();
-    let mut out = Vec::new();
+    // Its last words are the answer's even where a call after them said them, so a turn
+    // that ends on a call still has words.
+    let last = if m.live {
+        None
+    } else {
+        (0..n).rev().find(|&i| said(i))
+    };
+    // What stays in view. While the turn runs, words that ask only count once more has
+    // come after them, so words still coming don't show and then fold away. Once it's
+    // done, its words all do.
+    let stays = |i: usize| match m.blocks[i].kind.as_str() {
+        "text" if m.live => asks(&m.blocks[i].text) && i + 1 < n,
+        "text" => Some(i) == last || m.blocks[i].answer || !worded(i),
+        "thought" | "tool" => false,
+        _ => true,
+    };
     if m.live {
-        out.extend(lay_out(m, &kept));
+        let kept: Vec<usize> = all.iter().copied().filter(|&i| stays(i)).collect();
+        let steps: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| !stays(i) && !worded(i))
+            .collect();
+        let mut out = lay_out(m, &kept);
         let (words, icon) = working_line(m, tools);
         out.push(Part::Fold {
             words,
             icon,
             working: true,
+            nth: 0,
             parts: lay_out(m, &steps),
         });
         return out;
     }
-    if !steps.is_empty() {
-        out.push(Part::Fold {
-            words: took(steps.len()),
-            icon: String::new(),
-            working: false,
-            parts: lay_out(m, &steps),
-        });
+    // In the order it came: what stays in view, and each run of steps between, folded
+    // under its own line.
+    let mut out = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut steps: Vec<usize> = Vec::new();
+    let mut folds = 0;
+    let mut fold = |out: &mut Vec<Part>, steps: &mut Vec<usize>| {
+        if !steps.is_empty() {
+            out.push(Part::Fold {
+                words: took(steps.len()),
+                icon: String::new(),
+                working: false,
+                nth: folds,
+                parts: lay_out(m, steps),
+            });
+            folds += 1;
+            steps.clear();
+        }
+    };
+    for &i in &all {
+        if stays(i) {
+            fold(&mut out, &mut steps);
+            kept.push(i);
+        } else if !worded(i) {
+            out.extend(lay_out(m, &kept));
+            kept.clear();
+            steps.push(i);
+        }
     }
+    fold(&mut out, &mut steps);
     out.extend(lay_out(m, &kept));
     quiet(out)
 }
 
-/// How a reply reads as a pin in the Pinned popover: as in the chat, without the line its
-/// steps fold under, so the pin starts with what was said (PLAN.md, "Pinned messages").
+/// How a reply reads as a pin in the Pinned popover: as in the chat, without the lines its
+/// steps fold under, so the pin is what was said (PLAN.md, "Pinned messages").
 pub fn pin_parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     parts(m, tools, shows)
         .into_iter()
@@ -16726,12 +16752,24 @@ mod tests {
             words: words.into(),
             icon: String::new(),
             working,
+            nth: 0,
+            parts,
+        }
+    }
+
+    /// A done turn's fold of the steps that came after `nth` others.
+    fn nth_fold(words: &str, nth: usize, parts: Vec<Part>) -> Part {
+        Part::Fold {
+            words: words.into(),
+            icon: String::new(),
+            working: false,
+            nth,
             parts,
         }
     }
 
     #[test]
-    fn a_finished_turn_is_one_answer_with_its_steps_folded() {
+    fn a_finished_turn_reads_in_order_with_each_run_of_steps_folded() {
         let m = turn(
             &[
                 "text:Checking first whether there's a release.",
@@ -16744,43 +16782,83 @@ mod tests {
             false,
             "done",
         );
-        // What it said on the way folds away, and the hidden thought and tools with it.
+        // All its words are the answer; with the thought and tools hidden there are no
+        // steps between them, and they're one group.
         assert_eq!(
             parts(&m, &tools(), QUIET),
-            vec![
-                fold("Took 2 steps", false, vec![Part::Bubbles(vec![0, 3])]),
-                Part::Bubbles(vec![5]),
-            ]
+            vec![Part::Bubbles(vec![0, 3, 5])]
         );
-        // Shown, the thought and the tools are steps too, in their places.
+        // Shown, each run of steps folds where it happened, between the words.
         assert_eq!(
             parts(&m, &tools(), EVERYTHING),
             vec![
-                fold(
-                    "Took 5 steps",
-                    false,
-                    vec![
-                        Part::Bubbles(vec![0]),
-                        Part::Block(1),
-                        Part::Tools(vec![2]),
-                        Part::Bubbles(vec![3]),
-                        Part::Tools(vec![4]),
-                    ]
+                Part::Bubbles(vec![0]),
+                nth_fold(
+                    "Took 2 steps",
+                    0,
+                    vec![Part::Block(1), Part::Tools(vec![2])]
                 ),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
                 Part::Bubbles(vec![5]),
             ]
         );
         // A turn that only answered is the answer alone.
         let one = turn(&["thought:Easy.", "text:Yes."], false, "done");
         assert_eq!(parts(&one, &tools(), QUIET), vec![Part::Bubbles(vec![1])]);
+        // One that starts with its steps folds them first, as one line.
+        let first = turn(&["tool:tc_1", "tool:tc_2", "text:Found it."], false, "done");
+        assert_eq!(
+            parts(&first, &tools(), EVERYTHING),
+            vec![
+                fold("Took 2 steps", false, vec![Part::Tools(vec![0, 1])]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
         // A message kept before messages said how their turn ended reads as done.
         let old = turn(&["text:Looking.", "tool:tc_1", "text:Found it."], false, "");
         assert_eq!(
-            parts(&old, &tools(), QUIET),
+            parts(&old, &tools(), EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![2]),
             ]
+        );
+    }
+
+    /// The answer written before a call, and a line after it, are both the answer, with
+    /// the call folded between them (#573).
+    #[test]
+    fn words_before_a_tool_call_are_the_answer_too() {
+        let m = turn(
+            &[
+                "text:Back up nightly to the NAS, and weekly to B2.\n\nI'll add the restore test to your checklist.",
+                "tool:tc_1",
+                "text:I've added it to the checklist.",
+            ],
+            false,
+            "done",
+        );
+        assert_eq!(
+            parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
+        // Copy and the find box take both.
+        assert_eq!(
+            copy_text(&m, &tools()),
+            "Back up nightly to the NAS, and weekly to B2.\n\nI'll add the restore test to your checklist.\n\nI've added it to the checklist."
+        );
+        assert_eq!(
+            find_pieces(&m, &tools())
+                .iter()
+                .map(|(i, _)| *i)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
         );
     }
 
@@ -16799,10 +16877,18 @@ mod tests {
         );
         // In the chat its steps fold under a line; as a pin, the line is left out and what
         // stays in view stays.
-        assert!(matches!(parts(&m, &tools(), QUIET)[0], Part::Fold { .. }));
+        assert!(matches!(
+            parts(&m, &tools(), EVERYTHING)[1],
+            Part::Fold { .. }
+        ));
         assert_eq!(
-            pin_parts(&m, &tools(), QUIET),
-            vec![Part::Block(3), Part::Bubbles(vec![4])]
+            pin_parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Bubbles(vec![2]),
+                Part::Block(3),
+                Part::Bubbles(vec![4]),
+            ]
         );
         // A turn that only used tools still says so.
         let quiet = turn(&["tool:tc_1", "tool:tc_2"], false, "done");
@@ -16855,6 +16941,7 @@ mod tests {
             words: words.into(),
             icon: "think".into(),
             working: true,
+            nth: 0,
             parts,
         }
     }
@@ -16897,8 +16984,8 @@ mod tests {
         assert_eq!(
             parts(&m, &tools(), EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
             ]
         );
     }
@@ -16941,9 +17028,21 @@ mod tests {
         assert_eq!(
             parts(&m, &tools(), QUIET),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
                 Part::Block(1),
                 Part::Bubbles(vec![3, 5]),
+            ]
+        );
+        // A card between steps keeps its place, with a fold each side.
+        assert_eq!(
+            parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Block(1),
+                nth_fold("Took 1 step", 0, vec![Part::Tools(vec![2])]),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
+                Part::Bubbles(vec![5]),
             ]
         );
         // While it runs, the card shows, and so does a question once more came after it.
@@ -17076,6 +17175,7 @@ mod tests {
                 words: "Comparing the three cabins by price and distance…".into(),
                 icon: "script".into(),
                 working: true,
+                nth: 0,
                 parts: vec![Part::Tools(vec![0, 1])],
             }]
         );
@@ -17318,15 +17418,9 @@ mod tests {
 
     #[test]
     fn a_reply_with_nothing_placed_shows_only_its_answer() {
-        // Words it said on the way that aren't pieces of the answer fold into its steps.
+        // All its words are the answer, one group of bubbles.
         let m = turn(&["text:Looking.", "text:Here it is."], false, "done");
-        assert_eq!(
-            parts(&m, &tools(), QUIET),
-            vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
-                Part::Bubbles(vec![1]),
-            ]
-        );
+        assert_eq!(parts(&m, &tools(), QUIET), vec![Part::Bubbles(vec![0, 1])]);
     }
 
     #[test]
@@ -17458,7 +17552,10 @@ mod tests {
             false,
             "done",
         );
-        assert_eq!(copy_text(&reply, &Tools::default()), "Here it is.");
+        assert_eq!(
+            copy_text(&reply, &Tools::default()),
+            "Looking.\n\nHere it is."
+        );
         // The person's own emoji copy as their names, but in code as written, as a
         // selection copies them (LOO-373).
         let emoji = Message {
@@ -18298,16 +18395,26 @@ mod tests {
         m.take(&json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": kept("done")}));
         m.runs.clear();
         m.messages = vec![m.message_of(&kept("done"))];
+        assert_eq!(now(&m), vec![Part::Bubbles(vec![0, 2])]);
         assert_eq!(
-            now(&m),
+            parts(&m.shown()[0], &m.tools, EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![2]),
             ]
         );
-        // Stopped, it keeps both, as one group.
+        // Stopped, it keeps both, and the call between them in view.
         m.messages = vec![m.message_of(&kept("cancelled"))];
         assert_eq!(now(&m), vec![Part::Bubbles(vec![0, 2])]);
+        assert_eq!(
+            parts(&m.shown()[0], &m.tools, EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Tools(vec![1]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
     }
 
     #[test]
@@ -18527,7 +18634,7 @@ mod tests {
         place_tools(&mut old, [unplaced, tool("tc_8", "cat", 0)].iter());
         let calls: Vec<Option<&str>> = old.iter().map(|b| b.call.as_deref()).collect();
         assert_eq!(calls, [None, Some("tc_9"), Some("tc_8")]);
-        // Kept, the answer is its own bubble, out of the steps.
+        // Kept, its words are the answer, each after the steps before it.
         let kept = json!({"id": "msg_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_1", "at": 2, "status": "done", "blocks": [
             {"kind": "tool", "call": "tc_1"},
             {"kind": "thought", "text": "Five entries."},
@@ -18542,16 +18649,12 @@ mod tests {
             parts(&shown[0], &m.tools, EVERYTHING),
             vec![
                 fold(
-                    "Took 5 steps",
+                    "Took 3 steps",
                     false,
-                    vec![
-                        Part::Tools(vec![0]),
-                        Part::Block(1),
-                        Part::Tools(vec![2]),
-                        Part::Bubbles(vec![3]),
-                        Part::Tools(vec![4]),
-                    ]
+                    vec![Part::Tools(vec![0]), Part::Block(1), Part::Tools(vec![2]),]
                 ),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
                 Part::Bubbles(vec![5]),
             ]
         );

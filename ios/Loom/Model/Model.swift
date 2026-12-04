@@ -1381,7 +1381,7 @@ func stepCount(_ parts: [Part]) -> Int {
         case .words(let run), .tools(let run), .pictures(let run), .held(let run): return n + run.count
         case .beside(_, let words): return n + words.count + 1
         case .block: return n + 1
-        case .fold(_, _, _, let inner): return n + stepCount(inner)
+        case .fold(_, _, _, _, let inner): return n + stepCount(inner)
         }
     }
 }
@@ -1426,11 +1426,12 @@ enum Part: Equatable, Sendable {
     case held([Int])
     /// A page or a file placed beside words, and those words: over them, on a phone.
     case beside(item: Int, words: [Int])
-    /// The turn's steps, folded under one quiet line that opens to show them. While the
-    /// turn runs (`working`), the line is the step it's on, after its kind's icon when
-    /// it's a call (`icon`), and it's there even with no steps yet. Once it's done, it says
-    /// how many.
-    case fold(words: String, icon: String = "", working: Bool, parts: [Part])
+    /// Steps, folded under one quiet line that opens to show them. While the turn runs
+    /// (`working`), one holds them all, its line the step it's on, after its kind's icon
+    /// when it's a call (`icon`), and it's there even with no steps yet. Once it's done,
+    /// each run of steps between its words is one, in its place, saying how many. `nth`
+    /// is which of the reply's folds it is, from 0, which keeps it open or shut.
+    case fold(words: String, icon: String = "", working: Bool, nth: Int = 0, parts: [Part])
 
     /// The words in it, as desktop/src/model.rs's `Part::words`.
     func words(_ m: Message) -> [Int] {
@@ -1442,12 +1443,14 @@ enum Part: Equatable, Sendable {
     }
 }
 
-/// How a reply reads: one answer at the end (PLAN.md, "One answer at the end"), as
-/// desktop/src/model.rs's `parts` lays it out with every step shown. Its last words are
-/// the answer; what it said on the way, its thoughts and its tool calls are steps,
-/// folded under one line, which while it works is the latest step. Files, plans, notices
-/// and words that ask the person something stay in view. A turn cut short keeps all it
-/// had in view, and so does a person's message.
+/// How a reply reads, as a chat does (PLAN.md, "Words in order, steps folded"), as
+/// desktop/src/model.rs's `parts` lays it out with every step shown. Once its turn is
+/// done, its words are the answer, wherever they came, in the order they came: each run
+/// of steps between them (its thoughts and tool calls) folds under a line of its own,
+/// where it happened. While it works, what it said and did so far are steps, folded
+/// under one line that is the latest step. Files, plans, notices and words that ask the
+/// person something stay in view. A turn cut short keeps all it had in view, and so does
+/// a person's message.
 func parts(_ m: Message, tools: [Tool]) -> [Part] {
     let n = m.blocks.count
     // A subagent's calls and words aren't the reply's: the phone leaves them out.
@@ -1472,33 +1475,56 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
     }
     let all = (0..<n).filter(drawn)
     if m.role != "agent" || m.cutShort { return layOut(m, all) }
-    let answer = m.live ? nil : (0..<n).reversed().first(where: said)
-    // While the turn runs, words that ask only stay once more has come after them, so
-    // words still coming don't show and then fold away.
-    func stays(_ i: Int) -> Bool {
-        switch m.blocks[i].kind {
-        case "text": return i == answer || (m.blocks[i].answer && !m.live) || (asks(m.blocks[i].text) && (!m.live || i + 1 < n))
-        case "thought", "tool": return false
-        default: return true
-        }
-    }
-    let kept = all.filter(stays)
-    // Words the call after them says as its step (`Tool.said`) aren't a step of their own.
+    // Words the call after them says as its step (`Tool.said`) aren't the answer's or a
+    // step of their own.
     func worded(_ i: Int) -> Bool {
         guard m.blocks[i].kind == "text" else { return false }
         let next = m.blocks[(i + 1)...].first { $0.kind != "thought" && $0.parent == m.blocks[i].parent }
         guard let next, next.kind == "tool" else { return false }
         return tools.first { $0.call == next.call }?.said ?? false
     }
-    let steps = all.filter { !stays($0) && !worded($0) }
+    // Its last words are the answer's even where a call after them said them, so a turn
+    // that ends on a call still has words.
+    let last = m.live ? nil : (0..<n).reversed().first(where: said)
+    // While the turn runs, words that ask only stay once more has come after them, so
+    // words still coming don't show and then fold away. Once it's done, its words all do.
+    func stays(_ i: Int) -> Bool {
+        switch m.blocks[i].kind {
+        case "text" where m.live: return asks(m.blocks[i].text) && i + 1 < n
+        case "text": return i == last || m.blocks[i].answer || !worded(i)
+        case "thought", "tool": return false
+        default: return true
+        }
+    }
     if m.live {
+        let kept = all.filter(stays)
+        let steps = all.filter { !stays($0) && !worded($0) }
         let (words, icon) = workingLine(m, tools: tools)
         return layOut(m, kept) + [.fold(words: words, icon: icon, working: true, parts: layOut(m, steps))]
     }
+    // In the order it came: what stays in view, and each run of steps between, folded
+    // under its own line.
     var out: [Part] = []
-    if !steps.isEmpty {
-        out.append(.fold(words: tookSteps(steps.count), working: false, parts: layOut(m, steps)))
+    var kept: [Int] = []
+    var steps: [Int] = []
+    var folds = 0
+    func fold() {
+        guard !steps.isEmpty else { return }
+        out.append(.fold(words: tookSteps(steps.count), working: false, nth: folds, parts: layOut(m, steps)))
+        folds += 1
+        steps = []
     }
+    for i in all {
+        if stays(i) {
+            fold()
+            kept.append(i)
+        } else if !worded(i) {
+            out += layOut(m, kept)
+            kept = []
+            steps.append(i)
+        }
+    }
+    fold()
     return out + layOut(m, kept)
 }
 

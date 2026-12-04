@@ -25,9 +25,9 @@ fn cut(text: String, most: usize) -> String {
     return out
 }
 
-// What a message says, as its quote shows it: an agent's reply is its answer,
-// its last words (PLAN.md, "One answer at the end"), and a person's message
-// all its words. A subagent's words are never the reply's.
+// What a message says, as its quote shows it: an agent's reply its last words,
+// how it ends (PLAN.md, "Replying to a message"), and a person's message all
+// its words. A subagent's words are never the reply's.
 pub fn words_of(m: Json) -> String {
     let agent = str_at(m.copy(), "role") == some(String("agent"))
     var texts = List<String>()

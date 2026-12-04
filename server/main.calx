@@ -19,6 +19,7 @@ module server.main
 //     loom install [--domain DOMAIN] [--port N] [--no-sandboxes] [--no-tailscale] [--https-port N|auto]
 //                  [--import openbot[:USER]] [--carry-provider]   as root, on a Linux server
 //     loom update [--check]
+//     loom update --follow-service              as root, from the service's unit on a server loom install set up
 //     loom egress                              in a sandbox closed to the network, started by the instance
 //     loom version
 //
@@ -35,11 +36,12 @@ import std.http.server.{Server}
 import std.io
 import std.json.{Json, parse}
 import std.process.{Command, current_exe, exit}
+import std.sqlite.{Database, Value}
 import std.thread.{sleep}
 import shared.client
 import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.protocol
-import shared.release.{newer}
+import shared.release.{RELEASE_KEY, newer}
 import shared.weft.package as wpkg
 import shared.weft.package.{Package}
 import server.instance.{Config, EventLife, Instance, SCRIPT_GRANT_MS, account_link_code, owner_link_code}
@@ -56,7 +58,7 @@ import server.mcpregistry
 import server.importer
 import server.stage
 import server.move
-import server.store.{AcpAgent, Store, now}
+import server.store.{AcpAgent, SERVED_VERSION, Store, now}
 import server.setup
 import server.update
 
@@ -126,7 +128,10 @@ usage: loom <command>
                             what it serves: loom takes the first HTTPS port with nothing at / or /api (443, then
                             8443, 10000 and on), or --https-port N; --no-tailscale leaves it out. --import
                             openbot[:USER] stages OpenBot's data from USER (openbot) for the owner
-  update                    update this program to the newest signed release (--check: only say if there's one)
+  update                    update this program to the newest signed release (--check: only say if there's one).
+                            On a server loom install set up, the service updates its own copy, and its unit
+                            runs update --follow-service as root before each start, so this one takes the
+                            same signed release
   version                   print loom's version and the protocol versions it speaks
   mcp                       loom's own tools as an MCP server on standard input and output, which the instance starts for its agents
   tool SERVER [TOOL [JSON | KEY=VALUE ...]]
@@ -493,6 +498,9 @@ fn serve(a: Args) ! Error {
         backup.start(backup.Schedule { data: a.data.copy(), dir: dir, every_ms: a.backup_every_ms, keep: a.backups_keep, version: String(VERSION) })
     }
     println("loom: serving {a.data} at {i.url()}")
+    // A service whose unit is from before the command line followed its updates says how
+    // to have it, in its log.
+    if update.host(false) == update.Host.Systemd and setup.unit_follows() == some(false) { eprintln("loom: the loom command in {setup.BIN} doesn't follow this service's updates yet: sudo loom update sets that up, once") }
     if let code = try i.setup_code() {
         println("loom: no owner yet. Set one up with POST /api/setup and this code:")
         println("setup code: {code}")
@@ -565,11 +573,32 @@ fn main() ! Error {
         try serve(a)
         return
     }
-    // On a server loom install set up, the service updates its own copy of loom, and
-    // this one, the command line's, stays as it was until root updates it.
     if cmd != "install" and cmd != "update" {
-        if let v = service_version() {
-            if newer(v.copy(), String(VERSION)) { eprintln("loom: the service runs loom {v}, and this command is {VERSION}: sudo loom update brings it up to date") }
+        // On a server loom install set up, the service updates its own copy of loom, and
+        // this one, the command line's, follows it at the service's next start
+        // (server/setup.calx, FOLLOW). An install from before that gets it the first time
+        // root runs this, and until then the loom user is told how.
+        if setup.is_command_line() {
+            if env.is_elevated() {
+                match setup.follow_from_now() {
+                    ok(changed) => if changed { eprintln("loom: from the service's next start, this command follows each update the service takes") },
+                    err(e) => eprintln("loom: this command couldn't be set to follow the service's updates: {e}"),
+                }
+            } else if setup.unit_follows() == some(false) {
+                eprintln("loom: this command doesn't follow the service's updates yet: sudo loom update sets that up, once")
+            }
+        }
+        // One older than the instance it's pointed at doesn't change that instance's data,
+        // which may hold what it doesn't know, and only says so when it reads it. A build
+        // from source only says so either way.
+        if let (why, releases) = behind(a.copy()) {
+            let fix = if setup.is_command_line() { "sudo loom update" } else { "loom update" }
+            if releases and writes_data(a.words.copy()) {
+                let message = "{why}, so it doesn't change the instance's data: run {fix}, then this command again"
+                if a.json { println("{failure("behind", message.copy())}") } else { eprintln("loom: {message}") }
+                exit(1)
+            }
+            eprintln("loom: {why}: {fix} brings it up to date")
         }
     }
     match run(a.copy()) {
@@ -853,7 +882,14 @@ fn run(a: Args) -> Said ! Error {
             if parts[0] != "openbot" or parts.len() > 2 { fail "--import takes openbot or openbot:USER, not {a.import_from}" }
             import_user = if parts.len() == 2 { parts[1].copy() } else { String("openbot") }
         }
-        var d = try setup.install(setup.Plan { domain: a.domain.copy(), port: a.port, sandboxes: not a.no_sandboxes, tailscale: not a.no_tailscale, https_port: a.https_port, version: String(VERSION) })
+        // For loom's own tests: the service takes its updates from a test's releases, and
+        // the command line follows them, both checked with the test's key.
+        var test = String()
+        if a.release.len() > 0 {
+            if not a.fast_hashes { fail "--test-release is for loom's own tests, which give --test-fast-hashes too: it points the service at releases loom didn't sign" }
+            test = " --test-fast-hashes --test-release {a.release} {a.release_key}"
+        }
+        var d = try setup.install(setup.Plan { domain: a.domain.copy(), port: a.port, sandboxes: not a.no_sandboxes, tailscale: not a.no_tailscale, https_port: a.https_port, version: String(VERSION), test: test })
         if import_user.len() > 0 {
             let staged = try stage_into(try user_home(import_user.copy()), String(), String(setup.HOME), a.carry_provider)
             d.steps.push("staged OpenBot's data from {import_user}, which comes into the owner's account once they set up: {importer.summary(at(staged.copy(), "counts"))}")
@@ -885,6 +921,7 @@ fn run(a: Args) -> Said ! Error {
         return said("received the instance {str_at(m.copy(), "instance") ?? String()} in {a.data}. Install its ACP agents again here: {programs}. Then start it with loom serve", Obj.new().s("data", a.data.copy()).j("received", m).done())
     }
     if cmd == "update" {
+        if a.words.contains(String("--follow-service")) { return try follow_service(a) }
         return try update_self(a.words.contains(String("--check")))
     }
     if cmd == "status" {
@@ -1115,6 +1152,67 @@ fn service_version() -> String? {
     return str_at(answer, "version")
 }
 
+// The version of loom that last served the instance in `data`, as the instance keeps it
+// (server/store.calx, SERVED_VERSION), or none where there's none or it can't be read.
+// Read without opening the store, which would bring its tables up to this loom's.
+fn data_version(data: String) -> String? {
+    let path = "{data}/loom.db"
+    if not fs.exists(path.copy()) { return none }
+    let db = match Database.open_read(path) {
+        ok(d) => d,
+        err(_) => return none,
+    }
+    return match db.query_one(String("SELECT value FROM meta WHERE key = ?"), [Value.Text(String(SERVED_VERSION))]) {
+        ok(some(row)) => match row[0].copy() {
+            Value.Text(v) => some(v.copy()),
+            _ => none,
+        },
+        _ => none,
+    }
+}
+
+// Whether the command `words` changes an instance's data: in --data, or through the
+// instance for an import. A loom older than the instance doesn't, as the newer one may
+// keep what it doesn't know.
+fn writes_data(words: List<String>) -> bool {
+    if words.len() == 0 { return false }
+    let cmd = words[0].copy()
+    let sub = if words.len() > 1 { words[1].copy() } else { String() }
+    if cmd == "user" { return sub == "add" or sub == "password" }
+    if cmd == "acp" { return sub == "add" or sub == "install" or sub == "settings" }
+    return cmd == "link" or cmd == "push" or cmd == "files" or cmd == "import" or cmd == "receive"
+}
+
+// Whether it reads --data itself, writing or not.
+fn reads_data(words: List<String>) -> bool {
+    if writes_data(words.copy()) { return true }
+    let cmd = words[0].copy()
+    let sub = if words.len() > 1 { words[1].copy() } else { String() }
+    if cmd == "user" or cmd == "acp" { return sub == "list" }
+    return cmd == "status" or cmd == "export"
+}
+
+// Whether `version` is a build from source rather than a release, whose number doesn't
+// say how old its code is (as server/sandbox.calx and server/computer.calx have it).
+fn from_source(version: String) -> bool {
+    return version.len() == 0 or version.contains("-dev") or version.starts_with("0.0.0")
+}
+
+// Why this command, loom VERSION (or --test-version's, for loom's own tests), is behind
+// the instance it's pointed at: the service runs a newer loom, or for a command that reads
+// --data, a newer loom last served it. And whether both are releases, so it's sure of
+// it. None when it isn't behind.
+fn behind(a: Args) -> (String, bool)? {
+    let mine = if a.version.len() > 0 and a.fast_hashes { a.version.copy() } else { String(VERSION) }
+    if let v = service_version() {
+        if newer(v.copy(), mine.copy()) { return some(("the service runs loom {v}, and this command is {mine}", not from_source(v) and not from_source(mine))) }
+    }
+    if not reads_data(a.words.copy()) { return none }
+    let v = data_version(a.data.copy()) else return none
+    if newer(v.copy(), mine.copy()) { return some(("loom {v} last served {a.data}, and this command is {mine}", not from_source(v) and not from_source(mine))) }
+    return none
+}
+
 // Whether the files at `a` and `b` hold the same bytes.
 fn same_file(a: String, b: String) -> bool {
     let x = match fs.read(a) {
@@ -1132,19 +1230,28 @@ fn same_file(a: String, b: String) -> bool {
 // (server/update.calx, which the instance's instance.update uses too). The old
 // program stays beside it, as .old, until the next update. Run as root on a server loom
 // install set up, the service's own copy gets the same program, and one that's behind the
-// command line, newest already, gets it too. A running instance runs the new one once
-// it's restarted; the app's Update restarts it too.
+// command line, newest already, gets it too, and the service restarts to run it. An
+// instance run by hand runs the new one once it's restarted; the app's Update restarts it too.
 fn update_self(check_only: bool) -> Said ! Error {
     let manifest = try update.manifest(update.Source.official())
     let version = update.version_of(manifest.copy())
     let answer = Obj.new().s("version", String(VERSION)).s("newest", version.copy())
     let command_line = setup.is_command_line() and env.is_elevated()
+    // An install from before the command line followed the service's updates follows
+    // them from now on.
+    var follows = String()
+    if command_line and not check_only {
+        match setup.follow_from_now() {
+            ok(changed) => if changed { follows = String(" From the service's next start, this command follows each update the service takes.") },
+            err(e) => eprintln("loom: this command couldn't be set to follow the service's updates: {e}"),
+        }
+    }
     if not newer(version.copy(), String(VERSION)) {
         if command_line and not check_only and not same_file(String(setup.BIN), String(setup.SERVICE_BIN)) {
             try setup.give_service(String(setup.BIN))
-            return said("loom {VERSION} is the newest, and the service's own copy is too now; restart the service to run it: sudo systemctl restart loom", answer.b("updated", false).b("service", true).done())
+            return said("loom {VERSION} is the newest, and the service's own copy is too now{restarted_service()}{follows}", answer.b("updated", false).b("service", true).done())
         }
-        return said("loom {VERSION} is the newest", answer.b("updated", false).done())
+        return said("loom {VERSION} is the newest{if follows.len() > 0 { "." } else { "" }}{follows}", answer.b("updated", false).done())
     }
     if check_only {
         return said("loom {version} is out; this is {VERSION}. `loom update` takes it.", answer.b("updated", false).done())
@@ -1152,11 +1259,43 @@ fn update_self(check_only: bool) -> Said ! Error {
     let exe = current_exe()
     try update.writable(exe.copy())
     let data = try update.download(manifest)
-    _ = try update.stage(exe.copy(), data)
+    _ = try update.stage(exe.copy(), data, none)
     try update.swap(exe)
     if command_line {
+        // The service may have updated itself to it already: its program stays as it is,
+        // so the running service still has it.
+        if same_file(String(setup.BIN), String(setup.SERVICE_BIN)) { return said("updated loom {VERSION} to {version}, which the service runs already{if follows.len() > 0 { "." } else { "" }}{follows}", answer.b("updated", true).b("service", true).done()) }
         try setup.give_service(String(setup.BIN))
-        return said("updated loom {VERSION} to {version}, and the service's own copy; restart the service to run it: sudo systemctl restart loom", answer.b("updated", true).b("service", true).done())
+        return said("updated loom {VERSION} to {version}, and the service's own copy{restarted_service()}{follows}", answer.b("updated", true).b("service", true).done())
     }
     return said("updated loom {VERSION} to {version}; restart the instance to run it", answer.b("updated", true).done())
+}
+
+// Restarts the service, once `loom update` has put a new program in its place, and says
+// how that went, after a sentence. A service left running on the program it replaced
+// runs a file that's gone, and its agents' tools with it.
+fn restarted_service() -> String {
+    return match setup.restart_service() {
+        ok(true) => String(". The service restarted to run it."),
+        ok(false) => String(". The service isn't running; it runs the new program when it starts."),
+        err(e) => ". The service didn't restart ({e}), and runs a program that's gone until it does: sudo systemctl restart loom.",
+    }
+}
+
+// `loom update --follow-service`, which the service's unit runs as root before each start
+// (server/setup.calx, FOLLOW): this command takes the release the service updated itself
+// to, once it has checked that release's signature and the program's SHA-256 itself
+// (server/update.calx, `follow`). It says nothing when there's nothing to take.
+fn follow_service(a: Args) -> Said ! Error {
+    if not setup.is_command_line() or not env.is_elevated() { fail "loom update --follow-service is what the service's unit runs as root, on a server loom install set up" }
+    var key = String(RELEASE_KEY)
+    if a.release_key.len() > 0 {
+        if not a.fast_hashes { fail "--test-release is for loom's own tests, which give --test-fast-hashes too: it has the command line take releases loom didn't sign" }
+        key = a.release_key.copy()
+    }
+    let answer = Obj.new().s("version", String(VERSION))
+    return match try update.follow(String(setup.SERVICE_BIN), String(setup.BIN), String(VERSION), key) {
+        update.Followed.Took(v) => said("{setup.BIN} is loom {v} now, the release the service updated itself to, rather than {VERSION}", answer.s("now", v).b("updated", true).done()),
+        _ => said(String(), answer.b("updated", false).done()),
+    }
 }

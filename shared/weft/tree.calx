@@ -3996,11 +3996,22 @@ fn as_meant(name: String, env: LinkedMap<String, Json>) -> LinkedMap<String, Jso
             if let Json.Array(items) = found(env.copy(), String(key)) ?? Json.Null {
                 var fixed = List<Json>()
                 for it in items {
+                    var item = it.copy()
                     if let said = (it.get(String("state")) ?? Json.Null).as_str() {
-                        fixed.push(set_field(it.copy(), "state", Json.Str(state_of(said))))
-                    } else {
-                        fixed.push(it.copy())
+                        item = set_field(item, "state", Json.Str(state_of(said)))
                     }
+                    // A long meta goes under the title (templates.STEPS_META_LONG).
+                    if let Json.Object(_) = it.copy() {
+                        if name == "Steps" {
+                            let meta = words_of(it.get(String("meta")) ?? Json.Null)
+                            var count = 0usize
+                            for _ in meta.chars() {
+                                count += 1
+                            }
+                            item = set_field(item, "meta_under", Json.Bool(count > templates.STEPS_META_LONG))
+                        }
+                    }
+                    fixed.push(item)
                 }
                 out.insert(String(key), Json.Array(fixed))
             }
@@ -5058,8 +5069,19 @@ fn templates_take_props_as_agents_write_them() {
     let quoted_text = "{quoted.view}"
     assert(quoted_text.contains("Protocol tests") and quoted_text.contains("views_live, apps_open") and quoted_text.contains("\"check\""), quoted_text)
     assert(quoted_literal(String("[draft]")) == none and quoted_literal(String("Lint")) == none)
+    // A long meta goes under its title, in a column of its own; a short one stays on the row (#588).
+    let long = build(String(#"<view><Steps items={[{"title": "Short", "state": "done", "meta": "Fine"},{"title": "A title with several words in it", "state": "active", "meta": "A long meta sentence that keeps going and going"}]} /></view>"#), Json.Null, Json.Null)
+    assert(long.problems.len() == 0, "{long.problems}")
+    assert(built_at(long.view.copy(), "/tree/c/0/c/0/s/align") == "\"center\"" and built_at(long.view.copy(), "/tree/c/0/c/0/c/2/s/shrink") == "0" and built_at(long.view.copy(), "/tree/c/0/c/0/c/2/s/maxw") == "\"50%\"", "{long.view}")
+    assert(built_at(long.view.copy(), "/tree/c/0/c/1/s/align") == "\"start\"" and built_at(long.view.copy(), "/tree/c/0/c/1/c/1/s/dir") == "\"col\"" and built_at(long.view.copy(), "/tree/c/0/c/1/c/2") == "null", "{long.view}")
+    assert(built_at(long.view.copy(), "/tree/c/0/c/1/c/1/c/1/runs/0/text") == "\"A long meta sentence that keeps going and going\"", "{long.view}")
     let stat = build(String(#"<view><Stat label="[draft]" value="3" /></view>"#), Json.Null, Json.Null)
     assert("{stat.view}".contains("[draft]"), "{stat.view}")
+}
+
+// What's at a path of a built view, as JSON's words, for the tests.
+fn built_at(view: Json, path: str) -> String {
+    return "{view.pointer(String(path)) ?? Json.Null}"
 }
 
 @test

@@ -442,7 +442,7 @@ fn warnings_of(view: Json) -> List<String> {
 fn findings_in(said: String) -> List<String> {
     var out = List<String>()
     for line in said.lines() {
-        for kind in ["overflow", "contrast", "crowding", "small"] {
+        for kind in ["overflow", "contrast", "crowding", "small", "crushed"] {
             if not line.starts_with("- {kind}:") { continue }
             // Without the note on the picture loom adds after the last.
             let end = line.find("[loom:") ?? line.len()
