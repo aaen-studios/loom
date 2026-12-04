@@ -19,6 +19,7 @@ An **instance** is one running loom server and its people, on a server or inside
 - [Plugins](plugins.md)
 - [Moving an instance](moving.md): moving and importing
 - [Updates and versions](updates.md)
+- [Releasing](releasing.md)
 - [The apps](apps.md): the iPhone app and the desktop app on GPUI
 - Weft, loom's UI language: [the decisions](weft.md), [the spec](weft-spec.md), [the tree](weft-ir.md), [real apps](weft-apps.md), and the [guide](weft-guide.md) and [reference](weft-reference.md) agents read
 - [How agents' pages look](html-design.md)
