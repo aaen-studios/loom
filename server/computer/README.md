@@ -2,6 +2,8 @@
 
 Each system an agent's computer can have (`server/systems.calx`) is built from its Containerfile here: `Containerfile` for Debian, `ubuntu.Containerfile` and `fedora.Containerfile`. The instance builds one from it where loom's image can't be fetched (`server/computer.calx`).
 
+Each release from 0.7.0 builds them for x86-64 and arm64 and pushes them to `ghcr.io/aaen-studios/loom-computer`, as `<version>` for Debian and `<version>-ubuntu` and `<version>-fedora` (the `computer` and `computer-image` jobs in `.github/workflows/release.yml`).
+
 `tests/setup/computer.calx` makes a computer from each, on Podman and on Docker, with the options loom makes every computer with, and drives it: Firefox on a heavy page, a video, a PDF and a login form, failing on any crash, Chromium installed with sudo on Debian, LibreOffice, the terminal and the file manager. CI runs it on each pull request that changes the images, the computer's options or the fence, and every night with each image built fresh, so a distro's Firefox update that breaks it fails there first.
 
 ## Firefox's sandbox needs SYS_CHROOT (LOO-577)

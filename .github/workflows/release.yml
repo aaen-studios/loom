@@ -332,3 +332,102 @@ jobs:
             echo "::error::ghcr.io/$name:$version can't be pulled without a login, so servers' sandboxes can't start. Make the package public in its settings on GitHub, then run this job again."
             exit 1
           fi
+
+  # Agents' computers' images (PLAN.md, "Agent computers"), each system's built from its
+  # Containerfile in server/computer/ on an x86-64 and an arm64 runner, and pushed by
+  # digest alone; computer-image tags them. A dry run builds them and pushes nothing.
+  computer:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, fedora]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build, and push on a tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ matrix.system }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "$SYSTEM" = debian ]; then file=Containerfile; else file="$SYSTEM.Containerfile"; fi
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/loom-computer"
+          # Docker's own builder can't push an image by its digest alone.
+          docker buildx create --use --name computer
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            out="type=image,name=$image,push-by-digest=true,name-canonical=true,push=true"
+          else
+            out="type=cacheonly"
+          fi
+          # No provenance, so each tag is an index of the two images alone.
+          docker buildx build --platform "linux/$ARCH" --provenance=false -f "server/computer/$file" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --output "$out" --metadata-file "$RUNNER_TEMP/meta.json" server/computer
+          mkdir -p "$RUNNER_TEMP/digests"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            digest="$(sed -n 's/.*"containerimage.digest": *"sha256:\([0-9a-f]*\)".*/\1/p' "$RUNNER_TEMP/meta.json")"
+            if [ -z "$digest" ]; then cat "$RUNNER_TEMP/meta.json"; echo "::error::no digest for $SYSTEM on $ARCH"; exit 1; fi
+            touch "$RUNNER_TEMP/digests/$digest"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: computer-${{ matrix.system }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+
+  # Each system's image tagged with the version, for both: loom-computer:<version> for
+  # Debian and loom-computer:<version>-<system> for the others, which server/computer.calx
+  # looks for first (images_for).
+  computer-image:
+    needs: computer
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, fedora]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: computer-${{ matrix.system }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [ "$SYSTEM" = debian ]; then tag="$version"; else tag="$version-$SYSTEM"; fi
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/loom-computer"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          refs=""
+          for d in "$RUNNER_TEMP"/digests/*; do refs="$refs $image@sha256:$(basename "$d")"; done
+          # shellcheck disable=SC2086
+          docker buildx imagetools create -t "$image:$tag" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" $refs
+          docker buildx imagetools inspect "$image:$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      # Servers pull it with no login. A package GitHub made private, as a new one is,
+      # fails the release until it's made public.
+      - name: Anyone can pull it
+        run: |
+          name="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/loom-computer"
+          token="$(curl -fsS "https://ghcr.io/token?scope=repository:$name:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" "https://ghcr.io/v2/$name/manifests/$TAG"; then
+            echo "::error::ghcr.io/$name:$TAG can't be pulled without a login, so servers build their computers' images themselves. Make the package public in its settings on GitHub, then run this job again."
+            exit 1
+          fi
