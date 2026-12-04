@@ -1613,7 +1613,13 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let color = class_color(tone.copy()) ?? String("@accent")
         var n = node(if name == "ring" { "ring" } else { "progress" }, sty).j("value", num(value.max(0.0).min(1.0))).s("color", color)
         if name == "ring" {
-            n = n.j("size", num(a_num(el.copy(), "size") ?? 64.0)).j("width", num(a_num(el.copy(), "width") ?? 6.0))
+            // Its side: what its w- and h- classes give in pixels, the smaller of the two,
+            // as the iPhone already drew it; else its size; else 64.
+            let w = (sty.s.get(String("w")) ?? Json.Null).as_f64() ?? 0.0
+            let h = (sty.s.get(String("h")) ?? Json.Null).as_f64() ?? 0.0
+            let classed = if w > 0.0 and h > 0.0 { w.min(h) } else { w.max(h) }
+            let side = if classed > 0.0 { classed } else { a_num(el.copy(), "size") ?? 64.0 }
+            n = n.j("size", num(side)).j("width", num(a_num(el.copy(), "width") ?? 6.0))
             n = n.j("c", Json.Array(build_kids(mut b, kids_of(el.copy()), Ctx { dir: String("col"), pre: false })))
         }
         built = n.done()
@@ -4926,6 +4932,24 @@ fn put(o: own Obj, k: own String, v: own Json) -> Obj {
 fn found(m: LinkedMap<String, Json>, k: String) -> Json? {
     if let v = m.find(k) { return some(v.copy()) }
     return none
+}
+
+// The side of the ring `src` is, as the core gives it to the apps.
+fn ring_side(src: str) -> Json {
+    let b = build(String(src), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    return at_path(b.view.get(String("tree")) ?? Json.Null, "/c/0/size")
+}
+
+@test
+fn a_ring_is_as_big_as_its_classes_say() {
+    // w-28 h-28 is 112 px, whatever its size would be; the smaller of a w- and an h-;
+    // its size without them; 64 without either.
+    assert(ring_side(##"<view><ring value="0.916" class="w-28 h-28"><text class="text-2xl">91.6%</text></ring></view>"##) == Json.Int(112))
+    assert(ring_side(##"<view><ring value="0.5" size="40" class="w-24 h-20" /></view>"##) == Json.Int(80))
+    assert(ring_side(##"<view><ring value="0.5" class="h-16" /></view>"##) == Json.Int(64))
+    assert(ring_side(##"<view><ring value="0.5" size="120" /></view>"##) == Json.Int(120))
+    assert(ring_side(##"<view><ring value="0.5" /></view>"##) == Json.Int(64))
 }
 
 @test

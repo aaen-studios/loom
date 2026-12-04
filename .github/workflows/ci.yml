@@ -28,7 +28,9 @@ env:
 
 jobs:
   # What a pull request changed, so jobs it can't affect don't run. A push to main runs
-  # everything, and so does a change to CI itself or to the pinned Calx.
+  # everything, and so does a change to CI itself or to the pinned Calx. The three jobs
+  # on macOS runners, the scarce ones, which queue for an hour and more when every pull
+  # request starts them, run on a pull request only for what's the Mac's or the iPhone's.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,6 +41,7 @@ jobs:
       install: ${{ steps.pick.outputs.install }}
       docker: ${{ steps.pick.outputs.docker }}
       desktop: ${{ steps.pick.outputs.desktop }}
+      desktop_mac: ${{ steps.pick.outputs.desktop_mac }}
       desktop_linux: ${{ steps.pick.outputs.desktop_linux }}
       computer: ${{ steps.pick.outputs.computer }}
       notes: ${{ steps.pick.outputs.notes }}
@@ -51,6 +54,9 @@ jobs:
           filters: |
             ci:
               - '.github/**'
+              - '.calx-version'
+            mac_ci:
+              - '.github/actions/**'
               - '.calx-version'
             calx:
               - 'shared/**'
@@ -83,6 +89,19 @@ jobs:
               - 'tests/setup/**'
               - 'scripts/mac.calx'
               - 'scripts/release.calx'
+            # The Mac app (desktop (macos-latest)): the app, and what scripts/mac.calx packs into loom.app.
+            desktop_mac:
+              - 'desktop/**'
+              - 'scripts/mac.calx'
+              - 'tests/setup/mac.calx'
+              - 'design/logo/loom.icon/**'
+              - 'design/logo/*.icns'
+              - 'design/sounds/**'
+            # Calx that's the Mac's own (calx (macos-latest)), besides a changed line naming
+            # macOS in any .calx file (the mac step below).
+            calx_mac:
+              - 'scripts/mac.calx'
+              - 'tests/setup/mac.calx'
             notes:
               - 'release-notes/**'
             computer:
@@ -90,9 +109,12 @@ jobs:
               - 'server/computer/**'
               - 'server/fence.calx'
               - 'tests/setup/computer.calx'
-            # The iPhone app, and what scripts/ios.calx and ios/project.yml put in it.
+            # The iPhone app, what scripts/ios.calx and ios/project.yml put in it, and the
+            # protocol and Weft's rendering it draws from.
             ios:
               - 'ios/**'
+              - 'shared/protocol.calx'
+              - 'shared/weft/**'
               - 'scripts/ios.calx'
               - 'design/generated/**'
               - 'design/logo/ios/**'
@@ -103,23 +125,46 @@ jobs:
               - 'server/catalog/*.svg'
               - 'shared/voice/*.svg'
 
+      # Calx code that branches on macOS: a line a pull request adds or removes in a .calx
+      # file that names it (`env.os() == "macos"`, darwin). A diff GitHub won't give, as
+      # one too big, counts as one.
+      - id: mac
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! gh pr diff "$PR" --repo "$REPO" > pr.diff; then echo calx=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          if awk '/^diff --git / { calx = ($3 ~ /\.calx$/) } calx && /^[-+]/ && !/^(\+\+\+|---) /' pr.diff | grep -qiE 'macos|darwin'; then
+            echo calx=true >> "$GITHUB_OUTPUT"
+          else
+            echo calx=false >> "$GITHUB_OUTPUT"
+          fi
+
       - id: pick
         env:
           NIGHTLY: ${{ github.event_name == 'schedule' }}
           ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.ci == 'true' }}
+          MAC_ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.mac_ci == 'true' }}
           CALX: ${{ steps.filter.outputs.calx }}
+          CALX_MAC: ${{ steps.filter.outputs.calx_mac == 'true' || steps.mac.outputs.calx == 'true' }}
           SITE: ${{ steps.filter.outputs.site }}
           INSTALL: ${{ steps.filter.outputs.install }}
           DOCKER: ${{ steps.filter.outputs.docker }}
           DESKTOP: ${{ steps.filter.outputs.desktop }}
+          DESKTOP_MAC: ${{ steps.filter.outputs.desktop_mac }}
           COMPUTER: ${{ steps.filter.outputs.computer }}
           NOTES: ${{ steps.filter.outputs.notes }}
           IOS: ${{ steps.filter.outputs.ios }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
+          # The jobs on macOS runners: on a pull request, a change to CI runs them only when
+          # it's to the actions they use or the pinned Calx, not to this file alone.
+          mac() { if [ "$MAC_ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           # The nightly run checks agents' computers alone.
           if [ "$NIGHTLY" = true ]; then
-            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ndesktop_linux=false\ncomputer=true\nnotes=false\nios=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=true\nnotes=false\nios=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -128,16 +173,17 @@ jobs:
             pick install "$INSTALL"
             pick docker "$DOCKER"
             pick desktop "$DESKTOP"
+            mac desktop_mac "$DESKTOP_MAC"
             # The Linux app is built, packed and started on main, and on a change to CI
             # itself, not on every pull request that changes the desktop app (#568).
             if [ "$ALL" = true ]; then echo desktop_linux=true; else echo desktop_linux=false; fi
             pick computer "$COMPUTER"
-            pick ios "$IOS"
+            mac ios "$IOS"
             # Credits read GitHub's API, so they're checked only when the notes change.
             if [ "$NOTES" = true ]; then echo notes=true; else echo notes=false; fi
-            # The Mac's Calx checks run on main, and on a change to CI or the pinned Calx:
-            # macOS runners are the scarce ones.
-            if [ "$ALL" = true ]; then
+            # The Mac's Calx checks run on main, and on a pull request that changes Calx
+            # that's the Mac's own, or how CI installs Calx.
+            if [ "$MAC_ALL" = true ] || [ "$CALX_MAC" = true ]; then
               echo 'calx_os=["ubuntu-latest","windows-latest","macos-latest"]'
             else
               echo 'calx_os=["ubuntu-latest","windows-latest"]'
@@ -565,7 +611,7 @@ jobs:
   desktop-macos:
     name: desktop (macos-latest)
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: needs.changes.outputs.desktop_mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

@@ -125,6 +125,7 @@ import server.tokenfile
 import server.update
 import server.watches
 import server.whatsnew
+import server.star
 import shared.release.{newer}
 import server.totp
 import server.vault
@@ -242,6 +243,7 @@ struct Session {
     weft: i64    // the newest Weft it draws views in, as hello says; 0 for an app from before, which gets their pictures
     here: bool    // it connected from the instance's own computer, straight (`from_here`), as the desktop's own instance
     frames: bool    // it takes view.frame, as hello's `view_frames` says
+    desktop: bool    // it's loom's desktop app, which counts days of use and shows the star card (server/star.calx)
 }
 
 // A call to one of the person's devices, until its result comes.
@@ -5474,7 +5476,7 @@ impl Instance {
                     if req.path == "/ws" and req.method == "GET" {
                         // upgrade answers the request itself.
                         match i.server.upgrade(req.copy()) {
-                            ok(s) => i.sessions.insert(s.id(), Session { socket: s, user: String(), device: String(), live: false, key: String(), tools: Json.Null, hosts: Json.Null, version: protocol.OLDEST, shown: (0, 0), active: false, front: String(), weft: 0, here: from_here(req), frames: false }),
+                            ok(s) => i.sessions.insert(s.id(), Session { socket: s, user: String(), device: String(), live: false, key: String(), tools: Json.Null, hosts: Json.Null, version: protocol.OLDEST, shown: (0, 0), active: false, front: String(), weft: 0, here: from_here(req), frames: false, desktop: false }),
                             err(e) => eprintln("loom: /ws from {req.client}: {e}"),
                         }
                         continue
@@ -13553,6 +13555,28 @@ impl Instance {
             for (_, o) in i.sessions {
                 if o.live and o.user == s.user { _ = i.server.send_text(o.socket, text.copy()) }
             }
+        }
+    }
+
+    // --- The star card (PLAN.md, "Asking for a star"; server/star.calx) ---
+
+    // One of the person's desktop apps is in use, `device`: today on its clock counts as
+    // a day of use, once. When that makes the card due, their desktop apps hear so.
+    fn star_used(i: Instance, user: String, device: String) ! Error {
+        let had = try i.store.star(user.copy())
+        let s = star.used(had.copy(), star.day_of(now(), try i.store.device_tz(device)))
+        if s.days == had.days { return }
+        try i.store.set_star(user.copy(), s.copy())
+        if star.state(s, now()) == "due" { try i.tell_star(user) }
+    }
+
+    // Tells each of the person's desktop apps connected how the card stands now, in a
+    // `star` frame: due, open on one of their devices, or neither.
+    fn tell_star(i: Instance, user: String) ! Error {
+        let said = star.state(try i.store.star(user.copy()), now())
+        let text = "{Obj.new().s("t", String("star")).s("star", said).done()}"
+        for (_, o) in i.sessions {
+            if o.live and o.desktop and o.user == user { _ = i.server.send_text(o.socket, text.copy()) }
         }
     }
 
@@ -25626,13 +25650,17 @@ impl Instance {
             if str_at(f.copy(), "tz") != none or str_at(f.copy(), "locale") != none { try i.views_clock(s.id()) }
             // Its sound prefs, which its push sounds by (shared/sounds.calx).
             if let Json.Object(_) = at(f.copy(), "sounds") { try i.store.set_device_sounds(device, "{sounds.json(sounds.prefs(at(f.copy(), "sounds")))}") }
+            var desktop_in_use = false
             if let session = mut i.sessions.find(s.id()) {
                 if let key = str_at(f.copy(), "key") { session.key = key }
                 if let Json.Object(_) = at(f.copy(), "tools") { session.tools = at(f.copy(), "tools") }
                 if let a = bool_at(f.copy(), "active") { session.active = a }
                 if let front = str_at(f.copy(), "front") { session.front = front }
-                if let Json.Array(_) = at(f.copy(), "hosts") { session.hosts = hosts_given(at(f, "hosts")) }
+                if let Json.Array(_) = at(f.copy(), "hosts") { session.hosts = hosts_given(at(f.copy(), "hosts")) }
+                desktop_in_use = session.desktop and bool_at(f, "active") == some(true)
             }
+            // A desktop app in use counts a day of use for the star card (server/star.calx).
+            if desktop_in_use { try i.star_used(user, device) }
         } else if t == "device.result" {
             try i.device_result(user, device, f)
         } else if t == "device.progress" {
@@ -25699,6 +25727,13 @@ impl Instance {
         // The releases the person hasn't seen the notes of, newest first.
         let unseen = try i.unseen_notes(user.copy())
         if unseen.len() > 0 { welcome = welcome.j("whatsnew", Json.Array(unseen)) }
+        // The star card, to the desktop app alone, once a day of use is counted (server/star.calx).
+        let desktop = star.desktop(device.kind.copy())
+        if desktop {
+            if in_use { try i.star_used(user.copy(), device.id.copy()) }
+            let said = star.state(try i.store.star(user.copy()), now())
+            if said.len() > 0 { welcome = welcome.s("star", said) }
+        }
         _ = i.server.send_text(s, "{welcome.done()}")
         if reset {
             if let t = views.for_app("{try i.snapshot(user.copy(), since)}", weft) { _ = i.server.send_text(s, t) }
@@ -25744,7 +25779,7 @@ impl Instance {
         // from before them, has them all.
         _ = i.server.send_text(s, "{Obj.new().s("t", String("synced")).i("seq", last).j("runs", Json.Array(going)).j("groups", Json.Array(try i.store.groups(user.copy()))).j("emoji", Json.Array(try i.store.emoji(user.copy()))).done()}")
         let here = if let had = i.sessions.find(s.id()) { had.here } else { false }
-        i.sessions.insert(s.id(), Session { socket: s, user: user.copy(), device: device.id, live: true, key: String(), tools: Json.Null, hosts: Json.Null, version: version, shown: (0, 0), active: in_use, front: in_front, weft: weft, here: here, frames: frames })
+        i.sessions.insert(s.id(), Session { socket: s, user: user.copy(), device: device.id, live: true, key: String(), tools: Json.Null, hosts: Json.Null, version: version, shown: (0, 0), active: in_use, front: in_front, weft: weft, here: here, frames: frames, desktop: desktop })
         // A person who opens an app is likely to write soon (LOO-223).
         i.prestart(user.copy())
         // The owner's first device after an update the instance made by itself hears of
@@ -35256,6 +35291,21 @@ impl Instance {
             if seen.len() == 0 or newer(version.copy(), seen) { try i.store.set_whatsnew_seen(user.copy(), version.copy()) }
             try i.event(user, "whatsnew.hidden", Obj.new().s("version", version).done())
             return Answer.Value(empty)
+        }
+        // The star card (server/star.calx): shown on one of the person's desktop apps, so
+        // no other opens it, or answered, which closes it on all of them.
+        if name == "star.shown" or name == "star.answer" {
+            if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only the person answers the star card, on one of their devices.")) }
+            let had = try i.store.star(user.copy())
+            var s = star.shown(had.copy(), now())
+            if name == "star.answer" {
+                let answer = str_at(args, "answer") ?? String()
+                if not star.answers(answer.copy()) { return Answer.Refused(String("bad_answer"), String("star, later or never.")) }
+                s = star.answered(had, answer, now())
+            }
+            try i.store.set_star(user.copy(), s.copy())
+            try i.tell_star(user)
+            return Answer.Value(Obj.new().s("star", star.state(s, now())).done())
         }
         if name == "link.answer" {
             return try i.answer_link(user, device, args)

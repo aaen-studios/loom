@@ -15,12 +15,13 @@ import std.fs
 import std.json.{Json, parse}
 import std.net.{Waker}
 import std.thread.{Task}
-import shared.obj.{Obj, bool_at, int_at, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import core.cache.{Cache, own_folder}
 import core.conn.{Conn, ToApp}
 import core.pushbox
 import core.update.{Updater}
 import core.updates.{Hub}
+import core.store.{Store, lookup_url}
 import shared.release.{MANIFEST}
 import server.instance.{Config, EventLife, Instance}
 import server.mcp
@@ -214,6 +215,11 @@ impl Task for Boot {
                 Cache.open(String(":memory:"))!
             },
         }
+        // The version the person hid the iPhone's update bar for, kept with the cache.
+        let store_hidden = match cache.meta("store_hidden") {
+            ok(v) => v ?? String(),
+            err(_) => String(),
+        }
         var conn = Conn.new(server, token, service, cache, b.inbox, b.to_app)
         conn.wakers_to = some(b.wakers_to)
         conn.tz = str_at(cfg.copy(), "tz")
@@ -231,6 +237,15 @@ impl Task for Boot {
             let hub = Hub.new(str_at(cfg.copy(), "version") ?? String())
             // An app that can't swap itself where it runs, as a Mac's from its disk image, says why.
             conn.hub = some(if let why = str_at(cfg.copy(), "app_why") { hub.cant_update(why) } else { hub })
+        }
+        // The iPhone app updates through the App Store, which the core asks for its version,
+        // for the update bar (core/store.calx). `at` is a test's lookup in place of Apple's.
+        let store = at(cfg.copy(), "store")
+        if let bundle = str_at(store.copy(), "bundle") {
+            let lookup = str_at(store.copy(), "at") ?? lookup_url(bundle, str_at(cfg.copy(), "locale") ?? String())
+            var s = Store.new(str_at(store, "version") ?? String(), lookup)
+            s.hidden = store_hidden
+            conn.store = some(s)
         }
         if let d = data {
             conn.files = some("{d}/files")

@@ -19,6 +19,7 @@ Version 2, and version 1, which an instance still speaks ([Versions](#versions))
 - [An agent's chat](#an-agents-chat)
 - [Unread](#unread)
 - [What's new](#whats-new)
+- [The star card](#the-star-card)
 - [Tasks](#tasks)
 - [A backup brain](#a-backup-brain)
 - [A model fallback](#a-model-fallback)
@@ -440,6 +441,7 @@ How a [`device.call`](#devicecall) that takes several steps is going, before its
 { "t": "welcome", "version": 2, "loom": "0.2.0", "user": "u_1", "device": "d_3", "seq": 1046, "reset": false, "key": "<the instance's public key, base64>", "relay": "<the push relay's key, base64>", "has_password": true }
 ```
 
+- `star`: only to a desktop app (a device whose `kind` is `windows`, `macos` or `linux`), while the star card is `due` (it may come up there) or `open` (it's up on one of the person's desktop apps, so a desktop app that has it up keeps it and no other opens it). Left out, it's neither, and a desktop app with the card up closes it ([The star card](#the-star-card)).
 - `has_password`: whether the account has a password. One a [link code](#link-codes) made has none until the person sets one with `password.set`, so the apps offer **Set a password** while it's `false`.
 - `whatsnew`: only while the person has release notes they haven't seen: the releases after the newest one they hid with `whatsnew.hide`, up to the version the instance runs, newest first. Each has `version`, `date` (when its tag was made, Unix ms), `url` (its page on GitHub), `notes` (the Markdown as written, without its "loom 0.5.9" line), `intro` (the words before its first section, Markdown: one line saying what the release is about) and `sections`: each with `title`, `markdown` (everything under the title, as written) and `items` (its lists' items, each Markdown, an item's own items a list under its words). Notes written with `##` headings, as `release-notes/` has them, have a section for each heading, titled with its words; older notes have one for each list, titled with the line above it ("New", "Fixes"). A person who never hid any gets only the running release's, and none when their account is newer than that release. The apps show them as What's new until the person hides it ([What's new](#whats-new)).
 
@@ -601,6 +603,14 @@ Release notes the instance read after the person's devices connected ([What's ne
 { "t": "whatsnew", "whatsnew": [{ "version": "0.6.0", "date": 1796500000000, "url": "https://github.com/aaen-studios/loom/releases/tag/v0.6.0", "notes": "Your agents now have their own computers.\n\n## Views\n\n- **Charts, tables, forms and more.** …", "intro": "Your agents now have their own computers.", "sections": [{ "title": "Views", "items": ["**Charts, tables, forms and more.** …"], "markdown": "- **Charts, tables, forms and more.** …" }] }] }
 ```
 
+### `star`
+
+How the star card stands now ([The star card](#the-star-card)), to each of the person's desktop apps connected (`windows`, `macos` and `linux` devices), whenever it changes: the third day of use makes it `due`, `star.shown` makes it `open`, and an answer makes it `""`. It isn't an event, so it isn't kept: a desktop app that connects later has it in `welcome`.
+
+```json
+{ "t": "star", "star": "open" }
+```
+
 ### `error`
 
 Something the app sent couldn't be done. The socket stays open.
@@ -630,7 +640,7 @@ The person's devices are tools for their agents while their apps run ([PLAN.md](
 - **Each tool is off until the person turns it on, on that device**: `off`, `ask` each time, or `allow`. The device tells the instance (the `device` frame), so agents see it in `list_devices`, and checks it again itself before it acts on a `device.call`.
 - **A tool that asks** shows in the agent's chat as `approval.needed` with `device` (the device's id) and `request`, and `can_always: false`. A yes is signed by the device it's given on (`approve`'s `approval`). The device doing the work acts only on its own key's signature of the exact request. A yes from another device, or one the instance makes up, is refused, and the agent hears so. Approving on one device for another comes with linking devices to each other, which exchanges their keys without the instance in between.
 - **A request is done once.** The device keeps the calls it did, and refuses a request more than 15 minutes from its clock.
-- **The tools:** `run_command` (`command`, in PowerShell on Windows and zsh on a Mac, up to 2 minutes), `read_file` (`path`), `list_files` (`path`, folders with a `/`), `open` (`target`, a file or a link, with its usual program), `screenshot` (the main screen, as a JPEG up to 1568 pixels on its longest side), `read_clipboard` (its text) and `write_clipboard` (`text`). Output past 20,000 bytes is cut.
+- **The tools:** `run_command` (`command`, in PowerShell on Windows and zsh on a Mac, up to 2 minutes), `read_file` (`path`), `list_files` (`path`, folders with a `/`), `open` (`target`, a file or a link, with its usual program), `screenshot` (the main screen, as a JPEG up to 1568 pixels on its longest side), `read_clipboard` (its text) and `write_clipboard` (`text`, put there as plain text; on Linux with Wayland through `wl-copy`, so it works whatever app the person is in). Output past 20,000 bytes is cut.
 - **A screenshot** comes back in `device.result` as `image` (base64) and `mime`. The agent's tool call gets it as an MCP `image`, with a last text block naming it for `attach_files` (below, [Files in a reply](#files-in-a-reply)), and the chat keeps it as a file block in `tool.finished`'s `output`.
 - Each call goes in the activity log as kind `device`, by the device that did it.
 - **The person's hosts** ([PLAN.md](../PLAN.md#your-hosts)) are devices too, each kept with the device that reaches it, which says so in its `device` frame's `hosts`. `list_devices` gives each as `{"id": "d_1/vps", "name": "vps", "kind": "host", "via": "ssh", "target": "root@vps", "through": "Desk PC", "device": "d_1", "tools": {"run_command": "ask"}}`. `use_device` on a host takes only `run_command`. Its `device.call` goes to the device that reaches it, with `host` in the request beside `device`, so the yes signs which host as well. That device acts by the host's own `off`, `ask` or `allow`, and runs `ssh -o BatchMode=yes -o ConnectTimeout=15 <target> -- <command>`, with no input, up to 2 minutes. Its output and exit status come back as a command's do, and ssh's own failure (exit status 255) says why it couldn't connect.
@@ -712,6 +722,15 @@ After an update the apps show the new release's notes until the person hides the
 - **What's unseen.** The instance keeps the newest release whose notes the person hid. `welcome`'s `whatsnew` is every release after it, up to the instance's own version, newest first; a person who never hid any gets only the running release's, and a person whose account is newer than that release gets none.
 - **Hiding.** `whatsnew.hide` with the newest version shown keeps it, and `whatsnew.hidden` goes to every device of the person's, which close What's new. `whatsnew.list` gives the newest releases again, for What's new opened from Settings or the quick switcher.
 - **Credits.** A release's credit lines ([release-notes/README.md](../release-notes/README.md#credits)) aren't in `intro`, `sections` or `items`: each item's credits are a tag at the end of its words, in `<small>` (`<small>[@TrygveDev](https://github.com/TrygveDev) · [#482](https://github.com/aaen-studios/loom/issues/482)</small>`), which the apps draw smaller and in the quietest ink, and `## Thanks` isn't a section. `thanks` has a row for each person instead, sorted by name, each with `name` (`@login` for a GitHub account, or their name without one), `initial` (the first letter of their name, upper case), `markdown` (their name in bold and everything of theirs: `**[@TrygveDev](https://github.com/TrygveDev)** reported [#439](…) and [#482](…).`), and, for a GitHub account, `login`, `url` (their profile) and `avatar` (their picture, a JPEG or PNG in base64, when the release was built with it). `notes` is as written, credit lines and all. A release with no credits has an empty `thanks`, and an app from before `thanks` shows none.
+
+## The star card
+
+Once the person has used loom's desktop app on three days, it asks them once for a star on GitHub ([PLAN.md](../PLAN.md#asking-for-a-star)). The instance decides when and keeps the answer, so it asks once across all their devices (`server/star.calx`).
+
+- **Days of use.** A desktop app (a device whose `kind` is `windows`, `macos` or `linux`) in use, its `hello`'s or `device` frame's `active` true, counts the day it is on that device's clock (its `tz`), once. Other devices count nothing.
+- **When it's due.** From the third day of use, until it's shown. Shown once (`star.shown`) and answered Not now (`later`), or never answered, it's due again 14 days after, once. `star` and `never` end it, and so does a second ask.
+- **What the desktop apps hear.** `welcome`'s `star` and the [`star`](#star) frame say `due`, `open` (shown on one of the person's desktop apps and not answered) or nothing. The iPhone and anything else never hear of it.
+- **Nothing else.** It checks nothing on GitHub and sends nothing anywhere; agents can't run `star.shown` or `star.answer`.
 
 ## Tasks
 
@@ -1378,6 +1397,8 @@ Version 1's commands:
 | `password.set` | `password` | `{}`, and `account.updated` to every device of the person's: the first password of an account a [link code](#link-codes) made, which has none (`welcome`'s `has_password` is `false`). Only from a device, never an agent or a plugin. Errors: `has_password` (a new one comes with a reset link, or `loom user password`), `weak_password` (under 8 characters) |
 | `whatsnew.list` | — | `releases`: the newest releases up to the instance's own, at most 10, newest first, each as `welcome`'s `whatsnew` has them; and `unseen`, as `welcome` would give it now ([What's new](#whats-new)) |
 | `whatsnew.hide` | `version` (a release's, like `0.5.9`) | `{}`, and `whatsnew.hidden` to every device of the person's. Its notes and every older release's aren't `unseen` again. Only the person, from one of their devices; `bad_version` for anything but a release's version |
+| `star.shown` | — | `star`: how the card stands now. The star card came up on this desktop app: while it's `due`, that's one ask, it's `open`, and each of the person's desktop apps gets a [`star`](#star) frame, so no other opens it ([The star card](#the-star-card)). Only the person, from one of their devices |
+| `star.answer` | `answer`: `star` (Star on GitHub), `later` (Not now) or `never` (Don't ask again) | `star`, now `""`, and a `star` frame to each of the person's desktop apps, which close the card. `star` and `never` end it; `later` lets it ask once more 14 days later, unless it has asked twice. An answer after `star` or `never` changes nothing, and one from a device that never said it was shown is one ask all the same. Only the person, from one of their devices; `bad_answer` for anything else |
 | `people.log` | `before`? (an entry's `id`), `limit`? (50; up to 200) | `entries`, newest first: each `id`, `kind` (`joined`, `invited`, `role`, `removed`, `left`, `reset`, `password`, `programs` or `computers`), `text` (what happened, in words, with usernames), `by` (the username of who did it, or empty when it came from the server's command line or the person is gone) and `at`. Owners and admins. It keeps who joined and how, invites made and taken back, role changes, removals, accounts deleted, reset links made and used, accounts and passwords from the command line, and who the owner gives each agent program and its shared settings to |
 | `agent.revisions` | `agent` | `revisions`, newest first: each `revision`, `by` (the device or agent that made it), `at`, and `agent` as it was then |
 | `agent.file` | `agent`, `path` (as a reply's `mentions` has it) | `file`: the file, kept as the person's, as a `file` block, to fetch with `file.get`. Only from the agent's folder or the shared folder, with links followed and `..` resolved, and 25 MiB at most |

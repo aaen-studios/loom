@@ -1,0 +1,202 @@
+module server.star
+
+// The star card (PLAN.md, "Asking for a star"; GitHub issue #601): once a person has
+// used loom's desktop app on DAYS days, it asks them once, in a small card at the foot of
+// the sidebar, for a star on GitHub. The instance keeps how many days that was and how
+// they answered, so it asks once across all their devices; nothing is checked on GitHub
+// and nothing is sent anywhere. Not now asks once more, AGAIN_MS later. Star on GitHub and
+// Don't ask again end it, and so does a second ask. A card that was shown and never
+// answered, as when the app was closed with it up, counts as Not now.
+//
+// What's here decides; server/instance.calx keeps it (the `star` table), counts a day
+// when a desktop app of the person's is in use, and tells their desktop apps.
+import std.time.{TimeZone, Timestamp}
+
+/// How many days of use before the card asks.
+pub const DAYS: i64 = 3
+/// How long after Not now it asks again: about two weeks.
+pub const AGAIN_MS: i64 = 14 * 86400000
+/// How many times it asks at the most.
+pub const ASKS: i64 = 2
+
+/// What the instance keeps of a person's star card.
+pub struct Star {
+    pub days: i64    // days a desktop app of theirs was in use
+    pub day: String    // the newest of them, as "2026-12-04" on that device's clock, or ""
+    pub asks: i64    // how many times the card was shown
+    pub at: i64    // when it was last shown or answered, Unix ms
+    pub answer: String    // "", "later" (Not now), "star" or "never" (Don't ask again)
+}
+
+/// A person who hasn't used a desktop app yet.
+pub fn fresh() -> Star {
+    return Star { days: 0, day: String(), asks: 0, at: 0, answer: String() }
+}
+
+/// Whether a device of this kind, as it signed in, is loom's desktop app. The iPhone
+/// (`ios`), the command line and anything else never get the card.
+pub fn desktop(kind: String) -> bool {
+    return kind == "windows" or kind == "macos" or kind == "linux"
+}
+
+fn two(n: i64) -> String {
+    return if n < 10 { "0{n}" } else { "{n}" }
+}
+
+/// The day `at_ms` (Unix ms) is on a clock in the IANA zone `tz`, UTC for one it doesn't
+/// know, as "2026-12-04".
+pub fn day_of(at_ms: i64, tz: String) -> String {
+    let zone = TimeZone.named(tz) ?? TimeZone.utc()
+    let d = zone.date_time(Timestamp { unix_ms: at_ms })
+    return "{i64(d.year)}-{two(i64(d.month))}-{two(i64(d.day))}"
+}
+
+/// `s` once a desktop app was in use on `day`: a day not counted yet counts.
+pub fn used(s: Star, day: String) -> Star {
+    if day.len() == 0 or day == s.day { return s.copy() }
+    return Star { days: s.days + 1, day: day.copy(), asks: s.asks, at: s.at, answer: s.answer.copy() }
+}
+
+/// What the person's desktop apps are told at `now`: `due` while the card may show,
+/// `open` while it was shown and isn't answered (so a device that has it up keeps it, and
+/// no other opens it), or "" for neither, which closes it.
+pub fn state(s: Star, now: i64) -> String {
+    if s.answer == "star" or s.answer == "never" { return String() }
+    if s.days < DAYS { return String() }
+    if s.asks == 0 { return String("due") }
+    if s.asks < ASKS and now - s.at >= AGAIN_MS { return String("due") }
+    if s.answer.len() == 0 { return String("open") }
+    return String()
+}
+
+/// `s` once one of the person's devices showed the card at `now`, while it was due.
+pub fn shown(s: Star, now: i64) -> Star {
+    if state(s.copy(), now) != "due" { return s.copy() }
+    return Star { days: s.days, day: s.day.copy(), asks: s.asks + 1, at: now, answer: String() }
+}
+
+/// Whether `answer` is one of the card's: `star`, `later` or `never`.
+pub fn answers(answer: String) -> bool {
+    return answer == "star" or answer == "later" or answer == "never"
+}
+
+/// `s` once the person answered the card at `now`. An answer from a device that never
+/// told the instance it showed the card counts as one ask all the same.
+pub fn answered(s: Star, answer: String, now: i64) -> Star {
+    if not answers(answer.copy()) or s.answer == "star" or s.answer == "never" { return s.copy() }
+    let asks: i64 = if s.asks == 0 { 1 } else { s.asks }
+    return Star { days: s.days, day: s.day.copy(), asks: asks, at: now, answer: answer.copy() }
+}
+
+const NOW: i64 = 1796400000000
+const DAY: i64 = 86400000
+
+// A person who used a desktop app on `n` days, the newest 2026-12-0n.
+fn used_on(n: i64) -> Star {
+    var s = fresh()
+    for k in 1..n + 1 {
+        s = used(s, "2026-12-0{k}")
+    }
+    return s
+}
+
+@test
+fn only_days_of_use_count() {
+    var s = used(fresh(), String("2026-12-01"))
+    assert(s.days == 1)
+    // The same day again, however often the app is opened or focused, doesn't.
+    s = used(s, String("2026-12-01"))
+    s = used(s, String("2026-12-01"))
+    assert(s.days == 1 and s.day == "2026-12-01")
+    // A day the app wasn't used, such as the 2nd, doesn't either: the 3rd is the second.
+    s = used(s, String("2026-12-03"))
+    assert(s.days == 2 and s.day == "2026-12-03")
+    // No day, for a device that never said its clock, counts nothing.
+    assert(used(s.copy(), String()).days == 2)
+}
+
+@test
+fn it_asks_after_three_days_of_use() {
+    assert(state(fresh(), NOW) == "")
+    assert(state(used_on(1), NOW) == "")
+    assert(state(used_on(2), NOW) == "")
+    assert(state(used_on(3), NOW) == "due")
+    assert(state(used_on(5), NOW) == "due")
+}
+
+@test
+fn shown_it_stays_up_where_it_is_and_opens_nowhere_else() {
+    let s = shown(used_on(3), NOW)
+    assert(s.asks == 1 and s.at == NOW)
+    assert(state(s.copy(), NOW) == "open")
+    assert(state(s.copy(), NOW + DAY) == "open")
+    // Shown again while it's up, on another device a moment later: still the one ask.
+    assert(shown(s.copy(), NOW + 1000).asks == 1)
+    // Not shown before it's due.
+    assert(shown(used_on(2), NOW).asks == 0)
+}
+
+@test
+fn not_now_asks_once_more_two_weeks_later() {
+    let s = answered(shown(used_on(3), NOW), String("later"), NOW + 60000)
+    assert(state(s.copy(), NOW + 60000) == "")
+    assert(state(s.copy(), NOW + 60000 + 13 * DAY) == "")
+    assert(state(s.copy(), NOW + 60000 + 14 * DAY) == "due")
+    // The second ask, then Not now again: that's the last of it.
+    let again = shown(s, NOW + 15 * DAY)
+    assert(again.asks == 2 and state(again.copy(), NOW + 15 * DAY) == "open")
+    let done = answered(again, String("later"), NOW + 15 * DAY)
+    assert(state(done.copy(), NOW + 15 * DAY) == "")
+    assert(state(done.copy(), NOW + 100 * DAY) == "")
+    assert(state(used(done, String("2027-06-01")), NOW + 200 * DAY) == "")
+}
+
+@test
+fn star_and_dont_ask_again_end_it() {
+    for answer in ["star", "never"] {
+        let s = answered(shown(used_on(3), NOW), String(answer), NOW)
+        assert(s.answer == answer)
+        assert(state(s.copy(), NOW) == "")
+        assert(state(s.copy(), NOW + 30 * DAY) == "")
+        assert(state(s.copy(), NOW + 400 * DAY) == "")
+        // Not now from another device after it doesn't bring it back.
+        assert(answered(s.copy(), String("later"), NOW + DAY).answer == answer)
+        assert(state(answered(s, String("later"), NOW + DAY), NOW + 30 * DAY) == "")
+    }
+}
+
+@test
+fn a_card_left_unanswered_counts_as_not_now() {
+    let s = shown(used_on(3), NOW)
+    assert(state(s.copy(), NOW + 13 * DAY) == "open")
+    assert(state(s.copy(), NOW + 14 * DAY) == "due")
+    let twice = shown(s, NOW + 14 * DAY)
+    assert(twice.asks == 2)
+    assert(state(twice.copy(), NOW + 100 * DAY) == "open")
+    assert(shown(twice, NOW + 100 * DAY).asks == 2)
+}
+
+@test
+fn an_answer_without_a_show_is_one_ask() {
+    let s = answered(used_on(3), String("later"), NOW)
+    assert(s.asks == 1 and state(s.copy(), NOW) == "")
+    assert(state(s, NOW + 14 * DAY) == "due")
+    // Anything but the card's three answers changes nothing.
+    assert(answered(used_on(3), String("maybe"), NOW).asks == 0)
+}
+
+@test
+fn only_the_desktop_app() {
+    assert(desktop(String("windows")) and desktop(String("macos")) and desktop(String("linux")))
+    assert(not desktop(String("ios")) and not desktop(String("cli")) and not desktop(String("web")) and not desktop(String()))
+}
+
+@test
+fn days_are_on_the_devices_clock() {
+    // 2026-12-04 23:30 in Oslo is the 4th there, and already the 5th in Tokyo.
+    let late: i64 = 1796423400000
+    assert(day_of(late, String("Europe/Oslo")) == "2026-12-04")
+    assert(day_of(late, String("Asia/Tokyo")) == "2026-12-05")
+    assert(day_of(late, String("UTC")) == "2026-12-04")
+    assert(day_of(late, String("Not/AZone")) == "2026-12-04")
+}

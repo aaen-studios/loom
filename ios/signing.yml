@@ -1,0 +1,15 @@
+# Signing for the App Store, as CI does it (ios/RELEASING.md): each target's Release
+# build signed by hand with loom's distribution certificate and the profile
+# `calx scripts/appstore.calx sign` makes for it, named "loom CI" and its bundle ID.
+# Included by project.yml when LOOM_SIGNING is YES, with the team's ID in LOOM_TEAM.
+# Debug builds sign as they always do.
+targets:
+  Loom:
+    settings:
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          DEVELOPMENT_TEAM: ${LOOM_TEAM}
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: loom CI no.aaenz.loom
+          LOOM_APS_ENVIRONMENT: production

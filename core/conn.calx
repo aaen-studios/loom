@@ -37,6 +37,7 @@ import core.relay
 import core.pushbox
 import core.update.{Updater, downloads_json, remove_downloads}
 import core.updates.{Hub}
+import core.store.{Store}
 import shared.release.{newer}
 import shared.stop.{Stop}
 import shared.open as opening
@@ -232,6 +233,7 @@ pub struct Conn {
     spacing: List<(String, Json)>    // instance.space asks sent for the app's `space`, by their id, with what the core said of this app's own downloads
     restarting: Instant?  // when the instance said it was restarting for an update
     pub hub: Hub?         // what's behind across the app, in the first core (core/updates.calx)
+    pub store: Store?     // the iPhone app's version on the App Store, and the server's (core/store.calx)
     emojis: emoji.Table   // the built-in emoji, for the composer's shortcodes and the picker
     sounds: sounds.Prefs  // this device's sound prefs, as the app last gave them (`app.sounds`)
     front: String         // the conversation the app shows, or "" for none (`app.front`)
@@ -320,6 +322,7 @@ impl Conn {
             asked: false,
             restarting: none,
             hub: none,
+            store: none,
             emojis: emoji.load(),
             sounds: sounds.prefs(Json.Null),
             front: String(),
@@ -1126,6 +1129,9 @@ impl Conn {
             }
             self.push_relay = str_at(f, "relay")
             self.loom = str_at(f, "loom") ?? String()
+            // On the iPhone, a server newer than the app is said (core/store.calx).
+            if let s = mut self.store { s.server_runs(self.loom.copy()) }
+            self.tell_store()
             // An update under way, to an owner or admin; none once it's done.
             self.update = at(f, "update")
             self.asked = false
@@ -1585,6 +1591,22 @@ impl Conn {
                 self.failed = 0
                 self.connect()
             }
+            if t == "app.wake" {
+                if let s = mut self.store { s.wake() }
+            }
+            return true
+        }
+        // The person hid the iPhone's update bar, until a newer version.
+        if t == "store.hide" {
+            var hid: String? = none
+            if let s = mut self.store { hid = s.hide() }
+            if let v = hid {
+                match self.cache.set_meta("store_hidden", v) {
+                    ok => {},
+                    err(e) => self.tell_error("cache", "{e}"),
+                }
+            }
+            self.tell_store()
             return true
         }
         if t == "device.tools" or t == "device.get" {
@@ -2157,6 +2179,19 @@ impl Conn {
         self.transfers.push(t)
     }
 
+    /// Moves the App Store's lookup along, and tells the app when what the update bar
+    /// says changed.
+    fn poll_store(mut self) {
+        if let s = mut self.store { s.poll() }
+        self.tell_store()
+    }
+
+    fn tell_store(mut self) {
+        var said: Json? = none
+        if let s = mut self.store { said = s.changed() }
+        if let f = said { self.tell(f) }
+    }
+
     /// Moves the update check along, and tells the app what it found.
     fn poll_update(mut self) {
         var said: Json? = none
@@ -2577,6 +2612,7 @@ impl Conn {
         self.waker = some(w)
         sender.send(w)
         if let u = mut self.updater { u.waker = some(w) }
+        if let s = mut self.store { s.waker = some(w) }
         if let d = mut self.device { d.waker = some(w) }
         self.voice.waker = some(w)
         self.voice.models.waker = some(w)
@@ -2613,6 +2649,11 @@ impl Conn {
             var left: i64 = 0
             if gone < ADDING_AGAIN_NS { left = i64.wrap((ADDING_AGAIN_NS - gone) / 1000000 + 1) }
             if left < ms { ms = left }
+        }
+        if let s = self.store {
+            if let left = s.due_ms() {
+                if left < ms { ms = left }
+            }
         }
         if let h = self.hub {
             if let left = h.due_ms() {
@@ -2682,6 +2723,7 @@ impl Task for Conn {
             c.poll_adding()
             c.poll_transfers()
             c.poll_update()
+            c.poll_store()
             c.poll_device()
             c.poll_follow()
             c.poll_voice()
