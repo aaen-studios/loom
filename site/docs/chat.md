@@ -96,14 +96,23 @@ Anything bigger, such as a report or a chart, comes as a page in the chat instea
 
 ## Views in replies
 
-An agent can show a view in its reply, such as a dashboard, a form or a small app it wrote. Right-click a view for **Copy as picture** and **Save as picture…**, above the message's own items. On the iPhone, long-press it. The picture is light or dark, as the app is.
+An agent can show a view in its reply, such as a dashboard, a form or a small app it wrote. Right-click a view for **Copy as picture**, **Save as picture…** and **Save as app…** ([Apps](#apps)), above the message's own items. On the iPhone, long-press it. The picture is light or dark, as the app is.
 
 - **The weather.** A view can show the forecast for a place, from MET Norway, read again while the view is on screen.
-- **Data from a website.** A view can show data from an address on the web. Before it reads one, a tab under the view shows the site and how often it would read it, with **Allow** and **Not now**. **Allow** lets that agent's views read that site from then on. **Not now** leaves that view without it. Loom reads the site for the view, with no cookies, passwords or keys of yours.
+- **Data from a website.** A view can show data from an address on the web, or look something up on a site as you use it. Before it reads one, a tab under the view shows the site and how often it would read it, with **Allow** and **Not now**. **Allow** lets that agent's views read that site from then on. **Not now** leaves that view without it. Loom reads the site for the view, with no cookies, passwords or keys of yours.
+- **Your services.** A view can use the tools it names from its agent's MCP servers, such as moving a card on an Acta board. It reads while it's on screen, and changes something only when you press in it. Your rules and the agent's permission mode decide as they do for the agent, and a question comes in the view's chat under its title.
 - **Ticks that stay.** A view such as a packing list keeps what you tick and type in it, and your other devices show it too.
 - **Agents that play.** Two of your agents can play in one view, such as noughts and crosses, each taking its turn.
+- **Forms.** A form says what's wrong under each field before anything is sent. A date opens a month under it to pick from, and a table can be changed in place: Tab goes across, Enter and the arrows down and up, and Esc puts a cell back.
+- **Files.** A file field opens the system's open dialog, and a box that takes a drop is lit in the agent's colour while you drag a file over it. After a click in a view, Ctrl+V (⌘V on a Mac) puts a copied file or picture in it. On the iPhone, tap the field for Photo Library, Take Photo or Choose File.
+- **Dragging.** Lists in a view can be put in order by dragging, and cards dragged from one column to another. On the iPhone, long-press first.
+- **Charts, maps and pictures.** Click a bar to show only what it stands for, or drag across a chart to show a range, and **Reset** shows it all again. Maps, and drawings and pictures that zoom, zoom with Ctrl (⌘ on a Mac) and the wheel, a pinch or a double click, and move with a drag.
+- **Menus and sheets.** A view can have menus of its own, from its buttons or a right click, and sheets that open over the chat, with the agent's thread, the view's title and **Close**. Only your press opens a sheet. Esc, **Close** or a click around it closes it.
+- **Reminders.** A view such as a timer can remind you later. The notification comes from its agent, with the view's title, and opens the view. The view's menu lists them under **Reminders**, each with when it comes, and × stops one; on the iPhone, tap it.
 
 A view can play sound, such as a drum machine, once you press in it, and only while it's on screen. While one plays, a speaker with moving bars shows in the chat's header: click it to mute every view playing in the chat, and again to hear them, or choose **Mute** in a view's menu for that one. **Views can play sound** in [Settings](settings.md#app--notifications) turns them all off.
+
+A view can have sounds and videos with players of their own: a video with a bar under it (play, where it's at, the time, volume and full screen), and a sound as a row with a round play button and its waveform. They play once you press them. A video that starts by itself plays muted.
 
 ## Live views
 
@@ -117,13 +126,15 @@ The agent picks where it shows: in its reply, after the newest message in the ch
 
 ## Apps
 
-When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"). It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.
+When an agent makes you something you want to keep, such as a drum machine or a packing list, ask it to save it ("save it"), or choose **Save as app…** in the view's menu and give it a name. It becomes one of your apps, with its name and an icon, and the reply gets a small chip with them. The app keeps where you left it: the pattern you tapped in, the ticks on your list.
 
 An app is the same wherever it's open. Click its chip to open it beside the chat, or press Ctrl+K (⌘K on a Mac) and type its name: your apps are under **Apps**. The chat stays as it was beside it, and the app stays open while you go to another chat. Its head has the agent that made it, then a small window, which puts it at the chat's corner, full screen, and close. What you do in it shows in the chat it came from, and on your other devices, at once.
 
 On the iPhone, tap the chip, or pull down the agents list to search and type its name: your apps come first. It opens in a sheet as tall as the app, over the chat or the list. Its menu makes it full height.
 
 Any of your agents can open one in its reply too ("open Biscuit's drum machine"), and an agent can rename one or remove it; it asks you first before it removes one, and the chats it was open in keep it as it was. You keep up to 200 apps.
+
+Your apps are listed in Settings › Skills, under **Apps**, each drawn small, with **Open** and **Remove** when you point at it. **Remove** asks on the card first. On the iPhone, they're in Settings › Apps: tap one to open it, or swipe it to remove it.
 
 ## Pictures
 
