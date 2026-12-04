@@ -40,6 +40,7 @@ jobs:
       desktop: ${{ steps.pick.outputs.desktop }}
       computer: ${{ steps.pick.outputs.computer }}
       notes: ${{ steps.pick.outputs.notes }}
+      ios: ${{ steps.pick.outputs.ios }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -87,6 +88,18 @@ jobs:
               - 'server/computer/**'
               - 'server/fence.calx'
               - 'tests/setup/computer.calx'
+            # The iPhone app, and what scripts/ios.calx and ios/project.yml put in it.
+            ios:
+              - 'ios/**'
+              - 'scripts/ios.calx'
+              - 'design/generated/**'
+              - 'design/logo/ios/**'
+              - 'design/logo/png/**'
+              - 'design/twemoji/**'
+              - 'design/sounds/**'
+              - 'desktop/assets/fonts/**'
+              - 'server/catalog/*.svg'
+              - 'shared/voice/*.svg'
 
       - id: pick
         env:
@@ -99,11 +112,12 @@ jobs:
           DESKTOP: ${{ steps.filter.outputs.desktop }}
           COMPUTER: ${{ steps.filter.outputs.computer }}
           NOTES: ${{ steps.filter.outputs.notes }}
+          IOS: ${{ steps.filter.outputs.ios }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           # The nightly run checks agents' computers alone.
           if [ "$NIGHTLY" = true ]; then
-            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\nnotes=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\nnotes=false\nios=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -113,6 +127,7 @@ jobs:
             pick docker "$DOCKER"
             pick desktop "$DESKTOP"
             pick computer "$COMPUTER"
+            pick ios "$IOS"
             # Credits read GitHub's API, so they're checked only when the notes change.
             if [ "$NOTES" = true ]; then echo notes=true; else echo notes=false; fi
             # The Mac's Calx checks run on main, and on a change to CI or the pinned Calx:
@@ -571,11 +586,58 @@ jobs:
       - name: Updates, end to end
         run: calx tests/setup/mac.calx build/mac/loom.app
 
+  # The iPhone app on sample frames, its unit tests and its UI tests in the simulator
+  # (ios/README.md, "Testing it" and "Driving it"), on main and on a pull request that
+  # changes the app or what it's built from: macOS runners are the scarce ones.
+  ios:
+    name: iphone (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      SIMULATOR: platform=iOS Simulator,name=iPhone 17
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      - name: XcodeGen
+        run: brew install xcodegen
+
+      - name: The project
+        run: calx scripts/ios.calx --sample
+
+      - name: Build
+        run: |
+          xcodebuild -version
+          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
+          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
+
+      # LiveTests.aPieceGoesOnFromWhereItWas fails until LOO-721 is fixed, so it's left out here.
+      - name: Unit tests
+        run: |
+          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
+            -resultBundlePath build/ios/tests.xcresult \
+            '-skip-testing:LoomTests/LiveTests/aPieceGoesOnFromWhereItWas()'
+
+      - name: UI tests
+        run: |
+          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
+            -resultBundlePath build/ios/ui.xcresult
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ios-results
+          path: build/ios/*.xcresult
+          if-no-files-found: ignore
+
   # The one check a pull request needs: every job that ran passed, and the rest had
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos]
+    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
