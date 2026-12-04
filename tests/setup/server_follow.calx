@@ -1,0 +1,246 @@
+module tests.setup.server_follow
+
+// The command line on a server `loom install` set up following the service's own
+// updates (server/setup.calx, FOLLOW; server/update.calx, `follow`), for real, under
+// systemd and as root. It installs PROGRAM, a loom built from source, as a release (a
+// copy with the version in the program changed), with the service taking its updates
+// from a newer one the test signs with a key of its own and serves from a folder
+// (--test-release), and makes an owner. Then:
+//
+// - the owner updates the instance from the app's command; the service restarts as
+//   the new loom, and `loom version` on PATH says the same version, its program the
+//   service's byte for byte, root's still, not a link, with the one before kept;
+// - the loom user's `loom user add` goes ahead with it;
+// - with an older command line put back, the loom user's `loom user add` is refused,
+//   saying `sudo loom update`, while `loom user list` goes ahead; the service's next
+//   start brings the command line up to it again;
+// - a unit from before the command line followed gets the line from the first `loom`
+//   command root runs, with the service left running as it was.
+//
+//     calx tests/setup/server_follow.calx PROGRAM
+//
+// It changes the system it runs on (the loom user, the service, /usr/local/bin), so it
+// runs only in CI (CI=true), on Linux with systemd and sudo, after the install job's
+// own install. Elsewhere it says it was skipped.
+import std.bytes
+import std.crypto.{Ed25519Key}
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.http.{Header, get}
+import std.http.server.{Server}
+import std.json.{Json}
+import std.process.{Command, Output, exit}
+import std.thread.{Task, sleep}
+import shared.client.{Session, json_of, post_json}
+import shared.obj.{Obj, str_at}
+import server.setup
+import server.update
+import tests.kit.{check, device, patched, write_program}
+
+const LOCAL: str = "127.0.0.1:8790"
+
+struct Serving {
+    server: Server
+    dir: String
+}
+
+impl Task for Serving {
+    fn run(own self) {
+        var s = self
+        s.server.serve(s.dir.copy())
+    }
+}
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+fn out(program: str, args: List<String>, input: String) -> Output ! Error {
+    return try Command.new(String(program)).args(args).input_text(input).output()
+}
+
+// What `program` says, or why it failed.
+fn sh(program: str, args: List<String>) -> String ! Error {
+    let o = try out(program, args.copy(), String())
+    if not o.status.success() { fail "{program} {args.join(" ")}: {o.error_text()}{o.text()}" }
+    return o.text()
+}
+
+fn words(list: List<str>) -> List<String> {
+    var w = List<String>()
+    for s in list { w.push(String(s)) }
+    return w
+}
+
+// The version a program says it is.
+fn version_of(exe: String) -> String ! Error {
+    return str_at(json_of((try sh("sudo", [exe.copy(), String("version"), String("--json")])).to_bytes()), "version") ?? String()
+}
+
+// The version the service says it runs, waiting up to two minutes for it to be `want`.
+fn serves(want: String) -> String ! Error {
+    var said = String()
+    for _ in 0..480 {
+        var req = get("http://{LOCAL}/api/info", List<Header>(), 2000, 65536)
+        if let ok(r) = req.wait() {
+            if r.status == 200 {
+                said = str_at(json_of(r.body), "version") ?? String()
+                if said == want { return said }
+            }
+        }
+        wait_ms(250)
+    }
+    return said
+}
+
+fn same_programs() -> bool ! Error {
+    return (try out("sudo", words(["cmp", "-s", setup.BIN, setup.SERVICE_BIN]), String())).status.success()
+}
+
+fn main_pid() -> String ! Error {
+    return (try sh("systemctl", words(["show", "-p", "MainPID", "--value", "loom"]))).trim().copy()
+}
+
+fn follows() -> bool ! Error {
+    return (try sh("systemctl", words(["show", "-p", "ExecStartPre", "--value", "loom"]))).contains("--follow-service")
+}
+
+// Reads frames until an instance.update whose state is `state`.
+fn until_state(app: mut Session, state: str) ! Error {
+    loop {
+        let f = try app.until("instance.update", "", 120000)
+        if str_at(f.copy(), "state") == some(String(state)) { return }
+        if str_at(f.copy(), "state") == some(String("failed")) { fail "the update failed: {f}" }
+    }
+}
+
+// A release's version starting with `lead`, `n` long, as `patched` needs: 0.6.0-rc1.
+fn release_like(lead: str, n: usize) -> String {
+    var v = String(lead)
+    while v.len() < n { v = "{v}1" }
+    return v
+}
+
+fn run(program: String, root: String) ! Error {
+    // --- Two releases of this loom, the newer signed with the test's key ---
+    // Made by changing the version in the program to a release's, as long as it, since
+    // a build from source (0.2.0-dev) isn't one an older command line is sure it's behind.
+    let built = try version_of(program.copy())
+    let v1 = release_like("0.6.0-rc", built.len())
+    let v2 = release_like("0.7.0-rc", built.len())
+    let first = "{root}/loom-first"
+    let newer = "{root}/rel/loom-new"
+    try fs.make_dir_all("{root}/rel")
+    let source = try fs.read(program.copy())
+    try write_program(first.copy(), try patched(source.copy(), built.copy(), v1.copy()))
+    try write_program(newer.copy(), try patched(source, built.copy(), v2.copy()))
+    try check(try version_of(first.copy()) == v1 and try version_of(newer.copy()) == v2, "two copies of loom say they're two releases, one newer")
+    var http = try Server.listen(0)
+    http.log = false
+    let base = http.url()[..http.url().len() - 1].copy()
+    _ = unsafe { Thread.spawn(Serving { server: http, dir: root.copy() }) }
+    let key = Ed25519Key.generate()
+    let public = bytes.hex(key.public_key().bytes())
+    let data = try fs.read(newer.copy())
+    let entry = Obj.new().s("name", String("loom")).s("url", "{base}/rel/loom-new").s("sha256", bytes.hex(sha256(data.copy()))).i("size", i64.wrap(u64(data.len()))).done()
+    var files = Obj.new().done()
+    if let Json.Object(m) = mut files { m.insert(update.kind(), entry) }
+    let manifest = "{Obj.new().s("version", v2.copy()).s("notes", String("Newer.")).j("files", files).done()}"
+    try fs.write_text("{root}/rel/manifest.json", manifest.copy())
+    try fs.write_text("{root}/rel/manifest.json.sig", bytes.base64(key.sign(manifest.to_bytes())))
+
+    // --- Installed, with the service taking its updates from them ---
+    let installed = try sh("sudo", [first.copy(), String("install"), String("--json"), String("--no-sandboxes"), String("--test-release"), "{base}/rel/manifest.json", public.copy(), String("--test-fast-hashes")])
+    // Its answer is the last line; what the programs it ran said may come before.
+    var done = Json.Null
+    for line in installed.lines() {
+        if line.starts_with("\{") { done = json_of(line.to_bytes()) }
+    }
+    let code = str_at(done, "setup_code") else { fail "loom install gave no setup code, so there's no owner to make: {installed}" }
+    try check(try follows(), "the unit has root's command line follow the service before each start")
+    try check(try same_programs(), "the command line and the service's own copy are the same program")
+    // It may still be starting, as install takes the setup code from its log.
+    try check(try serves(v1.copy()) == v1, "the service runs it")
+    let (status, owner) = try post_json(String(LOCAL), "/api/setup", Obj.new().s("code", code).s("username", String("elliot")).s("password", String("correct horse")).j("device", device("Desk PC")).done())
+    if status != 200 { fail "setup failed: {owner}" }
+    let token = str_at(owner, "token") ?? String()
+
+    // --- The owner updates the instance: the command line follows ---
+    var app = try Session.connect(String(LOCAL), token.copy(), 0)
+    _ = try app.cmd("u_1", "instance.update", Obj.new().b("now", true).done())
+    try until_state(mut app, "restarting")
+    app.close()
+    let now = try serves(v2.copy())
+    try check(now == v2, "the service updated itself to the newer release")
+    let on_path = str_at(json_of((try sh("loom", words(["version", "--json"]))).to_bytes()), "version") ?? String()
+    try check(on_path == now, "and loom version on PATH says the version the service runs")
+    try check(try same_programs(), "its program is the service's, byte for byte")
+    let owned = (try sh("stat", words(["-c", "%U %a %F", setup.BIN]))).trim().copy()
+    try check(owned == "root 755 regular file", "and root's, not a link")
+    try check(try version_of("{setup.BIN}.old") == v1, "with the one before kept beside it")
+    let log = try sh("sudo", words(["journalctl", "-u", "loom", "--no-pager", "-o", "cat"]))
+    try check(log.contains("{setup.BIN} is loom {v2} now"), "the service's log says the command line followed it")
+    let added = try out("sudo", words(["-u", "loom", "loom", "user", "add", "ann", "--data", setup.HOME]), String("their password\n"))
+    try check(added.status.success() and not added.error_text().contains("this command is"), "the loom user's loom user add goes ahead")
+
+    // --- An older command line refuses to write, and the next start brings it up ---
+    _ = try sh("sudo", ["install", "-m", "755", "-o", "root", "-g", "root", "{setup.BIN}.old", String(setup.BIN)])
+    let refused = try out("sudo", words(["-u", "loom", "loom", "user", "add", "bob", "--data", setup.HOME]), String("their password\n"))
+    let why = refused.error_text()
+    try check(not refused.status.success() and why.contains("the service runs loom {v2}, and this command is {v1}") and why.contains("run sudo loom update, then this command again"), "an older command line's user add is refused, saying sudo loom update")
+    let listed = try out("sudo", words(["-u", "loom", "loom", "user", "list", "--data", setup.HOME]), String())
+    try check(listed.status.success() and listed.text().contains("ann") and not listed.text().contains("bob") and listed.error_text().contains("sudo loom update brings it up to date"), "while user list goes ahead, and says so")
+    _ = try sh("sudo", words(["systemctl", "restart", "loom"]))
+    _ = try serves(v2.copy())
+    try check(try version_of(String(setup.BIN)) == v2 and try same_programs(), "the service's next start brings the command line up to it again")
+
+    // --- A unit from before: root's first loom command gives it the line ---
+    var kept = List<String>()
+    for line in (try fs.read_text(String(setup.UNIT)) ?? String()).split("\n") {
+        if not line.starts_with("ExecStartPre=") { kept.push(line.copy()) }
+    }
+    let old = "{root}/loom.service"
+    try fs.write_text(old.copy(), kept.join("\n"))
+    _ = try sh("sudo", ["install", "-m", "644", "-o", "root", "-g", "root", old, String(setup.UNIT)])
+    _ = try sh("sudo", words(["systemctl", "daemon-reload"]))
+    try check(not try follows(), "a unit as an install before this wrote it doesn't follow")
+    let hinted = try out("sudo", words(["-u", "loom", "loom", "user", "list", "--data", setup.HOME]), String())
+    try check(hinted.error_text().contains("sudo loom update sets that up, once"), "and the loom user's commands say how to have it")
+    let pid = try main_pid()
+    let moved = try out("sudo", words(["loom", "version"]), String())
+    try check(moved.status.success() and moved.error_text().contains("from the service's next start, this command follows each update the service takes"), "root's first loom command gives the unit the line, and says so")
+    try check(try follows(), "and systemd has it")
+    try check(try main_pid() == pid and (try out("systemctl", words(["is-active", "--quiet", "loom"]), String())).status.success(), "with the service left running as it was")
+}
+
+fn main() ! Error {
+    let given = env.args()
+    if env.os() != "linux" or env.variable(String("CI")) != some(String("true")) {
+        println("server_follow: skipped: it installs loom on this machine, so it runs only in CI, on Linux")
+        return
+    }
+    if given.len() < 1 {
+        eprintln("usage: calx tests/setup/server_follow.calx PROGRAM")
+        exit(2)
+    }
+    let program = try fs.absolute(given[0].copy())
+    let root = try fs.temp_dir()
+    let failed = match run(program, root.copy()) {
+        ok => String(),
+        err(e) => "{e}",
+    }
+    match fs.remove_dir_all(root) {
+        ok => {},
+        err(_) => {},
+    }
+    if failed.len() > 0 {
+        eprintln("\n{failed}")
+        match out("sudo", words(["journalctl", "-u", "loom", "--no-pager", "-n", "60"]), String()) {
+            ok(o) => eprintln(o.text()),
+            err(_) => {},
+        }
+        exit(1)
+    }
+    println("\nthe command line follows the service: all good")
+}
