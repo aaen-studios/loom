@@ -13,7 +13,12 @@ struct LoomApp: App {
         WindowGroup {
             RootView()
                 .environment(session)
-                .onAppear { delegate.session = session }
+                .onAppear {
+                    delegate.session = session
+                    #if DEBUG
+                    FrameMeter.shared.start()
+                    #endif
+                }
                 .onOpenURL { session.opened($0) }
                 // A page for the person's browser, such as an app's link from Composio.
                 .onChange(of: session.model.toBrowse) { _, url in

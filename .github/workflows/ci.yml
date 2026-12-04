@@ -786,6 +786,30 @@ jobs:
       - name: UI tests build
         run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
+      # But for how the chat scrolls (LOO-761), which take a few minutes: a long reply
+      # streaming into a long chat, read further up, a send, the keyboard and a slow drag
+      # up. The app writes each frame it draws to the meter's folder, and the tests what
+      # they measured to its samples.txt.
+      - name: Chat scroll tests
+        env:
+          TEST_RUNNER_LOOM_METER: ${{ runner.temp }}/meter
+        run: |
+          mkdir -p "$TEST_RUNNER_LOOM_METER"
+          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
+            -resultBundlePath build/ios/chat-scroll.xcresult \
+            -only-testing:LoomUITests/ChatScrollUITests
+
+      - name: Chat scroll measurements
+        if: always()
+        run: cat "${{ runner.temp }}/meter/samples.txt" 2>/dev/null || echo "no measurements"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-chat-scroll-meter
+          path: ${{ runner.temp }}/meter
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

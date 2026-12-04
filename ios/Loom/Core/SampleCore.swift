@@ -148,6 +148,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 } + (messages[id] ?? [])
             }
         }
+        stream(args, conversations: conversations)
         queue.async { [self] in
             if self.signedIn {
                 connect()

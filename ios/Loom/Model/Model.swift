@@ -2055,8 +2055,9 @@ private struct Queued: Sendable {
     var files: Int
     /// What it replies to, as the core worked it out.
     var reply: ReplyTo?
-    /// The id it gets once it goes, for one the instance keeps in the conversation's
-    /// queue while the agent answers (`ack` with `queued`).
+    /// The id its message has, once the instance stored it or keeps it in the
+    /// conversation's queue while the agent answers (`ack`, with `queued`): it's shown
+    /// until that message comes.
     var message: String?
 
     init(_ q: JSON) {
@@ -2367,6 +2368,9 @@ final class Model {
     /// routines (LiveViews.swift).
     var liveViews = LiveViewsState()
     private var queued: [Queued] = []
+    /// The chat's row each message the person sent here is drawn in, by its id: the row it
+    /// had while it waited to go (its `cid`), so it stays in place once it's stored.
+    private(set) var sentRows: [String: String] = [:]
     /// The messages that came to the open chat, or were written in it, since it opened.
     private var cameLive: Set<String> = []
     /// The first reply that came to each agent's chat while it wasn't open, by agent.
@@ -2851,8 +2855,11 @@ final class Model {
             formSending[cid] = nil
             // Its card has it by now: the instance changed the reply first.
             answersGoing[cid] = nil
-            if f["queued"].bool == true, let i = queued.firstIndex(where: { $0.cid == cid }) {
-                queued[i].message = f["message"].string
+            // Stored, or waiting in the instance's queue: it stays shown until its message
+            // comes (`message.created`), in the row it had while it waited to go.
+            if let i = queued.firstIndex(where: { $0.cid == cid }), let message = f["message"].string {
+                queued[i].message = message
+                sentRows[message] = cid
             } else {
                 queued.removeAll { $0.cid == cid }
             }
@@ -2972,7 +2979,14 @@ final class Model {
             let id = f["message"]["id"].text
             live[id] = nil
             if kind == "message.created" { queued.removeAll { $0.message == id } }
-            if f["conversation"].string == conversation { dirty.insert(.messages) }
+            if f["conversation"].string == conversation {
+                // The event carries the message: it goes in its place at once, as the
+                // desktop's does, so a reply that was being written, or a message that
+                // was waiting to go, is never gone from the chat until the page is read
+                // again, which it still is.
+                placeMessage(kind, f["message"])
+                dirty.insert(.messages)
+            }
             // For whether a long one is cut (`folds`). Catch-up is what came before.
             if kind == "message.created" && synced {
                 let about = conversations.first { $0.id == f["conversation"].string }
@@ -3371,9 +3385,31 @@ final class Model {
         id.hasPrefix("a_") ? agent(id)?.name ?? "Another agent" : nil
     }
 
+    /// A message an event carries, for the chat open (`message.created` or
+    /// `message.updated`): in its place, or at the end of the stored ones, before the
+    /// queued ones, as the page read again will have it. One the chat doesn't show (a
+    /// routine's prompt, loom's own lines) isn't put in, nor any before the chat's page
+    /// has come.
+    private func placeMessage(_ kind: String, _ m: JSON) {
+        guard messagesCame, kind == "message.created" || kind == "message.updated", case .object = m else { return }
+        guard !routinePrompt(m), m["role"].text != "loom" || isWatchLine(m) || !threadsOf(m).isEmpty || isRoutineOffLine(m) || isFallbackLine(m) || isMemberBackupLine(m) else { return }
+        let message = messageOf(m)
+        if let i = messages.firstIndex(where: { !$0.queued && $0.id == message.id }) {
+            messages[i] = message
+        } else if kind == "message.created" {
+            messages.insert(message, at: messages.firstIndex { $0.queued } ?? messages.endIndex)
+            placeQueued()
+        }
+    }
+
+    /// The chat's row the message `id` is drawn in (`sentRows`).
+    func row(_ id: String) -> String { sentRows[id] ?? id }
+
     /// The queued messages for the shown chat go after its stored ones.
     private func placeQueued() {
         messages.removeAll { $0.queued }
+        // Those whose message is here now are done with.
+        queued.removeAll { q in q.message.map { m in messages.contains { $0.id == m } } ?? false }
         let conversation = self.conversation
         for q in queued {
             if let m = q.message, messages.contains(where: { $0.id == m }) { continue }

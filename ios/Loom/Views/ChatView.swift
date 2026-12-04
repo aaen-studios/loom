@@ -20,10 +20,11 @@ struct ChatView: View {
     var warming = false
     /// The conversation this chat told the core is in front.
     @State private var front = ""
-    @State private var atBottom = true
-    /// Whether the chat was drawn with its messages come and none: what comes next is
-    /// scrolled to its end.
-    @State private var waited = false
+    /// Its scroll: whether the person scrolled up from the end, and going to the end or a row.
+    @State private var scroll = ChatScroll()
+    /// The messages there were when the person scrolled up, for Jump to latest's count
+    /// of those that came since.
+    @State private var seenAway: Set<String>?
     /// Whether the messages have been on their way long enough to show they're coming.
     @State private var ghosts = false
     @State private var openThoughts: Set<String> = []
@@ -61,175 +62,106 @@ struct ChatView: View {
         let loading = !warming && here && messages.isEmpty && approvals.isEmpty && model.messagesComing
         // Its live views that follow the chat at its end or sit under its header.
         let places = warming ? LivePlaces() : model.livePlaces(messages)
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Tokens.Space.l + 2) {
-                    if model.moreMessages && !messages.isEmpty {
-                        Text("Earlier messages are on your computer.")
-                            .font(Fonts.caption).foregroundStyle(P.ink3)
-                            .frame(maxWidth: .infinity)
-                    }
-                    ForEach(messages) { m in
-                        VStack(alignment: m.isPerson ? .trailing : .leading, spacing: Tokens.Space.s) {
-                            if let line = m.watchLine {
-                                WatchLineRow(line: line)
-                                    .padding(.top, stacked.contains(m.id) ? 6 - (Tokens.Space.l + 2) : 0)
-                            } else if m.deleted {
-                                DeletedMark(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent)
-                            } else if isStartLine(m) {
-                                // The line a thread the person started lands in: its card.
-                                ThreadCards(message: m)
-                            } else if let card = m.routineOff {
-                                // A routine that turned off on its own: its card, to turn it on.
-                                RoutineOffRow(card: card)
-                            } else if let card = m.modelFallback {
-                                // A chat its program moved to another model: its card, to
-                                // switch back or start a new chat.
-                                ModelFallbackRow(card: card)
-                            } else if let card = m.memberBackup {
-                                // A group chat member on its backup program: its card, to
-                                // move it back.
-                                MemberBackupRow(card: card)
-                            } else if m.isPerson {
-                                PersonMessage(message: m, agent: agent, tint: room.map { $0.color.isEmpty ? "grey" : $0.color })
-                            } else {
-                                Reply(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent, openThoughts: $openThoughts)
-                            }
-                            // The cards made from it, under it on its side.
-                            if !m.deleted && !m.made.isEmpty {
-                                MadePills(message: m)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: m.isPerson ? .trailing : .leading)
-                        // Lit for a moment, once a quote went to it.
-                        .background(lit == m.id ? P.thread(agent?.color ?? "").opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous))
-                        .modifier(SwipeToReply(enabled: thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil) { model.reply(to: m.id) })
-                        // One menu a message rather than selectable text in each
-                        // paragraph, which made each row many times dearer to build.
-                        .contextMenu { messageMenu(m) }
-                        // A view in a kept message has its own items, then these.
-                        .environment(\.messageMenu, !m.live && !m.queued && !m.deleted ? MessageMenu { AnyView(messageMenu(m)) } : nil)
-                    }
-                    // The live views that follow the chat, after its newest message, so
-                    // they move down as it grows; their messages keep a line that comes
-                    // here. Before the questions waiting, which stay over the composer.
-                    ForEach(places.follow, id: \.key) { spot in
-                        let m = messages.first { $0.id == spot.message }
-                        let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
-                        WeftInChat(message: spot.message, view: spot.view, tint: P.thread(by?.color ?? ""), moved: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .environment(\.messageMenu, m.map { m in MessageMenu { AnyView(messageMenu(m)) } })
-                            .id("live:" + spot.key)
-                    }
-                    ForEach(approvals) { a in
-                        ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
-                    }
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .environment(\.liveHere, LiveHere(moved: places.moved) { key, place in
-                    goLive(key, place, proxy)
-                })
-                .environment(\.openURL, OpenURLAction { url in MainActor.assumeIsolated { follow(url) } })
-                .padding(.horizontal, Tokens.PhoneSpace.gutter)
-                .padding(.top, Tokens.Space.l)
-                .padding(.bottom, Tokens.Space.s)
-            }
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
+        // Each message, live view that follows the chat and question waiting, a row.
+        let rows = chatRows(messages, approvals: approvals, places: places, stacked: stacked)
+        let liveHere = LiveHere(moved: places.moved) { key, place in goLive(key, place) }
+        let tint = room.map { $0.color.isEmpty ? "grey" : $0.color }
+        ChatList(rows: rows, context: ChatRowContext(agent: agent, tint: tint, lit: lit, open: openThoughts, moved: places.moved), scroll: scroll) {
             // A tap in the chat puts the emoji picker away, as it goes on to what it hit.
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    withAnimation(EmojiPicker.swap) { model.emoji.shutPicker() }
-                },
-                including: model.emoji.up ? .all : .subviews
+            if model.emoji.up { withAnimation(EmojiPicker.swap) { model.emoji.shutPicker() } }
+        } row: { row in
+            AnyView(
+                self.row(row, messages: messages, agent: agent, tint: tint)
+                    .padding(.horizontal, Tokens.PhoneSpace.gutter)
+                    .padding(.top, row.gap)
+                    .id(row.id)
+                    // UIKit's cells draw the rows, and pass on nothing the views around
+                    // the chat set.
+                    .environment(session)
+                    .environment(\.liveHere, liveHere)
+                    .environment(\.openURL, OpenURLAction { url in MainActor.assumeIsolated { follow(url) } })
+                    .tint(P.ink)
             )
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
-            } action: { _, near in
-                atBottom = near
+        }
+        // A quote tapped: to its original, once the chat has it, reaching back for it.
+        .onChange(of: model.jumpTo) { _, to in
+            if let to { jump(to) }
+        }
+        .onChange(of: messages.count) { _, _ in
+            if let to = model.jumpTo, !model.reaching { jump(to) }
+        }
+        .overlay {
+            // Only once its messages have come, not while it opens or while the core
+            // fetches them.
+            if messages.isEmpty && approvals.isEmpty && here && !model.messagesComing {
+                Text("Nothing here yet")
+                    .font(Fonts.body).foregroundStyle(P.ink3)
             }
-            // A quote tapped: to its original, once the chat has it, reaching back for it.
-            .onChange(of: model.jumpTo) { _, to in
-                if let to { jump(to, proxy) }
-            }
-            .onChange(of: messages.count) { _, _ in
-                if let to = model.jumpTo, !model.reaching { jump(to, proxy) }
-            }
-            .onChange(of: Follow(messages: messages, approvals: approvals.count)) { before, now in
-                // Follow a reply as it's written, unless the person scrolled up to read.
-                // A chat's first page opens at its end by itself (defaultScrollAnchor), so
-                // it isn't scrolled to as well: that laid out its rows a second time while
-                // the chat was sliding in.
-                if atBottom && !before.messages.isEmpty {
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) }
-                } else if waited && !now.messages.isEmpty {
-                    // A chat the core hadn't fetched (LOO-551): its messages come once it's
-                    // been drawn empty, and the anchor alone left it blank until a scroll.
-                    // They're laid out first, then shown from their end.
-                    waited = false
-                    Task { @MainActor in
-                        await Task.yield()
-                        proxy.scrollTo("end", anchor: .bottom)
-                    }
-                }
-            }
-            .onChange(of: here && model.messagesCame && messages.isEmpty, initial: true) { _, empty in
-                if empty { waited = true }
-            }
-            .overlay {
-                // Only once its messages have come, not while it opens or while the core
-                // fetches them.
-                if messages.isEmpty && approvals.isEmpty && here && !model.messagesComing {
-                    Text("Nothing here yet")
-                        .font(Fonts.body).foregroundStyle(P.ink3)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if ghosts && loading {
-                    GhostBubbles(color: agent?.color ?? "")
-                        .transition(.opacity)
-                }
-            }
-            // While the messages are on their way (LOO-551): blank bubbles, once a
-            // moment has passed, so a chat whose messages are here at once never shows
-            // them.
-            .task(id: loading) {
-                ghosts = false
-                guard loading else { return }
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.2)) { ghosts = true }
-            }
-            // The live view pinned at the chat's top, in a bar under the navigation bar,
-            // which opens it in a sheet.
-            .liveBar {
-                if let h = places.header, let badge = model.liveBadge(h.view) {
-                    let m = messages.first { $0.id == h.message }
-                    let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
-                    LiveHeaderBar(title: h.view.title, badge: badge, updating: model.liveUpdating(h.message, h.view.id), tint: P.thread(by?.color ?? "")) {
-                        liveSheet = h.key
-                    }
+        }
+        .overlay(alignment: .bottom) {
+            if ghosts && loading {
+                GhostBubbles(color: agent?.color ?? "")
                     .transition(.opacity)
+            }
+        }
+        // Scrolled up from the end: what's below, and the way back to it.
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if scroll.away && !loading {
+                    let writing = messages.filter(\.live)
+                    let by = writing.first.flatMap { m in m.routed.flatMap { model.agent($0.agent) } ?? agent }
+                    JumpToLatest(writing: by, writers: writing.count, mood: by.map { model.mood($0.id) } ?? .idle, new: newBelow(messages)) {
+                        scroll.toEnd()
+                    }
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // The composer writes to the agent's chat, or a thread an agent made, so
-                // another agent's thread is only read here, with the way back to that chat
-                // in the composer's place.
-                if thread == nil || thread?.made == true {
-                    VStack(spacing: 0) {
-                        // A lead's workers at work, in Background mode.
-                        if here, room == nil, let agent, !model.workersHere.isEmpty {
-                            WorkersLine(agent: agent)
-                                .background(P.bg)
-                        }
-                        Composer(agentName: room?.name ?? agent?.name ?? "the agent") {
-                            withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-                        }
-                    }
-                } else {
-                    ContinueButton { continueChat?() }
+            .animation(.easeOut(duration: 0.18), value: scroll.away)
+        }
+        // What was there as the person scrolled up, so what came since can be counted.
+        .onChange(of: scroll.away) { _, away in
+            seenAway = away ? Set(messages.filter { !$0.live }.map(\.id)) : nil
+        }
+        // While the messages are on their way (LOO-551): blank bubbles, once a
+        // moment has passed, so a chat whose messages are here at once never shows
+        // them.
+        .task(id: loading) {
+            ghosts = false
+            guard loading else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { ghosts = true }
+        }
+        // The live view pinned at the chat's top, in a bar under the navigation bar,
+        // which opens it in a sheet.
+        .liveBar {
+            if let h = places.header, let badge = model.liveBadge(h.view) {
+                let m = messages.first { $0.id == h.message }
+                let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
+                LiveHeaderBar(title: h.view.title, badge: badge, updating: model.liveUpdating(h.message, h.view.id), tint: P.thread(by?.color ?? "")) {
+                    liveSheet = h.key
                 }
+                .transition(.opacity)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // The composer writes to the agent's chat, or a thread an agent made, so
+            // another agent's thread is only read here, with the way back to that chat
+            // in the composer's place.
+            if thread == nil || thread?.made == true {
+                VStack(spacing: 0) {
+                    // A lead's workers at work, in Background mode.
+                    if here, room == nil, let agent, !model.workersHere.isEmpty {
+                        WorkersLine(agent: agent)
+                            .background(P.bg)
+                    }
+                    Composer(agentName: room?.name ?? agent?.name ?? "the agent") {
+                        scroll.toEnd()
+                    }
+                }
+            } else {
+                ContinueButton { continueChat?() }
             }
         }
         .background(P.bg)
@@ -643,10 +575,139 @@ struct ChatView: View {
         }
     }
 
-    /// What, when it changes, scrolls the chat along.
-    private struct Follow: Equatable {
-        var messages: [Message]
-        var approvals: Int
+    /// The chat's rows: the line saying earlier messages are on the computer, each message,
+    /// the live views that follow the chat after its newest message, so they move down as
+    /// it grows (their messages keep a line that comes here), and the questions waiting,
+    /// which stay over the composer. Each a row once, by the row its message is drawn in.
+    private func chatRows(_ messages: [Message], approvals: [Approval], places: LivePlaces, stacked: Set<String>) -> [ChatRow] {
+        let model = session.model
+        let gap = Tokens.Space.l + 2
+        var rows: [ChatRow] = []
+        var seen = Set<String>()
+        func add(_ id: String, _ kind: ChatRow.Kind, gap: CGFloat) {
+            guard seen.insert(id).inserted else { return }
+            rows.append(ChatRow(id: id, kind: kind, gap: rows.isEmpty ? 0 : gap))
+        }
+        if model.moreMessages && !messages.isEmpty { add("earlier", .earlier, gap: 0) }
+        for m in messages {
+            // A watch's line sits tight under the one before.
+            add(model.row(m.id), .message(m), gap: stacked.contains(m.id) ? 6 : gap)
+        }
+        for spot in places.follow { add("live:" + spot.key, .live(spot), gap: gap) }
+        for a in approvals { add("approval:" + a.call, .approval(a), gap: gap) }
+        return rows
+    }
+
+    /// A row of the chat, as its cell draws it.
+    @ViewBuilder
+    private func row(_ row: ChatRow, messages: [Message], agent: Agent?, tint: String?) -> some View {
+        let model = session.model
+        switch row.kind {
+        case .earlier:
+            Text("Earlier messages are on your computer.")
+                .font(Fonts.caption).foregroundStyle(P.ink3)
+                .frame(maxWidth: .infinity)
+        case .message(let m):
+            VStack(alignment: m.isPerson ? .trailing : .leading, spacing: Tokens.Space.s) {
+                if let line = m.watchLine {
+                    WatchLineRow(line: line)
+                } else if m.deleted {
+                    DeletedMark(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent)
+                } else if isStartLine(m) {
+                    // The line a thread the person started lands in: its card.
+                    ThreadCards(message: m)
+                } else if let card = m.routineOff {
+                    // A routine that turned off on its own: its card, to turn it on.
+                    RoutineOffRow(card: card)
+                } else if let card = m.modelFallback {
+                    // A chat its program moved to another model: its card, to switch back
+                    // or start a new chat.
+                    ModelFallbackRow(card: card)
+                } else if let card = m.memberBackup {
+                    // A group chat member on its backup program: its card, to move it back.
+                    MemberBackupRow(card: card)
+                } else if m.isPerson {
+                    PersonMessage(message: m, agent: agent, tint: tint)
+                } else {
+                    Reply(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent, openThoughts: $openThoughts)
+                }
+                // The cards made from it, under it on its side.
+                if !m.deleted && !m.made.isEmpty {
+                    MadePills(message: m)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: m.isPerson ? .trailing : .leading)
+            // Lit for a moment, once a quote went to it.
+            .background(lit == m.id ? P.thread(agent?.color ?? "").opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous))
+            .modifier(SwipeToReply(enabled: thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil) { model.reply(to: m.id) })
+            // One menu a message rather than selectable text in each paragraph, which
+            // made each row many times dearer to build.
+            .contextMenu { messageMenu(m) }
+            // A view in a kept message has its own items, then these.
+            .environment(\.messageMenu, !m.live && !m.queued && !m.deleted ? MessageMenu { AnyView(messageMenu(m)) } : nil)
+        case .live(let spot):
+            let m = messages.first { $0.id == spot.message }
+            let by = m?.routed.flatMap { model.agent($0.agent) } ?? agent
+            WeftInChat(message: spot.message, view: spot.view, tint: P.thread(by?.color ?? ""), moved: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.messageMenu, m.map { m in MessageMenu { AnyView(messageMenu(m)) } })
+        case .approval(let a):
+            ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
+        }
+    }
+
+    /// Over the composer while the person reads further up: what's below them, with an
+    /// arrow. The agent's moving thread and "Builder is writing" while a reply is being
+    /// written there, "2 new messages" once messages came since they scrolled up, or
+    /// "Latest". A tap goes to the end, which the chat follows again from there.
+    private struct JumpToLatest: View {
+        /// The agent writing below, and how many are.
+        var writing: Agent?
+        var writers: Int
+        var mood: Mood
+        /// The messages that came since the person scrolled up.
+        var new: Int
+        var go: () -> Void
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            Button(action: go) {
+                HStack(spacing: 6) {
+                    if let writing {
+                        ThreadView(mood: mood, color: P.thread(writing.color))
+                            .frame(width: 20, height: 10)
+                    }
+                    Text(words)
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .font(Fonts.ui(Tokens.PhoneSize.caption, .medium))
+                .foregroundStyle(P.ink2)
+                .padding(.leading, writing == nil ? 12 : 10)
+                .padding(.trailing, 12)
+                .frame(height: 32)
+                .background(P.cardFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(P.line, lineWidth: 1))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.1), radius: 5, y: 2)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Jump to latest")
+            .accessibilityValue(words)
+        }
+
+        private var words: String {
+            if let writing { return writers > 1 ? "\(writers) agents are writing" : "\(writing.name) is writing" }
+            if new > 0 { return new == 1 ? "1 new message" : "\(new) new messages" }
+            return "Latest"
+        }
+    }
+
+    /// The messages that came below a person who scrolled up, since they did: neither
+    /// their own, still being written, nor a watch's quiet line.
+    private func newBelow(_ messages: [Message]) -> Int {
+        guard let seen = seenAway else { return 0 }
+        return messages.filter { !$0.live && !$0.isPerson && !$0.deleted && $0.watchLine == nil && !seen.contains($0.id) }.count
     }
 
     /// A chat's messages on their way: three blank bubbles over the composer, one on the
@@ -687,7 +748,7 @@ struct ChatView: View {
 
     /// Goes to the message `to` a quote names and lights it for a moment, or reaches back
     /// for older messages while the chat doesn't have it.
-    private func jump(_ to: String, _ proxy: ScrollViewProxy) {
+    private func jump(_ to: String) {
         let model = session.model
         if model.messages.contains(where: { $0.id == to }) {
             model.jumpTo = nil
@@ -695,13 +756,17 @@ struct ChatView: View {
             if let key = model.liveViews.reveal, key.hasPrefix(to + " ") {
                 model.liveViews.reveal = nil
                 if let place = model.livePlaces(model.shown).moved[key] {
-                    goLive(key, place, proxy)
+                    goLive(key, place)
                     return
                 }
             }
             // `-top` at launch puts its top at the top, for screenshots of a tall one.
             let anchor: UnitPoint = ProcessInfo.processInfo.arguments.contains("-top") ? .top : .center
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(to, anchor: anchor) }
+            let row = model.row(to)
+            // Older messages it reached back for are drawn once this view is: then.
+            if !scroll.to(row, anchor: anchor) {
+                DispatchQueue.main.async { scroll.to(row, anchor: anchor) }
+            }
             lit = to
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                 if lit == to { withAnimation { lit = nil } }
@@ -715,10 +780,10 @@ struct ChatView: View {
 
     /// A tap on the line a live view left in its message: to it at the chat's end, or its
     /// sheet from the header.
-    private func goLive(_ key: String, _ place: LivePlacement, _ proxy: ScrollViewProxy) {
+    private func goLive(_ key: String, _ place: LivePlacement) {
         switch place {
         case .follow:
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("live:" + key, anchor: .bottom) }
+            scroll.to("live:" + key, anchor: .bottom)
         case .header:
             liveSheet = key
         }
@@ -864,21 +929,63 @@ private struct SwipeToReply: ViewModifier {
                         .padding(.leading, 4)
                 }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
-                    .onChanged { g in
-                        // Only a swipe across, to the right; a scroll stays a scroll.
-                        guard enabled, g.translation.width > 0, abs(g.translation.width) > abs(g.translation.height) * 1.5 else { return }
-                        let was = dx
-                        dx = min(g.translation.width * 0.6, enough + 16)
-                        if was < enough && dx >= enough { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                    }
-                    .onEnded { _ in
-                        if dx >= enough { reply() }
-                        withAnimation(.spring(duration: 0.25)) { dx = 0 }
-                    },
-                including: enabled ? .all : .subviews
-            )
+            // UIKit's pan, which starts only for a swipe more across than down, to the
+            // right: the chat's own scroll, a collection view of UIKit's, keeps every
+            // other drag, which SwiftUI's drag gesture took from it at times.
+            .gesture(AcrossPan(enabled: enabled) { width in
+                let was = dx
+                dx = min(max(width, 0) * 0.6, enough + 16)
+                if was < enough && dx >= enough { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            } ended: {
+                if dx >= enough { reply() }
+                withAnimation(.spring(duration: 0.25)) { dx = 0 }
+            })
+    }
+}
+
+/// A pan to the right that starts only when it's more across than down, for a swipe on
+/// a message, and that leaves every other drag to the scroll view it's in.
+private struct AcrossPan: UIGestureRecognizerRepresentable {
+    var enabled: Bool
+    /// How far across it has come, in points.
+    var changed: (CGFloat) -> Void
+    var ended: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Gate {
+        Gate()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.enabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed:
+            changed(pan.translation(in: pan.view).x)
+        case .ended, .cancelled, .failed:
+            ended()
+        default:
+            break
+        }
+    }
+
+    /// Whether the pan may start: on, and moving right more than one and a half times as
+    /// fast as down or up.
+    final class Gate: NSObject, UIGestureRecognizerDelegate {
+        var enabled = true
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard enabled, let pan = g as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            return v.x > 0 && v.x > abs(v.y) * 1.5
+        }
     }
 }
 
@@ -1036,7 +1143,18 @@ private struct ChatFold: ViewModifier {
     var key: String
     /// A line of a message's words.
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = Tokens.PhoneSize.body * Tokens.Line.body
-    @State private var tall: CGFloat = 0
+    /// How tall its words are, whole: as last measured, so one drawn again (its row
+    /// scrolled back into sight) comes cut at once, not whole for a moment first.
+    @State private var tall: CGFloat
+
+    /// Each one's height whole, by its key, as last measured.
+    @MainActor private static var measured: [String: CGFloat] = [:]
+
+    init(came: Came, key: String) {
+        self.came = came
+        self.key = key
+        _tall = State(initialValue: ChatFold.measured[key] ?? 0)
+    }
 
     func body(content: Content) -> some View {
         let model = session.model
@@ -1049,7 +1167,10 @@ private struct ChatFold: ViewModifier {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             content
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    tall = $0
+                    ChatFold.measured[key] = $0
+                }
                 .frame(maxHeight: cut ? most : nil, alignment: .top)
                 .clipped()
                 .mask {
@@ -1076,8 +1197,16 @@ struct PersonMessage: View {
     var pin: PinCut? = nil
     /// In a group chat, its colour, or grey with none: no one member's.
     var tint: String? = nil
+    /// Still waiting to go a second after it was sent: only then does it say so, as one
+    /// that goes at once is stored a moment later.
+    @State private var late = false
+
+    private var waiting: Bool { message.queued && late }
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameMeter.row()
+        #endif
         let model = session.model
         let files = fileParts(message)
         // A fan's pictures only listed by name are left out of the words: the fan
@@ -1133,9 +1262,9 @@ struct PersonMessage: View {
                     .padding(.horizontal, Tokens.Space.l)
                     .padding(.vertical, Tokens.Space.s + 3)
                     .background(bubble(sender), in: RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous))
-                    .opacity(message.queued ? 0.6 : 1)
+                    .opacity(waiting ? 0.6 : 1)
             }
-            if message.queued {
+            if waiting {
                 Text("Waiting to send").font(Fonts.caption).foregroundStyle(P.ink3)
             }
             // The T3 threads it names, each a card.
@@ -1145,6 +1274,13 @@ struct PersonMessage: View {
         }
         .frame(maxWidth: .infinity, alignment: pin == nil ? .trailing : .leading)
         .padding(.leading, pin == nil ? 48 : 0)
+        .task(id: message.queued) {
+            late = false
+            guard message.queued else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { late = true }
+        }
     }
 
     /// The person's own bubble in the agent's colour; another agent's, a breath of the
@@ -1191,6 +1327,9 @@ struct Reply: View {
     var pin: PinCut? = nil
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameMeter.row()
+        #endif
         let model = session.model
         VStack(alignment: .leading, spacing: Tokens.Space.s + 2) {
             if pin == nil {
