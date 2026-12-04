@@ -23,6 +23,7 @@ import std.sqlite.{Database, Value}
 import std.thread.{Task, sleep}
 import std.time.{Timestamp}
 import shared.obj.{Obj, bool_at, int_at, merge, str_at, without}
+import server.counts
 import server.defaults.{blank, filled}
 import server.routines.{RESTARTED_WAITING}
 import shared.checkpoint
@@ -864,6 +865,26 @@ impl Store {
 
     pub fn delete_meta(self, key: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM meta WHERE key = ?"), [t(key)])
+    }
+
+    // --- Usage counts (server/counts.calx) ---
+
+    // What a usage report counts for the UTC day that starts at `from`, from what the
+    // instance keeps anyway: the agents there are now, the messages people sent from
+    // their devices that day, the views agents showed in their replies that day, and
+    // the routines' runs on it. Nothing is kept for it.
+    pub fn usage_counts(self, from: i64) -> counts.Counts ! Error {
+        let to = from + counts.DAY_MS
+        var c = counts.Counts { agents: 0, messages: 0, views: 0, routines: 0 }
+        if let r = try self.db.query_one(String("SELECT COUNT(*) FROM agents WHERE deleted = 0")) { c.agents = int(r[0].copy()) }
+        // Each person's on their own, so their (user, at) index finds the day.
+        for u in try self.db.query(String("SELECT id FROM users")) {
+            let user = text(u[0].copy())
+            if let r = try self.db.query_one(String("SELECT COUNT(*) FROM messages WHERE user = ?1 AND at >= ?2 AND at < ?3 AND json_extract(json, '$.role') = 'person' AND substr(json_extract(json, '$.from'), 1, 2) = 'd_'"), [t(user.copy()), Value.Int(from), Value.Int(to)]) { c.messages += int(r[0].copy()) }
+            if let r = try self.db.query_one(String("SELECT COUNT(*) FROM messages, json_each(messages.json, '$.blocks') AS b WHERE messages.user = ?1 AND messages.at >= ?2 AND messages.at < ?3 AND json_extract(messages.json, '$.role') = 'agent' AND json_extract(b.value, '$.kind') = 'view'"), [t(user), Value.Int(from), Value.Int(to)]) { c.views += int(r[0].copy()) }
+        }
+        if let r = try self.db.query_one(String("SELECT COALESCE(SUM(runs), 0) FROM routine_days WHERE day = ?"), [Value.Int(from / counts.DAY_MS)]) { c.routines = int(r[0].copy()) }
+        return c
     }
 
     // The keys of what's kept in meta under `prefix`.
@@ -4596,6 +4617,40 @@ fn passwords_and_tokens() {
     assert((s.device_for_token(token.copy())! ?? Device { id: String(), user: String(), name: String(), kind: String() }).id == d.id)
     s.revoke_device(d.id.copy())!
     assert(s.device_for_token(token)! == none)
+}
+
+fn usage_message(id: str, role: str, from: str, at: i64, blocks: str) -> Json {
+    return parse("\{\"id\":\"{id}\",\"conversation\":\"c_1\",\"role\":\"{role}\",\"from\":\"{from}\",\"at\":{at},\"blocks\":{blocks}\}")!
+}
+
+// A usage report's counts come from what's kept: only people's messages from their
+// devices, only views in agents' replies, and only that UTC day's.
+@test
+fn a_days_usage_counts_what_is_kept() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let b = s.add_user(String("b"), String("password2"), "member")!
+    s.put_agent(a.id.copy(), Obj.new().s("id", String("a_1")).s("name", String("Juniper")).done(), String("d_1"))!
+    s.put_agent(b.id.copy(), Obj.new().s("id", String("a_2")).s("name", String("Moss")).done(), String("d_2"))!
+    let day = 20791 * counts.DAY_MS
+    s.put_message(a.id.copy(), usage_message("m_1", "person", "d_1", day + 5, "[]"))!
+    s.put_message(b.id.copy(), usage_message("m_2", "person", "d_2", day + 9, "[]"))!
+    // An agent's message to another, a message the day before, and one the day after.
+    s.put_message(a.id.copy(), usage_message("m_3", "person", "a_1", day + 10, "[]"))!
+    s.put_message(a.id.copy(), usage_message("m_4", "person", "d_1", day - 1, "[]"))!
+    s.put_message(a.id.copy(), usage_message("m_5", "person", "d_1", day + counts.DAY_MS, "[]"))!
+    s.put_message(a.id.copy(), usage_message("m_6", "agent", "", day + 20, #"[{"kind":"text","text":"hi"},{"kind":"view","view":{"id":"v1"}},{"kind":"view","view":{"id":"v2"}}]"#))!
+    s.put_message(b.id.copy(), usage_message("m_7", "agent", "", day + 30, #"[{"kind":"view","view":{"id":"v3"}}]"#))!
+    s.put_message(a.id.copy(), usage_message("m_8", "agent", "", day - 30, #"[{"kind":"view","view":{"id":"v4"}}]"#))!
+    s.count_routine_day(a.id.copy(), String("r_1"), 20791, true, false, 0, 0)!
+    s.count_routine_day(a.id.copy(), String("r_1"), 20791, false, true, 100, 1)!
+    s.count_routine_day(b.id.copy(), String("r_2"), 20791, true, false, 0, 0)!
+    s.count_routine_day(b.id.copy(), String("r_2"), 20790, true, false, 0, 0)!
+    let c = s.usage_counts(day)!
+    assert(c.agents == 2)
+    assert(c.messages == 2)
+    assert(c.views == 3)
+    assert(c.routines == 3)
 }
 
 @test

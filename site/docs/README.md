@@ -19,5 +19,6 @@ Loom is an app for agents that work for you: they answer, remember, run routines
 - [Secrets](secrets.md): your passwords, keys and notes, how agents use them without seeing them, and what they ask you first.
 - [Permissions, rules and sandboxes](permissions.md): permission modes, rules with a what-if, and isolated agents with a network of their own.
 - [This PC and your servers](devices.md): letting agents use this computer, and run commands on servers you own, asking you first.
+- [What loom counts](counts.md): the usage counts your server sends once you say yes, field by field.
 
 How the apps talk to an instance is in [the protocol](../../protocol/protocol.md).

@@ -63,6 +63,8 @@ mod emoji_ui;
 use emoji_ui::{Greeting, RowKey};
 #[path = "computer_ui.rs"]
 mod computer_ui;
+#[path = "counts_ui.rs"]
+mod counts_ui;
 #[path = "draft_view.rs"]
 mod draft_view;
 #[path = "form_drafts.rs"]
@@ -2386,7 +2388,9 @@ ACTA_KEY=secret:ACTA_KEY",
             cx.notify();
             return;
         }
-        if self.switcher.is_some() {
+        if self.model.counts.open {
+            self.model.counts.open = false;
+        } else if self.switcher.is_some() {
             self.close_switcher(window, cx);
         } else if self.keys_open {
             self.close_keys(window, cx);
@@ -2761,6 +2765,8 @@ ACTA_KEY=secret:ACTA_KEY",
         match screen {
             Screen::Server => {
                 let f = self.model.load_scripts();
+                self.send(f);
+                let f = self.model.load_counts();
                 self.send(f);
             }
             Screen::Tables => {
@@ -5317,6 +5323,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(g) = self.storage_group(cx) {
             groups.push(g);
         }
+        groups.push(self.counts_group(cx));
         groups.push(self.scripts_group(cx));
         let popup = (self.model.space_open).then(|| self.space_popup(cx));
         self.settings_page("server-page", "This server", None, groups)
@@ -9114,6 +9121,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     )
                     .child(if searching { self.hits(cx) } else { list }),
             )
+            .when_some(self.counts_card(cx), |d, card| d.child(card))
             .when_some(self.update_pop(false, cx), |d, pop| d.child(pop))
             // The server, as its spool, on the left, and the settings on the right: each
             // opens the popup. While anything loom runs is behind, the update icon sits
@@ -9276,6 +9284,7 @@ ACTA_KEY=secret:ACTA_KEY",
             behind: behind.to_vec(),
             behind_all: self.hub().behind_all,
             update_open: !behind.is_empty() && self.update_pop_open(),
+            counts_ask: model.counts.ask && !model.agents.is_empty(),
         }
     }
 
@@ -14237,6 +14246,20 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// The first screen of a new account: making its first agent.
     fn first_agent(&mut self, cx: &mut Context<Self>) -> Div {
+        // The perf build's look at the step that asks about usage counts, for an owner who
+        // hasn't answered (`LOOM_OPEN=counts-step`), with the first brain picked.
+        if cfg!(feature = "perf")
+            && !self.keys_sampled
+            && self.model.counts.ask
+            && self.model.programs_known
+            && std::env::var("LOOM_OPEN").as_deref() == Ok("counts-step")
+        {
+            if let Some(first) = self.model.programs.first().cloned() {
+                self.keys_sampled = true;
+                self.make.program = Some(first);
+                self.make.step = Step::Counts;
+            }
+        }
         if !self.asked_programs && self.model.synced {
             self.asked_programs = true;
             let f = self.model.programs();
@@ -14253,11 +14276,15 @@ ACTA_KEY=secret:ACTA_KEY",
         if step != Step::Weaving {
             self.make.first = first;
         }
-        let back = step == Step::Name || step == Step::SignIn || (step == Step::Brain && !first);
+        let back = step == Step::Name
+            || step == Step::SignIn
+            || step == Step::Counts
+            || (step == Step::Brain && !first);
         let body = match step {
             Step::Brain => self.brain_step(cx),
             Step::SignIn => self.sign_in_step(cx),
             Step::Name => self.name_step(cx),
+            Step::Counts => self.counts_step(cx),
             Step::Weaving => self.weaving_step(),
         };
         div()
@@ -14287,7 +14314,9 @@ ACTA_KEY=secret:ACTA_KEY",
                         .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
                         .child(Icon::new(IconName::ArrowLeft).small())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if this.make.step == Step::Name && this.make.signs_in {
+                            if this.make.step == Step::Counts {
+                                this.make.step = Step::Name;
+                            } else if this.make.step == Step::Name && this.make.signs_in {
                                 this.make.step = Step::SignIn;
                             } else if this.make.step == Step::Name || this.make.step == Step::SignIn
                             {
@@ -14319,11 +14348,14 @@ ACTA_KEY=secret:ACTA_KEY",
         let p = self.p;
         let tint = thread::color(self.make.color(), p.dark);
         let grey = thread::color("grey", p.dark);
-        let marks: Vec<Step> = if self.make.signs_in {
+        let mut marks: Vec<Step> = if self.make.signs_in {
             vec![Step::Brain, Step::SignIn, Step::Name]
         } else {
             vec![Step::Brain, Step::Name]
         };
+        if self.make.first && (self.model.counts.ask || step == Step::Counts) {
+            marks.push(Step::Counts);
+        }
         let mut row = div().flex().items_center().gap(px(space::M));
         for (i, s) in marks.iter().enumerate() {
             let now = *s == step;
@@ -14928,6 +14960,12 @@ ACTA_KEY=secret:ACTA_KEY",
         let Some(program) = self.make.program.clone() else {
             return;
         };
+        // The owner of a new server is asked about usage counts first, once.
+        if self.make.first && self.model.counts.ask && self.make.step != Step::Counts {
+            self.make.step = Step::Counts;
+            cx.notify();
+            return;
+        }
         self.model.make_failed = false;
         let typed = self.name_in.read(cx).value().trim().to_string();
         let name = if typed.is_empty() {
@@ -32770,6 +32808,7 @@ impl Render for Loom {
                 Step::Brain => "brain",
                 Step::SignIn => "sign-in",
                 Step::Name => "name",
+                Step::Counts => "counts",
                 Step::Weaving => "weaving",
             }
         } else {
@@ -33052,6 +33091,10 @@ impl Render for Loom {
             let ask = (scene != "blank" && !signed_out)
                 .then(|| self.ask_view(cx))
                 .flatten();
+            // What's sent, from the step that asks about usage counts.
+            let counts = (scene != "blank" && !signed_out)
+                .then(|| self.counts_view(cx))
+                .flatten();
             return root
                 .flex()
                 .flex_col()
@@ -33059,6 +33102,7 @@ impl Render for Loom {
                 .child(div().flex_1().min_h_0().flex().flex_col().child(page))
                 .when_some(toast, |d, t| d.child(t))
                 .when_some(ask, |d, a| d.child(a))
+                .when_some(counts, |d, c| d.child(c))
                 .when_some(splash, |d, s| d.child(s))
                 .child(motion_ticker());
         }
@@ -33126,6 +33170,7 @@ impl Render for Loom {
         let switcher = self.switcher_view(window, cx);
         let keys_list = self.keys_view(window, cx);
         let whatsnew = self.whatsnew_view(window, cx);
+        let counts = self.counts_view(cx);
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
         let computer_full = self.computer_full(window, cx);
@@ -33163,6 +33208,7 @@ impl Render for Loom {
             .when_some(switcher, |d, s| d.child(s))
             .when_some(keys_list, |d, k| d.child(k))
             .when_some(whatsnew, |d, w| d.child(w))
+            .when_some(counts, |d, c| d.child(c))
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
             .when_some(computer_full, |d, b| d.child(b))
@@ -33440,6 +33486,8 @@ enum Step {
     /// Signing the brain in, where it isn.t (PLAN.md, "Signing a brain in").
     SignIn,
     Name,
+    /// Whether the instance sends usage counts, asked of its owner once (counts_ui.rs).
+    Counts,
     Weaving,
 }
 
@@ -34431,6 +34479,8 @@ struct SidebarKey {
     behind: Vec<model::Behind>,
     behind_all: bool,
     update_open: bool,
+    /// The owner is asked about usage counts, in a card at the foot.
+    counts_ask: bool,
 }
 
 /// An agent, as the sidebar shows it.

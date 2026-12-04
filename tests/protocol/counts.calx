@@ -1,0 +1,239 @@
+module tests.protocol.counts
+
+// Usage counts (PLAN.md, "Usage counts"; protocol.md, "Usage counts"), against a
+// fake of loom.rip (tests/fake_counts): the owner is asked until they answer, and
+// only they answer; nothing is sent while it's unanswered or off; saying yes starts
+// with today; once the UTC day has turned, the day before's report goes once, as
+// the contract has it byte for byte, with loom's version as its User-Agent and no
+// cookie, and instance.counts shows the bytes that went; started again, it doesn't
+// go twice; and one that didn't go isn't sent again.
+//
+// The day turning is played by putting the day the last report was for back in the
+// instance's database while it's stopped, as everyone_old.calx puts its back.
+//
+//     calx tests/protocol/counts.calx
+import std.env.{os}
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.sqlite.{Database}
+import std.thread.{sleep}
+import std.time.{Timestamp}
+import shared.client.{Session}
+import shared.obj.{Obj, at, bool_at, str_at}
+import tests.kit.{Instance, calx, check}
+
+const DAY_MS: i64 = 86400000
+
+fn fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_counts/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake counts: "), 120000) else {
+        child.kill()
+        fail "the fake of loom.rip didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+// Every report the fake was sent, oldest first.
+fn got(base: String) -> List<Json> ! Error {
+    var req = get("{base}/test/got", List<Header>(), 5000, 1 << 20)
+    let r = try req.wait()
+    if let Json.Array(items) = try parse(String.from_utf8(r.body) ?? String()) { return items }
+    return List<Json>()
+}
+
+fn fail_fake(base: String, on: bool) ! Error {
+    var req = get("{base}/test/fail?on={if on { 1 } else { 0 }}", List<Header>(), 5000, 4096)
+    _ = try req.wait()
+}
+
+fn day_of(ms: i64) -> String {
+    return Timestamp { unix_ms: ms }.iso(0)[0..10].copy()
+}
+
+fn now() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+fn options(fake_base: String) -> List<String> {
+    let o: List<String> = [String("--test-counts"), fake_base.copy(), String("--test-minute-ms"), String("100")]
+    return o
+}
+
+// Stops the instance, does `sql` to its database, and starts it again.
+fn again(inst: own Instance, fake_base: String, sql: String) -> Instance ! Error {
+    let stopped = try inst.halt()
+    if sql.len() > 0 {
+        let db = try Database.open("{stopped.data}/loom.db")
+        try db.execute_script(sql)
+    }
+    return try stopped.start_with(options(fake_base))
+}
+
+fn counts(app: mut Session, id: str, args: Json) -> Json ! Error {
+    let r = try app.cmd(id, "instance.counts", args)
+    if at(r.copy(), "error") != Json.Null { fail "instance.counts was refused: {r}" }
+    return at(r, "value")
+}
+
+fn welcome(app: Session) -> Json {
+    for f in app.frames {
+        if str_at(f.copy(), "t") == some(String("welcome")) { return f.copy() }
+    }
+    return Json.Null
+}
+
+// Puts the day the last report was for, or the day it was turned on, back a day, as
+// if the UTC day had turned since.
+fn day_turned() -> String {
+    return "UPDATE meta SET value = '{day_of(now() - DAY_MS)}' WHERE key = 'counts_day';"
+}
+
+fn int_of(j: Json, key: str) -> i64 {
+    return match at(j, key) {
+        Json.Int(n) => n,
+        _ => 0,
+    }
+}
+
+fn os_name() -> String {
+    let o = os()
+    if o == "macos" or o == "windows" { return o }
+    return String("linux")
+}
+
+// Waits until the fake has been sent `n` reports, or 20 s, and gives what it has.
+fn reports_until(base: String, n: usize) -> List<Json> ! Error {
+    var reports = try got(base.copy())
+    var waited = 0
+    while reports.len() < n and waited < 100 {
+        wait_ms(200)
+        waited += 1
+        reports = try got(base.copy())
+    }
+    return reports
+}
+
+fn run(inst: own Instance, fake_base: String) -> Instance ! Error {
+    var cur = inst
+    // Asked, and only the owner.
+    var app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    try check(bool_at(welcome(app), "counts_ask") == some(true), "the owner's welcome asks, while they haven't answered")
+    // The version the instance says it runs, which its reports name.
+    let version = str_at(welcome(app), "loom") ?? String()
+    let first = try counts(mut app, "c_1", Obj.new().done())
+    try check(at(first.copy(), "on") == Json.Null and bool_at(first.copy(), "may") == some(true) and at(first.copy(), "last") == Json.Null, "unanswered, the owner may answer, and nothing has gone")
+    let today = day_of(now())
+    let shape = "\{\"v\":1,\"day\":\"{today}\",\"version\":\"{version}\",\"os\":\"{os_name()}\",\"kind\":\"server\",\"counts\":\{\"agents\":0,\"messages\":\"0\",\"views\":0,\"routines\":0\}\}"
+    try check((str_at(at(first, "next"), "body") ?? String()) == shape, "the next report is shown as it would go, today's so far")
+    let member = try cur.second_account("trygve")
+    var theirs = try Session.connect(cur.base.copy(), member.copy(), 0)
+    try check(bool_at(welcome(theirs), "counts_ask") == none, "someone else isn't asked")
+    let refused = try theirs.cmd("c_2", "instance.counts", Obj.new().b("on", true).done())
+    try check(str_at(at(refused, "error"), "code") == some(String("not_allowed")), "and can't say yes for the instance")
+    let seen = try counts(mut theirs, "c_3", Obj.new().done())
+    try check(bool_at(seen, "may") == some(false), "but sees how it stands")
+    theirs.close()
+    app.close()
+
+    // Unanswered: nothing goes, however the day turns.
+    cur = try again(cur, fake_base.copy(), String("INSERT INTO meta (key, value) VALUES ('counts_day', '2000-01-01');"))
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 0, "nothing is sent while it's unanswered")
+
+    // No: nothing goes, and it isn't asked again.
+    app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    let no = try counts(mut app, "c_4", Obj.new().b("on", false).done())
+    try check(bool_at(no, "on") == some(false), "the owner says no")
+    app.close()
+    cur = try again(cur, fake_base.copy(), String("UPDATE meta SET value = '2000-01-01' WHERE key = 'counts_day';"))
+    app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    try check(bool_at(welcome(app), "counts_ask") == none, "answered, it isn't asked again")
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 0, "nothing is sent while it's off")
+
+    // Yes: from today, so nothing goes today; another device hears it.
+    var other = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    let make = try app.cmd("c_5", "agent.create", Obj.new().s("name", String("Juniper")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(make, "value"), "agent"), "id") ?? String()
+    let yes = try counts(mut app, "c_6", Obj.new().b("on", true).done())
+    try check(bool_at(yes, "on") == some(true), "the owner says yes")
+    let told = try other.until("counts", "", 10000)
+    try check(bool_at(told, "on") == some(true), "their other device hears it at once")
+    other.close()
+    let made = try app.cmd("c_11", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(made, "value"), "conversation") ?? String()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", chat).s("text", String("hello")).done())
+    _ = try app.reply()
+    app.close()
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 0, "saying yes starts with today: nothing goes until the day has turned")
+
+    // The day turns: yesterday's report goes once, as the contract has it. The
+    // message sent is put back on yesterday, as if it had been sent then.
+    let yesterday = day_of(now() - DAY_MS)
+    cur = try again(cur, fake_base.copy(), "{day_turned()} UPDATE messages SET at = at - {DAY_MS};")
+    var reports = try reports_until(fake_base.copy(), 1)
+    try check(reports.len() == 1, "once the day has turned, one report goes")
+    let r = reports[0].copy()
+    let want = "\{\"v\":1,\"day\":\"{yesterday}\",\"version\":\"{version}\",\"os\":\"{os_name()}\",\"kind\":\"server\",\"counts\":\{\"agents\":1,\"messages\":\"1-9\",\"views\":0,\"routines\":0\}\}"
+    try check((str_at(r.copy(), "body") ?? String()) == want, "it's the day before's, the contract's fields and nothing else")
+    try check(int_of(r.copy(), "status") == 204, "loom.rip takes it")
+    try check(str_at(r.copy(), "agent") == some("loom/{version}"), "its User-Agent is loom's version alone")
+    try check(bool_at(r.copy(), "cookie") == some(false), "it has no cookie")
+    try check(str_at(r.copy(), "type") == some(String("application/json")), "it's JSON")
+    app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    let shown = try counts(mut app, "c_7", Obj.new().done())
+    let last = at(shown.copy(), "last")
+    try check((str_at(last.copy(), "body") ?? String()) == (str_at(r, "body") ?? String()), "Settings shows the bytes that went, byte for byte")
+    try check(bool_at(last.copy(), "sent") == some(true) and str_at(last.copy(), "day") == some(yesterday.copy()) and int_of(last, "at") > 0, "with when, and that it went")
+    try check(str_at(at(shown, "next"), "day") == some(day_of(now())), "and the next one, today's")
+    app.close()
+
+    // One a day: not again in the loop, after a restart, or after off and on.
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 1, "it doesn't go again that day")
+    cur = try again(cur, fake_base.copy(), String())
+    app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    _ = try counts(mut app, "c_8", Obj.new().b("on", false).done())
+    _ = try counts(mut app, "c_9", Obj.new().b("on", true).done())
+    app.close()
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 1, "nor after a restart, or off and on again")
+
+    // One that doesn't go isn't sent again, and Settings says so.
+    try fail_fake(fake_base.copy(), true)
+    cur = try again(cur, fake_base.copy(), day_turned())
+    reports = try reports_until(fake_base.copy(), 2)
+    try check(reports.len() == 2 and int_of(reports[1].copy(), "status") == 503, "the next day's goes, and loom.rip doesn't take it")
+    try fail_fake(fake_base.copy(), false)
+    wait_ms(3000)
+    try check((try got(fake_base.copy())).len() == 2, "it isn't sent again")
+    app = try Session.connect(cur.base.copy(), cur.token.copy(), 0)
+    let failed = at(try counts(mut app, "c_10", Obj.new().done()), "last")
+    try check(bool_at(failed.copy(), "sent") == some(false) and (str_at(failed, "why") ?? String()).contains("503"), "Settings says it didn't go, and why")
+    app.close()
+    return cur
+}
+
+fn main() ! Error {
+    let (fake_child, fake_base) = try fake()
+    let inst = try Instance.start_with(options(fake_base.copy()))
+    match run(inst.copy(), fake_base) {
+        ok(cur) => cur.stop(),
+        err(e) => {
+            inst.stop()
+            fake_child.kill()
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+    fake_child.kill()
+    println("\ncounts: all good")
+}

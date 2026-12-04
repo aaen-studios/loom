@@ -68,6 +68,7 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    CountsSection()
                     Section {
                         NavigationLink {
                             AddDeviceView()

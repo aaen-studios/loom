@@ -2089,6 +2089,8 @@ final class Model {
     var whatsNew = WhatsNewState()
     /// Free up space: the server's disk and the images loom no longer needs (Model/Space.swift).
     var space = SpaceState()
+    /// Usage counts: what the owner said, the last report and the next (Model/Counts.swift).
+    var counts = CountsState()
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2723,7 +2725,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) || countsFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
@@ -2767,6 +2769,7 @@ final class Model {
             me = (f["user"].text, f["device"].text)
             hasPassword = f["has_password"].bool
             whatsNewWelcome(f)
+            countsWelcome(f)
         case "whatsnew":
             // Release notes the instance read after this connection's welcome.
             whatsNewCame(f)
@@ -3052,6 +3055,7 @@ final class Model {
     private func result(_ f: JSON) {
         if weftResult(f) || appResult(f) || liveResult(f) { return }
         if whatsNewResult(f) { return }
+        if countsResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
