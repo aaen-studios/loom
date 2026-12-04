@@ -226,6 +226,17 @@ pub fn give_service(from: String) ! Error {
     _ = try sh("chown", [String("-R"), String("loom:loom"), folder])
 }
 
+/// Restarts the service, for `loom update` once it has put a new program in SERVICE_BIN:
+/// the one running goes on running the file it replaced, which is gone, and the agents'
+/// `loom mcp` with it. Gives whether it was running, and so restarted; one that isn't
+/// runs the new program when it starts.
+pub fn restart_service() -> bool ! Error {
+    let active = try Command.new(String("systemctl")).args(words(["is-active", "--quiet", "loom"])).output()
+    if not active.status.success() { return false }
+    _ = try sh("systemctl", words(["restart", "loom"]))
+    return true
+}
+
 /// A unit loom wrote, `text`, with FOLLOW before its ExecStart, or none when it has it
 /// already or isn't loom's. Only that line is added, so the rest stays as it was.
 pub fn with_follow(text: String) -> String? {

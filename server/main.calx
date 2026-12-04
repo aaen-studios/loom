@@ -1217,8 +1217,8 @@ fn same_file(a: String, b: String) -> bool {
 // (server/update.calx, which the instance's instance.update uses too). The old
 // program stays beside it, as .old, until the next update. Run as root on a server loom
 // install set up, the service's own copy gets the same program, and one that's behind the
-// command line, newest already, gets it too. A running instance runs the new one once
-// it's restarted; the app's Update restarts it too.
+// command line, newest already, gets it too, and the service restarts to run it. An
+// instance run by hand runs the new one once it's restarted; the app's Update restarts it too.
 fn update_self(check_only: bool) -> Said ! Error {
     let manifest = try update.manifest(update.Source.official())
     let version = update.version_of(manifest.copy())
@@ -1236,7 +1236,7 @@ fn update_self(check_only: bool) -> Said ! Error {
     if not newer(version.copy(), String(VERSION)) {
         if command_line and not check_only and not same_file(String(setup.BIN), String(setup.SERVICE_BIN)) {
             try setup.give_service(String(setup.BIN))
-            return said("loom {VERSION} is the newest, and the service's own copy is too now; restart the service to run it: sudo systemctl restart loom{follows}", answer.b("updated", false).b("service", true).done())
+            return said("loom {VERSION} is the newest, and the service's own copy is too now{restarted_service()}{follows}", answer.b("updated", false).b("service", true).done())
         }
         return said("loom {VERSION} is the newest{if follows.len() > 0 { "." } else { "" }}{follows}", answer.b("updated", false).done())
     }
@@ -1249,13 +1249,24 @@ fn update_self(check_only: bool) -> Said ! Error {
     _ = try update.stage(exe.copy(), data, none)
     try update.swap(exe)
     if command_line {
-        let running = service_version()
+        // The service may have updated itself to it already: its program stays as it is,
+        // so the running service still has it.
+        if same_file(String(setup.BIN), String(setup.SERVICE_BIN)) { return said("updated loom {VERSION} to {version}, which the service runs already{if follows.len() > 0 { "." } else { "" }}{follows}", answer.b("updated", true).b("service", true).done()) }
         try setup.give_service(String(setup.BIN))
-        // The service may have updated itself to it already.
-        if running == some(version.copy()) { return said("updated loom {VERSION} to {version}, which the service runs already{if follows.len() > 0 { "." } else { "" }}{follows}", answer.b("updated", true).b("service", true).done()) }
-        return said("updated loom {VERSION} to {version}, and the service's own copy; restart the service to run it: sudo systemctl restart loom{follows}", answer.b("updated", true).b("service", true).done())
+        return said("updated loom {VERSION} to {version}, and the service's own copy{restarted_service()}{follows}", answer.b("updated", true).b("service", true).done())
     }
     return said("updated loom {VERSION} to {version}; restart the instance to run it", answer.b("updated", true).done())
+}
+
+// Restarts the service, once `loom update` has put a new program in its place, and says
+// how that went, after a sentence. A service left running on the program it replaced
+// runs a file that's gone, and its agents' tools with it.
+fn restarted_service() -> String {
+    return match setup.restart_service() {
+        ok(true) => String(". The service restarted to run it."),
+        ok(false) => String(". The service isn't running; it runs the new program when it starts."),
+        err(e) => ". The service didn't restart ({e}), and runs a program that's gone until it does: sudo systemctl restart loom.",
+    }
 }
 
 // `loom update --follow-service`, which the service's unit runs as root before each start
