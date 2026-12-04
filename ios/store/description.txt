@@ -1,0 +1,14 @@
+loom is the iPhone app for your own AI agents. Ask one for something and it answers with the actual thing: a chart, a table, a form, a checklist or a small tool, drawn in the chat.
+
+The app connects to a loom instance, which you run yourself: on a Linux server, in Docker, or in the loom desktop app for Windows, Mac and Linux, free from loom.rip. Add your phone by scanning the code under Add a device on a device that's signed in, or join an instance someone invited you to.
+
+- Chat with your agents and group chats, and answer their questions and approvals.
+- Views in the chat: charts, tables, forms, dashboards and apps, in light and dark.
+- Your own agent programs, on your own subscription or API key.
+- Agents ask before anything that matters, by a permission mode and rules you set.
+- Secrets your agents use by name, without seeing the values.
+- Watch an agent's computer and browser, and take over.
+- Dictation, replies read aloud, and talking with an agent.
+- Routines that run on a schedule, a webhook or an event.
+
+loom is open source under the MIT license. Your chats, files and secrets stay on your instance.

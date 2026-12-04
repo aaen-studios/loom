@@ -1,0 +1,263 @@
+name: iphone
+
+# The iPhone app on TestFlight and the App Store (ios/RELEASING.md), signed with
+# loom's distribution certificate and uploaded with an App Store Connect API key
+# (scripts/appstore.calx):
+#
+# - A push to main that changes the app: a build for TestFlight's internal testers,
+#   as the next patch after the newest release (0.7.1 after v0.7.0).
+# - A tag v…: that release's build, sent to App Review once it's processed. One review
+#   at a time: a newer release takes the place of one waiting for review or in review.
+# - Every six hours: App Review looked at again, so a release that waited for the one
+#   before it to be approved goes then.
+# - A pull request that changes how it's built: the build archived and signed, and
+#   nothing uploaded.
+#
+# Without the secrets ios/RELEASING.md's setup gives, it says so and does nothing.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    # What the app is built from. Tags aren't filtered by paths.
+    paths:
+      - "ios/**"
+      - "core/**"
+      - "shared/**"
+      - "server/**"
+      - "design/**"
+      - "desktop/assets/fonts/**"
+      - "scripts/ios.calx"
+      - "scripts/appstore.calx"
+      - ".calx-version"
+      - ".github/workflows/iphone.yml"
+  pull_request:
+    paths:
+      - "ios/project.yml"
+      - "ios/signing.yml"
+      - "ios/Loom/Info.plist"
+      - "ios/Loom/Loom.entitlements"
+      - "scripts/ios.calx"
+      - "scripts/appstore.calx"
+      - ".github/workflows/iphone.yml"
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "testflight builds main for TestFlight; review sends the newest release to App Review"
+        type: choice
+        options: [testflight, review]
+        default: testflight
+
+permissions:
+  contents: read
+
+# A pull request's newer push stops its older run. Elsewhere a run that has started
+# finishes, and a newer one takes the place of the one waiting.
+concurrency:
+  group: iphone-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CALX_NO_UPDATE_CHECK: "1"
+  NO_COLOR: "1"
+
+jobs:
+  # What this run does, and as which version and build number.
+  plan:
+    if: github.repository == 'aaen-studios/loom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      upload: ${{ steps.plan.outputs.upload }}
+      review: ${{ steps.plan.outputs.review }}
+      internal: ${{ steps.plan.outputs.internal }}
+      version: ${{ steps.plan.outputs.version }}
+      number: ${{ steps.plan.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
+
+      - id: plan
+        env:
+          KEY: ${{ secrets.APPLE_API_KEY }}
+          EVENT: ${{ github.event_name }}
+          WHAT: ${{ inputs.what }}
+          # Unique and rising for every build: a run that's tried again gets the next.
+          NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::notice::The App Store Connect secrets aren't set, so nothing is built or sent (ios/RELEASING.md)."
+            printf 'build=false\nupload=false\nreview=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          newest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+          newest="${newest#v}"
+          build=false; upload=false; review=false; internal=true; version=""
+          case "$EVENT" in
+            push)
+              if [ "$GITHUB_REF_TYPE" = tag ]; then
+                build=true; upload=true; review=true; internal=false; version="${GITHUB_REF_NAME#v}"
+              else
+                build=true; upload=true
+              fi ;;
+            pull_request) build=true ;;
+            schedule) review=true ;;
+            workflow_dispatch)
+              if [ "$WHAT" = review ]; then review=true; else build=true; upload=true; fi ;;
+          esac
+          # Main's builds are the next patch after the newest release, so TestFlight's
+          # version is always newer than the App Store's.
+          if [ -z "$version" ]; then
+            IFS=. read -r major minor patch <<< "${newest:-0.0.0}"
+            version="$major.$minor.$((patch + 1))"
+          fi
+          {
+            echo "build=$build"
+            echo "upload=$upload"
+            echo "review=$review"
+            echo "internal=$internal"
+            echo "version=$version"
+            echo "number=$NUMBER"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The app with the core, archived for a phone, signed by hand with the distribution
+  # certificate and the profiles `sign` makes, and uploaded to App Store Connect.
+  build:
+    name: build (macos-latest)
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+      LOOM_IOS_CERT_ID: ${{ secrets.LOOM_IOS_CERT_ID }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      NUMBER: ${{ needs.plan.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Its object cache isn't kept: ci.yml's caches job only clears its own jobs'.
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      # A keychain of the run's own, with the certificate and its key, gone at the end.
+      - name: The certificate
+        env:
+          CERTIFICATE: ${{ secrets.LOOM_IOS_CERT }}
+          PASSWORD: ${{ secrets.LOOM_IOS_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/loom.keychain-db"
+          unlock="$(openssl rand -hex 24)"
+          security create-keychain -p "$unlock" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$unlock" "$keychain"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/loom.p12"
+          security import "$RUNNER_TEMP/loom.p12" -P "$PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/loom.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$unlock" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution' || { echo "::error::The certificate in LOOM_IOS_CERT isn't an Apple Distribution identity with its key"; exit 1; }
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Profiles
+        env:
+          INTERNAL: ${{ needs.plan.outputs.internal == 'true' && '--internal' || '' }}
+        run: |
+          calx scripts/appstore.calx sign build/ios/sign $INTERNAL
+          echo "LOOM_TEAM=$(cat build/ios/sign/team)" >> "$GITHUB_ENV"
+          # A pull request's build is exported here, not uploaded.
+          if [ "${{ needs.plan.outputs.upload }}" != true ]; then
+            plutil -replace destination -string export build/ios/sign/ExportOptions.plist
+          fi
+
+      - name: The core and the project
+        env:
+          LOOM_SIGNING: "YES"
+        run: calx scripts/ios.calx --device
+
+      - name: Archive
+        run: |
+          xcodebuild archive -quiet -project ios/Loom.xcodeproj -scheme Loom -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/ios/Loom.xcarchive \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$NUMBER"
+          codesign -d --entitlements - build/ios/Loom.xcarchive/Products/Applications/Loom.app
+
+      - name: ${{ needs.plan.outputs.upload == 'true' && 'Upload' || 'Export' }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+          printf '%s' "$APPLE_API_KEY" > "$key"
+          status=0
+          xcodebuild -exportArchive -archivePath build/ios/Loom.xcarchive \
+            -exportOptionsPlist build/ios/sign/ExportOptions.plist -exportPath build/ios/export \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" \
+            -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID" || status=$?
+          rm -f "$key"
+          ls -l build/ios/export || true
+          exit $status
+
+      - name: Clean up
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/loom.p12"
+
+  # The build once App Store Connect has processed it, given to TestFlight's internal
+  # testers, with the commit as What to Test.
+  testflight:
+    needs: [plan, build]
+    if: needs.plan.outputs.upload == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: Processed, and in TestFlight
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          NUMBER: ${{ needs.plan.outputs.number }}
+        run: calx scripts/appstore.calx wait "$VERSION" "$NUMBER" --notes "$(git log -1 --format=%s)"
+
+  # The newest release to App Review, one review at a time. Runs one at a time too.
+  review:
+    needs: [plan, testflight]
+    if: always() && needs.plan.outputs.review == 'true' && (needs.testflight.result == 'success' || needs.testflight.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: iphone-review
+      cancel-in-progress: false
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: App Review
+        run: calx scripts/appstore.calx submit
