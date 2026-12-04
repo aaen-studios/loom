@@ -1,0 +1,130 @@
+// Main's older Calx object caches, once a run has saved newer ones. Each job saves its
+// object cache from main under a key that ends in the run's id (.github/actions/calx),
+// a gigabyte or more for the calx job, and GitHub keeps 10 GB of caches a repository,
+// evicting the least recently used past that, which were the desktop app's cargo
+// caches. For each job, system and processor the run saved one for, the ones main
+// saved before it are deleted, whatever Calx they were for. A job that saved nothing
+// this run keeps what it had.
+//
+//     calx scripts/caches.calx <run id>             delete them
+//     calx scripts/caches.calx <run id> --dry-run   only say which
+//
+// It lists and deletes them with gh, which needs to be signed in, or GH_TOKEN with
+// actions: write, as in CI.
+import std.env.{args}
+import std.json.{Json, parse}
+import std.process.{Command, exit}
+
+const PREFIX: str = "calx-objects-"
+
+/// A saved object cache: `slot` is its key without the Calx hash and the run's id,
+/// which name the job, the system and the processor.
+struct Saved {
+    id: i64
+    key: String
+    slot: String
+    run: u64
+    bytes: i64
+}
+
+fn text(v: Json, key: str) -> String {
+    if let s = (v.get(String(key)) ?? Json.Null).as_str() {
+        return s.copy()
+    }
+    return String()
+}
+
+fn number(v: Json, key: str) -> i64 {
+    return (v.get(String(key)) ?? Json.Null).as_i64() ?? -1
+}
+
+/// What's before the last `-` in `s`, and what's after it.
+fn split_last(s: String) -> (String, String)? {
+    if let at = s.find_last("-") {
+        return some((s[0..at], s[at + 1..s.len()]))
+    }
+    return none
+}
+
+/// calx-objects-<job>-<os>-<arch>-<calx hash>-<run id>, read, or none for another key.
+fn read(v: Json) -> Saved? {
+    let key = text(v, "key")
+    if not key.starts_with(PREFIX) or text(v, "ref") != "refs/heads/main" { return none }
+    let (rest, run) = split_last(key.copy()) else return none
+    let n = u64.parse(run) ?? 0
+    if n == 0 { return none }
+    let (slot, _) = split_last(rest) else return none
+    return some(Saved { id: number(v, "id"), key: key.copy(), slot: slot, run: n, bytes: number(v, "sizeInBytes") })
+}
+
+fn mb(bytes: i64) -> String {
+    return "{bytes / 1048576} MB"
+}
+
+fn main() ! Error {
+    let a = args()
+    if a.len() < 1 or a.len() > 2 or (a.len() == 2 and a[1] != "--dry-run") {
+        eprintln("usage: calx scripts/caches.calx <run id> [--dry-run]")
+        exit(2)
+    }
+    let run = u64.parse(a[0].copy()) ?? 0
+    if run == 0 {
+        eprintln("not a run id: {a[0]}")
+        exit(2)
+    }
+    let dry = a.len() == 2
+
+    let listed = try Command.new(String("gh")).args([String("cache"), String("list"), String("--key"), String(PREFIX), String("--ref"), String("refs/heads/main"), String("--limit"), String("1000"), String("--json"), String("id,key,ref,sizeInBytes")]).read()
+    var all = List<Saved>()
+    if let Json.Array(items) = try parse(listed) {
+        for v in items {
+            if let s = read(v) { all.push(s) }
+        }
+    }
+
+    var saved = List<String>()
+    for s in all {
+        if s.run == run and not saved.contains(s.slot) { saved.push(s.slot.copy()) }
+    }
+    if saved.len() == 0 {
+        println("run {run} saved no object caches on main, so none go")
+        return
+    }
+
+    var gone: i64 = 0
+    var count = 0
+    var kept: i64 = 0
+    var failed = 0
+    for s in all {
+        if s.run < run and saved.contains(s.slot) {
+            println("{if dry { "would delete" } else { "deleting" }} {s.key}  {mb(s.bytes)}")
+            if not dry {
+                if let err(e) = Command.new(String("gh")).args([String("cache"), String("delete"), "{s.id}"]).run() {
+                    eprintln("couldn't delete {s.key}: {e}")
+                    failed += 1
+                    kept += s.bytes
+                    continue
+                }
+            }
+            gone += s.bytes
+            count += 1
+        } else {
+            kept += s.bytes
+        }
+    }
+    println("{if dry { "would delete" } else { "deleted" }} {count}, {mb(gone)}; {mb(kept)} of object caches left")
+    if failed > 0 { exit(1) }
+}
+
+@test
+fn reads_main_object_cache_keys() {
+    let main_key = "\{\"id\": 7, \"key\": \"calx-objects-desktop-release-Windows-X64-da82e2-47241938458\", \"ref\": \"refs/heads/main\", \"sizeInBytes\": 1048576\}"
+    let s = read(parse(String(main_key))!)!
+    assert(s.slot == "calx-objects-desktop-release-Windows-X64")
+    assert(s.run == 47241938458)
+    assert(s.id == 7)
+    // A pull request's, another kind of cache's, and a key with no run id are left alone.
+    assert(read(parse(String("\{\"id\": 8, \"key\": \"calx-objects-calx-Linux-X64-da82e2-47241938458\", \"ref\": \"refs/pull/5/merge\"\}"))!) == none)
+    assert(read(parse(String("\{\"id\": 9, \"key\": \"cargo-desktop-Windows-X64-rustc-1-47241938458\", \"ref\": \"refs/heads/main\"\}"))!) == none)
+    assert(read(parse(String("\{\"id\": 10, \"key\": \"calx-objects-calx-Linux-X64-da82e2\", \"ref\": \"refs/heads/main\"\}"))!) == none)
+}

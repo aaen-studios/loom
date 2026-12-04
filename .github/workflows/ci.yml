@@ -586,3 +586,28 @@ jobs:
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
+
+  # On main, the object caches main saved before this run, for each job that saved a
+  # newer one (scripts/caches.calx). Each run's are over 6 GB, and past GitHub's 10 GB
+  # a repository it evicts the least recently used, which were the cargo caches.
+  caches:
+    name: caches (ubuntu-latest)
+    needs: [calx, release-notes, computer, install, desktop, desktop-release, desktop-macos]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: Delete main's older object caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: calx scripts/caches.calx "$RUN"
