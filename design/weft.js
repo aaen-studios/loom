@@ -6701,6 +6701,7 @@
       overflow(els, add);
       textChecks(view, els, add, resolveColor);
       crowding(els, add);
+      crushed(els, add);
     } finally {
       probe.remove();
     }
@@ -7012,6 +7013,54 @@
         if (faces && gap < 3.5) {
           add("crowding", b.getAttribute("data-weft"), `${named(a)} and ${named(b)} are ${Math.max(0, Math.round(gap))}px apart; give them at least 4px between them.`);
         }
+      }
+    }
+  }
+
+  // Text a flex row squeezes: narrower than its longest word, which the row has room
+  // for, or wrapped to far more lines than the text beside it, in a sliver of the row
+  // (#588, a Steps title one letter a line beside a long meta).
+  function crushed(els, add) {
+    const measure = document.createElement("canvas").getContext("2d");
+    const rowOf = (el) => {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.display === "contents") continue;
+        return /flex/.test(cs.display) && /^row/.test(cs.flexDirection) ? p : null;
+      }
+      return null;
+    };
+    const textOf = (el) => !OPAQUE.has(el.getAttribute("data-weft-kind")) && !el.querySelector("[data-weft]") && el.textContent.trim().length > 0;
+    const linesOf = (el, cs) => {
+      const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 14) * 1.2;
+      return Math.round((el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)) / lh);
+    };
+    for (const el of els) {
+      if (!textOf(el)) continue;
+      const row = rowOf(el);
+      if (!row) continue;
+      const cs = getComputedStyle(el);
+      // Cut on purpose, or broken anywhere on purpose.
+      if (cs.whiteSpace === "nowrap" || cs.whiteSpace === "pre" || cs.textOverflow === "ellipsis" || el.matches("[data-weft-clamp], :has([data-weft-clamp])")) continue;
+      if (cs.wordBreak === "break-all" || cs.overflowWrap === "anywhere") continue;
+      const width = contentWidth(el);
+      const room = contentWidth(row);
+      // Built from its parts: the shorthand is empty when tabular-nums is set.
+      measure.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      let word = "", longest = 0;
+      for (const w of el.textContent.split(/\s+/).slice(0, 200)) {
+        const ww = measure.measureText(w).width;
+        if (ww > longest) (longest = ww), (word = w);
+      }
+      const others = [...row.querySelectorAll("[data-weft]")].filter((k) => k !== el && !el.contains(k) && rowOf(k) === row && textOf(k) && k.getClientRects().length);
+      const lines = linesOf(el, cs);
+      const most = Math.max(1, ...others.map((k) => linesOf(k, getComputedStyle(k))));
+      const fix = "give it a min-w, or let what's beside it shrink-0 or take a max-w, or put that under it";
+      const id = el.getAttribute("data-weft");
+      if (longest > width + 1 && longest + 40 <= room) {
+        add("crushed", id, `${named(el)} is squeezed to ${Math.round(width)}px in its row, narrower than its longest word "${snip(word)}" (${Math.round(longest)}px), so it breaks inside words; ${fix}.`);
+      } else if (others.length && lines >= 5 && lines >= 3 * most && width * 4 < room) {
+        add("crushed", id, `${named(el)} wraps to ${lines} lines in ${Math.round(width)}px of its ${Math.round(room)}px row, beside text of ${most}; ${fix}.`);
       }
     }
   }

@@ -431,7 +431,7 @@ Events down a line. `items`: each `{time, title, text, state}`, the state `done`
 
 ### Steps
 
-A process's steps. `items`: each `{title, state, meta}`, the state `done`, `going`, `failed` or `waiting` (or the usual words for them, as Timeline's); or `data`, a `<data>`'s name, whose rows are those.
+A process's steps. `items`: each `{title, state, meta}`, the state `done`, `going`, `failed` or `waiting` (or the usual words for them, as Timeline's), and the meta short words beside the title (`1 min 40 s`, `4 of 9`); one of more than 24 characters goes under the title. Or `data`, a `<data>`'s name, whose rows are those.
 
 ### Kanban
 
