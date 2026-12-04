@@ -1,6 +1,6 @@
 module server.space
 
-// Room on the disk (PLAN.md, "Room on the disk"): the container images loom
+// Room on the disk (docs/updates.md, "Room on the disk"): the container images loom
 // pulled or built itself and no longer needs, removed after an update, once a
 // day, before an update that wouldn't fit, and when the owner asks (`instance.space`).
 //

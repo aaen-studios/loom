@@ -1,4 +1,4 @@
-//! Usage pools (PLAN.md, "Usage pools"): an agent program whose settings send it to a
+//! Usage pools (docs/agents-that-do-things.md, "Usage pools"): an agent program whose settings send it to a
 //! proxy that spreads its turns over several accounts, such as CLIProxyAPI over several
 //! Claude logins. The instance reads the pool (`server/pools.calx`) and gives the owner
 //! its reading with the program; this only takes it in and sends the owner's link.

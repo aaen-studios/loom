@@ -1,6 +1,6 @@
 module core.link
 
-// What adds a device (PLAN.md, "Connecting devices"; protocol.md, "Adding a device"):
+// What adds a device (docs/accounts.md, "Connecting devices"; protocol.md, "Adding a device"):
 // a signed-in device's core makes it from the instance's answer to `link.create`, and
 // the new device's core reads it back. The QR code, and the link that opens the app at
 // the step where the person says yes, is a URL,

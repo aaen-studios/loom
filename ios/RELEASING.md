@@ -69,7 +69,7 @@ Once, by Elliot. Steps 1 to 4 take about ten minutes.
    rm AuthKey_<KEY ID>.p8
    ```
 
-   The running instance uses it from its next notification, and `sudo loom status --data /var/lib/loom` says push is on. TestFlight's and the App Store's builds take production push. Other people's instances reach their phones through the push relay instead (PLAN.md, "The push relay"), once it runs at push.loom.rip.
+   The running instance uses it from its next notification, and `sudo loom status --data /var/lib/loom` says push is on. TestFlight's and the App Store's builds take production push. Other people's instances reach their phones through the push relay instead (docs/architecture.md, "The push relay"), once it runs at push.loom.rip.
 
 ## TestFlight's public link
 

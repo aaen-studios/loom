@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings → Routines on the phone (PLAN.md, "The routine's page"): the person's
+// Settings → Routines on the phone (docs/routines.md, "The routine's page"): the person's
 // routines, each with when it runs or how it stands, and New routine; and a routine's
 // page, its choices as menu rows as the phone's Settings has them. The model
 // (Routines.swift) says what each shows and what Save sends.
@@ -691,7 +691,7 @@ private struct ScriptResult: View {
     }
 }
 
-/// A routine's runs (PLAN.md, "The routine's page"): a strip of its last 20, each coloured
+/// A routine's runs (docs/routines.md, "The routine's page"): a strip of its last 20, each coloured
 /// by how it ended, over the runs, newest first: when, how it ended, its line and how long
 /// it took. A tap opens one to what it posted, why it failed and what to do, or its answer.
 private struct RunHistory: View {

@@ -191,12 +191,12 @@ pub struct Agent {
     /// isolated.
     pub isolated: bool,
     /// Whether it's secluded: cut off from everything the person's other agents share,
-    /// and they from it (PLAN.md, "Secluded agents"). A lock marks it in the sidebar.
+    /// and they from it (docs/agents.md, "Secluded agents"). A lock marks it in the sidebar.
     pub private: bool,
     /// The hosts it may reach from its sandbox, or None for everything; empty is none.
     pub network: Option<Vec<String>>,
     /// Whether its computer is on, as it is unless the person turned it off
-    /// (PLAN.md, "Agent computers").
+    /// (docs/computers.md, "Agent computers").
     pub computer: bool,
     /// The system its computer is made on, "" for the default's.
     pub computer_system: String,
@@ -372,7 +372,7 @@ pub struct Defaults {
     pub workers: i64,
     pub worker_budget: i64,
     /// Whether agents' programs suggest the person's next message, off until they
-    /// turn it on (PLAN.md, "A suggested next message").
+    /// turn it on (docs/chat.md, "A suggested next message").
     pub suggest: bool,
     /// The program group chats' router runs on, "" for the one loom picks, and its model.
     pub router_brain: String,
@@ -380,7 +380,7 @@ pub struct Defaults {
     /// The system new agents' computers are made on, "" for loom's (Debian).
     pub computer_system: String,
     /// What a message that starts something new in a long chat does: "fresh", "ask"
-    /// or "keep" (PLAN.md, "One endless chat").
+    /// or "keep" (docs/acp.md, "One endless chat").
     pub new_topic: String,
     pub revision: i64,
 }
@@ -856,7 +856,7 @@ pub struct Program {
 }
 
 /// The limits of the person's plan with an agent program, as it last reported them
-/// (PLAN.md, "Usage limits"): the plan's name, and the session's and the week's.
+/// (docs/agents-that-do-things.md, "Usage limits"): the plan's name, and the session's and the week's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PlanLimits {
     pub plan: String,
@@ -1119,7 +1119,7 @@ pub struct Skill {
 }
 
 /// A skill picked from the + menu, as the composer holds it: its link and its words
-/// (PLAN.md, "The composer's + menu").
+/// (docs/chat.md, "The composer's + menu").
 pub fn skill_mention(name: &str) -> (String, String) {
     (format!("loom:skill/{name}"), name.to_string())
 }
@@ -1155,7 +1155,7 @@ pub enum PlusRow {
     Manage(PlusSub),
     /// Opens Spools in Settings, for the agent.
     Spools,
-    /// Opens the form that starts a T3 thread (PLAN.md, "T3 threads").
+    /// Opens the form that starts a T3 thread (docs/integrations.md, "T3 threads").
     StartT3,
     /// Opens a board of the person's Acta beside the chat, with Acta connected.
     Boards,
@@ -1330,7 +1330,7 @@ impl Model {
     }
 }
 
-/// One of the person's shared tables (PLAN.md, "Shared tables").
+/// One of the person's shared tables (docs/agents-that-do-things.md, "Shared tables").
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedTable {
     pub name: String,
@@ -1460,11 +1460,11 @@ pub struct Routine {
     pub post: String,
     /// The conversation it last posted in: its thread, for one that posts into one.
     pub conversation: String,
-    /// What happens to its answer (PLAN.md, "Routine flows"): the steps after it.
+    /// What happens to its answer (docs/routines.md, "Routine flows"): the steps after it.
     pub flow: Vec<FlowStep>,
-    /// What outside loom it runs on, if anything (PLAN.md, "Watching outside events").
+    /// What outside loom it runs on, if anything (docs/routines.md, "Watching outside events").
     pub event: Option<watch::RoutineEvent>,
-    /// Its gate (PLAN.md, "Routines"): a command or a Calx script that runs before its
+    /// Its gate (docs/routines.md, "Routines"): a command or a Calx script that runs before its
     /// agent wakes, and the seconds it may take. Both empty for none.
     pub gate: String,
     pub calx: String,
@@ -2331,7 +2331,7 @@ pub struct Block {
     /// Words of the answer cut around something placed between them, shown as the
     /// answer rather than folded with the steps.
     pub answer: bool,
-    /// A view the agent showed (PLAN.md, "Weft"), as the instance built it.
+    /// A view the agent showed (docs/weft.md, "Weft"), as the instance built it.
     pub view: Option<std::sync::Arc<crate::weft::View>>,
     /// What the person filtered and sorted in it here, with the tree for that, which
     /// is drawn in place of its own (`weft_picks`).
@@ -2363,7 +2363,7 @@ pub enum ViewOut {
     Save(String),
 }
 
-/// How a page or a file sits among a reply's words (PLAN.md, "Where things go in a
+/// How a page or a file sits among a reply's words (docs/agents-that-do-things.md, "Where things go in a
 /// reply"): across the reply, outside them, as before; inside their bubble, which
 /// widens to hold it; or beside them, next to the words after it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2460,7 +2460,7 @@ impl Block {
 
 /// What a line across the chat from loom says (a `loom` message's `mark` block): where
 /// the program compacted the context, with its tokens before and after where it said,
-/// or where loom started a fresh session for a full one (PLAN.md, "One endless chat").
+/// or where loom started a fresh session for a full one (docs/acp.md, "One endless chat").
 /// In a group chat either is a member's session, `member`, named by the line.
 fn mark_text(b: &Value, member: Option<&str>) -> String {
     match s(b, "mark").as_str() {
@@ -2469,7 +2469,7 @@ fn mark_text(b: &Value, member: Option<&str>) -> String {
                 Some(name) => format!("{name}'s fresh session starts here"),
                 None => "A fresh session starts here".into(),
             };
-            // One a new topic started (PLAN.md, "One endless chat").
+            // One a new topic started (docs/acp.md, "One endless chat").
             if s(b, "why") == "topic" {
                 format!("{line}, for a new topic")
             } else {
@@ -2513,7 +2513,7 @@ pub fn tokens_short(n: i64) -> String {
 }
 
 /// How full the open chat's session context is, as its agent program last said
-/// (PLAN.md, "One endless chat"). Its program says only how many tokens are in it of
+/// (docs/acp.md, "One endless chat"). Its program says only how many tokens are in it of
 /// its window, not what they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextFill {
@@ -2529,7 +2529,7 @@ pub struct ContextFill {
     /// there in the last 24 hours. 0 for not known.
     pub turn: i64,
     pub day: i64,
-    /// What fills it, as loom counted each turn (PLAN.md, "One endless chat"): None
+    /// What fills it, as loom counted each turn (docs/acp.md, "One endless chat"): None
     /// before a turn of its session was counted.
     pub parts: Option<Parts>,
 }
@@ -2781,7 +2781,7 @@ fn plan_text(b: &Value) -> String {
         .join("\n")
 }
 
-/// A card an agent put in its reply with show_card (PLAN.md, "Cards in the chat"),
+/// A card an agent put in its reply with show_card (docs/agents-that-do-things.md, "Cards in the chat"),
 /// as the instance tidied it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
@@ -2795,7 +2795,7 @@ pub struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CardBody {
     /// Answers, each a button that sends it as the person's answer, and the answer the
-    /// card keeps once they have (PLAN.md, "An answer stays on its card"): the option
+    /// card keeps once they have (docs/agents-that-do-things.md, "An answer stays on its card"): the option
     /// they picked, or their own words; when, in ms; and whether it's on its way still.
     /// With the reply it's in, for the answer to name.
     Choices {
@@ -2937,7 +2937,7 @@ pub enum CardBody {
     /// what the instance said to one it refused. For T3, the T3s loom found, the one
     /// picked (the card's, or another the person picked here), whether its address is
     /// typed in (`manual`, or picked so from the menu), whether the menu is open, and the
-    /// computers it reaches once connected (PLAN.md, "T3 Code, found on its own").
+    /// computers it reaches once connected (docs/acp.md, "T3 Code, found on its own").
     SpoolConnect {
         entry: String,
         name: String,
@@ -2958,7 +2958,7 @@ pub enum CardBody {
         typing: bool,
         menu: bool,
         machines: Vec<spool_card::Machine>,
-        /// Composio's apps, each a row with Connect or Linked (PLAN.md, "Composio's apps").
+        /// Composio's apps, each a row with Connect or Linked (docs/acp.md, "Composio's apps").
         apps: Vec<spool_card::App>,
         /// Whether all its apps show, or the first few.
         more_apps: bool,
@@ -3061,7 +3061,7 @@ pub fn form_answers(
     Ok(Value::Object(out))
 }
 
-/// How long Allow on a risky question is held before it allows (PLAN.md, "Permissions").
+/// How long Allow on a risky question is held before it allows (docs/acp.md, "Permissions").
 pub const HOLD: Duration = Duration::from_millis(1200);
 /// How long the hint to hold stays after a plain click.
 pub const HOLD_HINT: Duration = Duration::from_millis(2400);
@@ -3291,7 +3291,7 @@ pub struct FileRef {
     pub width: u32,
     pub height: u32,
     /// A page's pictures, as the instance had the agent's browser take them, in the
-    /// light and in the dark (PLAN.md, "Pages in the chat"): drawn where the page
+    /// light and in the dark (docs/agents-that-do-things.md, "Pages in the chat"): drawn where the page
     /// isn't running, and what its place in the message is sized by.
     pub picture: Option<PagePicture>,
     pub picture_dark: Option<PagePicture>,
@@ -3579,7 +3579,7 @@ pub struct Hit {
     pub at: i64,
 }
 
-/// Finding in the open chat (PLAN.md, "Finding in a chat").
+/// Finding in the open chat (docs/chat.md, "Finding in a chat").
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Find {
     /// What's typed in the find box.
@@ -3794,7 +3794,7 @@ pub struct Message {
     /// name: as it was when posted, or as it is now (`Model::shown`).
     pub routine: String,
     pub routine_name: String,
-    /// Deleted (PLAN.md, "Deleting a message"): a mark in its place, with no blocks.
+    /// Deleted (docs/chat.md, "Deleting a message"): a mark in its place, with no blocks.
     pub deleted: bool,
     /// Pinned in its conversation.
     pub pinned: bool,
@@ -3809,7 +3809,7 @@ pub struct Message {
     /// message stays small.
     pub cards: std::sync::Arc<HashMap<String, ActaCard>>,
     /// The T3 threads it names or its agent's T3 tool calls started, as the instance
-    /// looked them up, in the order its words link them (PLAN.md, "T3 threads").
+    /// looked them up, in the order its words link them (docs/integrations.md, "T3 threads").
     pub threads: std::sync::Arc<Vec<t3::ThreadCard>>,
     /// How an agent's turn ended (`done`, `cancelled`, `failed` or `limit`), or empty
     /// when the message doesn't say: a person's, one still being written, or one kept
@@ -3820,10 +3820,10 @@ pub struct Message {
     /// For a reply in a group chat, its agent and how it came to it.
     pub routed: Option<Routed>,
     /// For an agent's reply, the notes and fixes its agent kept or proposed from it,
-    /// oldest first (PLAN.md, "Sharing and learning").
+    /// oldest first (docs/agents-that-do-things.md, "Sharing and learning").
     pub learned: Vec<Learned>,
     /// For a person's message, whether it's their answer to a card or a view in the reply
-    /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
+    /// before it, which that card shows in place of a bubble (docs/agents-that-do-things.md, "An answer stays
     /// on its card").
     pub answers: bool,
     /// For the person's message asked from a chat app, where (protocol.md, "Chat apps").
@@ -3973,7 +3973,7 @@ fn things(n: usize) -> String {
     }
 }
 
-/// What a person's message replies to (PLAN.md, "Replying to a message"), as the
+/// What a person's message replies to (docs/chat.md, "Replying to a message"), as the
 /// instance keeps it with the message: the message, who said it, and what's quoted.
 /// While a reply is written, the same, as the composer's bar shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -4224,7 +4224,7 @@ pub struct Mention {
     pub name: String,
     pub size: u64,
     /// For a picture, its thumbnail, kept as the person's file, once the instance has
-    /// made it: the reply shows the picture (PLAN.md, "Mentions").
+    /// made it: the reply shows the picture (docs/chat.md, "Mentions").
     pub thumb: Option<String>,
 }
 
@@ -4253,7 +4253,7 @@ impl Mention {
     }
 }
 
-/// One of a reply's sources (PLAN.md, "Links and sources").
+/// One of a reply's sources (docs/chat.md, "Links and sources").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     pub url: String,
@@ -4292,7 +4292,7 @@ impl Message {
         (title, s.site.clone(), link.and_then(|l| l.icon.clone()))
     }
 
-    /// What it shows under it of the notes and fixes its agent kept or proposed (PLAN.md,
+    /// What it shows under it of the notes and fixes its agent kept or proposed (docs/agents-that-do-things.md,
     /// "Sharing and learning"). One dropped shows nothing.
     pub fn learned_view(&self) -> LearnedView {
         let mut v = LearnedView::default();
@@ -4408,7 +4408,7 @@ fn bare_link(s: &str) -> Option<&str> {
 }
 
 /// What the person wrote with each bare address as plain text, `<https://…>`, so it
-/// shows as written in the chat (PLAN.md, "Links in the composer"): only a link pasted
+/// shows as written in the chat (docs/chat.md, "Links in the composer"): only a link pasted
 /// as a preview goes bare. Code, Markdown links and `<…>` stay as they are.
 pub fn plain_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
@@ -4479,7 +4479,7 @@ pub fn middle_cut(name: &str, most: usize) -> String {
 /// How long a file's name is shown in a pill, in characters (`middle_cut`).
 pub const PILL_NAME: usize = 28;
 
-// --- What the composer holds (PLAN.md, "Mentions" and "Links in the composer") ---
+// --- What the composer holds (docs/chat.md, "Mentions" and "Links in the composer") ---
 
 /// An attached file as the composer holds it, an inline token: its id and its text,
 /// the file's whole name.
@@ -4498,7 +4498,7 @@ pub const ATTACH: &str = "loom-attach:";
 /// How the id of a link preview's token starts, then its address.
 pub const LINK: &str = "loom-link:";
 /// How the id of an emoji's token starts, then the emoji: the character, or the person's
-/// own token (PLAN.md, "Emoji").
+/// own token (docs/chat.md, "Emoji").
 pub const EMOJI: &str = "loom:emoji/";
 
 /// The address a whole paste is, when it's one http or https address and nothing
@@ -4530,7 +4530,7 @@ pub struct Inline<'a> {
     pub picture: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// A message's words with its links and mentions as the chat shows them (PLAN.md,
+/// A message's words with its links and mentions as the chat shows them (docs/chat.md,
 /// "Links and sources" and "Mentions"), as Markdown the view draws:
 /// - a looked-up link with its site's icon before it, and a bare address as its
 ///   page's title;
@@ -4738,7 +4738,7 @@ fn md_link(s: &str) -> Option<(usize, &str, &str)> {
     (!url.is_empty()).then_some((close + 2 + end + 1, &s[1..close], url))
 }
 
-// --- Cards from Acta (PLAN.md, "Cards in messages") ---
+// --- Cards from Acta (docs/chat.md, "Cards in messages") ---
 
 /// Where Acta is: its card links are on it.
 pub const ACTA: &str = "acta.aaenz.no";
@@ -4755,7 +4755,7 @@ pub const CARD: &str = "loom-card:";
 /// shows its id alone.
 pub const PILL_TITLE_LEAST: f32 = 40.0;
 
-/// How wide a card's pill is on a line of a message's words (PLAN.md, "Cards in
+/// How wide a card's pill is on a line of a message's words (docs/chat.md, "Cards in
 /// messages"), from its own width, its width with no title (`bare`), the room left on
 /// the line where it would start and the line's width. One that fits there keeps its
 /// width, and one that fits a whole line starts the next (None). Wider than a line, its
@@ -4805,7 +4805,7 @@ pub struct ActaCard {
     /// When it was looked up, in Unix ms.
     pub at: i64,
     /// Made from the message (its `made_cards`): its place among those, whose pills show
-    /// under it (PLAN.md, "Acta beside the chat").
+    /// under it (docs/integrations.md, "Acta beside the chat").
     pub made: Option<usize>,
 }
 
@@ -5121,7 +5121,7 @@ impl Model {
         self.acta_boards.iter().map(|(p, _)| p.clone()).collect()
     }
 
-    /// What the cards need asked of the instance (PLAN.md, "Cards in messages"): the
+    /// What the cards need asked of the instance (docs/chat.md, "Cards in messages"): the
     /// person's boards, every 10 minutes, for the composer's typed ids; and each message
     /// of the shown chat, once it shows, whose cards were looked up over 5 minutes ago,
     /// for their status as it is now.
@@ -5433,7 +5433,7 @@ mod card_tests {
     }
 }
 
-// --- Mentions (PLAN.md, "Mentions") ---
+// --- Mentions (docs/chat.md, "Mentions") ---
 
 /// The id an @everyone mention links to, which the instance takes as every member of
 /// the group chat (`loom:agent/everyone`).
@@ -5503,7 +5503,7 @@ pub fn with_mention_links(
     out
 }
 
-/// A reply's words with what it mentions as the person's messages have it (PLAN.md,
+/// A reply's words with what it mentions as the person's messages have it (docs/chat.md,
 /// "Mentions"): an agent reads a mention as `@Casper` or `` `notes/hours.md` `` and writes
 /// it back that way, so `@` and the name of one of the person's `agents` (id, name)
 /// becomes that agent's link, and a path in code that the reply's `mentions` has becomes
@@ -5701,15 +5701,17 @@ pub enum Part {
     /// A page or a file placed `beside` words, and those words: side by side, or the
     /// page or file over them where the reply is narrow.
     Beside { item: usize, words: Vec<usize> },
-    /// The turn's steps, folded under one quiet line that opens to show them. While the
-    /// turn runs (`working`), the line is the step it's on and changes as it goes, after
-    /// its kind's icon when it's a call (`icon`), and it's there even with no steps to
-    /// open yet, with how many there have been (`count`). Once it's done, it says how many
-    /// it took.
+    /// Steps, folded under one quiet line that opens to show them. While the turn runs
+    /// (`working`), one holds them all, its line the step it's on, changing as it goes,
+    /// after its kind's icon when it's a call (`icon`), and it's there even with no steps
+    /// to open yet, with how many there have been (`count`). Once it's done, each run of
+    /// steps between its words is one, in its place, its line saying how many it took.
+    /// `nth` is which of the reply's folds it is, from 0, which keeps it open or shut.
     Fold {
         words: String,
         icon: String,
         working: bool,
+        nth: usize,
         parts: Vec<Part>,
     },
     /// A finished turn that only used tools the person's prefs hide, said in a line.
@@ -5733,7 +5735,7 @@ impl Part {
 }
 
 /// What Copy puts on the clipboard for a message: the words it shows, a paragraph each.
-/// For a reply that's its answer, not what it said on the way, folded under it. The
+/// For a reply that's its answer, all its words in order, not its steps. The
 /// person's own emoji are their `:name:`, but in code they stay as written, as copying a
 /// selection gives them (LOO-373).
 pub fn copy_text(m: &Message, tools: &Tools) -> String {
@@ -5806,7 +5808,7 @@ pub fn spoken(md: &str) -> String {
 /// The most characters a quote's line keeps; the app cuts it to its width with "…".
 pub const QUOTE_MOST: usize = 240;
 
-/// A piece of a reply's words, as the chat draws them (PLAN.md, "Long messages and tables"):
+/// A piece of a reply's words, as the chat draws them (docs/chat.md, "Long messages and tables"):
 /// words, or a Markdown table with the line under it that counts its rows and copies it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
@@ -5870,7 +5872,7 @@ pub enum Came {
     Live,
 }
 
-/// Whether a long message is cut after about ten lines, with Show more (PLAN.md, "Long
+/// Whether a long message is cut after about ten lines, with Show more (docs/chat.md, "Long
 /// messages and tables"). One that was there and read when its chat opened is; one that
 /// came while it's open, or that came while the person was away and isn't read yet,
 /// shows whole. `flipped` is whether the person folded or opened it by hand since, which
@@ -6178,12 +6180,13 @@ fn asks(text: &str) -> bool {
     text.trim_end().ends_with('?')
 }
 
-/// How a reply reads: one answer at the end, as a chat does (PLAN.md, "One answer at the
-/// end"). Its last words are the answer, wherever they came in the turn. What it said on
-/// the way there, its thoughts and its tool calls are steps, folded under one line; while
-/// it works, that line is the latest step. Cards, files, plans, notices and words that
-/// ask the person something stay in view, in their places. A turn cut short keeps all it
-/// had in view, and so does a person's message.
+/// How a reply reads, as a chat does (docs/design.md, "Words in order, steps folded"). Once its turn
+/// is done, its words are the answer, wherever they came in the turn, in the order they
+/// came: each run of steps between them (its thoughts and tool calls) folds under a line
+/// of its own, where it happened. While it works, what it said and did so far are steps,
+/// folded under one line that is the latest step. Cards, files, plans, notices and words
+/// that ask the person something stay in view, in their places. A turn cut short keeps
+/// all it had in view, and so does a person's message.
 pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     let n = m.blocks.len();
     // A subagent's calls and words are drawn inside the call that started it, not here.
@@ -6236,24 +6239,8 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     if m.role != "agent" || m.cut_short() {
         return quiet(lay_out(m, &all));
     }
-    let answer = if m.live {
-        None
-    } else {
-        (0..n).rev().find(|&i| said(i))
-    };
-    // What stays in view. While the turn runs, words that ask only count once more has
-    // come after them, so words still coming don't show and then fold away.
-    let stays = |i: usize| match m.blocks[i].kind.as_str() {
-        "text" => {
-            Some(i) == answer
-                || (m.blocks[i].answer && !m.live)
-                || (asks(&m.blocks[i].text) && (!m.live || i + 1 < n))
-        }
-        "thought" | "tool" => false,
-        _ => true,
-    };
-    let kept: Vec<usize> = all.iter().copied().filter(|&i| stays(i)).collect();
-    // Words the call after them says as its step (`Tool::said`) aren't a step of their own.
+    // Words the call after them says as its step (`Tool::said`) aren't the answer's or a
+    // step of their own.
     let worded = |i: usize| {
         m.blocks[i].kind == "text"
             && m.blocks[i + 1..]
@@ -6263,37 +6250,76 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                 .and_then(|c| tools.get(c))
                 .is_some_and(|t| t.said)
     };
-    let steps: Vec<usize> = all
-        .iter()
-        .copied()
-        .filter(|&i| !stays(i) && !worded(i))
-        .collect();
-    let mut out = Vec::new();
+    // Its last words are the answer's even where a call after them said them, so a turn
+    // that ends on a call still has words.
+    let last = if m.live {
+        None
+    } else {
+        (0..n).rev().find(|&i| said(i))
+    };
+    // What stays in view. While the turn runs, words that ask only count once more has
+    // come after them, so words still coming don't show and then fold away. Once it's
+    // done, its words all do.
+    let stays = |i: usize| match m.blocks[i].kind.as_str() {
+        "text" if m.live => asks(&m.blocks[i].text) && i + 1 < n,
+        "text" => Some(i) == last || m.blocks[i].answer || !worded(i),
+        "thought" | "tool" => false,
+        _ => true,
+    };
     if m.live {
-        out.extend(lay_out(m, &kept));
+        let kept: Vec<usize> = all.iter().copied().filter(|&i| stays(i)).collect();
+        let steps: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| !stays(i) && !worded(i))
+            .collect();
+        let mut out = lay_out(m, &kept);
         let (words, icon) = working_line(m, tools);
         out.push(Part::Fold {
             words,
             icon,
             working: true,
+            nth: 0,
             parts: lay_out(m, &steps),
         });
         return out;
     }
-    if !steps.is_empty() {
-        out.push(Part::Fold {
-            words: took(steps.len()),
-            icon: String::new(),
-            working: false,
-            parts: lay_out(m, &steps),
-        });
+    // In the order it came: what stays in view, and each run of steps between, folded
+    // under its own line.
+    let mut out = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut steps: Vec<usize> = Vec::new();
+    let mut folds = 0;
+    let mut fold = |out: &mut Vec<Part>, steps: &mut Vec<usize>| {
+        if !steps.is_empty() {
+            out.push(Part::Fold {
+                words: took(steps.len()),
+                icon: String::new(),
+                working: false,
+                nth: folds,
+                parts: lay_out(m, steps),
+            });
+            folds += 1;
+            steps.clear();
+        }
+    };
+    for &i in &all {
+        if stays(i) {
+            fold(&mut out, &mut steps);
+            kept.push(i);
+        } else if !worded(i) {
+            out.extend(lay_out(m, &kept));
+            kept.clear();
+            steps.push(i);
+        }
     }
+    fold(&mut out, &mut steps);
     out.extend(lay_out(m, &kept));
     quiet(out)
 }
 
-/// How a reply reads as a pin in the Pinned popover: as in the chat, without the line its
-/// steps fold under, so the pin starts with what was said (PLAN.md, "Pinned messages").
+/// How a reply reads as a pin in the Pinned popover: as in the chat, without the lines its
+/// steps fold under, so the pin is what was said (docs/chat.md, "Pinned messages").
 pub fn pin_parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
     parts(m, tools, shows)
         .into_iter()
@@ -6349,7 +6375,7 @@ pub fn inside(m: &Message, i: usize, shows: Shows) -> (Vec<Part>, usize) {
 /// bubbles, tool calls next to each other as one run, and two or more pictures next to
 /// each other as one stack. Words with pages or files placed `inside` them are one
 /// bubble holding them all, and one placed `beside` words goes next to those after it,
-/// or else those before it (PLAN.md, "Where things go in a reply").
+/// or else those before it (docs/agents-that-do-things.md, "Where things go in a reply").
 fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
     let fit = |i: usize| {
         if m.blocks[i].file.is_some() || m.blocks[i].view.is_some() {
@@ -7303,7 +7329,7 @@ pub struct Updates {
 /// A line of Free up space's popup: what goes, and the room it frees.
 pub type SpaceLine = (String, i64);
 
-/// What Free up space found (`core.space`, PLAN.md "Room on the disk"): how full the
+/// What Free up space found (`core.space`, docs/updates.md "Room on the disk"): how full the
 /// server's disk is, the server's container images loom no longer needs and this app's
 /// old downloaded updates, each with the room it frees, and once Remove has gone, the
 /// room that freed.
@@ -7728,7 +7754,7 @@ pub struct Model {
     /// The files of messages this app sent, by SHA-256, so one waiting to be sent shows
     /// them.
     sent_files: HashMap<String, FileRef>,
-    /// Whether the person's scripts are on (PLAN.md, "Scripts"), and the port the
+    /// Whether the person's scripts are on (docs/agents-that-do-things.md, "Scripts"), and the port the
     /// instance listens on, once asked; and a new script token, shown once.
     pub scripts: Option<(bool, u64)>,
     pub script_token: Option<String>,
@@ -7836,7 +7862,7 @@ pub struct Model {
     pub tasks_more: bool,
     /// The open conversation's pinned messages, the newest pin first, as far as they've
     /// been loaded, how many it has, whether there are more, and whether more are being
-    /// asked for (PLAN.md, "Pinned messages").
+    /// asked for (docs/chat.md, "Pinned messages").
     pub pins: Vec<Pin>,
     pub pins_count: usize,
     pub pins_more: bool,
@@ -7851,7 +7877,7 @@ pub struct Model {
     pub open_task: Option<String>,
     /// The branch the chat shows, by conversation, instead of the agent's chat.
     pub open_branch: Option<String>,
-    /// The group chats, as the conversations list has them (PLAN.md, "Group chats").
+    /// The group chats, as the conversations list has them (docs/chat.md, "Group chats").
     pub rooms: Vec<Room>,
     /// Every agent and group chat in the person's order, as the core gives it
     /// (`core/sidebar.calx`), for a drag to rearrange.
@@ -7923,7 +7949,7 @@ pub struct Model {
     pub reset_made: Option<(String, String, i64)>,
     /// Why the People page shows nothing, when the instance said no.
     pub people_refused: Option<String>,
-    /// The people log, newest first (PLAN.md, "Accounts and invites").
+    /// The people log, newest first (docs/accounts.md, "Accounts and invites").
     pub people_log: Vec<PeopleEntry>,
     pub people_open: bool,
     people_stale: bool,
@@ -8144,7 +8170,7 @@ fn host_entry(typed: &str) -> Option<String> {
 }
 
 /// A routine's prompt that an instance kept in the chat before routines ran quietly
-/// (PLAN.md, "Routines"): stored, but not shown.
+/// (docs/routines.md, "Routines"): stored, but not shown.
 fn routine_prompt(m: &Value) -> bool {
     s(m, "role") == "person" && s(m, "from").starts_with("rt_")
 }
@@ -8341,7 +8367,7 @@ impl Model {
     }
 
     /// The next message the open conversation's program suggests, unless the person
-    /// set it aside (PLAN.md, "A suggested next message").
+    /// set it aside (docs/chat.md, "A suggested next message").
     pub fn suggestion(&self) -> Option<String> {
         let id = self.conversation()?;
         let words = self.suggestions.get(&id)?;
@@ -8374,7 +8400,7 @@ impl Model {
     }
 
     /// Compacts the open chat's session now, in a turn the person doesn't see: the
-    /// chat gets the compaction's line (PLAN.md, "One endless chat").
+    /// chat gets the compaction's line (docs/acp.md, "One endless chat").
     pub fn compact_now(&mut self) -> Option<Value> {
         self.context_cmd("conversation.compact")
     }
@@ -8704,7 +8730,7 @@ impl Model {
             .collect();
         agents.sort_by_key(|(later, _)| *later);
         let mut out: Vec<Pick> = Vec::new();
-        // In a group chat, @everyone first: every member answers (PLAN.md, "The router").
+        // In a group chat, @everyone first: every member answers (docs/chat.md, "The router").
         if let Some(r) = self.room_open() {
             if ["everyone", "alle", "all"]
                 .iter()
@@ -9178,7 +9204,7 @@ impl Model {
         json!({"t": "cmd", "id": self.id("app.pin"), "name": "message.pin", "args": {"message": message, "pinned": pinned}})
     }
 
-    /// Deletes a message for every device, leaving a mark in its place (PLAN.md,
+    /// Deletes a message for every device, leaving a mark in its place (docs/chat.md,
     /// "Deleting a message"). The mark comes back as `message.updated`.
     pub fn delete_message(&mut self, message: &str) -> Value {
         json!({"t": "cmd", "id": self.id("app.unsay"), "name": "message.delete", "args": {"message": message}})
@@ -11718,7 +11744,7 @@ impl Model {
     pub fn shown(&self) -> Vec<Message> {
         // A finished reply with nothing in it, such as a turn that only changed a
         // setting, would be the agent's name and time over nothing: it's left out. So is
-        // a person's answer to a card or a view, which shows on that card (PLAN.md, "An
+        // a person's answer to a card or a view, which shows on that card (docs/agents-that-do-things.md, "An
         // answer stays on its card").
         let mut out: Vec<Message> = self
             .messages
@@ -12244,7 +12270,7 @@ impl Model {
         Some(frame)
     }
 
-    // --- Replying to a message (PLAN.md, "Replying to a message") ---
+    // --- Replying to a message (docs/chat.md, "Replying to a message") ---
 
     /// Starts a reply to the chat's message `message`: to a part of it, `quote`, when
     /// one was selected, asking about it with `ask`. False for one that can't be
@@ -12333,7 +12359,7 @@ impl Model {
 
     /// An answer the person picked on an agent's choices card, or a reply action in a
     /// view (`answer`: the reply's `message`, and its `card`, or its `view` and the
-    /// `node` pressed). It goes as the person's answer, which the card keeps (PLAN.md,
+    /// `node` pressed). It goes as the person's answer, which the card keeps (docs/agents-that-do-things.md,
     /// "An answer stays on its card"), without what waits attached in the composer.
     pub fn send_choice(&mut self, text: &str, answer: Value) -> Option<Value> {
         let agent = self.selected.clone()?;
@@ -12552,7 +12578,7 @@ impl Model {
         let mut out = Vec::new();
         let blocks = self.shown_blocks();
         // Each page in it whole, with its pictures, which it's drawn from in the
-        // message (PLAN.md, "Pages in the chat"), fetched below.
+        // message (docs/agents-that-do-things.md, "Pages in the chat"), fetched below.
         let mut whole: Vec<(String, String)> = Vec::new();
         for f in blocks
             .iter()
@@ -12566,7 +12592,7 @@ impl Model {
         }
         // The pictures each view shows, whole, as the iPhone fetches them: the instance
         // keeps each it fetched, read or was given as the person's file, at a size
-        // for a view (PLAN.md, "Weft"). Those of the tree picked here too.
+        // for a view (docs/weft.md, "Weft"). Those of the tree picked here too.
         for b in &blocks {
             let picked = b.picked.as_ref().and_then(|p| p.tree.as_ref());
             for v in b.view.iter().chain(picked) {
@@ -13035,7 +13061,7 @@ impl Model {
         json!({"t": "cmd", "id": id, "name": "agent.create", "args": args})
     }
 
-    /// Makes `agent` private, or normal again (PLAN.md, "Secluded agents"). The
+    /// Makes `agent` private, or normal again (docs/agents.md, "Secluded agents"). The
     /// instance refuses one in a group chat, or where nothing keeps it to its own
     /// folder, and the list goes back to what it has. Made secluded, the instance runs
     /// it in a sandbox of its own (LOO-462), whose answer says so.
@@ -14158,7 +14184,7 @@ impl Model {
             )
         } else {
             // The node pressed: a form sent to the agent is the view's answer, which it
-            // keeps, locked (PLAN.md, "An answer stays on its card").
+            // keeps, locked (docs/agents-that-do-things.md, "An answer stays on its card").
             let mut args =
                 json!({"message": message, "view": view, "action": action, "value": value});
             if !node.is_empty() {
@@ -15726,7 +15752,7 @@ mod tests {
     }
 
     // LOO-510: an answer to a card shows on the card, not as a message of the person's
-    // (PLAN.md, "An answer stays on its card").
+    // (docs/agents-that-do-things.md, "An answer stays on its card").
     #[test]
     fn an_answer_stays_on_its_card() {
         let mut m = in_chat();
@@ -16716,12 +16742,24 @@ mod tests {
             words: words.into(),
             icon: String::new(),
             working,
+            nth: 0,
+            parts,
+        }
+    }
+
+    /// A done turn's fold of the steps that came after `nth` others.
+    fn nth_fold(words: &str, nth: usize, parts: Vec<Part>) -> Part {
+        Part::Fold {
+            words: words.into(),
+            icon: String::new(),
+            working: false,
+            nth,
             parts,
         }
     }
 
     #[test]
-    fn a_finished_turn_is_one_answer_with_its_steps_folded() {
+    fn a_finished_turn_reads_in_order_with_each_run_of_steps_folded() {
         let m = turn(
             &[
                 "text:Checking first whether there's a release.",
@@ -16734,43 +16772,83 @@ mod tests {
             false,
             "done",
         );
-        // What it said on the way folds away, and the hidden thought and tools with it.
+        // All its words are the answer; with the thought and tools hidden there are no
+        // steps between them, and they're one group.
         assert_eq!(
             parts(&m, &tools(), QUIET),
-            vec![
-                fold("Took 2 steps", false, vec![Part::Bubbles(vec![0, 3])]),
-                Part::Bubbles(vec![5]),
-            ]
+            vec![Part::Bubbles(vec![0, 3, 5])]
         );
-        // Shown, the thought and the tools are steps too, in their places.
+        // Shown, each run of steps folds where it happened, between the words.
         assert_eq!(
             parts(&m, &tools(), EVERYTHING),
             vec![
-                fold(
-                    "Took 5 steps",
-                    false,
-                    vec![
-                        Part::Bubbles(vec![0]),
-                        Part::Block(1),
-                        Part::Tools(vec![2]),
-                        Part::Bubbles(vec![3]),
-                        Part::Tools(vec![4]),
-                    ]
+                Part::Bubbles(vec![0]),
+                nth_fold(
+                    "Took 2 steps",
+                    0,
+                    vec![Part::Block(1), Part::Tools(vec![2])]
                 ),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
                 Part::Bubbles(vec![5]),
             ]
         );
         // A turn that only answered is the answer alone.
         let one = turn(&["thought:Easy.", "text:Yes."], false, "done");
         assert_eq!(parts(&one, &tools(), QUIET), vec![Part::Bubbles(vec![1])]);
+        // One that starts with its steps folds them first, as one line.
+        let first = turn(&["tool:tc_1", "tool:tc_2", "text:Found it."], false, "done");
+        assert_eq!(
+            parts(&first, &tools(), EVERYTHING),
+            vec![
+                fold("Took 2 steps", false, vec![Part::Tools(vec![0, 1])]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
         // A message kept before messages said how their turn ended reads as done.
         let old = turn(&["text:Looking.", "tool:tc_1", "text:Found it."], false, "");
         assert_eq!(
-            parts(&old, &tools(), QUIET),
+            parts(&old, &tools(), EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![2]),
             ]
+        );
+    }
+
+    /// The answer written before a call, and a line after it, are both the answer, with
+    /// the call folded between them (#573).
+    #[test]
+    fn words_before_a_tool_call_are_the_answer_too() {
+        let m = turn(
+            &[
+                "text:Back up nightly to the NAS, and weekly to B2.\n\nI'll add the restore test to your checklist.",
+                "tool:tc_1",
+                "text:I've added it to the checklist.",
+            ],
+            false,
+            "done",
+        );
+        assert_eq!(
+            parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
+        // Copy and the find box take both.
+        assert_eq!(
+            copy_text(&m, &tools()),
+            "Back up nightly to the NAS, and weekly to B2.\n\nI'll add the restore test to your checklist.\n\nI've added it to the checklist."
+        );
+        assert_eq!(
+            find_pieces(&m, &tools())
+                .iter()
+                .map(|(i, _)| *i)
+                .collect::<Vec<_>>(),
+            vec![0, 2]
         );
     }
 
@@ -16789,10 +16867,18 @@ mod tests {
         );
         // In the chat its steps fold under a line; as a pin, the line is left out and what
         // stays in view stays.
-        assert!(matches!(parts(&m, &tools(), QUIET)[0], Part::Fold { .. }));
+        assert!(matches!(
+            parts(&m, &tools(), EVERYTHING)[1],
+            Part::Fold { .. }
+        ));
         assert_eq!(
-            pin_parts(&m, &tools(), QUIET),
-            vec![Part::Block(3), Part::Bubbles(vec![4])]
+            pin_parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Bubbles(vec![2]),
+                Part::Block(3),
+                Part::Bubbles(vec![4]),
+            ]
         );
         // A turn that only used tools still says so.
         let quiet = turn(&["tool:tc_1", "tool:tc_2"], false, "done");
@@ -16845,6 +16931,7 @@ mod tests {
             words: words.into(),
             icon: "think".into(),
             working: true,
+            nth: 0,
             parts,
         }
     }
@@ -16887,8 +16974,8 @@ mod tests {
         assert_eq!(
             parts(&m, &tools(), EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
             ]
         );
     }
@@ -16931,9 +17018,21 @@ mod tests {
         assert_eq!(
             parts(&m, &tools(), QUIET),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
                 Part::Block(1),
                 Part::Bubbles(vec![3, 5]),
+            ]
+        );
+        // A card between steps keeps its place, with a fold each side.
+        assert_eq!(
+            parts(&m, &tools(), EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Block(1),
+                nth_fold("Took 1 step", 0, vec![Part::Tools(vec![2])]),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
+                Part::Bubbles(vec![5]),
             ]
         );
         // While it runs, the card shows, and so does a question once more came after it.
@@ -17066,6 +17165,7 @@ mod tests {
                 words: "Comparing the three cabins by price and distance…".into(),
                 icon: "script".into(),
                 working: true,
+                nth: 0,
                 parts: vec![Part::Tools(vec![0, 1])],
             }]
         );
@@ -17308,15 +17408,9 @@ mod tests {
 
     #[test]
     fn a_reply_with_nothing_placed_shows_only_its_answer() {
-        // Words it said on the way that aren't pieces of the answer fold into its steps.
+        // All its words are the answer, one group of bubbles.
         let m = turn(&["text:Looking.", "text:Here it is."], false, "done");
-        assert_eq!(
-            parts(&m, &tools(), QUIET),
-            vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
-                Part::Bubbles(vec![1]),
-            ]
-        );
+        assert_eq!(parts(&m, &tools(), QUIET), vec![Part::Bubbles(vec![0, 1])]);
     }
 
     #[test]
@@ -17448,7 +17542,10 @@ mod tests {
             false,
             "done",
         );
-        assert_eq!(copy_text(&reply, &Tools::default()), "Here it is.");
+        assert_eq!(
+            copy_text(&reply, &Tools::default()),
+            "Looking.\n\nHere it is."
+        );
         // The person's own emoji copy as their names, but in code as written, as a
         // selection copies them (LOO-373).
         let emoji = Message {
@@ -18288,16 +18385,26 @@ mod tests {
         m.take(&json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": kept("done")}));
         m.runs.clear();
         m.messages = vec![m.message_of(&kept("done"))];
+        assert_eq!(now(&m), vec![Part::Bubbles(vec![0, 2])]);
         assert_eq!(
-            now(&m),
+            parts(&m.shown()[0], &m.tools, EVERYTHING),
             vec![
-                fold("Took 1 step", false, vec![Part::Bubbles(vec![0])]),
+                Part::Bubbles(vec![0]),
+                fold("Took 1 step", false, vec![Part::Tools(vec![1])]),
                 Part::Bubbles(vec![2]),
             ]
         );
-        // Stopped, it keeps both, as one group.
+        // Stopped, it keeps both, and the call between them in view.
         m.messages = vec![m.message_of(&kept("cancelled"))];
         assert_eq!(now(&m), vec![Part::Bubbles(vec![0, 2])]);
+        assert_eq!(
+            parts(&m.shown()[0], &m.tools, EVERYTHING),
+            vec![
+                Part::Bubbles(vec![0]),
+                Part::Tools(vec![1]),
+                Part::Bubbles(vec![2]),
+            ]
+        );
     }
 
     #[test]
@@ -18517,7 +18624,7 @@ mod tests {
         place_tools(&mut old, [unplaced, tool("tc_8", "cat", 0)].iter());
         let calls: Vec<Option<&str>> = old.iter().map(|b| b.call.as_deref()).collect();
         assert_eq!(calls, [None, Some("tc_9"), Some("tc_8")]);
-        // Kept, the answer is its own bubble, out of the steps.
+        // Kept, its words are the answer, each after the steps before it.
         let kept = json!({"id": "msg_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_1", "at": 2, "status": "done", "blocks": [
             {"kind": "tool", "call": "tc_1"},
             {"kind": "thought", "text": "Five entries."},
@@ -18532,16 +18639,12 @@ mod tests {
             parts(&shown[0], &m.tools, EVERYTHING),
             vec![
                 fold(
-                    "Took 5 steps",
+                    "Took 3 steps",
                     false,
-                    vec![
-                        Part::Tools(vec![0]),
-                        Part::Block(1),
-                        Part::Tools(vec![2]),
-                        Part::Bubbles(vec![3]),
-                        Part::Tools(vec![4]),
-                    ]
+                    vec![Part::Tools(vec![0]), Part::Block(1), Part::Tools(vec![2]),]
                 ),
+                Part::Bubbles(vec![3]),
+                nth_fold("Took 1 step", 1, vec![Part::Tools(vec![4])]),
                 Part::Bubbles(vec![5]),
             ]
         );
@@ -19103,7 +19206,7 @@ mod tests {
         assert!(m.proposals.is_empty());
     }
 
-    /// A reply with what its agent kept or proposed under it (PLAN.md, "Sharing and
+    /// A reply with what its agent kept or proposed under it (docs/agents-that-do-things.md, "Sharing and
     /// learning"), as the instance sends it.
     fn learned_reply() -> Value {
         json!({"id": "msg_9", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 2, "status": "done",

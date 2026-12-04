@@ -1,6 +1,6 @@
 module core.cache
 
-// The core's local cache (PLAN.md, "What the core does"): agents,
+// The core's local cache (docs/architecture.md, "What the core does"): agents,
 // conversations, messages, devices, the runs still going and the questions
 // still open, so the app opens at once and reads offline. Each event is
 // applied in one transaction with the cursor, the event's seq, so a crash
@@ -81,6 +81,8 @@ const RUNS: str = "SELECT json FROM runs ORDER BY rowid"
 // before it gave them) has none in its JSON.
 const TOOLS_FOR: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls WHERE call IN (SELECT value FROM json_each(?)) OR run IN (SELECT value FROM json_each(?)) ORDER BY rowid"
 const TOOLS: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls ORDER BY rowid"
+// The calls in a message's blocks whose step the sentence before them made.
+const SAID_CALLS: str = "SELECT call FROM calls WHERE said = 1 AND call IN (SELECT json_extract(value, '$.call') FROM json_each(?, '$.blocks')) ORDER BY rowid"
 
 // A cache from before calls and the conversations' agent column: what it had is moved over.
 const FROM_TOOLS: str = #"
@@ -146,7 +148,7 @@ const APPROVALS: str = "SELECT json FROM approvals ORDER BY rowid"
 // The sidebar's folders, in the order the instance gave them, and the agents a question waits on.
 const GROUPS: str = "SELECT json FROM groups ORDER BY rowid"
 const WAITING: str = "SELECT DISTINCT json_extract(r.json, '$.agent') FROM approvals a JOIN runs r ON r.id = a.run"
-// The group chats, in the order they were made (PLAN.md, "Group chats").
+// The group chats, in the order they were made (docs/chat.md, "Group chats").
 const ROOMS: str = "SELECT json FROM conversations WHERE json_extract(json, '$.room') IS NOT NULL ORDER BY rowid"
 const OUTBOX: str = "SELECT json FROM outbox ORDER BY at, rowid"
 
@@ -332,7 +334,7 @@ impl Cache {
         _ = try self.db.execute(String("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"), [t(String(key)), t(value.copy())])
     }
 
-    /// The person's own emoji (PLAN.md, "Emoji"), as `synced` and each `emoji.changed`
+    /// The person's own emoji (docs/chat.md, "Emoji"), as `synced` and each `emoji.changed`
     /// bring them whole: each `id`, `name`, `file`, `animated` and `at`.
     pub fn keep_emoji(self, list: Json) ! Error {
         let Json.Array(_) = list.copy() else return
@@ -869,6 +871,12 @@ impl Cache {
         if what == "emoji" { return some("{Json.Array(try self.emoji())}") }
         let sql = if what == "agents" { AGENTS } else if what == "conversations" { CONVERSATIONS } else if what == "devices" { DEVICES } else if what == "runs" { RUNS } else if what == "tools" { TOOLS } else if what == "outbox" { OUTBOX } else { return none }
         return some(array(try self.texts(sql, List<Value>())))
+    }
+
+    /// Of the tool calls in `message`'s blocks, those whose step the sentence before them
+    /// made (`said`), which the apps leave out of the reply's words.
+    pub fn said_calls(self, message: Json) -> List<String> ! Error {
+        return try self.texts(SAID_CALLS, [t("{message}")])
     }
 
     /// The tool calls named in `calls`, and those of the runs in `runs`, each a JSON array
@@ -1442,6 +1450,11 @@ fn a_call_keeps_its_step_in_plain_words() ! Error {
     // An update that names it again words it again.
     _ = try c.apply(ev(2, "tool.finished", Obj.new().s("call", String("tc_1")).s("status", String("done")).s("title", String("List the folder")).s("doing", String("Listing the folder")).s("did", String("Listed the folder")).done()))
     assert(try c.tools_text(String("[]"), String(#"["run_1"]"#)) == #"[{"call":"tc_1","run":"run_1","title":"List the folder","status":"done","name":"Bash","doing":"Listing the folder","did":"Listed the folder","said":true,"icon":"command"}]"#)
+    // A reply read aloud leaves out the words its calls' steps were made of.
+    _ = try c.apply(ev(3, "tool.started", Obj.new().s("run", String("run_1")).s("call", String("tc_2")).b("said", false).done()))
+    let reply = parse(#"{"blocks":[{"kind":"text","text":"Let me look."},{"kind":"tool","call":"tc_1"},{"kind":"tool","call":"tc_2"},{"kind":"text","text":"Two files."}]}"#)!
+    let said = try c.said_calls(reply)
+    assert(said.len() == 1 and said[0] == "tc_1")
 }
 
 @test

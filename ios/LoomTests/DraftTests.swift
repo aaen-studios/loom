@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// A draft card (PLAN.md, "Drafts"), as desktop/src/model/draft_card.rs reads it: the
+/// A draft card (docs/agents-that-do-things.md, "Drafts"), as desktop/src/model/draft_card.rs reads it: the
 /// whole email, how it stands, and its answers.
 @MainActor
 @Suite struct DraftTests {

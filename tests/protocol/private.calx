@@ -1,6 +1,6 @@
 module tests.protocol.private
 
-// Secluded agents (PLAN.md, "Secluded agents"): an agent made secluded has only
+// Secluded agents (docs/agents.md, "Secluded agents"): an agent made secluded has only
 // its own notes, chats, files, tables and tools. It reads no shared note and
 // writes none, has no shared folder, reaches no other agent's table, messages
 // no agent and is messaged by none, finds only its own chats, gets no plugin's

@@ -1,4 +1,4 @@
-//! Signing a brain in (PLAN.md, "Signing a brain in"): how each agent program is signed
+//! Signing a brain in (docs/agents-that-do-things.md, "Signing a brain in"): how each agent program is signed
 //! in on the instance's computer, the accounts it finds there to pick from, and the
 //! program's own sign-in, which the instance runs (`server/logins.calx`). This takes in
 //! what `acp.list` and `login.updated` say and sends the owner's picks.

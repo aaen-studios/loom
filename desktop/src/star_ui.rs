@@ -1,4 +1,4 @@
-//! The star card (PLAN.md, "Asking for a star"; render B of LOO-771): a small card at the
+//! The star card (docs/updates.md, "Asking for a star"; render B of LOO-771): a small card at the
 //! foot of the whole sidebar, over the server's row, that asks once for a star on GitHub.
 //! GitHub's mark on a tile, "Enjoying loom? A star on GitHub helps others find it.", Star
 //! on GitHub across its width, and Not now and Don't ask again under it. When it's due

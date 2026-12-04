@@ -1,6 +1,6 @@
 module tests.protocol.whatsnew_late
 
-// What's new when the instance reads its own release's notes late (PLAN.md,
+// What's new when the instance reads its own release's notes late (docs/updates.md,
 // "What's new"): an instance that runs a release it carries no notes for reads
 // them from that release's signed manifest, here a test's own (--test-release),
 // served only once an app is connected. The app that connected without them gets

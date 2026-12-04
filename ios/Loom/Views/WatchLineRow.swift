@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A watch's line in the chat (PLAN.md, "Watching outside events"), as the desktop draws
+/// A watch's line in the chat (docs/routines.md, "Watching outside events"), as the desktop draws
 /// it: a quiet row on the left, Acta's mark or T3's strand, the card (its id, its
 /// title and a dot in its status's colour) or the thread's title, and what happened and
 /// who in quiet ink. Lines one after another sit tight (`stackedLines`).

@@ -1,6 +1,6 @@
 module tests.protocol.suggestions
 
-// The next message an agent's program suggests (PLAN.md, "A suggested next
+// The next message an agent's program suggests (docs/chat.md, "A suggested next
 // message"): what the program offers after a turn goes to the person's apps on
 // its chat (`conversation.updated` with `suggestion`), sending spends it, and
 // with suggesting off, by default or for the agent, the program is told not to

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// An Acta card's pill (PLAN.md, "Cards in messages"), as the desktop's `card_pill` draws
+// An Acta card's pill (docs/chat.md, "Cards in messages"), as the desktop's `card_pill` draws
 // it: the board's tile, the id in mono, the title cut to fit and a dot in the status's
 // colour, on the bubble's fill with a line around it, 22 points high. In a message's words
 // it's text with a frame drawn behind it (`PillFrames`), so it wraps with them and its

@@ -1,6 +1,6 @@
 module tests.protocol.mcp_sign_in
 
-// Signing in to MCP servers that ask for it (PLAN.md, "Signing in to MCP
+// Signing in to MCP servers that ask for it (docs/acp.md, "Signing in to MCP
 // servers"), against the fake MCP server and its authorization servers
 // (tests/fake_oauth). Test says a server needs a sign-in. mcp.sign_in finds
 // where through its metadata, signs loom up as a client there, and gives the

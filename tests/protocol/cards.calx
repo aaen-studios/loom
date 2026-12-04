@@ -1,6 +1,6 @@
 module tests.protocol.cards
 
-// Cards in the chat (PLAN.md, "Cards in the chat"): show_card puts a small
+// Cards in the chat (docs/agents-that-do-things.md, "Cards in the chat"): show_card puts a small
 // card in the agent's reply, which the apps draw: choices, a checklist, a
 // table, progress or facts. Each change goes out at once as a `card` frame,
 // and the finished reply keeps the card as it was last.
@@ -149,7 +149,7 @@ fn run(i: Instance) ! Error {
     let again = try app.until("error", "")
     try check(str_at(again, "message") == some(String("That form was sent already.")), "a form answers once")
 
-    // An answer stays on its card (PLAN.md, "An answer stays on its card"): a
+    // An answer stays on its card (docs/agents-that-do-things.md, "An answer stays on its card"): a
     // choices card keeps the option picked, and the message that says it, which
     // the apps don't draw, keeps what it answers. The agent reads it with a note.
     let asking = Obj.new().s("type", String("choices")).s("title", String("Which colour?")).j("options", strings(["/context", "Blue"])).done()

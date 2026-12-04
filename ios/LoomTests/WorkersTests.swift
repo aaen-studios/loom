@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// A lead's workers on the phone (PLAN.md, "Background mode"), as desktop/src/model.rs's
+/// A lead's workers on the phone (docs/agents.md, "Background mode"), as desktop/src/model.rs's
 /// tests have them: those at work for the chat open, Peek, Stop, and a worker's question
 /// in its lead's chat.
 @MainActor

@@ -1,6 +1,6 @@
 module tests.protocol.composio
 
-// Composio, signed in to, and its apps linked from the card (PLAN.md,
+// Composio, signed in to, and its apps linked from the card (docs/acp.md,
 // "Composio's apps"): Composio's entry connects to its own address, which
 // signs in in the browser (here the fake OAuth server's, `--test-composio`).
 // An agent's spool_connect for Gmail puts Composio's card in its reply; once

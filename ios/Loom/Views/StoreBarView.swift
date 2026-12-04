@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The update bar (PLAN.md, "Updates and versions"): a capsule over the agents list near
+/// The update bar (docs/updates.md): a capsule over the agents list near
 /// the bottom edge, as the core says it (`core.store`, core/store.calx). "loom 0.7.2 is
 /// available · Update" opens the App Store's page; with no newer version there, it says
 /// the server runs a newer loom than the app. Update and × both hide it until a newer

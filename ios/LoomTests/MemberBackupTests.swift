@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// Loom's card under a reply where a group chat member went on on its backup (PLAN.md,
+/// Loom's card under a reply where a group chat member went on on its backup (docs/agents-that-do-things.md,
 /// "A backup brain"), as desktop/src/model/member_backup.rs reads it: what it says, Move
 /// back, and what it says once done.
 @MainActor

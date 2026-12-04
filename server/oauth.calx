@@ -1,6 +1,6 @@
 module server.oauth
 
-// Signing in to an MCP server that asks for it (PLAN.md, "Signing in to MCP
+// Signing in to an MCP server that asks for it (docs/acp.md, "Signing in to MCP
 // servers"), as MCP's authorization says (2025-06-18 to 2026-07-28): OAuth 2.1 with
 // PKCE. A server that wants a sign-in answers 401 with a WWW-Authenticate
 // challenge. Its Protected Resource Metadata (RFC 9728) names its

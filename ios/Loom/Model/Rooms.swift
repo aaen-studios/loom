@@ -1,6 +1,6 @@
 import Foundation
 
-// Group chats (PLAN.md, "Group chats"), as desktop/src/model/rooms.rs has them:
+// Group chats (docs/chat.md, "Group chats"), as desktop/src/model/rooms.rs has them:
 // conversations several of the person's agents take part in, where the instance picks
 // one to answer each message. The model shows them and sends what the person changes;
 // the picking is the instance's.

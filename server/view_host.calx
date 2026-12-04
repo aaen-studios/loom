@@ -1,6 +1,6 @@
 module server.view_host
 
-// Views' logic (PLAN.md, "Weft"; docs/weft-spec.md, "Logic"): one Deno for the
+// Views' logic (docs/weft.md, "Weft"; docs/weft-spec.md, "Logic"): one Deno for the
 // instance's views, started on first need, each view a Worker of its own with
 // no permissions. Its JavaScript is here, as Code Mode's prelude is, written
 // to a file in the instance's data when the host starts.

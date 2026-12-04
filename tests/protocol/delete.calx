@@ -1,6 +1,6 @@
 module tests.protocol.delete
 
-// Deleting a message (PLAN.md, "Deleting a message"): message.delete leaves a
+// Deleting a message (docs/chat.md, "Deleting a message"): message.delete leaves a
 // mark where the message was, with its words gone from the chat and from
 // search, sent to every device as message.updated. A reply quoting it says the
 // original was deleted, and the agent is told once, with its next message,

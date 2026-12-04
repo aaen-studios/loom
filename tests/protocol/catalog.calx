@@ -1,6 +1,6 @@
 module tests.protocol.catalog
 
-// Spools, the integrations catalog (PLAN.md, "The integrations catalog"):
+// Spools, the integrations catalog (docs/acp.md, "The integrations catalog"):
 // catalog.list gives every entry, Acta first, with its tools marked as reading
 // or changing, how it signs in and what the person fills in, and whether
 // they've connected it. catalog.connect turns an entry into their server and

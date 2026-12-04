@@ -1,6 +1,6 @@
 module tests.protocol.routine_usage
 
-// What routines cost their agent program (LOO-384, PLAN.md, "Routines"). The
+// What routines cost their agent program (LOO-384, docs/routines.md, "Routines"). The
 // agent runs on the fake agent with --record, which writes down every prompt it
 // gets: its session, how many turns came before it there, and how many
 // characters those sent and said. Casper's chat with the person is long, and

@@ -1,6 +1,6 @@
 module tests.protocol.mentions
 
-// Files a reply names (PLAN.md, "Sharing and learning"): a path in `code` that
+// Files a reply names (docs/agents-that-do-things.md, "Sharing and learning"): a path in `code` that
 // is in the agent's folder or the shared one comes with the message as a
 // mention, for the app to show as a chip, and agent.file keeps it as the
 // person's file to open. A path anywhere else, or one that isn't there, isn't.

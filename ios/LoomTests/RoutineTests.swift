@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// The routines on the phone (PLAN.md, "The routine's page"), as desktop/src/model.rs and
+/// The routines on the phone (docs/routines.md, "The routine's page"), as desktop/src/model.rs and
 /// desktop/src/model/watch.rs have them: a routine's event and its words, its schedule,
 /// its cost, the list's rows, and what the page's Save sends.
 @MainActor

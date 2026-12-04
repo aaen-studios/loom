@@ -1,4 +1,4 @@
-//! Live mode in the window (PLAN.md, "Live mode"): talking with an agent, in place of the
+//! Live mode in the window (docs/voice.md, "Live mode"): talking with an agent, in place of the
 //! chat's header, messages and composer while it runs, with the sidebar beside it. One
 //! thread is held at both ends across the view, waving in ink by the level of what
 //! plays while the agent speaks, moving lightly in grey by the mic's while it listens,

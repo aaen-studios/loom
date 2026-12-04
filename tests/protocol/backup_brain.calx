@@ -1,6 +1,6 @@
 module tests.protocol.backup_brain
 
-// A backup brain (PLAN.md, "A backup brain"): an agent's turn moves to its
+// A backup brain (docs/agents-that-do-things.md, "A backup brain"): an agent's turn moves to its
 // backup program when its own runs out of usage or doesn't start, and the
 // reply says so in one line; and a chat moved to another program by hand
 // starts there with loom's summary of it. The fake agent stands in for every

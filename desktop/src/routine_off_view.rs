@@ -1,5 +1,5 @@
 //! The card a routine leaves in the chat where it posts when it turns off on its own
-//! (PLAN.md, "Routines"), as `model/routine_off.rs` works it out: in the reply column,
+//! (docs/routines.md, "Routines"), as `model/routine_off.rs` works it out: in the reply column,
 //! where a reply's words start. While it's off, one compact card: its name and "is off",
 //! why under it, and Turn on at its end. Once it's on again, or deleted, one quiet line,
 //! as an answered card's.

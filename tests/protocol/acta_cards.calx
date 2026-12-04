@@ -1,6 +1,6 @@
 module tests.protocol.acta_cards
 
-// Cards from Acta in messages (PLAN.md, "Cards in messages"), against a fake
+// Cards from Acta in messages (docs/chat.md, "Cards in messages"), against a fake
 // Acta (tests/fake_acta) that the instance takes for Acta (`--test-acta`).
 // With no Acta connected, a card's id is plain words. Once the person has it
 // as an MCP server, a message's card ids and card links are looked up as the

@@ -1,5 +1,5 @@
 //! What the chat shows of its session's context, as Settings → Chat → Show context has
-//! it (PLAN.md, "One endless chat"). Off, as it is until the person turns it on, nothing
+//! it (docs/acp.md, "One endless chat"). Off, as it is until the person turns it on, nothing
 //! does: no ring in the header, so no context card, and no line where a session was
 //! compacted or started fresh, a group chat member's included. On, all of it.
 

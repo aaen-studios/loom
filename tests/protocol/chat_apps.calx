@@ -1,6 +1,6 @@
 module tests.protocol.chat_apps
 
-// Chat apps (PLAN.md, "Chat apps"), against the fake Discord (tests/fake_discord).
+// Chat apps (docs/integrations.md, "Chat apps"), against the fake Discord (tests/fake_discord).
 // A token Discord turns away is bad_token; the fake's is taken, and the bot's
 // server and its text channel show. A place gives the agent a role there. The
 // person links their Discord account with the code loom shows, sent to the bot.

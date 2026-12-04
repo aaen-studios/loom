@@ -1,6 +1,6 @@
 module server.failed
 
-// A turn that failed (PLAN.md, "When a turn fails"): loom's `run_failed` card,
+// A turn that failed (docs/agents-that-do-things.md, "When a turn fails"): loom's `run_failed` card,
 // which goes where the reply would have been, with why in one plain line, what
 // the program said behind Details, and the ways on from it; and what the agent
 // is told of it with its next turn. The instance does the rest; what's here

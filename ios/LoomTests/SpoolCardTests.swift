@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// The card an agent's spool_connect puts in its reply (PLAN.md, "An agent connects a
+/// The card an agent's spool_connect puts in its reply (docs/acp.md, "An agent connects a
 /// spool"), as desktop/src/model/spool_card.rs reads it: what its foot says, Sign in, and
 /// T3's, which is finished on a computer.
 @MainActor

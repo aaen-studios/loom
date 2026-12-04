@@ -1,6 +1,6 @@
 module tests.protocol.spool_connect
 
-// An agent connects a spool (PLAN.md, "An agent connects a spool"): its
+// An agent connects a spool (docs/acp.md, "An agent connects a spool"): its
 // spool_connect puts Spools' card for T3 Code in its reply, at the address it
 // filled in, for the agent it names, and nothing is kept until the person
 // signs in there. Their Sign in (spool.connect) connects it as
@@ -164,7 +164,7 @@ fn run(i: Instance, fake: String) ! Error {
     // The test's instance is one on a server, and the fake is on its loopback.
     try check(reply_text(named).contains("Careful: 127.0.0.1:{port_of(fake.copy())} is loom's own machine. Your person signs in in their browser, on their own device"), "an address only loom's machine reaches is pointed out to the agent")
 
-    // --- T3 found on its own (PLAN.md, "T3 Code, found on its own") ---
+    // --- T3 found on its own (docs/acp.md, "T3 Code, found on its own") ---
     let looked = try say(mut app, chat.copy(), "m_0", ask("t3", Json.Null, "", List<String>()))
     let looked_card = spool_card(looked.copy())
     try check(reply_text(looked.copy()).contains("which loom found by itself") and str_at(looked_card.copy(), "address") == some("{fake}/mcp") and str_at(looked_card.copy(), "server") == some(String("t3")) and at(looked_card, "manual") == Json.Null, "with no address, loom finds the T3 its runtime file names, and the card signs in to it")

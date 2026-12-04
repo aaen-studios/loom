@@ -1,6 +1,6 @@
 module server.logins
 
-// Signing a brain in (PLAN.md, "Signing a brain in"): the logins an agent
+// Signing a brain in (docs/agents-that-do-things.md, "Signing a brain in"): the logins an agent
 // program already has on the instance's computer, and its own sign-in.
 //
 // Claude Code keeps a login in a folder, `~/.claude` unless CLAUDE_CONFIG_DIR

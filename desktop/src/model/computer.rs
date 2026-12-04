@@ -1,4 +1,4 @@
-//! Each agent's computer (PLAN.md, "Agent computers", "Watching and taking over"): how
+//! Each agent's computer (docs/computers.md, "Agent computers", "Watching and taking over"): how
 //! it is, as `computer.state` says it; the one this device watches, and its screen's
 //! newest picture; and taking control, giving it back, and the person's mouse and keys
 //! (`computer.input`). As the browser's watch is, beside it: a session watches one
@@ -44,7 +44,7 @@ impl Computer {
     }
 }
 
-/// A system a computer can have (PLAN.md, "Its system"), as acp.list gives it.
+/// A system a computer can have (docs/computers.md, "Its system"), as acp.list gives it.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct System {
     pub id: String,

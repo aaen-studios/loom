@@ -1,6 +1,6 @@
 module tests.protocol.mcp_icons
 
-// MCP servers' own icons on their badges (PLAN.md, "Cards in the chat"). The
+// MCP servers' own icons on their badges (docs/agents-that-do-things.md, "Cards in the chat"). The
 // fake MCP server's serverInfo gives the icons its FAKE_ICON setting names
 // (tests/fake_mcp). A server added from a card is tried, and its icon, one for
 // a light background and one for a dark, is fetched, checked, kept as the

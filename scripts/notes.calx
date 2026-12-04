@@ -1,6 +1,6 @@
 module scripts.notes
 
-// Every release's notes, for What's new (PLAN.md, "What's new"): for each release tag
+// Every release's notes, for What's new (docs/updates.md, "What's new"): for each release tag
 // `vX.Y.Z`, release-notes/X.Y.Z.md where there is one, and the tag's message otherwise,
 // with when the tag was made, newest first, into server/release_notes.calx, which the
 // server carries. The release runs it before it builds, with the tags fetched, so a

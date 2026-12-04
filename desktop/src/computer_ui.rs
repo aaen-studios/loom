@@ -1,4 +1,4 @@
-//! An agent's computer on screen (PLAN.md, "Agent computers", "Watching and taking
+//! An agent's computer on screen (docs/computers.md, "Agent computers", "Watching and taking
 //! over"): the panel beside the chat, its screen first, with the Browser and Computer
 //! tabs over it; the small window over the chat's bottom right while the agent uses it;
 //! full screen; taking control and giving it back, and the person's mouse and keys on
@@ -1115,7 +1115,7 @@ impl Loom {
     /// Computer, under Runs in the agent's settings: a switch, on unless the person
     /// turned it off. Where the instance runs none, it's off and greyed, with why.
     /// The systems a computer can have as a row of tiles, each its logo and name, the
-    /// picked one filled, with what's on it on a line under them (PLAN.md, "Its
+    /// picked one filled, with what's on it on a line under them (docs/computers.md, "Its
     /// system"). None where the instance names no systems. A click on another calls
     /// `pick` with its id. Its place sets the space around it.
     pub(super) fn system_tiles(

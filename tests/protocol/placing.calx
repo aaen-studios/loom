@@ -1,6 +1,6 @@
 module tests.protocol.placing
 
-// Where things go in a reply (PLAN.md, "Where things go in a reply"): a page,
+// Where things go in a reply (docs/agents-that-do-things.md, "Where things go in a reply"): a page,
 // a file or a card an agent places at the `start` of its reply goes before the
 // rest, one at the `end` after all it says, and one whose marker, [[name]], is
 // on a line of its own in its answer goes there, the answer cut around it, each

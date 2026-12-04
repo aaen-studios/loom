@@ -3,7 +3,7 @@ import Testing
 @testable import Loom
 
 /// The routine card an agent's reply carries when it makes or changes a routine, and a
-/// routine's ready-made gate and what it will cost (PLAN.md, "Routines"), as
+/// routine's ready-made gate and what it will cost (docs/routines.md, "Routines"), as
 /// desktop/src/model/routine_card.rs and desktop/src/model/gates.rs read them.
 @MainActor
 @Suite struct RoutineCardTests {

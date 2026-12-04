@@ -1,6 +1,6 @@
 import Foundation
 
-// A turn that failed (PLAN.md, "When a turn fails"), as desktop/src/model/run_failed.rs
+// A turn that failed (docs/agents-that-do-things.md, "When a turn fails"), as desktop/src/model/run_failed.rs
 // works it out: loom's `run_failed` card at the end of the reply, its why in one line,
 // what the program said behind Details, and its buttons: Try again (`run.retry`), Sign in
 // (the program under Brains), Switch brain (the chat's brain picker) and New session

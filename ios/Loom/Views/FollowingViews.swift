@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Following (PLAN.md, "Watching outside events"), as the desktop's `following_list`
+/// Following (docs/routines.md, "Watching outside events"), as the desktop's `following_list`
 /// draws it: each watch as its pill, with a red dot and why in one line when it couldn't
 /// look, and an × that takes it away. A swipe takes it away too.
 struct FollowingRows: View {

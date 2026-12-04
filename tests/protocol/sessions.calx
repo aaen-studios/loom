@@ -1,6 +1,6 @@
 module tests.protocol.sessions
 
-// After a restart, each conversation picks its ACP session up again (PLAN.md,
+// After a restart, each conversation picks its ACP session up again (docs/acp.md,
 // "Agents run on ACP"): with session/resume where the agent offers it, with
 // session/load where it offers that (and what the agent plays back isn't taken
 // as a reply), and with a new session where it offers neither, or can't find

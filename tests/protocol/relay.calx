@@ -1,6 +1,6 @@
 module tests.protocol.relay
 
-// The push relay (PLAN.md, "The push relay"), with a fake APNs behind it: the
+// The push relay (docs/architecture.md, "The push relay"), with a fake APNs behind it: the
 // owner turns it on with instance.relay, which takes only a relay; a phone's
 // core seals its APNs token for the relay, so the instance never keeps it, and
 // the notification reaches APNs with the real token and a provider token

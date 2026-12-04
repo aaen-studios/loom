@@ -1,6 +1,6 @@
 module server.spool_first
 
-// Spool first (PLAN.md, "Spool first", LOO-692): an agent that needs a
+// Spool first (docs/acp.md, "Spool first", LOO-692): an agent that needs a
 // service, such as Cloudflare or PostHog, reaches it through an MCP server
 // before a key. This finds what there is for a service an agent names, by a
 // secret's name (CLOUDFLARE_API_TOKEN) or in words ("Hugging Face"): the

@@ -1,4 +1,4 @@
-//! Spools in the settings popup (PLAN.md, "The integrations catalog"). Find has loom's
+//! Spools in the settings popup (docs/acp.md, "The integrations catalog"). Find has loom's
 //! own two as wide cards, each with loom's knot tied to the integration's logo by a
 //! thread that hangs slack until it's connected, then the category pills and a grid of
 //! the rest; a tile, or a card's Connect or Manage, opens its detail beside the grid,
@@ -859,7 +859,7 @@ impl Loom {
                         out.push(self.machine_chips(&m.machines).into_any_element());
                     }
                 }
-                // Composio's apps, each with Connect, or Linked (PLAN.md, "Composio's apps").
+                // Composio's apps, each with Connect, or Linked (docs/acp.md, "Composio's apps").
                 let (server, apps) = self.model.pane_apps(e);
                 if !apps.is_empty() && !server.is_empty() {
                     out.push(

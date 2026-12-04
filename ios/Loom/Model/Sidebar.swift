@@ -1,6 +1,6 @@
 import Foundation
 
-// The agent list as the desktop's sidebar shows it (PLAN.md, "The sidebar"), as the core
+// The agent list as the desktop's sidebar shows it (docs/chat.md, "The sidebar"), as the core
 // groups it (core/sidebar.calx): the pinned agents as tiles, who's waiting on the
 // person, one list of agents and group chats in the person's order with the folders in
 // it, and the hidden agents. What a long press and a drag does is here too, as

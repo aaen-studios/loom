@@ -1,6 +1,6 @@
 module tests.protocol.catalog_search
 
-// Spools' search (PLAN.md, "The integrations catalog"), against a fake MCP
+// Spools' search (docs/acp.md, "The integrations catalog"), against a fake MCP
 // Registry that answers with what the real one said (tests/mcp_registry/) and
 // three servers of the test's own. catalog.search gives the registry's servers
 // as entries marked community, without the official Notion, which is the

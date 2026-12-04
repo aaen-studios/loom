@@ -1,4 +1,4 @@
-//! Group chats on screen (PLAN.md, "Group chats"): their rows in the sidebar's list, the
+//! Group chats on screen (docs/chat.md, "Group chats"): their rows in the sidebar's list, the
 //! chat's head while one is open, the line over each reply that says how it came to its
 //! agent, and the panel beside the chat that makes one or changes it. The instance
 //! picks who answers; this only draws it and sends what the person changes.

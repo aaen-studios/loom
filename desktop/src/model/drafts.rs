@@ -1,4 +1,4 @@
-//! Changes made on a Settings list page and not saved yet (PLAN.md, "The settings
+//! Changes made on a Settings list page and not saved yet (docs/design.md, "The settings
 //! popup"): each item's form as the person left it when they picked another or closed
 //! the popup, shown again when it's picked, until Save or Cancel. They're kept while
 //! the app runs, as the composer's drafts are, each server's with its model.

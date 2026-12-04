@@ -1,4 +1,4 @@
-//! The mic and the speaker for loom's voice (PLAN.md, "Voice"). The app only records
+//! The mic and the speaker for loom's voice (docs/voice.md, "Voice"). The app only records
 //! and plays: what the mic hears goes to the core as 16-bit PCM about every 100 ms
 //! (`voice.audio`), which hears it with the engine the person picked, and the speech
 //! the core writes (`core.speak`) is played here. The core decides everything else.

@@ -1,4 +1,4 @@
-//! Acta beside the chat on screen (PLAN.md, "Acta beside the chat"): a card's side
+//! Acta beside the chat on screen (docs/integrations.md, "Acta beside the chat"): a card's side
 //! preview, the form that makes a card from a message, and a board's columns and list,
 //! in the panel on the right; and the pills of the cards made from a message, under it.
 //! What each shows, and what a change sends, is the model's (`model::acta`).
@@ -149,7 +149,7 @@ fn drop_menu(p: Palette, width: f32) -> Div {
         .shadow_lg()
 }
 
-/// The pills of the cards made from a message, under it, on its side (PLAN.md, "Acta
+/// The pills of the cards made from a message, under it, on its side (docs/integrations.md, "Acta
 /// beside the chat"). None when none were.
 pub(super) fn made_pills(p: Palette, m: &Message) -> Option<Div> {
     let mut made: Vec<&model::ActaCard> = m.cards.values().filter(|c| c.made.is_some()).collect();

@@ -39,14 +39,14 @@ For the desktop app, CI also runs `cargo fmt --check`, `cargo clippy --locked --
 | [`shop/`](shop/) | The component shop's server, on loom.rip |
 | [`stats/`](stats/) | loom.rip's download counts, and the receiver of opt-in usage counts |
 | [`design/`](design/) | Design tokens, generated into Rust, Swift and CSS, and the logo |
-| [`docs/`](docs/) | Weft, the language views are written in, and the guides agents read on views and pages |
+| [`docs/`](docs/) | How loom works, Weft, and the guides agents read on views and pages |
 | [`site/`](site/) | loom.rip, and the user guides in `site/docs/` |
 | [`release-notes/`](release-notes/) | Each release's notes |
 | [`tests/`](tests/) | Fake agent programs and hosts, protocol tests, end-to-end tests and benchmarks |
 | [`scripts/`](scripts/) | Checks, tokens, icons and releases |
 | [`media/`](media/) | The launch video's source |
 
-[PLAN.md](PLAN.md) is the plan and [protocol/protocol.md](protocol/protocol.md) the wire protocol.
+[docs/](docs/README.md) says how loom works, and [protocol/protocol.md](protocol/protocol.md) is the wire protocol.
 
 ## How work is tracked
 
@@ -64,7 +64,7 @@ The next release's notes credit you for each change your pull request, commit, i
 
 ## Rules
 
-- **Read the plan first.** Read [PLAN.md](PLAN.md) and [protocol/protocol.md](protocol/protocol.md) before changing anything they cover, and change them in the same pull request when the code changes.
+- **Read the docs first.** Read [docs/](docs/README.md) and [protocol/protocol.md](protocol/protocol.md) before changing anything they cover, and change them in the same pull request when the code changes.
 - **Calx, not Python.** The server, the core, the scripts and the tools are written in Calx. Don't add Python, Node or shell scripts for something Calx can do.
 - **No workarounds for Calx.** When Calx is missing something loom needs, it gets fixed in Calx, and the loom change waits for it. Say what's missing in your issue or pull request.
 - **One Calx version.** Calx is pinned in `.calx-version`, and CI, the release and the Docker image use exactly that one. A change that needs a newer Calx pins it in the same pull request with `calx scripts/calx_pin.calx bump`.

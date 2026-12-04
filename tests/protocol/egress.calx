@@ -1,6 +1,6 @@
 module tests.protocol.egress
 
-// A sandbox's way out when it's closed to the network (PLAN.md, "Rules,
+// A sandbox's way out when it's closed to the network (docs/agents-that-do-things.md, "Rules,
 // records and limits"; server/egress.calx), on any computer: `loom egress`
 // runs as the sandbox would run it, through a stand-in for the container
 // runtime (tests/fake_runtime), and the instance's end of it lets out only

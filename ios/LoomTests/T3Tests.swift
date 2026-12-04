@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// T3 Code's threads on the phone (PLAN.md, "T3 threads"), as desktop/src/model/t3.rs's
+/// T3 Code's threads on the phone (docs/integrations.md, "T3 threads"), as desktop/src/model/t3.rs's
 /// tests have them: what a thread's card shows, what its buttons send, the start sheet,
 /// and which messages the instance follows.
 @MainActor

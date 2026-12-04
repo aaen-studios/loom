@@ -1,4 +1,4 @@
-//! The keyboard shortcuts, as Ctrl+/ lists them (PLAN.md, "Keyboard shortcuts"), with
+//! The keyboard shortcuts, as Ctrl+/ lists them (docs/chat.md, "Keyboard shortcuts"), with
 //! their keys as this computer writes them: Ctrl+Shift+F, or ⌘⇧F on a Mac.
 
 /// A key in a shortcut.

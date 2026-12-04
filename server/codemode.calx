@@ -1,6 +1,6 @@
 module server.codemode
 
-// Code Mode (PLAN.md, "Code Mode"): an agent gets two tools in place of every
+// Code Mode (docs/acp.md, "Code Mode"): an agent gets two tools in place of every
 // other. search_tools finds tools and gives each as a TypeScript signature,
 // and run_code runs the agent's script in Deno with no permissions at all: no
 // network, no files, no environment, no programs. The script calls each tool

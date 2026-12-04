@@ -1,6 +1,6 @@
 module tests.protocol.acta_panels
 
-// Acta beside the chat (PLAN.md, "Acta beside the chat"), against a fake Acta
+// Acta beside the chat (docs/integrations.md, "Acta beside the chat"), against a fake Acta
 // (tests/fake_acta) that the instance takes for Acta (`--test-acta`). With no
 // Acta connected, the commands are refused. Once the person has it, acta.board
 // gives a board's labels and people, and acta.tasks its tasks: the open ones,

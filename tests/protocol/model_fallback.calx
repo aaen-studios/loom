@@ -1,6 +1,6 @@
 module tests.protocol.model_fallback
 
-// A model fallback (PLAN.md, "A model fallback"): the agent program answers on
+// A model fallback (docs/agents-that-do-things.md, "A model fallback"): the agent program answers on
 // another model after its own model's safeguards flag a request, and carries the
 // session on there. The reply says so in loom's words, at that point; a card
 // under it switches back or starts a new chat; the chat keeps `model_now`; and

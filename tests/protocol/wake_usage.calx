@@ -1,6 +1,6 @@
 module tests.protocol.wake_usage
 
-// What a watch's wake costs its agent program (LOO-384, PLAN.md, "Watching
+// What a watch's wake costs its agent program (LOO-384, docs/routines.md, "Watching
 // outside events"), against the fake Acta (tests/fake_acta). The agent runs on
 // the fake agent with --record, which writes down every prompt it gets: its
 // session, how many turns came before it there, and how many characters those

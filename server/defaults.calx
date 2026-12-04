@@ -1,6 +1,6 @@
 module server.defaults
 
-// The person's agent defaults (PLAN.md, "Agent defaults"): what every agent of
+// The person's agent defaults (docs/agents.md, "Agent defaults"): what every agent of
 // theirs follows, live, unless its own settings change that field. They're
 // kept on the instance per person, so every device gets them:
 //
@@ -14,20 +14,20 @@ module server.defaults
 // - `instructions`: what every agent is told, beside the person's profile;
 // - `busy`: what a message to an agent that's still answering does, `queue`
 //   (it waits its turn), `steer` (the turn stops for it) or `background` (the
-//   agent is never busy for long: it starts workers for long work, PLAN.md,
+//   agent is never busy for long: it starts workers for long work, docs/agents.md,
 //   "Background mode").
 // - `workers` and `worker_budget`: in Background mode, how many workers an
 //   agent runs at once, 1 to 5, and how many tokens its workers use a day.
 // - `router_brain` and `router_model`: the program and the model the group chats'
-//   router runs on (PLAN.md, "Group chats"); "" for the program is the one loom
+//   router runs on (docs/chat.md, "Group chats"); "" for the program is the one loom
 //   picks, and the model is `haiku` until the person picks another.
 // - `computer_system`: the system a computer of an agent with none of its own is
 //   made on (server/computer.calx, `systems`), "" for loom's, Debian.
 // - `new_topic`: what a message that starts something new in a long chat does
-//   (PLAN.md, "One endless chat"): `fresh`, it goes on in a fresh session; `ask`,
+//   (docs/acp.md, "One endless chat"): `fresh`, it goes on in a fresh session; `ask`,
 //   the person is asked first; or `keep`, it stays in the session it's in.
 // - `suggest`: whether an agent's program suggests the person's next message
-//   after each turn, which the composer offers (PLAN.md, "A suggested next
+//   after each turn, which the composer offers (docs/chat.md, "A suggested next
 //   message"), for an agent with no `suggest` of its own; off at first, since a
 //   suggestion is a model call over the whole context (it more than doubles a short
 //   turn's tokens).
@@ -41,7 +41,7 @@ import server.systems
 // How long the instructions every agent follows may be: they go into every session.
 pub const INSTRUCTIONS_MOST: usize = 8000
 
-// Background mode's limits, unless the person sets others (PLAN.md, "Limits").
+// Background mode's limits, unless the person sets others (docs/agents.md, "Limits").
 pub const WORKERS: i64 = 3
 pub const WORKERS_MOST: i64 = 5
 pub const WORKER_BUDGET: i64 = 1000000

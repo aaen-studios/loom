@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// How full the agent's session context is, as a ring in the chat's header: the line all
-/// round, filled clockwise from the top, warm from 70% and red from 90% (PLAN.md, "One
+/// round, filled clockwise from the top, warm from 70% and red from 90% (docs/acp.md, "One
 /// endless chat"). A tap opens its card as a sheet.
 struct ContextRing: View {
     let fill: ContextFill
@@ -91,7 +91,7 @@ struct ContextSheet: View {
                     }
                 }
                 .frame(height: 6)
-                // What fills it (PLAN.md, "One endless chat"): its tools' output and the
+                // What fills it (docs/acp.md, "One endless chat"): its tools' output and the
                 // rest, then the person's messages that filled it most.
                 if let s = fill.split {
                     keyRow(inks.tools, "Tool output", s.tools)

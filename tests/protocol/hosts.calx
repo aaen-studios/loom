@@ -1,6 +1,6 @@
 module tests.protocol.hosts
 
-// The person's hosts as devices (PLAN.md, "Your hosts"): a real core runs as
+// The person's hosts as devices (docs/accounts.md, "Your hosts"): a real core runs as
 // the PC "Desk PC", with a stand-in for ssh and Tailscale (tests/fake_ssh) and
 // an ssh config of its own, so no real server is reached. It finds the hosts
 // in the config and on the tailnet, adds them, and refuses a target that isn't

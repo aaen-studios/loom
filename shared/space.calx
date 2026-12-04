@@ -1,6 +1,6 @@
 module shared.space
 
-// Sizes on the disk, as the server's and the app's clean-ups say them (PLAN.md,
+// Sizes on the disk, as the server's and the app's clean-ups say them (docs/updates.md,
 // "Room on the disk"): in decimal units, as `df -h --si` and the system's own
 // disk settings count them, with one decimal from GB up.
 

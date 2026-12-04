@@ -2,7 +2,7 @@ import Testing
 @testable import Loom
 
 /// What a message's words become before they're drawn, and what the composer sends
-/// (PLAN.md, "Mentions", "Links and sources", "Links in the composer", "Emoji"), as
+/// (docs/chat.md, "Mentions", "Links and sources", "Links in the composer", "Emoji"), as
 /// desktop/src/model.rs has them.
 @Suite struct WordsTests {
     // MARK: Links
@@ -146,7 +146,7 @@ import Testing
         #expect(CustomEmoji(id: "e_1", name: "knot", file: "f", animated: true).token == "<a:knot:e_1>")
     }
 
-    // MARK: Pages (PLAN.md, "Pages in the chat")
+    // MARK: Pages (docs/agents-that-do-things.md, "Pages in the chat")
 
     @Test func aPageIsShownByItsPictureForTheLightOrTheDark() {
         let given: JSON = ["file": "p", "name": "Sales.html", "mime": "text/html; charset=utf-8", "size": 900,

@@ -1,6 +1,6 @@
 module tests.protocol.topic
 
-// What fills a session, and a new topic in a long chat (PLAN.md, "One endless
+// What fills a session, and a new topic in a long chat (docs/acp.md, "One endless
 // chat", #429). Loom counts what each turn put into its session, its tools'
 // output and the rest, and tells it with the chat's context as `fill`. In a
 // session of 100,000 tokens or more, the agent is told it may say the person's

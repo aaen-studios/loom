@@ -1,7 +1,7 @@
 module tests.fake_oauth.main
 
 // A fake MCP server over HTTP that asks for a sign-in, with the authorization
-// servers it signs in at, for testing loom's sign-in to MCP servers (PLAN.md,
+// servers it signs in at, for testing loom's sign-in to MCP servers (docs/acp.md,
 // "Signing in to MCP servers") without a real one. It listens on 127.0.0.1 and
 // prints `fake oauth: http://127.0.0.1:PORT` once it does.
 //
@@ -33,7 +33,7 @@ module tests.fake_oauth.main
 // many sign-ins were by the metadata document's client (`by_document`);
 // /test/expire ends every access token there is; /test/life?s=N; and /test/echo
 // gives back the method, the Authorization header and the body a call came with,
-// as fetch_with_secrets sends them (PLAN.md, "Secrets").
+// as fetch_with_secrets sends them (docs/agents-that-do-things.md, "Secrets").
 //
 //     calx tests/fake_oauth/main.calx
 import std.bytes

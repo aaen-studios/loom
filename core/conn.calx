@@ -341,7 +341,7 @@ impl Conn {
         return list.map(|e| emoji.Custom { id: str_at(e.copy(), "id") ?? String(), name: str_at(e.copy(), "name") ?? String(), animated: bool_at(e.copy(), "animated") ?? false })
     }
 
-    /// The composer's emoji (PLAN.md, "Emoji"; README, "Between the app and the core"):
+    /// The composer's emoji (docs/chat.md, "Emoji"; README, "Between the app and the core"):
     /// what's typed after a colon, the picker's search and groups, an emoji sent, and
     /// the picture of one of the person's own.
     fn emoji_frame(mut self, t: String, m: Json) {
@@ -841,7 +841,13 @@ impl Conn {
             let id = str_at(m.copy(), "id") ?? String()
             // A message the app names is read by its answer, as the cache has it.
             if let message = str_at(m.copy(), "message") {
-                if let ok(some(found)) = self.cache.message(message) { text = voices.answer_of(found) }
+                if let ok(some(found)) = self.cache.message(message) {
+                    let said = match self.cache.said_calls(found.copy()) {
+                        ok(calls) => calls,
+                        err(_) => List<String>(),
+                    }
+                    text = voices.answer_of(found, said)
+                }
             }
             self.voice.speak(text, id, str_at(m.copy(), "engine") ?? String(), str_at(m, "voice") ?? String())
         } else if t == "voice.hush" {
@@ -1237,7 +1243,11 @@ impl Conn {
                 // A reply in the chat in front, read aloud when the person has it so.
                 if self.synced and not self.live.on and voices.reads_aloud(self.voice.settings.copy(), at(f.copy(), "message"), self.active, self.front.copy()) {
                     let message = at(f.copy(), "message")
-                    self.voice.speak(voices.answer_of(message.copy()), str_at(message, "id") ?? String(), String(), String())
+                    let said = match self.cache.said_calls(message.copy()) {
+                        ok(calls) => calls,
+                        err(_) => List<String>(),
+                    }
+                    self.voice.speak(voices.answer_of(message.copy(), said), str_at(message, "id") ?? String(), String(), String())
                     self.voice_out()
                 }
                 // An agent set up a model on the device: the computer the person is at
@@ -1745,7 +1755,7 @@ impl Conn {
     }
 
     /// The app's push.register, with its APNs token sealed for the push relay and the
-    /// phone's box key beside it, when the instance pushes through one (PLAN.md, "The push
+    /// phone's box key beside it, when the instance pushes through one (docs/architecture.md, "The push
     /// relay"). It goes as it is when the instance doesn't, and not at all when the
     /// phone's box key can't be kept.
     fn through_relay(self, m: Json) -> Sealing {
@@ -2289,7 +2299,7 @@ impl Conn {
         self.tell_server()
     }
 
-    // --- Room on the disk (PLAN.md, "Room on the disk") ---
+    // --- Room on the disk (docs/updates.md, "Room on the disk") ---
 
     /// The app's `space`: what this app's old downloads are (the core with the updater
     /// alone has any) and what the instance's old images are, or with `free`, their

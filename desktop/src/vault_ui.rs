@@ -1,4 +1,4 @@
-//! The person's secrets (PLAN.md, "Secrets"), as `model/vault.rs` works them out. The
+//! The person's secrets (docs/agents-that-do-things.md, "Secrets"), as `model/vault.rs` works them out. The
 //! Secrets page: the kinds as pills over the list, and the secret picked beside it, each
 //! field changed where it is; a value shows only once the system's own check has passed
 //! (`system_check`). Its … menu has Export, a popup whose Include values asks the same
@@ -659,7 +659,7 @@ impl Loom {
             .child(div().child(card))
     }
 
-    /// The Secrets page (PLAN.md, "Secrets"): its title, the … menu and New secret, then
+    /// The Secrets page (docs/agents-that-do-things.md, "Secrets"): its title, the … menu and New secret, then
     /// the kinds as pills over the list, and the secret picked beside it; or, without room
     /// for both, the list until one is picked, and then the one picked with the way back.
     /// The Export popup opens under the head, and what an import did over the page.

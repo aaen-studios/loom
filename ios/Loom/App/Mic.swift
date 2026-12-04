@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-/// The mic, for loom's dictation and live mode (PLAN.md, "Voice", "Live mode"): what it
+/// The mic, for loom's dictation and live mode (docs/voice.md, "Voice", "Live mode"): what it
 /// hears goes to the core as 16-bit little-endian PCM at the mic's own rate and channels,
 /// in base64, about every 100 ms (`voice.audio`), straight from the mic's thread, and the
 /// core does the rest.

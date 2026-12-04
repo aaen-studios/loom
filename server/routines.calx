@@ -1,6 +1,6 @@
 module server.routines
 
-// When routines run (PLAN.md, "Routines"). A schedule is JSON, as the
+// When routines run (docs/routines.md, "Routines"). A schedule is JSON, as the
 // protocol has it, on the routine's own clock, in its time zone, summer time
 // included:
 //
@@ -392,7 +392,7 @@ pub fn hint(status: String, error: String) -> String {
 }
 
 // What a routine's agent is told with each run's prompt, and each step's of
-// its flow (PLAN.md, "Routines"): that the turn is quiet, so nothing of it
+// its flow (docs/routines.md, "Routines"): that the turn is quiet, so nothing of it
 // reaches the person but what it posts with routine_post. `flow` says whether
 // its answer goes on to steps of the routine's flow, and `code` whether its
 // agent is in Code Mode. There the routine's tools are its own, beside
@@ -479,7 +479,7 @@ pub fn posts_note(messages: List<Json>) -> String {
     return parts.join("\n\n")
 }
 
-// --- A routine's gate (PLAN.md, "Routines") ---
+// --- A routine's gate (docs/routines.md, "Routines") ---
 //
 // A command that runs before its agent wakes, where the agent's own commands
 // run. Exit 0 with something printed wakes the agent, with what it printed;
@@ -630,7 +630,7 @@ pub fn read_gate(j: Json) -> (Json, String) {
     return (kept.done(), String())
 }
 
-// --- What a gate's output asks for (PLAN.md, "Routines") ---
+// --- What a gate's output asks for (docs/routines.md, "Routines") ---
 //
 // A gate whose first line is a JSON object with `wake` steers its run: whether
 // its agent wakes, and for this run the model, effort or agent, what to add to
@@ -691,7 +691,7 @@ pub fn steer_of(printed: String) -> Steer {
     return s
 }
 
-// What a gate's end means for its run (PLAN.md, "Routines"), as gate_outcome
+// What a gate's end means for its run (docs/routines.md, "Routines"), as gate_outcome
 // says, with what its output asks for: "wake", "quiet" or "failed", with what
 // its agent is given or why it failed, and what it asked (steer_of). A routine
 // that's `script_only` never wakes an agent: its script does the work.
@@ -905,7 +905,7 @@ pub fn option_name(options: Json, category: str, value: String) -> String {
     return value.copy()
 }
 
-// --- What a routine costs (PLAN.md, "Routines") ---
+// --- What a routine costs (docs/routines.md, "Routines") ---
 
 // How far back what a routine costs is counted, and the tokens a day that
 // make one whose runs are mostly quiet one that wastes them.
@@ -942,7 +942,7 @@ fn a_day(n: i64, days: i64) -> i64 {
     return (n + days / 2) / days
 }
 
-// --- What a routine will cost (PLAN.md, "Routines") ---
+// --- What a routine will cost (docs/routines.md, "Routines") ---
 
 // How many times a schedule runs on a day it runs.
 pub fn runs_a_day(s: Schedule) -> i64 {
@@ -1038,7 +1038,7 @@ pub fn tokens_short(n: i64) -> String {
     return "{tenths / 10}.{tenths % 10}M"
 }
 
-// What a routine's script saves (PLAN.md, "Routines"), from its runs that
+// What a routine's script saves (docs/routines.md, "Routines"), from its runs that
 // ended in the last COST_DAYS: `runs` of them, `zero` that used no tokens,
 // `woke` that woke an agent, the `tokens` they used and the `posts` they made.
 // A run that didn't wake one saved what a run that did cost, on average:
@@ -1060,7 +1060,7 @@ pub fn day_of(t: i64) -> i64 {
     return t / DAY_MS
 }
 
-// Why a routine's time was skipped, as its runs keep it (PLAN.md, "Routines").
+// Why a routine's time was skipped, as its runs keep it (docs/routines.md, "Routines").
 // A run goes on beside a busy chat now, so the reasons about a busy chat are
 // only in runs kept from before, which still read them.
 pub const STILL_RUNNING: str = "It was still running from the time before."
@@ -1100,7 +1100,7 @@ pub fn cut(text: String, most: usize) -> String {
     return "{out}…"
 }
 
-// A prompt with OpenBot's routine tools named as loom's (PLAN.md, "Importing
+// A prompt with OpenBot's routine tools named as loom's (docs/moving.md, "Importing
 // from OpenBot and Grok Bot"): openbot.routine_no_update is routine_quiet, and
 // openbot.routine_report_failure is routine_failed.
 pub fn loom_tools(prompt: String) -> String {
@@ -1113,9 +1113,12 @@ pub fn loom_tools(prompt: String) -> String {
 // its answer goes on to the flow), quiet (nothing to say), failed with why, or
 // how the turn ended when it didn't end by itself. A run loom stopped because
 // it would have waited for its person's yes (`needs_yes`, #532) failed, with
-// why, however its turn ended.
+// why, however its turn ended. So did one loom stopped at its cap (`capped`,
+// #586). A run whose agent said it was quiet ends there, stopped by loom (#586),
+// so its turn ending cancelled is the quiet end it asked for.
 pub fn outcome(status: String, error: String?, mark: String, why: String, posted: bool, flow: bool) -> (String, String?) {
-    if mark == NEEDS_YES { return (String("failed"), some(why.copy())) }
+    if mark == NEEDS_YES or mark == CAPPED { return (String("failed"), some(why.copy())) }
+    if status == "cancelled" and mark == "quiet" { return outcome(String("done"), error, mark, why, posted, flow) }
     if status != "done" { return (status.copy(), error.copy()) }
     if mark == "failed" { return (String("failed"), some(why.copy())) }
     if posted { return (String("done"), none) }
@@ -1127,6 +1130,22 @@ pub fn outcome(status: String, error: String?, mark: String, why: String, posted
 // it would have waited for its person's yes, with no one there to give it (#532).
 pub const NEEDS_YES: str = "needs_yes"
 
+// The mark of a routine's run that loom stopped, failed, because it went past
+// its cap: RUN_CALLS_MOST tool calls, or RUN_MINUTES_MOST minutes (#586). No
+// routine's run needs more, and one stuck in a loop otherwise goes on until its
+// program's provider stops it, spending its person's usage where no one sees.
+pub const CAPPED: str = "capped"
+pub const RUN_CALLS_MOST: usize = 300
+pub const RUN_MINUTES_MOST: i64 = 60
+
+// Why a routine's run that made `calls` tool calls and has gone on for
+// `minutes` is stopped, or none while it's under its cap.
+pub fn over_cap(calls: usize, minutes: i64) -> String? {
+    if calls > RUN_CALLS_MOST { return some("It made more than {RUN_CALLS_MOST} tool calls, so loom stopped it. A run that needs more is likely stuck in a loop.") }
+    if minutes >= RUN_MINUTES_MOST { return some("It ran for {RUN_MINUTES_MOST} minutes, so loom stopped it. A run that needs longer is likely stuck in a loop.") }
+    return none
+}
+
 // How long, in bytes, and in lines with something on them, an answer is when
 // it reads like a report rather than "Nothing new".
 pub const REPORT_BYTES: usize = 600
@@ -1135,7 +1154,7 @@ pub const REPORT_LINES: usize = 5
 // Whether what a run's agent answered reads like a report: long, several lines,
 // or with a heading (a line starting with `#`, or one wholly in `**`). A quiet
 // run whose answer does was meant to post it, and its History says so
-// (`unposted`, PLAN.md, "Routines").
+// (`unposted`, docs/routines.md, "Routines").
 pub fn reads_like_report(said: String) -> bool {
     let t = said.trim()
     if t.len() >= REPORT_BYTES { return true }
@@ -1179,7 +1198,19 @@ fn a_run_is_quiet_unless_it_posts() {
     assert(outcome(String("failed"), some(String("it crashed")), String("quiet"), String(), false, false) == (String("failed"), some(String("it crashed"))))
     assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given.copy()))
     // Stopped by loom where it would have waited for a yes: failed, with why.
-    assert(outcome(String("cancelled"), none_given, String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
+    assert(outcome(String("cancelled"), none_given.copy(), String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
+    // Said it was quiet, so loom ended its turn (#586): quiet, not cancelled.
+    assert(outcome(String("cancelled"), none_given.copy(), String("quiet"), String(), false, false) == (String("quiet"), none_given.copy()))
+    assert(outcome(String("cancelled"), none_given.copy(), String("quiet"), String(), true, false) == (String("done"), none_given.copy()))
+    // Stopped by loom at its cap: failed, with why, even after a post.
+    assert(outcome(String("cancelled"), none_given, String(CAPPED), String("too many calls"), true, false) == (String("failed"), some(String("too many calls"))))
+}
+
+@test
+fn a_run_past_its_cap_stops() {
+    assert(over_cap(RUN_CALLS_MOST, RUN_MINUTES_MOST - 1) == none)
+    assert(over_cap(RUN_CALLS_MOST + 1, 0)!.contains("more than {RUN_CALLS_MOST} tool calls"))
+    assert(over_cap(3, RUN_MINUTES_MOST)!.contains("ran for {RUN_MINUTES_MOST} minutes"))
 }
 
 @test

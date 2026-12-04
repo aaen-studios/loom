@@ -1,6 +1,6 @@
 module shared.shape
 
-// The shapes an agent's thread takes in the sidebar (PLAN.md, "Agents"): one of
+// The shapes an agent's thread takes in the sidebar (docs/agents.md, "Agents"): one of
 // the eight that come with loom, or one the person drew. Each is one strand,
 // as POINTS points spaced evenly along it, fitted to a box from -1 to 1 by its
 // longer side. scripts/tokens.calx writes the eight into the design tokens, and

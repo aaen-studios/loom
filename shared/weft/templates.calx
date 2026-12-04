@@ -6,6 +6,11 @@ module shared.weft.templates
 // Their names, in the order the spec lists them.
 pub const NAMES: str = "Stat Stats Dashboard Report Compare Timeline Steps Kanban FormCard Calendar Gallery Receipt"
 
+// A Steps item's meta longer than this, in characters, goes on its own line
+// under the title (`meta_under`, set by the build), so it can't crush the
+// title (#588). A shorter one stays on the title's row, at most half of it.
+pub const STEPS_META_LONG: usize = 24
+
 pub const SOURCE: str = #"
 <component name="Stat" props="label value? delta? tone=neutral trend? icon? note? data? sum? avg? count? field? format? unit?">
   <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
@@ -97,14 +102,18 @@ pub const SOURCE: str = #"
 
 <component name="Steps" props="items? data?">
   <col class="gap-0.5">
-    <row each="data || items" class="gap-3 py-1.5 items-center">
+    <row each="data || items" class="gap-3 py-1.5 {item.meta_under ? 'items-start' : 'items-center'}">
       <box class="size-5 rounded-full shrink-0 flex items-center justify-center {item.state == 'done' ? 'bg-ok/15 text-ok' : item.state == 'going' ? 'bg-accent/15 text-accent' : item.state == 'failed' ? 'bg-bad/15 text-bad' : 'border border-line-strong text-ink-3'}">
         <icon if="item.state == 'done'" name="check" size="12" />
         <icon if="item.state == 'going'" name="loader-circle" size="12" class="animate-spin" />
         <icon if="item.state == 'failed'" name="x" size="12" />
       </box>
-      <text class="flex-1 min-w-0 {item.state == 'waiting' ? 'text-ink-3' : ''}">{item.title}</text>
-      <text if="item.meta" class="text-sm text-ink-3 tabular-nums">{item.meta}</text>
+      <col if="item.meta_under" class="flex-1 min-w-0 gap-0.5">
+        <text class="{item.state == 'waiting' ? 'text-ink-3' : ''}">{item.title}</text>
+        <text class="text-sm text-ink-3">{item.meta}</text>
+      </col>
+      <text if="!item.meta_under" class="flex-1 min-w-0 {item.state == 'waiting' ? 'text-ink-3' : ''}">{item.title}</text>
+      <text if="item.meta && !item.meta_under" class="shrink-0 max-w-1/2 text-sm text-ink-3 tabular-nums">{item.meta}</text>
     </row>
   </col>
 </component>
