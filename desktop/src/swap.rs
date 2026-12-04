@@ -7,9 +7,18 @@
 //! and itself into its place, starts itself from there and watches it for ten seconds
 //! (`run`). If it ends with an error, the old bundle goes back and starts again, so the
 //! person always gets a loom back. Each step is a line in `update.log` in the data folder.
+//!
+//! On Linux it's the same with one file in place of the bundle. The core downloads the
+//! release's `loom-linux-x86_64.AppImage` for a loom run as an AppImage, or its
+//! `loom-linux-x86_64.tar.gz` for one run from the tarball. `stage` makes the AppImage
+//! runnable, or unpacks the tarball beside it; the new loom copies itself beside the
+//! old program (the AppImage, `$APPIMAGE`, or the tarball's `loom`), and swaps and
+//! watches as on a Mac.
 
 use std::io;
 use std::path::Path;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 /// Moves the bundle at `target` aside to `aside`, and `new` into its place. If the
 /// second move fails, the first is undone, and the old bundle is where it was.
@@ -41,33 +50,95 @@ pub fn keep_failed(data: &Path, version: &str, why: &str) -> io::Result<()> {
     std::fs::rename(part, dir.join("failed.json"))
 }
 
+/// How long the new loom has to start before it counts as started.
+#[cfg(unix)]
+const WATCH: Duration = Duration::from_secs(10);
+/// How long the swap waits for the old loom to quit, as it stops its cores.
+#[cfg(unix)]
+const QUIT_WAIT: Duration = Duration::from_secs(60);
+
+/// A line in `update.log` in the data folder, and on stderr.
+#[cfg(unix)]
+fn log(line: &str) {
+    eprintln!("loom: {line}");
+    let path = Path::new(&crate::app::data_dir()).join("update.log");
+    let at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = std::io::Write::write_all(&mut f, format!("{at} {line}\n").as_bytes());
+    }
+}
+
+/// Whether the process `pid` is still running.
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process is there.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Waits up to `QUIT_WAIT` for the old loom, `pid`, to end. Gives whether it did.
+#[cfg(unix)]
+fn wait_for_quit(pid: i32) -> bool {
+    let waiting = Instant::now();
+    while pid > 0 && alive(pid) {
+        if waiting.elapsed() > QUIT_WAIT {
+            log(&format!("loom {pid} didn't quit, so the update waits"));
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Whether the loom just started ended with an error within `WATCH`, and how.
+#[cfg(unix)]
+fn watch(mut child: std::process::Child) -> Option<String> {
+    let began = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => {
+                return Some(format!("ended at once, {status}"))
+            }
+            Ok(Some(_)) => return None,
+            Ok(None) if began.elapsed() >= WATCH => return None,
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Some(format!("can't be watched: {e}")),
+        }
+    }
+}
+
+/// `--swap TARGET --pid PID [--background]`, as the new loom is started with.
+#[cfg(unix)]
+fn swap_args() -> Option<(std::path::PathBuf, i32, bool)> {
+    let args: Vec<String> = std::env::args().collect();
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let background = args.iter().any(|a| a == "--background");
+    let (Some(target), Some(pid)) = (after("--swap"), after("--pid")) else {
+        eprintln!("usage: loom --swap TARGET --pid PID [--background]");
+        return None;
+    };
+    Some((target.into(), pid.parse().unwrap_or(0), background))
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::{hand_over, run, stage};
+
+#[cfg(target_os = "linux")]
+pub use linux::{cant_update, hand_over, platform, run, stage, target};
 
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
-    use std::time::{Duration, Instant};
-
-    /// How long the new loom has to start before it counts as started.
-    const WATCH: Duration = Duration::from_secs(10);
-    /// How long the swap waits for the old loom to quit, as it stops its cores.
-    const QUIT_WAIT: Duration = Duration::from_secs(60);
-
-    fn log(line: &str) {
-        eprintln!("loom: {line}");
-        let path = Path::new(&crate::app::data_dir()).join("update.log");
-        let at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = std::io::Write::write_all(&mut f, format!("{at} {line}\n").as_bytes());
-        }
-    }
 
     fn run_tool(program: &str, args: &[&std::ffi::OsStr]) -> io::Result<()> {
         let out = Command::new(program).args(args).output()?;
@@ -143,12 +214,6 @@ mod mac {
         Ok(())
     }
 
-    /// Whether the process `pid` is still running.
-    fn alive(pid: i32) -> bool {
-        // SAFETY: signal 0 only asks whether the process is there.
-        unsafe { libc::kill(pid, 0) == 0 }
-    }
-
     /// Starts the loom in the bundle at `bundle`, in the menu bar when `background`.
     fn start(bundle: &Path, background: bool) -> io::Result<std::process::Child> {
         let mut c = Command::new(bundle.join("Contents/MacOS/loom"));
@@ -158,39 +223,12 @@ mod mac {
         c.spawn()
     }
 
-    /// Whether the loom just started ended with an error within `WATCH`, and how.
-    fn watch(mut child: std::process::Child) -> Option<String> {
-        let began = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if !status.success() => {
-                    return Some(format!("ended at once, {status}"))
-                }
-                Ok(Some(_)) => return None,
-                Ok(None) if began.elapsed() >= WATCH => return None,
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(e) => return Some(format!("can't be watched: {e}")),
-            }
-        }
-    }
-
     /// `loom --swap TARGET --pid PID [--background]`: run by the new loom from where
     /// `stage` put it. Gives the exit status.
     pub fn run() -> i32 {
-        let args: Vec<String> = std::env::args().collect();
-        let after = |flag: &str| {
-            args.iter()
-                .position(|a| a == flag)
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-        };
-        let background = args.iter().any(|a| a == "--background");
-        let (Some(target), Some(pid)) = (after("--swap"), after("--pid")) else {
-            eprintln!("usage: loom --swap TARGET --pid PID [--background]");
+        let Some((target, pid, background)) = swap_args() else {
             return 2;
         };
-        let target = PathBuf::from(target);
-        let pid: i32 = pid.parse().unwrap_or(0);
         let Some(new) = crate::mac::bundle() else {
             log("the update isn't in an app, so it can't put itself in place");
             return 1;
@@ -198,13 +236,8 @@ mod mac {
         let Some(aside) = new.parent().map(|d| d.join("previous.app")) else {
             return 1;
         };
-        let waiting = Instant::now();
-        while pid > 0 && alive(pid) {
-            if waiting.elapsed() > QUIT_WAIT {
-                log(&format!("loom {pid} didn't quit, so the update waits"));
-                return 1;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if !wait_for_quit(pid) {
+            return 1;
         }
         // Left from an update that didn't finish, in the core's folder for updates.
         if aside.exists() {
@@ -252,9 +285,242 @@ mod mac {
     }
 }
 
+/// The program a Linux loom is: the AppImage it runs from (`$APPIMAGE`, which the
+/// AppImage's runtime sets), or this program, as from the tarball.
+#[cfg(any(target_os = "linux", test))]
+fn program(
+    appimage: Option<std::ffi::OsString>,
+    exe: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    appimage
+        .filter(|a| !a.is_empty())
+        .map(std::path::PathBuf::from)
+        .or(exe)
+}
+
+/// The release's file a Linux loom updates from, as the manifest names it: the
+/// AppImage for a loom run as one, the tarball for the rest.
+#[cfg(any(target_os = "linux", test))]
+fn platform_of(appimage: bool) -> &'static str {
+    if appimage {
+        "linux-desktop"
+    } else {
+        "linux-desktop-tarball"
+    }
+}
+
+/// Where a staged Linux update goes beside the program it replaces, and where the old
+/// one waits while the new one starts: the same folder, so each is a rename.
+#[cfg(any(target_os = "linux", test))]
+fn beside(target: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "loom".into());
+    (
+        target.with_file_name(format!(".{name}.new")),
+        target.with_file_name(format!(".{name}.previous")),
+    )
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    fn this_program() -> Option<PathBuf> {
+        program(std::env::var_os("APPIMAGE"), std::env::current_exe().ok())
+    }
+
+    /// What the core fetches for an update (`platform` in its config).
+    pub fn platform() -> &'static str {
+        platform_of(std::env::var_os("APPIMAGE").is_some_and(|a| !a.is_empty()))
+    }
+
+    /// Why this loom can't update itself where it is, or none when it can: it has to
+    /// be able to change the folder its program is in.
+    pub fn cant_update() -> Option<&'static str> {
+        let dir = this_program()?.parent()?.to_path_buf();
+        let c = std::ffi::CString::new(dir.to_string_lossy().as_bytes()).ok()?;
+        // SAFETY: a NUL-terminated path; access only reads.
+        if unsafe { libc::access(c.as_ptr(), libc::W_OK) } != 0 {
+            return Some("loom can't change the folder it's in. Move it to a folder of yours, such as ~/Applications, or ask whoever runs this computer to update it.");
+        }
+        None
+    }
+
+    /// The new loom's program from the update the core downloaded and checked: the
+    /// AppImage itself, made runnable, or the `loom` in the tarball, unpacked beside it.
+    pub fn stage(download: &Path) -> io::Result<PathBuf> {
+        let name = download.to_string_lossy();
+        if name.ends_with(".AppImage") {
+            std::fs::set_permissions(download, std::fs::Permissions::from_mode(0o755))?;
+            return Ok(download.to_path_buf());
+        }
+        let dir = download
+            .parent()
+            .ok_or_else(|| io::Error::other("the update has no folder"))?
+            .join("unpacked");
+        // Left from an update that didn't finish: this folder is the core's, for updates.
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        std::fs::create_dir_all(&dir)?;
+        let out = Command::new("tar")
+            .arg("-xzf")
+            .arg(download)
+            .arg("-C")
+            .arg(&dir)
+            .output()?;
+        if !out.status.success() {
+            return Err(io::Error::other(format!(
+                "tar couldn't unpack the update: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        let program = dir.join("loom").join("loom");
+        if !program.is_file() {
+            return Err(io::Error::other(
+                "the update's tarball has no loom/loom in it",
+            ));
+        }
+        Ok(program)
+    }
+
+    /// Starts the new loom at `staged` to put itself in place of the program at
+    /// `target` once this loom has quit.
+    pub fn hand_over(staged: &Path, target: &Path, background: bool) -> io::Result<()> {
+        let mut c = Command::new(staged);
+        c.arg("--swap")
+            .arg(target)
+            .arg("--pid")
+            .arg(std::process::id().to_string());
+        if background {
+            c.arg("--background");
+        }
+        c.spawn()?;
+        Ok(())
+    }
+
+    /// The program this loom replaces: the AppImage it runs from, or this program.
+    pub fn target() -> Option<PathBuf> {
+        this_program()
+    }
+
+    fn start(program: &Path, background: bool) -> io::Result<std::process::Child> {
+        let mut c = Command::new(program);
+        if background {
+            c.arg("--background");
+        }
+        c.spawn()
+    }
+
+    /// `loom --swap TARGET --pid PID [--background]`, run by the new loom. Gives the
+    /// exit status.
+    pub fn run() -> i32 {
+        let Some((target, pid, background)) = swap_args() else {
+            return 2;
+        };
+        let Some(me) = this_program() else {
+            log("the update can't find its own program");
+            return 1;
+        };
+        if !wait_for_quit(pid) {
+            return 1;
+        }
+        let version = crate::VERSION;
+        let (new, aside) = beside(&target);
+        // A copy beside the old program, so the swap is two renames on one disk.
+        let copied = std::fs::copy(&me, &new)
+            .and_then(|_| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)));
+        if let Err(e) = copied.and_then(|()| super::swap_in(&target, &new, &aside)) {
+            log(&format!(
+                "can't put loom {version} in place of {}: {e}",
+                target.display()
+            ));
+            let _ = std::fs::remove_file(&new);
+            let _ = start(&target, background);
+            return 1;
+        }
+        log(&format!(
+            "put loom {version} in place of {}",
+            target.display()
+        ));
+        let failed = match start(&target, background) {
+            Err(e) => Some(format!("didn't start: {e}")),
+            Ok(child) => watch(child),
+        };
+        let Some(why) = failed else {
+            if let Err(e) = std::fs::remove_file(&aside) {
+                log(&format!("the old loom stays at {}: {e}", aside.display()));
+            }
+            log(&format!("loom {version} started"));
+            return 0;
+        };
+        log(&format!("loom {version} {why}, so the old loom goes back"));
+        let data = crate::app::data_dir();
+        if let Err(e) = super::keep_failed(Path::new(&data), version, &why) {
+            log(&format!("can't keep that loom {version} didn't start: {e}"));
+        }
+        match super::put_back(&target, &new, &aside) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&new);
+                let _ = start(&target, background);
+            }
+            Err(e) => log(&format!("the old loom couldn't go back: {e}")),
+        }
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// A Linux loom is its AppImage when it runs as one, and updates from the
+    /// release's AppImage; otherwise it's its own program, from the tarball.
+    #[test]
+    fn a_linux_loom_knows_what_it_is() {
+        let exe = Some(std::path::PathBuf::from("/opt/loom/loom"));
+        assert_eq!(
+            super::program(
+                Some("/home/a/Applications/loom.AppImage".into()),
+                exe.clone()
+            ),
+            Some("/home/a/Applications/loom.AppImage".into())
+        );
+        assert_eq!(super::program(None, exe.clone()), exe);
+        assert_eq!(super::program(Some("".into()), exe.clone()), exe);
+        assert_eq!(super::platform_of(true), "linux-desktop");
+        assert_eq!(super::platform_of(false), "linux-desktop-tarball");
+        let (new, aside) = super::beside(Path::new("/home/a/Applications/loom.AppImage"));
+        assert_eq!(new, Path::new("/home/a/Applications/.loom.AppImage.new"));
+        assert_eq!(
+            aside,
+            Path::new("/home/a/Applications/.loom.AppImage.previous")
+        );
+    }
+
+    /// One program goes in another's place, and back, as a bundle does.
+    #[test]
+    fn swaps_a_program_in_and_puts_the_old_one_back() {
+        let dir = std::env::temp_dir().join(format!("loom-swap-file-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("loom.AppImage");
+        let (new, aside) = super::beside(&target);
+        std::fs::write(&target, "0.6.1").unwrap();
+        std::fs::write(&new, "0.7.0").unwrap();
+        super::swap_in(&target, &new, &aside).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.7.0");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "0.6.1");
+        super::put_back(&target, &new, &aside).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.6.1");
+        assert!(!aside.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn bundle(at: &Path, version: &str) {
         std::fs::create_dir_all(at.join("Contents")).unwrap();

@@ -2,7 +2,8 @@ name: release
 
 # A tag like v0.3.0 makes a release (PLAN.md, "Updates and versions"): the
 # Windows app and its installer (desktop/setup), the Mac app in its disk image
-# (scripts/mac.calx), the `loom` server for Linux, Windows and macOS, and
+# (scripts/mac.calx), the Linux app as an AppImage and a tarball
+# (scripts/linux.calx), the `loom` server for Linux, Windows and macOS, and
 # manifest.json naming each with its SHA-256, signed with the release key
 # (scripts/release.calx). The desktop apps, the installer and `loom update`
 # take only what that signature covers.
@@ -127,6 +128,55 @@ jobs:
           name: desktop-macos
           path: dist/
 
+  # The Linux app, for x86_64: loom-linux-x86_64.AppImage, which people download and the
+  # app updates itself from, and loom-linux-x86_64.tar.gz (scripts/linux.calx). Built on
+  # the oldest Ubuntu GitHub has, so the glibc it needs is old, and started under Xvfb
+  # and weston before it goes in the release (tests/setup/linux.calx).
+  desktop-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dry"; fi
+          echo "LOOM_VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/calx
+
+      # Every release's notes, this one's among them, which the server carries.
+      - uses: ./.github/actions/notes
+        with:
+          version: ${{ env.LOOM_VERSION }}
+
+      - uses: ./.github/actions/linux-desktop
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      # What main's ci built for Linux, a release build among it (ci.yml, desktop-linux).
+      - uses: ./.github/actions/cargo
+        with:
+          job: desktop-linux
+
+      - name: Build
+        working-directory: desktop
+        run: cargo build --release
+
+      - name: Pack
+        run: |
+          calx scripts/linux.calx tools "$RUNNER_TEMP/appimage"
+          calx scripts/linux.calx pack desktop/target/release/loom "$LOOM_VERSION" "$RUNNER_TEMP/appimage" dist
+          ls -l dist
+
+      - name: Starts on X11 and Wayland
+        run: calx tests/setup/linux.calx dist/loom-linux-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-linux
+          path: dist/
+
   server:
     strategy:
       matrix:
@@ -193,7 +243,7 @@ jobs:
           path: dist/
 
   publish:
-    needs: [desktop, desktop-macos, server]
+    needs: [desktop, desktop-macos, desktop-linux, server]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # Reading the release's pull requests and issues, for its credits.
@@ -267,6 +317,7 @@ jobs:
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           calx scripts/release.calx sign dist "$version" "$base" notes.md \
             windows-desktop=loom.exe windows-installer=loom-setup.exe macos-desktop=loom-mac.dmg \
+            linux-desktop=loom-linux-x86_64.AppImage linux-desktop-tarball=loom-linux-x86_64.tar.gz \
             linux-server=loom-linux windows-server=loom-windows.exe \
             linux-arm64-server=loom-linux-arm64 macos-server=loom-macos \
             linux-push=loom-push-linux linux-arm64-push=loom-push-linux-arm64 \

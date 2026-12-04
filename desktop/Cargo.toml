@@ -28,9 +28,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 jpeg-decoder = { version = "0.3.2", default-features = false }
 raw-window-handle = "0.6"
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
-tray-icon = "0.26.1"
 xcap = "0.9.10"
-wry = "0.57.3"
 async-channel = "2.5.0"
 futures-lite = "2.6.1"
 # The mic, for loom's own dictation (src/voice.rs): WASAPI on Windows, Core Audio on a
@@ -62,6 +60,15 @@ winresource = "0.1.34"
 
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dependencies]
 notify-rust = "4.19.0"
+# The update's swap (src/swap.rs), as on a Mac.
+libc = "0.2.191"
+
+# The tray, and panels' web views (src/panel.rs). Not on Linux, where both need GTK's
+# loop, which GPUI doesn't run, and wry's WebKitGTK can't go in a Wayland window: the
+# Linux app has neither yet, and links no GTK or WebKitGTK (src/panel_none.rs).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = "0.26.1"
+wry = "0.57.3"
 
 # The window, the Dock, keeping the Mac awake, dictation, notifications with their
 # sound, and loom's sounds through NSSound (src/mac.rs), and a colour picked from the

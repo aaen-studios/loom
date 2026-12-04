@@ -14783,14 +14783,18 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// The kind of device this app is (protocol.md, "Devices").
+pub const DEVICE_KIND: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else if cfg!(target_os = "linux") {
+    "linux"
+} else {
+    "windows"
+};
+
 /// This computer, as a login, a setup or a code that adds it names it.
 fn this_device() -> Value {
-    let kind = if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "windows"
-    };
-    json!({"name": device_name(), "kind": kind})
+    json!({"name": device_name(), "kind": DEVICE_KIND})
 }
 
 pub fn approve(call: &str, allow: bool, always: bool) -> Value {

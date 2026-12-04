@@ -1,0 +1,171 @@
+module tests.setup.linux
+
+// The Linux app starting for real, as the release packs it (scripts/linux.calx), with
+// no screen: on X11 under Xvfb, an X server in memory, and on Wayland under sway with
+// wlroots' headless backend, a compositor in memory. Each time the AppImage starts with its data
+// and its home in folders of the test's own, opens its window, and is still running ten
+// seconds later. On X11 the window is found by its class, loom, and a picture of the
+// screen has more in it than the empty screen's black. On Wayland, the log libwayland
+// writes with WAYLAND_DEBUG shows the window made with its app id, loom, and a picture
+// attached to it. And the AppImage put loom in the launchers, starting itself.
+//
+//     calx tests/setup/linux.calx APPIMAGE [PICTURES_DIR]
+//
+// CI runs it on Linux, with Xvfb, sway, ImageMagick and x11-utils installed. Elsewhere
+// it says it was skipped.
+import std.env
+import std.fs
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import tests.kit.{check}
+
+// How long loom has to keep running once started.
+const RUNS_MS: u64 = 10000
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+/// Waits up to 15 s for a compositor's socket in the runtime folder `run`, and gives its
+/// name, as WAYLAND_DISPLAY names it: `wayland-1`, say, which the compositor picks.
+fn socket_in(run: String) -> String? {
+    for _ in 0..150 {
+        let names = match fs.list(run.copy()) {
+            ok(n) => n,
+            err(_) => List<String>(),
+        }
+        for name in names {
+            if name.starts_with("wayland-") and not name.ends_with(".lock") { return some(name.copy()) }
+        }
+        wait_ms(100)
+    }
+    return none
+}
+
+/// Waits up to 15 s for the X server `screen` to answer, through whichever socket it
+/// has: under WSL's own X server it can't make the one in /tmp/.X11-unix.
+fn answers(screen: String) -> bool {
+    for _ in 0..150 {
+        match Command.new(String("xwininfo")).arg(String("-root")).env(String("DISPLAY"), screen.copy()).stdout(Stdio.Null).stderr(Stdio.Null).status() {
+            ok(s) => if s.success() { return true },
+            err(_) => {},
+        }
+        wait_ms(100)
+    }
+    return false
+}
+
+/// What `child` wrote to its standard error, and whether it ran for `RUNS_MS` without
+/// ending, reading as it goes, so a flood of it doesn't block the program.
+fn runs(child: Child) -> (bool, String) {
+    var said = List<u8>()
+    var running = true
+    for _ in 0..(RUNS_MS / 100) {
+        said.extend(child.read_errors(0))
+        if child.try_wait() != none {
+            running = false
+            break
+        }
+        wait_ms(100)
+    }
+    said.extend(child.read_errors(0))
+    return (running, String.from_utf8(said) ?? String("(not UTF-8)"))
+}
+
+/// Asks `child` and what it started to end, and makes sure they have.
+fn stop(child: Child) {
+    child.stop()
+    if child.wait_timeout(10000) == none {
+        child.kill_tree()
+        _ = child.wait_timeout(10000)
+    }
+}
+
+/// The last `n` lines of `text`, for a failure to show.
+fn tail(text: String, n: usize) -> String {
+    let lines = text.lines()
+    let from = if lines.len() > n { lines.len() - n } else { 0 }
+    var out = String()
+    for line in lines[from..] {
+        out.push_str("{line}\n")
+    }
+    return out
+}
+
+/// The AppImage, started as a launcher starts it, in the session `env` describes, with
+/// the data folder and home under `dir`.
+fn start(appimage: String, dir: String, name: str, display: List<(String, String)>) -> Child ! Error {
+    var c = Command.new(appimage).env(String("LOOM_DATA"), "{dir}/{name}/data").env(String("HOME"), "{dir}/{name}/home").env_remove(String("XDG_DATA_HOME")).env_remove(String("WAYLAND_DISPLAY")).env_remove(String("DISPLAY")).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).stdout(Stdio.Null).stderr(Stdio.Pipe).own_group()
+    for (k, v) in display {
+        c = c.env(k, v)
+    }
+    try fs.make_dir_all("{dir}/{name}/home")
+    return try c.spawn()
+}
+
+fn x11(appimage: String, dir: String, pictures: String?) ! Error {
+    let screen = String(":99")
+    let server = try Command.new(String("Xvfb")).args([screen.copy(), String("-screen"), String("0"), String("1280x800x24"), String("-nolisten"), String("tcp")]).stdout(Stdio.Null).stderr(Stdio.Null).own_group().ends_with_this().spawn()
+    try check(answers(screen.copy()), "Xvfb is up")
+    let app = try start(appimage.copy(), dir.copy(), "x11", [(String("DISPLAY"), screen.copy())].to_list())
+    let (running, said) = runs(app)
+    if not running { eprintln(tail(said.copy(), 40)) }
+    try check(running, "on X11, loom is still running 10 s after it started")
+    let tree = try Command.new(String("xwininfo")).args([String("-root"), String("-tree")]).env(String("DISPLAY"), screen.copy()).read()
+    try check(tree.contains("\"loom\""), "on X11, loom's window is there, of the class loom")
+    let shot = "{dir}/x11.png"
+    try Command.new(String("import")).args([String("-display"), screen.copy(), String("-window"), String("root"), shot.copy()]).run()
+    let colours = try Command.new(String("identify")).args([String("-format"), String("%k"), shot.copy()]).read()
+    let n = i64.parse(colours.trim().copy()) ?? 0
+    println("      {n} colours on the screen")
+    try check(n > 10, "on X11, loom drew its window")
+    if let to = pictures {
+        try fs.make_dir_all(to.copy())
+        try fs.copy(shot, "{to}/x11.png")
+    }
+    let entry = try fs.read_text("{dir}/x11/home/.local/share/applications/loom.desktop") ?? String()
+    try check(entry.contains("Exec=\"{appimage}\" %u"), "the AppImage put loom in the launchers, starting itself")
+    try check(fs.exists("{dir}/x11/home/.local/share/icons/hicolor/256x256/apps/loom.png"), "with its icon")
+    stop(app)
+    stop(server)
+}
+
+fn wayland(appimage: String, dir: String) ! Error {
+    let run = "{dir}/run"
+    try fs.make_dir_all(run.copy())
+    try fs.set_mode(run.copy(), 0o700)
+    // sway, as wlroots' headless backend runs it: one output, no input devices, drawn on
+    // the CPU, and no Xwayland, so the window can only be a Wayland one.
+    let config = "{dir}/sway.conf"
+    try fs.write_text(config.copy(), String("xwayland disable\noutput HEADLESS-1 resolution 1280x800\n"))
+    let server = try Command.new(String("sway")).args([String("--config"), config]).env(String("XDG_RUNTIME_DIR"), run.copy()).env(String("WLR_BACKENDS"), String("headless")).env(String("WLR_HEADLESS_OUTPUTS"), String("1")).env(String("WLR_LIBINPUT_NO_DEVICES"), String("1")).env(String("WLR_RENDERER"), String("pixman")).env_remove(String("WAYLAND_DISPLAY")).env_remove(String("DISPLAY")).stdout(Stdio.Null).stderr(Stdio.Null).own_group().ends_with_this().spawn()
+    let socket = socket_in(run.copy())
+    try check(socket != none, "sway is up, headless")
+    let session = [(String("WAYLAND_DISPLAY"), socket ?? String()), (String("XDG_RUNTIME_DIR"), run.copy()), (String("WAYLAND_DEBUG"), String("1"))].to_list()
+    let app = try start(appimage, dir, "wayland", session)
+    let (running, said) = runs(app)
+    if not running { eprintln(tail(said.copy(), 40)) }
+    try check(running, "on Wayland, loom is still running 10 s after it started")
+    try check(said.contains("set_app_id(\"loom\")"), "on Wayland, loom's window is there, its app id loom")
+    try check(said.contains(".attach("), "on Wayland, loom gave its window a picture")
+    stop(app)
+    stop(server)
+}
+
+fn main() ! Error {
+    if env.os() != "linux" {
+        println("skipped: the Linux app's start is for Linux")
+        return
+    }
+    let args = env.args()
+    if args.len() < 1 {
+        eprintln("usage: calx tests/setup/linux.calx APPIMAGE [PICTURES_DIR]")
+        exit(2)
+    }
+    let appimage = try fs.absolute(args[0].copy())
+    let pictures: String? = if args.len() > 1 { some(args[1].copy()) } else { none }
+    let dir = try fs.temp_dir()
+    try x11(appimage.copy(), dir.copy(), pictures)
+    try wayland(appimage, dir.copy())
+    try fs.remove_dir_all(dir)
+}

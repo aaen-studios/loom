@@ -25,7 +25,7 @@ The guides are in [`docs/`](docs/): running loom, agents and keys, people, phone
 | `/shop/AUTHOR` | An author's name, picture and packages |
 | `/shop/AUTHOR/NAME` | A package's page: its examples drawn, light or dark, its README, what it can do, its components, installs and versions, Copy prompt, Open in loom and Report… |
 
-The iPhone app goes on the download page once it ships. The Mac app shows once the newest release has `loom-mac.dmg`, and comes first for a visitor on a Mac. The home page shows a visitor on Windows only the Windows app and one on a Mac only the Mac app, each beside the server; anyone else gets the server first with both apps beside it.
+The iPhone app goes on the download page once it ships. The Mac app shows once the newest release has `loom-mac.dmg`, and comes first for a visitor on a Mac; the Linux app once it has `loom-linux-x86_64.AppImage`, first for a visitor on Linux. The home page shows a visitor on Windows only the Windows app, one on a Mac only the Mac app and one on Linux only the Linux app, each beside the server; anyone else gets the server first with the Windows and Mac apps beside it.
 
 ## How it's made
 

@@ -38,6 +38,7 @@ jobs:
       install: ${{ steps.pick.outputs.install }}
       docker: ${{ steps.pick.outputs.docker }}
       desktop: ${{ steps.pick.outputs.desktop }}
+      desktop_linux: ${{ steps.pick.outputs.desktop_linux }}
       computer: ${{ steps.pick.outputs.computer }}
       notes: ${{ steps.pick.outputs.notes }}
     steps:
@@ -103,7 +104,7 @@ jobs:
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           # The nightly run checks agents' computers alone.
           if [ "$NIGHTLY" = true ]; then
-            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\nnotes=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ndesktop_linux=false\ncomputer=true\nnotes=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -112,6 +113,9 @@ jobs:
             pick install "$INSTALL"
             pick docker "$DOCKER"
             pick desktop "$DESKTOP"
+            # The Linux app is built, packed and started on main, and on a change to CI
+            # itself, not on every pull request that changes the desktop app (#568).
+            if [ "$ALL" = true ]; then echo desktop_linux=true; else echo desktop_linux=false; fi
             pick computer "$COMPUTER"
             # Credits read GitHub's API, so they're checked only when the notes change.
             if [ "$NOTES" = true ]; then echo notes=true; else echo notes=false; fi
@@ -571,11 +575,61 @@ jobs:
       - name: Updates, end to end
         run: calx tests/setup/mac.calx build/mac/loom.app
 
+  # The Linux app: its checks on Linux, the AppImage and tarball made as a release's are,
+  # and started under Xvfb and weston (tests/setup/linux.calx), its pictures kept. On
+  # main, and on a change to CI, so its build is in the cache a release reads.
+  desktop-linux:
+    name: desktop (ubuntu-22.04)
+    needs: changes
+    if: needs.changes.outputs.desktop_linux == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      - uses: ./.github/actions/linux-desktop
+
+      - name: Rust
+        run: rustup update stable && rustup default stable && rustup component add clippy
+
+      - uses: ./.github/actions/cargo
+        with:
+          job: desktop-linux
+
+      - name: Lint
+        working-directory: desktop
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        working-directory: desktop
+        run: cargo test --locked
+
+      - name: The AppImage and the tarball
+        env:
+          LOOM_VERSION: 0.0.1-dev
+        run: |
+          (cd desktop && cargo build --locked --release)
+          calx scripts/linux.calx tools "$RUNNER_TEMP/appimage"
+          calx scripts/linux.calx pack desktop/target/release/loom "$LOOM_VERSION" "$RUNNER_TEMP/appimage" build/linux
+          ls -l build/linux
+
+      - name: Starts on X11 and Wayland
+        run: calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage "$RUNNER_TEMP/pictures"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: desktop-linux-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+
   # The one check a pull request needs: every job that ran passed, and the rest had
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos]
+    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

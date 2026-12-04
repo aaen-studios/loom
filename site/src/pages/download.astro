@@ -1,13 +1,14 @@
 ---
-// Everything there is to download, from the newest release: the Windows and Mac apps, and the
-// server for a Linux server, Docker, or the program on its own. The links are the newest release's,
-// so they stay right between builds; the version and sizes are this build's. The visitor's system
-// (html[data-os], set in Base.astro) puts its own app first, or the server, on anything else. The
-// Mac app shows once the newest release has its disk image.
+// Everything there is to download, from the newest release: the Windows, Mac and Linux apps, and
+// the server for a Linux server, Docker, or the program on its own. The links are the newest
+// release's, so they stay right between builds; the version and sizes are this build's. The
+// visitor's system (html[data-os], set in Base.astro) puts its own app first, or the server, on
+// anything else. The Mac app shows once the newest release has its disk image, and the Linux app
+// once it has its AppImage.
 import Base from '../layouts/Base.astro';
 import Command from '../components/Command.astro';
 import { carries, latest, sizeOf, day } from '../lib/releases.mjs';
-import { DOCKER, GITHUB, GUIDES, INSTALL, LATEST, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
+import { DOCKER, GITHUB, GUIDES, INSTALL, LATEST, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
 
 const release = await latest();
 const version = release?.version;
@@ -18,15 +19,15 @@ const programs = [
 	{ name: 'Windows', detail: 'x64', file: 'loom-windows.exe' },
 ];
 const mac = carries(release, MAC_APP);
+const linux = carries(release, LINUX_APP);
+const apps = ['Windows', ...(mac ? ['Mac'] : []), ...(linux ? ['Linux'] : [])];
 const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`, ...parts].filter(Boolean).join(' · ');
 ---
 
 <Base
 	title="Download"
 	crumb="Download"
-	description={mac
-		? 'Download loom for Windows or Mac, or install it on a Linux server, in Docker, or as one program for Linux, macOS and Windows.'
-		: 'Download loom for Windows, or install it on a Linux server, in Docker, or as one program for Linux, macOS and Windows.'}
+	description={`Download loom for ${apps.length > 1 ? `${apps.slice(0, -1).join(', ')} or ${apps.at(-1)}` : apps[0]}, or install it on a Linux server, in Docker, or as one program for Linux, macOS and Windows.`}
 >
 	<div class="wrap page">
 		<h1>Download</h1>
@@ -62,6 +63,23 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 								Download for Mac
 							</a>
 							<span class="meta">{meta(sizeOf(release, MAC_APP), 'Apple silicon')}</span>
+						</div>
+					</div>
+				)
+			}
+			{
+				linux && (
+					<div class="app app-linux">
+						<div class="app-text">
+							<h3>Linux</h3>
+							<p>Runs your agents on this computer, or signs in to loom on your servers. An AppImage, on Wayland or X11: make it executable, open it, and it keeps itself up to date.</p>
+						</div>
+						<div class="app-get">
+							<a class="btn btn-quiet" href={`${LATEST}/${LINUX_APP}`} download>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
+								Download for Linux
+							</a>
+							<span class="meta">{meta(sizeOf(release, LINUX_APP), 'x64')}</span>
 						</div>
 					</div>
 				)
@@ -182,17 +200,20 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 		font-size: 14px;
 		color: var(--ink-3);
 	}
-	/* The visitor's own app first, as the primary button; the other quiet. Anywhere but
-	   Windows and a Mac, the server comes first, with both apps quiet. */
-	:global(html[data-os='mac']) .app-mac {
+	/* The visitor's own app first, as the primary button; the others quiet. Anywhere but
+	   Windows, a Mac and Linux, the server comes first, with the apps quiet. */
+	:global(html[data-os='mac']) .app-mac,
+	:global(html[data-os='linux']) .app-linux {
 		order: -1;
 	}
-	:global(html[data-os='mac']) .app-mac .btn {
+	:global(html[data-os='mac']) .app-mac .btn,
+	:global(html[data-os='linux']) .app-linux .btn {
 		background: var(--button);
 		color: var(--button-ink);
 		border-color: transparent;
 	}
 	:global(html[data-os='mac']) .app-windows .btn,
+	:global(html[data-os='linux']) .app-windows .btn,
 	:global(html[data-os='other']) .app-windows .btn {
 		background: transparent;
 		color: var(--ink);

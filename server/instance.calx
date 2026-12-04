@@ -25032,7 +25032,7 @@ impl Instance {
             for (_, s) in i.sessions {
                 if s.live and s.user == user and s.device == id { online = true }
             }
-            if kind != "windows" and kind != "macos" and kind != "ios" and not online { continue }
+            if kind != "windows" and kind != "macos" and kind != "linux" and kind != "ios" and not online { continue }
             let one = Obj.new().s("name", str_at(d.copy(), "name") ?? String("A device")).s("kind", kind).b("online", online).done()
             if id == by {
                 first.push(one)
@@ -27355,7 +27355,7 @@ impl Instance {
     // name, what it is, and its time zone.
     fn writing_from(i: Instance, user: String, device: String) -> String ! Error {
         let d = try i.store.device(user, device.copy()) else return String()
-        let kind = if d.kind == "windows" { "a Windows PC" } else if d.kind == "macos" { "a Mac" } else if d.kind == "ios" { "an iPhone" } else { "the command line" }
+        let kind = if d.kind == "windows" { "a Windows PC" } else if d.kind == "macos" { "a Mac" } else if d.kind == "linux" { "a Linux PC" } else if d.kind == "ios" { "an iPhone" } else { "the command line" }
         let tz = try i.store.device_tz(device)
         let zone = if tz.len() > 0 { ", in the time zone {tz}" } else { String() }
         return "the person, on their device {d.name}, {kind}{zone}"

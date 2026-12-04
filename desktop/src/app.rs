@@ -869,7 +869,7 @@ pub struct Loom {
     table_dropping: Option<String>,
     /// The open plugin panel: its plugin, the web view, and where it is (x, y, w, h).
     panel: Option<(String, crate::panel::Panel, [f32; 4])>,
-    panel_context: Option<wry::WebContext>,
+    panel_context: Option<crate::panel::WebContext>,
     /// The plugin whose panel is being made, while it is.
     panel_opening: Option<String>,
     /// What came through the open panel's door, waiting for the window's task.
@@ -1117,15 +1117,32 @@ pub fn data_dir() -> String {
         if let Ok(dir) = std::env::var("LOOM_DATA") {
             return dir;
         }
-        // %APPDATA%\Loom on Windows, ~/Library/Application Support/Loom on a Mac.
-        let base = if cfg!(target_os = "macos") {
-            std::env::var("HOME")
+        // %APPDATA%\Loom on Windows, ~/Library/Application Support/Loom on a Mac, and
+        // ~/.local/share/loom on Linux (or in XDG_DATA_HOME).
+        let (base, name) = if cfg!(target_os = "macos") {
+            let base = std::env::var("HOME")
                 .map(|h| format!("{h}/Library/Application Support"))
-                .unwrap_or_else(|_| ".".into())
+                .unwrap_or_else(|_| ".".into());
+            (base, "Loom")
+        } else if cfg!(target_os = "linux") {
+            let base = std::env::var("XDG_DATA_HOME")
+                .ok()
+                .filter(|d| d.starts_with('/'))
+                .or_else(|| {
+                    std::env::var("HOME")
+                        .ok()
+                        .filter(|h| !h.is_empty())
+                        .map(|h| format!("{h}/.local/share"))
+                })
+                .unwrap_or_else(|| ".".into());
+            (base, "loom")
         } else {
-            std::env::var("APPDATA").unwrap_or_else(|_| ".".into())
+            (
+                std::env::var("APPDATA").unwrap_or_else(|_| ".".into()),
+                "Loom",
+            )
         };
-        let dir = std::path::Path::new(&base).join("Loom");
+        let dir = std::path::Path::new(&base).join(name);
         let _ = std::fs::create_dir_all(&dir);
         dir.to_string_lossy().into_owned()
     })
@@ -5043,7 +5060,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let what = match ask.kind.as_str() {
             "ios" => Ico::Smartphone,
             "macos" => Ico::Laptop,
-            "windows" => Ico::Monitor,
+            "windows" | "linux" => Ico::Monitor,
             _ => Ico::SquareTerminal,
         };
         let answer = |allow: bool| {
@@ -17889,9 +17906,7 @@ ACTA_KEY=secret:ACTA_KEY",
         // address on this computer or its network (panel.rs, `no_hosts`). A macOS
         // without it opens no panels or pages.
         if !crate::panel::can_open() {
-            self.model
-                .notices
-                .push("Panels and pages don't open on this version of macOS.".into());
+            self.model.notices.push(crate::panel::cant_open().into());
             self.model.close_panel();
             return;
         }
@@ -18255,7 +18270,7 @@ ACTA_KEY=secret:ACTA_KEY",
             let icon = match d.kind.as_str() {
                 "ios" => Ico::Smartphone,
                 "macos" => Ico::Laptop,
-                "windows" => Ico::Monitor,
+                "windows" | "linux" => Ico::Monitor,
                 _ => Ico::SquareTerminal,
             };
             let this_one = d.id == self.model.me;
@@ -31849,6 +31864,7 @@ fn device_line(
         "ios" => "iPhone",
         "macos" => "Mac",
         "windows" => "Windows PC",
+        "linux" => "Linux PC",
         _ => "Command line",
     };
     if online {
@@ -33636,13 +33652,17 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     }
     // What the core fetches for an update: the release's installer, which swaps loom.exe
     // in once the app has quit, and can put the old one back (desktop/setup); on a Mac,
-    // the release's disk image, whose loom puts itself in place (swap.rs).
-    config["platform"] = if cfg!(target_os = "macos") {
+    // the release's disk image, whose loom puts itself in place (swap.rs); on Linux, the
+    // release's AppImage or tarball, as this loom runs from, likewise.
+    #[cfg(target_os = "linux")]
+    let platform = crate::swap::platform();
+    #[cfg(not(target_os = "linux"))]
+    let platform = if cfg!(target_os = "macos") {
         "macos-desktop"
     } else {
         "windows-installer"
-    }
-    .into();
+    };
+    config["platform"] = platform.into();
     // Where this app can't update itself, as from its disk image, the update icon says why.
     if let Some(why) = shell::cant_update() {
         config["app_why"] = why.into();
@@ -33654,12 +33674,7 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
         }
         let user = if cfg!(windows) { "USERNAME" } else { "USER" };
         config["username"] = std::env::var(user).unwrap_or_else(|_| "me".into()).into();
-        config["kind"] = if cfg!(target_os = "macos") {
-            "macos"
-        } else {
-            "windows"
-        }
-        .into();
+        config["kind"] = model::DEVICE_KIND.into();
     } else if let Ok(server) = std::env::var("LOOM_SERVER") {
         config["server"] = Value::String(server);
     }
@@ -34122,11 +34137,8 @@ fn side_width(wide: bool, window: f32, bar: f32, dragged: Option<f32>) -> f32 {
     }
 }
 
-fn panel_bounds(r: [f32; 4]) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(r[0] as f64, r[1] as f64).into(),
-        size: wry::dpi::LogicalSize::new(r[2].max(0.0) as f64, r[3].max(0.0) as f64).into(),
-    }
+fn panel_bounds(r: [f32; 4]) -> crate::panel::Rect {
+    crate::panel::logical(r)
 }
 
 /// An SVG icon by its asset path, `size` square, drawn in `ink`.

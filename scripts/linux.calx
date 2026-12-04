@@ -1,0 +1,171 @@
+// Packs the Linux app (PLAN.md, "Updates and versions"), on Linux x86_64.
+//
+//     calx scripts/linux.calx tools DIR
+//         downloads into DIR the appimagetool and the AppImage runtime pinned below,
+//         and checks each one's SHA-256.
+//     calx scripts/linux.calx pack LOOM VERSION TOOLS OUT_DIR
+//         makes OUT_DIR/loom-linux-x86_64.AppImage and OUT_DIR/loom-linux-x86_64.tar.gz
+//         from the program LOOM (desktop/target/release/loom), with the tools in TOOLS.
+//
+// The AppImage holds loom, loom.desktop and the icon, and the libraries an Arch system
+// may not have (BUNDLED), found with ldd where the build ran, its program and theirs
+// pointed at them with patchelf; not the graphics drivers, Vulkan, Wayland, X11 or
+// audio, which are the system's. It runs as the runtime starts it: on Wayland where the
+// session has it, and on X11 otherwise. The tarball holds loom/loom, loom/loom.desktop
+// and loom/loom.png, for the person to put in place (desktop/README.md).
+//
+// Run it from the repository's root. The release takes both, which people download and
+// the app updates itself from (desktop/src/swap.rs).
+import std.bytes
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.process.{Command, exit}
+import std.tar.{Writer}
+
+const APPIMAGE: str = "loom-linux-x86_64.AppImage"
+const TARBALL: str = "loom-linux-x86_64.tar.gz"
+const ICON: str = "design/logo/png/app-light-256.png"
+
+// appimagetool 1.9.1 and the type 2 runtime of 20251108, which works with FUSE 3 or 2.
+const TOOL_URL: str = "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+const TOOL_SHA256: str = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+const RUNTIME_URL: str = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+const RUNTIME_SHA256: str = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
+// What the AppImage carries: xkbcommon's X11 half, which only X11 programs need, and
+// what it links. A Wayland-only Arch may not have them.
+const BUNDLED: [str; 2] = ["libxkbcommon-x11.so.0", "libxcb-xkb.so.1"]
+
+fn usage() -> String {
+    return String("usage: calx scripts/linux.calx tools DIR | pack LOOM VERSION TOOLS OUT_DIR\n")
+}
+
+/// loom.desktop, starting `exec`: as desktop/src/shell.rs writes it for an AppImage.
+fn desktop_entry(exec: str) -> String {
+    return "[Desktop Entry]\nType=Application\nName=loom\nExec={exec} %u\nIcon=loom\nTerminal=false\nCategories=Network;Chat;\nMimeType=x-scheme-handler/loom;\nStartupWMClass=loom\n"
+}
+
+@test
+fn the_desktop_entry_is_the_apps() {
+    let entry = desktop_entry("loom")
+    assert(entry.starts_with("[Desktop Entry]\n"))
+    assert(entry.contains("\nExec=loom %u\n"))
+    assert(entry.contains("\nStartupWMClass=loom\n"))
+}
+
+/// Where ldd says `program` finds the library `name`, from a line such as
+/// `libxkbcommon-x11.so.0 => /lib/x86_64-linux-gnu/libxkbcommon-x11.so.0 (0x…)`.
+fn found_in(ldd: String, name: str) -> String? {
+    for line in ldd.lines() {
+        let t = line.trim()
+        if not t.starts_with("{name} => ") { continue }
+        let rest = t["{name} => ".len()..].copy()
+        let path = rest.split(" ")[0].copy()
+        if path.starts_with("/") { return some(path) }
+    }
+    return none
+}
+
+@test
+fn finds_a_library_as_ldd_says() {
+    let said = String("\tlinux-vdso.so.1 (0x00007ffd)\n\tlibxkbcommon-x11.so.0 => /lib/x86_64-linux-gnu/libxkbcommon-x11.so.0 (0x00007f1)\n\tlibgone.so.1 => not found\n")
+    assert(found_in(said.copy(), "libxkbcommon-x11.so.0") == some(String("/lib/x86_64-linux-gnu/libxkbcommon-x11.so.0")))
+    assert(found_in(said.copy(), "libgone.so.1") == none)
+    assert(found_in(said, "libxcb-xkb.so.1") == none)
+}
+
+/// Downloads `url` to `out` and checks it's the file `want` is the SHA-256 of.
+fn fetch(url: str, want: str, out: String) ! Error {
+    try Command.new(String("curl")).args([String("-fsSL"), String("--retry"), String("3"), String("-o"), out.copy(), String(url)]).run()
+    let got = bytes.hex(sha256(try fs.read(out.copy())))
+    if got != want {
+        try fs.remove_file(out.copy())
+        fail "{url} isn't the file pinned here: its SHA-256 is {got}, not {want}"
+    }
+    println("ok    {out}")
+}
+
+fn fetch_tools(args: List<String>) ! Error {
+    if args.len() != 2 { fail "{usage()}" }
+    let dir = args[1].copy()
+    try fs.make_dir_all(dir.copy())
+    try fetch(TOOL_URL, TOOL_SHA256, "{dir}/appimagetool")
+    try fs.set_mode("{dir}/appimagetool", 0o755)
+    try fetch(RUNTIME_URL, RUNTIME_SHA256, "{dir}/runtime")
+}
+
+fn appimage(program: String, version: String, tools: String, out: String) ! Error {
+    let root = try fs.temp_dir()
+    let app = "{root}/loom.AppDir"
+    try fs.make_dir_all("{app}/usr/bin")
+    try fs.make_dir_all("{app}/usr/lib")
+    try fs.make_dir_all("{app}/usr/share/applications")
+    try fs.make_dir_all("{app}/usr/share/icons/hicolor/256x256/apps")
+    try fs.copy(program.copy(), "{app}/usr/bin/loom")
+    try fs.set_mode("{app}/usr/bin/loom", 0o755)
+    // The libraries it carries, and its program and each of them pointed at them.
+    let ldd = try Command.new(String("ldd")).arg(program.copy()).read()
+    for name in BUNDLED {
+        let from = found_in(ldd.copy(), name) else {
+            fail "ldd doesn't find {name} for {program}: install it where loom is built"
+        }
+        try fs.copy(from, "{app}/usr/lib/{name}")
+        try fs.set_mode("{app}/usr/lib/{name}", 0o644)
+        try Command.new(String("patchelf")).args([String("--set-rpath"), String("$ORIGIN"), "{app}/usr/lib/{name}"]).run()
+    }
+    try Command.new(String("patchelf")).args([String("--set-rpath"), String("$ORIGIN/../lib"), "{app}/usr/bin/loom"]).run()
+    // What the runtime starts, and what launchers and appimagetool read.
+    try fs.make_link(String("usr/bin/loom"), "{app}/AppRun")
+    let entry = desktop_entry("loom")
+    try fs.write_text("{app}/loom.desktop", entry.copy())
+    try fs.write_text("{app}/usr/share/applications/loom.desktop", entry)
+    try fs.copy(String(ICON), "{app}/loom.png")
+    try fs.copy(String(ICON), "{app}/usr/share/icons/hicolor/256x256/apps/loom.png")
+    try fs.make_link(String("loom.png"), "{app}/.DirIcon")
+    // appimagetool is an AppImage too: unpacked and run, so it needs no FUSE.
+    try Command.new("{tools}/appimagetool").args([String("--no-appstream"), String("--runtime-file"), "{tools}/runtime", app.copy(), out.copy()]).env(String("ARCH"), String("x86_64")).env(String("VERSION"), version).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).run()
+    try fs.set_mode(out.copy(), 0o755)
+    try fs.remove_dir_all(root)
+}
+
+fn tarball(program: String, out: String) ! Error {
+    var w = Writer.new()
+    w.add_dir(String("loom"))
+    w.add(String("loom/loom"), try fs.read(program), mode: 0o755)
+    w.add(String("loom/loom.desktop"), desktop_entry("loom").to_bytes(), mode: 0o644)
+    w.add(String("loom/loom.png"), try fs.read(String(ICON)), mode: 0o644)
+    try fs.write(out, w.finish_gz(9))
+}
+
+fn pack(args: List<String>) ! Error {
+    if args.len() != 5 { fail "{usage()}" }
+    let program = args[1].copy()
+    let version = args[2].copy()
+    let tools = args[3].copy()
+    let out = args[4].copy()
+    try fs.make_dir_all(out.copy())
+    try appimage(program.copy(), version.copy(), tools, "{out}/{APPIMAGE}")
+    try tarball(program, "{out}/{TARBALL}")
+    for name in [APPIMAGE, TARBALL] {
+        let size = try fs.metadata("{out}/{name}")
+        println("made {out}/{name}, loom {version}: {size.size} bytes")
+    }
+}
+
+fn main() ! Error {
+    let args = env.args()
+    if args.len() < 1 {
+        eprint(usage())
+        exit(2)
+    }
+    let cmd = args[0].copy()
+    if cmd == "tools" {
+        try fetch_tools(args)
+    } else if cmd == "pack" {
+        try pack(args)
+    } else {
+        eprint(usage())
+        exit(2)
+    }
+}

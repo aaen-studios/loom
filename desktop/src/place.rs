@@ -24,6 +24,7 @@ impl Rect {
     }
 
     /// How much of `self` and `other` overlap, as an area.
+    #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
     fn overlap(&self, other: &Rect) -> i64 {
         let w = (self.right.min(other.right) - self.left.max(other.left)).max(0);
         let h = (self.bottom.min(other.bottom) - self.top.max(other.top)).max(0);
@@ -42,6 +43,7 @@ pub struct Place {
 const SMALLEST: (i32, i32) = (320, 240);
 /// How much of the window's top edge, where it's dragged from, has to be on a screen
 /// for it to stay where it was.
+#[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
 const GRIP: (i32, i32) = (120, 32);
 
 fn file(dir: &str) -> std::path::PathBuf {
@@ -94,6 +96,7 @@ impl Place {
     /// first). If enough of the window's top edge is on one, it stays where it was;
     /// otherwise, as when a monitor was unplugged, it's centered on the screen it
     /// overlapped most, or the main one, made to fit.
+    #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
     pub fn fit(self, screens: &[Rect]) -> Place {
         let Some(main) = screens.first() else {
             return self;

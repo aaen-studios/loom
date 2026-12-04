@@ -12,9 +12,10 @@ export const GUIDES = `${GITHUB}/tree/main/site/docs`;
 /** The newest release's files: each stays the newest without the site being built again. */
 export const LATEST = `${GITHUB}/releases/latest/download`;
 
-/** The desktop apps' downloads in a release: Windows' installer and the Mac's disk image. */
+/** The desktop apps' downloads in a release: Windows' installer, the Mac's disk image and Linux's AppImage. */
 export const WINDOWS_APP = 'loom-setup.exe';
 export const MAC_APP = 'loom-mac.dmg';
+export const LINUX_APP = 'loom-linux-x86_64.AppImage';
 
 /** What a server runs to install loom. The web server sends it on to the newest release's script. */
 export const INSTALL = `curl -fsSL ${ORIGIN}/install.sh | sudo sh`;

@@ -1,7 +1,7 @@
 // A window, not a console program: no console opens beside it.
 #![windows_subsystem = "windows"]
 
-//! loom for Windows and macOS: a GPUI window over the Calx core, which it links.
+//! loom for Windows, macOS and Linux: a GPUI window over the Calx core, which it links.
 //! The app draws screens and reaches the system; everything else is the core's
 //! (PLAN.md, "Architecture").
 
@@ -18,7 +18,10 @@ mod mac;
 mod meter;
 mod model;
 mod motion;
+// Linux has no panels yet, and links no web view (panel_none.rs).
+#[cfg_attr(target_os = "linux", path = "panel_none.rs")]
 mod panel;
+#[cfg(not(target_os = "linux"))]
 mod panel_test;
 mod perf;
 mod place;
@@ -29,7 +32,7 @@ mod signin;
 mod single;
 mod smooth;
 mod sound;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod swap;
 mod system_check;
 mod thread;
@@ -163,6 +166,9 @@ pub const VERSION: &str = match option_env!("LOOM_VERSION") {
 };
 
 fn main() {
+    // On Linux: Wayland, or X11 where Wayland's socket isn't there (shell.rs).
+    #[cfg(target_os = "linux")]
+    shell::pick_display();
     // Opened from the Finder or the Dock, a Mac app has only the system's own PATH.
     #[cfg(target_os = "macos")]
     mac::take_login_path();
@@ -172,6 +178,7 @@ fn main() {
         std::process::exit(core::mcp());
     }
     // The panel break-out test, which CI runs.
+    #[cfg(not(target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--panel-test") {
         let out = std::env::args()
             .nth(2)
@@ -179,8 +186,9 @@ fn main() {
         panel_test::run(out.into());
         return;
     }
-    // A Mac update: this new loom puts itself in the old one's place (swap.rs).
-    #[cfg(target_os = "macos")]
+    // An update on a Mac or on Linux: this new loom puts itself in the old one's place
+    // (swap.rs).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--swap") {
         std::process::exit(swap::run());
     }
@@ -195,6 +203,9 @@ fn main() {
         single::Start::First(owner) => single::keep(owner),
         single::Start::Running => return,
     }
+    // Run from an AppImage, loom puts itself in the person's launchers (shell.rs).
+    #[cfg(target_os = "linux")]
+    shell::add_to_launchers();
     app::start_first_core();
     let application = gpui_kit::application().with_assets(AppAssets);
     // Opened again from the Dock or Finder while it runs: the window comes back.
@@ -250,6 +261,9 @@ fn main() {
                     ..TitleBar::title_bar_options()
                 }),
                 app_owns_titlebar_drag: true,
+                // On Linux, the window's Wayland app id and X11 class: what launchers and
+                // the compositor match to loom.desktop (scripts/linux.calx).
+                app_id: Some("loom".into()),
                 // A build for measuring opens hidden, and shows itself off screen
                 // behind what the person is doing (app.rs): GPUI centers a window
                 // whose place is off every screen. On a Mac, loom started at login
