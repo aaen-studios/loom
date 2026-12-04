@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub mod acta;
 pub mod attached;
+pub mod bug_card;
 pub mod chat;
 pub mod computer;
 pub mod context;
@@ -375,6 +376,9 @@ pub struct Defaults {
     /// Whether agents' programs suggest the person's next message, off until they
     /// turn it on (docs/chat.md, "A suggested next message").
     pub suggest: bool,
+    /// Whether agents offer to report bugs they find in loom itself (their
+    /// `report_loom_bug` tool, `model/bug_card.rs`), on until the person turns it off.
+    pub report_bugs: bool,
     /// The program group chats' router runs on, "" for the one loom picks, and its model.
     pub router_brain: String,
     pub router_model: String,
@@ -419,6 +423,10 @@ impl Defaults {
                 .and_then(Value::as_i64)
                 .unwrap_or(WORKER_BUDGET),
             suggest: d.get("suggest").and_then(Value::as_bool).unwrap_or(false),
+            report_bugs: d
+                .get("report_bugs")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             computer_system: s(d, "computer_system"),
@@ -2982,6 +2990,9 @@ pub enum CardBody {
     /// publish_component asks them to publish (loom's own cards; `model/shop.rs`).
     ShopInstall(Box<shop::InstallCard>),
     ShopPublish(Box<shop::PublishCard>),
+    /// A bug in loom an agent offers to report (loom's own card, at the end of its
+    /// reply; `model/bug_card.rs`).
+    LoomBug(Box<bug_card::Bug>),
 }
 
 /// A sign-in that didn't get to the person's browser: why, and the page, to open again
@@ -3190,6 +3201,7 @@ impl Card {
             "run_failed" => run_failed::body_of(v),
             "member_backup" => member_backup::body_of(v),
             "draft" => draft_card::body_of(v),
+            "loom_bug" => bug_card::body_of(v),
             "spool_connect" => spool_card::body_of(v),
             "shop_install" => shop::install_of(v),
             "shop_publish" => shop::publish_of(v),
@@ -7823,6 +7835,8 @@ pub struct Model {
     member_ui: member_backup::Pending,
     /// What the app keeps of the chat's draft cards (`model/draft_card.rs`).
     draft_ui: draft_card::DraftUi,
+    /// What the app keeps of the chat's bug cards (`model/bug_card.rs`).
+    bug_ui: bug_card::BugUi,
     /// Sign in on the cards of spools agents asked to connect (`model/spool_card.rs`).
     spool: spool_card::Pending,
     /// MCP servers whose sign-in a spool card wants opened here, in the person's browser.
@@ -8393,6 +8407,12 @@ impl Model {
     pub fn set_suggest_default(&mut self, on: bool) -> Value {
         self.defaults.suggest = on;
         self.put_defaults(json!({ "suggest": on }))
+    }
+
+    /// Turns agents offering to report bugs in loom on or off.
+    pub fn set_report_bugs_default(&mut self, on: bool) -> Value {
+        self.defaults.report_bugs = on;
+        self.put_defaults(json!({ "report_bugs": on }))
     }
 
     /// The context card's title: "Context", or in a group chat, whose it is.
@@ -10299,6 +10319,10 @@ impl Model {
         if self.take_draft_answer(&id, f) {
             return;
         }
+        // An answer on a bug card (src/model/bug_card.rs).
+        if self.take_bug_answer(&id, f) {
+            return;
+        }
         // A T3 thread's answer, the start form's, or the threads followed (src/model/t3.rs).
         if self.take_t3_answer(&id, f) {
             return;
@@ -11780,6 +11804,7 @@ impl Model {
         self.failed_cards(&mut out);
         self.member_backup_cards(&mut out);
         self.draft_cards(&mut out);
+        self.bug_cards(&mut out);
         let conversation = self.conversation();
         for r in &self.runs {
             // A routine's quiet run shows only what its agent posts, which comes as messages.
@@ -18021,6 +18046,13 @@ mod tests {
         assert_eq!(f["name"], "defaults.put");
         assert_eq!(f["args"]["suggest"], true);
         assert!(m.defaults.suggest);
+        // Offering to report bugs in loom is on where nothing says.
+        assert!(Defaults::of(&json!({})).report_bugs);
+        assert!(!Defaults::of(&json!({"report_bugs": false})).report_bugs);
+        let f = m.set_report_bugs_default(false);
+        assert_eq!(f["name"], "defaults.put");
+        assert_eq!(f["args"], json!({"report_bugs": false}));
+        assert!(!m.defaults.report_bugs);
         m.take(&json!({"t": "core.data", "what": "agents", "items": [{"id": "a_1", "name": "Juniper", "suggest": false}]}));
         assert_eq!(m.agent("a_1").map(|a| a.suggest), Some(Some(false)));
         let f = m.set_suggest("a_1", None).expect("it's there");

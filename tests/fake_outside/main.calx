@@ -26,6 +26,11 @@ module tests.fake_outside.main
 //                     with nothing on it
 //     /api.example.com/echo           what it was asked: its method, body,
 //                     Authorization and Content-Type, as JSON
+//     /api.github.com/search/issues?q=…
+//                     GitHub's issue search: for loom's issues and words with
+//                     "steps", an open issue (#588), a pull request, one
+//                     closed on 2026-11-20 and one closed in 2025; none for
+//                     other words or another repository
 //
 // For tests: GET /test/stats gives how many times each was asked
 // (`geocode`, `forecast`, and `addresses`, by path) and the User-Agents they
@@ -99,6 +104,7 @@ impl Fake {
         if p.starts_with("/api.dictionaryapi.dev/") { return Response.new(404, String("application/json"), #"{"title": "No Definitions Found", "message": "Sorry pal, we couldn't find definitions for the word you were looking for."}"#.to_bytes()) }
         if p == "/tiles.loom.rip/v4/9/272/120.mvt" { return Response.new(200, String("application/x-protobuf"), compress(tile(), Format.Gzip, 6)) }
         if p.starts_with("/tiles.loom.rip/") { return Response.new(204, String("application/x-protobuf"), List<u8>()) }
+        if p == "/api.github.com/search/issues" { return Fake.issues(field(query(req), "q")) }
         if p == "/api.example.com/echo" {
             let o = Obj.new().s("method", req.method.copy()).s("body", req.text() ?? String()).s("auth", req.header(String("authorization")) ?? String()).s("type", req.header(String("content-type")) ?? String())
             return Response.json("{o.done()}")
@@ -114,6 +120,21 @@ impl Fake {
             return Response.json(body)
         }
         return Response.error(404)
+    }
+
+    // GitHub's issue search, for loom's issues only: for words with "steps" in them, an
+    // open issue, one closed in November 2026, one closed long ago and a pull request,
+    // as /search/issues mixes them; nothing for other words, or another repository.
+    fn issues(q: String) -> Response {
+        if not q.contains("repo:aaen-studios/loom") or not q.contains("is:issue") or not q.to_lower_root().contains("steps") { return Response.json(String(#"{"total_count": 0, "incomplete_results": false, "items": []}"#)) }
+        return Response.json(String(#"
+{"total_count": 4, "incomplete_results": false, "items": [
+            {"number": 588, "title": "Steps template: a long meta squeezes the title", "state": "open", "html_url": "https://github.com/aaen-studios/loom/issues/588", "closed_at": null},
+            {"number": 590, "title": "Steps: a pull request", "state": "open", "html_url": "https://github.com/aaen-studios/loom/pull/590", "pull_request": {"url": "x"}},
+            {"number": 560, "title": "Steps template loses its icons", "state": "closed", "html_url": "https://github.com/aaen-studios/loom/issues/560", "closed_at": "2026-11-20T09:00:00Z"},
+            {"number": 12, "title": "Steps were slow", "state": "closed", "html_url": "https://github.com/aaen-studios/loom/issues/12", "closed_at": "2025-01-02T09:00:00Z"}
+        ]}
+"#))
     }
 
     fn stats(self: Fake) -> Response {

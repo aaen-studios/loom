@@ -1,0 +1,459 @@
+module server.diagnose
+
+// Loom looking at itself, for agents (docs/agents-that-do-things.md, "Diagnosis and bug reports"):
+// what loom_status, recent_problems and find_loom_issues answer, the
+// `loom_bug` card report_loom_bug puts in a reply, and the address of
+// GitHub's new-issue page it opens, filled in from the card, which the person
+// files from their own account. The instance gathers what's read from the
+// store and the person's devices; what's here only shapes text and JSON.
+import std.json.{Json}
+import std.time.{Timestamp}
+import std.url.{encode}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import server.failed
+import server.vault
+
+// The repository loom's bugs are reported in, its issues, and GitHub's search.
+pub const REPO: str = "aaen-studios/loom"
+pub const ISSUES: str = "https://github.com/aaen-studios/loom/issues"
+pub const SEARCH: str = "https://api.github.com/search/issues"
+// Where a security problem goes instead: privately, never in an issue (SECURITY.md).
+pub const PRIVATE: str = "https://github.com/aaen-studios/loom/security/advisories/new"
+
+// The longest address the new-issue page is opened at: GitHub refuses one
+// much over 8 KB.
+pub const URL_MOST: usize = 8000
+// A report's title and body, in bytes.
+pub const TITLE_MOST: usize = 200
+pub const BODY_MOST: usize = 20000
+// What find_loom_issues takes, in bytes, and how long a closed issue counts as
+// recently closed.
+pub const WORDS_MOST: usize = 200
+pub const CLOSED_DAYS: i64 = 180
+// The issues one search gives at most.
+pub const FOUND_MOST: usize = 20
+// What recent_problems looks back over, in hours, and how many it gives.
+pub const HOURS: i64 = 24
+pub const HOURS_MOST: i64 = 168
+pub const PROBLEMS: i64 = 20
+pub const PROBLEMS_MOST: i64 = 50
+// How much of a problem's text it keeps, in bytes.
+const TEXT_MOST: usize = 300
+
+// What an agent is told of loom's bugs, once a session: not in a routine's run,
+// nor a secluded agent's, nor while its person said not to offer reports.
+// TOLD_REV is kept with the session, so one told an older note is told this one.
+pub const TOLD: str = "[loom: When you're fairly sure you hit a bug in loom itself, not in your person's code or another service, don't quietly work around it. Look for it with find_loom_issues, gather loom_status and recent_problems, and offer a report with report_loom_bug: a card your person edits and files on GitHub from their own account, with similar set when an issue matches. Give the loom version, the platform, the steps, and what you expected against what happened. Never put in secrets, tokens, private messages or personal data. A security problem is never reported in public: tell your person to report it privately, at https://github.com/aaen-studios/loom/security/advisories/new.]"
+pub const TOLD_REV: str = "1"
+
+// Why report_loom_bug is refused while the person said not to offer reports.
+pub const OFF: str = "Your person turned off offers to report loom bugs, so no card went in. Tell them what you found in your reply instead."
+
+// --- Where loom runs ---
+
+// A system as people name it: Linux, macOS, Windows.
+pub fn system_name(os: String) -> String {
+    if os == "linux" { return String("Linux") }
+    if os == "macos" { return String("macOS") }
+    if os == "windows" { return String("Windows") }
+    return os.copy()
+}
+
+// A device's app as the bug form names it, by its kind, or "".
+fn app_of(kind: String) -> String {
+    if kind == "windows" { return String("Windows app") }
+    if kind == "macos" { return String("Mac app") }
+    if kind == "linux" { return String("Linux app") }
+    if kind == "ios" { return String("iPhone app") }
+    return String()
+}
+
+// Where the person met it, in a few words for the card: the desktop app's
+// own server on `os` ("desktop on Linux"), or the app on their device `kind`
+// (the one they used last) and the server, in Docker or on `os`.
+pub fn where_said(in_app: bool, docker: bool, os: String, kind: String) -> String {
+    let system = system_name(os.copy())
+    let server = if in_app { "desktop on {system}" } else if docker { String("server in Docker") } else { "server on {system}" }
+    let app = app_of(kind.copy())
+    if app.len() == 0 or (in_app and kind == os) { return server }
+    return "{app}, {server}"
+}
+
+// The same as the bug form's Where takes it: its options, between commas.
+pub fn where_options(in_app: bool, docker: bool, os: String, kind: String) -> String {
+    var picked = List<String>()
+    let app = app_of(kind)
+    if app.len() > 0 { picked.push(app) }
+    let server = if in_app { app_of(os.copy()) } else if docker { String("Server in Docker") } else if os == "linux" { String("Server on Linux") } else { String("Server on macOS or Windows") }
+    if server.len() > 0 and not picked.contains(server.copy()) { picked.push(server) }
+    return picked.join(",")
+}
+
+// --- The report's address ---
+
+// The body's parts as the bug form's fields take them: what happened, how to
+// make it happen, and what was expected, each from under a heading that names
+// it (`## Steps`, `To reproduce:`…). The rest, headings and all, is what
+// happened.
+pub struct Parts {
+    pub what: String
+    pub steps: String
+    pub expected: String
+}
+
+// The part a line heads, when it's a heading: `## …`, or a short line ending
+// in a colon. "what", "steps" or "expected" for one that names a part, "other"
+// for any other heading, "" for a line that isn't one.
+fn heads(line: String) -> str {
+    let t = line.trim()
+    var words = String()
+    if t.starts_with("#") {
+        var rest = t.copy()
+        while rest.starts_with("#") { rest = rest.trim_prefix("#").copy() }
+        words = rest.trim().copy()
+    } else if t.ends_with(":") and t.len() <= 40 and not t.contains(". ") {
+        words = t.copy()
+    } else {
+        return ""
+    }
+    let w = words.trim_suffix(":").trim().to_lower_root()
+    for s in ["steps", "to reproduce", "how to reproduce", "reproduce", "repro", "how to make it happen"] {
+        if w.starts_with(s) { return "steps" }
+    }
+    for e in ["expected", "what you expected", "what i expected", "what should happen"] {
+        if w.starts_with(e) { return "expected" }
+    }
+    for h in ["what happens", "what happened", "actual", "what goes wrong", "what's wrong"] {
+        if w.starts_with(h) { return "what" }
+    }
+    return "other"
+}
+
+pub fn parts_of(body: String) -> Parts {
+    var what = List<String>()
+    var steps = List<String>()
+    var expected = List<String>()
+    var into = "what"
+    for line in body.lines() {
+        let h = heads(line.copy())
+        if h == "steps" or h == "expected" or h == "what" {
+            into = h
+            continue
+        }
+        if h == "other" { into = "what" }
+        if into == "steps" {
+            steps.push(line.copy())
+        } else if into == "expected" {
+            expected.push(line.copy())
+        } else {
+            what.push(line.copy())
+        }
+    }
+    return Parts { what: what.join("\n").trim().copy(), steps: steps.join("\n").trim().copy(), expected: expected.join("\n").trim().copy() }
+}
+
+// What a field cut short to fit the address ends with.
+pub const CUT_NOTE: str = "\n\n(Cut short to fit the link. Add the rest here.)"
+
+// The start of `text`, up to `most` bytes, whole characters.
+fn start_of(text: String, most: usize) -> String {
+    if text.len() <= most { return text.copy() }
+    var out = String()
+    for r in text.runes() {
+        var piece = String()
+        piece.push(r)
+        if out.len() + piece.len() > most { break }
+        out.push_str(piece)
+    }
+    return out
+}
+
+fn address(title: String, p: Parts, version: String, place: String, program: String) -> String {
+    var q = "template=bug.yml&title={encode(title, safe: "")}"
+    let fields: List<(str, String)> = [("what", p.what.copy()), ("expected", p.expected.copy()), ("steps", p.steps.copy()), ("version", version.copy()), ("where", place.copy()), ("program", program.copy())]
+    for (k, v) in fields {
+        if v.len() > 0 { q.push_str("&{k}={encode(v, safe: "")}") }
+    }
+    return "{ISSUES}/new?{q}"
+}
+
+// The address of GitHub's new-issue page with the bug form filled in: the
+// title, the body's parts in What happened, What you expected and How to make
+// it happen, loom's `version`, Where (`place`, where_options') and the agent
+// `program`. Kept under URL_MOST: the longest part is cut, a little at a
+// time, with a note where it was, and the title at last.
+pub fn issue_url(title: String, body: String, version: String, place: String, program: String) -> String {
+    var t = title.trim().copy()
+    var p = parts_of(body)
+    var url = address(t.copy(), p.copy(), version.copy(), place.copy(), program.copy())
+    var tries = 0
+    while url.len() > URL_MOST and tries < 200 {
+        tries += 1
+        let longest = if p.what.len() >= p.steps.len() and p.what.len() >= p.expected.len() { 0 } else if p.steps.len() >= p.expected.len() { 1 } else { 2 }
+        let had = if longest == 0 { p.what.copy() } else if longest == 1 { p.steps.copy() } else { p.expected.copy() }
+        if had.len() <= CUT_NOTE.len() + 40 {
+            t = start_of(t.copy(), t.len() * 3 / 4)
+        } else {
+            let kept = had.trim_suffix(CUT_NOTE).copy()
+            let cut = "{start_of(kept.copy(), kept.len() * 4 / 5).trim()}{CUT_NOTE}"
+            if longest == 0 { p.what = cut } else if longest == 1 { p.steps = cut } else { p.expected = cut }
+        }
+        url = address(t.copy(), p.copy(), version.copy(), place.copy(), program.copy())
+    }
+    return url
+}
+
+// An issue's page.
+pub fn issue_page(number: i64) -> String {
+    return "{ISSUES}/{number}"
+}
+
+// --- The card ---
+
+// The `loom_bug` card report_loom_bug puts at the end of a reply: the report's
+// title and body as the agent drafted them, the repository, loom's `version`,
+// where the person met it, and the issue the agent found like it, if any;
+// `draft` until the person answers it.
+pub fn card(id: String, title: String, body: String, version: String, place: String, similar: i64, similar_title: String) -> Json {
+    var o = Obj.new().s("id", id).s("type", String("loom_bug")).s("title", title).s("body", body).s("repo", String(REPO)).s("version", version).s("where", place)
+    if similar > 0 { o = o.j("similar", Obj.new().i("number", similar).s("title", similar_title).s("url", issue_page(similar)).done()) }
+    return o.s("state", String("draft")).done()
+}
+
+// The card in `state`: `draft`, `reported` (its page opened), `added` (the
+// similar issue's page opened), `closed` (Not now) or `never` (Don't ask
+// again), with the person's edits, when they made some.
+pub fn card_now(c: Json, state: str, title: String?, body: String?) -> Json {
+    var o = Obj.new().s("state", String(state))
+    if let t = title { o = o.s("title", t) }
+    if let b = body { o = o.s("body", b) }
+    return merge(c, o.done())
+}
+
+// Why the person's title or body won't do, or "".
+pub fn bad_edit(title: String?, body: String?) -> String {
+    if let t = title {
+        if t.trim().len() == 0 { return String("The title is empty.") }
+        if t.len() > TITLE_MOST { return "The title is over {TITLE_MOST} bytes." }
+    }
+    if let b = body {
+        if b.len() > BODY_MOST { return "The report is over {BODY_MOST} bytes." }
+    }
+    return String()
+}
+
+// Why `answer` isn't one the card takes now, in `state`, or "".
+pub fn refusal(state: String, answer: String) -> String {
+    let answers = ["keep", "report", "similar", "not_now", "never"]
+    var known = false
+    for a in answers {
+        if answer == a { known = true }
+    }
+    if not known { return String("answer is keep, report, similar, not_now or never.") }
+    if state != "draft" { return String("That report has been answered already.") }
+    return String()
+}
+
+// The title a session's reports are told apart by: in small letters, its
+// spaces as one.
+pub fn title_key(title: String) -> String {
+    var words = List<String>()
+    for w in title.to_lower_root().split(" ") {
+        if w.trim().len() > 0 { words.push(w.trim().copy()) }
+    }
+    return words.join(" ")
+}
+
+// --- Known issues ---
+
+// The address that searches the repository's issues for `words`, the newest
+// changed first, with any qualifier taken out, so the search stays in it.
+pub fn search_url(words: String) -> String {
+    var plain = start_of(words.trim().copy(), WORDS_MOST)
+    for c in [":", "\"", "\n", "\r", "\t"] { plain = plain.replace(c, " ") }
+    let q = "repo:{REPO} is:issue {plain.trim()}"
+    return "{SEARCH}?q={encode(q, safe: "")}&sort=updated&order=desc&per_page={FOUND_MOST}"
+}
+
+// The issues GitHub's search found (`rows`, its `items`), as
+// find_loom_issues gives them: each open one, and each closed in the last
+// CLOSED_DAYS, by its number, title, state and page, and for a closed one,
+// the day it closed. Pull requests are left out.
+pub fn issues_of(rows: List<Json>, now_ms: i64) -> List<Json> {
+    var out = List<Json>()
+    for r in rows {
+        if at(r.copy(), "pull_request") != Json.Null { continue }
+        let number = int_at(r.copy(), "number") else continue
+        let state = str_at(r.copy(), "state") ?? String()
+        var o = Obj.new().i("number", number).s("title", str_at(r.copy(), "title") ?? String()).s("state", state.copy()).s("url", str_at(r.copy(), "html_url") ?? issue_page(number))
+        if state == "closed" {
+            let closed = str_at(r.copy(), "closed_at") ?? String()
+            let when = Timestamp.parse_iso(closed.copy()) else continue
+            if now_ms - when.unix_ms > CLOSED_DAYS * 86400000 { continue }
+            o = o.s("closed", when.format("%Y-%m-%d", 0))
+        }
+        out.push(o.done())
+        if out.len() >= FOUND_MOST { break }
+    }
+    return out
+}
+
+// --- Recent problems ---
+
+// A problem's text as recent_problems gives it: cut, on one line.
+fn brief(text: String) -> String {
+    let one = text.replace("\r", " ").replace("\n", " ")
+    let t = one.trim()
+    if t.len() <= TEXT_MOST { return t.copy() }
+    return "{start_of(t.copy(), TEXT_MOST)}…"
+}
+
+// An action of the activity log's that failed or was refused, without what
+// it was given (`input`), which may hold what was said; or none for another.
+pub fn of_action(e: Json) -> Json? {
+    let status = str_at(e.copy(), "status") ?? String()
+    if status != "failed" and status != "refused" { return none }
+    return some(Obj.new().s("kind", String("action")).i("at", int_at(e.copy(), "at") ?? 0).s("agent", str_at(e.copy(), "agent") ?? String()).s("status", status).s("text", brief(str_at(e.copy(), "text") ?? String())).s("why", brief(str_at(e, "why") ?? String())).done())
+}
+
+// A turn that ended `status` (`failed` or `limit`), with its `run_failed`
+// card when its reply kept one: what kind of failure it was and its line,
+// from the card, or as failed.calx says them from the status alone.
+pub fn of_turn(at_ms: i64, agent: String, status: String, routine: bool, program: String, failed_card: Json) -> Json {
+    let kind = str_at(failed_card.copy(), "kind") ?? String(failed.kind_of(status.copy(), String()))
+    let line = str_at(failed_card.copy(), "title") ?? failed.line_of(failed.kind_of(status.copy(), String()), program, String())
+    var o = Obj.new().s("kind", String("turn")).i("at", at_ms).s("agent", agent).s("status", status).s("failure", kind).s("line", brief(line))
+    let details = str_at(failed_card, "details") ?? String()
+    if details.len() > 0 { o = o.s("details", brief(details)) }
+    if routine { o = o.b("routine", true) }
+    return o.done()
+}
+
+// A routine's run that failed or ran into its limit, with how long it took;
+// none for another.
+pub fn of_routine_run(run: Json, name: String, agent: String) -> Json? {
+    let status = str_at(run.copy(), "status") ?? String()
+    if status != "failed" and status != "limit" { return none }
+    let started = int_at(run.copy(), "started") ?? int_at(run.copy(), "at") ?? 0
+    let ended = int_at(run.copy(), "ended") ?? 0
+    var o = Obj.new().s("kind", String("routine")).i("at", int_at(run.copy(), "at") ?? started).s("agent", agent).s("routine", name).s("status", status).s("error", brief(str_at(run, "error") ?? String()))
+    if ended > 0 and started > 0 and ended >= started { o = o.i("ms", ended - started) }
+    return some(o.done())
+}
+
+// A Code Mode script's calls that failed, each with its tool and why, and a
+// script that failed with none of its calls failing, or was refused.
+pub fn of_code_run(r: Json) -> List<Json> {
+    var out = List<Json>()
+    let when = int_at(r.copy(), "at") ?? 0
+    let agent = str_at(r.copy(), "agent") ?? String()
+    var failed_calls = 0
+    if let Json.Array(calls) = at(r.copy(), "calls") {
+        for c in calls {
+            if bool_at(c.copy(), "ok") != some(false) { continue }
+            failed_calls += 1
+            out.push(Obj.new().s("kind", String("code_call")).i("at", when).s("agent", agent.copy()).s("tool", str_at(c.copy(), "tool") ?? String()).s("error", brief(str_at(c, "error") ?? String())).done())
+        }
+    }
+    let script = str_at(r.copy(), "kind") == some(String("run"))
+    if script and failed_calls == 0 and (bool_at(r.copy(), "ok") == some(false) or bool_at(r.copy(), "refused") == some(true)) {
+        out.push(Obj.new().s("kind", String("script")).i("at", when).s("agent", agent).s("status", String(if bool_at(r, "refused") == some(true) { "refused" } else { "failed" })).done())
+    }
+    return out
+}
+
+// The newest `most` of `problems`, newest first, each of the person's
+// secrets' `values` hidden in every text, in every form one can show in.
+pub fn newest(problems: List<Json>, most: usize, values: List<String>) -> List<Json> {
+    var all = problems.copy()
+    all.sort_by_key(|p| 0 - (int_at(p.copy(), "at") ?? 0))
+    all.truncate(most)
+    var out = List<Json>()
+    let forms = vault.forms_of(values)
+    for p in all { out.push(vault.hidden_in(p.copy(), forms.copy())) }
+    return out
+}
+
+// When a problem was, as recent_problems says it: UTC, to the second.
+pub fn when_of(ms: i64) -> String {
+    return Timestamp { unix_ms: ms }.format("%Y-%m-%d %H:%M:%S UTC", 0)
+}
+
+@test
+fn where_says_the_app_and_the_server() {
+    assert(where_said(true, false, String("linux"), String("linux")) == "desktop on Linux")
+    assert(where_said(true, false, String("linux"), String("ios")) == "iPhone app, desktop on Linux")
+    assert(where_said(false, true, String("linux"), String("macos")) == "Mac app, server in Docker")
+    assert(where_said(false, false, String("linux"), String()) == "server on Linux")
+    assert(where_options(true, false, String("linux"), String("linux")) == "Linux app")
+    assert(where_options(false, false, String("linux"), String("ios")) == "iPhone app,Server on Linux")
+    assert(where_options(false, false, String("macos"), String("windows")) == "Windows app,Server on macOS or Windows")
+}
+
+@test
+fn a_body_goes_in_the_forms_fields() {
+    let p = parts_of(String("A long meta squeezes the title.\n\n## To reproduce\n1. Open a view\n2. Look\n\n## Expected\nThe title wraps.\n\n## Where\nloom 0.7.0"))
+    assert(p.what == "A long meta squeezes the title.\n\n## Where\nloom 0.7.0", p.what)
+    assert(p.steps == "1. Open a view\n2. Look" and p.expected == "The title wraps.")
+    let plain = parts_of(String("It broke."))
+    assert(plain.what == "It broke." and plain.steps.len() == 0 and plain.expected.len() == 0)
+    let colons = parts_of(String("What happened:\nIt froze.\nSteps:\nClick Send.\nNote: twice in a row."))
+    assert(colons.what == "It froze." and colons.steps == "Click Send.\nNote: twice in a row.")
+}
+
+@test
+fn the_address_fills_the_bug_form() {
+    let url = issue_url(String("Send & wait: it freezes"), String("It froze.\n## Steps\nClick Send"), String("0.7.0"), String("Linux app"), String("Claude Code"))
+    assert(url == "https://github.com/aaen-studios/loom/issues/new?template=bug.yml&title=Send%20%26%20wait%3A%20it%20freezes&what=It%20froze.&steps=Click%20Send&version=0.7.0&where=Linux%20app&program=Claude%20Code", url)
+    // Too long for an address: the longest part is cut, with a note, to fit.
+    var long = String()
+    for _ in 0..3000 { long.push_str("ø ") }
+    let cut = issue_url(String("Big"), "{long}\n## Expected\nNothing.", String("0.7.0"), String(), String())
+    assert(cut.len() <= URL_MOST and cut.contains(encode(CUT_NOTE.trim(), safe: "")) and cut.contains("&expected=Nothing.") and cut.contains("title=Big"))
+    assert(issue_page(588) == "https://github.com/aaen-studios/loom/issues/588")
+}
+
+@test
+fn a_card_answers_once() {
+    let c = card(String("bug_1"), String("It froze"), String("Body"), String("0.7.0"), String("desktop on Linux"), 588, String("Freezes"))
+    assert(str_at(c.copy(), "type") == some(String("loom_bug")) and str_at(at(c.copy(), "similar"), "url") == some(String("https://github.com/aaen-studios/loom/issues/588")))
+    assert(at(card(String("bug_2"), String("t"), String("b"), String("0.7.0"), String(), 0, String()), "similar") == Json.Null)
+    let kept = card_now(c.copy(), "draft", some(String("It froze on Send")), some(String("New body")))
+    assert(str_at(kept.copy(), "title") == some(String("It froze on Send")) and str_at(kept.copy(), "body") == some(String("New body")) and str_at(kept, "state") == some(String("draft")))
+    assert(refusal(String("draft"), String("report")).len() == 0 and refusal(String("reported"), String("report")).len() > 0 and refusal(String("draft"), String("send")).starts_with("answer is"))
+    assert(bad_edit(some(String(" ")), none).len() > 0 and bad_edit(some(String("ok")), some(String("b"))).len() == 0)
+    assert(title_key(String("  It  Froze ")) == "it froze")
+}
+
+@test
+fn a_search_stays_in_loom() {
+    let url = search_url(String("steps repo:someone/else \"meta\""))
+    assert(url == "https://api.github.com/search/issues?q=repo%3Aaaen-studios%2Floom%20is%3Aissue%20steps%20repo%20someone%2Felse%20%20meta&sort=updated&order=desc&per_page=20", url)
+    let now = Timestamp.parse_iso(String("2026-12-04T12:00:00Z")) ?? Timestamp { unix_ms: 0 }
+    let rows: List<Json> = [
+        Obj.new().i("number", 588).s("title", String("Steps squeeze")).s("state", String("open")).s("html_url", String("https://github.com/aaen-studios/loom/issues/588")).done(),
+        Obj.new().i("number", 500).s("title", String("Old")).s("state", String("closed")).s("closed_at", String("2025-01-01T00:00:00Z")).done(),
+        Obj.new().i("number", 570).s("title", String("Fixed")).s("state", String("closed")).s("closed_at", String("2026-11-20T09:00:00Z")).done(),
+        Obj.new().i("number", 571).s("title", String("A pull request")).s("state", String("open")).j("pull_request", Obj.new().done()).done(),
+    ]
+    let found = issues_of(rows, now.unix_ms)
+    assert(found.len() == 2 and int_at(found[0].copy(), "number") == some(588) and str_at(found[1].copy(), "closed") == some(String("2026-11-20")) and str_at(found[1].copy(), "url") == some(String("https://github.com/aaen-studios/loom/issues/570")))
+}
+
+@test
+fn problems_come_newest_first_with_secrets_hidden() {
+    let action = of_action(Obj.new().i("at", 10).s("agent", String("a_1")).s("status", String("failed")).s("text", String("Called fetch")).s("why", String("401 with key sk-live-abcdef123456")).s("input", String("the person's words")).done()) ?? Json.Null
+    assert(of_action(Obj.new().s("status", String("done")).done()) == none and not "{action}".contains("person's words"))
+    let turn = of_turn(30, String("a_1"), String("failed"), false, String("claude"), Obj.new().s("kind", String("auth")).s("title", String("Claude Code's sign-in ran out, so this reply stopped.")).done())
+    let bare = of_turn(5, String("a_1"), String("limit"), true, String("claude"), Json.Null)
+    assert(str_at(bare.copy(), "failure") == some(String("limit")) and bool_at(bare, "routine") == some(true))
+    let run = of_routine_run(Obj.new().i("at", 20).i("started", 20).i("ended", 1520).s("status", String("failed")).s("error", String("the shop was down")).done(), String("Prices"), String("a_1")) ?? Json.Null
+    assert(int_at(run.copy(), "ms") == some(1500) and of_routine_run(Obj.new().s("status", String("quiet")).done(), String("x"), String()) == none)
+    let calls = of_code_run(Obj.new().s("kind", String("run")).i("at", 25).s("agent", String("a_1")).b("ok", false).j("calls", Json.Array([Obj.new().s("tool", String("gh.list")).b("ok", true).done(), Obj.new().s("tool", String("gh.get")).b("ok", false).s("error", String("not found")).done()])).done())
+    assert(calls.len() == 1 and str_at(calls[0].copy(), "tool") == some(String("gh.get")))
+    let list = newest([action, turn, run, calls[0].copy()], 3, [String("sk-live-abcdef123456")])
+    assert(list.len() == 3 and int_at(list[0].copy(), "at") == some(30) and int_at(list[2].copy(), "at") == some(20))
+    let hidden = "{newest([of_action(Obj.new().i("at", 10).s("status", String("refused")).s("why", String("key sk-live-abcdef123456")).done()) ?? Json.Null], 10, [String("sk-live-abcdef123456")])}"
+    assert(not hidden.contains("sk-live") and hidden.contains(vault.HIDDEN))
+    assert(when_of(0) == "1970-01-01 00:00:00 UTC")
+}

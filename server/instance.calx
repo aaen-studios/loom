@@ -110,6 +110,7 @@ import server.spoken
 import server.computer
 import server.systems
 import server.defaults
+import server.diagnose
 import server.workers
 import server.rules
 import server.rooms
@@ -2758,7 +2759,7 @@ fn tool_reads(name: String, args: Json) -> bool {
         let command = str_at(args, "name") ?? String()
         return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
     }
-    let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "read_view", "list_tables", "query_rows", "list_commands", "list_secrets", "check_access"]
+    let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "read_view", "list_tables", "query_rows", "list_commands", "list_secrets", "check_access", "loom_status", "recent_problems", "find_loom_issues"]
     for r in reads {
         if name == r { return true }
     }
@@ -5629,7 +5630,9 @@ impl Instance {
                 }
             }
             while let d = i.outside_done.next() {
-                if d.key.starts_with("place:") {
+                if d.key.starts_with("issues:") {
+                    i.issues_found(d)
+                } else if d.key.starts_with("place:") {
                     match i.place_found(d) {
                         ok => {},
                         err(e) => eprintln("loom: a map's place: {e}"),
@@ -11168,6 +11171,11 @@ impl Instance {
         if name == "list_routines" {
             return some(answer_text(try i.command(g.user, g.agent, String("routine.list"), Obj.new().done())))
         }
+        // Loom looking at itself (docs/agents-that-do-things.md, "Diagnosis and bug reports").
+        if name == "loom_status" { return some(try i.loom_status(g)) }
+        if name == "recent_problems" { return some(try i.recent_problems(g, args)) }
+        if name == "find_loom_issues" { return i.find_loom_issues(req, args) }
+        if name == "report_loom_bug" { return some(try i.report_loom_bug(g, args)) }
         // What happened on a board or a thread since the agent last checked it
         // from its chat (status.since), answered once the person's server has.
         if name == "status_since" {
@@ -22332,6 +22340,353 @@ impl Instance {
         return Answer.Value(Obj.new().j("card", next).done())
     }
 
+    // --- Loom looking at itself (docs/agents-that-do-things.md, "Diagnosis and bug reports") ---
+    //
+    // loom_status, recent_problems and find_loom_issues only read, each as its
+    // agent's person sees things and no more: a secluded agent sees only its own.
+    // report_loom_bug puts a `loom_bug` card at the end of the reply, which the
+    // person files on GitHub from their own account (bug.answer); loom never
+    // sends it anywhere itself.
+
+    // The kind of the device the person used last: one connected now before one
+    // that isn't, the newest seen first. "" for none.
+    fn device_kind_now(i: Instance, user: String) -> String {
+        var kind = String()
+        var best: (bool, i64) = (false, -1)
+        let devices = match i.store.devices(user.copy()) {
+            ok(d) => d,
+            err(_) => List<Json>(),
+        }
+        for d in devices {
+            let id = str_at(d.copy(), "id") ?? String()
+            let online = i.device_online(user.copy(), id)
+            let seen = int_at(d.copy(), "seen") ?? 0
+            if (online and not best.0) or (online == best.0 and seen > best.1) {
+                best = (online, seen)
+                kind = str_at(d, "kind") ?? String()
+            }
+        }
+        return kind
+    }
+
+    fn device_online(i: Instance, user: String, device: String) -> bool {
+        for (_, s) in i.sessions {
+            if s.live and s.user == user and s.device == device { return true }
+        }
+        return false
+    }
+
+    // Where the person meets loom, for a report: in words for its card, and as
+    // the bug form's Where takes it.
+    fn where_now(i: Instance, user: String) -> (String, String) {
+        let in_app = match i.host {
+            update.Host.App => true,
+            _ => false,
+        }
+        let docker = match i.host {
+            update.Host.Docker => true,
+            _ => false,
+        }
+        let kind = i.device_kind_now(user)
+        return (diagnose.where_said(in_app, docker, os(), kind.copy()), diagnose.where_options(in_app, docker, os(), kind))
+    }
+
+    // loom_status: the server's loom and where it runs, the person's devices, the
+    // calling agent's program, model, mode, secrets by name and MCP servers with
+    // how each stands, and the routines with how their last runs went.
+    fn loom_status(i: Instance, g: Grant) -> Json ! Error {
+        let private = i.private_ids(g.user.copy())
+        let secluded = private.contains(g.agent.copy())
+        let runs_in = match i.host {
+            update.Host.App => "the desktop app",
+            update.Host.Docker => "Docker",
+            update.Host.Systemd => "a systemd service",
+            update.Host.Hand => "a program started by hand",
+        }
+        let (place, _) = i.where_now(g.user.copy())
+        var out = Obj.new().j("server", Obj.new().s("version", i.version.copy()).s("platform", installer.platform()).s("build", update.kind()).s("runs_in", String(runs_in)).s("where", place).done())
+        // The person's devices are out of a secluded agent's reach (walls.DEVICES).
+        if not secluded {
+            var devices = List<Json>()
+            for d in try i.store.devices(g.user.copy()) {
+                let id = str_at(d.copy(), "id") ?? String()
+                let seen = int_at(d.copy(), "seen") ?? 0
+                var o = Obj.new().s("name", str_at(d.copy(), "name") ?? String()).s("kind", str_at(d.copy(), "kind") ?? String()).b("online", i.device_online(g.user.copy(), id)).s("last_seen", if seen > 0 { diagnose.when_of(seen) } else { String("never") })
+                if let app = str_at(d, "app") { o = o.s("app", app) }
+                devices.push(o.done())
+            }
+            out = out.j("devices", Json.Array(devices))
+        }
+        let a = try i.store.agent(g.user.copy(), g.agent.copy()) ?? Json.Null
+        let d = try i.store.defaults(g.user.copy())
+        let program = str_at(a.copy(), "acp_agent") ?? String()
+        let model = str_at(defaults.config_of(a.copy(), d.copy()), "model") ?? String()
+        var you = Obj.new().s("agent", str_at(a.copy(), "name") ?? String()).s("program", brains.title(program.copy())).s("acp_agent", program).s("model", if model.len() > 0 { model } else { String("the program's default") }).s("permission", defaults.mode_of(a.copy(), d)).b("code_mode", bool_at(a.copy(), "code_mode") ?? true)
+        if secluded {
+            you = you.b("secluded", true)
+        } else {
+            // Its person's secrets by name, never a value, with where it may use each.
+            var secrets = List<Json>()
+            for s in try i.store.secret_rows(g.user.copy()) {
+                secrets.push(agent_view(s, g.agent.copy(), false))
+            }
+            you = you.j("secrets", Json.Array(secrets))
+            // Its MCP servers, each with how it stands, as Spools' Installed says.
+            var mine = List<String>()
+            if let Json.Array(names) = at(a.copy(), "mcp") {
+                for n in names { mine.push(n.as_str() ?? String()) }
+            }
+            var servers = List<Json>()
+            for s in try i.listed_servers(g.user.copy()) {
+                let name = str_at(s.copy(), "name") ?? String()
+                if not mine.contains(name.copy()) { continue }
+                servers.push(Obj.new().s("name", name).s("status", str_at(s.copy(), "status") ?? String("untested")).maybe("why", str_at(s, "why")).done())
+            }
+            you = you.j("mcp_servers", Json.Array(servers))
+        }
+        out = out.j("you", you.done())
+        // The routines it may see: a secluded agent's own, or every one but a secluded agent's.
+        var listed = List<Json>()
+        for r in try i.store.routines(g.user.copy()) {
+            if walls.apart(g.agent.copy(), str_at(r.copy(), "agent") ?? String(), private.copy()) { continue }
+            let id = str_at(r.copy(), "id") ?? String()
+            var o = Obj.new().s("name", str_at(r.copy(), "name") ?? String()).s("id", id.copy()).b("on", bool_at(r.copy(), "on") != some(false)).i("failures", int_at(r.copy(), "failures") ?? 0)
+            let runs = try i.store.routine_runs(g.user.copy(), id, none, 1)
+            if runs.len() > 0 {
+                let run = runs[0].copy()
+                let started = int_at(run.copy(), "started") ?? int_at(run.copy(), "at") ?? 0
+                let ended = int_at(run.copy(), "ended") ?? 0
+                var last = Obj.new().s("status", str_at(run.copy(), "status") ?? String()).s("when", diagnose.when_of(int_at(run.copy(), "at") ?? started))
+                let error = str_at(run, "error") ?? String()
+                if error.len() > 0 { last = last.s("error", routines.cut(error, 300)) }
+                if ended >= started and started > 0 { last = last.i("ms", ended - started) }
+                o = o.j("last", last.done())
+            }
+            listed.push(o.done())
+        }
+        out = out.j("routines", Json.Array(listed))
+        return tool_text("{hide_secrets(out.done(), i.secret_values(g.user))}")
+    }
+
+    // recent_problems: the person's failures of the last `hours`, newest first,
+    // `most` of them: failed and refused actions, failed and limited turns,
+    // failed routine runs and Code Mode's failed calls, with every secret hidden
+    // and no message in it.
+    fn recent_problems(i: Instance, g: Grant, args: Json) -> Json ! Error {
+        let asked_hours = int_at(args.copy(), "hours") ?? diagnose.HOURS
+        let hours: i64 = if asked_hours < 1 { 1 } else if asked_hours > diagnose.HOURS_MOST { diagnose.HOURS_MOST } else { asked_hours }
+        let asked_most = int_at(args, "most") ?? diagnose.PROBLEMS
+        let most: i64 = if asked_most < 1 { 1 } else if asked_most > diagnose.PROBLEMS_MOST { diagnose.PROBLEMS_MOST } else { asked_most }
+        let since = now() - hours * 3600000
+        let private = i.private_ids(g.user.copy())
+        var found = List<Json>()
+        for e in try i.store.activity(g.user.copy(), none, none, 1000) {
+            if (int_at(e.copy(), "at") ?? 0) < since { break }
+            if walls.apart(g.agent.copy(), str_at(e.copy(), "agent") ?? String(), private.copy()) { continue }
+            if let p = diagnose.of_action(e) { found.push(p) }
+        }
+        for t in try i.store.failed_turns(g.user.copy(), since, most) {
+            let agent = str_at(t.copy(), "agent") ?? String()
+            if walls.apart(g.agent.copy(), agent.copy(), private.copy()) { continue }
+            let card = at(t.copy(), "card")
+            let program = str_at(card.copy(), "program") ?? String()
+            found.push(diagnose.of_turn(int_at(t.copy(), "at") ?? 0, agent, str_at(t.copy(), "status") ?? String(), (str_at(t, "routine") ?? String()).len() > 0, program, card))
+        }
+        for (routine, run) in try i.store.failed_routine_runs(g.user.copy(), since, most) {
+            let r = try i.store.routine(g.user.copy(), routine) ?? Json.Null
+            let agent = str_at(r.copy(), "agent") ?? String()
+            if walls.apart(g.agent.copy(), agent.copy(), private.copy()) { continue }
+            if let p = diagnose.of_routine_run(run, str_at(r, "name") ?? String("A routine"), agent) { found.push(p) }
+        }
+        for r in try i.store.code_runs(g.user.copy(), String(), since) {
+            if walls.apart(g.agent.copy(), str_at(r.copy(), "agent") ?? String(), private.copy()) { continue }
+            found.extend(diagnose.of_code_run(r))
+        }
+        // Each by when it was, and by its agent's name rather than its id.
+        let names = try i.agent_names(g.user.copy())
+        let secrets = i.secret_values(g.user.copy())
+        var values = List<String>()
+        for (_, v) in secrets.copy() { values.push(v.copy()) }
+        var shown = List<Json>()
+        for p in diagnose.newest(found, usize.try_from(most) ?? 20, values) {
+            let id = str_at(p.copy(), "agent") ?? String()
+            var named = id.copy()
+            if let n = names.find(id) { named = n.copy() }
+            shown.push(merge(p.copy(), Obj.new().s("when", diagnose.when_of(int_at(p, "at") ?? 0)).s("agent", named).done()))
+        }
+        var out = Obj.new().i("hours", hours).j("problems", Json.Array(shown.copy()))
+        if shown.len() == 0 { out = out.s("none", "Nothing of your person's failed in loom in the last {hours} hours.") }
+        return tool_text("{hide_secrets(out.done(), secrets)}")
+    }
+
+    // find_loom_issues: GitHub's search for loom's issues, read from outside
+    // loom's loop as a view's data is (server/outside.calx); the call is answered
+    // once it's read (issues_found).
+    fn find_loom_issues(i: mut Instance, req: Request, args: Json) -> Json? {
+        let words = (str_at(args, "query") ?? String()).trim().copy()
+        if words.len() == 0 { return some(tool_error(String("Give query, the words to look for, such as steps template long meta."))) }
+        let key = "issues:{bytes.hex(random_bytes(8))}"
+        i.hold_call(key.copy(), req)
+        let source = outside.Source { weather: false, place: String(), zone: String(), lat: 0.0, lon: 0.0, url: diagnose.search_url(words), pick: String("items"), every_ms: 0 }
+        i.outside_to.send(outside.Job { key: key, source: source, base: i.outside_at.copy(), now_ms: now() })
+        return none
+    }
+
+    // GitHub's search answered find_loom_issues' call, or couldn't.
+    fn issues_found(i: mut Instance, d: outside.Done) {
+        if d.error.len() > 0 {
+            i.answer_call(d.key.copy(), tool_error("GitHub's search didn't answer: {d.error}. Try again in a minute, or offer the report without it."))
+            return
+        }
+        let found = diagnose.issues_of(d.rows.copy(), now())
+        var out = Obj.new().s("repo", String(diagnose.REPO)).j("issues", Json.Array(found.copy()))
+        if found.len() == 0 { out = out.s("none", String("No open issue, and none closed in the last 180 days, matches those words.")) }
+        i.answer_call(d.key.copy(), tool_text("{out.done()}"))
+    }
+
+    // report_loom_bug: a `loom_bug` card at the end of the reply, the report as
+    // the agent drafted it with every secret of the person's hidden, loom's
+    // version and where the person meets it. One a problem in a session, and none
+    // in a routine's run or while the person said not to offer them.
+    fn report_loom_bug(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
+        let run_id = i.calling_run(g.copy())
+        if run_id.len() == 0 { return tool_error(String("You aren't answering in a chat right now, so there's nowhere to put the card.")) }
+        if i.quiet_turns.contains(run_id.copy()) { return tool_error(String("You're answering for a routine, which your person doesn't see, so they can't file it here. Say what you found with routine_post.")) }
+        if not defaults.reports_bugs(try i.store.defaults(g.user.copy())) { return tool_error(String(diagnose.OFF)) }
+        let title = (str_at(args.copy(), "title") ?? String()).trim().copy()
+        let body = (str_at(args.copy(), "body") ?? String()).trim().copy()
+        if body.len() == 0 { return tool_error(String("Give body, the report: what happens, ## Steps and ## Expected.")) }
+        let bad = diagnose.bad_edit(some(title.copy()), some(body.copy()))
+        if bad.len() > 0 { return tool_error(bad) }
+        var seat = String()
+        var session = String()
+        var program = String()
+        if let r = i.runs.find(run_id.copy()) {
+            seat = r.seat.copy()
+            session = r.session.copy()
+            program = r.program.copy()
+        }
+        // Told apart by title, kept with the session, so a problem gets one card.
+        let told = try i.store.acp_session_told(g.user.copy(), seat.copy(), session.copy())
+        let key = diagnose.title_key(title.copy())
+        var titles = List<Json>()
+        if let Json.Array(had) = at(told.copy(), "bug_titles") { titles = had.copy() }
+        if titles.contains(Json.Str(key.copy())) { return tool_error(String("You offered a report of this already in this session. Don't offer it again.")) }
+        titles.push(Json.Str(key))
+        try i.store.put_acp_session_told(g.user.copy(), seat, session, merge(told, Obj.new().j("bug_titles", Json.Array(titles)).done()))
+        var values = List<String>()
+        for (_, v) in i.secret_values(g.user.copy()) { values.push(v.copy()) }
+        let similar = int_at(args.copy(), "similar") ?? 0
+        let similar_title = routines.cut(str_at(args, "similar_title") ?? String(), diagnose.TITLE_MOST)
+        let (place, options) = i.where_now(g.user.copy())
+        let id = try i.store.new_id("bug")
+        let made = diagnose.card(id.copy(), vault.hidden(title.copy(), values.copy()), vault.hidden(body, values.copy()), i.version.copy(), place, if similar > 0 { similar } else { 0 }, vault.hidden(similar_title, values))
+        // What loom fills in on GitHub's form beside the title and the body.
+        let card = merge(made, Obj.new().j("fields", Obj.new().s("where", options).s("program", brains.title(program)).done()).done())
+        if let run = mut i.runs.find(run_id) {
+            var b = new_block("card")
+            b.card = card
+            run.ending.push(b)
+        }
+        i.log(g.user.copy(), g.agent.copy(), "tool", "Offered a report of a bug in loom: {title}", g.agent.copy())
+        return tool_text("It's a card, {id}, at the end of your reply, and nothing has been sent. Your person reads it, edits it and files it on GitHub from their own account, or says not now. Don't ask them whether to file it, and don't file it yourself.")
+    }
+
+    // A `loom_bug` card and the reply it's in, by the reply's id and the card's.
+    fn bug_card(i: Instance, user: String, message: String, card: String) -> (Json, Json)? ! Error {
+        let m = try i.store.message(user, message) else return none
+        if let Json.Array(blocks) = at(m.copy(), "blocks") {
+            for b in blocks {
+                let c = at(b.copy(), "card")
+                if str_at(b, "kind") == some(String("card")) and str_at(c.copy(), "type") == some(String("loom_bug")) and str_at(c.copy(), "id") == some(card.copy()) { return some((m.copy(), c)) }
+            }
+        }
+        return none
+    }
+
+    // The reply `m` with its `loom_bug` card as it is now, kept, and every device told.
+    fn put_bug_card(i: Instance, user: String, m: Json, card: Json) ! Error {
+        let id = str_at(card.copy(), "id") ?? String()
+        var blocks = List<Json>()
+        if let Json.Array(bs) = at(m.copy(), "blocks") {
+            for b in bs {
+                let c = at(b.copy(), "card")
+                if str_at(c.copy(), "type") == some(String("loom_bug")) and str_at(c, "id") == some(id.copy()) {
+                    blocks.push(merge(b.copy(), Obj.new().j("card", card.copy()).done()))
+                } else {
+                    blocks.push(b.copy())
+                }
+            }
+        }
+        let changed = merge(m.copy(), Obj.new().j("blocks", Json.Array(blocks)).done())
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user, "message.updated", Obj.new().s("conversation", str_at(m, "conversation") ?? String()).j("message", changed).done())
+    }
+
+    // bug.answer, from one of the person's devices, on a `loom_bug` card: Done
+    // (`keep`) keeps their edits; Report on GitHub (`report`) gives the address of
+    // GitHub's new-issue page filled in from the card, with their edits, for the
+    // device to open; Add to it instead (`similar`) gives the similar issue's;
+    // Not now (`not_now`) closes it; and Don't ask again (`never`) closes it and
+    // turns offers off in the person's defaults. Nothing goes to GitHub from loom.
+    fn bug_answer(i: Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        let message_id = str_at(args.copy(), "message") ?? String()
+        let card_id = str_at(args.copy(), "card") ?? String()
+        let answer = str_at(args.copy(), "answer") ?? String()
+        var m = Json.Null
+        var card = Json.Null
+        if let (mm, cc) = try i.bug_card(user.copy(), message_id, card_id) {
+            m = mm
+            card = cc
+        }
+        if card == Json.Null { return Answer.Refused(String("not_found"), String("There's no such report.")) }
+        let why = diagnose.refusal(str_at(card.copy(), "state") ?? String(), answer.copy())
+        if why.len() > 0 { return Answer.Refused(String(if why.starts_with("answer is") { "bad_request" } else { "not_now" }), why) }
+        // The person's edits, with any secret of theirs hidden, as the agent's were.
+        var values = List<String>()
+        for (_, v) in i.secret_values(user.copy()) { values.push(v.copy()) }
+        var title: String? = none
+        var body: String? = none
+        if answer == "keep" or answer == "report" {
+            if let t = str_at(args.copy(), "title") { title = some(vault.hidden(t.trim().copy(), values.copy())) }
+            if let b = str_at(args.copy(), "body") { body = some(vault.hidden(b.trim().copy(), values.copy())) }
+            let bad = diagnose.bad_edit(title.copy(), body.copy())
+            if bad.len() > 0 { return Answer.Refused(String("bad_request"), bad) }
+        }
+        let agent = str_at(m.copy(), "agent") ?? String()
+        var link = String()
+        var next = Json.Null
+        if answer == "keep" {
+            if title == none and body == none { return Answer.Refused(String("bad_request"), String("Give title or body, the report as it is now.")) }
+            next = diagnose.card_now(card.copy(), "draft", title, body)
+        } else if answer == "report" {
+            next = diagnose.card_now(card.copy(), "reported", title, body)
+            let fields = at(next.copy(), "fields")
+            link = diagnose.issue_url(str_at(next.copy(), "title") ?? String(), str_at(next.copy(), "body") ?? String(), str_at(next.copy(), "version") ?? i.version.copy(), str_at(fields.copy(), "where") ?? String(), str_at(fields, "program") ?? String())
+            i.log(user.copy(), agent, "tool", "Opened a report of a bug in loom on GitHub: {str_at(next.copy(), "title") ?? String()}", device.copy())
+        } else if answer == "similar" {
+            link = str_at(at(card.copy(), "similar"), "url") ?? String()
+            if link.len() == 0 { return Answer.Refused(String("bad_request"), String("That report has no similar issue.")) }
+            next = diagnose.card_now(card.copy(), "added", none, none)
+        } else if answer == "not_now" {
+            next = diagnose.card_now(card.copy(), "closed", none, none)
+        } else {
+            next = diagnose.card_now(card.copy(), "never", none, none)
+            let old = try i.store.defaults(user.copy())
+            let changed = match defaults.apply(old, Obj.new().b("report_bugs", false).done()) {
+                ok(d) => d,
+                err(e) => return Answer.Refused(String("bad_request"), "{e}"),
+            }
+            let kept = try i.store.put_defaults(user.copy(), changed, device.copy())
+            i.log(user.copy(), String(), "agent", String("Turned off agents' offers to report loom bugs"), device.copy())
+            try i.event(user.copy(), "defaults.updated", Obj.new().j("defaults", kept).s("by", device.copy()).done())
+        }
+        try i.put_bug_card(user.copy(), m, next.copy())
+        var value = Obj.new().j("card", next)
+        if link.len() > 0 { value = value.s("link", link) }
+        return Answer.Value(value.done())
+    }
+
     // Drafts whose time has come go.
     fn drafts_now(i: mut Instance, t: i64) {
         var k: usize = 0
@@ -25863,6 +26218,8 @@ impl Instance {
         if let tz = str_at(at(f.copy(), "device"), "tz") { try i.store.update_device_tz(device.id.copy(), tz) }
         // The language it writes in, which views' logic uses (docs/weft-spec.md, "Logic").
         if let locale = str_at(at(f.copy(), "device"), "locale") { try i.store.update_device_locale(device.id.copy(), locale) }
+        // The app's version, which loom_status gives (docs/agents-that-do-things.md, "Diagnosis and bug reports").
+        if let app = str_at(at(f.copy(), "device"), "app") { try i.store.update_device_app(device.id.copy(), app) }
         // Whether someone is using it, and the chat in front of them there (shared/notices.calx).
         let in_use = bool_at(at(f.copy(), "device"), "active") ?? false
         let in_front = str_at(at(f.copy(), "device"), "front") ?? String()
@@ -28945,6 +29302,20 @@ impl Instance {
         if str_at(told.copy(), "secrets") != some(secrets_rev.copy()) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(if private { SECRETS_TOLD_PRIVATE } else { SECRETS_TOLD })).done())
             told = merge(told, Obj.new().s("secrets", secrets_rev).done())
+        }
+        // How to report a bug in loom itself (docs/agents-that-do-things.md, "Diagnosis
+        // and bug reports"), once a session, and again to one told an older note:
+        // not a routine's run, nor a secluded agent, nor while the person said not
+        // to offer reports.
+        if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "loom_bugs") != some(String(diagnose.TOLD_REV)) {
+            let offering = match i.store.defaults(user.copy()) {
+                ok(d) => defaults.reports_bugs(d),
+                err(_) => false,
+            }
+            if offering {
+                prompt.push(Obj.new().s("type", String("text")).s("text", String(diagnose.TOLD)).done())
+                told = merge(told, Obj.new().s("loom_bugs", String(diagnose.TOLD_REV)).done())
+            }
         }
         // That `calx` is in its shell, with nothing to install (docs/agents-that-do-things.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
@@ -33781,6 +34152,12 @@ impl Instance {
         // The person's answer on a draft's card: only from one of their devices too.
         if name == "draft.answer" {
             let answer = try i.draft_answer(user, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // And on a report of a bug in loom (docs/agents-that-do-things.md, "Diagnosis and bug reports").
+        if name == "bug.answer" {
+            let answer = try i.bug_answer(user, device, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }

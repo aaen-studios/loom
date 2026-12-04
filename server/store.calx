@@ -693,6 +693,13 @@ impl Store {
             if text(r[1].copy()) == "locale" { spoken = true }
         }
         if not spoken { try s.db.execute_script(String("ALTER TABLE devices ADD COLUMN locale TEXT NOT NULL DEFAULT '';")) }
+        // Devices from before they said their app's version get the column, empty for not
+        // known (protocol.md, "hello").
+        var versioned = false
+        for r in try s.db.query(String("PRAGMA table_info(devices)")) {
+            if text(r[1].copy()) == "app" { versioned = true }
+        }
+        if not versioned { try s.db.execute_script(String("ALTER TABLE devices ADD COLUMN app TEXT NOT NULL DEFAULT '';")) }
         // People from before the owner set how many computers each may have awake get
         // the column, -1 for their role's. A loom from before ignores it.
         var computered = false
@@ -1325,17 +1332,26 @@ impl Store {
     }
 
     // `user`'s devices still signed in, oldest first: each `id`, `name`, `kind`, `at`
-    // (when it signed in) and `seen` (when it was last connected, or 0 for never).
+    // (when it signed in), `seen` (when it was last connected, or 0 for never) and,
+    // for an app that said it, `app`, its version.
     pub fn devices(self, user: String) -> List<Json> ! Error {
         var out = List<Json>()
-        for r in try self.db.query(String("SELECT id, name, kind, at, seen FROM devices WHERE user = ? AND revoked = 0 ORDER BY at"), [t(user)]) {
-            out.push(Obj.new().s("id", text(r[0].copy())).s("name", text(r[1].copy())).s("kind", text(r[2].copy())).i("at", int(r[3].copy())).i("seen", int(r[4].copy())).done())
+        for r in try self.db.query(String("SELECT id, name, kind, at, seen, app FROM devices WHERE user = ? AND revoked = 0 ORDER BY at"), [t(user)]) {
+            var o = Obj.new().s("id", text(r[0].copy())).s("name", text(r[1].copy())).s("kind", text(r[2].copy())).i("at", int(r[3].copy())).i("seen", int(r[4].copy()))
+            let app = text(r[5].copy())
+            if app.len() > 0 { o = o.s("app", app) }
+            out.push(o.done())
         }
         return out
     }
 
     pub fn update_device_tz(self, id: String, tz: String) ! Error {
         _ = try self.db.execute(String("UPDATE devices SET tz = ? WHERE id = ?"), [t(tz), t(id)])
+    }
+
+    // The version of the app device `id` last said it runs, such as 0.7.0.
+    pub fn update_device_app(self, id: String, app: String) ! Error {
+        _ = try self.db.execute(String("UPDATE devices SET app = ? WHERE id = ?"), [t(app), t(id)])
     }
 
     // The language a device last said it writes in, BCP 47, such as nb-NO.
@@ -2119,6 +2135,47 @@ impl Store {
         var out = List<(i64, String, String)>()
         for r in try self.db.query(String("SELECT at, status, routine FROM (SELECT at, CASE WHEN outcome != '' THEN outcome ELSE status END AS status, routine, rowid AS n FROM runs WHERE user = ? AND routine != '' AND at >= ? ORDER BY at DESC, rowid DESC LIMIT ?) ORDER BY at, n"), [t(user), Value.Int(since), Value.Int(most)]) {
             out.push((int(r[0].copy()), text(r[1].copy()), text(r[2].copy())))
+        }
+        return out
+    }
+
+    // `user`'s turns that failed or ran into a limit since `since` (Unix ms), the
+    // newest first, `most` at most, for recent_problems (server/diagnose.calx):
+    // each `{run, agent, status, at, routine}`, and `card`, the `run_failed` card
+    // its reply ended with, or null for one whose reply kept none.
+    pub fn failed_turns(self, user: String, since: i64, most: i64) -> List<Json> ! Error {
+        var out = List<Json>()
+        let sql = "SELECT r.id, r.agent, r.status, r.at, r.routine, (SELECT m.json FROM messages m WHERE m.user = r.user AND m.conversation = r.conversation AND json_extract(m.json, '$.run') = r.id LIMIT 1) FROM runs r WHERE r.user = ? AND r.at >= ? AND r.status IN ('failed', 'limit') ORDER BY r.at DESC, r.rowid DESC LIMIT ?"
+        for r in try self.db.query(String(sql), [t(user), Value.Int(since), Value.Int(most)]) {
+            var card = Json.Null
+            let kept = text(r[5].copy())
+            if kept.len() > 0 {
+                let m = match parse(kept) {
+                    ok(j) => j,
+                    err(_) => Json.Null,
+                }
+                if let Json.Array(blocks) = m.get(String("blocks")) ?? Json.Null {
+                    for b in blocks {
+                        let c = b.get(String("card")) ?? Json.Null
+                        if (c.get(String("type")) ?? Json.Null).as_str() == some(String("run_failed")) { card = c.copy() }
+                    }
+                }
+            }
+            out.push(Obj.new().s("run", text(r[0].copy())).s("agent", text(r[1].copy())).s("status", text(r[2].copy())).i("at", int(r[3].copy())).s("routine", text(r[4].copy())).j("card", card).done())
+        }
+        return out
+    }
+
+    // `user`'s routine runs that failed or ran into a limit since `since`, the
+    // newest first, `most` at most: each with its routine's id.
+    pub fn failed_routine_runs(self, user: String, since: i64, most: i64) -> List<(String, Json)> ! Error {
+        var out = List<(String, Json)>()
+        for r in try self.db.query(String("SELECT routine, json FROM routine_runs WHERE user = ? AND at >= ? AND json_extract(json, '$.status') IN ('failed', 'limit') ORDER BY at DESC, rowid DESC LIMIT ?"), [t(user), Value.Int(since), Value.Int(most)]) {
+            let run = match parse(text(r[1].copy())) {
+                ok(j) => j,
+                err(_) => continue,
+            }
+            out.push((text(r[0].copy()), run))
         }
         return out
     }
@@ -5565,4 +5622,26 @@ fn a_device_says_its_language_and_the_newest_s_is_the_person_s() {
     assert(s.user_clock(a.id.copy())!.1 == "nb-NO")
     s.update_device_locale(phone.id.copy(), String("en-US"))!
     assert(s.device_clock(phone.id.copy())! == (String("America/New_York"), String("en-US")))
+}
+
+@test
+fn failed_turns_and_routine_runs_are_found_with_their_cards() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let (d, _) = s.add_device(a.id.copy(), String("Desk PC"), String("linux"), String("Europe/Oslo"))!
+    s.update_device_app(d.id.copy(), String("0.7.0"))!
+    assert(s.devices(a.id.copy())![0].get(String("app")) == some(Json.Str(String("0.7.0"))))
+    s.add_run(a.id.copy(), String("run_1"), String("c_1"), String("a_1"))!
+    s.finish_run(String("run_1"), String("failed"))!
+    s.add_run(a.id.copy(), String("run_2"), String("c_1"), String("a_1"))!
+    s.finish_run(String("run_2"), String("done"))!
+    let card = Obj.new().s("type", String("run_failed")).s("kind", String("auth")).s("title", String("Its sign-in ran out.")).done()
+    let block = Obj.new().s("kind", String("card")).j("card", card).done()
+    s.put_message(a.id.copy(), Obj.new().s("id", String("msg_1")).s("conversation", String("c_1")).s("run", String("run_1")).i("at", now()).j("blocks", Json.Array([block])).done())!
+    let turns = s.failed_turns(a.id.copy(), 0, 10)!
+    assert(turns.len() == 1 and str_at(turns[0].copy(), "run") == some(String("run_1")) and str_at(turns[0].get(String("card")) ?? Json.Null, "kind") == some(String("auth")))
+    s.put_routine_run(a.id.copy(), String("r_1"), Obj.new().s("run", String("run_9")).i("at", now()).s("status", String("failed")).s("error", String("down")).done())!
+    s.put_routine_run(a.id.copy(), String("r_1"), Obj.new().s("run", String("run_10")).i("at", now()).s("status", String("quiet")).done())!
+    let runs = s.failed_routine_runs(a.id.copy(), 0, 10)!
+    assert(runs.len() == 1 and runs[0].0 == "r_1" and str_at(runs[0].1.copy(), "error") == some(String("down")))
 }

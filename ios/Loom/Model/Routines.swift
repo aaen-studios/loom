@@ -1021,6 +1021,7 @@ extension Model {
         let topic = d["new_topic"].text
         newTopic = ["ask", "fresh", "keep"].contains(topic) ? topic : "fresh"
         suggestDefault = d["suggest"].bool ?? false
+        reportBugsDefault = d["report_bugs"].bool ?? true
     }
 
     /// Asks for the person's defaults, for Settings → Chat.

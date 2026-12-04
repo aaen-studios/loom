@@ -467,6 +467,9 @@ struct Card: Equatable, Sendable {
     /// For `draft` (Drafts.swift): the email or message an agent drafted, for the person
     /// to send, edit or reject; `message`, `sending` and `error` are its answer's.
     var draft: Draft?
+    /// For `loom_bug` (LoomBug.swift): the bug report an agent drafted for loom's own
+    /// repository; `message`, `sending` and `error` are its answer's.
+    var bug: LoomBug?
     /// For `spool_connect` (SpoolCard.swift): the Spools entry, its name, the address it's
     /// reached at, the agents it's for and the keys the person types. `server`, `state`,
     /// `said` and `tools` are its server's, and `message`, `sending` and `error` its Sign in's.
@@ -541,8 +544,9 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish", "loom_bug"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
+        bug = type == "loom_bug" ? LoomBug(c) : nil
         routineCard = type == "routine" ? RoutineCard(c) : nil
         shopInstall = type == "shop_install" ? ShopInstallCard(c) : nil
         shopPublish = type == "shop_publish" ? ShopPublishCard(c) : nil
@@ -2210,6 +2214,9 @@ final class Model {
     /// until another comes (docs/chat.md, "A suggested next message").
     var suggestDefault = false
     var suggestionsAside: [String: String] = [:]
+    /// Whether agents offer to report bugs they find in loom itself (`defaults.get`'s
+    /// `report_bugs`), on until the person turns it off (LoomBug.swift).
+    var reportBugsDefault = true
     /// The open routine's runs, newest first, and which routine they're for; and when the
     /// schedule on its page would run next (`routine.next`), for which schedule, and the
     /// command that asked.
@@ -2299,6 +2306,10 @@ final class Model {
     /// said to ones it refused (Drafts.swift).
     var draftSending: Set<String> = []
     var draftErrors: [String: String] = [:]
+    /// The answers on bug report cards on their way, by `message/card`, and what the
+    /// instance said to ones it refused (LoomBug.swift).
+    var bugSending: Set<String> = []
+    var bugErrors: [String: String] = [:]
     /// Sign in on the cards of spools agents asked to connect (SpoolCard.swift): the ones
     /// on their way and what the instance said to ones it refused, by card, and the cards
     /// this phone signed in from, with their server, whose sign-in page opens here.
@@ -2606,6 +2617,12 @@ final class Model {
                     c.message = out[i].id
                     c.sending = draftSending.contains(key)
                     c.error = draftErrors[key] ?? ""
+                }
+                if c.type == "loom_bug" {
+                    let key = "\(out[i].id)/\(c.id)"
+                    c.message = out[i].id
+                    c.sending = bugSending.contains(key)
+                    c.error = bugErrors[key] ?? ""
                 }
                 if c.type == "form" {
                     let key = "\(out[i].id)/\(c.id)"
@@ -3193,6 +3210,9 @@ final class Model {
             }
         case let id where id.hasPrefix(draftAnswer):
             takeDraftAnswer(id, error: error)
+        case let id where id.hasPrefix(bugAnswer):
+            // Report on GitHub or Add to it instead: the issue's page opens (LoomBug.swift).
+            takeBugAnswer(id, link: f["value"]["link"].text, error: error)
         case let id where id.hasPrefix(spoolAnswer):
             spoolAnswered(id, error: error)
         case let id where id.hasPrefix(spoolAppAnswer) || id.hasPrefix(spoolTidyAnswer):

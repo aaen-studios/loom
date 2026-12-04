@@ -156,6 +156,7 @@ pub fn access(name: String) -> Access {
     if name == "voice.put" { return Access.Never(String("Use voice_setup: your person sees what you set on a card in your reply.")) }
     if name == "voice.key" or name == "voice.start" or name == "voice.card" { return Access.Never(String("A voice key is your person's: they add it in Settings → Voice, or on the card voice_setup puts in your reply.")) }
     if name == "draft.answer" { return Access.Never(String("Only your person sends, edits or rejects a draft, on its card. To make one, use draft_message.")) }
+    if name == "bug.answer" { return Access.Never(String("Only your person files a report of a bug in loom, edits it or says not now, on its card. To offer one, use report_loom_bug.")) }
     if name.starts_with("catalog.") or name == "mcp.agents" or name.starts_with("spool.") { return Access.Never(String("Your person connects servers from Spools and picks the agents that get them, in the app. To propose a server, use spool_connect for one of Spools' entries, or add_mcp_server.")) }
     if name.starts_with("shop.") { return Access.Never(String("The component shop is your person's, in Spools. Use search_components, read_component, install_component and publish_component.")) }
     if name == "plugin.allow" { return Access.Never(String("Only your person allows what a plugin asks for, in the app.")) }

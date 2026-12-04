@@ -57,6 +57,10 @@ final class Session {
             config["store"] = ["bundle": JSON(bundle), "version": JSON(version)]
         }
         #endif
+        // The app's version, which the core gives the instance in `hello`, for bug reports.
+        if let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            config["app"] = JSON(app)
+        }
         return .object(config)
     }
 

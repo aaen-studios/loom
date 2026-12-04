@@ -102,7 +102,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
         }
         Screen::Programs => "brains models agent programs claude code codex gemini opencode acp registry install tokens limits share",
         Screen::Defaults => {
-            "defaults every agent brain backup model effort permission mode ask allow instructions busy queue steer group chats router haiku rules deny what if permissions site path file folder command shell tool webhook routine"
+            "defaults every agent brain backup model effort permission mode ask allow instructions busy queue steer group chats router haiku report bugs bug reports rules deny what if permissions site path file folder command shell tool webhook routine"
         }
         Screen::Skills => {
             "skills how to proposals proposed suggestions suggested keep drop fixes learn teach recorded"
@@ -1091,6 +1091,7 @@ mod tests {
         assert!(screens("steer") == vec![Screen::Defaults]);
         assert!(screens("webhook deny") == vec![Screen::Defaults]);
         assert!(screens("Group chats") == vec![Screen::Defaults]);
+        assert!(screens("bugs") == vec![Screen::Defaults]);
         assert!(screens("router model") == vec![Screen::Defaults]);
         assert!(screens("integrations") == vec![Screen::Spools]);
         assert!(screens("github") == vec![Screen::Spools]);

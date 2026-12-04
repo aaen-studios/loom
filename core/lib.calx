@@ -224,6 +224,8 @@ impl Task for Boot {
         conn.wakers_to = some(b.wakers_to)
         conn.tz = str_at(cfg.copy(), "tz")
         conn.locale = str_at(cfg.copy(), "locale")
+        // The app's version, which the instance keeps with the device (protocol.md, "hello").
+        conn.app = str_at(cfg.copy(), "app")
         conn.weft = int_at(cfg.copy(), "weft") ?? 0
         conn.local = str_at(cfg.copy(), "mode") == some(String("local"))
         // Fake voice services in place of the real ones, for tests (core/voice.calx).

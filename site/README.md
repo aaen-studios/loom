@@ -4,7 +4,7 @@ loom's website, [loom.rip](https://loom.rip), and the user guides.
 
 The site's code and the guides are under the MIT license. Its favicons, link preview and the text of its home and download pages aren't ([LICENSE.md](LICENSE.md)).
 
-The guides are in [`docs/`](docs/): running loom, agents and keys, people, phones and Tailscale, and for using loom day to day, settings, the chat, the agent's browser, and permissions. They're read on GitHub, and the site links to them. A guide to building the iPhone app with your own Apple account comes with the app.
+The guides are in [`docs/`](docs/): running loom, agents and keys, people, phones and Tailscale, and for using loom day to day, settings, the chat, the agent's browser, permissions, and reporting a bug. They're read on GitHub, and the site links to them. A guide to building the iPhone app with your own Apple account comes with the app.
 
 ## What's on it
 
