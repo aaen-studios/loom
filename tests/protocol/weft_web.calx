@@ -12,7 +12,9 @@ module tests.protocol.weft_web
 // drawn again, and where nothing sounds a sound's file isn't fetched
 // (LOO-637, LOO-694); a chart's pick and brush, and a drawing's and a picture's
 // zoom, by mouse and by finger (LOO-666); a canvas's tile map is drawn from its
-// sheet (LOO-740); and the lint leaves out a map's own labels and credit (LOO-741).
+// sheet (LOO-740); the lint leaves out a map's own labels and credit (LOO-741);
+// and it finds text a row squeezes narrower than its words, which Steps no longer
+// does with a long meta (#588).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -232,6 +234,8 @@ window.mapLint = (view) => {
   weft.render(view, root, { tiles: "http://127.0.0.1:9/{z}/{x}/{y}.mvt" });
   return weft.lint(root).map((f) => f.kind + ": " + f.text);
 };
+// What the lint finds in a view drawn in #g, by kind and words.
+window.lintOf = (view) => (weft.render(view, document.getElementById("g"), {}), weft.lint(document.getElementById("g")).map((f) => f.kind + ": " + f.text));
 // Charts that pick and brush, a drawing and a picture that zoom: what each sends, as
 // [press, value, node], in window.heard.
 window.heard = [];
@@ -438,6 +442,18 @@ fn run(tab: mut Tab) ! Error {
     let small = "{found}"
     if not small.starts_with(#"["small: \"Fine print\""#) or found.at(1) != none { eprintln("the lint found: {found}") }
     try see(small.starts_with(#"["small: \"Fine print\""#) and found.at(1) == none, "the lint leaves out a map's marker labels and credit, and finds the agent's own small text")
+
+    // --- Text a row squeezes narrower than its words is crushed (#588) ---
+    let old = build(String(CRUSHED), Json.Null, Json.Null)
+    try see(old.problems.len() == 0, "the crushed row builds: {old.problems}")
+    let crushed = try tab.eval("lintOf({old.view})")
+    if not "{crushed}".contains(#"crushed: \"A title with several"#) { eprintln("the lint found: {crushed}") }
+    try see("{crushed}".contains(#"crushed: \"A title with several"#), "the lint finds a title a long meta beside it squeezes to a letter a line")
+    let steps = build(String(STEPS), Json.Null, Json.Null)
+    try see(steps.problems.len() == 0, "the Steps build: {steps.problems}")
+    let clean = try tab.eval("lintOf({steps.view})")
+    if clean.at(0) != none { eprintln("the lint found: {clean}") }
+    try see(clean.at(0) == none, "Steps puts a long meta under its title, and the lint finds nothing")
 
     // --- A drawing's stroke draws in, and again when its part comes back ---
     // A headless page may not paint, so its frames come on a timer; and the system
@@ -729,6 +745,10 @@ fn pinch(tab: mut Tab, from: str) -> String ! Error {
 // "c…c"; and a road trip's map, with words of the agent's too small under it.
 const TILES: str = ##"<view id="tiles"><canvas viewBox="0 0 24 8" draw={[{"op": "tiles", "file": "loom:file/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "tw": 8, "th": 8, "cols": 3, "rows": 1, "cells": [[1, 0, -1]]}]} /></view>"##
 const MAP: str = ##"<view id="trip"><map markers={[{"lat": 59.91, "lon": 10.75, "title": "Oslo"}, {"lat": 60.39, "lon": 5.32, "title": "Bergen"}, {"lat": 63.43, "lon": 10.39, "title": "Trondheim"}]} route={[[59.91, 10.75], [60.39, 5.32], [63.43, 10.39]]} /><p class="text-[9px]">Fine print</p></view>"##
+// A Steps item with a long meta, as #588 found it: as the template was, with the meta
+// beside the title, and as it is.
+const CRUSHED: str = ##"<view id="repro"><col class="gap-0.5"><row class="gap-3 py-1.5 items-center"><box class="size-5 rounded-full shrink-0 bg-ok/15" /><text class="flex-1 min-w-0">Short</text><text class="text-sm text-ink-3 tabular-nums">Fine</text></row><row class="gap-3 py-1.5 items-center"><box class="size-5 rounded-full shrink-0 bg-accent/15" /><text class="flex-1 min-w-0">A title with several words in it</text><text class="text-sm text-ink-3 tabular-nums">A long meta sentence that keeps going and going, long enough to fill the whole row width and then some more text after that</text></row></col></view>"##
+const STEPS: str = ##"<view id="repro"><Steps items={[{"title": "Short", "state": "done", "meta": "Fine"}, {"title": "A title with several words in it", "state": "active", "meta": "A long meta sentence that keeps going and going, long enough to fill the whole row width and then some more text after that"}, {"title": "Build the core", "state": "done", "meta": "1 min 40 s"}, {"title": "Protocol tests", "state": "failed", "meta": "views_live, apps_open"}]} /></view>"##
 
 // A drawing that draws in, the same with nothing moving, and one whose stroke
 // flashes green and back.
