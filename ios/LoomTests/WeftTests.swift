@@ -313,7 +313,9 @@ struct WeftMotionTests {
             return
         }
         #expect(angle == 135 && stops.count == 2)
-        #expect(ink(stops[0].color) == [128.0 / 255, 128.0 / 255, 0, 1])
+        // Typed apart from the #expect, which Xcode 26's type checker gives up on otherwise.
+        let halfway: [Double] = [128.0 / 255, 128.0 / 255, 0, 1]
+        #expect(ink(stops[0].color) == halfway)
         // A colour and a gradient change halfway.
         #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.4, ink) == .color(.rgba(0xff00_00ff)))
         #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.6, ink) == a)
