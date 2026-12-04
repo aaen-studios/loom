@@ -5,6 +5,9 @@ inputs:
   objects:
     description: Whether to keep Calx's object cache between runs
     default: "true"
+  slot:
+    description: What tells this job's object cache from another's of the same job, such as a shard's ("-2"), or ""
+    default: ""
 
 runs:
   using: composite
@@ -54,8 +57,8 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/calx-cache
-        key: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
-        restore-keys: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-
+        key: calx-objects-${{ github.job }}${{ inputs.slot }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
+        restore-keys: calx-objects-${{ github.job }}${{ inputs.slot }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-
 
     - if: github.ref == 'refs/heads/main' && inputs.objects == 'true'
       shell: bash
@@ -65,8 +68,8 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/calx-cache
-        key: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
-        restore-keys: calx-objects-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-
+        key: calx-objects-${{ github.job }}${{ inputs.slot }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-${{ github.run_id }}
+        restore-keys: calx-objects-${{ github.job }}${{ inputs.slot }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.calx-version') }}-
 
     # The Calx on PATH is the pinned one, from the cache too.
     - shell: bash

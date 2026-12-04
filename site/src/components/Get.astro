@@ -5,7 +5,7 @@
 // Mac apps quiet beside it. The Mac app shows once the newest release has its disk image, and the
 // Linux app once it has its AppImage.
 import { carries, latest, sizeOf } from '../lib/releases.mjs';
-import { LATEST, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
+import { DOWNLOAD, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
 
 interface Props {
 	/** Without the line under the buttons. */
@@ -23,13 +23,13 @@ const linuxMeta = line(sizeOf(release, LINUX_APP), 'x64');
 
 <div class="get">
 	<div class="buttons">
-		<a class="btn btn-primary get-windows" href={`${LATEST}/${WINDOWS_APP}`} download>
+		<a class="btn btn-primary get-windows" href={`${DOWNLOAD}/${WINDOWS_APP}`} download>
 			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 			Download for Windows
 		</a>
 		{
 			mac && (
-				<a class="btn btn-quiet get-mac" href={`${LATEST}/${MAC_APP}`} download>
+				<a class="btn btn-quiet get-mac" href={`${DOWNLOAD}/${MAC_APP}`} download>
 					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 					Download for Mac
 				</a>
@@ -37,7 +37,7 @@ const linuxMeta = line(sizeOf(release, LINUX_APP), 'x64');
 		}
 		{
 			linux && (
-				<a class="btn btn-quiet get-linux" href={`${LATEST}/${LINUX_APP}`} download>
+				<a class="btn btn-quiet get-linux" href={`${DOWNLOAD}/${LINUX_APP}`} download>
 					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 					Download for Linux
 				</a>
