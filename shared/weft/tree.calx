@@ -107,12 +107,14 @@ struct B {
     menus: bool
     // How many <audio> and <video> it has.
     media: i64
+    // How many sortables, draggables and drops it has (docs/weft-spec.md, "Dragging").
+    drags: i64
     // The view's keyframes as the tree has them, for the drawings they morph.
     keyframes: Json
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, keyframes: Json.Null }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, drags: 0, keyframes: Json.Null }
 }
 
 impl B {
@@ -1137,6 +1139,9 @@ fn press_of(b: mut B, el: Json) -> Json? {
         }
         return none
     }
+    // `action=""` on a box that takes nothing dropped (`drop=""`, from a
+    // component without a table to write) is none.
+    if action.trim().len() == 0 and has(el.copy(), "drop") { return none }
     if not ACTIONS.split(" ").contains(action.copy()) {
         b.problem(el.copy(), "action=\"{action}\" isn't one. They're {ACTIONS.split(" ").join(", ")}")
         return none
@@ -1792,9 +1797,15 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     }
     // Pressing it, and words under the pointer.
     // A form's action is its own, sent with its fields by its submit button, and
-    // a drop box's without a script is what its files are sent with.
-    let dropping = flag(el.copy(), "drop")
-    if name != "form" and not (dropping and not b.logic) {
+    // a drop box's without a script is what its files, or what's dragged onto
+    // it, are sent with.
+    let grouped = drop_group(el.copy())
+    // `drop=""` (from a component that takes nothing dropped) is none at all.
+    let dropping = flag(el.copy(), "drop") and grouped == none and (a_json(el.copy(), "drop") ?? Json.Null).as_str() == none
+    // A drop of a group that does an action, with or without a script, does it with
+    // what's dropped, not on a press.
+    let drop_acts = grouped != none and not has(el.copy(), "onDrop")
+    if name != "form" and not (dropping and not b.logic) and not drop_acts {
         if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
     }
     // Files dropped or pasted on it (docs/weft-spec.md, "Files").
@@ -1805,6 +1816,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             b.problem(el.copy(), String("drop goes on a box: <box drop onDrop=\{(files) => …\}>"))
         }
     }
+    // Dragging to reorder, and between places (docs/weft-spec.md, "Dragging").
+    built = with_drag(mut b, el.copy(), name.copy(), built, grouped)
     if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
         let href = a_str(el.copy(), "href") ?? String()
         b.uses(el.copy(), String("open"))
@@ -1859,6 +1872,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     // `key`: an id of its own, kept from one drawing to the next wherever it
     // moves, so what changes, moves or leaves is the node it was (finish_tree).
     if let key = a_str(el.copy(), "key") { built = set_field(built, "_key", Json.Str(key)) }
+    if let row = el.get(String("_row")) { built = set_field(built, "_row", row) }
     return [built]
 }
 
@@ -2284,6 +2298,169 @@ fn drop_of(b: mut B, el: Json) -> Json? {
     var press = Obj.new().s("action", action)
     if let v = a_json(el.copy(), "value") { press = press.j("value", v) }
     return some(d.j("press", press.done()).done())
+}
+
+// --- Dragging (docs/weft-spec.md, "Dragging") ---
+
+// The most children a sortable box sorts.
+pub const SORTED_MOST: usize = 500
+
+// The group a box's `drop="card"` takes what's dragged from, or none for a box
+// that takes files (`drop` alone).
+fn drop_group(el: Json) -> String? {
+    let v = a_json(el, "drop") else return none
+    let s = v.as_str() else return none
+    let g = s.trim().copy()
+    return if g.len() > 0 { some(g) } else { none }
+}
+
+// Whether `g` is a group's name: letters, digits, `-` and `_`, 40 at most.
+fn group_name(g: String) -> bool {
+    if g.len() == 0 or g.len() > 40 { return false }
+    for r in g.runes() {
+        if not ((r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '-' or r == '_') { return false }
+    }
+    return true
+}
+
+// The node `given` with what dragging it, or onto it, does: a box's `sort`, whose
+// children are dragged into a new order; a node's `drag`, which can be dropped on
+// a box of its group; and a box's `drop` of a group, `grouped`.
+fn with_drag(b: mut B, el: Json, name: String, given: Json, grouped: String?) -> Json {
+    var built = given.copy()
+    let a_box = listed(BOXES, name.copy()) and name != "view" and name != "form" and (built.get(String("t")) ?? Json.Null).as_str() == some(String("box"))
+    if flag(el.copy(), "sortable") {
+        if not a_box {
+            b.problem(el.copy(), String("sortable goes on a box whose children are dragged into a new order: <col sortable onSort=\{(s) => move(state.todos, s.from, s.to)\}>"))
+        } else if let sorted = sortable_of(mut b, el.copy(), built.copy()) {
+            built = sorted
+        }
+    }
+    // `drag=""`, from a component whose cards don't move, is none.
+    if has(el.copy(), "drag") and a_json(el.copy(), "drag") != some(Json.Str(String())) {
+        let g = (a_str(el.copy(), "drag") ?? String()).trim().copy()
+        if name == "view" {
+            b.problem(el.copy(), String("drag goes on what's dragged in the view, not the <view>"))
+        } else if not group_name(g.copy()) {
+            b.problem(el.copy(), String("drag names the group it's dropped in, as drag=\"card\", with a box that takes it, <col drop=\"card\">"))
+        } else {
+            b.drags += 1
+            var v = a_json(el.copy(), "value") ?? Json.Null
+            if v.get(String("$expr")) != none { v = Json.Null }
+            built = set_field(built, "drag", Obj.new().s("group", g).j("value", v).done())
+        }
+    }
+    if let g = grouped {
+        if not a_box {
+            b.problem(el.copy(), "drop=\"{g}\" goes on a box that takes what's dragged with drag=\"{g}\": <col drop=\"{g}\">")
+        } else if not group_name(g.copy()) {
+            b.problem(el.copy(), "drop=\"{g}\" isn't a group's name: letters, digits, - and _, as drop=\"card\"")
+        } else if let d = group_drop_of(mut b, el.copy(), g) {
+            b.drags += 1
+            built = set_field(built, "drop", d)
+        }
+    }
+    return built
+}
+
+// A box's `drop` of a group: what hears what's dropped on it, its script's
+// onDrop, or the action it does, `{drag.…}` in its value put in by the instance
+// from what was dropped; a component's, as Kanban's, does its action in a view
+// with a script too.
+fn group_drop_of(b: mut B, el: Json, group: String) -> Json? {
+    let d = Obj.new().s("group", group)
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onDrop"]) { return some(d.s("on", h).done()) }
+    } else if has(el.copy(), "onDrop") {
+        b.problem(el.copy(), String("onDrop needs logic: put the view in a <script>, or do an action with what's dropped, action=\"rows\" value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": \"\{drag.id\}\"\}\}\}"))
+        return none
+    }
+    let action = a_str(el.copy(), "action") ?? String()
+    if action != "rows" and action != "agent" {
+        let how = if b.logic { "hears what's dropped on it with onDrop=\{(v) => …\}, v the dragged element's value, or does" } else { "without a script does" }
+        b.problem(el.copy(), "a drop {how} action=\"rows\" or action=\"agent\" with what's dropped on it, its value's \{drag.id\} the dragged element's")
+        return none
+    }
+    let value = a_json(el.copy(), "value") ?? Json.Null
+    if action == "rows" and (value.get(String("table")) ?? Json.Null).as_str() == none {
+        b.problem(el.copy(), String("action=\"rows\" takes value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": \"\{drag.id\}\"\}\}\}"))
+        return none
+    }
+    b.uses(el.copy(), action.copy())
+    return some(d.j("press", Obj.new().s("action", action).j("value", value).done()).done())
+}
+
+// A sortable box's `sort`: `{on, keys?}` with logic, its children's keys where
+// they have them, or `{write: {table, field}, rows}` without, the row each
+// child is, which then gets a key of its own so it keeps its id as it moves.
+fn sortable_of(b: mut B, el: Json, built: Json) -> Json? {
+    let kids = if let Json.Array(ks) = built.get(String("c")) ?? Json.Null { ks } else { List<Json>() }
+    if kids.len() > SORTED_MOST {
+        b.problem(el.copy(), "a sortable box sorts {SORTED_MOST} children at most")
+        return none
+    }
+    if b.logic {
+        let h = handler_of(el.copy(), ["onSort"]) else {
+            b.problem(el.copy(), String("sortable hears the new order with onSort=\{(s) => move(state.todos, s.from, s.to)\}"))
+            return none
+        }
+        b.drags += 1
+        var sort = Obj.new().s("on", h)
+        var keys = List<Json>()
+        var any = false
+        for k in kids {
+            let key = k.get(String("_key")) ?? Json.Null
+            if key != Json.Null { any = true }
+            keys.push(key)
+        }
+        if any { sort = sort.j("keys", Json.Array(keys)) }
+        return some(set_field(built, "sort", sort.done()))
+    }
+    if has(el.copy(), "onSort") {
+        b.problem(el.copy(), String("onSort needs logic: put the view in a <script>, or write the order to a table with sortable=\"tasks.order\""))
+        return none
+    }
+    let said = (a_str(el.copy(), "sortable") ?? String()).trim().copy()
+    let parts = said.split(".")
+    let shape = String("a sortable without a script writes its order to a table, as sortable=\"tasks.order\": a <data name=\"tasks\" table=\"…\" write /> and the field it's ordered by")
+    if parts.len() != 2 or parts[0].trim().len() == 0 or parts[1].trim().len() == 0 {
+        b.problem(el.copy(), shape)
+        return none
+    }
+    let data_name = parts[0].trim().copy()
+    let field = parts[1].trim().copy()
+    let bind = found(b.binds.copy(), data_name.copy()) else {
+        b.problem(el.copy(), "sortable=\"{said}\": there's no <data name=\"{data_name}\"> bound to a table. {shape}")
+        return none
+    }
+    let bound = (bind.get(String("table")) ?? Json.Null).as_str() else {
+        b.problem(el.copy(), "sortable=\"{said}\": {data_name} isn't bound to a table. {shape}")
+        return none
+    }
+    if bind.get(String("write")) != some(Json.Bool(true)) {
+        b.problem(el.copy(), "sortable=\"{said}\" writes {bound}, which its <data name=\"{data_name}\"> needs write for")
+        return none
+    }
+    if field == "id" {
+        b.problem(el.copy(), String("sortable writes the field the rows are ordered by, which can't be id"))
+        return none
+    }
+    var rows = List<Json>()
+    var placed = List<Json>()
+    for k in kids {
+        let row = k.get(String("_row")) ?? Json.Null
+        if row == Json.Null {
+            b.problem(el.copy(), "each child of a sortable that writes {bound} is one of its rows, made with each: <row each=\"{data_name}\">…</row> in a component")
+            return none
+        }
+        rows.push(row.copy())
+        let words = if let s = row.as_str() { s } else { "{row}" }
+        placed.push(if k.get(String("_key")) == none { set_field(k.copy(), "_key", Json.Str("{data_name}-{words}")) } else { k.copy() })
+    }
+    b.drags += 1
+    b.uses(el.copy(), String("rows"))
+    let sort = Obj.new().j("write", Obj.new().s("table", bound).s("field", field).done()).j("rows", Json.Array(rows)).done()
+    return some(set_field(set_field(built, "c", Json.Array(placed)), "sort", sort))
 }
 
 // --- Particles (docs/weft-spec.md, "Particles") ---
@@ -3347,6 +3524,14 @@ fn month_name(text: String) -> String {
 }
 
 // Text with each `{…}` worked out.
+// Whether `expr` names what's dragged (`drag`, `drag.id`) where the component
+// has no prop of that name.
+fn drag_placeholder(expr: String, env: Json) -> bool {
+    let e = expr.trim().copy()
+    if e != "drag" and not e.starts_with("drag.") { return false }
+    return env.get(String("drag")) == none
+}
+
 fn interpolate(text: String, env: Json) -> String {
     var out = String()
     var rest = text.copy()
@@ -3354,7 +3539,10 @@ fn interpolate(text: String, env: Json) -> String {
         let open = rest.find("\{") else break
         let close = rest[open..].find("\}") else break
         out.push_str(rest[..open])
-        out.push_str(words_of(eval(rest[open + 1..open + close], env.copy())))
+        let expr = rest[open + 1..open + close].copy()
+        // What's dragged onto a drop is put in by the instance when it's let go
+        // there (docs/weft-spec.md, "Dragging"), so a component keeps it as it is.
+        if drag_placeholder(expr.copy(), env.copy()) { out.push_str("\{{expr}\}") } else { out.push_str(words_of(eval(expr, env.copy()))) }
         rest = rest[open + close + 1..]
     }
     out.push_str(rest)
@@ -3411,8 +3599,11 @@ fn substitute(node_: Json, env: Json, slots: Json, mark: String) -> List<Json> {
             e.insert(named.copy(), it)
             if place.len() > 0 { e.insert(place.copy(), Json.Int(i64.saturate(f64.nearest(i)))) }
             let one = set_field(node_.copy(), "a", without_key(without_key(a.copy(), "each"), "as"))
+            // A row's element knows its row, which a sortable that writes its
+            // table moves (docs/weft-spec.md, "Dragging").
+            let row = item.get(String("id")) ?? Json.Null
             for n in substitute(one, Json.Object(e), slots.copy(), mark.copy()) {
-                out.push(n.copy())
+                out.push(if row != Json.Null and n.get(String("el")) != none { set_field(n, "_row", row.copy()) } else { n.copy() })
             }
         }
         return out
@@ -3459,6 +3650,7 @@ fn filled_json(v: Json, env: Json) -> Json {
     match v {
         Json.Str(s) => {
             if s.starts_with("\{") and s.ends_with("\}") and s[1..].find("\{") == none {
+                if drag_placeholder(s[1..s.len() - 1].copy(), env.copy()) { return Json.Str(s.copy()) }
                 let got = eval(s[1..s.len() - 1], env)
                 return if got == Json.Null { Json.Str(String()) } else { got }
             }
@@ -3838,7 +4030,7 @@ fn finish_in(n: Json, next: mut i64, depth: usize, b: mut B, prefix: String) -> 
     let stagger = ((n.get(String("s")) ?? Json.Null).get(String("stagger")) ?? Json.Null).as_f64() ?? 0.0
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
-            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" or k == "_key" { continue }
+            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" or k == "_key" or k == "_row" { continue }
             if k == "c" {
                 var kids = List<Json>()
                 if let Json.Array(xs) = v.copy() {
@@ -4178,9 +4370,9 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
     // A view with what an older app can't draw (Weft 2's drawings, particles,
-    // a file field or a drop box, audio or video, menus or sheets) is Weft 2's, which such an app
+    // a file field or a drop box, audio or video, menus or sheets, dragging) is Weft 2's, which such an app
     // shows as its picture.
-    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus or b.drags > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
     if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
@@ -4751,7 +4943,89 @@ fn a_kanban_moves_its_cards_through_its_table() {
     let t = "{b.view}"
     assert(t.contains("Buy wood") and t.contains("Ola"), t)
     // Its card moves to the column it isn't in, by its id, a number still.
-    assert(t.contains(#""value":{"table":"tasks","set":{"state":"done"},"where":{"id":4}}"#) and not t.contains(#""set":{"state":"todo"}"#), t)
+    assert(t.contains(#""value":{"table":"tasks","set":{"state":"done"},"where":{"id":4}}"#) and not t.contains(#""set":{"state":"todo"},"where":{"id":4}"#), t)
+    // Its cards drag between its columns, each keeping its id, and each column
+    // writes the card dropped on it, which the instance names.
+    assert(t.contains(#""id":"kcard-4""#) and t.contains(#""drag":{"group":"card","value":{"id":4}}"#), t)
+    assert(t.contains(#""drop":{"group":"card","press":{"action":"rows","value":{"table":"tasks","set":{"state":"done"},"where":{"id":"{drag.id}"}}}}"#), t)
+    assert(at_path(b.view.copy(), "/v") == Json.Int(2), t)
+    // Without a table to write, nothing drags.
+    let still = build(String(#"<view><Kanban data="t" status="state" columns="todo done" title="task" /></view>"#), Json.Null, rows)
+    assert(still.problems.len() == 0, "{still.problems}")
+    assert(not "{still.view}".contains("\"drag\"") and not "{still.view}".contains("\"drop\""), "{still.view}")
+}
+
+@test
+fn a_sortable_hears_its_new_order_in_its_script() {
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    var kids = List<Json>()
+    for k in ["wool", "boots"] {
+        kids.push(Obj.new().s("el", String("row")).j("a", Obj.new().s("key", String(k)).done()).j("k", Json.Array([Obj.new().s("text", String(k)).done()])).done())
+    }
+    let list = Obj.new().s("el", String("col")).j("a", Obj.new().b("sortable", true).j("onSort", Obj.new().s("$h", String("h0")).done()).done()).j("k", Json.Array(kids)).done()
+    let card = Obj.new().s("el", String("box")).j("a", Obj.new().s("drag", String("card")).j("value", Obj.new().i("id", 7).done()).done()).j("k", Json.Array([Obj.new().s("text", String("Boat")).done()])).done()
+    let column = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).j("onDrop", Obj.new().s("$h", String("h1")).done()).done()).j("k", Json.Array([card])).done()
+    let b = build_drawn(source.copy(), Json.Array([list, column]), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""sort":{"on":"h0","keys":["wool","boots"]}"#) and t.contains(#""id":"kwool""#), t)
+    assert(t.contains(#""drag":{"group":"card","value":{"id":7}}"#) and t.contains(#""drop":{"group":"card","on":"h1"}"#), t)
+    assert(at_path(b.view.copy(), "/v") == Json.Int(2), t)
+    // Each needs what hears it, and a group's name.
+    let deaf = Obj.new().s("el", String("col")).j("a", Obj.new().b("sortable", true).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), deaf, Json.Null, Json.Null).problems.any(|p| p.contains("onSort")))
+    let unheard = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), unheard, Json.Null, Json.Null).problems.any(|p| p.contains("onDrop")))
+    let odd = Obj.new().s("el", String("box")).j("a", Obj.new().s("drag", String("a card")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source, odd, Json.Null, Json.Null).problems.any(|p| p.contains("drag names the group")))
+    // A drop that does an action, as Kanban's does, does it in a view with a script
+    // too, and isn't a press as well.
+    let value = Obj.new().s("table", String("todo")).j("where", Obj.new().s("id", String(#"{drag.id}"#)).done()).done()
+    let acting = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).s("action", String("rows")).j("value", value).done()).j("k", Json.Array(List<Json>())).done()
+    let scripted = String("<view actions=\"rows\"><data name=\"tasks\" table=\"todo\" write /><script>export default function View() \{\}</script></view>")
+    let k = build_drawn(scripted, acting, Json.Null, Json.Null)
+    let kt = "{k.view}"
+    assert(k.problems.len() == 0, "{k.problems}")
+    assert(kt.contains(#""drop":{"group":"card","press":{"action":"rows""#) and kt.split("\"press\"").len() == 2, kt)
+}
+
+@test
+fn a_sortable_without_a_script_writes_its_table() {
+    let src = String(#"
+<view actions="rows"><data name="tasks" table="todo" order="order" write />
+<component name="Todos" props="data"><col sortable="tasks.order" class="gap-1"><row each="data" class="p-2">{item.task}</row></col></component>
+<Todos data="tasks" /></view>
+"#)
+    let rows = Obj.new().j("tasks", Json.Array([Obj.new().i("id", 3).s("task", String("Wool")).i("order", 0).done(), Obj.new().i("id", 5).s("task", String("Boots")).i("order", 1).done()])).done()
+    let b = build(src.copy(), Json.Null, rows.copy())
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""sort":{"write":{"table":"todo","field":"order"},"rows":[3,5]}"#), t)
+    // Each row keeps its id however it's moved.
+    assert(t.contains(#""id":"ktasks-3""#) and t.contains(#""id":"ktasks-5""#), t)
+    // It needs write, a table, the rows action, and a row in each child.
+    let read_only = build(src.replace(" write />", " />"), Json.Null, rows.copy())
+    assert(read_only.problems.any(|p| p.contains("needs write")), "{read_only.problems}")
+    let undeclared = build(src.replace(#" actions="rows""#, #" actions="reply""#), Json.Null, rows.copy())
+    assert(undeclared.problems.any(|p| p.contains("uses rows")), "{undeclared.problems}")
+    let unnamed = build(String(#"<view actions="rows"><col sortable="nope.order"><row>a</row></col></view>"#), Json.Null, Json.Null)
+    assert(unnamed.problems.any(|p| p.contains("no <data name=\"nope\">")), "{unnamed.problems}")
+    let plain = build(String(#"<view actions="rows"><data name="tasks" table="todo" write /><col sortable="tasks.order"><row>a</row></col></view>"#), Json.Null, rows)
+    assert(plain.problems.any(|p| p.contains("each child of a sortable")), "{plain.problems}")
+}
+
+@test
+fn a_drop_without_a_script_does_its_action() {
+    let src = String(#"<view actions="rows"><data name="tasks" table="todo" write /><col drop="card" action="rows" value={{"table": "todo", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}><text>Done</text></col><box drag="card" value={{"id": 4}}>Boat</box></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""drop":{"group":"card","press":{"action":"rows","value":{"table":"todo","set":{"state":"done"},"where":{"id":"{drag.id}"}}}}"#) and not t.contains(#""press":{"action":"rows","value":{"table":"todo","set":{"state":"done"},"where":{"id":"{drag.id}"}}},"#), t)
+    let mute = build(String(#"<view><col drop="card"><text>Done</text></col></view>"#), Json.Null, Json.Null)
+    assert(mute.problems.any(|p| p.contains("action=\"rows\" or action=\"agent\"")), "{mute.problems}")
+    // A box that takes files still does.
+    let files = build(String(#"<view actions="agent"><box drop accept=".csv" action="agent" value="the export">Drop</box></view>"#), Json.Null, Json.Null)
+    assert(files.problems.len() == 0 and "{files.view}".contains(#""drop":{"accept":".csv""#), "{files.problems}")
 }
 
 @test

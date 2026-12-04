@@ -174,6 +174,15 @@ const GROCERIES: str = #"
 </view>
 "#
 
+const TRIP: str = #"
+<view id="trip" title="Trip" actions="rows">
+  <data name="tasks" table="trip" order="order" write />
+  <component name="Order" props="data"><col sortable="tasks.order" class="gap-1"><row each="data">{item.task}</row></col></component>
+  <Order data="tasks" />
+  <Kanban data="tasks" status="state" columns="todo done" title="task" />
+</view>
+"#
+
 const LIST: str = #"
 <view id="list">
 <script>
@@ -278,6 +287,43 @@ fn run(i: Instance) ! Error {
     try see(now == "Bread 3 true; Eggs null null", "the table has what the person changed", now)
     let drawn = try changed_to(mut app, "groceries", "Eggs", 20000)
     try see(not "{at(drawn, "tree")}".contains("Milk"), "and the view is drawn again with it", String())
+
+    // --- Dragging without a script writes the table (docs/weft-spec.md, "Dragging") ---
+    _ = try say(mut app, chat.copy(), "m_8", String(#"/mcp create_table {"table":"trip","description":"A trip's tasks: task, state, order."}"#))
+    let tasks = Json.Array([Obj.new().s("task", String("Wood")).s("state", String("todo")).i("order", 0).done(), Obj.new().s("task", String("Boat")).s("state", String("todo")).i("order", 1).done()])
+    _ = try app.cmd("q_13", "table.write", Obj.new().s("table", String("trip")).j("rows", tasks).done())
+    let trip_shown = try show(mut app, chat.copy(), "m_9", TRIP)
+    let trip_message = str_at(trip_shown.copy(), "id") ?? String()
+    let trip = at(view_in(trip_shown.copy(), "trip"), "tree")
+    var trip_nodes = List<Json>()
+    nodes(trip.copy(), mut trip_nodes)
+    var sortable = String()
+    var done_drop = String()
+    var boat = String()
+    for n in trip_nodes {
+        let id = str_at(n.copy(), "id") ?? String()
+        if at(n.copy(), "sort") != Json.Null { sortable = id.copy() }
+        if "{at(n.copy(), "drop")}".contains(#""state":"done""#) { done_drop = id.copy() }
+        if at(n.copy(), "drag") != Json.Null and "{n}".contains("Boat") { boat = id.copy() }
+    }
+    try see(sortable.len() > 0 and done_drop.len() > 0 and boat.len() > 0, "the sortable, the done column's drop and the boat's card are in the tree", "{trip}")
+    let sorted = try app.cmd("q_14", "view.action", Obj.new().s("message", trip_message.copy()).s("view", String("trip")).s("action", String("rows")).s("node", sortable.copy()).j("value", Obj.new().i("from", 1).i("to", 0).done()).done())
+    try see(int_at(at(sorted.copy(), "value"), "changed") == some(2), "a sortable's children moved write the order of the two rows that moved", "{sorted}")
+    let far = try app.cmd("q_15", "view.action", Obj.new().s("message", trip_message.copy()).s("view", String("trip")).s("action", String("rows")).s("node", sortable).j("value", Obj.new().i("from", 0).i("to", 9).done()).done())
+    try see(str_at(at(far.copy(), "error"), "code") == some(String("bad_request")), "a place it doesn't have is refused", "{far}")
+    let dropped = try app.cmd("q_16", "view.action", Obj.new().s("message", trip_message.copy()).s("view", String("trip")).s("action", String("rows")).s("node", done_drop.copy()).j("value", Obj.new().s("drag", boat).done()).done())
+    try see(int_at(at(dropped.copy(), "value"), "changed") == some(1), "a card dropped on a column writes that column's state to the card's row", "{dropped}")
+    let stray = try app.cmd("q_17", "view.action", Obj.new().s("message", trip_message).s("view", String("trip")).s("action", String("rows")).s("node", done_drop).j("value", Obj.new().s("drag", String("n0")).done()).done())
+    try see(str_at(at(stray.copy(), "error"), "code") == some(String("bad_request")), "something that doesn't drag in that group is refused", "{stray}")
+    let trip_rows = try app.cmd("q_18", "table.rows", Obj.new().s("table", String("trip")).done())
+    var trip_said = List<String>()
+    if let Json.Array(xs) = at(at(trip_rows, "value"), "rows") {
+        for r in xs {
+            let d = at(r, "data")
+            trip_said.push("{str_at(d.copy(), "task") ?? String()} {str_at(d.copy(), "state") ?? String()} {at(d, "order")}")
+        }
+    }
+    try see(trip_said.join("; ") == "Wood todo 1; Boat done 0", "the table has the new order and the card's new state", trip_said.join("; "))
 
     // --- With logic: onSubmit is checked too, and onEdit hears each change ---
     let listed = try show(mut app, chat.copy(), "m_7", LIST)

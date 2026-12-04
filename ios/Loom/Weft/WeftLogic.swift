@@ -264,6 +264,17 @@ final class WeftUi {
     var shutSheets: Set<String> = []
     /// A menu item asking first: the node its menu is on, and the item.
     var confirming: (node: String, entry: WEntry)?
+    /// What's lifted now and how far the finger moved it (WeftDrag.swift); a let-go's new
+    /// order of a sortable box's children and a node dropped on a box, each with the turn
+    /// of the tree and when, until a tree comes.
+    var lift: WLift?
+    var liftMove: CGSize = .zero
+    var held: (box: String, order: [String], turn: Int, at: Date)?
+    var faded: (id: String, turn: Int, at: Date)?
+    /// Where each node that can be lifted, and each box that takes what's dragged, is in
+    /// the view; and what each such box takes, by its id.
+    @ObservationIgnored var spots: [String: CGRect] = [:]
+    @ObservationIgnored var drops: [String: WTakes] = [:]
 
     /// What each field's tree said last, as words, so a change from the instance shows.
     @ObservationIgnored var seen: [String: String] = [:]

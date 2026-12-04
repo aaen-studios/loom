@@ -698,6 +698,35 @@ A view can have menus, as the app's own are, and sheets over the chat for what d
 - **Its top is loom's.** A sheet's top row is the agent's picture and the view's title, which the view can't draw over, and its ×. Escape, × and a press around it close it. When loom asks the person something (a tool's approval, a device's ask, its own popup), the sheets open close.
 - **Weft 2.** A view with a menu or a sheet is Weft 2's, and an older app draws its picture.
 
+## Dragging
+
+The person can drag a view's things into a new order, and from one place to another: a to-do list by priority, a Kanban board's cards, a playlist, a trip's days.
+
+```tsx
+<col sortable onSort={({ from, to }) => move(state.todos, from, to)}>
+  {state.todos.map((t) => <row key={t.id} class="layout">…</row>)}
+</col>
+
+<col drop="card" onDrop={(v) => (cardOf(v.id).status = "done")}>…</col>
+<box drag="card" value={{ id: c.id }}>…</box>
+```
+
+Without a script, bound to a table with `write`:
+
+```html
+<component name="Todos" props="data">
+  <col sortable="tasks.order"><row each="data">{item.task}</row></col>
+</component>
+<col drop="card" action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}>…</col>
+```
+
+- **`sortable`** lets a box's children be dragged into a new order. The app lifts the one dragged and the others ease aside to make room as it moves, with nothing sent until it's let go. Then `onSort` hears `{from, to, key}`, the places it moved from and to, from 0, and the moved child's `key` where it has one; or, with `sortable="tasks.order"`, the table `tasks` binds has `order` set to the place each row takes, the places those rows had handed out again in the new order, so rows the view leaves out keep theirs (from 0 where they didn't each have their own whole number), for the rows whose place changed. Each child of a sortable that writes its table is one of its rows, made with `each` in a component, and keeps its id as it moves.
+- **`drag`** (a group's name) and `value` make an element draggable to a box with **`drop`** of the same group, which lights while it's over it. Letting go there sends `onDrop` the dragged element's `value`, or, without a script, does the box's `action` (`rows` or `agent`) with its `value`, `{drag.id}` in it put in by the instance from the dragged element's (a string that's only `"{drag.id}"` is the value itself, a number staying a number). A group is letters, digits, `-` and `_`. `drop` with no group takes files ([Files](#files)).
+- **How it looks.** The lifted element is drawn at the pointer, a little larger, with a shadow; in a sortable, the others ease aside to open its gap, and dragged elsewhere, it stays where it was, faded. A drop it's over lights in the agent's colour, as a box that takes files does under one ([weft-ir.md, "Dragging"](weft-ir.md#dragging)).
+- **Each app does the drag itself**, at the display's rate: the desktop with a press and a move, as its sidebar's rows; the iPhone with a long press, with a tap of haptics; the web with pointers. A drag doesn't scroll the chat, but it scrolls a `scroll` when it nears that scroll's edge. Escape puts it back. An element's own press still works when it isn't moved.
+- **The instance decides.** A drop names what was dropped by its node's id, and the instance checks it's in the drop's group and puts in its value; a sort names its places, and the instance writes the rows. A view's other devices see it once it's written, or once its script draws.
+- **Weft 2.** A view with `sortable`, `drag` or a `drop` of a group is Weft 2's, and an older app draws its picture.
+
 ## Components and templates
 
 ### Components
@@ -1067,7 +1096,7 @@ The person's answer is one message, a line a field ("From: Oslo"), and the agent
 </view>
 ```
 
-Each card has a button for each other column, and a press is the view's `rows` action, `{table: "trip_tasks", where: {id}, set: {state}}`, which the person's other devices see at once. An agent that writes the table moves the cards too. Moving them with a drag on the desktop and a long press on the iPhone waits for components with logic.
+Each card drags to another column, and has a button for each other column for the keyboard. A drop or a press is the view's `rows` action, `{table: "trip_tasks", where: {id}, set: {state}}`, which the person's other devices see at once. An agent that writes the table moves the cards too.
 
 ### 8. dashboard: live sales with filters
 
