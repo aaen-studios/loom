@@ -834,11 +834,11 @@ fn find_release_build(api: mut Api, app: String, version: String, number: String
 fn words(api: mut Api, version: String, target: String, first: bool) ! Error {
     var a = Obj.new()
     for (field, file) in [("description", "description.txt"), ("keywords", "keywords.txt"), ("promotionalText", "promotional.txt"), ("supportUrl", "support-url.txt"), ("marketingUrl", "marketing-url.txt")] {
-        let text = (try fs.read_text("{STORE}/{file}")) ?? String()
-        if text.trim().len() > 0 { a = a.s(field, text.trim()) }
+        let text = try store_text(file)
+        if text.len() > 0 { a = a.s(field, text) }
     }
     if not first {
-        let notes = (try fs.read_text("release-notes/{target}.md")) ?? String()
+        let notes = try text_if_there("release-notes/{target}.md")
         let whats_new = clip(plain_notes(notes), NOTES_MAX)
         if whats_new.len() > 0 { a = a.s("whatsNew", whats_new) }
     }
@@ -951,9 +951,16 @@ fn review_notes(r: Review) -> String {
     return "loom needs a loom instance to sign in to, which people run themselves. This one is for review.\n\nTo sign in: open the app, choose Sign in with a password, and enter\nServer: {r.demo_server}\nUsername: {r.demo_user}\nPassword: the one in the demo account's password field.\n\nThen open an agent from the list and write to it."
 }
 
-/// The text of `file` in ios/store/, trimmed.
+/// The text of `file` in ios/store/, trimmed, or "" when there's no such file.
 fn store_text(file: str) -> String ! Error {
-    return ((try fs.read_text("{STORE}/{file}")) ?? String()).trim()
+    return (try text_if_there("{STORE}/{file}")).trim()
+}
+
+/// The text of the file at `path`, or "" when there's no file there. fs.read_text fails on
+/// a missing file before `??` is reached, so it's checked first.
+fn text_if_there(path: String) -> String ! Error {
+    if not fs.exists(path.copy()) { return String() }
+    return (try fs.read_text(path)) ?? String()
 }
 
 fn beta(version: String, number: String, notes: String) ! Error {
@@ -1199,6 +1206,19 @@ fn beta_review_needs_every_field_and_says_which_are_missing() {
     match review_from(String()) {
         ok(_) => panic("took no review"),
         err(e) => assert(e.contains("isn't set")),
+    }
+}
+
+@test
+fn a_store_file_that_isnt_there_is_empty() {
+    // As promotional.txt, which the App Store version's words read, isn't in ios/store/.
+    match store_text("no-such-file.txt") {
+        ok(t) => assert(t == ""),
+        err(e) => panic("a missing store file failed: {e}"),
+    }
+    match store_text("keywords.txt") {
+        ok(t) => assert(t.len() > 0 and t == t.trim()),
+        err(e) => panic("{e}"),
     }
 }
 
