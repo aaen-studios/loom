@@ -2710,6 +2710,22 @@ ACTA_KEY=secret:ACTA_KEY",
                     .pointer("/args/text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                // On Wayland through wl-copy, which takes the clipboard whatever app the
+                // person is in: GPUI takes it only while a window of loom's has the
+                // pointer or the keys (`shell::wayland_copy`).
+                #[cfg(target_os = "linux")]
+                if let Some(copying) = shell::wayland_copy(text) {
+                    let (tx, call) = (self.device_tx.clone(), call.clone());
+                    std::thread::spawn(move || {
+                        let (ok, output) = match copying.done() {
+                            Ok(()) => (true, "Copied.".to_string()),
+                            Err(e) => (false, format!("The clipboard couldn't be written: {e}")),
+                        };
+                        let _ = tx.send(serde_json::json!({"t": "device.answer", "call": call, "ok": ok, "output": output}));
+                        crate::wake::wake();
+                    });
+                    return;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
                 self.send(answer(true, "Copied."));
             }
