@@ -76,6 +76,7 @@ fn find_words(screen: Screen) -> &'static str {
         Screen::Skills => "Find a skill",
         Screen::Routines => "Find a routine",
         Screen::Installed => "Find a server",
+        Screen::ChatApps => "Find a channel",
         _ => "Find",
     }
 }
@@ -201,6 +202,7 @@ impl Loom {
                 }
             }
             Screen::Secrets => self.ready_secrets(window, cx),
+            Screen::ChatApps => self.ready_chat_apps(window, cx),
             _ => {}
         }
     }
@@ -222,6 +224,10 @@ impl Loom {
             Some(Screen::Installed) => {
                 self.model.spools.picked = None;
                 self.mcp_open = None;
+            }
+            Some(Screen::ChatApps) => {
+                self.model.chat.pick = crate::model::chat::Pick::Nothing;
+                self.model.chat.menu = None;
             }
             _ => {}
         }

@@ -1,24 +1,37 @@
+module scripts.notes
+
 // Every release's notes, for What's new (PLAN.md, "What's new"): for each release tag
 // `vX.Y.Z`, release-notes/X.Y.Z.md where there is one, and the tag's message otherwise,
 // with when the tag was made, newest first, into server/release_notes.calx, which the
 // server carries. The release runs it before it builds, with the tags fetched, so a
 // release carries its own notes and every one before it with nothing done by hand.
+// The people the notes credit (shared/credits.calx) go in with their GitHub pictures,
+// fetched once and kept in the module after that, for Thanks.
 //
 //     calx scripts/notes.calx           writes server/release_notes.calx from the tags here
 //     calx scripts/notes.calx --check   fails when it isn't what the tags here make
 //     calx scripts/notes.calx --has 0.6.0
 //                                       writes it, and fails unless release 0.6.0's tag is
 //                                       among the tags, as a release's build needs
+//     calx scripts/notes.calx --github 0.6.0
+//                                       prints release 0.6.0's notes as its page on GitHub
+//                                       has them: its credits as GitHub draws them, and Thanks
 //
 // Run it from the repository's root.
+import std.bytes.{base64}
 import std.env.{args}
 import std.fs
-import std.json.{Json}
+import std.http.{fetch}
+import std.json.{Json, parse}
 import std.process.{Command, exit}
+import shared.credits.{logins, render}
 
 const OUT: str = "server/release_notes.calx"
 /// Where a release's notes are kept when they're more than its tag says (release-notes/README.md).
 const FILES: str = "release-notes"
+/// How long fetching one person's picture may take, and how big it may be.
+const PICTURE_MS: u32 = 15000
+const PICTURE_MOST: usize = 262144
 
 /// A version as a release's tag has it: digits and dots, three parts, nothing after.
 fn plain_version(v: String) -> bool {
@@ -84,13 +97,81 @@ fn literal(text: String) -> String {
     return out
 }
 
+/// A Calx string literal's text, as `literal` wrote it.
+fn unliteral(lit: String) -> String {
+    var out = String()
+    var escaped = false
+    let inner = lit.trim().trim_prefix("\"").trim_suffix("\"").copy()
+    for c in inner.runes() {
+        if escaped {
+            if c == 'n' {
+                out.push('\n')
+            } else if c == 't' {
+                out.push('\t')
+            } else {
+                out.push(c)
+            }
+            escaped = false
+        } else if c == '\\' {
+            escaped = true
+        } else {
+            out.push(c)
+        }
+    }
+    return out
+}
+
+/// The pictures the module has now, by login, lowercase: the JSON object of its
+/// `AVATARS`, which is empty when it has none.
+fn kept_pictures() -> LinkedMap<String, String> {
+    var out = LinkedMap<String, String>()
+    let had = match fs.read_text(String(OUT)) {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+    let head = "pub const AVATARS: str = "
+    for line in had.split("\n") {
+        if not line.starts_with(head) { continue }
+        let kept = match parse(unliteral(line[head.len()..].copy())) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        if let Json.Object(m) = kept {
+            for (k, v) in m {
+                if let Json.Str(s) = v { out.insert(k.copy(), s.copy()) }
+            }
+        }
+    }
+    return out
+}
+
+/// A GitHub account's picture, 64 pixels square, as base64, or none when GitHub
+/// doesn't answer with one.
+fn picture_of(login: String) -> String? {
+    let resp = match fetch("https://github.com/{login}.png?size=64", PICTURE_MS) {
+        ok(r) => r,
+        err(e) => {
+            eprintln("notes: no picture for @{login}: {e}")
+            return none
+        },
+    }
+    let kind = resp.header(String("content-type")) ?? String()
+    if resp.status != 200 or not kind.starts_with("image/") or resp.body.len() == 0 or resp.body.len() > PICTURE_MOST {
+        eprintln("notes: no picture for @{login}: GitHub answered {resp.status} {kind}")
+        return none
+    }
+    return some(base64(resp.body))
+}
+
 /// The module: each release's version, date (Unix ms) and notes, as JSON, newest first,
-/// and the versions in it.
-fn module_text() -> (String, List<String>) ! Error {
+/// and the pictures of the people they credit; and the versions in it. With `fetching`,
+/// a person whose picture the module doesn't have yet has it fetched from GitHub.
+fn module_text(fetching: bool) -> (String, List<String>) ! Error {
     // Fields split by 0x1f and tags by 0x1e, which no message has.
     let said = try Command.new(String("git")).args([String("for-each-ref"), String("--sort=-v:refname"), String("--format=%(refname:short)%1f%(creatordate:unix)%1f%(contents)%1e"), String("refs/tags/v*")]).read()
     var list = List<Json>()
     var versions = List<String>()
+    var credited = List<String>()
     for record in said.split("\u{1e}") {
         let fields = record.trim_start().split("\u{1f}")
         if fields.len() < 3 { continue }
@@ -101,6 +182,9 @@ fn module_text() -> (String, List<String>) ! Error {
         let secs = i64.parse(fields[1].trim()) ?? 0
         var notes = try notes_of(fields[2].copy(), version.copy())
         if notes.len() == 0 { notes = "loom {version}" }
+        for login in logins(notes.copy()) {
+            if not credited.contains(login.copy()) { credited.push(login.copy()) }
+        }
         var m = LinkedMap<String, Json>()
         versions.push(version.copy())
         m.insert(String("version"), Json.Str(version))
@@ -108,13 +192,43 @@ fn module_text() -> (String, List<String>) ! Error {
         m.insert(String("notes"), Json.Str(notes))
         list.push(Json.Object(m))
     }
+    // Each credited person's picture: the one kept, or fetched once.
+    let kept = kept_pictures()
+    var pictures = LinkedMap<String, Json>()
+    credited.sort()
+    for login in credited {
+        if let p = kept.find(login.copy()) {
+            pictures.insert(login.copy(), Json.Str(p.copy()))
+        } else if fetching {
+            if let p = picture_of(login.copy()) { pictures.insert(login.copy(), Json.Str(p)) }
+        }
+    }
     let json = "{Json.Array(list)}"
-    return ("module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown. Made by `calx scripts/notes.calx` from the release tags and\n// release-notes/, which the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n", versions)
+    let avatars = "{Json.Object(pictures)}"
+    return ("module server.release_notes\n\n// Every release's notes, newest first: its version, when it was tagged (Unix ms) and\n// its notes, Markdown; and the GitHub pictures of the people they credit, by login,\n// lowercase, base64. Made by `calx scripts/notes.calx` from the release tags and\n// release-notes/, which the release runs before it builds. Don't change it by hand.\n\npub const NOTES: str = {literal(json)}\n\npub const AVATARS: str = {literal(avatars)}\n", versions)
+}
+
+/// A release's notes as its page on GitHub has them, from its file in release-notes/ or
+/// its tag's message, as written but for its credits (shared/credits.calx).
+fn github_notes(version: String) -> String ! Error {
+    let path = "{FILES}/{version}.md"
+    var text = String()
+    if fs.is_file(path.copy()) { text = try fs.read_text(path.copy()) ?? String() }
+    if text.trim().len() == 0 {
+        text = try Command.new(String("git")).args([String("tag"), String("-l"), String("--format=%(contents)"), "v{version}"]).read()
+    }
+    if text.trim().len() == 0 { text = "loom {version}" }
+    return render(text.replace("\r\n", "\n").trim().copy(), true).markdown
 }
 
 fn main() ! Error {
     let a = args()
-    let (text, versions) = try module_text()
+    if a.len() > 1 and a[0] == "--github" {
+        println(try github_notes(a[1].copy()))
+        return
+    }
+    let checking = a.len() > 0 and a[0] == "--check"
+    let (text, versions) = try module_text(not checking)
     if a.len() > 0 and a[0] == "--check" {
         let had = try fs.read_text(String(OUT)) ?? String()
         if had != text {

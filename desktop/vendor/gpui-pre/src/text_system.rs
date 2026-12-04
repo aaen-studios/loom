@@ -550,6 +550,27 @@ impl TextSystem {
             .rasterize_glyph(params, raster_bounds)
     }
 
+    /// loom: a glyph as pixels of one's own, for text drawn on the CPU: where its pixels go
+    /// from the glyph's origin, in device pixels, and its coverage, a byte a pixel, or for an
+    /// emoji its colours, four bytes a pixel in BGRA, not premultiplied.
+    pub fn glyph_pixels(
+        &self,
+        params: &RenderGlyphParams,
+    ) -> Result<(Bounds<DevicePixels>, Vec<u8>)> {
+        let bounds = self.raster_bounds(params)?;
+        if bounds.size.width.0 <= 0 || bounds.size.height.0 <= 0 {
+            return Ok((bounds, Vec::new()));
+        }
+        let (size, bytes) = self.platform_text_system.rasterize_glyph(params, bounds)?;
+        Ok((
+            Bounds {
+                origin: bounds.origin,
+                size,
+            },
+            bytes,
+        ))
+    }
+
     /// Returns the dilation level to use for a glyph painted in the given color.
     pub(crate) fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
         self.platform_text_system.glyph_dilation_for_color(color)

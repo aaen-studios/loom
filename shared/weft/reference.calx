@@ -69,13 +69,17 @@ pub const REFERENCE: str = ##"
 
 - `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`: as HTML's, with `colspan`, `rowspan`, `align`. Laid out by its columns as HTML lays one out.
 - `table data="name" columns="day total"`: rows from data, with `limit`, `order` and `sort` (sorts by a column when it's clicked); `sort` on a `th` sorts a hand-written table. `sticky` keeps its head in view in a `scroll`.
+- `edit` on a `table data="items"` lets your person change its cells, spreadsheet-like: every column, or those it names (`edit="item qty"`). `options={{"aisle": ["Fruit", "Dairy"]}}` makes a column a choice; true or false is a check box. `add` (or `add="Add an item"`) puts a row for a new one at the foot; `delete` puts a × on each row, and `confirm="Delete this item?"` asks first. Without logic each change writes the table its `<data … write />` binds. With logic, `onEdit={(row, field, value) => …}` and `onDelete={(row) => …}` hear them instead, `row` being the row from its `data` (null for the new one). See `gallery groceries`.
 
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`. `email`, `tel` and `url` get the phone's keyboard for each.
+- Dates are ISO whatever the app shows: `2026-12-19`, `14:30`, `2026-12-19T14:30`, `2026-12`, and so are `min` and `max`. `step` counts days, seconds (`step={900}` is quarter hours) or months. `<input type="date" range />` picks two days, its value `{from, to}`. See `gallery trip-dates`.
 - `textarea`: `name`, `value`, `rows`.
-- `select`, `option`: a choice from a list; `name`, `value`.
+- `select`, `option`: a choice from a list; `name`, `value`. `multiple` makes it check boxes, its value a list.
+- `radio`, `option`: a choice of one, as round marks one under the other; `name`, `value`.
+- Checks a form makes before it sends: `required`, `minlength`, `maxlength`, `pattern` (the whole value), `min`, `max`, `step`, and the type's own (an email, a phone number, a date). `error="Say if you're coming"` says what's wrong in your words. A form that fails sends nothing: your person sees the words under each wrong field, and you hear nothing. See `gallery rsvp`.
 - `toggle`: a switch; `name`, `on`.
 - `segmented`: a few choices side by side; `name`, `value`, `option`s.
 - `form`: fields sent together; `action` (`reply` or `agent`) and a `button type="submit"`.
@@ -86,7 +90,7 @@ pub const REFERENCE: str = ##"
 
 ### Refused
 
-`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
+`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` (use `sheet`) are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
 
 ## Classes
 
@@ -96,7 +100,7 @@ pub const REFERENCE: str = ##"
 - Colour tokens, which follow light and dark: surfaces `bg`, `side`, `raised`, `raised-2`, `hover`, `active`; lines `line`, `line-strong`; text `ink`, `ink-2`, `ink-3`; `button`, `button-ink`; `ok`, `bad`, `warn`, `accent`; the thread colours `periwinkle`, `mint`, `apricot`, `pink`, `sky`, `gold`, `lavender`, `grey`, `coral`, `moss`, `teal`, `plum`; `chart-1`…`chart-8`. After `bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, `from-`, `via-`, `to-`, `divide-`. `/N` sees through: `bg-accent/15`.
 - Tailwind's palette (`bg-emerald-500`), `black`, `white`, `transparent` and `bg-[#0f766e]` work too, the same in light and dark: pair them with `dark:`, or keep them off text.
 - Borders and effects: `border`, `border-2`, `border-t`…, `border-dashed`, `divide-x`, `divide-y`, `rounded`, `rounded-sm`…`rounded-3xl`, `rounded-full`, loom's own `rounded-card`, `rounded-button`, `rounded-chip`, `rounded-bubble`; `ring`, `shadow-sm`…`shadow-xl`, `opacity-…`, `blur-…`, `backdrop-blur…`, `bg-gradient-to-r` with `from-`, `via-`, `to-`, and `bg-radial`, `bg-conic`, `bg-conic-90` with the same, `bg-[conic-gradient(…)]`, `glow-accent` (a shadow with no offset), `grayscale`, `brightness-…`.
-- Motion: `rotate-N`, `scale-N`, `translate-x-…`, in 3D `rotate-y-12`, `rotate-x-N`, `translate-z-N`, `backface-hidden` under a box with `perspective-near` (or `dramatic`, `normal`, `midrange`, `distant`, `[800px]`), `transition`, `duration-…`, `ease-…`, `ease-spring`, `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-in fade-in slide-in-from-bottom-2 zoom-in-95`; keyframes of your own in `<view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}}}}>` and `animate-[breathe_3s_ease-in-out_infinite]`.
+- Motion: `rotate-N`, `scale-N`, `translate-x-…`, in 3D `rotate-y-12`, `rotate-x-N`, `translate-z-N`, `backface-hidden` under a box with `perspective-near` (or `dramatic`, `normal`, `midrange`, `distant`, `[800px]`), `hue-rotate-90`. `transition` eases every change, from a hover or from logic: `transition-transform`, `transition-all` (size too), `duration-…`, `delay-…`, `ease-…`, `ease-spring`, `ease-[spring(170,26)]`, `ease-[cubic-bezier(.15,.85,.25,1)]`; `layout` eases a move when what's around it changes. `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop`, `animate-float`, `animate-wiggle`, `animate-shake`, `animate-twinkle`, `animate-draw` (a drawing's stroke draws itself in). Entering: `animate-in fade-in slide-in-from-bottom-2 zoom-in-95 spin-in-12 blur-in delay-150`, and `stagger-80` on a box to bring its children in one after another; leaving: `animate-out fade-out slide-out-to-right-4 zoom-out-95 spin-out-12 blur-out`. Give each element in a list a `key` (`<row key={t.id}>`) so what moves or leaves is the one it was. Keyframes of your own in `<view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}}}}>` and `animate-[breathe_3s_ease-in-out_infinite]`; a frame animates `opacity`, `scale`, `rotate`, `translate`, `rx`, `ry`, `bg` (gradients too), `color`, `width`, `height`, `hue`, `blur` and, in a drawing, `draw`, `d`, `fill` and `stroke`.
 - Text: `text-xs` (12) `text-sm` (13) `text-base` (14) `text-lg` (16) `text-xl` (18) `text-2xl` (22) `text-3xl` (26) `text-4xl` (30) `text-5xl` (36) `text-6xl` (48), `text-[15px]`, `font-normal|medium|semibold|bold`, `font-mono`, `italic`, `underline`, `line-through`, `uppercase`, `capitalize`, `text-left|center|right`, `leading-…`, `tracking-…`, `tabular-nums`, `truncate`, `line-clamp-N`, `whitespace-nowrap`, `break-words`, `select-none`.
 - Variants: `hover:`, `pressed:` (or `active:`), `focus:`, `disabled:`, `selected:`, `checked:`, `open:`, `current:` (with `step`, [Sound](#sound)), `dark:`, `light:`, `group-hover:` (with `group`), and the view's own width: `sm:` (420 px), `md:` (600), `lg:` (800).
 - `style="…"` takes the CSS each class stands for: `display`, `flex*`, `gap`, `grid-template-columns`, `position`, `width`, `height`, `padding*`, `margin*`, `color`, `background*`, `border*`, `border-radius`, `box-shadow`, `opacity`, `transform`, `font-*`, `line-height`, `text-align`, and the rest Tailwind's classes cover. `var(--ink)` and the other tokens are colours.
@@ -120,15 +124,20 @@ pub const REFERENCE: str = ##"
 
 Effects on a part or a `g`: `filter="url(#id)"` of a `<filter>` with `feGaussianBlur` or `feDropShadow`, `style="filter: blur(2px)"`, `blur-…`, `shadow-…`, `glow-…`, and `mix-blend-mode` or `mix-blend-…` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus-lighter`, `difference`), which mixes with the drawing only. A `g` with effects is one layer.
 
+Parts and `g`s move as boxes do, about their own middle (or `origin-…`): `animate-spin`, `animate-[sway_3s_ease-in-out_infinite_alternate]`, `animate-in`, `rotate-…`, `transition`. Keyframes on a path also change its `d` (it morphs; give each shape as many subpaths, each closed with `Z` in all or none), `draw` (0 to 1 of its stroke) and its `fill` and `stroke`: `{"sway": {"100%": {"d": "M0 60 C40 30 80 90 120 60"}}}`. `animate-draw` draws a stroke in once. In 3D: `rotate-x-N`, `rotate-y-N`, `translate-z-N` and `backface-hidden` on parts, under `perspective-…` on the `svg`; groups turn inside groups, so a cube is faces in a spinning `g` (see `gallery cube`). Nothing is sorted by depth, so draw far parts first, or draw in lines. A drawing keeps a part's animation going as the view changes, so keep the `svg` and let its parts come and go for each to draw in when it comes. See `gallery orbit`, `gallery logo` and `gallery aurora`.
+
 ### canvas
 
-`<canvas class="w-full h-40" viewBox="0 0 200 100" draw={[{"op": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "accent"}, …]} />` draws from commands: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (`d`), `poly` (`points`), `text` (`text`, `size`, `anchor`), `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+`<canvas class="w-full h-40" viewBox="0 0 200 100" draw={[{"op": "circle", "cx": 50, "cy": 50, "r": 30, "fill": "accent"}, …]} />` draws from commands: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (`d`), `poly` (`points`), `text` (`text`, `size`, `anchor`), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
 
+- `image` (`file`, `x`, `y`, `w`, `h`): a picture, `file` anything an `img`'s `src` takes (a path in your folder, an https address, a `data:` picture or a loom file), kept as your person's file. It covers its box, or `sx`, `sy`, `sw`, `sh` (in the picture's pixels) stretch that part of it over the box (its own size where `w` and `h` are left out), for a sprite sheet. `flip` is `x`, `y` or `xy`; `"smooth": false` keeps pixels sharp; `alpha`;
+- `tiles` (`file`, `tw`, `th`, `cols`, `rows`, `cells`, and `x`, `y`, `w`, `h`, the tiles' own size when left out): a tile map from a tile set in one command, `tw` × `th` pixels a tile, numbered from its top left, row by row. `cells` is a tile number a cell, row by row (or a list of rows), −1 for none, up to 256 × 256. Sharp unless `"smooth": true`; `alpha`;
 - `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`, `r`): many shapes in one command, `fill` for all or `fills`, a colour each;
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, `palette`, `cells`: a character a cell, `0`–`9a`–`zA`–`Z-_` for the palette's colours, `.` for none; or `rgba` in base64), sharp unless `"smooth": true`;
-- `group` (`ops`), drawn as one layer.
+- `group` (`ops`), drawn as one layer; it moves with `class` (`"animate-spin"`, `"rotate-y-45"`) about `origin` (`[x, y]`, its middle unless given), named by `id`;
+- `draw` (0 to 1) on a shape with a stroke draws that much of it.
 
-Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command but `image` takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`…, with an object of fields last, and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`, and the pointer handlers get the `viewBox`'s space. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command).
+Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command but `image` and `tiles`, which take only `alpha`, takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`, `image(file, x, y, w, h)`, `tiles(file, {tw, th, cols, rows, cells})`…, with an object of fields last (`g.image("sprites/hero.png", x, y, 32, 32, {sx: frame * 16, sw: 16, sh: 16, flip: "x", smooth: false})`), and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`, and the pointer handlers get the `viewBox`'s space. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command) in `pixels` and `tiles`. See `gallery platformer`.
 
 ### particles
 
@@ -144,6 +153,93 @@ A view can make sound, once the person has pressed in it.
 - `sound="kick"` on a button plays it at once as it's pressed; `haptic="light"` taps on the iPhone (`light`, `medium`, `heavy`, `soft`, `rigid`, `select`, `success`, `warning`, `error`).
 - In logic, `play("kick", {volume, pitch, at})` and `stop("kick")`.
 - At most 32 sounds, 4 sequencers of 8 tracks of 64 steps.
+
+### Audio and video
+
+- `<audio src="loom:file/<sha256>" loop />` plays a sound file of your person's with loom's player: a play button, its waveform to scrub and the time. WAV, MP3, M4A or FLAC.
+- `<video src="clips/voss.mp4" poster="pictures/voss.jpg" loop />` plays a video, MP4, MOV or M4V, with a bar under its picture: play, a scrubber, the time, volume and full screen. Its picture is 16:9 unless a class gives another shape (`aspect-square`); `fit` is `contain`, `cover` or `fill`. `controls={false}` with `autoplay loop` is a picture that plays by itself, muted.
+- `src` is one of your person's files (`loom:file/<sha256>`) or a path in your folder or the shared folder, kept as their file when the view is shown; 64 MB at most, 8 a view. `poster` is a picture, as an `img`'s `src`.
+- Each plays once your person presses its play, only while it's on screen; a video is muted until its volume is pressed.
+
+## Files
+
+Your person can give a view their files: a photo, a receipt, their bank's CSV.
+
+- `<input type="file" name="receipt" accept="image/*,.pdf" />` is a file field: a press picks files (on the iPhone, from Photo Library, the camera or Files). `accept` is types and endings; `multiple` takes up to 10, else one. Put it in a `<form action="reply">` and the files come with your person's answer as attachments; in a `<form action="agent">`, they wake you with them; in a `<view keep>`, the view keeps them by `name`. In a script, `onPick={(files) => …}` hears them.
+- `<box drop accept=".csv" onDrop={(files) => …}>` takes files dropped on it, and pasted after a press in the view (a tap on the iPhone picks them). Without a script, `action="agent" value="the bank export"` sends them to you, or `action="reply"` as your person's answer. It takes several unless `multiple={false}`.
+- A script gets a list, each `{file, name, mime, size, w?, h?}`. `<img src={"loom:file/" + f.file} />` shows a picture.
+- `const rows = await act("file", {file: f.file, as: "rows"})` reads one the view was given: `text` (1 MB at most), `json`, `rows` (a CSV's) or `rgba` (a PNG's or a JPEG's pixels, fit within 256 × 256: `{w, h, rgba}`, a `Uint8Array` of four bytes a pixel). It needs no action declared.
+- 10 files at a time, 25 MB each. Only your person's own uploads reach a view, a picture's place taken out; a picture that isn't a JPEG, PNG, WebP, GIF, BMP or SVG (a HEIC, a RAW) is refused.
+
+```html
+<view title="Expenses">
+<script>
+  export const state = { rows: [] as any[] }
+  async function read(files) {
+    state.rows = await act("file", { file: files[0].file, as: "rows" })
+  }
+  export default function View() {
+    return (
+      <col class="gap-3">
+        <box drop accept=".csv" multiple={false} onDrop={read} class="p-6 rounded-card border border-dashed border-line-strong text-ink-3">Drop your bank's CSV</box>
+        <text>{state.rows.length} rows</text>
+      </col>
+    )
+  }
+</script>
+</view>
+```
+
+## Menus and sheets
+
+- `<menu>` in a `button` opens under it from its press; `<menu context>` in any element opens from a right click (a long press on the iPhone), its items first in the message's menu. A button with a menu has no `onClick`, `action` or `sheet` of its own.
+- `<item>` is its words: `icon` (Lucide's), `keys` (words at its end), `checked`, `disabled`, `danger`, and what it does, `onClick`, `action` and `value`, or `sheet`. `confirm="Delete it?"` asks first. Items inside an item make a submenu, one level deep. `<divider />` goes between items. Only words and icons, 40 items at most.
+- `<sheet name="add" title="New recipe">` is drawn over the chat, not in the view: `<button sheet="add">` opens it, and a form sent in it closes it. With a script, `open={…}` and `onClose={…}` instead. It needs a `title`; its top row is yours and the view's title, which it can't draw over.
+- A sheet opens only from your person's press. A drawing from a timer, a frame or data changing that opens one is shut.
+- A view with a menu or a sheet is Weft 2's.
+
+```html
+<button variant="ghost" aria-label="More">
+  <icon name="ellipsis" />
+  <menu>
+    <item icon="pencil" onClick={() => (state.renaming = r.id)}>Rename</item>
+    <divider />
+    <item icon="trash-2" danger confirm={`Delete ${r.name}?`} onClick={() => remove(r.id)}>Delete</item>
+  </menu>
+</button>
+<button sheet="add"><icon name="plus" />Add</button>
+<sheet name="add" title="New recipe">
+  <form onSubmit={add}>
+    <label>Name<input name="name" /></label>
+    <button type="submit" variant="primary">Add</button>
+  </form>
+</sheet>
+```
+
+## Dragging
+
+- `sortable` on a box lets its children be dragged into a new order: the app lifts the one dragged and the others make room, sending nothing until it's let go. With a script, `onSort={(s) => …}` hears `{from, to, key}`, `key` the moved child's `key` where it has one. Give each child a `key`, so it keeps its place in the drawing as it moves.
+- Without a script, `sortable="tasks.order"` writes the table a `<data name="tasks" … write />` binds: each row's `order` field is set to the place it takes, the places those rows had handed out again in the new order (or from 0 where they didn't each have their own whole number), for the rows that moved. Each child is a row of it, made with `each` in a component, and the view declares `actions="rows"`.
+- `drag="card"` and `value={…}` make any element draggable to a box with `drop="card"`, which lights while it's over it. With a script, the box's `onDrop={(v) => …}` hears the dragged element's `value`. Without, the box does `action="rows"` or `action="agent"` with its `value`, `{drag.id}` in it the dragged element's `value.id`: a string that's only `"{drag.id}"` stays a number when that is one.
+- A group is letters, digits, `-` and `_`. `drop` alone, with no group, still takes files ([Files](#files)).
+- On the desktop it's a press and a move; on the iPhone, a long press lifts it, with a tap; on the web, a pointer. Near a `scroll`'s edge, the drag scrolls it.
+- A view with any of these is Weft 2's.
+
+```html
+<script>
+  export const state = { todos: [{ id: "wool", t: "Pack wool socks" }, { id: "map", t: "Print the map" }] }
+  const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1))
+  export default function View() {
+    return (
+      <col sortable onSort={(s) => move(state.todos, s.from, s.to)} class="gap-1">
+        {state.todos.map((t) => <row key={t.id} class="p-2 rounded-lg bg-raised layout">{t.t}</row>)}
+      </col>
+    )
+  }
+</script>
+<col drop="card" action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}>…</col>
+<box drag="card" value={{"id": 4}}>Rent a boat</box>
+```
 
 ## Interaction
 
@@ -179,6 +275,7 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 - `requestAnimationFrame(fn)` calls `fn(t)` (ms since it started) before the next drawing, up to 60 a second while someone has it on screen, for a simulation or a game: call it again in `fn` to keep going, and `cancelAnimationFrame(id)` to stop. Motion that only has to look smooth (a hand that eases, a card that turns) is a transition or an animation, which the apps play themselves.
 - Any element takes `onPointerDown`, `onPointerMove` (a drag, while it's pressed), `onPointerUp`, `onHover` (null when the pointer leaves), `onWheel`, `onKeyDown` and `onKeyUp`. A pointer is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`, `x` and `y` in the element's pixels or a `canvas`'s or `svg`'s `viewBox`; a wheel `{x, y, dx, dy, …}`; a key `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them. Keys come once the person presses in the view. Moves, hovers and wheels come at most once a frame, the newest kept.
 - It has `state`, `data` (its bound data, read-only, including data from outside: [Data](#data)), `Math`, `Date`, `Intl`, `JSON`, `crypto.randomUUID`, `console.log` (which preview_view shows you) and `act(action, value)`. No network, files or imports.
+- `Date`, `toLocaleString()` and `Intl` are on your person's clock and in their language, wherever the instance runs: `new Date().getHours()` is their hour, and `(1234.5).toLocaleString()` is "1 234,5" for someone writing Norwegian. `timeZone` (`Europe/Oslo`) and `locale` (`nb-NO`) say which. Don't hard-code a zone or a locale.
 - Functions it exports can be called by you or another agent with view_call ([Agents that play](#agents-that-play)).
 - 100 ms an event, timer or frame, 32 MB, state of 256 KB. One that goes past stops and says why.
 
@@ -186,13 +283,16 @@ For a calculator, a game or a timer: the view's content is one `<script>`, a Typ
 
 Declared on `<view actions="reply agent">` (worked out from plain `action` attributes when left out), each checked when it's called:
 
-- `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
+- `reply`: sends words as the person's answer. `<button action="reply" value="Book the second one">`, a `form action="reply"` (its fields, a line each, "Size: Large", a list as "Food: Vegetarian, Nut allergy", a range as "Stay: 2026-12-19 – 2026-12-22"), `act("reply", text)`. You get the words as their message, with a line saying it's their answer from that view.
 - `agent`: wakes you with the value as JSON, without a message: `<button action="agent" value={{"approve": "pr-418"}}>`.
 - A view without logic answers once: after a `reply` press, or a form sent with `reply` or `agent`, it shows the answer in place, locked. The button pressed stays marked with a check, the others that reply or send go quiet, a form's fields keep what was sent, and its Send becomes "Sent · 14:02". There's no message of your person's in the chat for it, so don't repeat their answer back as if it were one. To ask again, show a new view or change this one with update_view. With logic, `reply` locks nothing: your script shows what it likes.
 - `open`: opens an https address in the person's browser, on their click: `<a href>`, or `act("open", url)` from a click's handler.
 - `copy`: puts words on the clipboard of the device they pressed on: `<button action="copy" value="#e11d48">`, or `act("copy", text)`. `act("copy", {node: "art"})` copies a picture of an element (by the `id="…"` on it) or of the whole view, as `export` makes it.
 - `export`: keeps a picture of an element, or of the whole view, as your person's file, from a script on their press: `const saved = await act("export", {node: "art", name: "my art", format: "png"})` gives `{file, name, width, height}`, so the view can say it's saved. `format` is `png` (twice its size) or `pdf`; `name` is the view's title when left out. A canvas drawn only in `pixels` comes out exactly, each cell `scale` pixels square (8; 4,096 pixels a side at most). It's drawn in the view's theme, or the one it was pressed in.
-- `open`, `copy` and `export` work only from the person's press, never a timer.
+- `remind`: notifies your person later, though no one has the view on screen, as your `notify` does, with the view's title and its words; pressing it opens the view. `<button action="remind" value={{"in": "10m", "text": "Tea's ready"}}>`, or from a script on their press `await act("remind", {in: "25m", text: "Time for a break", id: "round"})`, which gives `{id, at, every, text}`. `in` is `90s`, `25m`, `2h`, `1h30m` or `2d`; or `at: "20:00"` (the next 20:00 on their clock) or `at: "2026-12-24T18:00"`; `every: "day"`, `"weekday"` or `"week"` with `at` comes again. An `id` the view has already moves that one. `act("unremind", "round")` stops one, `act("reminders")` lists them, from anywhere in the script. `export function onReminder(r)` runs when one comes, even off screen. 20 a view, a year ahead at most. See `gallery pomodoro`.
+- `fetch`: from a script, a GET or a POST of JSON to an https address on a public host: `const found = await act("fetch", "https://api.dictionaryapi.dev/api/v2/entries/en/loom")` gives its JSON; `act("fetch", {url, method: "POST", body: {...}, as: "text"})`, with `as` `json`, `text` or `rows` (with `pick`, as `<data>`). It goes only to a host your person said yes to for you, which the view's tab asks them the first time while the fetch waits; Not now rejects. A header can be one of their secrets by name, `headers: {Authorization: {secret: "EX_TOKEN", prefix: "Bearer "}}`, where they allowed it in calls to that host (`ask_secret` with use `[{"in": "calls", "host": "api.example.com"}]`); the script never sees it. A host that answers anything but 2xx rejects ("api.dictionaryapi.dev answered 404"). 1 MB, 5 s, no redirects, 30 a minute. See `gallery dictionary`.
+- `tool`: from a script, a tool of your MCP servers that `<view tools="acta.list_tasks acta.update_task">` names: `const { tasks } = await act("tool", {tool: "acta.list_tasks", args: {board: "aaen-studios/loom"}})` gives its structured content, or its text, parsed when it's JSON. It runs as your calls in a script do, in your permission mode: one the mode asks about asks your person in the chat while the script waits. One that only reads (`readOnlyHint`) can be called any time the view is on screen; one that changes anything only from their press. 30 calls a minute; while your person is asked about a tool, the view's other calls of it are refused. Your servers over HTTP only.
+- `open`, `copy`, `export`, `remind` and a `tool` that changes anything work only from the person's press, never a timer.
 - `rows`: adds, changes or deletes rows of a table the view binds with `write`: `{table, set, where}` changes, `{table, set}` adds, `{table, where, delete: true}` deletes, `{table, rows}` adds several.
 - `routine`: runs one of your routines now: `value="Morning brief"`.
 - `reply` and `agent` wake you once, at most once a second.
@@ -318,11 +418,11 @@ A process's steps. `items`: each `{title, state, meta}`, the state `done`, `goin
 
 ### Kanban
 
-Columns of cards from data, each card moved to another column by its buttons, which write its table with `rows`. `data` (a `<data>`'s name, bound to a table with `write`), `status` (the field that says its column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field shown under it), `table` (the table moved in, the data's own when left out). The view declares `actions="rows"`.
+Columns of cards from data, each card moved to another column by dragging it there or by its buttons, which write its table with `rows`. `data` (a `<data>`'s name, bound to a table with `write`), `status` (the field that says its column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field shown under it), `table` (the table moved in, the data's own when left out). The view declares `actions="rows"`.
 
 ### FormCard
 
-A form with a title, fields and Send. `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`; `kind` is `text` (the default), `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` is its label when left out), `send` (the button's words, `Send`), `action` (`reply`, the default, or `agent`).
+A form with a title, fields and Send. `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`; `kind` is `text` (the default), `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` (several picks) or `toggle`, and `name` is its label when left out), `send` (the button's words, `Send`), `action` (`reply`, the default, or `agent`).
 
 ### Calendar
 
@@ -338,5 +438,5 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each; 20 reminders a view; 30 fetches a minute a view; 20 tools named a view, called 30 times a minute.
 "##

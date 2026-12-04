@@ -2,7 +2,7 @@
 
 Weft is loom's own UI language. An agent writes a view in it, and the apps draw that view natively in the chat: GPUI on the desktop, SwiftUI on the iPhone, and the DOM on loom.rip and in exports. No web view. It replaces inline HTML pages for nearly everything an agent shows in a reply; an HTML page stays as a rare escape hatch ([The escape hatch](#the-escape-hatch)).
 
-This is the whole language and how it travels. [PLAN.md, "Weft"](../PLAN.md#weft) has the decisions and the phases; [docs/weft-guide.md](weft-guide.md) is what agents are taught. What 0.6.2 adds (motion, sound, input, effects, outside data, shared state, saved apps, export) is planned in [docs/weft-apps.md](weft-apps.md) and moves here as it lands.
+This is the whole language and how it travels. [PLAN.md, "Weft"](../PLAN.md#weft) has the decisions and the phases; [docs/weft-guide.md](weft-guide.md) is what agents are taught. What 0.7.0 adds (motion, sound, input, effects, outside data, shared state, saved apps, export) is planned in [docs/weft-apps.md](weft-apps.md) and moves here as it lands.
 
 Contents:
 
@@ -106,21 +106,25 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `avatar` | A round picture (`src`), or initials (`name`) on a thread colour picked from the name, as loom's badges are |
 | `progress` | A bar: `value` from 0 to 1 (or 0 to `max`), `tone` |
 | `ring` | A ring that fills: `value` from 0 to 1, `size`, `tone`, with its children in its middle |
+| `audio` | A person's sound file, with loom's player: a play button, its waveform and the time ([Audio and video](#audio-and-video)) |
+| `video` | A person's video, its picture with loom's bar under it ([Audio and video](#audio-and-video)) |
 | `kbd` | A key, as the app draws its shortcuts |
 | `skeleton` | A shimmering placeholder, for what's still coming |
 
 ### Tables
 
-`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)). `sticky` keeps its head in view in a `scroll`.
+`table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td`, with `colspan`, `rowspan` and `align`. A table is laid out by its columns as HTML lays one out: each column as wide as its widest cell, up to the space there is, then wrapping between words. No column is narrower than its longest word, and a table whose columns don't fit across scrolls sideways, as a reply's table does. `table data="name" columns="…"` fills it from data instead ([Live data](#live-data)), and can be changed in place ([Tables the person changes](#tables-the-person-changes)). `sticky` keeps its head in view in a `scroll`.
 
 ### Controls
 
 | Element | What it is |
 |---|---|
 | `button` | A button: `variant` is `primary` (filled), `secondary` (the default, outlined), `ghost` or `danger`; `action` and `value` say what it does ([Actions](#actions)); `onClick` in a view with logic; `disabled` |
-| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `color` or `search`; `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour |
+| `input` | A field: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`, and the checks in [Forms](#forms). A `range` is the app's own slider, from `min` (0) to `max` (100) at `step` (1). A `color` is a colour, `#rrggbb`: the system's picker on the iPhone and the browser's on the web. On the desktop it's a swatch that opens a popover above it: a shade area and a hue bar for any colour, loom's twelve colours, its `#rrggbb` to type, and an eyedropper that picks a colour from anywhere on the screen (macOS's own sampler on a Mac; on Windows, a loupe over a still picture of the screens). A press outside the popover closes it, and its `onInput` hears the colour at most once a frame while it's dragged. A `checkbox` is a check box in the agent's colour. `email`, `tel` and `url` are words, with the iPhone's keyboard for each |
+| `input` for a date | `date`, `time`, `datetime-local` and `month` hold ISO's `2026-12-19`, `14:30`, `2026-12-19T14:30` and `2026-12`, whatever an app shows. `min` and `max` are the same, and `step` counts days for a date, seconds for a time (`step={900}`, quarter hours) and months for a month; the picker offers only what they allow. `range` on a `date` picks two days, its value `{from, to}`. The desktop and the iPhone show the date in the person's words ("Sat 19 Dec"). On the desktop a press opens a month under the field, Monday first, today marked, with the hours and minutes for a time, and a press outside closes it; typing works too. On the iPhone a press opens the system's calendar in a popover, its wheel for a time; the web has the browser's own, two for a range |
 | `textarea` | Text over several lines: `name`, `value`, `rows` |
-| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words |
+| `select`, `option` | A choice from a list: `name`, `value`; each option's `value` and its words. `multiple` makes it a list of check boxes, its value a list of the options ticked |
+| `radio` | A choice of one, each `option` a round mark with its words, one under the other: `name`, `value` |
 | `toggle` | A switch: `name`, `on` |
 | `segmented` | A choice of a few, side by side, as the app's settings have: `name`, `value`, `option`s |
 | `form` | Fields sent together: `action` (`reply` or `agent`) and a `button type="submit"`, as [Actions](#actions) says |
@@ -128,6 +132,8 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `tabs`, `tab` | Tabs: each `tab`'s `title` is its tab, and only the picked one's children show. Works without logic |
 | `details`, `summary` | A part that opens and closes. Works without logic |
 | `tooltip` | `text` shown under the pointer over its children (on a long press on the iPhone) |
+| `menu`, `item`, `divider` | A button's menu, or with `context` a right click's: each `item` its words, `icon`, `keys`, `checked`, `disabled`, `danger`, what it does, and items of its own for a submenu ([Menus and sheets](#menus-and-sheets)) |
+| `sheet` | Part of the view over the chat: `title`, `name` for `sheet="name"` to open it, or `open` and `onClose` with logic ([Menus and sheets](#menus-and-sheets)) |
 
 ### Drawing, charts, data and the rest
 
@@ -142,7 +148,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `script` | The view's logic ([Logic](#logic)) |
 | `web` | An HTML region, the escape hatch ([The escape hatch](#the-escape-hatch)) |
 
-`sound` and `sequencer` make sound ([Sound](#sound)). Anything else of HTML's (`iframe`, `video`, `audio`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<video>` → a picture, or `attach_files` for the video itself, `<iframe>` → `web`.
+`sound` and `sequencer` make sound ([Sound](#sound)), and `audio` and `video` play a person's file ([Audio and video](#audio-and-video)). Anything else of HTML's (`iframe`, `object`, `embed`, `style`, `link`, `meta`, `template`, `dialog`) is refused, saying what to use instead: `<style>` → classes or `style="…"`, `<iframe>` → `web`, `<dialog>` → `<sheet>`.
 
 ## Classes and styles
 
@@ -191,7 +197,23 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 
 ### Transforms and motion
 
-`rotate-N`, `-rotate-N`, `scale-N`, `scale-x-N`, `translate-x-…`, `translate-y-…`, `skew-x-N`, `origin-…`. In 3D: `rotate-x-N`, `rotate-y-N` (and negative, and `rotate-y-[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px; on a box, for its children that turn, as CSS's `perspective`), `backface-hidden`. `transition`, `transition-colors|opacity|transform|all`, `duration-75`…`duration-1000`, `ease-linear|in|out|in-out`, `ease-spring` (loom's spring, as its threads snap), `delay-…`. `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, and an entrance: `animate-in` with `fade-in`, `slide-in-from-bottom-2`, `zoom-in-95`, played once when the element first shows. Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
+`rotate-N`, `-rotate-N`, `scale-N`, `scale-x-N`, `translate-x-…`, `translate-y-…`, `skew-x-N`, `origin-…`, `hue-rotate-N` (every colour the element and what's in it paint turned round the colour wheel, in degrees). In 3D: `rotate-x-N`, `rotate-y-N` (and negative, and `rotate-y-[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px; on a box, for its children that turn, as CSS's `perspective`), `backface-hidden`.
+
+**Transitions.** `transition`, `transition-colors|opacity|transform|all`, `duration-N`, `ease-linear|in|out|in-out` and `delay-N` ease every change to an element's style: a hover or a press, and a change from logic, `update_view` or its data. `transition-all` eases its width and height too, when both the old and the new are pixels, or both percentages. `ease-spring` is loom's spring, as its threads snap; `ease-[spring(170,26)]` is a spring of that stiffness and damping (mass 1), which takes as long as it needs to settle, 2 s at most, whatever `duration` says; `ease-[cubic-bezier(.2,.8,.2,1)]` is that curve. `style="transition: transform 3s cubic-bezier(.15,.85,.25,1)"` says the same. A turn of many turns goes all the way round: a wheel at `rotate-[1980deg]` from `rotate-0` spins five and a half times.
+
+**`layout`.** When what's around an element moves it, it eases to its new place over its `transition` (300 ms and loom's spring without one), as when one of the rows above it leaves. Its place is measured in the nearest box around it with `layout`, or the view.
+
+**Entering and leaving.** `animate-in` with `fade-in`, `zoom-in-95`, `slide-in-from-bottom-2` (and `-top-`, `-left-`, `-right-`), `spin-in-12`, `blur-in` and `delay-150` plays once when the element shows, and again when it leaves and comes back. `stagger-80` on a box delays each child's entrance 80 ms after the one before it that comes with it, so a view assembles piece by piece, and a child added later comes in at once. `animate-out` with `fade-out`, `zoom-out-95`, `slide-out-to-right-4`, `spin-out-12` and `blur-out` plays as it leaves: the apps keep drawing it where it was, over the rest, until its exit has played. In a list, give each element a `key` (`<row key={task.id}>`), so it's the same element wherever it moves, and what changes, moves or leaves is the one it was:
+
+```html
+<col class="stagger-70">
+  {state.left.map((t) => (
+    <row key={t} onClick={() => pack(t)} class="layout animate-in fade-in slide-in-from-bottom-2 animate-out fade-out slide-out-to-right-4">{t}</row>
+  ))}
+</col>
+```
+
+**Animations.** `animate-spin`, `animate-spin-slow`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-shimmer`, `animate-pop` (springs in from small, once), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake` (once), `animate-twinkle` (a star's flicker) and `animate-draw` (a drawing's strokes draw themselves in, once: [Motion in a drawing](#motion-in-a-drawing)). Keyframes of a view's own go in a `keyframes` attribute on `<view>`:
 
 ```html
 <view keyframes={{"breathe": {"0%": {"scale": 1}, "50%": {"scale": 1.04}, "100%": {"scale": 1}}}}>
@@ -199,13 +221,17 @@ Where the tokens `teal` and `pink` meet Tailwind's, a shade picks the palette's 
 </view>
 ```
 
-Keyframes animate `opacity`, `scale`, `rotate`, `translate`, the colours and `width`/`height`. Motion stops off screen, holds still when the person's system asks for less motion, and runs at the display's rate.
+`animate-[name_3s_ease-in-out_infinite]` names its keyframes and then, in any order, how long, its easing, how many times, a second time for its delay, and `reverse`, `alternate` or `alternate-reverse`; `style="animation: breathe 3s ease-in-out infinite"`, `animation-delay` and `animation-direction` say the same. Through its delay it shows its first frame. A frame (`"0%"`, `"50%, 100%"`, `"from"`, `"to"`) animates `opacity`, `scale`, `rotate`, `translate` (or `x` and `y`), `skew`, `rx`, `ry` and `tz` (3D), `bg`, `color` and `border-color`, `width` and `height`, `hue` (degrees), `blur`, and in a drawing `draw`, `d`, `fill` and `stroke` ([Motion in a drawing](#motion-in-a-drawing)); its `ease` eases the stretch after it. A gradient eases to the next frame's stop by stop when the two have as many stops, and changes halfway otherwise. What isn't one of these is a problem, with its line.
 
-On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, and a press lands where the box shows. Text a transform turns or scales is drawn in greyscale. A transition eases a hover and a press there; `group-hover` changes at once and doesn't move a node.
+Motion holds still when the person's system asks for less: changes still ease their colours and opacity, entrances and exits only fade, and animations don't play. Nothing moves off screen, and motion runs at the display's rate.
+
+A state's transform changes only the parts it gives, as in Tailwind: with `rotate-12 hover:scale-110` the box keeps its turn on hover and grows, and `pressed:` goes over `hover:`.
+
+On the desktop, a box's transform turns, scales and skews everything the box paints, its children with it, their gradients, clips and rounded corners too, and a press lands where the box shows. A box that clips inside a turned one clips as it shows, turned, with smooth edges. Text a transform turns or scales is drawn in greyscale. A transition eases a hover, a group's hover and a press there, and a `group-hover:` transform follows the group's hover. The desktop doesn't blur a box, so `blur-in`, `blur-out` and a frame's `blur` don't show there.
 
 ### Variants
 
-A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
+A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:scale-95` (`active:` is the same), `focus:ring-2`, `disabled:opacity-50`, `selected:bg-accent/15` (a picked tab, segment or row), `checked:` (a checked box or a toggle that's on), `open:` (an open `details`), `current:` (the step its sequencer plays, [Sound](#sound)), `invalid:border-bad` (a field a form's check found wrong, until it's changed; [Forms](#forms)), `dark:bg-zinc-900`, `light:…`, `group-hover:…` (with `group` on the box), and widths: `sm:` (the view's place is 420 px or wider), `md:` (600), `lg:` (800). Widths are the view's own place, not the window's, so a dashboard lays itself out for a phone and for the desktop's wide column alike.
 
 ### Text classes
 
@@ -251,13 +277,18 @@ A `canvas` draws from commands, for what's easier as code than as markup: many s
 ]} />
 ```
 
-The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `image` (a loom file), `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+The ops: `rect` (with `r`), `circle`, `ellipse`, `line`, `path` (SVG's `d`), `poly` (`points`), `text`, `clip`, `save`, `restore`, `translate`, `rotate`, `scale`, `alpha`, and:
+
+- `image` (`file`, `x`, `y`, `w`, `h`): a picture in the box. `file` takes whatever an `img`'s `src` takes, a path in the agent's folder, an https address, a `data:` picture or a loom file, and it's kept as the person's file when the view is shown, as an `img`'s is, a view with logic's at each drawing too; it counts towards a view's 30 pictures. The picture covers the box, cut to it, unless `sx`, `sy`, `sw` and `sh` (in the picture's pixels, as loom keeps it: at most 1,600 a side) name a part of it to stretch over the box instead, as a sprite sheet's frame, drawn at its own size where `w` and `h` are left out. `flip` mirrors it in the box (`x`, `y` or `xy`), `"smooth": false` keeps its pixels sharp as it's scaled, and `alpha` works.
+- `tiles` (`file`, `tw`, `th`, `cols`, `rows`, `cells`, and `x`, `y`, `w`, `h`): a tile map in one command. `file` is a tile set, as an `image`'s is, cut into tiles `tw` × `th` of its pixels and numbered from its top left, row by row. `cells` is a tile number for each of the `cols` × `rows` cells, row by row, or a list of rows, −1 for none; 256 × 256 cells a command, which count towards a view's 262,144. The cells fill the box, the tiles at their own size where `w` and `h` are left out, side by side with no seam, sharp unless `"smooth": true`, and `alpha` works.
 
 - `dots` (`xyr`: `[x, y, r, …]`) and `rects` (`xywh`: `[x, y, w, h, …]`, `r`): many shapes in one command, with `fill` for all or `fills`, a colour each. A view draws up to 50,000 shapes this way.
 - `pixels` (`x`, `y`, `w`, `h`, `cols`, `rows`, and `palette` with `cells`, a character a cell from `0`–`9`, `a`–`z`, `A`–`Z`, `-`, `_`, `.` for none; or `rgba`, the cells as RGBA bytes in base64): a grid of cells over the box, sharp unless `"smooth": true`. 256 × 256 cells a command, 262,144 a view.
-- `group` (`ops`, the commands inside): drawn as one layer with its own effects.
+- `group` (`ops`, the commands inside): drawn as one layer with its own effects. It moves with `class` (`animate-spin`, `rotate-y-45`, …) or `anim`, `enter`, `tr` and `tf` as the tree has them ([weft-ir.md, "Style"](weft-ir.md#style)), about `origin` (`[x, y]`, the middle of what's in it unless given), and `id` names it ([Motion in a drawing](#motion-in-a-drawing)).
 
-Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
+A shape with a stroke takes `draw`, how much of it is drawn from its start, 0 to 1.
+
+Fills take tokens, colours and gradients with any number of stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}` and `{"conic": [cx, cy, angle], …}`, the angle it starts from in degrees clockwise from the top. Any command but `image` and `tiles`, which have only `alpha`, can have `alpha`, `blur` (in the `viewBox`'s units), `shadow` (`{"x", "y", "blur", "color"}`; a glow is one with no offset) and `blend` (`normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). `viewBox` is the space the commands are in, scaled to the canvas's size, keeping its shape unless `fit="fill"`. A canvas in a view with logic can say where it was pressed: its `onPress` gets `{x, y}` in the `viewBox`'s space, and its pointer handlers, a drag's moves too ([Logic](#logic)). At most 20,000 commands.
 
 With logic, `draw` can also be a function that draws by calls, which the Worker turns into the same commands:
 
@@ -268,9 +299,43 @@ With logic, `draw` can also be a function that draws by calls, which the Worker 
 }} />
 ```
 
-`g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
+`g` has `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `ellipse(cx, cy, rx, ry)`, `line(x1, y1, x2, y2)`, `path(d)`, `poly(points, closed?)`, `text(x, y, words)`, `image(file, x, y, w, h)`, `tiles(file, {tw, th, cols, rows, cells})`, `dots(xyr, fills?)`, `rects(xywh, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)` (or a `Uint8Array` of RGBA for `cells`), each taking an object of fields last; `fill`, `stroke(colour, width?)`, `width`, `alpha`, `blur`, `shadow` and `blend`, which hold for what's drawn after; `save`, `restore`, `translate`, `rotate` (degrees), `scale`, `clip(d)`, and `group(opts, (g) => …)`. Each call returns `g`.
 
-The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, or pixels into a picture on the CPU at the screen's scale, with its words over the picture, without effects; it draws the rest with GPUI's paths.
+A drawing in a box with rounded corners (`rounded-…`) is cut to them on every app, as `overflow-hidden` would cut it on the web.
+
+The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, pixels, tiles, or a picture that is sharp, see-through or a part of one into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
+
+### Motion in a drawing
+
+An svg's parts and a canvas's groups move as boxes do, played by the apps at the display's rate. A part with an animation, an entrance, a transition or a transform is drawn as a group of its own, turned and scaled about the middle of its own box unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`).
+
+```html
+<view keyframes={{"sway": {"100%": {"d": "M0 60 C40 30 80 90 120 60"}},
+                  "glow": {"0%": {"stroke": "mint"}, "50%": {"stroke": "sky"}, "100%": {"stroke": "mint"}}}}>
+  <svg viewBox="0 0 120 120" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round">
+    <g class="animate-[spin_6s_linear_infinite]"><circle cx="60" cy="20" r="6" /></g>
+    <path class="animate-[sway_3s_ease-in-out_infinite_alternate]" d="M0 60 C40 90 80 30 120 60" />
+    <g class="animate-[glow_4s_linear_infinite]"><path class="animate-draw" d="M10 100 H110" /></g>
+  </svg>
+</view>
+```
+
+- **Keyframes on a path** change its shape (`d`), how much of its stroke is drawn (`draw`), and its `fill` and `stroke`; on a `g`, every path in it, and its `opacity` the group's. A path in groups that both say one takes the nearest's.
+- **Draw-in.** `draw` from 0 to 1 draws that much of a stroke, along its length from its start; `animate-draw` draws a stroke in once, in 800 ms. Its fill is all there from the start.
+- **Morphing.** A path whose keyframes give `d` blends from shape to shape. Any paths morph into each other when they have as many subpaths: the instance makes them the same commands. A path's own `d` is where a keyframe without one starts or ends, so `{"100%": {"d": …}}` is enough. Paths with different numbers of subpaths, or with a subpath one closes (`Z`) and another doesn't, can't morph, and the view's line says so.
+- **3D.** `rotate-x-N`, `rotate-y-N` and `translate-z-N` turn a part in 3D, and `perspective-…` on the `svg` is how near the eye is, in the drawing's units, as CSS's. Groups turn inside groups that turn, as CSS's `transform-style: preserve-3d`, so a cube is six faces in a group that spins; `perspective-…` on a `g` is the perspective of what turns inside it. `backface-hidden` hides a part while it faces away. Nothing is sorted by depth: parts are drawn in their order, so a solid shape draws its far faces first, or is drawn in lines.
+- **When it starts.** A part's animation starts when it first shows and plays on as its view changes around it, known by its drawing and its `id` (an `svg` part's or a canvas group's, or its place among the drawing's parts that animate, enter or ease). Drawings are known by their place in the view, so keep a drawing in place and let its parts come and go (`<svg>{m === "X" && <path class="animate-draw" … />}</svg>`) for each to draw in when it comes, and again if it goes and comes back. Give a part an `id` when parts that animate before it come and go.
+
+```html
+<view keyframes={{"turn": {"from": {"ry": 0}, "to": {"ry": 360}}}}>
+  <svg viewBox="-100 -100 200 200" class="size-48 perspective-[240px]" fill="none" stroke="var(--accent)" stroke-width="3">
+    <g class="animate-[turn_6s_linear_infinite]">
+      <rect x="-50" y="-50" width="100" height="100" class="translate-z-[50px]" />
+      <rect x="-50" y="-50" width="100" height="100" class="-translate-z-[50px]" />
+    </g>
+  </svg>
+</view>
+```
 
 ### Particles
 
@@ -358,6 +423,7 @@ A view can carry TypeScript, for what needs real logic: a calculator, a game, a 
 - **What the person does** goes to the instance as one event (`view.event`: the handler and its value); the Worker runs the handler, draws again, and the instance checks the new tree as it checks any view and sends what changed. On a desktop instance that's a millisecond or two; on a server, one round trip. What has to be instant (hover, tabs, filters, a `details`) needs no script ([Interaction without logic](#interaction-without-logic)). A field's typing shows in the field at once, and its `onInput` is sent at most every 50 ms.
 - **Frames.** `requestAnimationFrame(fn)` calls `fn(t)` before the next drawing, `t` in ms since the view's Worker started, and `cancelAnimationFrame(id)` stops it, for what's a simulation rather than an animation: a game's physics, the game of life. Frames run only while someone has the view on screen, at most 60 a second, and the next waits until the instance has taken the last drawing, so a slow view runs slower rather than queueing. Each frame has the 100 ms an event has. What frames and timers draw goes to the sessions watching the view as `view.frame`, a delta the apps draw and nobody keeps: at most 60 a second to a session on the instance's own computer (the desktop's own instance) and 30 to others, the newest always. The view's message keeps it as it is, and `view.changed` goes out with the newest, at most once a second, so a ticking view keeps one event a second, not one a tick, and a device that was away catches up; an app from before `view.frame` has `view.changed` ten a second instead. What the person does still goes out as `view.changed` at once, but for a pointer move, hover or wheel whose drawing changes only what the view's nodes show (their style, their words, their drawings): that goes as `view.frame` too, to the session it came from at once and to the others watching as a frame's would, so a drag paints at the display's rate without a kept event for each move. One that adds, takes away or otherwise changes a node, a move from a session that doesn't take frames, and one in an app open on its own still go as `view.changed`. Motion that has to be smooth is the apps' to play, as transitions and keyframes ([Transforms and motion](#transforms-and-motion)), not a frame's.
 - **Its whole reach.** The script has its state, its data, its props, `Math`, `Date`, `Intl`, `JSON`, `crypto.getRandomValues` and `crypto.randomUUID`, `structuredClone`, timers (`setTimeout`, `setInterval`, at most every 50 ms, which run only while someone has the view on screen) and frames (`requestAnimationFrame`, `cancelAnimationFrame`), `console.log` (kept as the view's log, which `preview_view` shows the agent), and `act(action, value)`, which calls one of the view's declared actions ([Actions](#actions)) and resolves with what came of it. It has no network (`fetch`, `WebSocket`, `EventSource` and `XMLHttpRequest` aren't there, and the Worker has no permission to reach anything), no files, no environment, no programs, no imports but Weft's own types, no `eval` of strings from outside the script, and no way to the app, the instance or another view. The Worker is Deno's with `permissions: "none"`, and the prelude takes away what a Worker has that a view doesn't need.
+- **The person's clock and language.** A script runs in the time zone and language of the device that has the view on screen, or, when none has, of the person's newest device: `new Date()`, `Date`'s local getters, setters and constructor, `Date.parse` of a time without a zone, `toLocale…String()`, and `Intl`'s formatters given no zone or locale. So a clock on a server in UTC shows Oslo's time, a habit tracker's day turns over at the person's midnight, and `(1234.5).toLocaleString()` is "1 234,5" for someone writing Norwegian. `timeZone` (`Europe/Oslo`) and `locale` (`nb-NO`) say which, for what the script works out itself. When another device comes to have it on screen, or the one that has it moves, the view draws again on that one's. Deno reads `TZ` once for every view, so the prelude gives each Worker a `Date` that works out its local fields in its own zone, and sets `Intl`'s defaults to its zone and locale; each device says its zone and language in `hello` (`tz`, `locale`).
 - **Pointers, wheels and keys.** Any element takes `onPointerDown`, `onPointerMove` (while it's pressed: a drag), `onPointerUp`, `onHover` (the pointer over it unpressed; null when it leaves), `onWheel`, `onKeyDown` and `onKeyUp`. A pointer's value is `{x, y, id, kind, buttons, shift, alt, ctrl, meta}`: `x` and `y` in the element's own pixels from its top left, or in a `canvas`'s or an `svg`'s `viewBox`; `id` tells fingers apart on the iPhone; `kind` is `mouse`, `touch` or `pen`. A wheel's is `{x, y, dx, dy, …}`, and a key's `{key, code, shift, alt, ctrl, meta, repeat}`, as the web names them. A press keeps its pointer: its moves and its letting go come to it wherever they are, and the chat doesn't scroll under it. Keys go to a view once the person presses inside it, until they press elsewhere or press Escape, to the element pressed last with a key handler or its nearest one above. The app keeps its own shortcuts and typing in a field. Moves, hovers and wheels go at most once a frame for each pointer, its newest kept, a wheel's turns added up.
 - **Limits.** 100 ms of time for each event, timer or frame, 32 MB of memory, state of 256 KB, a tree of 5,000 nodes, 30 events a second, and 60 moves, hovers and wheels a second, the newest of each pointer held while the one before runs or the rate is full. A view that goes past one stops, shows its last tree with a quiet "This view stopped: it took too long", and the agent is told why the next time it looks.
 - **Its types.** Weft's elements and their props have TypeScript types (`weft.d.ts`, from the same tables the instance checks against), which Deno checks before the first run, so a mistyped prop is a mistake the agent sees with its line, not a broken view. Not yet: for now a script runs without a check, and a mistake shows when it runs, with its line, as one that throws does.
@@ -375,10 +441,28 @@ What a view can make happen outside itself is a short list, each declared on the
 | `export` | Keeps a picture or a PDF of an element or the whole view as the person's file ([Export](#export)) | `act("export", {node: "art", name: "my art"})` from a click's handler |
 | `rows` | Adds, changes or deletes rows of a shared table the view binds with `write` ([Live data](#live-data)), as the view's agent; the change shows in the view at once | `act("rows", {table, set, where})`, as a kanban moves a card, or `<button action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": 4}}}>`. `{table, set}` adds a row, `{table, where, delete: true}` deletes, `{table, rows}` adds several |
 | `routine` | Runs one of the agent's routines now | `<button action="routine" value="Morning brief">` |
+| `remind` | Notifies the person later, though no one has the view on screen; pressing the notification opens the view ([Reminders](#reminders)). `unremind` and `reminders` come with it | `<button action="remind" value={{"in": "10m", "text": "Tea's ready"}}>`, `act("remind", {every: "day", at: "20:00", text: "Log today's run", id: "habit"})` |
+| `fetch` | Fetches from an https address on a host the person said yes to, from a script only ([Fetch](#fetch)) | `act("fetch", url)`, `act("fetch", {url, method: "POST", body, headers, as})` |
+| `tool` | Calls a tool of its agent's MCP servers that the view names in `tools`, from a script only ([Tools](#tools)) | `<view actions="tool" tools="acta.list_tasks acta.update_task">`, `act("tool", {tool: "acta.list_tasks", args: {board}})` |
 
-- An action from a press is the person's: `open`, `copy`, `export` and `reply` work only from their click or key, never from a timer.
+- An action from a press is the person's: `open`, `copy`, `export`, `reply` and `remind` work only from their click or key, never from a timer, and so does a `tool` that changes anything.
 - `reply` and `agent` count as the person's turn: they wake the agent once, and a view can't send more than one a second.
 - A button's `confirm="Delete all three?"` asks first, in place: loom draws the row the button is in as the question, Cancel and the button's own words, which the view can't draw over.
+
+### Forms
+
+```html
+<form action="reply">
+  <label>Email<input type="email" name="Email" required /></label>
+  <label>Coming<radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option></radio></label>
+  <label>Food<select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option></select></label>
+  <button type="submit" variant="primary">Send</button>
+</form>
+```
+
+- **Checks.** A field says what it must be: `required`, `minlength` and `maxlength` (in characters), `pattern` (a regular expression the whole value matches), and `min`, `max` and `step` for a number or a date. Its type is a check too: an `email` is an email address, a `tel` a phone number, a `url` an `http` or `https` address, a date one ISO writes, a pick one of its options. `error="…"` says what's wrong in the field's own words, in place of loom's ("Fill this in", "At least 3 characters").
+- **The instance checks a form before it goes**, sent with `reply` or `agent`, or to a script's `onSubmit`. If a field is wrong, nothing is sent: the device that sent it shows each wrong field's words under it, after an alert mark in the bad colour, and draws the field with its `invalid:` variant, a red border by default. The words go once the field changes. The agent hears nothing of it, and the person's other devices don't show it.
+- **A reply's lines** say a list as its picks, "Food: Vegetarian, Nut allergy", and a range as its two days, "Stay: 2026-12-19 – 2026-12-22".
 
 ### Answers
 
@@ -402,6 +486,19 @@ A view can show the person's data and change when it does, without waking the ag
 - **The agent can update a view by its id** with `update_view`: new data (`data: {name: rows}`, by name, the rest staying), a new `state`, or a whole new source, in any turn, in the chat it's in. A routine run of the same agent can too, in its own chat or the agent's chat with the person, which is how a morning dashboard fills itself in.
 - **Inline data** (`data={[…]}` on a chart or table, or `<data name="x" rows={[…]}>`) is kept in the view, and changes only by `update_view`.
 - What a view shows from a table is in its block when it's kept, so it reads offline and in an export as it last was.
+
+### Tables the person changes
+
+```html
+<data name="items" table="groceries" write />
+<table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery"]}} add="Add an item" delete confirm="Delete this item?" />
+```
+
+- `edit` lets the person change the columns it names (`edit="item qty"`), or every column. A cell shows its words until it's pressed, then the field its column takes: a list of choices for a column `options` gives them, a check box for true or false, which is written at once, a number, a date or a time for a column of them, and words for the rest.
+- **Keys go as a spreadsheet's.** Tab and Shift+Tab move across, Enter and the arrows down and up, Shift+Enter up, and Escape puts the cell back as it was. A change is written when the person leaves the cell or presses Enter.
+- `add` puts an empty row at the foot, its first cell saying `add`'s words ("Add a row" when it says none), and a change there adds a row. `delete` puts a quiet × at the end of each row, which deletes it; `confirm` asks first, as a button's does.
+- **Without logic**, a change is the view's `rows` action on the table its `<data>` binds, which needs `write`. **With logic**, `onEdit={(row, field, value) => …}` hears each change instead, and `onDelete={(row) => …}` each ×: `row` is the row itself, from the table's `data`, or null for the row that adds one. The script changes its state, and the table draws again.
+- A view whose table changes is Weft 2.
 
 ## Apps
 
@@ -432,6 +529,36 @@ A view still has no network. The instance reads for it, on the terms its `<data>
 - **A read that fails** keeps the rows it had, and the view's `data_errors` says why, by name, for the agent (`read_view`).
 - **From an agent.** `update_view` with `data` stays the way an agent or a routine feeds a view what loom doesn't read itself.
 
+## Fetch
+
+A view's script can look things up as the person goes, as a dictionary or a currency converter does, without waking its agent (the gallery's `dictionary`).
+
+```tsx
+// <view actions="fetch">
+const found = await act("fetch", `https://api.dictionaryapi.dev/api/v2/entries/en/${word}`)
+const sent = await act("fetch", { url: "https://api.example.com/notes", method: "POST", body: { text }, headers: { Authorization: { secret: "EXAMPLE_TOKEN", prefix: "Bearer " } } })
+```
+
+- **What it asks.** A GET, or a POST with `body` sent as JSON, to an https address on a public host, as an address in `<data url>` is read: 1 MB at most, within 5 seconds, with loom's own User-Agent and no cookies, and no redirect followed. `as` says what it resolves with: `json` (the default), `text`, or `rows`, the list at `pick` of JSON or CSV's rows, as `<data>` gives them. A host that answers anything but 2xx rejects, saying so ("api.dictionaryapi.dev answered 404").
+- **The person's yes.** It goes only to a host the person said yes to for the view's agent, the same yes `<data url>` has. A fetch to one without it waits on them, and the view's tab asks, the host and "as it's used", **Allow** and **Not now**: a yes sends it, and every other fetch of that agent's views waiting on that host; Not now rejects it, for that view, and its later fetches there are refused at once.
+- **A secret in its headers.** A header is text, or one of the person's secrets by name, `{secret, prefix}`, as `fetch_with_secrets` takes it. One goes only to a host the person allowed it in calls to for the view's agent (`ask_secret`'s `{"in": "calls", "host"}`); the instance puts it in, and hides it in what comes back, so the script never sees it.
+- **30 a minute** for a view, and as many waiting on the person at once. A fetch still waiting when the view's Worker stops goes with it, and so does its ask on the tab.
+
+## Tools
+
+A view's script can call tools of its agent's MCP servers, as a board you move cards on or an inbox you triage does, without waking its agent for each press.
+
+```tsx
+// <view actions="tool" tools="acta.list_tasks acta.update_task">
+const { tasks } = await act("tool", { tool: "acta.list_tasks", args: { board: "aaen-studios/loom" } })
+await act("tool", { tool: "acta.update_task", args: { board: "aaen-studios/loom", task: id, status: "done" } })
+```
+
+- **Only what it names.** `tools` on the `<view>` names each tool as its server and the tool, 20 at most; a script calls no other. Each is one of the agent's own MCP servers, reached over HTTP; a secluded agent's views reach none.
+- **As the agent runs it.** The instance calls it as the person, under the same rules as the agent's calls in a script (PLAN.md, "Code Mode"): the person's rules first, then the agent's permission mode, a tool marked `readOnlyHint` as a read and the rest as other. One the mode asks about asks the person on an approval card in the view's chat, under the view's title, while the script waits, and a no rejects. While they're asked about a tool, the view's other calls of it are refused; a view that isn't in a chat, as an app opened on its own, can't ask, so the call is refused; and a question still open when the view's Worker stops goes with it. One that sends as the person goes only where one of their rules allows it, since a view has no reply to put a draft in.
+- **Reads and changes.** A tool that only reads can be called any time the view is on screen. One that changes anything only from the person's press. 30 calls a minute for a view. Each call is in the activity log, from the view.
+- **What it gives** is the tool's structured content, or else its text, parsed when it's JSON, as in a script; a tool that fails rejects with what it said. What the server was given from the person's secrets is hidden in both.
+
 ## State without a script
 
 `keep` on a `<view>` without a script keeps its fields: each `input`, `select`, `segmented` and `toggle` with a `name` keeps what the person sets in the view's `state`, on the instance, and every device of theirs shows it.
@@ -457,6 +584,18 @@ A view can name other agents of the person's that may act on it, besides its own
 - **An agent reads it** with `read_view` (`id`, `message`): its title, `rev` and `state`, its data's names and sizes, `data_errors`, what waits on the person's yes, the agents it names, and its logic's log and why it stopped.
 
 So noughts and crosses between Moss and Juniper is one view in Moss's reply (the gallery's `noughts-agents`): its script keeps the board and whose turn it is, each move wakes the other with `act("agent", …)`, and each plays with `view_call`.
+
+## Reminders
+
+A view can remind its person later, as a pomodoro, a tea timer or a habit tracker does, though no one has it on screen (the gallery's `pomodoro`).
+
+- **Setting one.** `act("remind", {in, text, id})` from a press, or `<button action="remind" value={…}>`. `in` is how long from now (`90s`, `25m`, `2h`, `1h30m`, `2d`, or seconds as a number); or `at`, a time: `"20:00"` is the next 20:00 on the person's clock, `"2026-12-24T18:00"` a day and time on it, and `"2026-12-24T18:00+01:00"` one with its own zone. `every` (`day`, `weekday` or `week`) with `at` comes again at that time, a weekly one on the weekday it first comes. `text` is what it says, 200 bytes at most. `id` names it, 40 bytes at most, `r1`, `r2`… when it's left out; setting one with an id the view has already moves that one. It resolves with the reminder as the view sees it, `{id, at, every, text}`, `at` in Unix ms.
+- **Stopping and listing.** `act("unremind", id)` stops one, and resolves with whether there was one; `act("reminders")` gives them all, soonest first. Neither needs a press.
+- **When it comes**, the person is notified as an agent's `notify` is: the agent's name and the view's title, then its words, in the activity log too. Pressing the notification opens the view in its reply, or the app it's of on its own. A view notifies once a minute at most, and one due sooner waits its turn. One that comes once is gone then; one with `every` is set for its next time.
+- **`onReminder`.** A script that exports `onReminder(r)` has it called with the reminder when it comes, in a Worker started for it when no one has the view on screen, so a pomodoro moves on to its break off screen. It can't set another from there, since only a press can.
+- **In the apps.** The view's menu has Reminders: each one with its words and when it comes ("Now" once its time has come and its notification waits its turn), which the person stops with × on the desktop or a tap on the iPhone, whatever the view declares.
+- **Limits.** 20 a view, 200 a person, a year ahead at most. A view that's gone, or an app that's removed, takes its reminders with it; a view saved as an app gives them to the app.
+- IR: a view with reminders has `reminders` ([weft-ir.md](weft-ir.md#the-view)). Protocol: `view.changed`'s `reminders`, `view.unremind`, and the `notify` event's `message`, `view` and `app` ([protocol.md, "Views"](../protocol/protocol.md#views)).
 
 ## Sound
 
@@ -487,6 +626,106 @@ A view can make sound: loom's drums, a person's sound files and voices the app m
 - **The chat's header** has a chip while a view in the chat plays: a speaker and level bars in the agent's colour that move with the sound. Pressing it mutes every view playing in the chat, and again lets them sound.
 - **Settings › App & notifications › Sounds** (the iPhone's Settings › Sounds) has **Views can play sound**, on, under Volume. The app's volume applies.
 - **The iPhone** plays through an ambient audio session, so the ring switch silences it and it mixes with other audio.
+
+### Audio and video
+
+`<audio>` and `<video>` play a person's file in the view with loom's own player, the same on the desktop, the iPhone and loom.rip.
+
+```html
+<audio src="loom:file/03231ab3…" loop />
+<video src="clips/voss.mp4" poster="pictures/voss.jpg" loop />
+<video src="loom:file/5306de9f…" autoplay loop controls={false} fit="cover" class="aspect-square" />
+```
+
+- **The file** is `src`: one of the person's files (`loom:file/<sha256>`), or a path in the agent's folder or the shared folder (`clips/voss.mp4`, an absolute path in one, or a reply's link to the agent's own file, `loom:file/<agent>/<path>`), read once the view is shown and kept as the person's file. A sound is a WAV, MP3, M4A or FLAC, or a video's sound; a video is an MP4, MOV or M4V (H.264 or HEVC). 64 MB at most. `show_view` and `update_view` say which can't be played and why, and one that can't is drawn as its player with nothing to play.
+- **A sound** is a row: a round play button, its waveform as the scrubber (the played part in ink, the rest faint) and the time. `loop` plays it round again.
+- **A video** is its picture with a bar under it, never over it: play and pause, the scrubber, the time, volume and full screen. Pressing the picture plays or pauses it too. `poster` is a picture shown until it first plays, as an `img`'s `src` is; `fit` is `contain` (the default), `cover` or `fill`; its picture is 16:9 unless its classes give it another shape (`aspect-square`, `aspect-[4/3]`) or a height. `controls={false}` leaves the bar off, for a picture that plays by itself with `autoplay` and `loop`. A phone's video kept on its side is shown upright.
+- **When it plays** follows sound's rules: once the person presses its play, and only while its view is on screen and the app is in front; off screen it pauses where it is. `autoplay` lets a video play by itself on screen, muted. A video is muted until its volume is pressed, and a muted view, the chat header's chip and Views can play sound silence it as they do a view's sounds, while it plays on. loom.rip plays no sound: there a video plays muted, and a sound's file isn't fetched and its play starts nothing. Full screen is over the window on the desktop (Escape leaves), the system's own player on the iPhone, and the browser's on loom.rip.
+- **At most** 8 a view.
+
+## Files
+
+A view can take the person's files: a photo, a receipt, their bank's CSV. They pick them in a file field, drop them on a box or paste them, and the view gets each as one of the person's files.
+
+```html
+<input type="file" name="receipt" accept="image/*,.pdf" />
+<input type="file" accept="image/*" multiple onPick={(files) => (state.photos = files)} />
+<box drop accept=".csv" onDrop={read} class="p-6 border border-dashed rounded-card">Drop your bank's CSV</box>
+<box drop accept=".csv" action="agent" value="the bank export" class="p-6 border border-dashed rounded-card">Drop your bank's CSV</box>
+```
+
+- **A file field**, `<input type="file">`, is drawn as the other fields are, with a paperclip and what it takes ("Choose a photo"), or the files in it, pictures small, and × to clear them. A press opens the desktop's open dialog, the browser's, or on the iPhone a menu of Photo Library, Take Photo and Choose File, as Safari's file field has. `accept` is what it takes, types and endings (`image/*,.csv`); `multiple` lets it take more than one; `placeholder` is its words.
+- **Where its files go.** In a view with logic, `onPick` hears them. Without one, the field is in a `<form>`, whose files go with what it sends, or in a `<view keep>`, which keeps them by its `name` for every device ([State without a script](#state-without-a-script)).
+- **A box with `drop`** takes files dropped on it on the desktop and the web, lit in the agent's colour while one is over it; on the iPhone, a tap on it opens the file field's menu. It takes more than one unless `multiple={false}`, and `accept` as a field does. With logic, `onDrop` hears them; without, `action="reply"` or `action="agent"` sends them with its `value`.
+- **Paste.** On the desktop and the web, files or a picture pasted after a press in a view go to the box that takes files nearest the press, or else the view's first. The iPhone has no paste into a view.
+- **What a script gets** is a list of files, each `{file, name, mime, size, w?, h?}`: its SHA-256, its name, its type, its size in bytes, and a picture's size in pixels. `<img src={"loom:file/" + f.file} />` draws one.
+- **Reading one.** `act("file", {file, as})` reads a file the view was given, one of the newest 200: as `text` (1 MB at most), `json`, `rows` (a CSV's or a JSON list's rows, as [Data from outside](#data-from-outside) reads them) or `rgba` (a PNG's or a JPEG's pixels, fit within 256 × 256, as `{w, h, rgba}`, its pixels four bytes each in a `Uint8Array`). Left out, `as` is `rgba` for a picture, `json` or `rows` for those, and `text` for the rest. It needs no declared action. Any other file is refused.
+- **Without a script.** A form with `action="reply"` puts its files in the person's answer: their words name them (`Receipt: IMG_2041.jpg`), the files come with it as a message's attachments do, and the agent gets them as `file` blocks. A form with `action="agent"`, and a drop box's action, gives the agent the files as `file` blocks with the answer or the box's `value`. A kept field keeps the list.
+- **The checks.** The apps upload each file as the composer does (`POST /files`) and send the list. The instance takes only the person's own uploads (`forbidden` for any other), 10 at a time, 25 MB each, of a kind the field or box takes. A picture's place is taken out of a JPEG, a PNG or a WebP, and the view and the agent get that copy. A GIF, a BMP and an SVG, which have none, go as they are. Any other picture, by its bytes whatever it's called (a HEIC, HEIF, AVIF, TIFF, RAW or JPEG XL), whose place can't be taken out, is refused (the iPhone sends its photos as JPEG).
+- **Weft 2.** A view with a file field or a drop box is Weft 2's, and an older app draws its picture.
+
+## Menus and sheets
+
+A view can have menus, as the app's own are, and sheets over the chat for what doesn't fit in it: a form to add something, a longer edit.
+
+```html
+<button variant="ghost" aria-label="More">
+  <icon name="ellipsis" />
+  <menu>
+    <item icon="pencil" keys="⌘R" onClick={rename}>Rename</item>
+    <item icon="pin" checked={r.pinned} onClick={pin}>Pinned</item>
+    <item icon="folder">Move to
+      <item onClick={() => move("dinner")}>Dinner</item>
+      <item onClick={() => move("baking")}>Baking</item>
+    </item>
+    <divider />
+    <item icon="trash-2" danger confirm="Delete it?" onClick={remove}>Delete</item>
+  </menu>
+</button>
+<row><menu context><item action="copy" value={r.name}>Copy name</item></menu>…</row>
+
+<button sheet="add">Add</button>
+<sheet name="add" title="New recipe">
+  <form onSubmit={add}>…</form>
+</sheet>
+<sheet title="Rename" open={state.renaming !== null} onClose={() => (state.renaming = null)}>…</sheet>
+```
+
+- **A menu** in a `button` opens under it from its press. `<menu context>` in any element opens from a right click on it (a long press on the iPhone); on the desktop and the iPhone, where the view's message has a menu of its own, its items come first in that menu, then a line.
+- **An item** is its words, with `icon` (a Lucide name, as `<icon>` has), `keys` (shortcut words shown at its end; they don't press it), `checked` (a check at its end), `disabled` and `danger` (in red). What it does is `onClick` with logic, or `action` and `value` without ([Actions](#actions)), or `sheet` to open a sheet. `confirm` asks first, in the menu itself. An item with items in it is a submenu, one level deep. `<divider />` is a line between items. A menu has 40 items at most, and only words and icons: nothing else of a view goes in one.
+- **A sheet** is drawn over the chat, as the app's settings are on the desktop, as the system's sheet on the iPhone, sized to what's in it, and as a dialog on the web. It's its `title`, then its children, a column with gap 3 unless its classes say otherwise. A `button` or an item with `sheet="name"` opens the `<sheet name="name">`. With logic, `open` opens it, and `onClose` hears the person close it. A form sent in a sheet opened by its name closes it.
+- **Only the person opens one.** A sheet opens from their press: a drawing that opens a sheet must answer a press of theirs, and one from a timer, a frame or data changing shuts it. A view's first drawing opens none.
+- **Its top is loom's.** A sheet's top row is the agent's picture and the view's title, which the view can't draw over, and its ×. Escape, × and a press around it close it. When loom asks the person something (a tool's approval, a device's ask, its own popup), the sheets open close.
+- **Weft 2.** A view with a menu or a sheet is Weft 2's, and an older app draws its picture.
+
+## Dragging
+
+The person can drag a view's things into a new order, and from one place to another: a to-do list by priority, a Kanban board's cards, a playlist, a trip's days.
+
+```tsx
+<col sortable onSort={({ from, to }) => move(state.todos, from, to)}>
+  {state.todos.map((t) => <row key={t.id} class="layout">…</row>)}
+</col>
+
+<col drop="card" onDrop={(v) => (cardOf(v.id).status = "done")}>…</col>
+<box drag="card" value={{ id: c.id }}>…</box>
+```
+
+Without a script, bound to a table with `write`:
+
+```html
+<component name="Todos" props="data">
+  <col sortable="tasks.order"><row each="data">{item.task}</row></col>
+</component>
+<col drop="card" action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}>…</col>
+```
+
+- **`sortable`** lets a box's children be dragged into a new order. The app lifts the one dragged and the others ease aside to make room as it moves, with nothing sent until it's let go. Then `onSort` hears `{from, to, key}`, the places it moved from and to, from 0, and the moved child's `key` where it has one; or, with `sortable="tasks.order"`, the table `tasks` binds has `order` set to the place each row takes, the places those rows had handed out again in the new order, so rows the view leaves out keep theirs (from 0 where they didn't each have their own whole number), for the rows whose place changed. Each child of a sortable that writes its table is one of its rows, made with `each` in a component, and keeps its id as it moves.
+- **`drag`** (a group's name) and `value` make an element draggable to a box with **`drop`** of the same group, which lights while it's over it. Letting go there sends `onDrop` the dragged element's `value`, or, without a script, does the box's `action` (`rows` or `agent`) with its `value`, `{drag.id}` in it put in by the instance from the dragged element's (a string that's only `"{drag.id}"` is the value itself, a number staying a number). A group is letters, digits, `-` and `_`. `drop` with no group takes files ([Files](#files)).
+- **How it looks.** The lifted element is drawn at the pointer, a little larger, with a shadow; in a sortable, the others ease aside to open its gap, and dragged elsewhere, it stays where it was, faded. A drop it's over lights in the agent's colour, as a box that takes files does under one ([weft-ir.md, "Dragging"](weft-ir.md#dragging)).
+- **Each app does the drag itself**, at the display's rate: the desktop with a press and a move, as its sidebar's rows; the iPhone with a long press, with a tap of haptics; the web with pointers. A drag doesn't scroll the chat, but it scrolls a `scroll` when it nears that scroll's edge. Escape puts it back. An element's own press still works when it isn't moved.
+- **The instance decides.** A drop names what was dropped by its node's id, and the instance checks it's in the drop's group and puts in its value; a sort names its places, and the instance writes the rows. A view's other devices see it once it's written, or once its script draws.
+- **Weft 2.** A view with `sortable`, `drag` or a `drop` of a group is Weft 2's, and an older app draws its picture.
 
 ## Components and templates
 
@@ -530,7 +769,7 @@ Loom ships templates, each a component written in Weft (`shared/weft/templates.c
 | `Timeline` | Events down a line, each with its time, title, words and state | `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` |
 | `Steps` | Steps of a process, each done, going or waiting | `items`: each `{title, state, meta}`; or `data`, a `<data>`'s name |
 | `Kanban` | Columns of cards from a table, moved by `rows` | `data` (a `<data>` bound to a table with `write`), `status` (the field naming a card's column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field under it), `table` (the data's own table when left out) |
-| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options}`, `kind` being `text`, `number`, `date`, `time`, `textarea`, `select`, `segmented` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
+| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`, `kind` being `text`, `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
 | `Calendar` | A month or a week, with events on their days | `month` (`2026-12`) or `week` (a date in it), `events` (each `{date, title, time, tone}`), `today` (a date, marked), `title` (the month's name otherwise) |
 | `Gallery` | Pictures in a grid that open big | `items` (each `{src, alt, caption, href}`; one with `href` opens it in the person's browser when pressed), `cols` (3 across from `sm:`, 2 on a phone) |
 | `Receipt` | Lines, a total and who paid | `lines` (each `{qty, label, amount}`), `total`, `title`, `date`, `extras` (lines under the rest, as VAT or a tip: each `{label, amount}`), `paid` |
@@ -576,9 +815,9 @@ A view is a block in its reply, as a card is ([protocol.md](../protocol/protocol
 ```
 
 - **How it travels.** `show_view` puts the view in the agent's reply where it's placed ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)), as a `view` frame at once, as a card's, and in `message.created` with the finished reply. `update_view`, a logic run, a kept field or a data change sends `view.changed` (`message`, `view`, `rev`, and the new `tree`, `state` or `data`, and for a view with data from outside its `asks` and `data_errors`), an event with a number, so a device that was away catches up, and the reply keeps the view as it is now. What frames and timers draw, and what a drag's moves draw when they change only what's drawn, goes to the sessions watching as `view.frame`, which isn't an event and isn't kept, with `view.changed` at most once a second ([Logic](#logic)); a frame bigger than 8 KB is sent as the parts of the tree that changed since the one before, by node id.
-- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers, logic and data from outside run only for what someone sees, `view.keep` (`message`, `view`, `name`, `value`) for a kept field, `view.allow` (`message`, `view`, `host`, `allow`) for the person's yes or Not now to an address, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action`, `view.keep` and `view.filter` take `app` in place of `message` and `view`.
+- **From the apps.** `view.event` (`message`, `view`, `node`, `handler`, `value`, `scheme`) for logic, `view.action` (`message`, `view`, `action`, `value`) for an action, `view.watch` (`views`, the ids on screen now, sent as it changes) so timers, logic and data from outside run only for what someone sees, `view.keep` (`message`, `view`, `name`, `value`) for a kept field, `view.allow` (`message`, `view`, `host`, `allow`) for the person's yes or Not now to an address, `view.filter` (`message`, `view`, `filters`, `sort`), which answers with the tree as that app filtered and sorted it, and `view.export` (`message`, `view`, `format`, `scheme`, `width`, `node`, `name`), which answers with the file. For an app open on its own, `view.event`, `view.action`, `view.keep` and `view.filter` take `app` in place of `message` and `view`. Files picked, dropped or pasted in a view are uploaded first and go as a list of `{file, name, mime, size, w?, h?}`: the `value` of `view.event` and `view.keep`, `files` on `view.action`, and `answer.values` or `answer.files` on the person's `send` ([Files](#files)).
 - **To the app that pressed.** `view.copy` (`message`, `view`, and `text`, or the picture's `file`, `name`, `mime`, `width` and `height`) and `view.open` (`message`, `view`, `url`), from a script's `copy` and `open`.
-- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects` and `pixels`, and `particles`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
+- **Versions.** A view says the Weft version it's in (`v`). An app says the newest it draws in `hello` (`weft: 2`). Weft 2 added a drawing's `dots`, `rects`, `pixels` and `tiles` and its pictures' parts, flips, sharpness and `alpha`, `particles`, file fields and drop boxes, and `audio` and `video`. An app that's older than a view, or that doesn't draw views yet, draws its picture (`picture`, `picture_dark`, taken by the instance's browser when the view is kept, as an inline page's is) with "Update loom to use this", and its `title` as words where there's no picture either. A new element or class is a new Weft version; a new attribute an app can ignore isn't.
 - **Streaming.** A view comes whole, once the agent's tool call is made, since a half-written view can't be checked. An agent that writes a ```` ```weft ```` block in its words instead gets it made a view when its reply is finished, checked as `show_view` checks it; while it's written, the apps show it as a code block that says "Drawing a view". `show_view` is still the way the guide teaches, since its mistakes come back to the agent while it can fix them.
 
 ## The tree the apps draw
@@ -594,7 +833,7 @@ What the instance sends is a tree of nodes, each with what it is, its style reso
   ] }
 ```
 
-- `t` is one of `box`, `text`, `img`, `icon`, `svg`, `canvas`, `chart`, `table`, `button`, `input`, `select`, `toggle`, `segmented`, `tabs`, `details`, `progress`, `ring`, `badge`, `avatar`, `divider`, `scroll`, `skeleton`, `tooltip`, `md`, `code`, `web` and `particles`. HTML's names and the templates are already turned into these.
+- `t` is one of `box`, `text`, `img`, `icon`, `svg`, `canvas`, `chart`, `table`, `button`, `input`, `select`, `toggle`, `segmented`, `tabs`, `details`, `progress`, `ring`, `badge`, `avatar`, `divider`, `scroll`, `skeleton`, `tooltip`, `md`, `code`, `web`, `particles` and `media`. HTML's names and the templates are already turned into these.
 - `s` is the style: sizes in pixels, colours as `@token`, `@token/alpha` or `#rrggbbaa`, and the rest as [the IR's reference](weft-ir.md) lists. `v` holds what changes under each variant.
 - Text is a node of `runs`, each its words and what's different about it (`b`, `i`, `u`, `s`, `code`, `fg`, `href`, `size`), so the apps lay out a paragraph, never inline boxes.
 - A chart node carries its worked-out scales and marks (each line's points and each bar's place from 0 to 1, the ticks and their words, the legend), so drawing it is only drawing.
@@ -716,7 +955,7 @@ file = "examples/budget.weft"
 | An address | read every minute at least, 1 MB, 5 s, 10,000 rows |
 | A chart | 12 series, 2,000 points |
 | A drawing | 20,000 ops or commands; 50,000 shapes in batches a view |
-| Pixels | 256 × 256 cells a command, 262,144 a view |
+| Pixels and tiles | 256 × 256 cells a command, 262,144 a view |
 | Logic | 100 ms an event, timer or frame, 32 MB, state 256 KB, 30 events a second |
 | Frames from logic | 60 a second to the same machine, 30 to others; one kept `view.changed` a second |
 | Views in a reply | 12 |
@@ -724,6 +963,11 @@ file = "examples/budget.weft"
 | An export | 4,096 px a side, laid out 240 to 1,600 px wide |
 | Apps | 200 a person, each open in the newest 50 replies |
 | Sound | 32 sounds and 32 voices at once a view; a file 10 MB and 60 s; 4 sequencers of 8 tracks of 64 steps; `play` 60 a second |
+| Audio and video | 8 a view, 64 MB a file |
+| Files | 10 a pick, a drop or a paste, 25 MB each; `act("file")` reads 1 MB as words and a picture fit within 256 × 256, of the newest 200 a view was given |
+| Reminders | 20 a view and 200 a person, a year ahead at most; a view's notifications a minute apart |
+| A script's fetch | 30 a minute for a view; 1 MB, 5 s; a POST's body 64 KB |
+| A script's tools | 20 named a view; 30 calls a minute; a call 30 s |
 
 ## Examples
 
@@ -852,7 +1096,7 @@ The person's answer is one message, a line a field ("From: Oslo"), and the agent
 </view>
 ```
 
-Each card has a button for each other column, and a press is the view's `rows` action, `{table: "trip_tasks", where: {id}, set: {state}}`, which the person's other devices see at once. An agent that writes the table moves the cards too. Moving them with a drag on the desktop and a long press on the iPhone waits for components with logic.
+Each card drags to another column, and has a button for each other column for the keyboard. A drop or a press is the view's `rows` action, `{table: "trip_tasks", where: {id}, set: {state}}`, which the person's other devices see at once. An agent that writes the table moves the cards too.
 
 ### 8. dashboard: live sales with filters
 

@@ -4,21 +4,26 @@
 //! holds it in types the renderer reads fast.
 
 pub mod audio;
+pub mod dates;
 pub mod draw;
 pub mod input;
 pub mod logic;
+mod motion;
 mod paint;
 pub mod particles;
 pub mod picks;
 mod raster;
+#[cfg(test)]
+mod select_tests;
 pub mod sound;
+mod video;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The most nodes, deepness, ops in a drawing and points in a chart an app draws
 /// (docs/weft-ir.md, "Limits").
@@ -52,6 +57,9 @@ pub struct View {
     pub asks: Vec<Ask>,
     /// Why its script stopped, when it has: it shows its last tree with this under it.
     pub stopped: Option<String>,
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md,
+    /// "Reminders").
+    pub reminders: Vec<Reminder>,
     /// Its tree as it came, which a frame's changes apply to.
     raw: Arc<Value>,
     /// The person's app it's open from (docs/weft-spec.md, "Apps"), whose one state it
@@ -164,9 +172,31 @@ fn pictures_in(n: &Node, out: &mut Vec<String>) {
             out.push(file.clone());
         }
     }
+    // A file field's pictures, drawn small in it.
+    if let Kind::Input { files, .. } = &n.kind {
+        for f in files {
+            let picture = f
+                .get("mime")
+                .and_then(Value::as_str)
+                .is_some_and(|m| m.starts_with("image/"));
+            if let Some(sha) = f.get("file").and_then(Value::as_str).filter(|_| picture) {
+                if !out.iter().any(|o| o == sha) {
+                    out.push(sha.to_string());
+                }
+            }
+        }
+    }
+    // A sound's or a video's file, and a video's poster.
+    if let Kind::Media { file, poster, .. } = &n.kind {
+        for f in [file, poster] {
+            if !f.is_empty() && !out.contains(f) {
+                out.push(f.clone());
+            }
+        }
+    }
     if let Kind::Draw { ops, .. } = &n.kind {
         for op in ops.iter() {
-            if let Op::Image { file, .. } = op {
+            if let Op::Image { file, .. } | Op::Tiles { file, .. } = op {
                 if !out.contains(file) {
                     out.push(file.clone());
                 }
@@ -207,6 +237,24 @@ impl View {
         out
     }
 
+    /// The names its sounds' and videos' files are kept by, by SHA-256, for those the
+    /// instance named: a player's system decoder goes by the name's end.
+    pub fn media_names(&self) -> HashMap<String, String> {
+        fn walk(n: &Node, out: &mut HashMap<String, String>) {
+            if let Kind::Media { file, name, .. } = &n.kind {
+                if !file.is_empty() && !name.is_empty() {
+                    out.insert(file.clone(), name.clone());
+                }
+            }
+            for c in &n.c {
+                walk(c, out);
+            }
+        }
+        let mut out = HashMap::new();
+        walk(&self.tree, &mut out);
+        out
+    }
+
     /// The view a block's `view` holds, or none when it isn't one an app can draw.
     pub fn of(v: &Value) -> Option<View> {
         let raw = v.get("tree")?;
@@ -234,6 +282,7 @@ impl View {
             outside: v.get("outside").and_then(Value::as_bool) == Some(true),
             asks: asks(v.get("asks")),
             stopped: stopped(v),
+            reminders: reminders(v.get("reminders")),
             app: AppOf::of(v),
             dark: match v.get("scheme").and_then(Value::as_str) {
                 Some("dark") => Some(true),
@@ -325,6 +374,11 @@ impl View {
             } else {
                 self.stopped.clone()
             },
+            // A change of its reminders says all of them.
+            reminders: match f.get("reminders") {
+                Some(r) => reminders(Some(r)),
+                None => self.reminders.clone(),
+            },
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -355,6 +409,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live: self.live.clone(),
@@ -382,6 +437,7 @@ impl View {
             outside: self.outside,
             asks: self.asks.clone(),
             stopped: self.stopped.clone(),
+            reminders: self.reminders.clone(),
             app: self.app.clone(),
             dark: self.dark,
             live,
@@ -488,6 +544,33 @@ fn asks(v: Option<&Value>) -> Vec<Ask> {
     }
 }
 
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminder {
+    pub id: String,
+    pub at: i64,
+    pub every: String,
+    pub text: String,
+}
+
+fn reminders(v: Option<&Value>) -> Vec<Reminder> {
+    match v {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| Reminder {
+                id: text(x, "id"),
+                at: x.get("at").and_then(Value::as_i64).unwrap_or(0),
+                every: text(x, "every"),
+                text: text(x, "text"),
+            })
+            .filter(|x| !x.id.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn stopped(v: &Value) -> Option<String> {
     v.get("stopped")
         .and_then(Value::as_str)
@@ -563,6 +646,9 @@ pub enum Color {
     Rgba(u32),
     Transparent,
     Current,
+    /// A fixed one as it shows already, turned this many degrees round the colour
+    /// wheel: what a change or an animation eases to, worked out as it's drawn.
+    Shown(u32, f32),
 }
 
 impl Color {
@@ -772,6 +858,43 @@ fn cell(b: u8) -> Option<u8> {
     }
 }
 
+fn tiles(o: &Value, alpha: f32) -> Option<Op> {
+    let file = text(o, "file");
+    let side = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=MOST_SIDE as u64).contains(n))
+            .map(|n| n as u32)
+    };
+    let (cols, rows) = (side("cols")?, side("rows")?);
+    let (tw, th) = (num(o, "tw")?, num(o, "th")?);
+    let cells: Vec<i32> = match o.get("cells") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|c| c.as_i64().unwrap_or(-1).clamp(-1, i32::MAX as i64) as i32)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if file.is_empty() || tw <= 0.0 || th <= 0.0 || cells.len() != (cols * rows) as usize {
+        return None;
+    }
+    Some(Op::Tiles {
+        file,
+        tile: [tw, th],
+        at: [
+            num(o, "x").unwrap_or(0.0),
+            num(o, "y").unwrap_or(0.0),
+            num(o, "w").unwrap_or(tw * cols as f32),
+            num(o, "h").unwrap_or(th * rows as f32),
+        ],
+        cols,
+        rows,
+        cells: Arc::new(cells),
+        smooth: o.get("smooth").and_then(Value::as_bool) == Some(true),
+        alpha,
+    })
+}
+
 fn pixels(o: &Value) -> Option<Op> {
     let side = |k: &str| {
         o.get(k)
@@ -905,27 +1028,105 @@ pub struct Style {
     pub tr: Option<Tr>,
     pub anim: Option<Anim>,
     pub enter: Option<Enter>,
+    /// What it eases to as it leaves the tree.
+    pub exit: Option<Enter>,
+    /// Every colour it and what's in it paint turned round the colour wheel, in degrees.
+    pub hue: Option<f32>,
 }
 
-/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`; or a spring, `[-1, k, c, 0]`
+/// (`spring`), which no curve can be as its x1 is never below 0.
 pub type Ease = [f32; 4];
 
 pub const LINEAR: Ease = [0.0, 0.0, 1.0, 1.0];
 /// CSS's `ease`, what a transition or an animation without one has.
 pub const EASE: Ease = [0.25, 0.1, 0.25, 1.0];
 pub const EASE_OUT: Ease = [0.0, 0.0, 0.58, 1.0];
+pub const EASE_IN: Ease = [0.42, 0.0, 1.0, 1.0];
+pub const EASE_IN_OUT: Ease = [0.42, 0.0, 0.58, 1.0];
 
-/// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
-fn ease(v: &Value, or: Ease) -> Ease {
-    match v.get("ease").and_then(Value::as_str) {
-        Some("linear") => LINEAR,
-        Some("in") | Some("ease-in") => [0.42, 0.0, 1.0, 1.0],
-        Some("out") | Some("ease-out") => EASE_OUT,
-        Some("in-out") | Some("ease-in-out") => [0.42, 0.0, 0.58, 1.0],
-        Some("spring") => [0.34, 1.56, 0.64, 1.0],
-        Some("ease") => EASE,
-        _ => or,
+/// A spring of stiffness `k` and damping `c` (mass 1), as an easing.
+pub fn spring(k: f32, c: f32) -> Ease {
+    [-1.0, k.clamp(0.001, 2000.0), c.clamp(0.0, 200.0), 0.0]
+}
+
+/// Where a spring `e` let go from 0 towards 1, at rest, is `t` seconds on.
+fn spring_at(e: Ease, t: f32) -> f32 {
+    let (k, c, t) = (e[1] as f64, e[2] as f64, t as f64);
+    let w = k.max(1e-6).sqrt();
+    let z = c.max(0.0) / (2.0 * w);
+    let x = if z < 1.0 {
+        let wd = w * (1.0 - z * z).sqrt();
+        1.0 - (-z * w * t).exp() * ((wd * t).cos() + (z * w / wd) * (wd * t).sin())
+    } else if z == 1.0 {
+        1.0 - (-w * t).exp() * (1.0 + w * t)
+    } else {
+        let s = (z * z - 1.0).sqrt();
+        let (r1, r2) = (-w * (z - s), -w * (z + s));
+        1.0 - (r2 * (r1 * t).exp() - r1 * (r2 * t).exp()) / (r2 - r1)
+    };
+    x as f32
+}
+
+/// How long a spring takes to settle within a thousandth of where it ends, in ms, 2 s at
+/// most, whatever the transition it eases says; none for a curve. As design/weft.js
+/// works it out.
+pub fn spring_ms(e: Ease) -> Option<f32> {
+    if e[0] >= 0.0 {
+        return None;
     }
+    thread_local! {
+        static SETTLED: std::cell::RefCell<HashMap<(u32, u32), f32>> = Default::default();
+    }
+    let key = (e[1].to_bits(), e[2].to_bits());
+    Some(SETTLED.with(|m| {
+        *m.borrow_mut().entry(key).or_insert_with(|| {
+            let mut ms = 1;
+            for t in 1..=2000 {
+                if (1.0 - spring_at(e, t as f32 / 1000.0)).abs() >= 0.001 {
+                    ms = t + 1;
+                }
+            }
+            ms.min(2000) as f32
+        })
+    }))
+}
+
+/// An easing in the tree (docs/weft-ir.md, "Style"): a name, `{"bezier": [x1, y1, x2,
+/// y2]}` or `{"spring": [k, c]}`; or `or`.
+fn ease_of(v: Option<&Value>, or: Ease) -> Ease {
+    match v {
+        Some(Value::String(s)) => match s.as_str() {
+            "linear" => LINEAR,
+            "in" | "ease-in" => EASE_IN,
+            "out" | "ease-out" => EASE_OUT,
+            "in-out" | "ease-in-out" => EASE_IN_OUT,
+            "spring" => [0.34, 1.56, 0.64, 1.0],
+            "ease" => EASE,
+            _ => or,
+        },
+        Some(o) => {
+            let b = nums(o.get("bezier"));
+            let s = nums(o.get("spring"));
+            if b.len() == 4 && (0.0..=1.0).contains(&b[0]) && (0.0..=1.0).contains(&b[2]) {
+                [b[0], b[1], b[2], b[3]]
+            } else if s.len() == 2 {
+                spring(s[0], s[1])
+            } else {
+                or
+            }
+        }
+        None => or,
+    }
+}
+
+fn ease(v: &Value, or: Ease) -> Ease {
+    ease_of(v.get("ease"), or)
+}
+
+/// How long something easing by `e` takes, given `ms`: a spring takes its own time.
+fn lasting(e: Ease, ms: f32) -> f32 {
+    spring_ms(e).unwrap_or(ms)
 }
 
 /// How far an easing has got at `t`, from 0 to 1 (more or less, for a spring).
@@ -938,6 +1139,9 @@ pub fn eased(e: Ease, t: f32) -> f32 {
     }
     if e == LINEAR {
         return t;
+    }
+    if let Some(ms) = spring_ms(e) {
+        return spring_at(e, t * ms / 1000.0);
     }
     let [x1, y1, x2, y2] = e;
     let curve = |a: f32, b: f32, s: f32| {
@@ -1025,6 +1229,10 @@ pub struct Tf {
     pub tz: f32,
     pub persp: f32,
     pub backface: bool,
+    /// Which of its parts the tree gave it (`Tf::TX` and the rest), so a state's
+    /// transform changes only those, as Tailwind keeps a box's rotate, scale and
+    /// translate apart: `rotate-12 hover:scale-110` keeps the turn on hover.
+    pub set: u16,
 }
 
 impl Default for Tf {
@@ -1041,6 +1249,7 @@ impl Default for Tf {
             tz: 0.0,
             persp: 0.0,
             backface: true,
+            set: 0,
         }
     }
 }
@@ -1093,6 +1302,18 @@ fn m4_rotate(axis: usize, degrees: f32) -> M4 {
 }
 
 impl Tf {
+    pub const TX: u16 = 1;
+    pub const TY: u16 = 1 << 1;
+    pub const ROTATE: u16 = 1 << 2;
+    pub const SCALE: u16 = 1 << 3;
+    pub const SKEW: u16 = 1 << 4;
+    pub const ORIGIN: u16 = 1 << 5;
+    pub const RX: u16 = 1 << 6;
+    pub const RY: u16 = 1 << 7;
+    pub const TZ: u16 = 1 << 8;
+    pub const PERSP: u16 = 1 << 9;
+    pub const BACKFACE: u16 = 1 << 10;
+
     fn of(v: &Value) -> Option<Tf> {
         if !v.is_object() {
             return None;
@@ -1101,12 +1322,15 @@ impl Tf {
         t.read(v);
         if let Some(o) = pair_or_one(v.get("origin")) {
             t.origin = o;
+            t.set |= Tf::ORIGIN;
         }
         if let Some(p) = num(v, "persp") {
             t.persp = p.max(0.0);
+            t.set |= Tf::PERSP;
         }
         if let Some(b) = v.get("backface").and_then(Value::as_bool) {
             t.backface = b;
+            t.set |= Tf::BACKFACE;
         }
         Some(t)
     }
@@ -1115,28 +1339,77 @@ impl Tf {
     fn read(&mut self, v: &Value) {
         if let Some(x) = v.get("tx").and_then(shift) {
             self.tx = x;
+            self.set |= Tf::TX;
         }
         if let Some(y) = v.get("ty").and_then(shift) {
             self.ty = y;
+            self.set |= Tf::TY;
         }
         if let Some(r) = num(v, "rotate") {
             self.rotate = r;
+            self.set |= Tf::ROTATE;
         }
         if let Some(s) = pair_or_one(v.get("scale")) {
             self.scale = s;
+            self.set |= Tf::SCALE;
         }
         if let Some(s) = pair_or_one(v.get("skew")) {
             self.skew = s;
+            self.set |= Tf::SKEW;
         }
         if let Some(r) = num(v, "rx") {
             self.rx = r;
+            self.set |= Tf::RX;
         }
         if let Some(r) = num(v, "ry") {
             self.ry = r;
+            self.set |= Tf::RY;
         }
         if let Some(z) = num(v, "tz") {
             self.tz = z;
+            self.set |= Tf::TZ;
         }
+    }
+
+    /// This transform with the parts `b` was given over it, the rest kept.
+    pub fn over(&self, b: &Tf) -> Tf {
+        let mut t = *self;
+        let has = |part: u16| b.set & part != 0;
+        if has(Tf::TX) {
+            t.tx = b.tx;
+        }
+        if has(Tf::TY) {
+            t.ty = b.ty;
+        }
+        if has(Tf::ROTATE) {
+            t.rotate = b.rotate;
+        }
+        if has(Tf::SCALE) {
+            t.scale = b.scale;
+        }
+        if has(Tf::SKEW) {
+            t.skew = b.skew;
+        }
+        if has(Tf::ORIGIN) {
+            t.origin = b.origin;
+        }
+        if has(Tf::RX) {
+            t.rx = b.rx;
+        }
+        if has(Tf::RY) {
+            t.ry = b.ry;
+        }
+        if has(Tf::TZ) {
+            t.tz = b.tz;
+        }
+        if has(Tf::PERSP) {
+            t.persp = b.persp;
+        }
+        if has(Tf::BACKFACE) {
+            t.backface = b.backface;
+        }
+        t.set |= b.set;
+        t
     }
 
     /// Whether it only moves the node in its plane, which any node can do.
@@ -1246,6 +1519,7 @@ impl Tf {
                 }
             },
             backface: b.backface,
+            set: self.set | b.set,
         }
     }
 }
@@ -1264,6 +1538,10 @@ pub struct Tr {
     pub colors: bool,
     pub opacity: bool,
     pub transform: bool,
+    /// Its width and height, where both are in pixels, or both fractions.
+    pub size: bool,
+    /// Its place, when what's around it moves it (`layout`).
+    pub layout: bool,
     pub ms: f32,
     pub ease: Ease,
     pub delay: f32,
@@ -1278,14 +1556,22 @@ impl Tr {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
             _ => vec!["colors"],
         };
+        let ease = ease(v, EASE);
         Some(Tr {
             colors: props.contains(&"colors"),
             opacity: props.contains(&"opacity"),
             transform: props.contains(&"transform"),
-            ms: num(v, "ms").unwrap_or(150.0).max(0.0),
-            ease: ease(v, EASE),
+            size: props.contains(&"size"),
+            layout: props.contains(&"layout"),
+            ms: lasting(ease, num(v, "ms").unwrap_or(150.0).max(0.0)),
+            ease,
             delay: num(v, "delay").unwrap_or(0.0).max(0.0),
         })
+    }
+
+    /// Whether it eases anything a change to the style moves.
+    pub fn changes(&self) -> bool {
+        self.colors || self.opacity || self.transform || self.size
     }
 }
 
@@ -1303,10 +1589,11 @@ pub struct Anim {
 
 impl Anim {
     fn of(v: &Value) -> Option<Anim> {
+        let ease = ease(v, EASE);
         Some(Anim {
             name: v.get("name")?.as_str()?.to_string(),
-            ms: num(v, "ms").unwrap_or(1000.0).max(0.0),
-            ease: ease(v, EASE),
+            ms: lasting(ease, num(v, "ms").unwrap_or(1000.0).max(0.0)),
+            ease,
             delay: num(v, "delay").unwrap_or(0.0),
             iter: match v.get("iter") {
                 Some(Value::String(s)) if s == "inf" => f32::INFINITY,
@@ -1317,12 +1604,19 @@ impl Anim {
         })
     }
 
-    /// Where it is `ms` after it started, as a fraction of its keyframes, or none while
-    /// it waits out its delay and once it's done, when the node is as its style says.
+    /// Where it is `ms` after it started, as a fraction of its keyframes: at its first
+    /// frame while it waits out its delay, as CSS's `backwards` holds it, and none once
+    /// it's done, when the node is as its style says.
     pub fn phase(&self, ms: f32) -> Option<f32> {
         let t = ms - self.delay;
-        if t < 0.0 || self.ms <= 0.0 {
+        if self.ms <= 0.0 {
             return None;
+        }
+        if t < 0.0 {
+            return Some(match self.dir.as_str() {
+                "reverse" | "alternate-reverse" => 1.0,
+                _ => 0.0,
+            });
         }
         let n = t / self.ms;
         if n >= self.iter {
@@ -1344,30 +1638,61 @@ impl Anim {
     }
 }
 
-/// An entrance, played once when the node first shows: from these to its own style.
+/// An entrance, played once each time the node comes into the tree, from these to its
+/// own style, after `delay`; or an exit (`exit`), played as it leaves, from its own
+/// style to these.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Enter {
     pub fade: f32,
     pub x: f32,
     pub y: f32,
     pub scale: f32,
+    /// A turn, in degrees.
+    pub rotate: f32,
+    /// A blur, in pixels, which the desktop doesn't draw on a box.
+    pub blur: f32,
     pub ms: f32,
     pub ease: Ease,
+    pub delay: f32,
+    /// How long after each sibling that enters with it it starts, in ms (`stagger`).
+    pub stagger: f32,
 }
 
 impl Enter {
     fn of(v: &Value) -> Option<Enter> {
+        Enter::with(v, 200.0, EASE_OUT)
+    }
+
+    fn exit(v: &Value) -> Option<Enter> {
+        Enter::with(v, 150.0, EASE_IN)
+    }
+
+    fn with(v: &Value, ms: f32, or: Ease) -> Option<Enter> {
         if !v.is_object() {
             return None;
         }
+        let ease = ease(v, or);
         Some(Enter {
             fade: num(v, "fade").unwrap_or(1.0).clamp(0.0, 1.0),
             x: num(v, "x").unwrap_or(0.0),
             y: num(v, "y").unwrap_or(0.0),
             scale: num(v, "scale").unwrap_or(1.0),
-            ms: num(v, "ms").unwrap_or(200.0).max(0.0),
-            ease: ease(v, EASE_OUT),
+            rotate: num(v, "rotate").unwrap_or(0.0),
+            blur: num(v, "blur").unwrap_or(0.0).max(0.0),
+            ms: lasting(ease, num(v, "ms").unwrap_or(ms).max(0.0)),
+            ease,
+            delay: num(v, "delay").unwrap_or(0.0).max(0.0),
+            stagger: num(v, "stagger").unwrap_or(0.0).max(0.0),
         })
+    }
+
+    /// How far through it is `ms` after it started, before its easing: below 0 while it
+    /// waits out its delay.
+    pub fn raw(&self, ms: f32) -> f32 {
+        if self.ms <= 0.0 {
+            return if ms < self.delay { -1.0 } else { 1.0 };
+        }
+        (ms - self.delay) / self.ms
     }
 }
 
@@ -1382,12 +1707,27 @@ pub struct Key {
     pub rotate: Option<f32>,
     pub scale: Option<[f32; 2]>,
     pub skew: Option<[f32; 2]>,
-    pub bg: Option<Color>,
+    /// A paint: a colour, or a gradient that eases to the next frame's stop by stop.
+    pub bg: Option<Paint>,
     pub fg: Option<Color>,
     pub bc: Option<Color>,
     pub w: Option<f32>,
     pub h: Option<f32>,
     pub ease: Option<Ease>,
+    /// Turns about x and y (degrees), and a move toward the eye.
+    pub rx: Option<f32>,
+    pub ry: Option<f32>,
+    pub tz: Option<f32>,
+    /// Every colour the node paints turned round the colour wheel, in degrees.
+    pub hue: Option<f32>,
+    /// A blur, in pixels, which the desktop doesn't draw on a box.
+    pub blur: Option<f32>,
+    /// In a drawing: how much of a stroke is drawn, 0 to 1; a path's shape, made of the
+    /// same commands as the animation's others by the instance; its fill and stroke.
+    pub draw: Option<f32>,
+    pub d: Option<Arc<Vec<Seg>>>,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
 }
 
 const KEY: Key = Key {
@@ -1404,6 +1744,15 @@ const KEY: Key = Key {
     w: None,
     h: None,
     ease: None,
+    rx: None,
+    ry: None,
+    tz: None,
+    hue: None,
+    blur: None,
+    draw: None,
+    d: None,
+    fill: None,
+    stroke: None,
 };
 
 /// loom's own animations, as Weft's web renderer has them (design/weft.js).
@@ -1469,14 +1818,134 @@ const SHIMMER: [Key; 3] = [
     },
 ];
 
+const POP: [Key; 2] = [
+    Key {
+        at: 0.0,
+        scale: Some([0.5, 0.5]),
+        opacity: Some(0.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        scale: Some([1.0, 1.0]),
+        opacity: Some(1.0),
+        ..KEY
+    },
+];
+const FLOAT: [Key; 3] = [
+    Key {
+        at: 0.0,
+        ty: Some([0.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        ty: Some([-6.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        ty: Some([0.0, 0.0]),
+        ..KEY
+    },
+];
+const WIGGLE: [Key; 3] = [
+    Key {
+        at: 0.0,
+        rotate: Some(-3.0),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        rotate: Some(3.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        rotate: Some(-3.0),
+        ..KEY
+    },
+];
+const SHAKE: [Key; 6] = [
+    Key {
+        at: 0.0,
+        tx: Some([0.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.2,
+        tx: Some([-4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.4,
+        tx: Some([4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.6,
+        tx: Some([-4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.8,
+        tx: Some([4.0, 0.0]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        tx: Some([0.0, 0.0]),
+        ..KEY
+    },
+];
+const TWINKLE: [Key; 3] = [
+    Key {
+        at: 0.0,
+        opacity: Some(1.0),
+        scale: Some([1.0, 1.0]),
+        ..KEY
+    },
+    Key {
+        at: 0.5,
+        opacity: Some(0.35),
+        scale: Some([0.85, 0.85]),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        opacity: Some(1.0),
+        scale: Some([1.0, 1.0]),
+        ..KEY
+    },
+];
+/// A stroke drawing itself in.
+const DRAW: [Key; 2] = [
+    Key {
+        at: 0.0,
+        draw: Some(0.0),
+        ..KEY
+    },
+    Key {
+        at: 1.0,
+        draw: Some(1.0),
+        ..KEY
+    },
+];
+
 /// loom's own keyframes by name.
 pub fn own_keys(name: &str) -> Option<&'static [Key]> {
     Some(match name {
-        "spin" => &SPIN,
+        "spin" | "spin-slow" => &SPIN,
         "pulse" => &PULSE,
         "bounce" => &BOUNCE,
         "ping" => &PING,
         "shimmer" => &SHIMMER,
+        "pop" => &POP,
+        "float" => &FLOAT,
+        "wiggle" => &WIGGLE,
+        "shake" => &SHAKE,
+        "twinkle" => &TWINKLE,
+        "draw" => &DRAW,
         _ => return None,
     })
 }
@@ -1506,12 +1975,23 @@ impl Key {
             rotate: has("rotate").then_some(tf.rotate),
             scale: has("scale").then_some(tf.scale),
             skew: has("skew").then_some(tf.skew),
-            bg: color("bg"),
+            bg: s.get("bg").and_then(Paint::of),
             fg: color("fg"),
             bc: color("bc"),
             w: px("w"),
             h: px("h"),
-            ease: None,
+            ease: s.get("ease").map(|e| ease_of(Some(e), EASE)),
+            rx: has("rx").then_some(tf.rx),
+            ry: has("ry").then_some(tf.ry),
+            tz: has("tz").then_some(tf.tz),
+            hue: num(s, "hue"),
+            blur: num(s, "blur"),
+            draw: num(s, "draw").map(|d| d.clamp(0.0, 1.0)),
+            d: s.get("d")
+                .filter(|d| d.is_array())
+                .map(|d| Arc::new(segs(Some(d)))),
+            fill: color("fill"),
+            stroke: color("stroke"),
         })
     }
 }
@@ -1698,6 +2178,8 @@ impl Style {
             tr: v.get("tr").and_then(Tr::of),
             anim: v.get("anim").and_then(Anim::of),
             enter: v.get("enter").and_then(Enter::of),
+            exit: v.get("exit").and_then(Enter::exit),
+            hue: num(v, "hue"),
         }
     }
 
@@ -1707,17 +2189,15 @@ impl Style {
         over!(a, b; display, dir, wrap, gap, align, justify, self_align, content, grow, shrink,
             basis, cols, rows, col, row, abs, inset, w, h, minw, minh, maxw, maxh, aspect, p, m,
             overflow, bg, fg, bw, bc, bs, r, ring, shadow, opacity, size, weight, mono, italic,
-            lh, lhpx, talign, case, deco, clamp, ws, group, tf, tr, anim, enter);
-        // `b`'s transform leaves the perspective this one gives and whether its back
-        // shows, unless it sets them, as CSS's `perspective` and `backface-visibility`
+            lh, lhpx, talign, case, deco, clamp, ws, group, tr, anim, enter, exit, hue);
+        // `b`'s transform changes only the parts it gives, as Tailwind's rotate, scale
+        // and translate are apart, and as CSS's `perspective` and `backface-visibility`
         // stay under a state that changes `transform`.
-        if let (Some(t), Some(own)) = (a.tf.as_mut(), self.tf.filter(|_| b.tf.is_some())) {
-            if t.persp == 0.0 {
-                t.persp = own.persp;
-            }
-            if t.backface {
-                t.backface = own.backface;
-            }
+        if let Some(over) = &b.tf {
+            a.tf = Some(match &self.tf {
+                Some(own) => own.over(over),
+                None => *over,
+            });
         }
         a
     }
@@ -1782,12 +2262,17 @@ pub enum Press {
     Handler(String),
     /// Sends the form it's in.
     Submit,
+    /// Opens the view's sheet of that name, here (docs/weft-ir.md, "Menus and sheets").
+    Sheet(String),
 }
 
 impl Press {
     fn of(v: &Value) -> Option<Press> {
         if v.get("submit").and_then(Value::as_bool) == Some(true) {
             return Some(Press::Submit);
+        }
+        if let Some(s) = v.get("sheet").and_then(Value::as_str) {
+            return Some(Press::Sheet(s.to_string()));
         }
         if let Some(h) = v.get("handler").and_then(Value::as_str) {
             return Some(Press::Handler(h.to_string()));
@@ -1797,6 +2282,77 @@ impl Press {
             value: v.get("value").cloned().unwrap_or(Value::Null),
             confirm: v.get("confirm").and_then(Value::as_str).map(str::to_string),
         })
+    }
+}
+
+/// A node's menu (docs/weft-ir.md, "Menus and sheets"): opened by a press of the node,
+/// or with `context` by a right click on it, its items before the view's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub context: bool,
+    pub items: Vec<MenuItem>,
+}
+
+/// One of a menu's items, or a line between two groups of them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuItem {
+    Line,
+    Item(Arc<Entry>),
+}
+
+/// A menu item: its words, icon and keys (shown only), whether it's ticked, locked or
+/// in red, what pressing it does (asked first with `confirm`), and its submenu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub label: String,
+    pub icon: Option<Arc<Vec<Op>>>,
+    pub keys: Option<String>,
+    pub checked: Option<bool>,
+    pub disabled: bool,
+    pub danger: bool,
+    pub press: Option<Press>,
+    pub confirm: Option<String>,
+    pub items: Vec<MenuItem>,
+}
+
+impl Menu {
+    fn of(v: &Value) -> Option<Menu> {
+        let items = MenuItem::all(v.get("items")?, 0);
+        (!items.is_empty()).then(|| Menu {
+            context: v.get("on").and_then(Value::as_str) == Some("context"),
+            items,
+        })
+    }
+}
+
+impl MenuItem {
+    fn all(v: &Value, depth: usize) -> Vec<MenuItem> {
+        let Some(list) = v.as_array() else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter_map(|i| {
+                if i.get("divider").and_then(Value::as_bool) == Some(true) {
+                    return Some(MenuItem::Line);
+                }
+                let label = words(i, "label")?;
+                Some(MenuItem::Item(Arc::new(Entry {
+                    label,
+                    icon: ops(i.get("ops")).filter(|o| !o.is_empty()).map(Arc::new),
+                    keys: words(i, "keys"),
+                    checked: i.get("checked").and_then(Value::as_bool),
+                    disabled: i.get("disabled").and_then(Value::as_bool) == Some(true),
+                    danger: i.get("danger").and_then(Value::as_bool) == Some(true),
+                    press: i.get("press").and_then(Press::of),
+                    confirm: i.get("press").and_then(|p| words(p, "confirm")),
+                    // One level deep, as the instance has them.
+                    items: match (depth, i.get("items")) {
+                        (0, Some(sub)) => MenuItem::all(sub, 1),
+                        _ => Vec::new(),
+                    },
+                })))
+            })
+            .collect()
     }
 }
 
@@ -1833,6 +2389,8 @@ pub enum Op {
         even: bool,
         alpha: f32,
         fx: Fx,
+        /// How much of its stroke is drawn, from its start, 0 to 1.
+        draw: f32,
     },
     Text {
         x: f32,
@@ -1848,10 +2406,29 @@ pub enum Op {
         fx: Fx,
     },
     /// A canvas's picture: one of the person's files, by SHA-256, in the rect
-    /// `x, y, w, h`.
+    /// `x, y, w, h`. The part `src` (`sx, sy, sw, sh`, in the picture's pixels) is
+    /// stretched over it, or with none the whole picture covers it. Mirrored across
+    /// (`flip[0]`) and down (`flip[1]`), sharp unless `smooth`.
     Image {
         file: String,
         r: [f32; 4],
+        src: Option<[f32; 4]>,
+        flip: [bool; 2],
+        smooth: bool,
+        alpha: f32,
+    },
+    /// A tile map: `cols` × `rows` tiles over `at` (`x, y, w, h`), each cell a tile of
+    /// the picture `file`, `tile` (`tw, th`) of its pixels, numbered row by row from
+    /// its top left; below 0 is none. Sharp unless `smooth`.
+    Tiles {
+        file: String,
+        tile: [f32; 2],
+        at: [f32; 4],
+        cols: u32,
+        rows: u32,
+        cells: Arc<Vec<i32>>,
+        smooth: bool,
+        alpha: f32,
     },
     /// Circles, three numbers each (`x`, `y`, `r`), in one colour or each its own.
     Dots {
@@ -1882,13 +2459,60 @@ pub enum Op {
         fx: Fx,
     },
     /// A group: what's in it is moved by `m`, and with `alpha` and effects, drawn as
-    /// one layer.
+    /// one layer. One that moves has its `motion`, played each frame (`motion::frame`).
     Push {
         m: [f32; 6],
         alpha: f32,
         fx: Fx,
+        motion: Option<Arc<Motion>>,
     },
     Pop,
+}
+
+/// What moves a drawing's group (docs/weft-ir.md, "Drawings"): `id`, which names it
+/// for when it first showed and what it eased from; its animation, entrance and
+/// transition; and its transform, about `origin`, in the space its ops are in, its
+/// moves in that space's units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    pub id: String,
+    pub anim: Option<Anim>,
+    pub enter: Option<Enter>,
+    pub tr: Option<Tr>,
+    pub tf: Tf,
+    pub origin: [f32; 2],
+}
+
+impl Motion {
+    fn of(o: &Value) -> Option<Motion> {
+        let (anim, enter, tr) = (
+            o.get("anim").and_then(Anim::of),
+            o.get("enter").and_then(Enter::of),
+            o.get("tr").and_then(Tr::of),
+        );
+        let tf = o.get("tf").and_then(Tf::of);
+        if anim.is_none() && enter.is_none() && tr.is_none() && tf.is_none() {
+            return None;
+        }
+        let mut tf = tf.unwrap_or_default();
+        // A drawing's moves are numbers in its own units.
+        tf.tx = [
+            o.pointer("/tf/tx").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        tf.ty = [
+            o.pointer("/tf/ty").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            0.0,
+        ];
+        Some(Motion {
+            id: text(o, "id"),
+            anim,
+            enter,
+            tr,
+            tf,
+            origin: pair_or_one(o.get("origin")).unwrap_or([0.0, 0.0]),
+        })
+    }
 }
 
 impl Op {
@@ -1902,9 +2526,14 @@ impl Op {
             } => fx.any() || ink(fill) || ink(stroke),
             Op::Text { fx, .. } => fx.any(),
             Op::Dots { fill, fx, .. } | Op::Rects { fill, fx, .. } => fx.any() || ink(fill),
-            Op::Pixels { .. } => true,
+            // GPUI samples pictures smoothly, and a part of one cut from the whole by
+            // its texture's coordinates would take in the edge of the next.
+            Op::Pixels { .. } | Op::Tiles { .. } => true,
+            Op::Image {
+                src, smooth, alpha, ..
+            } => src.is_some() || !smooth || *alpha < 1.0,
             Op::Push { fx, .. } => fx.any(),
-            Op::Image { .. } | Op::Pop => false,
+            Op::Pop => false,
         }
     }
 }
@@ -1962,6 +2591,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         even: o.get("even").and_then(Value::as_bool) == Some(true),
                         alpha,
                         fx: Fx::of(o),
+                        draw: num(o, "draw").unwrap_or(1.0).clamp(0.0, 1.0),
                     },
                     "text" => Op::Text {
                         x: num(o, "x").unwrap_or(0.0),
@@ -1981,6 +2611,8 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                         if file.is_empty() {
                             return None;
                         }
+                        let src = nums(o.get("src"));
+                        let flip = text(o, "flip");
                         Op::Image {
                             file,
                             r: [
@@ -1989,8 +2621,14 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                                 num(o, "w").unwrap_or(0.0),
                                 num(o, "h").unwrap_or(0.0),
                             ],
+                            src: (src.len() == 4 && src[2] > 0.0 && src[3] > 0.0)
+                                .then(|| [src[0], src[1], src[2], src[3]]),
+                            flip: [flip.contains('x'), flip.contains('y')],
+                            smooth: o.get("smooth").and_then(Value::as_bool) != Some(false),
+                            alpha,
                         }
                     }
+                    "tiles" => tiles(o, alpha)?,
                     "dots" | "rects" => {
                         let dots = o.get("op").and_then(Value::as_str) == Some("dots");
                         let mut list = nums(o.get(if dots { "xyr" } else { "xywh" }));
@@ -2031,6 +2669,7 @@ fn ops(v: Option<&Value>) -> Option<Vec<Op>> {
                             },
                             alpha,
                             fx: Fx::of(o),
+                            motion: Motion::of(o).map(Arc::new),
                         }
                     }
                     "pop" => Op::Pop,
@@ -2180,6 +2819,77 @@ pub fn spans_least(mins: &[f32], at: usize, span: usize, gap: f32) -> f32 {
     taken.iter().sum::<f32>() + gap * taken.len().saturating_sub(1) as f32
 }
 
+/// A table the person changes (docs/weft-ir.md, "Tables"): each cell's change goes as
+/// the view's `rows` action, or, with logic, to its `onEdit`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableEdit {
+    /// The handler that hears each change in place of the write.
+    pub handler: Option<String>,
+}
+
+/// What a field in a table's cell changes: its row (its id, or null in the empty row
+/// that adds one) and its field; or, for a row's ×, the row it deletes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    pub row: Value,
+    pub field: Option<String>,
+    pub delete: bool,
+}
+
+impl Edit {
+    fn of(v: &Value) -> Option<Edit> {
+        let o = v.as_object()?;
+        Some(Edit {
+            row: o.get("row").cloned().unwrap_or(Value::Null),
+            field: o.get("field").and_then(Value::as_str).map(str::to_string),
+            delete: o.get("delete") == Some(&Value::Bool(true)),
+        })
+    }
+}
+
+/// The cell a table's keys go to from cell `id` of `grid` (each cell the person changes,
+/// by its field's node, column and row, in order): `step` across, the next or the one
+/// before, or down or up, the nearest in its column. None at an end.
+pub fn next_cell(grid: &[(String, usize, usize)], id: &str, step: (i32, i32)) -> Option<String> {
+    let i = grid.iter().position(|c| c.0 == id)?;
+    let (_, x, y) = &grid[i];
+    let (dx, dy) = step;
+    let found = if dx > 0 {
+        grid.get(i + 1)
+    } else if dx < 0 {
+        i.checked_sub(1).and_then(|j| grid.get(j))
+    } else if dy > 0 {
+        grid.iter().find(|c| c.2 > *y && c.1 == *x)
+    } else if dy < 0 {
+        grid.iter().rev().find(|c| c.2 < *y && c.1 == *x)
+    } else {
+        None
+    };
+    found.map(|c| c.0.clone())
+}
+
+/// A form the instance refused (protocol.md, "Views", `view.invalid`): each field that
+/// isn't right, by its node's id, with the words drawn under it until it changes;
+/// `seq` tells one refusal from the next.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Invalid {
+    pub seq: u64,
+    pub errors: HashMap<String, String>,
+}
+
+impl Invalid {
+    pub fn of(f: &Value, seq: u64) -> Invalid {
+        let errors = match f.get("errors") {
+            Some(Value::Object(o)) => o
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect(),
+            _ => HashMap::new(),
+        };
+        Invalid { seq, errors }
+    }
+}
+
 /// A table's row: its cells, each with what's in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
@@ -2214,6 +2924,8 @@ pub enum Kind {
         size: Option<f32>,
         /// Whether GPUI's paths can't draw it, so it's drawn on the CPU (`Op::rich`).
         rich: bool,
+        /// Whether a group in it moves, so it's worked out each frame (`motion::frame`).
+        moves: bool,
     },
     Chart(Arc<Chart>),
     Table {
@@ -2222,14 +2934,27 @@ pub enum Kind {
         /// Each column's least width, which keeps its words whole, when the table
         /// scrolls sideways once they don't fit (`scroll: "x"`); empty otherwise.
         mins: Vec<f32>,
+        /// Whether the person changes its cells, and how a change goes.
+        edit: Option<Arc<TableEdit>>,
     },
     Input {
         kind: String,
         name: String,
         value: String,
         placeholder: String,
-        /// A range's least, most and step: 0, 100 and 1 where it doesn't say.
+        /// A range's least, most and step: 0, 100 and 1 where it doesn't say. A time's
+        /// step is in seconds, a date's in days and a month's in months.
         range: (f64, f64, f64),
+        /// A file field's (docs/weft-ir.md, "Files"): the kinds it takes (`image/*,.csv`),
+        /// whether more than one, and the files it holds, `{file, name, mime, size, w, h}`.
+        accept: String,
+        multiple: bool,
+        files: Vec<Value>,
+        /// A date that picks a start and an end (`range: true`), and its two ends.
+        span: bool,
+        ends: (String, String),
+        /// A date's, a time's or a month's least and most, ISO, or empty.
+        limits: (String, String),
     },
     Select {
         name: String,
@@ -2239,6 +2964,11 @@ pub enum Kind {
         /// Each option's value as it came, a number or words, which a handler is sent.
         values: Vec<Value>,
         segmented: bool,
+        /// A column of choices with one picked (`radio`), or with several (`checks`),
+        /// whose picks are `many`, as words.
+        radio: bool,
+        checks: bool,
+        many: Vec<String>,
     },
     Toggle {
         name: String,
@@ -2276,6 +3006,34 @@ pub enum Kind {
         burst: Option<String>,
         /// How far past its box they may fly.
         spill: f32,
+    },
+    /// Part of the view drawn over the chat while it's open (docs/weft-ir.md, "Menus
+    /// and sheets"): by a press naming it, or `open` from logic, with the handler its
+    /// closing goes to.
+    Sheet {
+        name: Option<String>,
+        title: String,
+        open: Option<bool>,
+        close: Option<String>,
+    },
+    /// A person's sound or video played with loom's own player (docs/weft-ir.md,
+    /// "Audio and video"): `file` and a video's `poster` by SHA-256, empty where the
+    /// instance couldn't keep it.
+    Media {
+        video: bool,
+        file: String,
+        /// The file's own name, which the app keeps it by, so the players know its kind.
+        name: String,
+        poster: String,
+        looped: bool,
+        /// A video's bar under its picture.
+        controls: bool,
+        /// A video that plays muted by itself while it's on screen.
+        autoplay: bool,
+        cover: bool,
+        fill: bool,
+        /// A video's picture's width over its height.
+        aspect: f32,
     },
     /// What this app doesn't draw yet, such as a web page in a view.
     Other,
@@ -2346,6 +3104,229 @@ pub struct Node {
     /// a press on it plays at once, here (`fx.sound`).
     pub step: Option<(String, usize)>,
     pub fx: Option<String>,
+    /// What it changes in a table's cell, or the row it deletes (`edit`).
+    pub edit: Option<Arc<Edit>>,
+    /// What it takes dropped on it, a box's (docs/weft-ir.md, "Files").
+    pub drop: Option<Arc<DropBox>>,
+    /// Its menu, by its press or a right click on it.
+    pub menu: Option<Arc<Menu>>,
+    /// What dragging does (docs/weft-ir.md, "Dragging"): a box's children dragged into
+    /// a new order, the group it's dragged to a box of, and the group a box takes.
+    pub sort: Option<SortTo>,
+    pub drag: Option<String>,
+    pub takes: Option<Arc<GroupDrop>>,
+}
+
+/// What a box takes dropped on it, pasted into it or picked by a press of it: the kinds
+/// (`image/*,.csv`), whether more than one, and where they go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropBox {
+    pub accept: String,
+    pub multiple: bool,
+    pub to: FilesTo,
+}
+
+impl DropBox {
+    fn of(v: &Value) -> Option<DropBox> {
+        // A drop of a group takes what's dragged in the view, not files.
+        if v.get("group").is_some() {
+            return None;
+        }
+        let to = match (words(v, "on"), v.get("press")) {
+            (Some(h), _) => FilesTo::Handler(h),
+            (None, Some(p)) => FilesTo::Action(
+                words(p, "action")?,
+                p.get("value").cloned().unwrap_or(Value::Null),
+            ),
+            _ => return None,
+        };
+        Some(DropBox {
+            accept: text(v, "accept"),
+            multiple: v.get("multiple") != Some(&Value::Bool(false)),
+            to,
+        })
+    }
+}
+
+/// Where a sortable box's new order goes once it's let go (docs/weft-ir.md,
+/// "Dragging"): its logic's handler, or the instance, which writes its table's rows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SortTo {
+    Handler(String),
+    Rows,
+}
+
+impl SortTo {
+    fn of(v: &Value) -> Option<SortTo> {
+        match (words(v, "on"), v.get("write")) {
+            (Some(h), _) => Some(SortTo::Handler(h)),
+            (None, Some(Value::Object(_))) => Some(SortTo::Rows),
+            _ => None,
+        }
+    }
+}
+
+/// A box that takes what's dragged of its group: its logic's handler hears it, or
+/// the instance does the box's action with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupDrop {
+    pub group: String,
+    pub to: DropTo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropTo {
+    Handler(String),
+    Action(String),
+}
+
+impl GroupDrop {
+    fn of(v: &Value) -> Option<GroupDrop> {
+        let group = words(v, "group")?;
+        let to = match (words(v, "on"), v.get("press")) {
+            (Some(h), _) => DropTo::Handler(h),
+            (None, Some(p)) => DropTo::Action(words(p, "action")?),
+            _ => return None,
+        };
+        Some(GroupDrop { group, to })
+    }
+}
+
+/// Where a view's files go once they're up (docs/weft-spec.md, "Files"): its logic's
+/// handler, a field the view keeps, the form the field's in, which sends them with
+/// it, or, for a box without a script, one of the view's actions with its value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FilesTo {
+    Handler(String),
+    Keep(String),
+    Form,
+    Action(String, Value),
+}
+
+impl FilesTo {
+    /// As the app is told it, with a pick or a drop: `{handler}`, `{keep}`, `{form}`
+    /// or `{action, value}`.
+    pub fn json(&self) -> Value {
+        match self {
+            FilesTo::Handler(h) => json!({"handler": h}),
+            FilesTo::Keep(k) => json!({"keep": k}),
+            FilesTo::Form => json!({"form": true}),
+            FilesTo::Action(a, v) => json!({"action": a, "value": v}),
+        }
+    }
+
+    pub fn of(v: &Value) -> Option<FilesTo> {
+        if let Some(h) = words(v, "handler") {
+            return Some(FilesTo::Handler(h));
+        }
+        if let Some(k) = words(v, "keep") {
+            return Some(FilesTo::Keep(k));
+        }
+        if v.get("form") == Some(&Value::Bool(true)) {
+            return Some(FilesTo::Form);
+        }
+        Some(FilesTo::Action(
+            words(v, "action")?,
+            v.get("value").cloned().unwrap_or(Value::Null),
+        ))
+    }
+}
+
+/// The most files a view takes at once, and the most bytes of each.
+pub const FILES_MOST: usize = 10;
+pub const FILE_BYTES_MOST: u64 = 25_000_000;
+
+/// Whether `accept` (`image/*,.csv`, as the tree has it) takes a file called `name`, by
+/// its ending and the type that ending has. An empty one takes any.
+pub fn accepts(accept: &str, name: &str) -> bool {
+    if accept.trim().is_empty() {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    let mime = mime_of(&lower);
+    accept.split(',').map(|p| p.trim().to_lowercase()).any(|p| {
+        if p.is_empty() {
+            false
+        } else if p.starts_with('.') {
+            lower.ends_with(&p)
+        } else if let Some(kind) = p.strip_suffix("/*") {
+            mime.split('/').next() == Some(kind)
+        } else {
+            mime == p
+        }
+    })
+}
+
+/// The type a file's name says it is, by its ending, as the instance would take it.
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "avif" => "image/avif",
+        "tif" | "tiff" => "image/tiff",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "txt" | "md" => "text/plain",
+        "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The files of `paths` a field or box takes: of a kind it takes, 25 MB at most each,
+/// 10 at most, one unless it takes more.
+pub fn taken(
+    paths: &[std::path::PathBuf],
+    accept: &str,
+    multiple: bool,
+) -> Vec<std::path::PathBuf> {
+    paths
+        .iter()
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            accepts(accept, &name)
+                && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= FILE_BYTES_MOST)
+        })
+        .take(if multiple { FILES_MOST } else { 1 })
+        .cloned()
+        .collect()
+}
+
+/// What a list of files says in one line: the one's name, or how many.
+pub fn files_said(files: &[Value]) -> String {
+    match files {
+        [] => String::new(),
+        [one] => one
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("file")
+            .to_string(),
+        many => {
+            let pictures = many.iter().all(|f| {
+                f.get("mime")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("image/"))
+            });
+            format!(
+                "{} {}",
+                many.len(),
+                if pictures { "photos" } else { "files" }
+            )
+        }
+    }
 }
 
 impl Node {
@@ -2354,13 +3335,23 @@ impl Node {
         if *count > MOST_NODES || depth > MOST_DEPTH {
             return None;
         }
-        let kids = |v: Option<&Value>, count: &mut usize| -> Option<Vec<Node>> {
-            match v {
-                Some(Value::Array(a)) => a.iter().map(|c| Node::of(c, depth + 1, count)).collect(),
-                _ => Some(Vec::new()),
-            }
-        };
-        let c = kids(v.get("c"), count)?;
+        let c = Node::kids(v.get("c"), depth, count)?;
+        Node::made(v, c, depth, count)
+    }
+
+    fn kids(v: Option<&Value>, depth: usize, count: &mut usize) -> Option<Vec<Node>> {
+        match v {
+            Some(Value::Array(a)) => a.iter().map(|c| Node::of(c, depth + 1, count)).collect(),
+            _ => Some(Vec::new()),
+        }
+    }
+
+    /// The node `v` is, with its children `c` read already. It's apart from `of`
+    /// so each level of a deep tree takes a small frame on the stack while its
+    /// children are read, not this one's.
+    #[inline(never)]
+    fn made(v: &Value, c: Vec<Node>, depth: usize, count: &mut usize) -> Option<Node> {
+        let kids = |v: Option<&Value>, count: &mut usize| Node::kids(v, depth, count);
         let kind = match v.get("t").and_then(Value::as_str).unwrap_or("box") {
             "box" => Kind::Box {
                 heading: v.get("heading").and_then(Value::as_u64).unwrap_or(0) as u8,
@@ -2392,6 +3383,7 @@ impl Node {
                 icon: true,
                 size: num(v, "size"),
                 rich: false,
+                moves: false,
             },
             "draw" => {
                 let ops = ops(v.get("ops"))?;
@@ -2399,6 +3391,15 @@ impl Node {
                     vb: four(v.get("vb")).unwrap_or([0.0, 0.0, 100.0, 100.0]),
                     fill: v.get("fit").and_then(Value::as_str) == Some("fill"),
                     rich: ops.iter().any(Op::rich),
+                    moves: ops.iter().any(|o| {
+                        matches!(
+                            o,
+                            Op::Push {
+                                motion: Some(_),
+                                ..
+                            }
+                        )
+                    }),
                     ops: Arc::new(ops),
                     icon: false,
                     size: None,
@@ -2431,7 +3432,17 @@ impl Node {
                         .collect(),
                     _ => Vec::new(),
                 };
-                Kind::Table { cols, rows, mins }
+                let edit = v.get("edit").filter(|e| e.is_object()).map(|e| {
+                    Arc::new(TableEdit {
+                        handler: words(e, "handler"),
+                    })
+                });
+                Kind::Table {
+                    cols,
+                    rows,
+                    mins,
+                    edit,
+                }
             }
             "input" => Kind::Input {
                 kind: text(v, "kind"),
@@ -2450,6 +3461,22 @@ impl Node {
                     let most = f("max").unwrap_or(100.0).max(min);
                     (min, most, f("step").filter(|s| *s > 0.0).unwrap_or(1.0))
                 },
+                accept: text(v, "accept"),
+                multiple: v.get("multiple") == Some(&Value::Bool(true)),
+                files: match v.get("value") {
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter(|f| f.get("file").is_some())
+                        .cloned()
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                span: v.get("range") == Some(&Value::Bool(true)),
+                ends: match v.get("value") {
+                    Some(r @ Value::Object(_)) => (text(r, "from"), text(r, "to")),
+                    _ => (String::new(), String::new()),
+                },
+                limits: (text(v, "min"), text(v, "max")),
             },
             "select" => {
                 let options: &[Value] = match v.get("options") {
@@ -2466,6 +3493,12 @@ impl Node {
                         .collect(),
                     values: options.iter().map(raw).collect(),
                     segmented: v.get("style").and_then(Value::as_str) == Some("segmented"),
+                    radio: v.get("style").and_then(Value::as_str) == Some("radio"),
+                    checks: v.get("style").and_then(Value::as_str) == Some("checks"),
+                    many: match v.get("value") {
+                        Some(Value::Array(a)) => a.iter().map(logic::plain).collect(),
+                        _ => Vec::new(),
+                    },
                 }
             }
             "toggle" => Kind::Toggle {
@@ -2513,6 +3546,29 @@ impl Node {
                     .unwrap_or(0.0)
                     .clamp(0.0, particles::SPILL_MOST),
             },
+            "sheet" => Kind::Sheet {
+                name: words(v, "name"),
+                title: text(v, "title"),
+                open: v.get("open").and_then(Value::as_bool),
+                close: words(v, "close"),
+            },
+            "media" => {
+                let fit = v.get("fit").and_then(Value::as_str);
+                Kind::Media {
+                    video: v.get("kind").and_then(Value::as_str) == Some("video"),
+                    file: text(v, "file"),
+                    name: text(v, "name"),
+                    poster: text(v, "poster"),
+                    looped: v.get("loop").and_then(Value::as_bool) == Some(true),
+                    controls: v.get("controls").and_then(Value::as_bool) != Some(false),
+                    autoplay: v.get("autoplay").and_then(Value::as_bool) == Some(true),
+                    cover: fit == Some("cover"),
+                    fill: fit == Some("fill"),
+                    aspect: num(v, "aspect")
+                        .filter(|a| a.is_finite() && *a > 0.05 && *a < 20.0)
+                        .unwrap_or(16.0 / 9.0),
+                }
+            }
             _ => Kind::Other,
         };
         let mut variants = Vec::new();
@@ -2545,6 +3601,12 @@ impl Node {
             burst: v.get("fx").and_then(|f| words(f, "burst")),
             step: sound::step(v.get("step")),
             fx: sound::fx_sound(v.get("fx")),
+            drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
+            edit: v.get("edit").and_then(Edit::of).map(Arc::new),
+            menu: v.get("menu").and_then(Menu::of).map(Arc::new),
+            sort: v.get("sort").and_then(SortTo::of),
+            drag: v.get("drag").and_then(|d| words(d, "group")),
+            takes: v.get("drop").and_then(GroupDrop::of).map(Arc::new),
         })
     }
 
@@ -2561,9 +3623,37 @@ impl Node {
             } if !name.is_empty() && kind == "checkbox" => {
                 out.push(field(name, Value::Bool(value == "true")))
             }
+            Kind::Input {
+                name, kind, files, ..
+            } if !name.is_empty() && kind == "file" => {
+                out.push(field(name, Value::Array(files.clone())))
+            }
+            // A date range's value is its two ends.
+            Kind::Input {
+                name,
+                span: true,
+                ends,
+                ..
+            } if !name.is_empty() => out.push(field(name, json!({"from": ends.0, "to": ends.1}))),
             Kind::Input { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
             }
+            // A check list's value is a list of its picks; a radio's, none until one is.
+            Kind::Select {
+                name,
+                checks: true,
+                many,
+                ..
+            } if !name.is_empty() => out.push(field(
+                name,
+                Value::Array(many.iter().cloned().map(Value::String).collect()),
+            )),
+            Kind::Select {
+                name,
+                value,
+                radio: true,
+                ..
+            } if !name.is_empty() && value.is_empty() => out.push(field(name, Value::Null)),
             Kind::Select { name, value, .. } if !name.is_empty() => {
                 out.push(field(name, Value::String(value.clone())))
             }
@@ -2587,25 +3677,42 @@ impl Node {
 pub fn reply_lines(fields: &[(String, Value)]) -> String {
     fields
         .iter()
-        .map(|(name, v)| {
-            let said = match v {
-                Value::String(s) => s.clone(),
-                Value::Bool(true) => "yes".to_string(),
-                Value::Bool(false) => "no".to_string(),
-                Value::Null => String::new(),
-                other => other.to_string(),
-            };
-            format!("{name}: {said}")
-        })
+        .map(|(name, v)| format!("{name}: {}", said(v)))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A field's value as a reply's line says it: a list as "a, b", a file field's files
+/// by name, a date range as "from – to".
+fn said(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(true) => "yes".to_string(),
+        Value::Bool(false) => "no".to_string(),
+        Value::Null => String::new(),
+        Value::Array(a) => a
+            .iter()
+            .map(|f| match f {
+                Value::Object(o) => o
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("file")
+                    .to_string(),
+                other => said(other),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(o) if o.contains_key("from") && o.contains_key("to") => {
+            format!("{} – {}", said(&o["from"]), said(&o["to"]))
+        }
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::ProjectiveTransform;
-    use serde_json::json;
 
     #[test]
     fn reads_a_view() {
@@ -2626,6 +3733,206 @@ mod tests {
         };
         assert_eq!(runs[1].bold, Some(700.0));
         assert_eq!(runs[1].href.as_deref(), Some("https://loom.rip"));
+    }
+
+    /// A sound and a video are the person's files, which the app fetches by SHA-256 and
+    /// keeps by their names, with the video's poster.
+    #[test]
+    fn reads_a_sound_and_a_video() {
+        let (song, clip, still) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let v = View::of(&json!({"id": "v1", "v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "media", "id": "n1", "kind": "audio", "file": song, "name": "tune.m4a", "loop": true},
+            {"t": "media", "id": "n2", "kind": "video", "file": clip, "name": "voss.mp4",
+             "poster": still, "autoplay": true, "controls": false, "fit": "cover", "aspect": 1.5},
+            {"t": "media", "id": "n3", "kind": "video", "file": "", "aspect": 99}]}}))
+        .unwrap();
+        let Kind::Media {
+            video,
+            looped,
+            controls,
+            ..
+        } = &v.tree.c[0].kind
+        else {
+            panic!("not media")
+        };
+        assert!(!video && *looped && *controls);
+        let Kind::Media {
+            video,
+            poster,
+            autoplay,
+            controls,
+            cover,
+            fill,
+            aspect,
+            ..
+        } = &v.tree.c[1].kind
+        else {
+            panic!("not media")
+        };
+        assert!(*video && *autoplay && !controls && *cover && !fill);
+        assert_eq!((poster.as_str(), *aspect), (still.as_str(), 1.5));
+        // A video's picture is 16:9 unless it says another it can be.
+        let Kind::Media { aspect, .. } = &v.tree.c[2].kind else {
+            panic!("not media")
+        };
+        assert!((aspect - 16.0 / 9.0).abs() < 0.001);
+        assert_eq!(v.pictures(), vec![song.clone(), clip.clone(), still]);
+        let names = v.media_names();
+        assert_eq!(names.get(&song).map(String::as_str), Some("tune.m4a"));
+        assert_eq!(names.get(&clip).map(String::as_str), Some("voss.mp4"));
+        assert_eq!(names.len(), 2);
+    }
+
+    #[test]
+    fn reads_dates_lists_and_a_tables_cells() {
+        let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "form": {"action": "reply"}, "c": [
+            {"t": "input", "id": "n1", "kind": "date", "name": "Stay", "range": true, "min": "2026-12-03",
+             "value": {"from": "2026-12-19", "to": "2026-12-22"}},
+            {"t": "select", "id": "n2", "name": "Room", "style": "radio", "value": null,
+             "options": [{"value": "Single", "label": "Single"}, {"value": "Double", "label": "Double"}]},
+            {"t": "select", "id": "n3", "name": "Diet", "style": "checks", "value": ["Vegetarian"],
+             "options": [{"value": "Vegetarian", "label": "Vegetarian"}, {"value": "Nut allergy", "label": "Nut allergy"}]},
+            {"t": "table", "id": "n4", "cols": 1, "edit": {"table": "groceries", "add": true, "delete": true},
+             "rows": [{"cells": [{"c": [{"t": "input", "id": "n5", "kind": "number", "value": 2, "edit": {"row": 7, "field": "qty"}}]}]}]}]}}))
+        .unwrap();
+        let Kind::Box { form: Some(f), .. } = &v.tree.kind else {
+            panic!("no form")
+        };
+        let starts: Vec<Value> = f.fields.iter().map(|f| f.start.clone()).collect();
+        assert_eq!(
+            starts,
+            [
+                json!({"from": "2026-12-19", "to": "2026-12-22"}),
+                Value::Null,
+                json!(["Vegetarian"])
+            ]
+        );
+        let Kind::Input { span, limits, .. } = &v.tree.c[0].kind else {
+            panic!("not an input")
+        };
+        assert!(*span);
+        assert_eq!(limits.0, "2026-12-03");
+        let Kind::Table {
+            edit: Some(e),
+            rows,
+            ..
+        } = &v.tree.c[3].kind
+        else {
+            panic!("not a table the person changes")
+        };
+        assert_eq!(e.handler, None);
+        let field = &rows[0][0].c[0];
+        let edit = field.edit.as_ref().unwrap();
+        assert_eq!(
+            (edit.row.clone(), edit.field.as_deref()),
+            (json!(7), Some("qty"))
+        );
+        assert_eq!(
+            reply_lines(&[
+                ("Diet".into(), json!(["Vegetarian", "Nut allergy"])),
+                (
+                    "Stay".into(),
+                    json!({"from": "2026-12-19", "to": "2026-12-22"})
+                )
+            ]),
+            "Diet: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22"
+        );
+        let invalid = Invalid::of(
+            &json!({"t": "view.invalid", "errors": {"n2": "Pick one"}}),
+            3,
+        );
+        assert_eq!(
+            invalid.errors.get("n2").map(String::as_str),
+            Some("Pick one")
+        );
+    }
+
+    #[test]
+    fn a_tables_keys_go_across_and_down() {
+        // Two columns and an empty row with one field.
+        let grid: Vec<(String, usize, usize)> = [
+            ("a", 0, 1),
+            ("b", 1, 1),
+            ("c", 0, 2),
+            ("d", 1, 2),
+            ("e", 0, 3),
+        ]
+        .iter()
+        .map(|(id, x, y)| (id.to_string(), *x, *y))
+        .collect();
+        assert_eq!(next_cell(&grid, "b", (1, 0)).as_deref(), Some("c"));
+        assert_eq!(next_cell(&grid, "a", (-1, 0)), None);
+        assert_eq!(next_cell(&grid, "a", (0, 1)).as_deref(), Some("c"));
+        assert_eq!(next_cell(&grid, "c", (0, 1)).as_deref(), Some("e"));
+        assert_eq!(next_cell(&grid, "d", (0, 1)), None);
+        assert_eq!(next_cell(&grid, "d", (0, -1)).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn reads_a_menu_and_a_sheet() {
+        let v = View::of(&json!({"v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "box", "id": "n1", "menu": {"on": "press", "items": [
+                {"label": "Rename", "icon": "pencil", "ops": [{"op": "path", "d": [["M", 0, 0], ["L", 24, 24]]}],
+                 "keys": "⌘R", "press": {"handler": "h1"}},
+                {"label": "Pinned", "checked": true, "press": {"handler": "h2"}},
+                {"label": "Move to", "items": [
+                    {"label": "Dinner", "press": {"action": "reply", "value": "dinner"},
+                     "items": [{"label": "Too deep"}]}]},
+                {"divider": true},
+                {"label": "Delete", "danger": true, "press": {"handler": "h3", "confirm": "Delete it?"}},
+                {"label": "Add", "disabled": true, "press": {"sheet": "add"}}]}},
+            {"t": "box", "id": "n2", "press": {"sheet": "add"}},
+            {"t": "sheet", "id": "n3", "name": "add", "title": "New recipe", "c": []},
+            {"t": "sheet", "id": "n4", "title": "Rename", "open": true, "close": "h4", "c": []}]}}))
+        .unwrap();
+        let m = v.tree.c[0].menu.as_ref().expect("a menu");
+        assert!(!m.context);
+        assert_eq!(m.items.len(), 6);
+        let MenuItem::Item(rename) = &m.items[0] else {
+            panic!("not an item")
+        };
+        assert_eq!(rename.label, "Rename");
+        assert!(rename.icon.is_some());
+        assert_eq!(rename.keys.as_deref(), Some("⌘R"));
+        assert_eq!(rename.press, Some(Press::Handler("h1".into())));
+        let MenuItem::Item(pinned) = &m.items[1] else {
+            panic!("not an item")
+        };
+        assert_eq!(pinned.checked, Some(true));
+        // A submenu, one level deep: its own items have none.
+        let MenuItem::Item(move_to) = &m.items[2] else {
+            panic!("not an item")
+        };
+        let MenuItem::Item(dinner) = &move_to.items[0] else {
+            panic!("not an item")
+        };
+        assert!(dinner.items.is_empty());
+        assert_eq!(m.items[3], MenuItem::Line);
+        let MenuItem::Item(delete) = &m.items[4] else {
+            panic!("not an item")
+        };
+        assert!(delete.danger);
+        assert_eq!(delete.confirm.as_deref(), Some("Delete it?"));
+        let MenuItem::Item(add) = &m.items[5] else {
+            panic!("not an item")
+        };
+        assert!(add.disabled);
+        assert_eq!(add.press, Some(Press::Sheet("add".into())));
+        assert_eq!(v.tree.c[1].press, Some(Press::Sheet("add".into())));
+        let Kind::Sheet {
+            name, title, open, ..
+        } = &v.tree.c[2].kind
+        else {
+            panic!("not a sheet")
+        };
+        assert_eq!(
+            (name.as_deref(), title.as_str(), *open),
+            (Some("add"), "New recipe", None)
+        );
+        let Kind::Sheet { open, close, .. } = &v.tree.c[3].kind else {
+            panic!("not a sheet")
+        };
+        assert_eq!((*open, close.as_deref()), (Some(true), Some("h4")));
     }
 
     #[test]
@@ -2752,6 +4059,97 @@ mod tests {
         assert!(asked.asks.is_empty() && asked.outside);
         let same = v.changed(&json!({"rev": 2})).unwrap();
         assert_eq!(same.asks.len(), 1);
+    }
+
+    #[test]
+    fn reads_file_fields_and_boxes_that_take_a_drop() {
+        let photo = json!({"file": "aa", "name": "IMG_1.jpg", "mime": "image/jpeg", "size": 9, "w": 4, "h": 3});
+        let v = View::of(&json!({"id": "split", "v": 2, "tree": {"t": "box", "id": "n0", "c": [
+            {"t": "box", "id": "n1", "form": {"action": "reply"}, "c": [
+                {"t": "input", "id": "n2", "kind": "file", "name": "receipt", "accept": "image/*", "value": [photo.clone()]}]},
+            {"t": "box", "id": "n3", "drop": {"accept": ".csv", "multiple": false, "press": {"action": "agent", "value": "the export"}}, "c": []},
+            {"t": "box", "id": "n4", "drop": {"on": "h1"}, "c": []}]}}))
+        .unwrap();
+        let field = &v.tree.c[0].c[0];
+        let Kind::Input {
+            kind,
+            accept,
+            multiple,
+            files,
+            ..
+        } = &field.kind
+        else {
+            panic!("it's a field")
+        };
+        assert_eq!(
+            (kind.as_str(), accept.as_str(), *multiple),
+            ("file", "image/*", false)
+        );
+        assert_eq!(files, &vec![photo.clone()]);
+        // Its picture is fetched to draw small, and its form sends its files.
+        assert_eq!(v.pictures(), vec!["aa".to_string()]);
+        let Kind::Box {
+            form: Some(form), ..
+        } = &v.tree.c[0].kind
+        else {
+            panic!("it's a form")
+        };
+        assert_eq!(form.fields[0].start, json!([photo]));
+        assert_eq!(
+            reply_lines(&[(
+                "receipt".into(),
+                json!([{"name": "a.jpg"}, {"name": "b.jpg"}])
+            )]),
+            "receipt: a.jpg, b.jpg"
+        );
+        // A box without a script sends its action with them; with one, its handler hears them.
+        let d = v.tree.c[1].drop.as_deref().unwrap();
+        assert_eq!((d.accept.as_str(), d.multiple), (".csv", false));
+        assert_eq!(d.to, FilesTo::Action("agent".into(), json!("the export")));
+        let h = v.tree.c[2].drop.as_deref().unwrap();
+        assert!(h.multiple && h.to == FilesTo::Handler("h1".into()));
+        for to in [
+            FilesTo::Handler("h1".into()),
+            FilesTo::Keep("photos".into()),
+            FilesTo::Form,
+            FilesTo::Action("reply".into(), json!("x")),
+        ] {
+            assert_eq!(FilesTo::of(&to.json()), Some(to));
+        }
+    }
+
+    #[test]
+    fn takes_the_files_a_field_takes() {
+        assert!(accepts("", "a.bin"));
+        assert!(accepts("image/*,.csv", "IMG_1.JPG") && accepts("image/*,.csv", "Bank.CSV"));
+        assert!(!accepts("image/*,.csv", "notes.txt"));
+        assert!(accepts("application/json", "plan.json") && !accepts("image/png", "a.jpg"));
+        let dir = std::env::temp_dir().join(format!("loom-weft-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = ["a.jpg", "b.png", "c.txt"]
+            .iter()
+            .map(|n| {
+                let p = dir.join(n);
+                std::fs::write(&p, b"x").unwrap();
+                p
+            })
+            .collect();
+        assert_eq!(taken(&paths, "image/*", true), paths[..2].to_vec());
+        assert_eq!(taken(&paths, "image/*", false), paths[..1].to_vec());
+        assert_eq!(
+            taken(&[dir.join("gone.jpg")], "", true),
+            Vec::<std::path::PathBuf>::new()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files_said(&[json!({"name": "a.csv"})]), "a.csv");
+        assert_eq!(
+            files_said(&[json!({"mime": "image/png"}), json!({"mime": "image/jpeg"})]),
+            "2 photos"
+        );
+        assert_eq!(
+            files_said(&[json!({"mime": "image/png"}), json!({"mime": "text/csv"})]),
+            "2 files"
+        );
     }
 
     #[test]
@@ -2888,7 +4286,10 @@ mod tests {
         assert_eq!(k[1].opacity, None);
         assert_eq!(k[1].scale, Some([1.2, 1.2]));
         assert_eq!(k[1].rotate, None);
-        assert_eq!(k[1].bg, Some(Color::Token("accent".into(), 1.0)));
+        assert_eq!(
+            k[1].bg,
+            Some(Paint::Color(Color::Token("accent".into(), 1.0)))
+        );
         // A style without them has none.
         let plain = Style::of(&json!({"opacity": 0.5}));
         assert!(plain.tf.is_none() && plain.tr.is_none() && plain.anim.is_none());
@@ -2898,7 +4299,7 @@ mod tests {
     #[test]
     fn plays_an_animation() {
         let a = Anim::of(&json!({"name": "spin", "ms": 1000, "iter": 2, "delay": 100})).unwrap();
-        assert_eq!(a.phase(50.0), None);
+        assert_eq!(a.phase(50.0), Some(0.0));
         assert_eq!(a.phase(600.0), Some(0.5));
         assert_eq!(a.phase(2200.0), None);
         assert!(a.going(2000.0) && !a.going(2200.0));
@@ -2936,6 +4337,150 @@ mod tests {
         // A spring overshoots.
         let spring = [0.34, 1.56, 0.64, 1.0];
         assert!(eased(spring, 0.6) > 1.0);
+    }
+
+    #[test]
+    fn a_spring_takes_its_own_time() {
+        // As design/weft.js and the iPhone work it out.
+        let s = spring(170.0, 26.0);
+        assert_eq!(spring_ms(s), Some(SPRING_170_26_MS));
+        assert_eq!(spring_ms(EASE), None);
+        assert_eq!((eased(s, 0.0), eased(s, 1.0)), (0.0, 1.0));
+        assert!((eased(s, 0.99) - 1.0).abs() < 0.01);
+        // A loose one overshoots and comes back; a critically damped one doesn't.
+        let loose = spring(300.0, 8.0);
+        assert!((1..100).any(|i| eased(loose, i as f32 / 100.0) > 1.05));
+        let calm = spring(100.0, 20.0);
+        assert!((1..100).all(|i| eased(calm, i as f32 / 100.0) <= 1.0));
+        // Overdamped, it's slower still and doesn't overshoot either.
+        let slow = spring(100.0, 60.0);
+        assert!((1..100).all(|i| eased(slow, i as f32 / 100.0) <= 1.0));
+        assert!(spring_ms(slow) > spring_ms(calm));
+        // 2 s at most, however loose.
+        assert_eq!(spring_ms(spring(1.0, 0.0)), Some(2000.0));
+    }
+
+    /// How long `spring(170, 26)` takes to settle, in every app.
+    const SPRING_170_26_MS: f32 = 702.0;
+
+    #[test]
+    fn reads_the_rest_of_motion() {
+        let s = Style::of(&json!({
+            "tr": {"props": ["size", "layout"], "ms": 999, "ease": {"spring": [170, 26]}},
+            "enter": {"fade": 0, "rotate": -90, "blur": 4, "delay": 120,
+                "ease": {"bezier": [0.2, 0, 0, 1]}},
+            "exit": {"fade": 0, "scale": 0.95, "y": 8},
+            "hue": 45}));
+        let tr = s.tr.as_ref().unwrap();
+        assert!(tr.size && tr.layout && !tr.colors && tr.changes());
+        // A spring takes its own time, whatever `ms` says.
+        assert_eq!(tr.ms, SPRING_170_26_MS);
+        let layout = Style::of(&json!({"tr": {"props": ["layout"]}}));
+        assert!(!layout.tr.unwrap().changes());
+        let e = s.enter.as_ref().unwrap();
+        assert_eq!(
+            (e.rotate, e.blur, e.delay, e.ms),
+            (-90.0, 4.0, 120.0, 200.0)
+        );
+        assert_eq!(e.ease, [0.2, 0.0, 0.0, 1.0]);
+        assert!(e.raw(60.0) < 0.0);
+        assert_eq!(e.raw(220.0), 0.5);
+        let x = s.exit.as_ref().unwrap();
+        assert_eq!(
+            (x.fade, x.scale, x.y, x.ms, x.ease),
+            (0.0, 0.95, 8.0, 150.0, EASE_IN)
+        );
+        assert_eq!(s.hue, Some(45.0));
+        // A curve that isn't one, and a name that isn't, are as it'd be without them.
+        for bad in [
+            json!({"bezier": [2, 0, 0, 1]}),
+            json!("wobbly"),
+            json!({"spring": [1]}),
+        ] {
+            let s = Style::of(&json!({"tr": {"ease": bad}}));
+            assert_eq!(s.tr.unwrap().ease, EASE);
+        }
+        for (name, e) in [
+            ("in", EASE_IN),
+            ("out", EASE_OUT),
+            ("in-out", EASE_IN_OUT),
+            ("linear", LINEAR),
+        ] {
+            assert_eq!(
+                Style::of(&json!({"tr": {"ease": name}})).tr.unwrap().ease,
+                e
+            );
+        }
+        // An entrance with nothing to wait out and no time is done at once.
+        let now = Enter::of(&json!({"ms": 0})).unwrap();
+        assert_eq!(now.raw(0.0), 1.0);
+        let later = Enter::of(&json!({"ms": 0, "delay": 50})).unwrap();
+        assert!(later.raw(10.0) < 0.0 && later.raw(60.0) == 1.0);
+    }
+
+    #[test]
+    fn keyframes_turn_paint_and_draw() {
+        let v = View::of(&json!({"keyframes": {"glow": [
+                [0, {"rx": 10, "ry": -20, "hue": 0,
+                    "bg": {"linear": 90, "stops": [[0, "#ff0000"], [1, "#0000ff"]]}}],
+                [1, {"tf": {"rx": 0}, "tz": 12, "hue": 180, "blur": 2, "draw": 1.5,
+                    "bg": {"linear": 180, "stops": [[0, "#00ff00"], [1, "#0000ff"]]}}]]},
+            "tree": {"t": "box", "id": "n0"}}))
+        .unwrap();
+        let k = &v.keyframes["glow"];
+        assert_eq!((k[0].rx, k[0].ry, k[0].tz), (Some(10.0), Some(-20.0), None));
+        assert_eq!((k[1].rx, k[1].ry, k[1].tz), (Some(0.0), None, Some(12.0)));
+        assert_eq!((k[0].hue, k[1].hue), (Some(0.0), Some(180.0)));
+        assert_eq!((k[1].blur, k[1].draw), (Some(2.0), Some(1.0)));
+        assert!(matches!(k[1].bg, Some(Paint::Linear(a, ref s)) if a == 180.0 && s.len() == 2));
+        assert_eq!(track_num(k, |k| k.hue, Some(0.0), 0.5, LINEAR), Some(90.0));
+        assert_eq!(track_num(k, |k| k.rx, Some(0.0), 0.25, LINEAR), Some(7.5));
+    }
+
+    #[test]
+    fn plays_loom_s_own_animations() {
+        for name in [
+            "spin",
+            "spin-slow",
+            "pulse",
+            "bounce",
+            "ping",
+            "shimmer",
+            "pop",
+            "float",
+            "wiggle",
+            "shake",
+            "twinkle",
+            "draw",
+        ] {
+            assert!(own_keys(name).is_some(), "{name}");
+        }
+        assert!(own_keys("jiggle").is_none());
+        let at = |name, get: fn(&Key) -> Option<f32>, own, p| {
+            track_num(own_keys(name).unwrap(), get, Some(own), p, LINEAR)
+        };
+        // Pop grows in from half its size, faded out.
+        assert_eq!(at("pop", |k| k.opacity, 1.0, 0.0), Some(0.0));
+        assert_eq!(at("pop", |k| k.scale.map(|s| s[0]), 1.0, 0.5), Some(0.75));
+        // Float rises 6px and comes back.
+        assert_eq!(at("float", |k| k.ty.map(|t| t[0]), 0.0, 0.5), Some(-6.0));
+        assert_eq!(at("float", |k| k.ty.map(|t| t[0]), 0.0, 1.0), Some(0.0));
+        // Wiggle turns 3° either way; shake moves 4px either way and stops where it was.
+        assert_eq!(at("wiggle", |k| k.rotate, 0.0, 0.5), Some(3.0));
+        assert_eq!(at("shake", |k| k.tx.map(|t| t[0]), 0.0, 0.2), Some(-4.0));
+        assert_eq!(at("shake", |k| k.tx.map(|t| t[0]), 0.0, 1.0), Some(0.0));
+        // Twinkle dims and shrinks a little halfway.
+        assert!((at("twinkle", |k| k.opacity, 1.0, 0.5).unwrap() - 0.35).abs() < 1e-5);
+        // Draw draws a stroke in.
+        assert_eq!(at("draw", |k| k.draw, 1.0, 0.25), Some(0.25));
+        // During its delay, an animation shows its first frame, or its last when it
+        // plays backwards.
+        let a = Anim::of(&json!({"name": "pop", "ms": 400, "delay": 300})).unwrap();
+        assert_eq!(a.phase(100.0), Some(0.0));
+        let back =
+            Anim::of(&json!({"name": "pop", "ms": 400, "delay": 300, "dir": "reverse"})).unwrap();
+        assert_eq!(back.phase(100.0), Some(1.0));
+        assert_eq!(back.phase(400.0), Some(0.75));
     }
 
     #[test]
@@ -3165,16 +4710,27 @@ mod tests {
     }
 
     #[test]
-    fn a_state_keeps_the_perspective_and_back_it_doesnt_set() {
+    fn a_state_changes_only_the_parts_of_a_transform_it_gives() {
+        // `rotate-12 hover:scale-110`: the turn stays on hover, as Tailwind keeps them.
         let own = Style::of(&json!({"tf": {"rotate": 12, "persp": 300, "backface": false}}));
         let hover = Style::of(&json!({"tf": {"scale": 1.1}}));
         let tf = own.with(&hover).tf.unwrap();
-        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
+        assert_eq!((tf.rotate, tf.scale), (12.0, [1.1, 1.1]));
         assert_eq!((tf.persp, tf.backface), (300.0, false));
-        let flat = Style::of(&json!({"tf": {"persp": 800, "backface": true}}));
+        // A part it does give is its own: here the turn, the perspective and the back.
+        let flat = Style::of(&json!({"tf": {"rotate": 0, "persp": 800, "backface": true}}));
         let tf = own.with(&flat).tf.unwrap();
-        // `backface: true` is also what's left unsaid, so it can't turn the back on.
-        assert_eq!((tf.persp, tf.backface), (800.0, false));
+        assert_eq!((tf.rotate, tf.persp, tf.backface), (0.0, 800.0, true));
+        // Pressed over hovered over its own, each with its part.
+        let pressed = Style::of(&json!({"tf": {"ty": -2}}));
+        let tf = own.with(&hover).with(&pressed).tf.unwrap();
+        assert_eq!(
+            (tf.rotate, tf.scale, tf.ty),
+            (12.0, [1.1, 1.1], [-2.0, 0.0])
+        );
+        // With no transform of its own, a state's is taken as it is.
+        let tf = Style::default().with(&hover).tf.unwrap();
+        assert_eq!((tf.rotate, tf.scale), (0.0, [1.1, 1.1]));
     }
 
     /// GPUI's primitives are read by the shaders as these sizes: a change to them is a
@@ -3182,22 +4738,33 @@ mod tests {
     #[test]
     fn primitives_keep_the_shaders_sizes() {
         use std::mem::size_of;
-        assert_eq!(size_of::<gpui::Projection>(), 64);
-        assert_eq!(size_of::<gpui::Quad>(), 224);
-        assert_eq!(size_of::<gpui::Shadow>(), 176);
-        assert_eq!(size_of::<gpui::Underline>(), 128);
-        assert_eq!(size_of::<gpui::MonochromeSprite>(), 176);
-        assert_eq!(size_of::<gpui::SubpixelSprite>(), 176);
-        assert_eq!(size_of::<gpui::PolychromeSprite>(), 184);
+        assert_eq!(size_of::<gpui::PlaneClip>(), 64);
+        assert_eq!(size_of::<gpui::Projection>(), 128);
+        assert_eq!(size_of::<gpui::PathPlane>(), 176);
+        assert_eq!(size_of::<gpui::Quad>(), 288);
+        assert_eq!(size_of::<gpui::Shadow>(), 240);
+        assert_eq!(size_of::<gpui::Underline>(), 192);
+        assert_eq!(size_of::<gpui::MonochromeSprite>(), 240);
+        assert_eq!(size_of::<gpui::SubpixelSprite>(), 240);
+        assert_eq!(size_of::<gpui::PolychromeSprite>(), 248);
     }
 
     #[test]
     fn draws_nothing_past_its_limits() {
-        let mut deep = json!({"t": "box", "id": "n"});
-        for _ in 0..70 {
-            deep = json!({"t": "box", "id": "n", "c": [deep]});
-        }
-        assert!(View::of(&json!({"tree": deep})).is_none());
+        // On as much stack as the app's main thread has (build.rs): a test's own 2 MB is
+        // short for an unoptimised build's frames, 64 nodes deep.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                let mut deep = json!({"t": "box", "id": "n"});
+                for _ in 0..70 {
+                    deep = json!({"t": "box", "id": "n", "c": [deep]});
+                }
+                assert!(View::of(&json!({"tree": deep})).is_none());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

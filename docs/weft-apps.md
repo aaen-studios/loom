@@ -1,6 +1,6 @@
-# Weft for real apps (0.6.2)
+# Weft for real apps (0.7.0)
 
-What Weft gains in 0.6.2 so agents can make real mini-apps in the chat: motion at the display's rate, sound, pointer and key input, faster drawing with effects, live data from outside, state that two agents share, a theme of its own, saving a view as an app, and export. It's the plan the area pull requests build to, under LOO-517 ([PLAN.md, "Weft for real apps"](../PLAN.md#weft-for-real-apps-062)). As each area lands, its part moves into [weft-spec.md](weft-spec.md), [weft-ir.md](weft-ir.md), [weft-reference.md](weft-reference.md) and [protocol.md](../protocol/protocol.md), and leaves this file; once all have, this file goes.
+What Weft gains in 0.7.0 so agents can make real mini-apps in the chat: motion at the display's rate, sound, pointer and key input, faster drawing with effects, live data from outside, state that two agents share, a theme of its own, saving a view as an app, and export. It's the plan the area pull requests build to, under LOO-517 ([PLAN.md, "Weft for real apps"](../PLAN.md#weft-for-real-apps-070)). As each area lands, its part moves into [weft-spec.md](weft-spec.md), [weft-ir.md](weft-ir.md), [weft-reference.md](weft-reference.md) and [protocol.md](../protocol/protocol.md), and leaves this file; once all have, this file goes.
 
 The launch video's scenes are the acceptance tests: the video may show nothing loom can't do ([The scenes](#the-scenes)).
 
@@ -10,7 +10,7 @@ Contents:
 2. [Motion](#motion)
 3. [Drawing](#drawing)
 4. [Input](#input)
-5. [Sound](weft-spec.md#sound), in the spec now, but for [audio and video](#audio-and-video)
+5. [Sound](weft-spec.md#sound), with [audio and video](weft-spec.md#audio-and-video), in the spec now
 6. [Saved apps](#saved-apps)
 7. [Limits](#limits)
 8. [The scenes](#the-scenes)
@@ -20,46 +20,18 @@ Contents:
 
 - **The apps still hold no logic.** A view's script runs on the instance. What has to be smooth or exact runs in the apps as data they play, the way they already play keyframes: transitions, springs, keyframes, particles, a sequencer's clock and its sounds. The apps never run a view's code.
 - **Logic can tick at the display's rate** (`requestAnimationFrame`), for what's a simulation rather than an animation: a game's physics, Life. Its drawings go out as deltas that aren't kept ([weft-spec.md, "Logic"](weft-spec.md#logic)).
-- **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
+- **Weft 2** ([weft-ir.md, "The view"](weft-ir.md#the-view)). A view with a new kind of node (`particles`, `media`) is `v: 2` too, as one with `dots`, `rects` or `pixels` is, or a date range, a radio or check list, or a table that changes. Everything else here is a new field an older app ignores: it draws the view still, without the motion or the sound.
 - **Desktop, iPhone and web alike.** Every area lands in `desktop/src/weft/`, `ios/Loom/Weft/` and `design/weft.js` together, with a gallery example in `design/weft/gallery/` that recreates its scene from the video.
 
 ## Motion
 
-Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views).
+Frames from logic (`requestAnimationFrame`, `view.frame`) are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [protocol.md, "Views"](../protocol/protocol.md#views); transitions, `layout`, springs, entrances, exits, `stagger`, `key` and keyframes on boxes in [weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion).
 
-### Transitions on every change
-
-- **`tr` eases every change of a node's style**, from logic, `update_view` or data, not only hover: `transition`, `transition-colors|opacity|transform|all`, `duration-…`, `ease-…`, `delay-…`. `transition-all` also eases size.
-- **`layout`** (a class): when the node's place or size changes between two drawings, it moves there over its `tr` (300 ms, loom's spring, without one), as FLIP does on the web. IR: `tr.props` has `"layout"`.
-- **Springs and curves.** `ease-spring` is loom's spring; `ease-[spring(170,26)]` is a spring of that stiffness and damping (mass 1), which runs until it settles (2 s at most) whatever `duration` says; `ease-[cubic-bezier(.2,.8,.2,1)]` is that curve. IR easings: `linear`, `in`, `out`, `in-out`, `spring`, `{"spring": [k, c]}`, `{"bezier": [x1, y1, x2, y2]}`.
-
-### Entering and leaving
-
-- **`enter`** gains `rotate`, `blur` and `delay`: `animate-in fade-in zoom-in-95 slide-in-from-bottom-2 spin-in-12 blur-in delay-150`.
-- **`stagger-N`** on a box delays each child's entrance N ms after the one before it (the instance adds it to each child's `enter.delay`), so a view assembles piece by piece.
-- **`exit`**: `animate-out fade-out zoom-out-95 slide-out-to-top-2 spin-out-12`. When a node leaves the tree, the app keeps drawing it where it last was, over the rest, easing to its exit, then drops it. IR: `exit`, as `enter`.
-
-### Keyframes
-
-- Keyframes animate, besides `opacity`, `scale`, `rotate`, `translate`, the colours and the size: `rx` and `ry` (3D turns, degrees), `blur`, `hue` (turns every colour the node paints by degrees), the paints `bg`, `fill` and `stroke` as gradients too (stop by stop, when the two have as many stops), and in drawings `d` (a path's shape: [morphing](#morphing)) and `draw` (how much of a stroke is drawn, 0 to 1).
-- New built-in animations: `animate-draw` (a stroke draws itself in once, 800 ms), `animate-pop` (springs in from small), `animate-float` (rises and sinks, slowly), `animate-wiggle`, `animate-shake`, `animate-twinkle` (a star's flicker) and `animate-spin-slow`. `animate-[name_3s_ease-in-out_infinite]` and `style="animation: …"` play a view's own, with `animation-delay` and `animation-direction`.
-
-### Motion inside drawings
-
-- **An svg part or a canvas group can move.** An svg element with an animation, an entrance, a 3D turn or a transition is drawn as a group, and its `push` op carries `anim`, `enter`, `tr` and `tf`, with `origin`, the point it turns and scales about, in the drawing's space: its own box's middle unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`). Keyframes that change a path (`d`, `draw`, `fill`, `stroke`, `hue`, `alpha`) change every path in the group.
-- **Canvas** gains `{"op": "group", "ops": [...], "anim", "enter", "origin", "tf", "blur", "blend", "alpha", "shadow"}`, which the instance flattens into `push`, its ops and `pop`.
-- **Stroke draw-in.** `draw` (0 to 1) on a path op draws that much of its length, from its start; `animate-draw` takes it from 0 to 1. The apps measure a path's length as they flatten it.
-- **Morphing.** Keyframes may give an svg path's `d`. The instance turns each into the same commands (all cubics, each subpath split into as many pieces as the longest needs), so the apps only blend numbers; two paths with different numbers of subpaths are refused, with the line.
-
-### 3D
-
-- `rotate-x-N`, `rotate-y-N` (and negative, and `[12deg]`), `translate-z-N`, `perspective-dramatic|near|normal|midrange|distant|[800px]` (100, 300, 500, 800 and 1200 px), `backface-hidden`. A `perspective-…` on a box applies to its children that turn in 3D, as CSS's does. IR: `tf` gains `rx`, `ry` (degrees), `tz` (pixels) and `persp` (pixels, 0 for none), and `backface: false`.
-- **Boxes** turn in 3D on all three apps: the web by CSS, the iPhone with `rotation3DEffect`, the desktop through a transform its renderer applies to everything a box paints.
-- **Inside a drawing** groups nest in 3D (as `transform-style: preserve-3d`): each `push` composes a 4 × 4 matrix and the apps project every point with the drawing's perspective, culling a path that faces away when `backface-hidden`. That's how a cube turns. The desktop draws a drawing in 3D on the CPU, as it draws effects.
+Motion inside drawings, draw-in, morphing and 3D in drawings have landed: [weft-spec.md, "Motion in a drawing"](weft-spec.md#motion-in-a-drawing) and [weft-ir.md, "Motion in drawings"](weft-ir.md#motion-in-drawings). Boxes turning in 3D are in [weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion).
 
 ### Reduced motion and off screen
 
-Everything above holds still when the system asks for less motion: entrances and exits show their end at once, keyframes hold at their first frame, frames from logic still run (the view's state moves) but particles don't. Nothing moves, ticks or plays off screen: the apps stop drawing a view that isn't seen, and the instance runs no frames or timers for it.
+Motion inside drawings holds still with less motion and off screen, as on boxes ([weft-spec.md, "Transforms and motion"](weft-spec.md#transforms-and-motion)).
 
 ## Drawing
 
@@ -70,10 +42,6 @@ Particles have landed: [weft-spec.md, "Particles"](weft-spec.md#particles).
 ## Input
 
 Pointers, wheels and keys, the range, the colour with the desktop's own picker, the check box, and a drag's redraws as `view.frame` are in [weft-spec.md, "Logic"](weft-spec.md#logic) and [weft-ir.md, "Input"](weft-ir.md#input) now.
-
-## Audio and video
-
-`<audio src="loom:file/…" loop>` and `<video src="loom:file/…" loop muted poster="loom:file/…">` play a person's file in the view, with loom's own player (picked 8B): a sound as a round play button, its waveform as the scrubber (the played part in ink) and the time; a video with a bar under its picture, never over it, of play, a scrubber, the time, volume and full screen, the same on the iPhone. IR: `{"t": "media", "kind": "audio" | "video", "file", "name", "poster", "controls", "loop", "muted"}` (v2). A video plays muted until its volume is pressed, and only on screen. It follows the rest of Sound, in its own pull request.
 
 ## Saved apps
 

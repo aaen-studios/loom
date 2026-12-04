@@ -2,6 +2,7 @@
   "name": "loom-launch-video",
   "private": true,
   "description": "loom's launch video, animated in Remotion.",
+  "license": "UNLICENSED",
   "scripts": {
     "studio": "remotion studio",
     "render": "remotion render Launch out/loom.mp4 --codec h264 --crf 18",

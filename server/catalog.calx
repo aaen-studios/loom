@@ -175,7 +175,7 @@ pub fn host_of(address: String) -> String {
 }
 
 // Whether `host` is `known` or a host under it.
-fn under(host: String, known: String) -> bool {
+pub fn under(host: String, known: String) -> bool {
     return host.len() > 0 and (host == known or host.ends_with(".{known}"[..]))
 }
 
@@ -198,10 +198,7 @@ fn words_of(name: String) -> List<String> {
 // The file of the mark loom knows a server by (KNOWN): first by the host of
 // its address, then by its name, whole or by a word of it; or none.
 pub fn known_logo(name: String, address: String) -> String? {
-    let known = match parse(String(KNOWN)) {
-        ok(Json.Array(xs)) => xs,
-        _ => List<Json>(),
-    }
+    let known = known_marks()
     let host = host_of(address)
     for k in known.copy() {
         for h in names(at(k.copy(), "hosts")) {
@@ -219,6 +216,52 @@ pub fn known_logo(name: String, address: String) -> String? {
         }
     }
     return none
+}
+
+// KNOWN, read.
+pub fn known_marks() -> List<Json> {
+    return match parse(String(KNOWN)) {
+        ok(Json.Array(xs)) => xs,
+        _ => List<Json>(),
+    }
+}
+
+// The names an entry goes by, to know a service an agent names (spool first,
+// server/spool_first.calx): its id, its name and its server's name, then the names
+// loom knows its mark by (`known`, KNOWN), each its letters and digits,
+// lowercased (plain_name), so Home Assistant is homeassistant and hass.
+pub fn aliases_of(entry: Json, known: List<Json>) -> List<String> {
+    var out = List<String>()
+    var given = List<String>()
+    for key in ["id", "name", "server"] {
+        given.push(str_at(entry.copy(), key) ?? String())
+    }
+    if let logo = str_at(entry, "logo") {
+        for k in known {
+            if str_at(k.copy(), "logo") == some(logo.copy()) { given.extend(names(at(k.copy(), "names"))) }
+        }
+    }
+    for g in given {
+        let n = plain_name(g)
+        if n.len() > 0 and not out.contains(n.copy()) { out.push(n) }
+    }
+    return out
+}
+
+// The hosts an entry's service is at: those loom knows its mark by (`known`,
+// KNOWN), and its own address's, where it's a fixed one.
+pub fn hosts_known(entry: Json, known: List<Json>) -> List<String> {
+    var out = List<String>()
+    if let logo = str_at(entry.copy(), "logo") {
+        for k in known {
+            if str_at(k.copy(), "logo") == some(logo.copy()) { out.extend(names(at(k.copy(), "hosts"))) }
+        }
+    }
+    if let address = str_at(entry, "url") {
+        let host = host_of(address.copy())
+        if not address.contains("\{") and host.len() > 0 and not out.contains(host.copy()) { out.push(host) }
+    }
+    return out
 }
 
 // `svg` made one colour, drawn in currentColor, for a server's icon that has
@@ -1471,6 +1514,18 @@ fn finds_a_mark_in_order() {
     assert(s == logo_svg(String("gmail.svg")) and sf == "gmail.svg")
     let (none_known, _) = server_mark(Json.Null, Obj.new().s("name", String("things")).done())
     assert(none_known == none)
+}
+
+@test
+fn knows_the_names_an_entry_goes_by() {
+    let known = known_marks()
+    assert(aliases_of(find(String("home-assistant"))!, known.copy()) == [String("homeassistant"), String("hass")])
+    assert(aliases_of(find(String("t3"))!, known.copy()) == [String("t3"), String("t3code")])
+    assert(aliases_of(find(String("huggingface"))!, known.copy()) == [String("huggingface"), String("hf")])
+    assert(aliases_of(find(String("atlassian"))!, known.copy()) == [String("atlassian"), String("jira"), String("confluence")])
+    assert(hosts_known(find(String("cloudflare"))!, known.copy()) == [String("cloudflare.com"), String("mcp.cloudflare.com")])
+    // T3's address is made of its field, so it has no host of its own.
+    assert(hosts_known(find(String("t3"))!, known).is_empty())
 }
 
 @test

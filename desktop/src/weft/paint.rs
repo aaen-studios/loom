@@ -21,8 +21,23 @@ use super::{Chart, Color, Ink, Op, Paint, Seg};
 pub struct Pic {
     key: u64,
     image: Arc<RenderImage>,
-    words: Vec<raster::Word>,
     _ops: Option<Arc<Vec<Op>>>,
+}
+
+#[cfg(test)]
+impl Pic {
+    /// A picture of nothing, kept by `key`.
+    pub fn blank(key: u64) -> Pic {
+        Pic {
+            key,
+            image: Arc::new(RenderImage::new(Vec::<image::Frame>::new())),
+            _ops: None,
+        }
+    }
+
+    pub fn key(&self) -> u64 {
+        self.key
+    }
 }
 
 /// Pictures whose drawings went away with their view, for the next one drawn to take
@@ -34,6 +49,12 @@ pub fn orphan(p: Pic) {
     if let Ok(mut o) = ORPHANS.lock() {
         o.push(p.image);
     }
+}
+
+/// Lets GPUI's atlas go of a picture no longer shown, now.
+pub fn let_go(p: Pic, window: &mut Window) {
+    drop_orphans(window);
+    let _ = window.drop_image(p.image);
 }
 
 fn drop_orphans(window: &mut Window) {
@@ -59,19 +80,18 @@ fn kept_picture(
     key: u64,
     ops: Option<&Arc<Vec<Op>>>,
     window: &mut Window,
-    make: impl FnOnce() -> Option<(tiny_skia::Pixmap, Vec<raster::Word>)>,
-) -> Option<(Arc<RenderImage>, Vec<raster::Word>)> {
+    make: impl FnOnce() -> Option<tiny_skia::Pixmap>,
+) -> Option<Arc<RenderImage>> {
     drop_orphans(window);
     let fresh = kept.borrow().as_ref().map(|p| p.key) != Some(key);
     if fresh {
-        let (pix, words) = make()?;
+        let pix = make()?;
         let (w, h) = (pix.width(), pix.height());
         let buffer = image::RgbaImage::from_raw(w, h, raster::bgra(&pix))?;
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let pic = Pic {
             key,
             image,
-            words,
             _ops: ops.cloned(),
         };
         if let Some(old) = kept.replace(Some(pic)) {
@@ -79,12 +99,117 @@ fn kept_picture(
         }
     }
     let k = kept.borrow();
-    k.as_ref().map(|p| (p.image.clone(), p.words.clone()))
+    k.as_ref().map(|p| p.image.clone())
+}
+
+/// The app's fonts, shaped and drawn by GPUI's text system, for words in a drawing
+/// drawn on the CPU: at its size in device pixels, upright, smoothed in grey.
+struct AppFonts {
+    text: std::rc::Rc<WindowTextSystem>,
+}
+
+/// Glyphs drawn for pictures, kept, as GPUI keeps those it draws in its atlas.
+type GlyphPixels = Option<(Bounds<DevicePixels>, std::rc::Rc<[u8]>)>;
+
+thread_local! {
+    static GLYPHS: RefCell<HashMap<RenderGlyphParams, GlyphPixels>> = RefCell::default();
+}
+
+impl AppFonts {
+    fn line(&self, w: &raster::Words) -> ShapedLine {
+        let family = if w.mono {
+            crate::prefs::mono_font()
+        } else {
+            crate::tokens::font::UI
+        };
+        let run = TextRun {
+            len: w.text.len(),
+            font: Font {
+                weight: FontWeight(w.weight),
+                ..font(family)
+            },
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        self.text.shape_line(
+            SharedString::from(w.text.to_string()),
+            px(w.size),
+            &[run],
+            None,
+        )
+    }
+
+    fn pixels(&self, params: RenderGlyphParams) -> GlyphPixels {
+        GLYPHS.with(|g| {
+            if let Some(had) = g.borrow().get(&params) {
+                return had.clone();
+            }
+            let drawn = self
+                .text
+                .glyph_pixels(&params)
+                .ok()
+                .map(|(b, data)| (b, std::rc::Rc::from(data)));
+            let mut g = g.borrow_mut();
+            // Words that change every frame don't keep every size they were drawn at.
+            if g.len() > 4096 {
+                g.clear();
+            }
+            g.insert(params, drawn.clone());
+            drawn
+        })
+    }
+}
+
+impl raster::Fonts for AppFonts {
+    fn measure(&self, w: &raster::Words) -> Option<[f32; 3]> {
+        let line = self.line(w);
+        Some([line.width.f(), line.ascent.f(), line.descent.f()])
+    }
+
+    fn glyphs(&self, w: &raster::Words, x: f32, y: f32) -> Vec<raster::Glyph> {
+        let line = self.line(w);
+        let mut out = Vec::new();
+        for run in &line.runs {
+            for g in &run.glyphs {
+                // Placed as GPUI places a glyph: a quarter of a pixel across at most.
+                let gx = ((x + g.position.x.f()) * 4.0).round() / 4.0;
+                let gy = (y + g.position.y.f()).round();
+                let whole = gx.floor();
+                let params = RenderGlyphParams {
+                    font_id: run.font_id,
+                    glyph_id: g.id,
+                    font_size: px(w.size),
+                    subpixel_variant: point((((gx - whole) * 4.0).round() as u8) % 4, 0),
+                    scale_factor: 1.0,
+                    is_emoji: g.is_emoji,
+                    subpixel_rendering: false,
+                    dilation: 0,
+                };
+                let Some((b, data)) = self.pixels(params) else {
+                    continue;
+                };
+                if data.is_empty() {
+                    continue;
+                }
+                out.push(raster::Glyph {
+                    x: whole as i32 + b.origin.x.0,
+                    y: gy as i32 + b.origin.y.0,
+                    w: b.size.width.0.max(0) as u32,
+                    h: b.size.height.0.max(0) as u32,
+                    data,
+                    color: g.is_emoji,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// A drawing GPUI's paths can't draw (`Op::rich`), drawn on the CPU into a picture at
-/// the screen's scale and painted in `b`, its corners rounded by `radii`; its words
-/// over it. The node's transform turns it with the node (`Moved`).
+/// the screen's scale, its words too, and painted in `b`, its corners rounded by
+/// `radii`. The node's transform turns it with the node (`Moved`).
 #[allow(clippy::too_many_arguments)]
 pub fn picture(
     ops: &Arc<Vec<Op>>,
@@ -97,7 +222,6 @@ pub fn picture(
     paths: &HashMap<String, String>,
     kept: &RefCell<Option<Pic>>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let s = window.scale_factor();
     let (bw, bh) = (b.size.width.f(), b.size.height.f());
@@ -117,8 +241,13 @@ pub fn picture(
     ] {
         c.map(f32::to_bits).hash(&mut hash);
     }
+    // The fonts its words are drawn in, the mono one the person's choice.
+    (crate::prefs::mono_font(), crate::tokens::font::UI).hash(&mut hash);
     let key = hash.finish();
-    let Some((image, said)) = kept_picture(kept, key, Some(ops), window, || {
+    let fonts = AppFonts {
+        text: window.text_system().clone(),
+    };
+    let Some(image) = kept_picture(kept, key, Some(ops), window, || {
         let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
         let (sx, sy) = if fill {
             (bw / vw, bh / vh)
@@ -132,46 +261,50 @@ pub fn picture(
         );
         let m = [sx * s, 0.0, 0.0, sy * s, ox * s, oy * s];
         let color = |c: &Color| rgba_of(t, c, current);
-        let pic = raster::picture(ops, m, w, h, s, &color, &|sha| {
-            raster::file_pixmap(paths.get(sha)?)
-        })?;
-        Some((pic.pixmap, pic.words))
+        let file = |sha: &str| raster::file_pixmap(paths.get(sha)?);
+        Some(raster::picture(ops, m, w, h, &color, &file, &fonts)?.pixmap)
     }) else {
         return;
     };
     let _ = window.paint_image(b, b, radii, image, 0, false);
-    for wd in said {
-        let (x, y) = (b.origin.x.f() + wd.x, b.origin.y.f() + wd.y);
-        let anchor = match wd.anchor.as_str() {
-            "middle" => 0.5,
-            "end" => 1.0,
-            _ => 0.0,
-        };
-        let y = if wd.base == "hanging" {
-            y + wd.size * 0.4
-        } else {
-            y
-        };
-        let c = Rgba {
-            r: wd.color[0],
-            g: wd.color[1],
-            b: wd.color[2],
-            a: wd.color[3],
-        };
-        words(
-            &wd.text,
-            x,
-            y,
-            wd.size,
-            wd.weight,
-            wd.mono,
-            c.into(),
-            anchor,
-            wd.base != "middle" && wd.base != "hanging",
-            window,
-            cx,
-        );
+}
+
+/// `m`'s turn and skew without its size, for a drawing's words, which are drawn upright
+/// at their point: none where `m` neither turns nor skews.
+pub fn turn_of(m: &[f32; 6]) -> [f32; 4] {
+    if m[1].abs() < 1e-6 && m[2].abs() < 1e-6 {
+        return [1.0, 0.0, 0.0, 1.0];
     }
+    let n = ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
+    if n <= 0.0 {
+        return [1.0, 0.0, 0.0, 1.0];
+    }
+    [m[0] / n, m[1] / n, m[2] / n, m[3] / n]
+}
+
+/// What `f` draws, turned by `l` (`turn_of`) about (`x`, `y`) in the window's pixels.
+fn turned<R>(
+    l: [f32; 4],
+    x: f32,
+    y: f32,
+    window: &mut Window,
+    f: impl FnOnce(&mut Window) -> R,
+) -> R {
+    if l == [1.0, 0.0, 0.0, 1.0] {
+        return f(window);
+    }
+    let m = [
+        l[0],
+        l[2],
+        x - l[0] * x - l[2] * y,
+        l[1],
+        l[3],
+        y - l[1] * x - l[3] * y,
+        0.0,
+        0.0,
+        1.0,
+    ];
+    window.with_transform(ProjectiveTransform { m }, f)
 }
 
 /// A box's rich paint (`Paint::rich`) in `b`, its corners rounded by `radii`.
@@ -200,9 +333,9 @@ pub fn box_paint(
     rgba_of(t, &Color::Current, current)
         .map(f32::to_bits)
         .hash(&mut hash);
-    let Some((image, _)) = kept_picture(kept, hash.finish(), None, window, || {
+    let Some(image) = kept_picture(kept, hash.finish(), None, window, || {
         let color = |c: &Color| rgba_of(t, c, current);
-        Some((raster::paint_box(p, w, h, &color)?, Vec::new()))
+        raster::paint_box(p, w, h, &color)
     }) else {
         return;
     };
@@ -262,8 +395,163 @@ fn background(t: Theme, ink: &Ink, current: Hsla, alpha: f32, m: &[f32; 6]) -> B
     }
 }
 
-/// Dots and rects on GPUI's paths: each a quad, rounded, where nothing turns them, and
-/// a path where something does. `round` is a dot's, `r` a rect's corners.
+/// The rounded box a drawing is cut to, as the web's `svg` with rounded corners cuts what's
+/// in it: its paths are cut by GPUI, and a quad that reaches a corner is drawn as a path.
+#[derive(Clone, Copy)]
+pub struct Cut {
+    pub b: Bounds<Pixels>,
+    pub r: Corners<Pixels>,
+}
+
+impl Cut {
+    /// The squares at its corners its rounding cuts into, as `x0, y0, x1, y1`.
+    fn corners(&self) -> [[f32; 4]; 4] {
+        let (x0, y0) = (self.b.origin.x.f(), self.b.origin.y.f());
+        let (x1, y1) = (x0 + self.b.size.width.f(), y0 + self.b.size.height.f());
+        let r = [
+            self.r.top_left.f(),
+            self.r.top_right.f(),
+            self.r.bottom_right.f(),
+            self.r.bottom_left.f(),
+        ];
+        [
+            [x0, y0, x0 + r[0], y0 + r[0]],
+            [x1 - r[1], y0, x1, y0 + r[1]],
+            [x1 - r[2], y1 - r[2], x1, y1],
+            [x0, y1 - r[3], x0 + r[3], y1],
+        ]
+    }
+
+    /// Whether the box `x0, y0, x1, y1` reaches into a corner it rounds.
+    pub fn touches(&self, [x0, y0, x1, y1]: [f32; 4]) -> bool {
+        self.corners()
+            .iter()
+            .any(|c| c[2] > c[0] && x0 < c[2] && x1 > c[0] && y0 < c[3] && y1 > c[1])
+    }
+
+    fn path(&self, p: Path<Pixels>) -> Path<Pixels> {
+        p.clip_corners(self.b, self.r)
+    }
+}
+
+/// `p`, cut to `cut` when it has one.
+fn cut_path(p: Path<Pixels>, cut: Option<&Cut>) -> Path<Pixels> {
+    match cut {
+        Some(c) => c.path(p),
+        None => p,
+    }
+}
+
+/// The box around `r` (`x, y, w, h`) once `m` moves it, as `x0, y0, x1, y1`.
+fn box_through(m: &[f32; 6], r: [f32; 4]) -> [f32; 4] {
+    let mut out = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for (x, y) in [
+        (r[0], r[1]),
+        (r[0] + r[2], r[1]),
+        (r[0], r[1] + r[3]),
+        (r[0] + r[2], r[1] + r[3]),
+    ] {
+        let p = at(m, x, y);
+        out = [
+            out[0].min(p.x.f()),
+            out[1].min(p.y.f()),
+            out[2].max(p.x.f()),
+            out[3].max(p.y.f()),
+        ];
+    }
+    out
+}
+
+/// Where a drawing's `vb` goes in `b`, keeping its shape unless `fill`, as an affine
+/// matrix as SVG's.
+fn fit(vb: [f32; 4], fill: bool, b: Bounds<Pixels>) -> [f32; 6] {
+    let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
+    let (bw, bh) = (b.size.width.f(), b.size.height.f());
+    let (sx, sy) = if fill {
+        (bw / vw, bh / vh)
+    } else {
+        let s = (bw / vw).min(bh / vh);
+        (s, s)
+    };
+    [
+        sx,
+        0.0,
+        0.0,
+        sy,
+        b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
+        b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
+    ]
+}
+
+/// Whether a picture or words in a drawing in `b` reach into a corner `cut` rounds: GPUI
+/// can cut its paths and quads to a rounded corner but not those, so such a drawing is
+/// drawn on the CPU (`picture`), which cuts it whole. Words are placed as `ops_onto` draws
+/// them, `width` giving how wide they are: their text, size in pixels, weight and whether
+/// they're mono.
+pub fn reaches_corners(
+    ops: &[Op],
+    vb: [f32; 4],
+    fill: bool,
+    cut: &Cut,
+    width: &mut dyn FnMut(&str, f32, f32, bool) -> f32,
+) -> bool {
+    let mut stack = vec![fit(vb, fill, cut.b)];
+    for op in ops {
+        let m = *stack.last().unwrap_or(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let shown = match op {
+            Op::Push { m: own, .. } => {
+                stack.push(times(&m, own));
+                continue;
+            }
+            Op::Pop => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+                continue;
+            }
+            Op::Image { r, .. } => box_through(&m, *r),
+            Op::Text {
+                x,
+                y,
+                text,
+                size,
+                weight,
+                mono,
+                anchor,
+                base,
+                ..
+            } => {
+                let p = at(&m, *x, *y);
+                let scale =
+                    ((m[0] * m[0] + m[1] * m[1]).sqrt() + (m[2] * m[2] + m[3] * m[3]).sqrt()) / 2.0;
+                let size = size * scale;
+                let w = width(&text.replace('\n', " "), size, *weight, *mono);
+                let back = match anchor.as_str() {
+                    "middle" => 0.5,
+                    "end" => 1.0,
+                    _ => 0.0,
+                };
+                let x0 = p.x.f() - back * w;
+                // As tall as `words` lays them out, about their middle or their baseline.
+                let (top, bottom) = match base.as_str() {
+                    "middle" => (p.y.f() - size * 0.625, p.y.f() + size * 0.625),
+                    "hanging" => (p.y.f() - size * 0.225, p.y.f() + size * 1.025),
+                    _ => (p.y.f() - size, p.y.f() + size * 0.3),
+                };
+                [x0, top, x0 + w, bottom]
+            }
+            _ => continue,
+        };
+        if cut.touches(shown) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Dots and rects on GPUI's paths: each a quad, rounded, where nothing turns them nor
+/// reaches a corner `cut` rounds, and a path otherwise. `round` is a dot's, `r` a rect's
+/// corners.
 #[allow(clippy::too_many_arguments)]
 fn shapes(
     list: &[f32],
@@ -273,6 +561,7 @@ fn shapes(
     fills: &[Color],
     alpha: f32,
     m: &[f32; 6],
+    cut: Option<&Cut>,
     t: Theme,
     current: Hsla,
     window: &mut Window,
@@ -292,7 +581,8 @@ fn shapes(
         if w <= 0.0 || h <= 0.0 {
             continue;
         }
-        if flat {
+        let cornered = cut.is_some_and(|c| c.touches(box_through(m, [x, y, w, h])));
+        if flat && !cornered {
             let (a, b) = (at(m, x, y), at(m, x + w, y + h));
             let (l, top) = (a.x.min(b.x), a.y.min(b.y));
             let size_ = size((a.x - b.x).abs(), (a.y - b.y).abs());
@@ -307,7 +597,7 @@ fn shapes(
                 rect_segs(x, y, w, h, corner)
             };
             if let Some(p) = path_of(&d, m, PathBuilder::fill()) {
-                window.paint_path(p, bg);
+                window.paint_path(cut_path(p, cut), bg);
             }
         }
     }
@@ -396,25 +686,7 @@ pub fn words(
     if text.is_empty() {
         return 0.0;
     }
-    let family = if mono {
-        crate::prefs::mono_font()
-    } else {
-        crate::tokens::font::UI
-    };
-    let run = TextRun {
-        len: text.len(),
-        font: Font {
-            weight: FontWeight(weight),
-            ..font(family)
-        },
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(SharedString::from(text), px(size), &[run], None);
+    let line = shaped(text, size, weight, mono, color, window);
     let w = line.width.f();
     let h = size * 1.25;
     let top = if baseline {
@@ -431,6 +703,46 @@ pub fn words(
         cx,
     );
     w
+}
+
+/// `text` laid out on a line as `words` paints it.
+fn shaped(
+    text: String,
+    size: f32,
+    weight: f32,
+    mono: bool,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
+    let family = if mono {
+        crate::prefs::mono_font()
+    } else {
+        crate::tokens::font::UI
+    };
+    let run = TextRun {
+        len: text.len(),
+        font: Font {
+            weight: FontWeight(weight),
+            ..font(family)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text), px(size), &[run], None)
+}
+
+/// How wide `words` paints `text` at `size` pixels, with its weight, mono or not.
+pub fn words_width(text: &str, size: f32, weight: f32, mono: bool, window: &mut Window) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    shaped(text.to_string(), size, weight, mono, black(), window)
+        .width
+        .f()
 }
 
 /// How wide `text` is, at `size`.
@@ -455,37 +767,56 @@ fn width_of(text: &str, size: f32, window: &mut Window) -> f32 {
 
 /// A drawing's ops, its `vb` scaled into `b`, keeping its shape unless `fill`, and
 /// turned, scaled or skewed by `tf`, the node's transform, when it has one. `paths`
-/// are where its pictures' files are, by SHA-256; one not there yet is left out.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// are where its pictures' files are, by SHA-256; one not there yet is left out. With
+/// `cut`, the rounded corners of its box, it's cut to its box with those corners, as the
+/// web's `svg` cuts what's in it.
+#[allow(clippy::too_many_arguments)]
 pub fn drawing(
     ops: &[Op],
     vb: [f32; 4],
     fill: bool,
     tf: Option<[f32; 6]>,
     b: Bounds<Pixels>,
+    cut: Option<Corners<Pixels>>,
     t: Theme,
     current: Hsla,
     paths: &HashMap<String, String>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (vw, vh) = (vb[2].max(0.001), vb[3].max(0.001));
-    let (bw, bh) = (b.size.width.f(), b.size.height.f());
-    let (sx, sy) = if fill {
-        (bw / vw, bh / vh)
-    } else {
-        let s = (bw / vw).min(bh / vh);
-        (s, s)
-    };
-    let (ox, oy) = (
-        b.origin.x.f() + (bw - vw * sx) / 2.0 - vb[0] * sx,
-        b.origin.y.f() + (bh - vh * sy) / 2.0 - vb[1] * sy,
-    );
-    let fit = [sx, 0.0, 0.0, sy, ox, oy];
+    let fit = fit(vb, fill, b);
     let m = match tf {
         Some(tf) => times(&tf, &fit),
         None => fit,
     };
+    let rounded = cut.filter(|r| {
+        [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+            .iter()
+            .any(|c| c.f() > 0.0)
+    });
+    match rounded {
+        Some(r) => {
+            let cut = Cut { b, r };
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                ops_onto(ops, m, Some(&cut), t, current, paths, window, cx)
+            })
+        }
+        None => ops_onto(ops, m, None, t, current, paths, window, cx),
+    }
+}
+
+/// A drawing's ops on GPUI's paths, `m` putting its space in the window, cut to `cut`.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn ops_onto(
+    ops: &[Op],
+    m: [f32; 6],
+    cut: Option<&Cut>,
+    t: Theme,
+    current: Hsla,
+    paths: &HashMap<String, String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let mut stack: Vec<([f32; 6], f32)> = vec![(m, 1.0)];
     for op in ops {
         let (m, group_alpha) = *stack
@@ -508,6 +839,7 @@ pub fn drawing(
                 fills,
                 group_alpha * alpha,
                 &m,
+                cut,
                 t,
                 current,
                 window,
@@ -527,12 +859,13 @@ pub fn drawing(
                 fills,
                 group_alpha * alpha,
                 &m,
+                cut,
                 t,
                 current,
                 window,
             ),
             // Drawn on the CPU (`picture`).
-            Op::Pixels { .. } => {}
+            Op::Pixels { .. } | Op::Tiles { .. } => {}
             Op::Pop => {
                 if stack.len() > 1 {
                     stack.pop();
@@ -547,28 +880,48 @@ pub fn drawing(
                 round_cap,
                 round_join,
                 alpha,
+                draw,
                 ..
             } => {
                 let a = group_alpha * alpha;
                 if let Some(ink) = fill {
                     if let Some(p) = path_of(d, &m, PathBuilder::fill()) {
-                        window.paint_path(p, background(t, ink, current, a, &m));
+                        window.paint_path(cut_path(p, cut), background(t, ink, current, a, &m));
                     }
                 }
-                if let Some(ink) = stroke {
+                // A stroke drawing in is as much of the path's length as it says.
+                let part;
+                let d = if *draw < 1.0 {
+                    part = super::motion::trimmed(d, *draw);
+                    &part
+                } else {
+                    d
+                };
+                if let Some(ink) = stroke.as_ref().filter(|_| !d.is_empty()) {
                     let mut builder = PathBuilder::stroke(px((sw * scale).max(0.5)));
                     if !dash.is_empty() {
                         let scaled: Vec<Pixels> = dash.iter().map(|d| px(d * scale)).collect();
                         builder = builder.dash_array(&scaled);
                     }
                     if let Some(p) = path_of(d, &m, builder) {
-                        window.paint_path(p, background(t, ink, current, a, &m));
+                        window.paint_path(cut_path(p, cut), background(t, ink, current, a, &m));
                     }
                     if *round_cap || *round_join {
                         if let Ink::Color(c) = ink {
                             let color = with_alpha(t.color(c, current), a);
                             for p in rounds(d, &m, *round_cap, *round_join) {
                                 let r = (sw * scale / 2.0).max(0.25);
+                                let (x, y) = (p.x.f(), p.y.f());
+                                // One in a corner the drawing is cut to, as a path, cut.
+                                let near = [x - r, y - r, x + r, y + r];
+                                if let Some(c) = cut.filter(|c| c.touches(near)) {
+                                    let dot = ellipse_segs(x, y, r);
+                                    let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                                    if let Some(p) = path_of(&dot, &id, PathBuilder::fill()) {
+                                        window.paint_path(c.path(p), color);
+                                    }
+                                    continue;
+                                }
                                 window.paint_quad(
                                     gpui_kit::fill(
                                         Bounds::new(
@@ -613,21 +966,23 @@ pub fn drawing(
                     "hanging" => p.y.f() + size * 0.4,
                     _ => p.y.f(),
                 };
-                words(
-                    text,
-                    p.x.f(),
-                    y,
-                    size,
-                    *weight,
-                    *mono,
-                    with_alpha(color, group_alpha * alpha),
-                    anchor,
-                    base != "middle" && base != "hanging",
-                    window,
-                    cx,
-                );
+                turned(turn_of(&m), p.x.f(), p.y.f(), window, |window| {
+                    words(
+                        text,
+                        p.x.f(),
+                        y,
+                        size,
+                        *weight,
+                        *mono,
+                        with_alpha(color, group_alpha * alpha),
+                        anchor,
+                        base != "middle" && base != "hanging",
+                        window,
+                        cx,
+                    )
+                });
             }
-            Op::Image { file, r } => {
+            Op::Image { file, r, flip, .. } => {
                 let Some(path) = paths.get(file) else {
                     continue;
                 };
@@ -650,15 +1005,33 @@ pub fn drawing(
                 };
                 let s = image.size(0);
                 let shown = [x0, y0, x1 - x0, y1 - y0];
+                // A part of a picture is drawn on the CPU (`Op::rich`).
                 let c = cover(shown, s.width.0 as f32, s.height.0 as f32);
-                let _ = window.paint_image(
-                    Bounds::new(point(px(x0), px(y0)), size(px(shown[2]), px(shown[3]))),
-                    Bounds::new(point(px(c[0]), px(c[1])), size(px(c[2]), px(c[3]))),
-                    Corners::default(),
-                    image,
-                    0,
-                    false,
-                );
+                let at = Bounds::new(point(px(x0), px(y0)), size(px(shown[2]), px(shown[3])));
+                let whole = Bounds::new(point(px(c[0]), px(c[1])), size(px(c[2]), px(c[3])));
+                if flip[0] || flip[1] {
+                    // Mirrored about the box's middle, in the scene's scaled pixels.
+                    let k = window.scale_factor();
+                    let (mx, my) = ((x0 + shown[2] / 2.0) * k, (y0 + shown[3] / 2.0) * k);
+                    let mirror = TransformationMatrix::unit()
+                        .translate(point(ScaledPixels(mx), ScaledPixels(my)))
+                        .scale(size(
+                            if flip[0] { -1.0 } else { 1.0 },
+                            if flip[1] { -1.0 } else { 1.0 },
+                        ))
+                        .translate(point(ScaledPixels(-mx), ScaledPixels(-my)));
+                    let _ = window.paint_image_transformed(
+                        at,
+                        whole,
+                        Corners::default(),
+                        image,
+                        0,
+                        false,
+                        mirror,
+                    );
+                } else {
+                    let _ = window.paint_image(at, whole, Corners::default(), image, 0, false);
+                }
             }
         }
     }
@@ -1452,7 +1825,9 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
 
 #[cfg(test)]
 mod tests {
-    use super::{cover, tip_across, Row};
+    use super::{cover, reaches_corners, tip_across, turn_of, Cut, Row};
+    use crate::weft::{Fx, Op};
+    use gpui_kit::{point, px, size, Bounds, Corners};
 
     /// Whether a tip at `at`, `size` big, covers any of `row`.
     fn covers(at: (f32, f32), size: (f32, f32), row: Row) -> bool {
@@ -1503,6 +1878,85 @@ mod tests {
         assert!(!covers(at, size, long));
     }
 
+    fn cut(r: f32) -> Cut {
+        Cut {
+            b: Bounds::new(point(px(10.0), px(20.0)), size(px(100.0), px(50.0))),
+            r: Corners {
+                top_left: px(r),
+                top_right: px(r),
+                bottom_right: px(r),
+                bottom_left: px(r),
+            },
+        }
+    }
+
+    #[test]
+    fn a_rounded_box_cuts_what_reaches_its_corners() {
+        let c = cut(8.0);
+        // In the middle, along an edge between corners, and outside the box: not cut.
+        assert!(!c.touches([40.0, 30.0, 60.0, 50.0]));
+        assert!(!c.touches([30.0, 20.0, 80.0, 24.0]));
+        assert!(!c.touches([200.0, 0.0, 220.0, 10.0]));
+        // Over the top left corner, and into the bottom right one: cut.
+        assert!(c.touches([5.0, 15.0, 12.0, 22.0]));
+        assert!(c.touches([100.0, 60.0, 120.0, 80.0]));
+        // Square corners cut nothing.
+        assert!(!cut(0.0).touches([5.0, 15.0, 12.0, 22.0]));
+    }
+
+    #[test]
+    fn a_picture_or_words_in_a_corner_send_a_drawing_to_the_cpu() {
+        let image = |x: f32, y: f32| Op::Image {
+            file: "a".into(),
+            r: [x, y, 20.0, 10.0],
+            src: None,
+            flip: [false; 2],
+            smooth: true,
+            alpha: 1.0,
+        };
+        let words = |x: f32, anchor: &str| Op::Text {
+            x,
+            y: 25.0,
+            text: "hi".into(),
+            size: 10.0,
+            weight: 400.0,
+            mono: false,
+            fill: None,
+            anchor: anchor.into(),
+            base: "middle".into(),
+            alpha: 1.0,
+            fx: Fx::default(),
+        };
+        // A viewBox as big as the box, so the drawing's units are its pixels, from (10, 20).
+        let vb = [0.0, 0.0, 100.0, 50.0];
+        let c = cut(8.0);
+        // Words 0.6 of their size wide a letter.
+        let reaches = |ops: &[Op], c: &Cut| {
+            reaches_corners(ops, vb, false, c, &mut |s, size, _, _| {
+                s.chars().count() as f32 * size * 0.6
+            })
+        };
+        assert!(!reaches(&[image(40.0, 20.0)], &c));
+        assert!(reaches(&[image(0.0, 0.0)], &c));
+        // Moved there by its group.
+        let moved = [
+            Op::Push {
+                m: [1.0, 0.0, 0.0, 1.0, -40.0, -20.0],
+                alpha: 1.0,
+                fx: Fx::default(),
+                motion: None,
+            },
+            image(40.0, 20.0),
+            Op::Pop,
+        ];
+        assert!(reaches(&moved, &c));
+        // Words by their anchor and their width: centred in the box, or ending at its right
+        // edge halfway down, they reach no corner, and from its left edge they reach a big one.
+        assert!(!reaches(&[words(50.0, "middle")], &c));
+        assert!(!reaches(&[words(100.0, "end")], &c));
+        assert!(reaches(&[words(0.0, "start")], &cut(30.0)));
+    }
+
     #[test]
     fn a_canvas_picture_covers_its_rect() {
         // As the web renderer's does: a wide one in a square is cut at its sides, a tall
@@ -1516,5 +1970,20 @@ mod tests {
             [0.0, -20.0, 40.0, 80.0]
         );
         assert_eq!(cover([1.0, 2.0, 3.0, 4.0], 0.0, 9.0), [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_drawing_s_words_turn_as_it_does() {
+        // Turned 30° and twice as big, as a wheel's label: turned 30°, at their own size.
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let l = turn_of(&[2.0 * cos, 2.0 * sin, -2.0 * sin, 2.0 * cos, 40.0, 7.0]);
+        for (got, want) in l.iter().zip([cos, sin, -sin, cos]) {
+            assert!((got - want).abs() < 1e-5, "{l:?}");
+        }
+        // Stretched to fill its box without turning: upright, as before.
+        assert_eq!(
+            turn_of(&[3.0, 0.0, 0.0, 1.5, 9.0, 9.0]),
+            [1.0, 0.0, 0.0, 1.0]
+        );
     }
 }

@@ -37,7 +37,7 @@ pub fn kind_of(status: String, error: String) -> str {
         if m.contains(p) { return "overloaded" }
     }
     if m.contains("timed out") or m.contains("timeout") { return "timeout" }
-    let network: List<str> = ["econnrefused", "econnreset", "enotfound", "network", "connection refused", "connection reset", "socket hang up", "fetch failed", "getaddrinfo"]
+    let network: List<str> = ["econnrefused", "econnreset", "enotfound", "enetunreach", "ehostunreach", "network", "no internet route", "no route to host", "connection refused", "connection reset", "connection error", "other side closed", "und_err_socket", "socket hang up", "fetch failed", "getaddrinfo"]
     for p in network {
         if m.contains(p) { return "network" }
     }
@@ -83,13 +83,31 @@ pub fn actions_of(kind: str) -> List<String> {
     return [String("retry"), String("switch"), String("new")]
 }
 
+// Where a program in a sandbox reaches its model, when its settings name an
+// address of their own for it (LOO-715): `at`, as its settings name it on the
+// server (`100.106.70.96:8317`), and the port pasta forwards for it from the
+// sandbox's loopback to the server's, or 0 when it isn't forwarded.
+pub struct Proxy {
+    pub at: String
+    pub port: u16
+}
+
+// The line for a turn that couldn't reach `proxy`, its model's proxy, from its
+// sandbox: a forwarded one has to answer on the server's loopback, and the
+// sandbox reaches nothing else of the server's or its networks'.
+pub fn unreachable_line(proxy: Proxy) -> String {
+    if proxy.port > 0 { return "The model proxy at {proxy.at} isn't reachable from the sandbox: it has to answer on the server's 127.0.0.1:{proxy.port} too." }
+    return "The model proxy at {proxy.at} isn't reachable from the sandbox, which reaches only the internet."
+}
+
 // Loom's `run_failed` card for a turn of `program`'s that ended `status`
 // (`failed` or `limit`) with `error`, answering the person's message `answering`
 // (or "" when nothing the person sent started it): `id`, `type`, `title` (its
 // one line), `kind`, `details` (what was said, for Details, with no stack),
 // `program`, `program_name`, `actions`, `answering` and `state`, `failed` until
-// it's tried again (`retried`).
-pub fn card(id: String, status: String, error: String, program: String, answering: String) -> Json {
+// it's tried again (`retried`). A program in a sandbox that couldn't reach the
+// proxy its settings name, `proxy`, says so.
+pub fn card(id: String, status: String, error: String, program: String, answering: String, proxy: Proxy?) -> Json {
     let kind = kind_of(status.copy(), error.copy())
     var actions = List<Json>()
     for a in actions_of(kind) {
@@ -98,7 +116,11 @@ pub fn card(id: String, status: String, error: String, program: String, answerin
         actions.push(Json.Str(a.copy()))
     }
     let said = if error.trim().len() > 0 { details_of(error.copy()) } else { String("It ended without saying why.") }
-    return Obj.new().s("id", id).s("type", String("run_failed")).s("title", line_of(kind, program.copy(), error)).s("kind", String(kind)).s("details", said).s("program", program.copy()).s("program_name", brains.title(program)).j("actions", Json.Array(actions)).s("answering", answering).s("state", String("failed")).done()
+    var title = line_of(kind, program.copy(), error)
+    if let p = proxy {
+        if kind == "network" { title = unreachable_line(p) }
+    }
+    return Obj.new().s("id", id).s("type", String("run_failed")).s("title", title).s("kind", String(kind)).s("details", said).s("program", program.copy()).s("program_name", brains.title(program)).j("actions", Json.Array(actions)).s("answering", answering).s("state", String("failed")).done()
 }
 
 // The card once Try again sent the message again: no buttons any more.
@@ -172,6 +194,8 @@ fn failures_are_told_apart() {
     assert(kind_of(String("failed"), String("API Error: 529 Overloaded")) == "overloaded")
     assert(kind_of(String("failed"), String("Request timed out")) == "timeout")
     assert(kind_of(String("failed"), String("connect ECONNREFUSED 127.0.0.1:443")) == "network")
+    assert(kind_of(String("failed"), String("API Error: No internet route — check your connection or VPN (ENETUNREACH)")) == "network")
+    assert(kind_of(String("failed"), String("API Error: Connection error. (UND_ERR_SOCKET: other side closed)")) == "network")
     assert(kind_of(String("failed"), String("The agent program stopped (exit status 1).")) == "stopped")
     assert(kind_of(String("failed"), String("the instance restarted")) == "restarted")
     assert(kind_of(String("failed"), String("The agent program didn't start: not found")) == "start")
@@ -191,14 +215,28 @@ fn the_line_is_plain() {
 
 @test
 fn the_card_has_its_ways_on() {
-    let c = card(String("card_1"), String("failed"), String("OAuth token has expired.\n    at foo (x.js:1:2)\n"), String("claude"), String("msg_1"))
+    let c = card(String("card_1"), String("failed"), String("OAuth token has expired.\n    at foo (x.js:1:2)\n"), String("claude"), String("msg_1"), none)
     assert(str_at(c.copy(), "type") == some(String("run_failed")) and str_at(c.copy(), "state") == some(String("failed")))
     assert(str_at(c.copy(), "details") == some(String("OAuth token has expired.")))
     assert("{c}".contains(#""actions":["retry","sign_in","switch"]"#))
     // Nothing to send again: no Try again.
-    let quiet = card(String("card_2"), String("failed"), String(), String("claude"), String())
+    let quiet = card(String("card_2"), String("failed"), String(), String("claude"), String(), none)
     assert("{quiet}".contains(#""actions":["switch","new"]"#) and str_at(quiet.copy(), "details") == some(String("It ended without saying why.")))
     let again = retried(c)
     assert(str_at(again.copy(), "state") == some(String("retried")) and "{again}".contains(#""actions":[]"#))
     assert(told(again).contains("Claude Code's sign-in ran out") and told(quiet).starts_with("[loom: Your last turn"))
+}
+
+@test
+fn a_sandbox_that_cant_reach_its_proxy_says_so() {
+    let error = String("API Error: No internet route — check your connection or VPN (ENETUNREACH)")
+    let forwarded = card(String("card_3"), String("failed"), error.copy(), String("claude"), String("msg_1"), some(Proxy { at: String("100.106.70.96:8317"), port: 8317 }))
+    assert(str_at(forwarded.copy(), "title") == some(String("The model proxy at 100.106.70.96:8317 isn't reachable from the sandbox: it has to answer on the server's 127.0.0.1:8317 too.")))
+    assert(str_at(forwarded.copy(), "kind") == some(String("network")) and str_at(forwarded, "details") == some(error.copy()))
+    let fenced = card(String("card_4"), String("failed"), error.copy(), String("claude"), String("msg_1"), some(Proxy { at: String("10.0.0.5:8317"), port: 0 }))
+    assert(str_at(fenced, "title") == some(String("The model proxy at 10.0.0.5:8317 isn't reachable from the sandbox, which reaches only the internet.")))
+    // Any other failure, or none of loom's own address for the model, reads as before.
+    let auth = card(String("card_5"), String("failed"), String("OAuth token has expired."), String("claude"), String("msg_1"), some(Proxy { at: String("100.106.70.96:8317"), port: 8317 }))
+    assert(str_at(auth, "title") == some(String("Claude Code's sign-in ran out, so this reply stopped.")))
+    assert(str_at(card(String("card_6"), String("failed"), error, String("claude"), String("msg_1"), none), "title") == some(String("Claude Code couldn't reach its provider.")))
 }

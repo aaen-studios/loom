@@ -1,6 +1,6 @@
 # Loom
 
-Acta board: aaen-studios/loom
+Outside contributors use GitHub issues and pull requests. Maintainers' agents also track work on the Acta board: aaen-studios/loom.
 
 - [PLAN.md](PLAN.md) is the plan, and [protocol/protocol.md](protocol/protocol.md) the wire protocol. Read them before changing anything they cover, and keep them true when the code changes.
 - Calx is pinned in `.calx-version`, and CI, the release and the Docker image install exactly that version. A change that needs a newer Calx pins it in the same pull request with `calx scripts/calx_pin.calx bump`.

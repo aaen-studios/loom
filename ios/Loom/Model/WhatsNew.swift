@@ -19,6 +19,8 @@ struct Release: Equatable, Identifiable {
     var intro: String
     /// Each area of its notes under its heading ("Views", "Fixes"), Markdown.
     var sections: [(title: String, markdown: String)]
+    /// Thanks, last: each person its notes credit (release-notes/README.md, "Credits").
+    var thanks: [Thanks]
 
     var id: String { version }
 
@@ -28,6 +30,7 @@ struct Release: Equatable, Identifiable {
         url = v["url"].text
         intro = v["intro"].text
         sections = v["sections"].array.map { s in (s["title"].text, Release.markdown(s)) }
+        thanks = v["thanks"].array.map(Thanks.init)
     }
 
     /// What's under a section's heading. A section from an instance before `markdown`
@@ -43,6 +46,7 @@ struct Release: Equatable, Identifiable {
     static func == (a: Release, b: Release) -> Bool {
         a.version == b.version && a.date == b.date && a.intro == b.intro
             && a.sections.map(\.title) == b.sections.map(\.title) && a.sections.map(\.markdown) == b.sections.map(\.markdown)
+            && a.thanks == b.thanks
     }
 
     /// Its date as the sheet says it: "1 December", with the year when it isn't this one's.
@@ -52,6 +56,23 @@ struct Release: Equatable, Identifiable {
         f.locale = Locale(identifier: "en_GB")
         f.dateFormat = Calendar.current.isDate(d, equalTo: Date(), toGranularity: .year) ? "d MMMM" : "d MMMM yyyy"
         return f.string(from: d)
+    }
+}
+
+/// A person a release thanks: their name, what they did as Markdown ("**TrygveDev**
+/// reported [#482](…)."), and their GitHub picture, or the initial in its place.
+struct Thanks: Equatable {
+    var name: String
+    var initial: String
+    var markdown: String
+    /// The picture's file, empty without one.
+    var avatar: Data
+
+    init(_ v: JSON) {
+        name = v["name"].text
+        initial = v["initial"].text
+        markdown = v["markdown"].text
+        avatar = Data(base64Encoded: v["avatar"].text) ?? Data()
     }
 }
 

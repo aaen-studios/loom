@@ -141,7 +141,7 @@ fn open_local(data: String, last: u16, version: String, mcp_exe: String) -> Inst
 }
 
 fn local_config(data: String, port: u16, version: String, mcp_exe: String) -> Config {
-    return Config { data: data.copy(), port: port, host: String("127.0.0.1"), hasher: PasswordHasher(), events: EventLife.standard(), registry: String(installer.REGISTRY), mcp_registry: String(mcpregistry.REGISTRY), minute_ms: 60000, apns: String(), version: version.copy(), lan: true, sandboxes: String(), sandbox_image: String(), release: ServerSource.official(), in_app: true, mcp: mcp_exe.copy(), acta: String(), t3_home: String(), composio: String(), outside: String(), private_unconfined: false }
+    return Config { data: data.copy(), port: port, host: String("127.0.0.1"), hasher: PasswordHasher(), events: EventLife.standard(), registry: String(installer.REGISTRY), mcp_registry: String(mcpregistry.REGISTRY), minute_ms: 60000, apns: String(), version: version.copy(), lan: true, sandboxes: String(), sandbox_image: String(), release: ServerSource.official(), in_app: true, mcp: mcp_exe.copy(), acta: String(), t3_home: String(), composio: String(), outside: String(), discord: String(), private_unconfined: false }
 }
 
 /// What the app holds between calls.
@@ -217,6 +217,7 @@ impl Task for Boot {
         var conn = Conn.new(server, token, service, cache, b.inbox, b.to_app)
         conn.wakers_to = some(b.wakers_to)
         conn.tz = str_at(cfg.copy(), "tz")
+        conn.locale = str_at(cfg.copy(), "locale")
         conn.weft = int_at(cfg.copy(), "weft") ?? 0
         conn.local = str_at(cfg.copy(), "mode") == some(String("local"))
         // Fake voice services in place of the real ones, for tests (core/voice.calx).

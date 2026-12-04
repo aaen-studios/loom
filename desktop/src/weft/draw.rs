@@ -19,24 +19,78 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{json, Value};
 
+use chrono::{Datelike as _, Timelike as _};
+
+use super::dates;
 use super::input::{self, Mods};
 use super::logic::{self, Follow, Push, Throttle};
+use super::motion::Clock;
 use super::paint::F as _;
 use super::particles::{self, System};
 use super::picks::{self, Picked};
 use super::{
-    eased, lerp, own_keys, paint, reply_lines, track, track_num, track_pair, Color, Ease, Form,
-    Key, Keys, Kind, Len, Node, Op, Paint, Press, Ptr, Run, Style, Tf, Tr, Track, View, Width,
+    eased, files_said, lerp, motion, own_keys, paint, reply_lines, track, track_num, track_pair,
+    Color, Ease, Enter, FilesTo, Form, Key, Keys, Kind, Len, Motion, Node, Op, Paint, Press, Ptr,
+    Run, Style, Tf, Tr, Track, View, Width,
 };
 use crate::app::Palette;
+use gpui_kit::assets::IconName as Ico;
 
 mod colour;
+mod drag;
+mod menus;
+mod sheet;
+
+pub use menus::{in_submenu, take_context, Context, Done as MenuDone};
+pub use sheet::{asked as loom_asked, asks as loom_asks};
+mod players;
+pub use players::leave_full_screen;
+
+/// The kinds of field drawn as a date or a time, with a picker.
+const DATED: [&str; 4] = ["date", "time", "datetime", "month"];
 
 /// loom's colours and the agent's, for a view's tokens.
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub p: Palette,
     pub tint: Hsla,
+    /// How far round the colour wheel every colour is turned, in degrees, as CSS's
+    /// `hue-rotate` turns it (`hue`).
+    pub hue: f32,
+}
+
+/// `c` turned `degrees` round the colour wheel, as CSS's `hue-rotate()` filter does.
+pub fn hue_rotated(c: Hsla, degrees: f32) -> Hsla {
+    if degrees == 0.0 {
+        return c;
+    }
+    let (s, k) = degrees.to_radians().sin_cos();
+    let m = [
+        [
+            0.213 + k * 0.787 - s * 0.213,
+            0.715 - k * 0.715 - s * 0.715,
+            0.072 - k * 0.072 + s * 0.928,
+        ],
+        [
+            0.213 - k * 0.213 + s * 0.143,
+            0.715 + k * 0.285 + s * 0.140,
+            0.072 - k * 0.072 - s * 0.283,
+        ],
+        [
+            0.213 - k * 0.213 - s * 0.787,
+            0.715 - k * 0.715 + s * 0.715,
+            0.072 + k * 0.928 + s * 0.072,
+        ],
+    ];
+    let o: Rgba = c.into();
+    let ch = |r: [f32; 3]| (r[0] * o.r + r[1] * o.g + r[2] * o.b).clamp(0.0, 1.0);
+    Rgba {
+        r: ch(m[0]),
+        g: ch(m[1]),
+        b: ch(m[2]),
+        a: o.a,
+    }
+    .into()
 }
 
 /// The chart colours, in order: `chart-1` is periwinkle.
@@ -87,13 +141,15 @@ impl Theme {
     pub fn color(&self, c: &Color, current: Hsla) -> Hsla {
         match c {
             Color::Token(name, a) => {
-                let mut h = self.token(name);
+                let mut h = hue_rotated(self.token(name), self.hue);
                 h.a *= a;
                 h
             }
-            Color::Rgba(n) => rgba(*n).into(),
+            Color::Rgba(n) => hue_rotated(rgba(*n).into(), self.hue),
             Color::Transparent => transparent_black(),
+            // The text's colour is turned already.
             Color::Current => current,
+            Color::Shown(n, by) => hue_rotated(rgba(*n).into(), self.hue - by),
         }
     }
 
@@ -166,13 +222,103 @@ impl Act {
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
+/// What picking a select's option, by its place, does.
+type Pick = Rc<dyn Fn(usize, &mut App)>;
+
 /// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
 pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// Files given to a field, as the view gets them, and each picture's own file here
+/// by its SHA-256.
+type Given = (Vec<Value>, Vec<(String, String)>);
 
 thread_local! {
     /// Where the last right click in a text field was, so the view lets it go on to what
     /// a right click in a field does: its message's menu, with the words picked in it.
     static IN_FIELD: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    /// Where a paste of files goes (docs/weft-spec.md, "Files"): the view pressed in
+    /// last, as its acts go, and the drop nearest the press, or its first, until a
+    /// press anywhere else (`disarm`).
+    static AIM: RefCell<Option<(OnAct, Value)>> = const { RefCell::new(None) };
+    /// The drop a press landed in, on its way up to its view.
+    static PRESSED_DROP: RefCell<Option<Value>> = const { RefCell::new(None) };
+    /// Files a field was given since it was drawn last, by its view's key and its
+    /// node: as the view gets them, and each picture's own file here, by its SHA-256.
+    static GIVEN: RefCell<HashMap<(String, String), Given>> = RefCell::new(HashMap::new());
+    /// Each view's state on the screen, by its key, so files given to it reach it at
+    /// once.
+    static UIS: RefCell<HashMap<String, WeakEntity<Ui>>> = RefCell::new(HashMap::new());
+}
+
+/// A press anywhere, before a view hears it: no view takes the next paste until one
+/// is pressed in.
+pub fn disarm() {
+    AIM.with(|a| a.borrow_mut().take());
+    PRESSED_DROP.with(|p| p.borrow_mut().take());
+}
+
+/// Where a paste of files goes now, if a view pressed in last takes one: its acts, and
+/// what takes them, as a drop's `files` act says it.
+pub fn aim() -> Option<(OnAct, Value)> {
+    AIM.with(|a| a.borrow().clone())
+}
+
+/// The files the field `node` of the view drawn as `key` now has, as the view gets
+/// them, with each picture's own file here, drawn small in it at once, or from its
+/// next frame when it isn't on the screen.
+pub fn give(key: &str, node: &str, files: Vec<Value>, local: Vec<(String, String)>, cx: &mut App) {
+    if let Some(ui) = UIS.with(|u| u.borrow().get(key).and_then(WeakEntity::upgrade)) {
+        ui.update(cx, |u, cx| {
+            u.values.insert(node.to_string(), Value::Array(files));
+            u.local.extend(local);
+            cx.notify();
+        });
+        return;
+    }
+    GIVEN.with(|g| {
+        g.borrow_mut()
+            .insert((key.to_string(), node.to_string()), (files, local))
+    });
+}
+
+/// What takes files in a node, as a pick, a drop or a paste says it to the app: its
+/// view's `key`, the node, the kinds it takes, whether more than one, and where they
+/// go (`FilesTo`). None for a node that takes none, or is locked.
+fn files_spec(key: &str, n: &Node, in_form: bool) -> Option<Value> {
+    if n.disabled {
+        return None;
+    }
+    let (accept, multiple, to) = match (&n.kind, &n.drop) {
+        (
+            Kind::Input {
+                kind,
+                accept,
+                multiple,
+                ..
+            },
+            _,
+        ) if kind == "file" => {
+            let to = match (&n.on, &n.keep) {
+                (Some(h), _) => FilesTo::Handler(h.clone()),
+                (None, Some(k)) => FilesTo::Keep(k.clone()),
+                (None, None) if in_form => FilesTo::Form,
+                _ => return None,
+            };
+            (accept.clone(), *multiple, to)
+        }
+        (_, Some(d)) => (d.accept.clone(), d.multiple, d.to.clone()),
+        _ => return None,
+    };
+    Some(json!({"key": key, "node": n.id, "accept": accept, "multiple": multiple, "to": to.json()}))
+}
+
+/// The first node in `n` that takes files, where a paste goes when the press wasn't in one.
+fn first_drop(key: &str, n: &Node, in_form: bool) -> Option<Value> {
+    if let Some(s) = files_spec(key, n, in_form) {
+        return Some(s);
+    }
+    let in_form = in_form || matches!(&n.kind, Kind::Box { form: Some(_), .. });
+    n.c.iter().find_map(|c| first_drop(key, c, in_form))
 }
 
 /// A view's state on the screen: which tab shows, what's open, what's picked and
@@ -185,7 +331,13 @@ pub struct Ui {
     inputs: HashMap<String, Entity<InputState>>,
     texts: HashMap<String, Entity<TextViewState>>,
     hover: HashMap<String, usize>,
-    menus: HashSet<String>,
+    /// The select whose list is open: one at a time, opening another closes it.
+    menu: Option<OpenList>,
+    /// Each select's focus, which takes its keys, open or not.
+    selects: HashMap<String, FocusHandle>,
+    /// Where each select's field is on the screen, as it was drawn last, which its
+    /// list opens against.
+    fields: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     plots: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Where each range's slider is on the screen, as it was drawn last.
     rails: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
@@ -206,6 +358,8 @@ pub struct Ui {
     seen: HashMap<String, String>,
     /// Each drawing and box paint drawn on the CPU, by node, as last shown.
     pics: HashMap<String, Rc<RefCell<Option<paint::Pic>>>>,
+    /// Which of `pics` the frame being built draws, so the others are let go.
+    pics_drawn: HashSet<String>,
     /// What each field sent its logic last, and when, so an older value coming back
     /// doesn't undo it.
     sent: HashMap<String, (String, Instant)>,
@@ -238,6 +392,283 @@ pub struct Ui {
     boxes: HashMap<String, Rc<std::cell::Cell<Bounds<Pixels>>>>,
     /// Its colour inputs' swatches, and the popover open over one.
     colours: colour::Colours,
+    /// What's open of its menus, and its sheets (docs/weft-spec.md, "Menus and sheets").
+    menus: menus::State,
+    sheets: sheet::Sheets,
+    /// Each node whose changes ease (`tr`): how its style has it, and what it eases
+    /// from, since when.
+    tweens: HashMap<String, Tween>,
+    /// Each node that moves with `layout`: where it was, and the move it's making.
+    flips: HashMap<String, Rc<RefCell<Flip>>>,
+    /// Each node that leaves with an exit: where it was and what it took from the boxes
+    /// around it, as it was drawn last.
+    exits: HashMap<String, Rc<Was>>,
+    /// What's leaving: drawn where it was, over the rest, until its exit has played.
+    leaving: Vec<Ghost>,
+    /// The tree drawn last, to find what's left it, and how many times it has changed,
+    /// so only a change moves a node with `layout`.
+    last: Option<Arc<View>>,
+    turn: u64,
+    /// How long each node that came with the last change waits, in ms, after its
+    /// siblings that came with it (`stagger`).
+    ranks: HashMap<String, f32>,
+    /// The files picked here, by their SHA-256: where each is on this computer, which a
+    /// file field draws a picture of small.
+    local: HashMap<String, String>,
+    /// The fields of a refused form that aren't right, with their words, until each
+    /// changes; and which refusal they came from.
+    errors: HashMap<String, String>,
+    refused: u64,
+    /// The date or time field whose picker is open, and the month it shows.
+    picking: Option<(String, i32, u32)>,
+    /// A date range's start, picked, while its end waits.
+    starting: Option<(String, String)>,
+    /// Each date or time field's kind and whether it's a range, as drawn last, for
+    /// reading what's typed in it.
+    dates: HashMap<String, (String, bool)>,
+    /// The table cell being changed, by its field's node, drawn as its field; whether
+    /// it opened since it was drawn last, so it takes the keys; the choice under the
+    /// keys in a cell's select, and that select's focus.
+    cell: Option<String>,
+    cell_fresh: bool,
+    cell_pick: usize,
+    cell_focus: Option<FocusHandle>,
+    /// Each open cell's field: its table, what it started as, and how a change goes.
+    cells: HashMap<String, CellOf>,
+    /// Each table's cells the person changes, by their field's node, column and row,
+    /// in order, for the keys between them.
+    grids: HashMap<String, Vec<(String, usize, usize)>>,
+    /// Each moving drawing group's transform, by node and group: the one it eases to,
+    /// the one it eases from, and since when, while it eases.
+    eased: HashMap<String, (Tf, Tf, Option<Instant>)>,
+    /// Each moving drawing as it was drawn last, by node: the ops it came from, whether
+    /// it had settled, and what it was.
+    frames: HashMap<String, (usize, bool, Arc<Vec<Op>>)>,
+    /// What's being dragged in it, and what's kept while it is (docs/weft-ir.md, "Dragging").
+    drags: drag::State,
+}
+
+/// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
+/// opacity, transform and size.
+#[derive(Clone, Debug, PartialEq)]
+struct Snap {
+    fg: Option<Hsla>,
+    /// Its paint when that's a colour, or none, which is clear.
+    bg: Option<Hsla>,
+    /// Whether its paint is a gradient, which doesn't ease.
+    rich: bool,
+    bc: Option<Hsla>,
+    opacity: f32,
+    tf: Tf,
+    w: Option<Len>,
+    h: Option<Len>,
+}
+
+impl Snap {
+    fn of(s: &Style, t: &Theme, fg: Hsla) -> Snap {
+        let (bg, rich) = match &s.bg {
+            None => (None, false),
+            Some(Paint::Color(c)) => (Some(t.color(c, fg)), false),
+            Some(_) => (None, true),
+        };
+        Snap {
+            fg: s.fg.as_ref().map(|c| t.color(c, fg)),
+            bg,
+            rich,
+            bc: s.bc.as_ref().map(|c| t.color(c, fg)),
+            opacity: s.opacity.unwrap_or(1.0),
+            tf: s.tf.unwrap_or_default(),
+            w: s.w,
+            h: s.h,
+        }
+    }
+
+    /// This one `k` of the way to `b`; with less motion, its transform and size are
+    /// `b`'s at once.
+    fn mix(&self, b: &Snap, k: f32, still: bool) -> Snap {
+        let clear = transparent_black();
+        let ink = |x: Option<Hsla>, y: Option<Hsla>| match (x, y) {
+            (None, None) => None,
+            (x, y) => Some(blend(x.unwrap_or(clear), y.unwrap_or(clear), k)),
+        };
+        let len = |x: Option<Len>, y: Option<Len>| match (x, y) {
+            (Some(Len::Px(a)), Some(Len::Px(b))) if !still => Some(Len::Px(lerp(a, b, k))),
+            (Some(Len::Pct(a)), Some(Len::Pct(b))) if !still => Some(Len::Pct(lerp(a, b, k))),
+            (_, y) => y,
+        };
+        Snap {
+            fg: match (self.fg, b.fg) {
+                (Some(x), Some(y)) => Some(blend(x, y, k)),
+                (_, y) => y,
+            },
+            bg: if self.rich || b.rich {
+                b.bg
+            } else {
+                ink(self.bg, b.bg)
+            },
+            rich: b.rich,
+            bc: ink(self.bc, b.bc),
+            opacity: lerp(self.opacity, b.opacity, k),
+            tf: if still { b.tf } else { self.tf.mix(&b.tf, k) },
+            w: len(self.w, b.w),
+            h: len(self.h, b.h),
+        }
+    }
+}
+
+/// A node's change easing: from how it showed to how its style has it now, since
+/// `start`, none for one that hasn't changed.
+struct Tween {
+    from: Snap,
+    to: Snap,
+    start: Option<Instant>,
+    tr: Tr,
+}
+
+impl Tween {
+    /// How it shows `now`, and whether it's still easing.
+    fn at(&self, now: Instant, still: bool) -> (Snap, bool) {
+        let raw = match self.start {
+            Some(start) if self.tr.ms > 0.0 => (since_ms(start, now) - self.tr.delay) / self.tr.ms,
+            _ => 1.0,
+        };
+        if raw >= 1.0 {
+            return (self.to.clone(), false);
+        }
+        let k = eased(self.tr.ease, raw.max(0.0));
+        (self.from.mix(&self.to, k, still), true)
+    }
+}
+
+/// A node's move to its new place with `layout`, as CSS's FLIP: where it was from the
+/// box it moves in, and how far from where it's laid out it showed when the move began.
+#[derive(Default)]
+struct Flip {
+    at: Option<Point<Pixels>>,
+    turn: u64,
+    from: Point<Pixels>,
+    start: Option<Instant>,
+}
+
+impl Flip {
+    /// How far from where it's laid out it shows `now`, and whether it's still moving.
+    fn offset(&self, now: Instant, tr: &Tr) -> (Point<Pixels>, bool) {
+        let Some(start) = self.start else {
+            return (Point::default(), false);
+        };
+        let raw = if tr.ms > 0.0 {
+            (since_ms(start, now) - tr.delay) / tr.ms
+        } else {
+            1.0
+        };
+        if raw >= 1.0 {
+            return (Point::default(), false);
+        }
+        let k = 1.0 - eased(tr.ease, raw.max(0.0));
+        (point(self.from.x * k, self.from.y * k), true)
+    }
+
+    /// Where it shows, laid out `at` from the box it moves in this frame, the tree
+    /// having changed `turn` times: a change of the tree that moved it starts a move from
+    /// where it showed.
+    fn place(
+        &mut self,
+        at: Point<Pixels>,
+        turn: u64,
+        now: Instant,
+        tr: &Tr,
+        still: bool,
+    ) -> (Point<Pixels>, bool) {
+        if let Some(was) = self.at {
+            let d = was - at;
+            if turn != self.turn && !still && (d.x.f().abs() > 0.5 || d.y.f().abs() > 0.5) {
+                let (shown, _) = self.offset(now, tr);
+                self.from = shown + d;
+                self.start = Some(now);
+            }
+        }
+        self.at = Some(at);
+        self.turn = turn;
+        self.offset(now, tr)
+    }
+}
+
+/// Where a node that leaves with an exit was, from the view's top left, and the text's
+/// colour and size it took from the boxes around it, as it was drawn last.
+#[derive(Default)]
+struct Was {
+    at: Cell<Option<Bounds<Pixels>>>,
+    fg: Cell<Option<Hsla>>,
+    size: Cell<f32>,
+}
+
+/// A node that left the tree, drawn where it was until its exit has played.
+struct Ghost {
+    node: Node,
+    exit: Enter,
+    at: Bounds<Pixels>,
+    fg: Hsla,
+    size: f32,
+    start: Instant,
+}
+
+/// A table cell's field as it was drawn last, for its change.
+#[derive(Clone)]
+struct CellOf {
+    table: String,
+    kind: String,
+    start: String,
+    /// The table's onEdit, which hears the change in place of the write.
+    handler: Option<String>,
+    /// Whether it's in the empty row, which an empty field doesn't add.
+    adds: bool,
+    /// A list's options, by their value as words, with the value as it came (a number
+    /// stays one).
+    picks: Vec<(String, Value)>,
+}
+
+/// A select's open list: which select, the option the keys and the pointer are on, and
+/// its scroll, when it's long.
+struct OpenList {
+    id: String,
+    at: usize,
+    scroll: ScrollHandle,
+}
+
+impl Ui {
+    /// Closes select `id`'s list, if it's the one open, saying whether it was.
+    fn close_menu(&mut self, id: &str) -> bool {
+        let open = self.menu.as_ref().is_some_and(|m| m.id == id);
+        if open {
+            self.menu = None;
+        }
+        open
+    }
+
+    /// Forgets the clocks of drawing `node`'s groups (`{node}#{group}`, and
+    /// `{node}#{group}/{animation}`) but those in `seen`.
+    fn forget_groups(&mut self, node: &str, seen: &HashSet<String>) {
+        let at = format!("{node}#");
+        let keep = |k: &String| !k.starts_with(&at) || seen.contains(k);
+        self.started.retain(|k, _| keep(k));
+        self.entered.retain(|k, _| keep(k));
+        self.eased.retain(|k, _| keep(k));
+    }
+}
+
+/// A field's look where its tree gives it none: the core's own for a `<select>` or an
+/// `<input>` (shared/weft/tree.calx, `defaults`), as the web and the iPhone draw one.
+fn field_look() -> Style {
+    Style {
+        h: Some(Len::Px(34.0)),
+        p: Some([0.0, 12.0, 0.0, 12.0]),
+        bw: Some([1.0; 4]),
+        bc: Some(Color::Token("line-strong".into(), 1.0)),
+        r: Some([8.0; 4]),
+        bg: Some(Paint::Color(Color::Token("bg".into(), 1.0))),
+        size: Some(13.0),
+        ..Style::default()
+    }
 }
 
 impl Drop for Ui {
@@ -248,6 +679,23 @@ impl Drop for Ui {
                 paint::orphan(p);
             }
         }
+    }
+}
+
+impl Ui {
+    /// The pictures of nodes the frame just built didn't draw, taken out: a drawing
+    /// whose id changed, a box whose paint stopped being rich, a node no longer shown.
+    fn undrawn_pics(&mut self) -> Vec<paint::Pic> {
+        let drawn = std::mem::take(&mut self.pics_drawn);
+        let mut gone = Vec::new();
+        self.pics.retain(|key, cell| {
+            if drawn.contains(key) {
+                return true;
+            }
+            gone.extend(cell.borrow_mut().take());
+            false
+        });
+        gone
     }
 }
 
@@ -266,6 +714,7 @@ pub struct WeftView {
     /// The message it's in, which its sounds go by with its id (`audio::key`); none
     /// where it can't sound.
     message: Option<String>,
+    invalid: Option<Arc<super::Invalid>>,
 }
 
 impl WeftView {
@@ -279,6 +728,13 @@ impl WeftView {
     /// the instance's `view.sound` for it.
     pub fn in_message(mut self, message: &str) -> WeftView {
         self.message = Some(message.to_string());
+        self
+    }
+
+    /// The fields of a form of it the instance refused (`view.invalid`), drawn with
+    /// their words under them until each changes.
+    pub fn invalid(mut self, invalid: Option<Arc<super::Invalid>>) -> WeftView {
+        self.invalid = invalid;
         self
     }
 
@@ -309,20 +765,25 @@ impl WeftView {
             view,
             picked,
             key: key.into(),
-            theme: Theme { p, tint },
+            theme: Theme { p, tint, hue: 0.0 },
             room,
             scale,
             files,
             on_act,
             on_right: None,
             message: None,
+            invalid: None,
         }
     }
 }
 
 /// A Lucide icon from its ops (an app's, `super::icon_ops`), `size` square, in `ink`.
 pub fn icon_mark(ops: Arc<Vec<super::Op>>, size: f32, ink: Hsla, p: Palette) -> Div {
-    let t = Theme { p, tint: ink };
+    let t = Theme {
+        p,
+        tint: ink,
+        hue: 0.0,
+    };
     div().size(px(size)).flex_none().child(
         canvas(
             |_, _, _| (),
@@ -333,6 +794,7 @@ pub fn icon_mark(ops: Arc<Vec<super::Op>>, size: f32, ink: Hsla, p: Palette) -> 
                     false,
                     None,
                     b,
+                    None,
                     t,
                     ink,
                     &HashMap::new(),
@@ -358,6 +820,11 @@ struct Ctx {
     /// The perspective of the box it's in, for a node that turns in 3D, as CSS's
     /// `perspective` gives a box's children and not those further in.
     persp: Option<Persp>,
+    /// Where the nearest box around it that moves with `layout` shows this frame, or
+    /// the view, which a node that moves with `layout` measures its place from.
+    anchor: Rc<Cell<Option<Point<Pixels>>>>,
+    /// The table it's in, when the person changes its cells: its id, and how a change goes.
+    edits: Option<(String, Arc<super::TableEdit>)>,
 }
 
 /// The perspective a box gives what turns inside it: how far the eye is, in pixels,
@@ -373,6 +840,8 @@ struct Persp {
 #[derive(Clone, Copy, Default)]
 struct Follows {
     hover: bool,
+    /// The hover of the group it's in (`group-hover`).
+    group: bool,
     press: bool,
 }
 
@@ -404,6 +873,25 @@ struct Draw {
     /// its sequencers plays as it's heard now, which `current` lights.
     sound: Option<String>,
     heads: Vec<(String, usize)>,
+    /// Where the view's top left is this frame, which a leaving node's place is from.
+    origin: Rc<Cell<Option<Point<Pixels>>>>,
+    /// How many times its tree has changed.
+    turn: u64,
+    /// The groups a node inside follows the hover of, noted as the nodes inside are
+    /// built, before the group's own box is finished.
+    groups: RefCell<HashSet<SharedString>>,
+    /// What its players go by: its sounds' key, or one of its own outside a message.
+    media: String,
+    /// The players drawn in it this frame, by node.
+    drawn_media: RefCell<Vec<String>>,
+    /// The fields of a refused form that aren't right yet, with their words.
+    errors: HashMap<String, String>,
+    /// What's open of its menus as it's drawn.
+    menus: menus::State,
+    /// What lifts in it, by node, and where each node that drags or takes a drop is,
+    /// as drawn last.
+    grabs: Rc<HashMap<String, drag::Grab>>,
+    spots: Rc<drag::Spots>,
 }
 
 impl RenderOnce for WeftView {
@@ -425,7 +913,39 @@ impl RenderOnce for WeftView {
             self.on_act.clone()
         };
         let act = on_act.clone();
-        ui.update(cx, |u, _| u.act = Some(act));
+        UIS.with(|u| {
+            let mut u = u.borrow_mut();
+            if u.len() > 256 {
+                u.retain(|_, w| w.upgrade().is_some());
+            }
+            u.insert(self.key.to_string(), ui.downgrade());
+        });
+        // Files its fields were given before it was drawn: theirs now.
+        let given: Vec<(String, Given)> = GIVEN.with(|g| {
+            let mut g = g.borrow_mut();
+            let mine: Vec<(String, String)> = g
+                .keys()
+                .filter(|(k, _)| *k == self.key.as_ref())
+                .cloned()
+                .collect();
+            mine.into_iter()
+                .filter_map(|k| g.remove(&k).map(|v| (k.1, v)))
+                .collect()
+        });
+        // A new refusal's fields, until each changes.
+        let refused = self.invalid.clone();
+        let errors = ui.update(cx, |u, _| {
+            u.act = Some(act);
+            for (node, (files, local)) in given {
+                u.values.insert(node, Value::Array(files));
+                u.local.extend(local);
+            }
+            if let Some(r) = refused.filter(|r| r.seq != u.refused) {
+                u.refused = r.seq;
+                u.errors = r.errors.clone();
+            }
+            u.errors.clone()
+        });
         let width = match self.view.width {
             Width::Px(n) => n.min(self.room),
             _ => self.room,
@@ -436,6 +956,7 @@ impl RenderOnce for WeftView {
             Some(dark) if dark != self.theme.p.dark => Theme {
                 p: Palette::new(dark),
                 tint: tint_in(self.theme.tint, self.theme.p.dark, dark),
+                hue: 0.0,
             },
             _ => self.theme,
         };
@@ -455,6 +976,23 @@ impl RenderOnce for WeftView {
                 window.request_animation_frame();
             }
         }
+        let turn = changed_tree(&ui, &self.view, cx);
+        let has_right = self.on_right.is_some();
+        let menus = ui.update(cx, |u, _| {
+            u.menus.has_right = has_right;
+            u.menus.clone()
+        });
+        // What drags in it, and where each is (docs/weft-ir.md, "Dragging").
+        let (grabs, spots) = drag::ready(&ui, &self.view.tree, cx);
+        let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
+        // Its players: outside a message they go by the view's own key, and it's on
+        // screen while it's drawn.
+        let media = sound
+            .clone()
+            .unwrap_or_else(|| super::audio::key(&self.key, &self.view.id));
+        if sound.is_none() && players::any(&self.view.tree) {
+            super::audio::seen(&media);
+        }
         let d = Draw {
             view: self.view.clone(),
             picked: self.picked.clone(),
@@ -468,6 +1006,15 @@ impl RenderOnce for WeftView {
             on_act,
             sound: sound.clone(),
             heads,
+            origin: origin.clone(),
+            turn,
+            groups: RefCell::default(),
+            media,
+            drawn_media: RefCell::default(),
+            errors,
+            menus,
+            grabs: Rc::new(grabs),
+            spots,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -476,18 +1023,50 @@ impl RenderOnce for WeftView {
             form: None,
             group: None,
             persp: None,
+            anchor: origin.clone(),
+            edits: None,
         };
         let ui = d.ui.clone();
+        ui.update(cx, |u, _| u.pics_drawn.clear());
         let root = d.node(&self.view.tree, &ctx, window, cx);
+        let ghosts = d.ghosts(&ctx, window, cx);
+        // What's lifted, over everything, and what follows the pointer while it is.
+        let lifted = d.lifted(&ctx, window, cx);
+        let watch = d.drag_watch(cx);
+        players::keep(&d.media, &d.drawn_media.borrow(), window);
         if d.moving.get() {
             window.request_animation_frame();
         }
+        // What this frame doesn't draw leaves GPUI's atlas now, not when the view goes.
+        for p in ui.update(cx, |u, _| u.undrawn_pics()) {
+            paint::let_go(p, window);
+        }
+        let root = Origin {
+            child: root,
+            at: origin,
+        };
+        // A press in it makes it where a paste of files goes: the drop the press landed
+        // in, or its first (docs/weft-spec.md, "Files").
+        let first = first_drop(&self.key, &self.view.tree, false);
+        let aims = (first.is_some(), d.on_act.clone());
         let view = div()
             .id(ElementId::Name(format!("weft-{}", self.key).into()))
+            .when(aims.0, |d| {
+                let on_act = aims.1.clone();
+                d.on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    let spec = PRESSED_DROP
+                        .with(|p| p.borrow_mut().take())
+                        .or_else(|| first.clone());
+                    if let Some(s) = spec {
+                        AIM.with(|a| *a.borrow_mut() = Some((on_act.clone(), s)));
+                    }
+                })
+            })
             // A press anywhere in it lets it sound, here, from now on.
             .when_some(sound, |d, k| {
                 d.capture_any_mouse_down(move |_, _, _| super::audio::pressed(&k))
             })
+            .relative()
             .min_w_0()
             .map(|e| match self.view.width {
                 Width::Fill => e.w_full(),
@@ -497,6 +1076,10 @@ impl RenderOnce for WeftView {
             .text_color(theme.p.ink)
             .text_size(px(14.0 * self.scale))
             .child(root)
+            // What's leaving is drawn over the rest, where it was.
+            .children(ghosts)
+            .children(lifted)
+            .children(watch)
             .when_some(self.view.stopped.clone(), |d, why| {
                 d.child(stopped_line(theme.p, why))
             })
@@ -590,6 +1173,130 @@ fn keys_in(n: &Node, out: &mut HashMap<String, Arc<Keys>>) {
     }
     for c in &n.c {
         keys_in(c, out);
+    }
+}
+
+/// Every node in a tree, `n` first.
+fn each<'a>(n: &'a Node, f: &mut impl FnMut(&'a Node)) {
+    f(n);
+    if let Kind::Table { rows, .. } = &n.kind {
+        for c in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            each(c, f);
+        }
+    }
+    for c in &n.c {
+        each(c, f);
+    }
+}
+
+/// The nodes that left `old` for `now` (whose ids are `ids`) with an exit, outermost
+/// first: one inside a node that leaves with an exit goes with it.
+fn gone_with_exits<'a>(old: &'a Node, ids: &HashSet<&str>, out: &mut Vec<&'a Node>) {
+    if !ids.contains(old.id.as_str()) && old.s.exit.is_some() {
+        out.push(old);
+        return;
+    }
+    let mut kids: Vec<&Node> = old.c.iter().collect();
+    if let Kind::Table { rows, .. } = &old.kind {
+        kids.extend(rows.iter().flatten().flat_map(|cell| &cell.c));
+    }
+    for c in kids {
+        gone_with_exits(c, ids, out);
+    }
+}
+
+/// A node as it's drawn while it leaves: its own style without what moves it in, its
+/// motion or anything else that would play again.
+fn ghostly(n: &Node) -> Node {
+    let mut g = n.clone();
+    for s in std::iter::once(&mut g.s).chain(g.v.iter_mut().map(|(_, s)| s)) {
+        s.enter = None;
+        s.exit = None;
+        s.tr = None;
+        s.anim = None;
+    }
+    g.press = None;
+    g.ptr = None;
+    g.keys = None;
+    g.tip = None;
+    g.burst = None;
+    g.menu = None;
+    g.sort = None;
+    g.drag = None;
+    g.takes = None;
+    g.c = g.c.iter().map(ghostly).collect();
+    g
+}
+
+/// How many times the view's tree has changed, `view` being the one drawn now: on a
+/// change, what left with an exit starts to leave, and what's kept for nodes no longer
+/// in it goes, so one that comes back enters again.
+fn changed_tree(ui: &Entity<Ui>, view: &Arc<View>, cx: &mut App) -> u64 {
+    ui.update(cx, |u, _| {
+        if u.last.as_ref().is_some_and(|l| Arc::ptr_eq(l, view)) {
+            return u.turn;
+        }
+        let now = Instant::now();
+        let mut ids = HashSet::new();
+        each(&view.tree, &mut |n| {
+            ids.insert(n.id.as_str());
+        });
+        if let Some(old) = u.last.take() {
+            let mut gone = Vec::new();
+            gone_with_exits(&old.tree, &ids, &mut gone);
+            for n in gone {
+                let Some(was) = u.exits.get(&n.id) else {
+                    continue;
+                };
+                let (Some(at), Some(fg)) = (was.at.get(), was.fg.get()) else {
+                    continue;
+                };
+                let Some(exit) = n.s.exit.clone() else {
+                    continue;
+                };
+                u.leaving.push(Ghost {
+                    node: ghostly(n),
+                    exit,
+                    at,
+                    fg,
+                    size: was.size.get(),
+                    start: now,
+                });
+            }
+        }
+        // One back while it was leaving comes back as it is.
+        u.leaving.retain(|g| !ids.contains(g.node.id.as_str()));
+        u.ranks.clear();
+        staggered(&view.tree, &u.entered, &mut u.ranks);
+        u.entered.retain(|k, _| ids.contains(k.as_str()));
+        u.started
+            .retain(|k, _| ids.contains(k.rsplit_once('/').map_or(k.as_str(), |(id, _)| id)));
+        u.tweens.retain(|k, _| ids.contains(k.as_str()));
+        u.flips.retain(|k, _| ids.contains(k.as_str()));
+        u.exits.retain(|k, _| ids.contains(k.as_str()));
+        u.last = Some(view.clone());
+        u.turn += 1;
+        u.turn
+    })
+}
+
+/// How long each child of `n` and below that hasn't entered yet waits after its
+/// siblings that enter with it, `stagger` ms each, by id, into `out`.
+fn staggered(n: &Node, entered: &HashMap<String, Instant>, out: &mut HashMap<String, f32>) {
+    let mut rank = 0.0;
+    for k in &n.c {
+        if let Some(e) = &k.s.enter {
+            if e.stagger > 0.0 && !entered.contains_key(&k.id) {
+                out.insert(k.id.clone(), rank * e.stagger);
+                rank += 1.0;
+            }
+        }
+        staggered(k, entered, out);
+    }
+    if let Kind::Table { rows, .. } = &n.kind {
+        for k in rows.iter().flatten().flat_map(|cell| &cell.c) {
+            staggered(k, entered, out);
+        }
     }
 }
 
@@ -980,6 +1687,8 @@ impl Draw {
                     "hover" => state = Some("hover"),
                     "pressed" => state = Some("pressed"),
                     "group-hover" => state = Some("group-hover"),
+                    // A field of a refused form, until it changes.
+                    "invalid" => holds &= self.errors.contains_key(&n.id),
                     _ => holds = false,
                 }
             }
@@ -1007,7 +1716,59 @@ impl Draw {
                 return self.asking_row(n, words).into_any_element();
             }
         }
-        let l = self.look(n, ctx, cx);
+        let mut l = self.look(n, ctx, cx);
+        // Every colour it and what's in it paint, turned round the colour wheel.
+        if let Some(h) = l.base.hue.filter(|h| *h != 0.0) {
+            l.base.hue = None;
+            l.inner.fg = hue_rotated(l.inner.fg, h);
+            let turned = self.turned(h);
+            let out = turned.kind_of(n, l, window, cx);
+            if turned.moving.get() {
+                self.moving.set(true);
+            }
+            // A group outside it follows the hover its nodes noted.
+            self.groups.borrow_mut().extend(turned.groups.take());
+            // The players it drew are the view's, kept while they're drawn.
+            self.drawn_media
+                .borrow_mut()
+                .append(&mut turned.drawn_media.borrow_mut());
+            return out;
+        }
+        self.kind_of(n, l, window, cx)
+    }
+
+    /// This drawing with its colours turned `degrees` more round the colour wheel.
+    fn turned(&self, degrees: f32) -> Draw {
+        Draw {
+            view: self.view.clone(),
+            picked: self.picked.clone(),
+            moving: Cell::new(false),
+            t: Theme {
+                hue: self.t.hue + degrees,
+                ..self.t
+            },
+            width: self.width,
+            scale: self.scale,
+            key: self.key.clone(),
+            ui: self.ui.clone(),
+            files: self.files.clone(),
+            on_act: self.on_act.clone(),
+            sound: self.sound.clone(),
+            heads: self.heads.clone(),
+            origin: self.origin.clone(),
+            turn: self.turn,
+            groups: RefCell::default(),
+            media: self.media.clone(),
+            drawn_media: RefCell::default(),
+            errors: self.errors.clone(),
+            menus: self.menus.clone(),
+            grabs: self.grabs.clone(),
+            spots: self.spots.clone(),
+        }
+    }
+
+    /// A node as its kind draws it, as it looks now.
+    fn kind_of(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         match &n.kind {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
             Kind::Text { .. } => self.text_node(n, l),
@@ -1016,7 +1777,7 @@ impl Draw {
             Kind::Chart(_) => self.chart(n, l, cx),
             Kind::Table { .. } => self.table(n, l, window, cx),
             Kind::Input { .. } => self.input_node(n, l, window, cx),
-            Kind::Select { .. } => self.select(n, l, cx),
+            Kind::Select { .. } => self.select(n, l, window, cx),
             Kind::Toggle { .. } => self.toggle(n, l, cx),
             Kind::Tabs { .. } => self.tabs(n, l, window, cx),
             Kind::Details { .. } => self.details(n, l, window, cx),
@@ -1025,6 +1786,8 @@ impl Draw {
             Kind::Md { .. } => self.md(n, l, cx),
             Kind::Code { .. } => self.code(n, l),
             Kind::Particles { .. } => self.particles(n, l, cx),
+            Kind::Sheet { .. } => self.sheet(n, l, window, cx),
+            Kind::Media { .. } => self.media(n, l, window, cx),
             Kind::Other => {
                 let d = self.start(&l);
                 self.done(d, n, l)
@@ -1036,7 +1799,8 @@ impl Draw {
     #[inline(never)]
     fn look(&self, n: &Node, ctx: &Ctx, cx: &mut App) -> Box<Look> {
         let (mut base, mut states) = self.styles(n);
-        let follow = self.motion(n, &mut base, &mut states, ctx.fg, cx);
+        let follow = self.motion(n, &mut base, &mut states, ctx, cx);
+        self.drag_look(n, &mut base, ctx, cx);
         let fg = base
             .fg
             .as_ref()
@@ -1047,6 +1811,8 @@ impl Draw {
             (base.display.as_deref(), base.dir.as_deref()),
             (Some("grid"), _) | (_, Some("row")) | (_, Some("row-rev"))
         );
+        // What's in a node that moves with `layout` measures its place from it.
+        let layout = base.tr.as_ref().is_some_and(|t| t.layout);
         let mut inner = Ctx {
             fg,
             column,
@@ -1057,12 +1823,30 @@ impl Draw {
                 d: t.persp,
                 at: Rc::new(Cell::new(None)),
             }),
+            anchor: if layout {
+                Rc::default()
+            } else {
+                ctx.anchor.clone()
+            },
+            edits: ctx.edits.clone(),
         };
+        // A node that leaves with an exit is drawn as it was, in what it took from
+        // the boxes around it.
+        if base.exit.is_some() {
+            let was = self
+                .ui
+                .update(cx, |u, _| u.exits.entry(n.id.clone()).or_default().clone());
+            was.fg.set(Some(ctx.fg));
+            was.size.set(ctx.size);
+        }
         if base.group == Some(true) {
             inner.group = Some(format!("weft-g-{}-{}", self.key, n.id).into());
         }
         if let Kind::Box { form: Some(f), .. } = &n.kind {
             inner.form = Some(f.clone());
+        }
+        if let Kind::Table { edit: Some(e), .. } = &n.kind {
+            inner.edits = Some((n.id.clone(), e.clone()));
         }
         Box::new(Look {
             base,
@@ -1074,18 +1858,19 @@ impl Draw {
     }
 
     /// What moves a node now, worked into its style as it shows this frame: its
-    /// entrance, its animation, its hover when that eases (`tr`) or moves it, and its
-    /// press when that moves it. Says which of those are followed here, which takes
-    /// them out of `states`.
+    /// entrance, its animation, its hover or its group's when that eases (`tr`) or
+    /// moves it, and its press when that moves it. Says which of those are followed
+    /// here, which takes them out of `states`.
     #[inline(never)]
     fn motion(
         &self,
         n: &Node,
         base: &mut Style,
         states: &mut Vec<(&'static str, Style)>,
-        fg: Hsla,
+        ctx: &Ctx,
         cx: &mut App,
     ) -> Follows {
+        let fg = ctx.fg;
         let state = |states: &[(&'static str, Style)], name: &str| {
             states.iter().position(|(s, _)| *s == name)
         };
@@ -1095,23 +1880,47 @@ impl Draw {
         let follow = Follows {
             hover: state(states, "hover")
                 .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
+            // Nor can its group-hover style: the group's hover is noted where the group
+            // is drawn (`finish`) and followed here, as its own hover is.
+            group: ctx.group.is_some()
+                && state(states, "group-hover")
+                    .is_some_and(|i| press || base.tr.is_some() || states[i].1.tf.is_some()),
             press,
         };
-        if base.anim.is_none() && base.enter.is_none() && !follow.hover && !follow.press {
+        let changes = base.tr.as_ref().is_some_and(Tr::changes);
+        if base.anim.is_none()
+            && base.enter.is_none()
+            && !changes
+            && !follow.hover
+            && !follow.group
+            && !follow.press
+        {
             return follow;
+        }
+        if let Some(g) = ctx.group.clone().filter(|_| follow.group) {
+            self.groups.borrow_mut().insert(g);
         }
         let now = Instant::now();
         let still = cx.reduce_motion();
-        for (name, on) in [("hover", follow.hover), ("pressed", follow.press)] {
+        // A change to its style, from logic, update_view or its data, eases first, under
+        // what the pointer does.
+        if changes {
+            self.changed(n, base, fg, now, still, cx);
+        }
+        for (name, on) in [
+            ("hover", follow.hover),
+            ("group-hover", follow.group),
+            ("pressed", follow.press),
+        ] {
             let Some(i) = state(states, name).filter(|_| on) else {
                 continue;
             };
             let (_, st) = states.remove(i);
             let ui = self.ui.read(cx);
-            let seen = if name == "hover" {
-                ui.hovered.get(&n.id)
-            } else {
-                ui.pressed.get(&n.id)
+            let seen = match name {
+                "hover" => ui.hovered.get(&n.id),
+                "group-hover" => ctx.group.as_ref().and_then(|g| ui.hovered.get(g.as_ref())),
+                _ => ui.pressed.get(&n.id),
             };
             let (on, since) = match seen {
                 Some((on, t)) => (*on, Some(*t)),
@@ -1148,24 +1957,81 @@ impl Draw {
         }
         if let Some(e) = base.enter.clone() {
             let start = self.first_seen(true, &n.id, now, cx);
-            let raw = if still || e.ms <= 0.0 {
-                1.0
-            } else {
-                since_ms(start, now) / e.ms
-            };
+            let raw = e.raw(since_ms(start, now));
             if raw < 1.0 {
                 self.moving.set(true);
-                let k = eased(e.ease, raw);
+                // From its entrance's look, held there through its delay. With less
+                // motion, only its fade.
+                let k = eased(e.ease, raw.max(0.0));
                 base.opacity = Some(base.opacity.unwrap_or(1.0) * lerp(e.fade, 1.0, k));
-                let mut tf = base.tf.unwrap_or_default();
-                tf.tx[0] += (1.0 - k) * e.x;
-                tf.ty[0] += (1.0 - k) * e.y;
-                let s = lerp(e.scale, 1.0, k);
-                tf.scale = [tf.scale[0] * s, tf.scale[1] * s];
-                base.tf = Some(tf);
+                if !still {
+                    entered_by(base, &e, 1.0 - k);
+                }
             }
         }
         follow
+    }
+
+    /// A change to a node's style eased as its `tr` says, from how it showed to how its
+    /// style has it now: its colours, opacity, transform and size. With less motion,
+    /// only its colours and opacity.
+    fn changed(
+        &self,
+        n: &Node,
+        base: &mut Style,
+        fg: Hsla,
+        now: Instant,
+        still: bool,
+        cx: &mut App,
+    ) {
+        let Some(tr) = base.tr.clone() else {
+            return;
+        };
+        // Its colours as they are before a hue turns them, so a hue turning round them
+        // doesn't start it again each frame; the hue turns what it shows.
+        let flat = Theme { hue: 0.0, ..self.t };
+        let to = Snap::of(base, &flat, hue_rotated(fg, -self.t.hue));
+        let (shown, moving) = self.ui.update(cx, |u, _| {
+            let t = u.tweens.entry(n.id.clone()).or_insert_with(|| Tween {
+                from: to.clone(),
+                to: to.clone(),
+                start: None,
+                tr: tr.clone(),
+            });
+            if t.to != to {
+                let (was, _) = t.at(now, still);
+                *t = Tween {
+                    from: was,
+                    to: to.clone(),
+                    start: Some(now),
+                    tr: tr.clone(),
+                };
+            }
+            t.at(now, still)
+        });
+        if !moving {
+            return;
+        }
+        self.moving.set(true);
+        if tr.colors {
+            if shown.fg.is_some() {
+                base.fg = shown.fg.map(|c| solid(c, 0.0));
+            }
+            if !shown.rich {
+                base.bg = shown.bg.map(|c| Paint::Color(solid(c, 0.0)));
+            }
+            base.bc = shown.bc.map(|c| solid(c, 0.0));
+        }
+        if tr.opacity {
+            base.opacity = Some(shown.opacity);
+        }
+        if tr.transform {
+            base.tf = Some(shown.tf);
+        }
+        if tr.size {
+            base.w = shown.w;
+            base.h = shown.h;
+        }
     }
 
     /// When a node first showed, or its animation started, by `id`.
@@ -1179,8 +2045,21 @@ impl Draw {
             match m.get(id) {
                 Some(t) => *t,
                 None => {
-                    m.insert(id.to_string(), now);
-                    now
+                    // An entrance with `stagger` waits its turn among the siblings that
+                    // came with it.
+                    let after = if enter {
+                        u.ranks.get(id).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
+                    let start = now + Duration::from_secs_f32(after.max(0.0) / 1000.0);
+                    let m = if enter {
+                        &mut u.entered
+                    } else {
+                        &mut u.started
+                    };
+                    m.insert(id.to_string(), start);
+                    start
                 }
             }
         })
@@ -1207,11 +2086,17 @@ impl Draw {
             let ink =
                 |c: &Option<Color>, or: Hsla| c.as_ref().map(|c| self.t.color(c, fg)).unwrap_or(or);
             if from.fg.is_some() || to.fg.is_some() {
-                now.fg = Some(solid(blend(ink(&from.fg, fg), ink(&to.fg, fg), k)));
+                now.fg = Some(solid(
+                    blend(ink(&from.fg, fg), ink(&to.fg, fg), k),
+                    self.t.hue,
+                ));
             }
             let none = transparent_black();
             if from.bc.is_some() || to.bc.is_some() {
-                now.bc = Some(solid(blend(ink(&from.bc, none), ink(&to.bc, none), k)));
+                now.bc = Some(solid(
+                    blend(ink(&from.bc, none), ink(&to.bc, none), k),
+                    self.t.hue,
+                ));
             }
             let flat = |p: &Option<Paint>| match p {
                 None => Some(none),
@@ -1220,7 +2105,7 @@ impl Draw {
             };
             if from.bg.is_some() || to.bg.is_some() {
                 if let (Some(a), Some(b)) = (flat(&from.bg), flat(&to.bg)) {
-                    now.bg = Some(Paint::Color(solid(blend(a, b, k))));
+                    now.bg = Some(Paint::Color(solid(blend(a, b, k), self.t.hue)));
                 }
             }
         }
@@ -1263,29 +2148,37 @@ impl Draw {
                 moved = true;
             }
         }
-        if let Some(r) = track_num(keys, |k| k.rotate, Some(own.rotate), p, e) {
-            tf.rotate = r;
-            moved = true;
+        type Turn = fn(&Key) -> Option<f32>;
+        let turns: [(Turn, &mut f32); 4] = [
+            (|k| k.rotate, &mut tf.rotate),
+            (|k| k.rx, &mut tf.rx),
+            (|k| k.ry, &mut tf.ry),
+            (|k| k.tz, &mut tf.tz),
+        ];
+        for (get, into) in turns {
+            if let Some(v) = track_num(keys, get, Some(*into), p, e) {
+                *into = v;
+                moved = true;
+            }
         }
         if moved {
             base.tf = Some(tf);
         }
+        if let Some(h) = track_num(keys, |k| k.hue, Some(base.hue.unwrap_or(0.0)), p, e) {
+            base.hue = Some(h);
+        }
         let none = transparent_black();
         let ink = |c: &Option<Color>| c.as_ref().map(|c| self.t.color(c, fg));
-        let own_bg = match &base.bg {
-            Some(Paint::Color(c)) => self.t.color(c, fg),
-            _ => none,
-        };
-        if let Some(c) = track(keys, |k| ink(&k.bg), Some(own_bg), p, e, blend) {
-            base.bg = Some(Paint::Color(solid(c)));
+        if let Some(bg) = self.keyed_paint(keys, base.bg.as_ref(), p, e, fg) {
+            base.bg = Some(bg);
         }
         let own_fg = ink(&base.fg).unwrap_or(fg);
         if let Some(c) = track(keys, |k| ink(&k.fg), Some(own_fg), p, e, blend) {
-            base.fg = Some(solid(c));
+            base.fg = Some(solid(c, self.t.hue));
         }
         let own_bc = ink(&base.bc).unwrap_or(none);
         if let Some(c) = track(keys, |k| ink(&k.bc), Some(own_bc), p, e, blend) {
-            base.bc = Some(solid(c));
+            base.bc = Some(solid(c, self.t.hue));
         }
         let px_of = |l: Option<Len>| match l {
             Some(Len::Px(v)) => Some(v),
@@ -1296,6 +2189,87 @@ impl Draw {
         }
         if let Some(h) = track_num(keys, |k| k.h, px_of(base.h), p, e) {
             base.h = Some(Len::Px(h));
+        }
+    }
+
+    /// A node's paint at `p` through its keyframes, `own` at the start and end where no
+    /// frame says it: colour to colour, and gradient to gradient of the same kind and
+    /// stops, stop by stop; anything else changes halfway. None when no frame says it.
+    fn keyed_paint(
+        &self,
+        keys: &[Key],
+        own: Option<&Paint>,
+        p: f32,
+        ease: Ease,
+        fg: Hsla,
+    ) -> Option<Paint> {
+        let clear = Paint::Color(Color::Transparent);
+        let own = own.unwrap_or(&clear);
+        let mut pts: Vec<(f32, &Paint, Ease)> = keys
+            .iter()
+            .filter_map(|k| Some((k.at, k.bg.as_ref()?, k.ease.unwrap_or(ease))))
+            .collect();
+        let (first, last) = (pts.first()?.0, pts.last()?.0);
+        if first > 0.0 {
+            pts.insert(0, (0.0, own, ease));
+        }
+        if last < 1.0 {
+            pts.push((1.0, own, ease));
+        }
+        if p <= pts[0].0 {
+            return Some(self.mix_paint(pts[0].1, pts[0].1, 0.0, fg));
+        }
+        for w in pts.windows(2) {
+            let ((a_at, a, e), (b_at, b, _)) = (w[0], w[1]);
+            if p <= b_at {
+                let span = b_at - a_at;
+                let t = if span > 0.0 { (p - a_at) / span } else { 1.0 };
+                return Some(self.mix_paint(a, b, eased(e, t), fg));
+            }
+        }
+        pts.last().map(|x| self.mix_paint(x.1, x.1, 0.0, fg))
+    }
+
+    /// `a` `k` of the way to `b`, its colours as they show.
+    fn mix_paint(&self, a: &Paint, b: &Paint, k: f32, fg: Hsla) -> Paint {
+        let ink = |c: &Color| self.t.color(c, fg);
+        let stops = |x: &[(f32, Color)], y: &[(f32, Color)]| -> Vec<(f32, Color)> {
+            x.iter()
+                .zip(y)
+                .map(|(s, t)| {
+                    (
+                        lerp(s.0, t.0, k),
+                        solid(blend(ink(&s.1), ink(&t.1), k), self.t.hue),
+                    )
+                })
+                .collect()
+        };
+        match (a, b) {
+            (Paint::Color(x), Paint::Color(y)) => {
+                Paint::Color(solid(blend(ink(x), ink(y), k), self.t.hue))
+            }
+            (Paint::Linear(x, xs), Paint::Linear(y, ys)) if xs.len() == ys.len() => {
+                Paint::Linear(lerp(*x, *y, k), stops(xs, ys))
+            }
+            (Paint::Radial(x, xs), Paint::Radial(y, ys)) if xs.len() == ys.len() => {
+                Paint::Radial([lerp(x[0], y[0], k), lerp(x[1], y[1], k)], stops(xs, ys))
+            }
+            (Paint::Conic(x, xs), Paint::Conic(y, ys)) if xs.len() == ys.len() => Paint::Conic(
+                [
+                    lerp(x[0], y[0], k),
+                    lerp(x[1], y[1], k),
+                    lerp(x[2], y[2], k),
+                ],
+                stops(xs, ys),
+            ),
+            // A gradient and a colour, or two gradients that don't match.
+            _ => {
+                if k < 0.5 {
+                    a.clone()
+                } else {
+                    b.clone()
+                }
+            }
         }
     }
 
@@ -1319,8 +2293,12 @@ impl Draw {
             inner,
             follow,
         } = *l;
+        let d = match &n.menu {
+            Some(m) => self.menu_on(d, n, m),
+            None => d,
+        };
         let el = self.finish(d, n, &base, states, &outer, follow);
-        self.moved(el, &base, outer.persp, inner.persp)
+        self.moved(n, el, &base, &outer, &inner)
     }
 
     /// Nodes, drawn, in order.
@@ -1335,8 +2313,49 @@ impl Draw {
         let mut out = Vec::with_capacity(kids.len());
         for k in kids {
             out.push(self.node(k, ctx, window, cx));
+            if let Some(line) = self.error_line(k) {
+                out.push(line);
+            }
         }
         out
+    }
+
+    /// The words under a field of a refused form that isn't right, after a small
+    /// alert, in `bad` (docs/weft-ir.md, "Forms").
+    fn error_line(&self, n: &Node) -> Option<AnyElement> {
+        if !matches!(
+            n.kind,
+            Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+        ) {
+            return None;
+        }
+        let words = self.errors.get(&n.id)?;
+        let (p, s) = (self.t.p, self.scale);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0 * s))
+                .text_size(px(12.0 * s))
+                .line_height(px(16.0 * s))
+                .text_color(p.bad)
+                .child(
+                    gpui_kit::component::Icon::new(gpui_kit::assets::IconName::CircleAlert)
+                        .size(px(13.0 * s))
+                        .text_color(p.bad),
+                )
+                .child(words.clone())
+                .into_any_element(),
+        )
+    }
+
+    /// A field changed: a refused form's words under it go.
+    fn field_changed(ui: &Entity<Ui>, id: &str, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if u.errors.remove(id).is_some() {
+                cx.notify();
+            }
+        });
     }
 
     #[inline(never)]
@@ -1352,7 +2371,9 @@ impl Draw {
                 }
             }
         }
-        let kids = self.children(&n.c, &l.inner, window, cx);
+        // A sortable's children in the order a let-go left them, while that shows.
+        let ordered = self.drag_order(n, cx);
+        let kids = self.children(ordered.as_deref().unwrap_or(&n.c), &l.inner, window, cx);
         let mut d = self.start(&l);
         // First, so it's under them, and outside the rows and cells a grid lays out.
         if let Some(bg) = l.base.bg.clone().filter(Paint::rich) {
@@ -1560,8 +2581,94 @@ impl Draw {
     /// from its drawing).
     fn pic(&self, id: &str, what: &str, cx: &mut App) -> Rc<RefCell<Option<paint::Pic>>> {
         let key = format!("{id}/{what}");
-        self.ui
-            .update(cx, |u, _| u.pics.entry(key).or_default().clone())
+        self.ui.update(cx, |u, _| {
+            u.pics_drawn.insert(key.clone());
+            u.pics.entry(key).or_default().clone()
+        })
+    }
+
+    /// A drawing whose groups move, as it is now (`motion::frame`): each group's
+    /// animation and entrance timed from when it first showed, and what its transition
+    /// eases from kept from the drawing before. One that has settled keeps the ops it
+    /// had, so its picture on the CPU isn't drawn again.
+    fn framed(
+        &self,
+        n: &Node,
+        ops: &Arc<Vec<Op>>,
+        vb: [f32; 4],
+        persp: f32,
+        fg: Hsla,
+        cx: &mut App,
+    ) -> Arc<Vec<Op>> {
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        let t = self.t;
+        let shade = |c: &Color| {
+            let r: Rgba = t.color(c, fg).into();
+            [r.r, r.g, r.b, r.a]
+        };
+        // The clocks this frame asks for: the rest of this drawing's are its groups'
+        // that have gone, forgotten after it, so one that comes back starts again.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut clock = |m: &Motion| {
+            let key = format!("{}#{}", n.id, m.id);
+            let anim = m.anim.as_ref().map_or(0.0, |a| {
+                let at = format!("{key}/{}", a.name);
+                let since = since_ms(self.first_seen(false, &at, now, cx), now);
+                seen.insert(at);
+                since
+            });
+            let enter = if m.enter.is_some() {
+                seen.insert(key.clone());
+                since_ms(self.first_seen(true, &key, now, cx), now)
+            } else {
+                0.0
+            };
+            let from = m.tr.as_ref().and_then(|tr| {
+                seen.insert(key.clone());
+                self.ui.update(cx, |u, _| {
+                    let e = u.eased.entry(key).or_insert((m.tf, m.tf, None));
+                    let k = |since: Option<Instant>| match since {
+                        Some(at) if tr.ms > 0.0 => {
+                            ((since_ms(at, now) - tr.delay) / tr.ms).clamp(0.0, 1.0)
+                        }
+                        _ => 1.0,
+                    };
+                    if e.0 != m.tf {
+                        // From where it shows now, partway through the last one.
+                        let shown = e.1.mix(&e.0, eased(tr.ease, k(e.2)));
+                        *e = (m.tf, shown, Some(now));
+                    }
+                    Some((e.1, k(e.2)))
+                })
+            });
+            Clock { anim, enter, from }
+        };
+        let eye = [vb[0] + vb[2] / 2.0, vb[1] + vb[3] / 2.0];
+        let f = motion::frame(
+            ops,
+            &self.view.keyframes,
+            persp,
+            eye,
+            still,
+            &shade,
+            &mut clock,
+        );
+        if f.moving {
+            self.moving.set(true);
+        }
+        let src = Arc::as_ptr(ops) as usize;
+        self.ui.update(cx, |u, _| {
+            u.forget_groups(&n.id, &seen);
+            if let Some((was, true, kept)) = u.frames.get(&n.id) {
+                if *was == src && !f.moving {
+                    return kept.clone();
+                }
+            }
+            let out = Arc::new(f.ops);
+            u.frames.insert(n.id.clone(), (src, !f.moving, out.clone()));
+            out
+        })
     }
 
     #[inline(never)]
@@ -1573,21 +2680,35 @@ impl Draw {
             icon,
             size: icon_size,
             rich,
+            moves,
         } = &n.kind
         else {
             return div().into_any_element();
         };
-        let (ops, vb, fill, t, fg) = (ops.clone(), *vb, *fill, self.t, l.inner.fg);
+        let (vb, fill, t, fg) = (*vb, *fill, self.t, l.inner.fg);
+        // A drawing whose groups move is drawn as it is at this frame.
+        let ops = if *moves {
+            let persp = l.base.tf.map(|tf| tf.persp).unwrap_or(0.0);
+            self.framed(n, ops, vb, persp, fg, cx)
+        } else {
+            // Its groups that moved are gone: each starts again if it comes back.
+            self.ui.update(cx, |u, _| {
+                if u.frames.remove(&n.id).is_some() {
+                    u.forget_groups(&n.id, &HashSet::new());
+                }
+            });
+            ops.clone()
+        };
         // Where a canvas's pictures are, each of the person's files that's here.
         let paths: HashMap<String, String> = ops
             .iter()
             .filter_map(|op| match op {
-                Op::Image { file, .. } => self.files.get(file).map(|p| (file.clone(), p.clone())),
+                Op::Image { file, .. } | Op::Tiles { file, .. } => {
+                    self.files.get(file).map(|p| (file.clone(), p.clone()))
+                }
                 _ => None,
             })
             .collect();
-        // What GPUI's paths can't draw is drawn on the CPU into a picture, kept.
-        let kept = rich.then(|| self.pic(&n.id, "draw", cx));
         // Its corners as the box's, as the web clips it.
         let r = l.base.r.unwrap_or([0.0; 4]).map(|c| px(c * self.scale));
         let radii = Corners {
@@ -1596,14 +2717,44 @@ impl Draw {
             bottom_right: r[2],
             bottom_left: r[3],
         };
+        let rounded = !*icon && r.iter().any(|c| c.f() > 0.0);
+        // What GPUI's paths can't draw is drawn on the CPU into a picture, kept: and a
+        // picture or words GPUI can't cut to the box's rounded corners, should they reach one.
+        let uncut = rounded
+            && ops
+                .iter()
+                .any(|op| matches!(op, Op::Image { .. } | Op::Tiles { .. } | Op::Text { .. }));
+        let kept = (*rich || uncut).then(|| self.pic(&n.id, "draw", cx));
+        let rich = *rich;
         // Its transform turns it with the node it's in (`Moved`).
         let picture = canvas(
             |_, _, _| (),
-            move |b, _, window, cx| match &kept {
-                Some(kept) => {
-                    paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window, cx)
+            move |b, _, window, cx| {
+                // No rounder than the box, as a `rounded-full` one is.
+                let radii = radii.clamp_radii_for_quad_size(b.size);
+                let cut = paint::Cut { b, r: radii };
+                let on_cpu = rich
+                    || (uncut
+                        && paint::reaches_corners(
+                            &ops,
+                            vb,
+                            fill,
+                            &cut,
+                            &mut |s, size, w, mono| paint::words_width(s, size, w, mono, window),
+                        ));
+                match kept.as_ref() {
+                    Some(kept) if on_cpu => {
+                        paint::picture(&ops, vb, fill, b, radii, t, fg, &paths, kept, window)
+                    }
+                    _ => {
+                        // A picture kept from a frame that needed one isn't needed now.
+                        if let Some(p) = kept.as_ref().and_then(|k| k.borrow_mut().take()) {
+                            paint::let_go(p, window);
+                        }
+                        let cut = rounded.then_some(radii);
+                        paint::drawing(&ops, vb, fill, None, b, cut, t, fg, &paths, window, cx)
+                    }
                 }
-                None => paint::drawing(&ops, vb, fill, None, b, t, fg, &paths, window, cx),
             },
         )
         .size_full();
@@ -1629,9 +2780,29 @@ impl Draw {
 
     #[inline(never)]
     fn table(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
-        let Kind::Table { cols, rows, mins } = &n.kind else {
+        let Kind::Table {
+            cols, rows, mins, ..
+        } = &n.kind
+        else {
             return div().into_any_element();
         };
+        // Its cells the person changes, in order, for the keys between them.
+        if l.inner.edits.is_some() {
+            let mut grid = Vec::new();
+            for (y, row) in rows.iter().enumerate() {
+                for (x, cell) in row.iter().enumerate() {
+                    for k in &cell.c {
+                        if k.edit.as_ref().is_some_and(|e| e.field.is_some()) {
+                            grid.push((k.id.clone(), x, y));
+                        }
+                    }
+                }
+            }
+            let id = n.id.clone();
+            self.ui.update(cx, |u, _| {
+                u.grids.insert(id, grid);
+            });
+        }
         if !mins.is_empty() {
             return self.wide_table(n, rows, mins, l, window, cx);
         }
@@ -1791,6 +2962,354 @@ impl Draw {
             .into_any_element()
     }
 
+    /// Whether `n` is a field in a cell of a table the person changes.
+    fn in_cell(&self, n: &Node, l: &Look) -> bool {
+        l.outer.edits.is_some() && n.edit.as_ref().is_some_and(|e| e.field.is_some()) && !n.disabled
+    }
+
+    /// A field in a table's cell (docs/weft-ir.md, "Tables"): the cell's words until
+    /// it's pressed, then the field, written when the person leaves it or presses
+    /// Enter. Tab and Shift+Tab go across, Enter and the arrows down and up, and
+    /// Escape puts the cell back. A select's choices open under it.
+    #[inline(never)]
+    fn cell_field(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (p, s) = (self.t.p, self.scale);
+        let Some((table, edits)) = l.outer.edits.clone() else {
+            return div().into_any_element();
+        };
+        let (kind, value, placeholder, options, values) = match &n.kind {
+            Kind::Input {
+                kind,
+                value,
+                placeholder,
+                ..
+            } => (
+                kind.clone(),
+                value.clone(),
+                placeholder.clone(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            Kind::Select {
+                value,
+                options,
+                values,
+                ..
+            } => (
+                "select".to_string(),
+                value.clone(),
+                String::new(),
+                options.clone(),
+                values.clone(),
+            ),
+            _ => return div().into_any_element(),
+        };
+        let adds = n.edit.as_ref().is_some_and(|e| e.row.is_null());
+        let (open, fresh) = {
+            let u = self.ui.read(cx);
+            (u.cell.as_deref() == Some(n.id.as_str()), u.cell_fresh)
+        };
+        // What it shows: what was written last, until the tree has it or the wait for it
+        // is over.
+        self.follow(&n.id, &value, open, cx);
+        let now = match self.value_of(&n.id, Value::String(value.clone()), cx) {
+            Value::String(v) => v,
+            other => logic::plain(&other),
+        };
+        let info = CellOf {
+            table,
+            kind: kind.clone(),
+            start: value.clone(),
+            handler: edits.handler.clone(),
+            adds,
+            picks: options
+                .iter()
+                .map(|(words, _)| words.clone())
+                .zip(values)
+                .collect(),
+        };
+        let id = n.id.clone();
+        self.ui.update(cx, |u, _| {
+            u.cells.insert(id, info);
+        });
+        let words = if kind == "select" {
+            options
+                .iter()
+                .find(|(v, _)| *v == now)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| now.clone())
+        } else {
+            now.clone()
+        };
+        let words_of = |words: String| {
+            let empty = words.is_empty();
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .when(empty, |d| d.text_color(p.ink_3))
+                .child(if empty { placeholder.clone() } else { words })
+        };
+        let key = format!("{}-{}-cell", self.key, n.id);
+        if !open {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            let d = div()
+                .id(ElementId::Name(key.into()))
+                .flex()
+                .items_center()
+                .min_h(px(22.0 * s))
+                .rounded(px(4.0 * s))
+                .cursor(CursorStyle::IBeam)
+                .hover(move |d| d.bg(p.hover))
+                .child(words_of(words))
+                .on_click(move |_, _, cx| Draw::open_cell(&ui, &id, cx));
+            return d.into_any_element();
+        }
+        let (ui, id) = (self.ui.clone(), n.id.clone());
+        // The keys between cells come before the field can take them.
+        let keys = move |e: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            let k = &e.keystroke;
+            let back = k.modifiers.shift;
+            let step = match k.key.as_str() {
+                "escape" => None,
+                "enter" => Some((0, if back { -1 } else { 1 })),
+                "tab" => Some((if back { -1 } else { 1 }, 0)),
+                "up" => Some((0, -1)),
+                "down" => Some((0, 1)),
+                _ => return,
+            };
+            cx.stop_propagation();
+            Draw::close_cell(&ui, &id, step.is_some(), step, cx);
+        };
+        if kind == "select" {
+            let focus = self.ui.update(cx, |u, cx| {
+                u.cell_focus
+                    .get_or_insert_with(|| cx.focus_handle())
+                    .clone()
+            });
+            if fresh {
+                let at = options.iter().position(|(v, _)| *v == now).unwrap_or(0);
+                self.ui.update(cx, |u, _| {
+                    u.cell_fresh = false;
+                    u.cell_pick = at;
+                });
+                window.focus(&focus, cx);
+            }
+            let picking = self.ui.read(cx).cell_pick;
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            let choices: Vec<String> = options.iter().map(|(v, _)| v.clone()).collect();
+            // Its choices over the view under the cell, as a select's open list is
+            // (`select_list`): the one picked ticked, the one the keys or the pointer
+            // are on lit.
+            use crate::tokens::{radius, space};
+            let mut rows = div().flex().flex_col();
+            for (i, (v, label)) in options.iter().enumerate() {
+                let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.clone());
+                let moved = self.ui.clone();
+                let picked = v == now;
+                rows = rows.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-o{i}", self.key, n.id).into(),
+                        ))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(space::S))
+                        .px(px(space::M))
+                        .py(px(space::S))
+                        .rounded(px(radius::ROW))
+                        .cursor_pointer()
+                        .when(i == picking, |d| d.bg(p.active))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label.clone()),
+                        )
+                        .when(picked, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(p.ink_2)
+                                    .child(Icon::new(gpui_kit::assets::IconName::Check).xsmall()),
+                            )
+                        })
+                        .on_mouse_move(move |_, _, cx| {
+                            moved.update(cx, |u, cx| {
+                                if u.cell_pick != i {
+                                    u.cell_pick = i;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .on_click(move |_, _, cx| {
+                            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+                            Draw::close_cell(&ui, &id, true, None, cx);
+                        }),
+                );
+            }
+            let (out_ui, out_id) = (self.ui.clone(), n.id.clone());
+            let list = div()
+                .occlude()
+                .min_w(px(160.0 * s))
+                .max_w(px(360.0 * s))
+                .p(px(space::XS))
+                .flex()
+                .flex_col()
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line_strong)
+                .rounded(px(radius::CARD))
+                .shadow_lg()
+                .child(rows)
+                .on_mouse_down_out(move |_, _, cx| {
+                    Draw::close_cell(&out_ui, &out_id, false, None, cx)
+                });
+            let cell_box = Bounds::new(point(px(0.0), px(0.0)), size(px(0.0), px(22.0 * s)));
+            let d = div()
+                .id(ElementId::Name(key.into()))
+                .track_focus(&focus)
+                .relative()
+                .flex()
+                .items_center()
+                .min_h(px(22.0 * s))
+                .child(words_of(words))
+                .child(
+                    div().absolute().top_0().left_0().child(
+                        deferred(
+                            anchored()
+                                .position_mode(AnchoredPositionMode::Local)
+                                .attach(cell_box, Anchor::BottomLeft)
+                                .anchor(Anchor::TopLeft)
+                                .offset(point(px(0.0), px(4.0)))
+                                .snap_to_window_with_margin(px(space::S))
+                                .child(list),
+                        )
+                        .with_priority(1),
+                    ),
+                )
+                .on_key_down(move |e: &KeyDownEvent, window, cx| {
+                    let k = e.keystroke.key.as_str();
+                    // The arrows go through its choices, Enter and Tab take the one
+                    // they're on.
+                    if k == "up" || k == "down" {
+                        cx.stop_propagation();
+                        let last = choices.len().saturating_sub(1);
+                        ui.update(cx, |u, cx| {
+                            u.cell_pick = if k == "up" {
+                                u.cell_pick.saturating_sub(1)
+                            } else {
+                                (u.cell_pick + 1).min(last)
+                            };
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    if k == "enter" || k == "tab" {
+                        let at = ui.read(cx).cell_pick;
+                        if let Some(v) = choices.get(at) {
+                            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+                        }
+                    }
+                    keys(e, window, cx)
+                });
+            return d.into_any_element();
+        }
+        let state = self.input(&n.id, &kind, &value, &placeholder, window, cx);
+        if fresh {
+            self.ui.update(cx, |u, _| u.cell_fresh = false);
+            state.update(cx, |st, cx| st.focus(window, cx));
+        }
+        let field = Input::new(&state)
+            .appearance(false)
+            .with_size(gpui_kit::component::Size::Small);
+        div()
+            .id(ElementId::Name(key.into()))
+            .flex()
+            .items_center()
+            .min_h(px(22.0 * s))
+            .capture_key_down(keys)
+            .child(div().flex_1().min_w_0().child(field))
+            .into_any_element()
+    }
+
+    /// Opens a table's cell for its change, as its field.
+    fn open_cell(ui: &Entity<Ui>, id: &str, cx: &mut App) {
+        let id = id.to_string();
+        ui.update(cx, |u, cx| {
+            u.inputs.remove(&id);
+            u.cell = Some(id);
+            u.cell_fresh = true;
+            cx.notify();
+        });
+    }
+
+    /// Closes the cell `id` is the field of: its change goes, with `keep`, as the
+    /// view's rows action or to its logic's onEdit; and with `step`, across or down,
+    /// the next cell that way opens.
+    fn close_cell(ui: &Entity<Ui>, id: &str, keep: bool, step: Option<(i32, i32)>, cx: &mut App) {
+        let (typed, info, act, next) = {
+            let u = ui.read(cx);
+            if u.cell.as_deref() != Some(id) {
+                return;
+            }
+            let typed = match u.inputs.get(id) {
+                Some(s) => s.read(cx).value().to_string(),
+                None => u.values.get(id).map(logic::plain).unwrap_or_default(),
+            };
+            let info = u.cells.get(id).cloned();
+            let next = step.and_then(|step| {
+                let grid = u.grids.get(&info.as_ref()?.table)?;
+                super::next_cell(grid, id, step)
+            });
+            (typed, info, u.act.clone(), next)
+        };
+        let id = id.to_string();
+        ui.update(cx, |u, cx| {
+            u.inputs.remove(&id);
+            u.cell = next.clone();
+            u.cell_fresh = next.is_some();
+            if let Some(n) = &next {
+                u.inputs.remove(n);
+            }
+            cx.notify();
+        });
+        let (Some(info), Some(act)) = (info, act) else {
+            return;
+        };
+        if !keep || typed == info.start || (info.adds && typed.trim().is_empty()) {
+            ui.update(cx, |u, _| {
+                u.values.remove(&id);
+            });
+            return;
+        }
+        // Shown as written until the tree has it.
+        Draw::set_value(ui, &id, Value::String(typed.clone()), cx);
+        Draw::sent(ui, &id, typed.clone(), cx);
+        let value = if info.kind == "select" {
+            info.picks
+                .iter()
+                .find(|(words, _)| *words == typed)
+                .map(|(_, raw)| raw.clone())
+                .unwrap_or(Value::String(typed))
+        } else {
+            logic::typed(&info.kind, &typed).unwrap_or(Value::String(typed))
+        };
+        act(
+            match &info.handler {
+                Some(h) => Act::event(&id, h, value),
+                None => Act::action("rows", value, &id),
+            },
+            cx,
+        );
+    }
+
     #[inline(never)]
     fn input_node(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         let Kind::Input {
@@ -1803,6 +3322,12 @@ impl Draw {
         else {
             return div().into_any_element();
         };
+        if kind == "file" {
+            return self.file_field(n, l, cx);
+        }
+        if kind != "checkbox" && self.in_cell(n, &l) {
+            return self.cell_field(n, l, window, cx);
+        }
         // A check box is drawn alike locked or not, a locked one only showing; so is a
         // locked colour.
         if kind == "checkbox" {
@@ -1811,6 +3336,9 @@ impl Draw {
         if kind == "color" && n.disabled {
             self.colour_locked(&n.id, cx);
             return self.color_node(n, l, value, cx);
+        }
+        if DATED.contains(&kind.as_str()) {
+            return self.date_node(n, l, window, cx);
         }
         // Locked, as an answered view has it: what was sent, as words, or a range's
         // slider where it was left.
@@ -1866,6 +3394,721 @@ impl Draw {
         self.done(d, n, l)
     }
 
+    /// A date, a time, a date and time or a month (docs/weft-ir.md, "Fields"): its value
+    /// in the person's words, typed, or picked from a popover a press opens under it: a
+    /// month's grid, Monday first and today ringed, with the hours and minutes for a
+    /// time. A range picks its start, then its end, a band between them. Locked, it
+    /// shows its words.
+    #[inline(never)]
+    fn date_node(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Kind::Input {
+            kind,
+            value,
+            placeholder,
+            span,
+            ends,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (p, s) = (self.t.p, self.scale);
+        let today = chrono::Local::now().date_naive();
+        let tree = if *span {
+            json!({"from": ends.0, "to": ends.1})
+        } else {
+            Value::String(value.clone())
+        };
+        let key = format!("{}/words", n.id);
+        let typing = self
+            .ui
+            .read(cx)
+            .inputs
+            .get(&key)
+            .is_some_and(|st| st.focus_handle(cx).is_focused(window));
+        self.hears(n, kind, cx);
+        self.follow(&n.id, &logic::plain(&tree), typing, cx);
+        let now = if n.disabled {
+            tree
+        } else {
+            self.value_of(&n.id, tree, cx)
+        };
+        let shown = if *span {
+            let end = |k: &str| {
+                now.get(k)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            dates::span_words(&end("from"), &end("to"), today)
+        } else {
+            dates::words(kind, now.as_str().unwrap_or_default(), today)
+        };
+        let icon = if kind == "time" {
+            gpui_kit::assets::IconName::Clock
+        } else {
+            gpui_kit::assets::IconName::CalendarDays
+        };
+        let mark = gpui_kit::component::Icon::new(icon)
+            .size(px(14.0 * s))
+            .text_color(p.ink_3);
+        if n.disabled {
+            let empty = shown.is_empty();
+            let d = self
+                .start(&l)
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .cursor_default()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(empty, |d| d.text_color(p.ink_3))
+                        .child(if empty { placeholder.clone() } else { shown }),
+                )
+                .child(mark);
+            return self.done(d, n, l);
+        }
+        let state = self.input(&key, "text", &shown, placeholder, window, cx);
+        // Its words follow its value, unless the person is typing in them.
+        if !typing && state.read(cx).value().as_ref() != shown.as_str() {
+            state.update(cx, |st, cx| st.set_value(shown.clone(), window, cx));
+        }
+        let (id, info) = (n.id.clone(), (kind.clone(), *span));
+        self.ui.update(cx, |u, _| {
+            u.dates.insert(id, info);
+        });
+        // Where the field is, for the popover under it.
+        let spot = self
+            .ui
+            .read(cx)
+            .rails
+            .get(&n.id)
+            .cloned()
+            .unwrap_or_default();
+        let (id, keep) = (n.id.clone(), spot.clone());
+        self.ui.update(cx, |u, _| {
+            u.rails.entry(id).or_insert(keep);
+        });
+        let measured = spot.clone();
+        let open = self
+            .ui
+            .read(cx)
+            .picking
+            .as_ref()
+            .filter(|(id, _, _)| *id == n.id)
+            .map(|(_, y, m)| (*y, *m));
+        let (ui, id, start) = (self.ui.clone(), n.id.clone(), now.clone());
+        let starting = self
+            .ui
+            .read(cx)
+            .starting
+            .clone()
+            .filter(|(at, _)| *at == n.id)
+            .map(|(_, d)| d);
+        let inner = div()
+            .id(ElementId::Name(
+                format!("{}-{}-date", self.key, n.id).into(),
+            ))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Right, |e: &MouseDownEvent, _, _| {
+                        IN_FIELD.with(|c| c.set(Some(e.position)))
+                    })
+                    .child(
+                        Input::new(&state)
+                            .appearance(false)
+                            .with_size(gpui_kit::component::Size::Small),
+                    ),
+            )
+            .child(mark)
+            .on_click(move |_, _, cx| {
+                // Opens at the month of its value, or this one.
+                let at = start
+                    .as_str()
+                    .or_else(|| start.get("from").and_then(Value::as_str))
+                    .and_then(|v| {
+                        dates::day(v)
+                            .map(|d| (d.year(), d.month()))
+                            .or(dates::month(v))
+                    })
+                    .unwrap_or((today.year(), today.month()));
+                let id = id.clone();
+                ui.update(cx, |u, cx| {
+                    u.picking = match &u.picking {
+                        Some((was, _, _)) if *was == id => None,
+                        _ => Some((id, at.0, at.1)),
+                    };
+                    u.starting = None;
+                    cx.notify();
+                });
+            });
+        let mut d = self
+            .start(&l)
+            .relative()
+            .flex()
+            .items_center()
+            .child(
+                canvas(move |b, _, _| measured.set(b), |_, _, _, _| ())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .child(inner);
+        if let Some((year, month)) = open {
+            let b = spot.get();
+            let panel = self.date_picker(n, &now, year, month, today, starting, spot.clone());
+            d = d.child(deferred(
+                anchored()
+                    .position(point(b.left(), b.bottom() + px(4.0 * s)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(panel),
+            ));
+        }
+        self.done(d, n, l)
+    }
+
+    /// A date's or a time's popover: the month's grid, the hours and minutes, or a
+    /// year's months, as its kind has it.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn date_picker(
+        &self,
+        n: &Node,
+        now: &Value,
+        year: i32,
+        month: u32,
+        today: chrono::NaiveDate,
+        starting: Option<String>,
+        field: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    ) -> Stateful<Div> {
+        let (p, s) = (self.t.p, self.scale);
+        let Kind::Input {
+            kind,
+            range,
+            span,
+            limits,
+            ..
+        } = &n.kind
+        else {
+            return div().id("none");
+        };
+        let ui = self.ui.clone();
+        let id = n.id.clone();
+        let panel = div()
+            .id(ElementId::Name(
+                format!("{}-{}-picker", self.key, n.id).into(),
+            ))
+            .occlude()
+            .flex()
+            .gap(px(12.0 * s))
+            .p(px(10.0 * s))
+            .rounded(px(10.0 * s))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.raised)
+            .shadow_lg()
+            .text_size(px(13.0 * s))
+            .text_color(p.ink)
+            // A press outside it, but not on its field, closes it.
+            .on_mouse_down_out(move |e, _, cx| {
+                if field.get().contains(&e.position) {
+                    return;
+                }
+                ui.update(cx, |u, cx| {
+                    if u.picking.as_ref().is_some_and(|(p, _, _)| *p == id) {
+                        u.picking = None;
+                        u.starting = None;
+                        cx.notify();
+                    }
+                });
+            });
+        let words = now.as_str().unwrap_or_default().to_string();
+        match kind.as_str() {
+            "time" => panel.child(self.clock(n, &words, range.2)),
+            "month" => panel.child(self.months(n, &words, year)),
+            "datetime" => {
+                let at = words
+                    .split_once('T')
+                    .map(|(_, t)| t.to_string())
+                    .unwrap_or_default();
+                panel
+                    .child(self.month_grid(n, now, (year, month), today, limits, range.2, None))
+                    .child(self.clock(n, &at, range.2))
+            }
+            _ => panel.child(self.month_grid(
+                n,
+                now,
+                (year, month),
+                today,
+                limits,
+                range.2,
+                span.then_some(starting),
+            )),
+        }
+    }
+
+    /// The popover's header: its title, and ‹ › for the months or years before and after.
+    fn picker_head(&self, n: &Node, title: String, by: i32) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let arrow = |back: bool| {
+            let (ui, id) = (self.ui.clone(), n.id.clone());
+            div()
+                .id(ElementId::Name(
+                    format!("{}-{}-{}", self.key, n.id, if back { "back" } else { "on" }).into(),
+                ))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.0 * s))
+                .rounded(px(6.0 * s))
+                .cursor_pointer()
+                .text_color(p.ink_2)
+                .hover(move |d| d.bg(p.hover))
+                .child(
+                    gpui_kit::component::Icon::new(if back {
+                        gpui_kit::assets::IconName::ChevronLeft
+                    } else {
+                        gpui_kit::assets::IconName::ChevronRight
+                    })
+                    .size(px(14.0 * s)),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    ui.update(cx, |u, cx| {
+                        if let Some((was, y, m)) =
+                            u.picking.clone().filter(|(was, _, _)| *was == id)
+                        {
+                            let (y, m) = dates::shift(y, m, if back { -by } else { by });
+                            u.picking = Some((was, y, m));
+                            cx.notify();
+                        }
+                    });
+                })
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pb(px(6.0 * s))
+            .child(
+                div()
+                    .pl(px(4.0 * s))
+                    .font_weight(FontWeight(600.0))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.0 * s))
+                    .child(arrow(true))
+                    .child(arrow(false)),
+            )
+    }
+
+    /// A month's grid, Monday first: today ringed, the day picked filled in the agent's
+    /// colour, a range's two days filled and a band between them, and days the field
+    /// doesn't allow faint. `range`, for a date range, is the start picked while its
+    /// end waits, if it is.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn month_grid(
+        &self,
+        n: &Node,
+        now: &Value,
+        (year, month): (i32, u32),
+        today: chrono::NaiveDate,
+        limits: &(String, String),
+        step: f64,
+        range: Option<Option<String>>,
+    ) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let tint = self.t.tint;
+        let span = range.is_some();
+        let starting = range.flatten();
+        let (from, to) = if span {
+            let end = |k: &str| now.get(k).and_then(Value::as_str).and_then(dates::day);
+            match &starting {
+                Some(d) => (dates::day(d), None),
+                None => (end("from"), end("to")),
+            }
+        } else {
+            let d = now.as_str().and_then(dates::day);
+            (d, d)
+        };
+        let title = format!("{} {year}", dates::month_name(month));
+        let mut col = div().flex().flex_col().child(self.picker_head(n, title, 1));
+        let mut heads = div().flex();
+        for w in ["M", "T", "W", "T", "F", "S", "S"] {
+            heads = heads.child(
+                div()
+                    .w(px(32.0 * s))
+                    .h(px(22.0 * s))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.0 * s))
+                    .text_color(p.ink_3)
+                    .child(w),
+            );
+        }
+        col = col.child(heads);
+        let days = dates::grid(year, month);
+        for week in days.chunks(7) {
+            let mut row = div().flex();
+            for d in week {
+                let d = *d;
+                let iso = d.format("%Y-%m-%d").to_string();
+                let ends = Some(d) == from || Some(d) == to;
+                let between = matches!((from, to), (Some(a), Some(b)) if a < d && d < b);
+                let allowed = dates::allowed(d, &limits.0, &limits.1, step);
+                let in_month = d.month() == month;
+                let band = span && from.is_some() && to.is_some() && from != to;
+                let mut dot = div()
+                    .size(px(26.0 * s))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(d.day().to_string());
+                if ends {
+                    dot = dot.bg(tint).text_color(p.bg).font_weight(FontWeight(600.0));
+                } else if d == today {
+                    dot = dot.border_1().border_color(p.ink_3);
+                }
+                if !in_month && !ends {
+                    dot = dot.text_color(p.ink_3);
+                }
+                let cell = div()
+                    .id(ElementId::Name(
+                        format!("{}-{}-d{iso}", self.key, n.id).into(),
+                    ))
+                    .w(px(32.0 * s))
+                    .h(px(28.0 * s))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // The band runs from the middle of the first day to the middle of
+                    // the last.
+                    .when(band && (between || ends), |c| {
+                        let first = Some(d) == from;
+                        let last = Some(d) == to;
+                        c.child(
+                            div()
+                                .absolute()
+                                .top(px(1.0 * s))
+                                .bottom(px(1.0 * s))
+                                .left(if first { px(16.0 * s) } else { px(0.0) })
+                                .right(if last { px(16.0 * s) } else { px(0.0) })
+                                .bg(tint.opacity(0.18)),
+                        )
+                    })
+                    .relative()
+                    .child(dot);
+                let cell = if allowed {
+                    let (ui, id, kind) = (self.ui.clone(), n.id.clone(), n.kind.clone());
+                    let was = now.clone();
+                    cell.cursor_pointer()
+                        .hover(move |c| c.rounded_full().bg(p.hover))
+                        .on_click(move |_, _, cx| Draw::picked_day(&ui, &id, &kind, &was, &iso, cx))
+                } else {
+                    cell.opacity(0.35)
+                };
+                row = row.child(cell);
+            }
+            col = col.child(row);
+        }
+        col
+    }
+
+    /// A time's hours and minutes, at its step, in two columns that scroll.
+    #[inline(never)]
+    fn clock(&self, n: &Node, at: &str, step: f64) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let (hours, minutes) = dates::clock(step);
+        let now = dates::time(at);
+        let (h, m) = now
+            .map(|t| (t.hour(), t.minute()))
+            .unwrap_or((u32::MAX, u32::MAX));
+        let column = |what: &str, list: &[u32], picked: u32| {
+            let mut c = div()
+                .id(ElementId::Name(
+                    format!("{}-{}-{what}", self.key, n.id).into(),
+                ))
+                .flex()
+                .flex_col()
+                .w(px(44.0 * s))
+                .max_h(px(208.0 * s))
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .h(px(22.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0 * s))
+                        .text_color(p.ink_3)
+                        .child(if what == "h" { "h" } else { "min" }),
+                );
+            for v in list {
+                let (ui, id, kind, v, hour) = (
+                    self.ui.clone(),
+                    n.id.clone(),
+                    n.kind.clone(),
+                    *v,
+                    what == "h",
+                );
+                let was = at.to_string();
+                c = c.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-{what}{v}", self.key, n.id).into(),
+                        ))
+                        .h(px(26.0 * s))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0 * s))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(p.hover))
+                        .when(v == picked, |d| {
+                            d.bg(p.hover).font_weight(FontWeight(600.0))
+                        })
+                        .child(format!("{v:02}"))
+                        .on_click(move |_, _, cx| {
+                            Draw::picked_time(&ui, &id, &kind, &was, v, hour, cx)
+                        }),
+                );
+            }
+            c
+        };
+        div()
+            .flex()
+            .gap(px(4.0 * s))
+            .child(column("h", &hours, h))
+            .child(column("m", &minutes, m))
+    }
+
+    /// A year's months, three across, for a month's field.
+    #[inline(never)]
+    fn months(&self, n: &Node, at: &str, year: i32) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let picked = dates::month(at);
+        let mut grid = div().flex().flex_col().gap(px(2.0 * s));
+        for row in 0..4u32 {
+            let mut line = div().flex().gap(px(2.0 * s));
+            for k in 1..=3u32 {
+                let m = row * 3 + k;
+                let on = picked == Some((year, m));
+                let iso = format!("{year:04}-{m:02}");
+                let (ui, id) = (self.ui.clone(), n.id.clone());
+                line = line.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-m{m}", self.key, n.id).into(),
+                        ))
+                        .w(px(64.0 * s))
+                        .h(px(30.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.0 * s))
+                        .cursor_pointer()
+                        .map(|d| {
+                            if on {
+                                d.bg(self.t.tint)
+                                    .text_color(p.bg)
+                                    .font_weight(FontWeight(600.0))
+                            } else {
+                                d.hover(move |d| d.bg(p.hover))
+                            }
+                        })
+                        .child(dates::month_name(m)[..3].to_string())
+                        .on_click(move |_, _, cx| {
+                            Draw::pick_date(&ui, &id, Value::String(iso.clone()), cx);
+                            Draw::close_picker(&ui, cx);
+                        }),
+                );
+            }
+            grid = grid.child(line);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(self.picker_head(n, year.to_string(), 12))
+            .child(grid)
+    }
+
+    /// A day pressed in a date's grid: a date takes it and closes; a date and time
+    /// takes it with the time it had; a range takes it as its start, then as its end.
+    fn picked_day(ui: &Entity<Ui>, id: &str, kind: &Kind, was: &Value, iso: &str, cx: &mut App) {
+        let Kind::Input { kind, span, .. } = kind else {
+            return;
+        };
+        if *span {
+            let start = ui
+                .read(cx)
+                .starting
+                .clone()
+                .filter(|(at, _)| at == id)
+                .map(|(_, d)| d);
+            match start {
+                Some(from) => {
+                    let (a, b) = if iso < from.as_str() {
+                        (iso.to_string(), from)
+                    } else {
+                        (from, iso.to_string())
+                    };
+                    ui.update(cx, |u, _| u.starting = None);
+                    Draw::pick_date(ui, id, json!({"from": a, "to": b}), cx);
+                    Draw::close_picker(ui, cx);
+                }
+                None => {
+                    let (id2, iso2) = (id.to_string(), iso.to_string());
+                    ui.update(cx, |u, cx| {
+                        u.starting = Some((id2, iso2));
+                        cx.notify();
+                    });
+                }
+            }
+            return;
+        }
+        if kind == "datetime" {
+            let at = was
+                .as_str()
+                .and_then(|v| v.split_once('T'))
+                .map(|(_, t)| t.to_string())
+                .unwrap_or_else(|| "12:00".to_string());
+            Draw::pick_date(ui, id, Value::String(format!("{iso}T{at}")), cx);
+            return;
+        }
+        Draw::pick_date(ui, id, Value::String(iso.to_string()), cx);
+        Draw::close_picker(ui, cx);
+    }
+
+    /// An hour or a minute pressed in a time's columns: the time takes it, keeping
+    /// the rest; a minute picked closes a time's popover.
+    #[allow(clippy::too_many_arguments)]
+    fn picked_time(
+        ui: &Entity<Ui>,
+        id: &str,
+        kind: &Kind,
+        was: &str,
+        v: u32,
+        hour: bool,
+        cx: &mut App,
+    ) {
+        let Kind::Input { kind, .. } = kind else {
+            return;
+        };
+        let now = ui
+            .read(cx)
+            .values
+            .get(id)
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let was = now.unwrap_or_else(|| was.to_string());
+        let (day, at) = match was.split_once('T') {
+            Some((d, t)) => (Some(d.to_string()), t.to_string()),
+            None if kind == "datetime" => (None, String::new()),
+            None => (None, was.clone()),
+        };
+        let t = dates::time(&at);
+        let (h, m) = t.map(|t| (t.hour(), t.minute())).unwrap_or((12, 0));
+        let (h, m) = if hour { (v, m) } else { (h, v) };
+        let time = format!("{h:02}:{m:02}");
+        let value = if kind == "datetime" {
+            let day = day.unwrap_or_else(|| {
+                chrono::Local::now()
+                    .date_naive()
+                    .format("%Y-%m-%d")
+                    .to_string()
+            });
+            format!("{day}T{time}")
+        } else {
+            time
+        };
+        Draw::pick_date(ui, id, Value::String(value), cx);
+        if !hour && kind == "time" {
+            Draw::close_picker(ui, cx);
+        }
+    }
+
+    /// A date's or a time's new value: kept, and heard by its logic or kept by the
+    /// view as its field says.
+    fn pick_date(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
+        Draw::set_value(ui, id, v.clone(), cx);
+        let (handler, kept) = {
+            let u = ui.read(cx);
+            (
+                u.handlers.get(id).map(|h| h.0.clone()),
+                u.keeps.get(id).map(|k| k.0.clone()),
+            )
+        };
+        let words = logic::plain(&v);
+        if let Some(h) = handler {
+            Draw::sent(ui, id, words, cx);
+            Draw::tell(ui, id, &h, v, cx);
+        } else if let Some(name) = kept {
+            Draw::sent(ui, id, words, cx);
+            Draw::keep(ui, &name, v, cx);
+        }
+    }
+
+    fn close_picker(ui: &Entity<Ui>, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            u.picking = None;
+            u.starting = None;
+            cx.notify();
+        });
+    }
+
+    /// What was typed in a date's field, read once the person leaves it or presses
+    /// Enter: the value it says, or, when it says none, the words as they are, which
+    /// the instance says what's wrong with.
+    fn typed_date(ui: &Entity<Ui>, id: &str, state: &Entity<InputState>, cx: &mut App) {
+        let typed = state.read(cx).value().to_string();
+        let Some((kind, span)) = ui.read(cx).dates.get(id).cloned() else {
+            return;
+        };
+        let today = chrono::Local::now().date_naive();
+        let now = ui.read(cx).values.get(id).cloned();
+        let shown = match &now {
+            Some(Value::Object(o)) => dates::span_words(
+                o.get("from").and_then(Value::as_str).unwrap_or_default(),
+                o.get("to").and_then(Value::as_str).unwrap_or_default(),
+                today,
+            ),
+            Some(Value::String(v)) => dates::words(&kind, v, today),
+            _ => String::new(),
+        };
+        // Words that are what it shows already say nothing new.
+        if typed.trim() == shown.trim() && now.is_some() {
+            return;
+        }
+        let v = if span {
+            match dates::read_span(&typed, today) {
+                Some((a, b)) => json!({"from": a, "to": b}),
+                None if typed.trim().is_empty() => json!({"from": "", "to": ""}),
+                None => Value::String(typed),
+            }
+        } else {
+            Value::String(dates::read(&kind, &typed, today).unwrap_or(typed))
+        };
+        Draw::pick_date(ui, id, v, cx);
+    }
+
     /// A colour's swatch, of `hex`, or empty when it isn't one.
     fn swatch(&self, hex: &str) -> Div {
         let (p, s) = (self.t.p, self.scale);
@@ -1917,12 +4160,26 @@ impl Draw {
             })
             .child(mark);
         let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
+        // In a table's cell, ticking it writes it, or its logic's onEdit hears it.
+        let writes = self.in_cell(n, &l).then(|| {
+            let handler = l.outer.edits.as_ref().and_then(|(_, e)| e.handler.clone());
+            (handler, self.on_act.clone())
+        });
         let square = if n.disabled {
             square.cursor_default()
         } else {
             square.cursor_pointer().on_click(move |_, _, cx| {
                 Draw::set_value(&ui, &id, Value::Bool(!on), cx);
-                if let Some(h) = &heard {
+                if let Some((handler, on_act)) = &writes {
+                    Draw::sent(&ui, &id, (!on).to_string(), cx);
+                    on_act(
+                        match handler {
+                            Some(h) => Act::event(&id, h, Value::Bool(!on)),
+                            None => Act::action("rows", Value::Bool(!on), &id),
+                        },
+                        cx,
+                    );
+                } else if let Some(h) = &heard {
                     Draw::sent(&ui, &id, (!on).to_string(), cx);
                     Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
                 }
@@ -1930,6 +4187,171 @@ impl Draw {
         };
         let d = self.start(&l).flex().items_center().child(square);
         self.done(d, n, l)
+    }
+
+    /// A file field (docs/weft-spec.md, "Files"): the frame the other fields have, a
+    /// paperclip and its words in it, and once it has files, each picture small, the
+    /// one's name or how many, and an × that clears it. A press of it asks for files
+    /// (`takes_files`); locked, it shows what was sent.
+    #[inline(never)]
+    fn file_field(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+        let Kind::Input {
+            placeholder,
+            accept,
+            multiple,
+            files,
+            ..
+        } = &n.kind
+        else {
+            return div().into_any_element();
+        };
+        let (p, s) = (self.t.p, self.scale);
+        let list = if n.disabled {
+            files.clone()
+        } else {
+            match self.value_of(&n.id, Value::Array(files.clone()), cx) {
+                Value::Array(a) => a,
+                _ => Vec::new(),
+            }
+        };
+        let pictures =
+            !accept.is_empty() && accept.split(',').all(|a| a.trim().starts_with("image/"));
+        let hint = if placeholder.is_empty() {
+            match (pictures, *multiple) {
+                (true, true) => "Choose photos",
+                (true, false) => "Choose a photo",
+                (false, true) => "Choose files",
+                (false, false) => "Choose a file",
+            }
+            .to_string()
+        } else {
+            placeholder.clone()
+        };
+        let mut d = self.start(&l).flex().items_center().gap(px(8.0 * s));
+        if list.is_empty() {
+            d = d
+                .child(
+                    Icon::new(Ico::Paperclip)
+                        .size(px(15.0 * s))
+                        .flex_none()
+                        .text_color(p.ink_3),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.ink_3)
+                        .child(hint),
+                );
+        } else {
+            let local = self.ui.read(cx).local.clone();
+            for f in list.iter().take(4) {
+                let sha = f.get("file").and_then(Value::as_str).unwrap_or_default();
+                let picture = f
+                    .get("mime")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("image/"));
+                let path = local.get(sha).or_else(|| self.files.get(sha)).cloned();
+                d = d.child(match (picture, path) {
+                    (true, Some(path)) => img(PathBuf::from(path))
+                        .flex_none()
+                        .size(px(20.0 * s))
+                        .rounded(px(4.0 * s))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    (true, None) => div()
+                        .flex_none()
+                        .size(px(20.0 * s))
+                        .rounded(px(4.0 * s))
+                        .bg(p.raised_2)
+                        .into_any_element(),
+                    _ => Icon::new(Ico::File)
+                        .size(px(15.0 * s))
+                        .flex_none()
+                        .text_color(p.ink_3)
+                        .into_any_element(),
+                });
+            }
+            d = d.child(div().flex_1().min_w_0().truncate().child(files_said(&list)));
+            if !n.disabled {
+                let (ui, id, on, keep, on_act) = (
+                    self.ui.clone(),
+                    n.id.clone(),
+                    n.on.clone(),
+                    n.keep.clone(),
+                    self.on_act.clone(),
+                );
+                d = d.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-clear", self.key, n.id).into(),
+                        ))
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(Icon::new(Ico::X).size(px(13.0 * s)).text_color(p.ink_3))
+                        // Before the field hears the press, which would ask for files.
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            Draw::set_value(&ui, &id, Value::Array(Vec::new()), cx);
+                            if let Some(h) = &on {
+                                on_act(Act::event(&id, h, json!([])), cx);
+                            } else if let Some(k) = &keep {
+                                on_act(Act::keep(k, json!([])), cx);
+                            }
+                        }),
+                );
+            }
+        }
+        if n.disabled {
+            d = d.cursor_default();
+        }
+        self.done(d, n, l)
+    }
+
+    /// A node that takes files (docs/weft-spec.md, "Files"): files dropped on it from
+    /// the system, which light it in the agent's colour while they're over it; a press
+    /// of it, when it has no press of its own, asks for them with the system's open
+    /// dialog; and a press in it makes it where a paste of files goes. Each goes to the
+    /// app as `spec` says (`files_spec`), which uploads them and sends them on.
+    fn takes_files(&self, s: Stateful<Div>, n: &Node, spec: Value) -> Stateful<Div> {
+        let (tint, scale) = (self.t.tint, self.scale);
+        let (dropped, aimed, picked) = (spec.clone(), spec.clone(), spec);
+        let on_act = self.on_act.clone();
+        let s = s
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                let mut v = dropped.clone();
+                v["paths"] = json!(paths
+                    .paths()
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>());
+                on_act(Act::action("files", v, ""), cx);
+            })
+            .drag_over::<ExternalPaths>(move |mut st, _, _, _| {
+                let w: AbsoluteLength = px(1.5 * scale).into();
+                st.border_widths.top = Some(w);
+                st.border_widths.right = Some(w);
+                st.border_widths.bottom = Some(w);
+                st.border_widths.left = Some(w);
+                st.border_style = Some(BorderStyle::Solid);
+                st.border_color(tint).bg(tint.opacity(0.09))
+            })
+            // The nearest drop to the press is the one it landed in.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                PRESSED_DROP.with(|p| {
+                    let mut p = p.borrow_mut();
+                    if p.is_none() {
+                        *p = Some(aimed.clone());
+                    }
+                })
+            });
+        if n.press.is_some() {
+            return s;
+        }
+        let (on_act, id) = (self.on_act.clone(), n.id.clone());
+        s.cursor_pointer()
+            .on_click(move |_, _, cx| on_act(Act::action("pick", picked.clone(), &id), cx))
     }
 
     /// A locked colour: a swatch of it and its `#rrggbb`.
@@ -2116,20 +4538,155 @@ impl Draw {
     }
 
     #[inline(never)]
-    fn select(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
+    fn select(&self, n: &Node, l: Box<Look>, window: &mut Window, cx: &mut App) -> AnyElement {
         let Kind::Select {
             value,
             options,
             values,
             segmented,
+            radio,
+            checks,
+            many,
             ..
         } = &n.kind
         else {
             return div().into_any_element();
         };
+        if self.in_cell(n, &l) {
+            return self.cell_field(n, l, window, cx);
+        }
+        let mut l = l;
+        // A menu with no style of its own is a field, as the web and the iPhone draw it.
+        if !*segmented && !*radio && !*checks && options.len() > 1 && n.s == Style::default() {
+            l.base = field_look().with(&l.base);
+        }
         let d = self.start(&l);
-        let d = self.select_body(d, n, value, options, values, *segmented, cx);
+        let d = if *radio || *checks {
+            self.choices_body(d, n, value, options, values, many, cx)
+        } else {
+            self.select_body(
+                d, n, &l.base, value, options, values, *segmented, window, cx,
+            )
+        };
         self.done(d, n, l)
+    }
+
+    /// A radio or check list: a column of choices, each with the mark the check box
+    /// has, round for one picked and square for several. A radio's value is its
+    /// option's, a check list's the list of those picked; its logic hears it as it
+    /// changes. Locked, it shows what was sent.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn choices_body(
+        &self,
+        d: Div,
+        n: &Node,
+        value: &str,
+        options: &[(String, String)],
+        values: &[Value],
+        many: &[String],
+        cx: &mut App,
+    ) -> Div {
+        let (p, s) = (self.t.p, self.scale);
+        let several = matches!(n.kind, Kind::Select { checks: true, .. });
+        // What the tree says, as words, for a change from the instance to show.
+        let tree = if several {
+            many.join("\n")
+        } else {
+            value.to_string()
+        };
+        self.follow(&n.id, &tree, false, cx);
+        let start = if several {
+            Value::Array(many.iter().cloned().map(Value::String).collect())
+        } else {
+            Value::String(value.to_string())
+        };
+        let now = if n.disabled {
+            start
+        } else {
+            self.value_of(&n.id, start, cx)
+        };
+        let on_at = |v: &str| match &now {
+            Value::Array(a) => a.iter().any(|x| logic::plain(x) == v),
+            other => logic::plain(other) == v,
+        };
+        let mut col = d.flex().flex_col().gap(px(8.0 * s));
+        for (i, (v, label)) in options.iter().enumerate() {
+            let on = on_at(v);
+            let ink = p.bg;
+            let mark = canvas(
+                |_, _, _| (),
+                move |b, _, window, _| {
+                    if on && several {
+                        paint::check(b, ink, window)
+                    }
+                },
+            )
+            .size_full();
+            let square = div()
+                .flex_none()
+                .size(px(16.0 * s))
+                .map(|d| {
+                    if several {
+                        d.rounded(px(4.0 * s))
+                    } else {
+                        d.rounded_full()
+                    }
+                })
+                .map(|d| match (on, several) {
+                    (true, true) => d.bg(self.t.tint),
+                    // Picked: the agent's colour, with a dot of the page in it.
+                    (true, false) => d.border(px(5.0 * s)).border_color(self.t.tint).bg(p.bg),
+                    _ => d.border_1().border_color(p.line_strong).bg(p.bg),
+                })
+                .child(mark);
+            let row = div()
+                .id(ElementId::Name(
+                    format!("{}-{}-c{i}", self.key, n.id).into(),
+                ))
+                .flex()
+                .items_center()
+                .gap(px(10.0 * s))
+                .child(square)
+                .child(div().min_w_0().child(label.clone()));
+            let row = if n.disabled {
+                row.cursor_default()
+            } else {
+                // The picks, as the options have them, in their order.
+                let next: Value = if several {
+                    Value::Array(
+                        options
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, (o, _))| if *k == i { !on } else { on_at(o) })
+                            .map(|(k, _)| values.get(k).cloned().unwrap_or(Value::Null))
+                            .collect(),
+                    )
+                } else {
+                    values.get(i).cloned().unwrap_or(Value::Null)
+                };
+                let (ui, id, heard, kept) =
+                    (self.ui.clone(), n.id.clone(), n.on.clone(), n.keep.clone());
+                row.cursor_pointer().on_click(move |_, _, cx| {
+                    Draw::set_value(&ui, &id, next.clone(), cx);
+                    let words = match &next {
+                        Value::Array(a) => {
+                            a.iter().map(logic::plain).collect::<Vec<_>>().join("\n")
+                        }
+                        other => logic::plain(other),
+                    };
+                    if let Some(h) = &heard {
+                        Draw::sent(&ui, &id, words, cx);
+                        Draw::tell(&ui, &id, h, next.clone(), cx);
+                    } else if let Some(name) = &kept {
+                        Draw::sent(&ui, &id, words, cx);
+                        Draw::keep(&ui, name, next.clone(), cx);
+                    }
+                })
+            };
+            col = col.child(row);
+        }
+        col
     }
 
     #[inline(never)]
@@ -2604,9 +5161,24 @@ impl Draw {
         let Some(ui) = ui.upgrade() else {
             return;
         };
+        // A date's words: read once the person leaves them or presses Enter.
+        if let Some(node) = id.strip_suffix("/words") {
+            match e {
+                InputEvent::Change => Self::field_changed(&ui, node, cx),
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    Self::typed_date(&ui, node, state, cx)
+                }
+                _ => {}
+            }
+            return;
+        }
         match e {
-            InputEvent::Change => {}
+            InputEvent::Change => Self::field_changed(&ui, id, cx),
             InputEvent::Blur => {
+                // A table's cell left: its change goes.
+                if ui.read(cx).cell.as_deref() == Some(id) {
+                    Self::close_cell(&ui, id, true, None, cx);
+                }
                 ui.update(cx, |_, cx| cx.notify());
                 return;
             }
@@ -3003,8 +5575,68 @@ impl Draw {
     fn set_value(ui: &Entity<Ui>, id: &str, v: Value, cx: &mut App) {
         let id = id.to_string();
         ui.update(cx, |u, cx| {
+            u.errors.remove(&id);
             u.values.insert(id, v);
             cx.notify();
+        });
+    }
+
+    /// What picking option `i` of select `n` does: it shows, its list closes, and its
+    /// logic, the view's kept state or its filter hears the option's own value.
+    fn picker(&self, n: &Node, options: &[(String, String)], values: &[Value]) -> Pick {
+        let (ui, id, on_act) = (self.ui.clone(), n.id.clone(), self.on_act.clone());
+        let (on, keep, filter) = (n.on.clone(), n.keep.clone(), n.filter.clone());
+        let (options, values) = (options.to_vec(), values.to_vec());
+        Rc::new(move |i: usize, cx: &mut App| {
+            let Some((v, _)) = options.get(i) else {
+                return;
+            };
+            Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
+            ui.update(cx, |u, cx| {
+                u.close_menu(&id);
+                cx.notify();
+            });
+            // Its logic hears the option's own value, a number where it's one.
+            let raw = values.get(i).cloned().unwrap_or(Value::Null);
+            if let Some(h) = &on {
+                Draw::sent(&ui, &id, v.clone(), cx);
+                Draw::tell(&ui, &id, h, raw.clone(), cx);
+            } else if let Some(name) = &keep {
+                Draw::sent(&ui, &id, v.clone(), cx);
+                Draw::keep(&ui, name, raw.clone(), cx);
+            }
+            // A filter's pick filters the view's data by the option's own value.
+            if let Some(k) = &filter {
+                on_act(Act::filter(k, raw), cx);
+            }
+        })
+    }
+
+    /// Opens select `id`'s list with the keys on option `at`, closing any other open
+    /// in the view, or closes it if it's open.
+    fn flip_menu(ui: &Entity<Ui>, id: &str, at: usize, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if !u.close_menu(id) {
+                let scroll = ScrollHandle::new();
+                scroll.scroll_to_item(at);
+                u.menu = Some(OpenList {
+                    id: id.to_string(),
+                    at,
+                    scroll,
+                });
+            }
+            cx.notify();
+        });
+    }
+
+    /// Puts the keys on option `at` of the open list, scrolled to where it shows.
+    fn menu_to(ui: &Entity<Ui>, at: usize, cx: &mut App) {
+        ui.update(cx, |u, cx| {
+            if let Some(m) = u.menu.as_mut().filter(|m| m.at != at) {
+                m.at = at;
+                m.scroll.scroll_to_item(at);
+                cx.notify();
+            }
         });
     }
 
@@ -3014,10 +5646,12 @@ impl Draw {
         &self,
         d: Div,
         n: &Node,
+        base: &Style,
         value: &str,
         options: &[(String, String)],
         values: &[Value],
         segmented: bool,
+        window: &mut Window,
         cx: &mut App,
     ) -> Div {
         let p = self.t.p;
@@ -3033,36 +5667,7 @@ impl Draw {
             let now = self.value_of(&n.id, Value::String(value.to_string()), cx);
             now.as_str().unwrap_or_default().to_string()
         };
-        let menu_open = !locked && self.ui.read(cx).menus.contains(&n.id);
-        let pick = |v: &str, i: usize| {
-            let (ui, id, v) = (self.ui.clone(), n.id.clone(), v.to_string());
-            // Its logic hears the option's own value, a number where it's one.
-            let raw = values.get(i).cloned().unwrap_or(Value::Null);
-            let heard = n.on.clone().map(|h| (h, raw.clone()));
-            let kept = n.keep.clone().map(|k| (k, raw.clone()));
-            // A filter's pick filters the view's data by the option's own value.
-            let filtered = n
-                .filter
-                .clone()
-                .map(|k| (Act::filter(&k, raw), self.on_act.clone()));
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                Draw::set_value(&ui, &id, Value::String(v.clone()), cx);
-                let id = id.clone();
-                ui.update(cx, |u, _| {
-                    u.menus.remove(&id);
-                });
-                if let Some((h, raw)) = &heard {
-                    Draw::sent(&ui, &id, v.clone(), cx);
-                    Draw::tell(&ui, &id, h, raw.clone(), cx);
-                } else if let Some((name, raw)) = &kept {
-                    Draw::sent(&ui, &id, v.clone(), cx);
-                    Draw::keep(&ui, name, raw.clone(), cx);
-                }
-                if let Some((act, on_act)) = &filtered {
-                    on_act(act.clone(), cx);
-                }
-            }
-        };
+        let pick = self.picker(n, options, values);
         if segmented || options.len() <= 1 {
             // The app's own segments, as settings has them, on its track.
             let mut row = d
@@ -3081,7 +5686,8 @@ impl Draw {
                 row = row.child(if locked {
                     seg.cursor_default().when(!on, |s| s.opacity(0.55))
                 } else {
-                    seg.on_click(pick(v, i))
+                    let pick = pick.clone();
+                    seg.on_click(move |_, _, cx| pick(i, cx))
                 });
             }
             return row;
@@ -3091,73 +5697,316 @@ impl Draw {
             .find(|(v, _)| *v == now)
             .map(|(_, l)| l.clone())
             .unwrap_or_else(|| now.clone());
-        let (ui, id) = (self.ui.clone(), n.id.clone());
-        let menu = div()
-            .id(ElementId::Name(format!("{}-{}-m", self.key, n.id).into()))
+        // The node's own style is the field's box, its one border and its padding, as
+        // an input's is, so what's in it only fills it: the option picked, and a chevron.
+        let d = d
             .flex()
+            .flex_row()
             .items_center()
-            .justify_between()
-            .h(px(34.0 * self.scale))
-            .px(px(12.0))
-            .rounded(px(8.0))
+            .gap(px(8.0 * self.scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(shown),
+            );
+        // Locked, it shows what was picked, with no list to open.
+        if locked {
+            return d.cursor_default();
+        }
+        let id = n.id.clone();
+        let picked_at = options.iter().position(|(v, _)| *v == now).unwrap_or(0);
+        let (focus, field) = self.select_parts(&id, window, cx);
+        let open = self
+            .ui
+            .read(cx)
+            .menu
+            .as_ref()
+            .filter(|m| m.id == id)
+            .map(|m| (m.at, m.scroll.clone()));
+        // Where the field is, its border and all, for its list to open against. The list
+        // closes once the field moves, as the chat scrolls or what's around it changes,
+        // as a system's closes as its page scrolls.
+        let bw = base.bw.unwrap_or([0.0; 4]).map(|b| b * self.scale);
+        let (at, moved_ui, moved_id) = (field.clone(), self.ui.clone(), id.clone());
+        let measure = canvas(
+            move |b, _, cx| {
+                let now = Bounds::new(
+                    point(b.origin.x - px(bw[3]), b.origin.y - px(bw[0])),
+                    size(
+                        b.size.width + px(bw[1] + bw[3]),
+                        b.size.height + px(bw[0] + bw[2]),
+                    ),
+                );
+                let was = at.replace(now);
+                let d = was.origin - now.origin;
+                if was != Bounds::default() && (d.x.abs() > px(0.5) || d.y.abs() > px(0.5)) {
+                    moved_ui.update(cx, |u, cx| {
+                        if u.close_menu(&moved_id) {
+                            cx.notify();
+                        }
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let (ui, down_id, keys_id) = (self.ui.clone(), id.clone(), id.clone());
+        let (keys_ui, keys_pick) = (self.ui.clone(), pick.clone());
+        let labels: Vec<String> = options.iter().map(|(_, l)| l.to_lowercase()).collect();
+        let count = options.len();
+        let d = d
+            .cursor_pointer()
+            .track_focus(&focus)
+            .debug_selector(|| format!("weft-select-{id}"))
+            .focus_visible(move |s| s.border_color(p.ink_3))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink_3)
+                    .child(Icon::new(gpui_kit::assets::IconName::ChevronDown).small()),
+            )
+            .child(measure)
+            // A press on the field opens its list, or closes it, as a system's does.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.focus(&focus, cx);
+                Draw::flip_menu(&ui, &down_id, picked_at, cx);
+            })
+            .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                if k.modifiers.control || k.modifiers.platform {
+                    return;
+                }
+                let ui = &keys_ui;
+                let open_at = ui
+                    .read(cx)
+                    .menu
+                    .as_ref()
+                    .filter(|m| m.id == keys_id)
+                    .map(|m| m.at);
+                let Some(at) = open_at else {
+                    // Enter, Space and the arrows open it, on the option picked.
+                    if matches!(k.key.as_str(), "enter" | "space" | "down" | "up") {
+                        cx.stop_propagation();
+                        Draw::flip_menu(ui, &keys_id, picked_at, cx);
+                    }
+                    return;
+                };
+                let last = count.saturating_sub(1);
+                match k.key.as_str() {
+                    "up" => Draw::menu_to(ui, at.saturating_sub(1), cx),
+                    "down" => Draw::menu_to(ui, (at + 1).min(last), cx),
+                    "home" | "pageup" => Draw::menu_to(ui, 0, cx),
+                    "end" | "pagedown" => Draw::menu_to(ui, last, cx),
+                    "enter" | "space" => keys_pick(at, cx),
+                    "escape" => {
+                        ui.update(cx, |u, cx| {
+                            u.close_menu(&keys_id);
+                            cx.notify();
+                        });
+                    }
+                    // Tab closes it, and goes on to move the focus.
+                    "tab" => {
+                        ui.update(cx, |u, cx| {
+                            u.close_menu(&keys_id);
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    // A letter goes to the next option it starts.
+                    _ => {
+                        let typed = k
+                            .key_char
+                            .as_deref()
+                            .filter(|c| c.chars().count() == 1 && !c.trim().is_empty())
+                            .map(str::to_lowercase);
+                        let Some(c) = typed else {
+                            return;
+                        };
+                        if let Some(i) = (1..=count)
+                            .map(|d| (at + d) % count)
+                            .find(|&i| labels[i].starts_with(&c))
+                        {
+                            Draw::menu_to(ui, i, cx);
+                        }
+                    }
+                }
+                cx.stop_propagation();
+            });
+        match open {
+            Some((at, scroll)) => d.child(self.select_list(
+                n,
+                options,
+                &now,
+                at,
+                scroll,
+                field.get(),
+                bw,
+                pick,
+                window,
+            )),
+            None => d,
+        }
+    }
+
+    /// A select's focus, made once with what closes its list as the focus leaves it, and
+    /// where its field was drawn last.
+    fn select_parts(
+        &self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (FocusHandle, Rc<std::cell::Cell<Bounds<Pixels>>>) {
+        let (focus, field) = {
+            let u = self.ui.read(cx);
+            (u.selects.get(id).cloned(), u.fields.get(id).cloned())
+        };
+        if let (Some(f), Some(b)) = (focus, field) {
+            return (f, b);
+        }
+        let focus = cx.focus_handle().tab_stop(true);
+        let (ui, gone) = (self.ui.clone(), id.to_string());
+        let sub = window.on_focus_out(&focus, cx, move |_, _, cx| {
+            ui.update(cx, |u, cx| {
+                if u.close_menu(&gone) {
+                    cx.notify();
+                }
+            });
+        });
+        let field: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
+        let id = id.to_string();
+        self.ui.update(cx, |u, _| {
+            u.selects.insert(id.clone(), focus.clone());
+            u.fields.insert(id, field.clone());
+            u.subs.push(sub);
+        });
+        (focus, field)
+    }
+
+    /// A select's open list: over everything in the chat, under its field, or over it
+    /// where there's more room there, and kept in the window. As the app's menus look,
+    /// the option picked ticked, and the one the keys or the pointer are on lit. A
+    /// press outside it closes it, and so does its field moving (`select_body`).
+    #[allow(clippy::too_many_arguments)]
+    fn select_list(
+        &self,
+        n: &Node,
+        options: &[(String, String)],
+        now: &str,
+        at: usize,
+        scroll: ScrollHandle,
+        field: Bounds<Pixels>,
+        bw: [f32; 4],
+        pick: Pick,
+        window: &Window,
+    ) -> AnyElement {
+        use crate::tokens::{radius, space};
+        let (p, s) = (self.t.p, self.scale);
+        // As tall as the room under the field or over it, whichever is more, up to
+        // about nine options.
+        let room = window.viewport_size().height;
+        let (gap, edge) = (px(4.0), px(space::S));
+        let under = room - field.bottom() - gap - edge;
+        let over = field.top() - gap - edge;
+        let tallest = px(320.0 * s).min(under.max(over)).max(px(96.0 * s));
+        let mut rows = div()
+            .id(ElementId::Name(
+                format!("{}-{}-list", self.key, n.id).into(),
+            ))
+            .flex()
+            .flex_col()
+            .max_h(tallest - px(2.0 * space::XS + 2.0))
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
+        for (i, (v, label)) in options.iter().enumerate() {
+            let (moved_ui, pick) = (self.ui.clone(), pick.clone());
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(
+                        format!("{}-{}-o{i}", self.key, n.id).into(),
+                    ))
+                    .debug_selector(|| format!("weft-option-{}-{i}", n.id))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(space::S))
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .rounded(px(radius::ROW))
+                    .cursor_pointer()
+                    .when(i == at, |d| d.bg(p.active))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label.clone()),
+                    )
+                    .when(v == now, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(p.ink_2)
+                                .child(Icon::new(gpui_kit::assets::IconName::Check).xsmall()),
+                        )
+                    })
+                    .on_mouse_move(move |_, _, cx| Draw::menu_to(&moved_ui, i, cx))
+                    .on_click(move |_, _, cx| pick(i, cx)),
+            );
+        }
+        let (out_ui, out_id) = (self.ui.clone(), n.id.clone());
+        let list = div()
+            .debug_selector(|| format!("weft-list-{}", n.id))
+            .occlude()
+            .min_w(field.size.width)
+            .max_w(field.size.width.max(px(360.0 * s)))
+            .p(px(space::XS))
+            .flex()
+            .flex_col()
+            .bg(p.raised)
             .border_1()
             .border_color(p.line_strong)
-            .bg(p.bg)
-            .child(shown);
-        // Locked, it shows what was picked, with no menu to open.
-        let menu = if locked {
-            menu.cursor_default()
-        } else {
-            menu.cursor_pointer()
-                .child(
-                    div().text_color(p.ink_3).child(
-                        gpui_kit::component::Icon::new(if menu_open {
-                            gpui_kit::assets::IconName::ChevronUp
-                        } else {
-                            gpui_kit::assets::IconName::ChevronDown
-                        })
-                        .small(),
-                    ),
-                )
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    ui.update(cx, |u, cx| {
-                        if !u.menus.remove(&id) {
-                            u.menus.insert(id);
-                        }
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .child(rows)
+            // A press outside it closes it; on its own field, the field does.
+            .on_mouse_down_out(move |e: &MouseDownEvent, _, cx| {
+                if field.contains(&e.position) {
+                    return;
+                }
+                out_ui.update(cx, |u, cx| {
+                    if u.close_menu(&out_id) {
                         cx.notify();
-                    });
-                })
-        };
-        let mut col = d.flex().flex_col().gap(px(4.0)).child(menu);
-        if menu_open {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .p(px(4.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.line)
-                .bg(p.raised);
-            for (i, (v, label)) in options.iter().enumerate() {
-                list = list.child(
-                    div()
-                        .id(ElementId::Name(
-                            format!("{}-{}-o{i}", self.key, n.id).into(),
-                        ))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.hover))
-                        .when(*v == now, |d| d.font_weight(FontWeight(500.0)))
-                        .child(label.clone())
-                        .on_click(pick(v, i)),
-                );
-            }
-            col = col.child(list);
-        }
-        col
+                    }
+                });
+            });
+        // Anchored at the field's own corner, its border and all, under it, or over it
+        // where it doesn't fit under and fits better over.
+        let field_box = Bounds::new(point(px(0.0), px(0.0)), field.size);
+        div()
+            .absolute()
+            .top(px(-bw[0]))
+            .left(px(-bw[3]))
+            .child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .attach(field_box, Anchor::BottomLeft)
+                        .anchor(Anchor::TopLeft)
+                        .offset(point(px(0.0), gap))
+                        .snap_to_window_with_margin(edge)
+                        .child(list),
+                )
+                .with_priority(1),
+            )
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3487,8 +6336,15 @@ impl Draw {
                 _ => pressed = Some(st),
             }
         }
+        // A group whose hover a node inside follows (`motion`) notes it, as a node
+        // notes its own.
+        let mut group_followed = None;
         if base.group == Some(true) {
-            d = d.group(SharedString::from(format!("weft-g-{}-{}", self.key, n.id)));
+            let g = SharedString::from(format!("weft-g-{}-{}", self.key, n.id));
+            if self.groups.borrow().contains(&g) {
+                group_followed = Some(g.clone());
+            }
+            d = d.group(g);
         }
         let scroll = base
             .overflow
@@ -3496,6 +6352,16 @@ impl Draw {
             .filter(|o| o.starts_with("scroll"))
             .map(str::to_string);
         let input = n.ptr.is_some() || n.keys.is_some() || n.burst.is_some();
+        let files = files_spec(&self.key, n, ctx.form.is_some());
+        // A node that drags, a sortable's child or a box that takes a group knows where it is.
+        let dragged = self.drag_spot(n);
+        // A field in a view where things drag keeps its press, as typing or picking in
+        // it isn't lifting what it's in.
+        let field = !self.grabs.is_empty()
+            && matches!(
+                n.kind,
+                Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+            );
         if n.press.is_none()
             && n.fx.is_none()
             && n.tip.is_none()
@@ -3504,8 +6370,15 @@ impl Draw {
             && !follow.hover
             && !follow.press
             && !input
+            && files.is_none()
+            && group_followed.is_none()
+            && dragged.is_none()
+            && !field
         {
             return d.into_any_element();
+        }
+        if let Some(measure) = dragged {
+            d = d.child(measure);
         }
         // A node with pointer handlers knows where it is, for where the pointer is on it.
         let spot: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
@@ -3513,6 +6386,11 @@ impl Draw {
             d = d.child(self.spotted(n, ptr.clone(), spot.clone()));
         }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
+        // A press on it that moves lifts it.
+        s = self.grabbing(s, n);
+        if field {
+            s = s.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        }
         // Its own sound, as the press lands, here (`fx.sound`).
         if let (Some(sound), Some(key)) = (n.fx.clone(), self.sound.clone()) {
             s = s
@@ -3522,13 +6400,19 @@ impl Draw {
                 });
         }
         let hover = n.ptr.as_ref().and_then(|p| p.hover.clone());
-        if follow.hover || hover.is_some() {
+        if follow.hover || hover.is_some() || group_followed.is_some() {
             let (ui, id, follows) = (self.ui.clone(), n.id.clone(), follow.hover);
             s = s.on_hover(move |inside: &bool, _, cx| {
-                if follows {
-                    let (on, id) = (*inside, id.clone());
+                let on = *inside;
+                if follows || group_followed.is_some() {
+                    let (id, group) = (id.clone(), group_followed.clone());
                     ui.update(cx, |u, cx| {
-                        u.hovered.insert(id, (on, Instant::now()));
+                        if follows {
+                            u.hovered.insert(id, (on, Instant::now()));
+                        }
+                        if let Some(g) = group {
+                            u.hovered.insert(g.to_string(), (on, Instant::now()));
+                        }
                         cx.notify();
                     });
                 }
@@ -3612,6 +6496,9 @@ impl Draw {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             });
         }
+        if let Some(spec) = files {
+            s = self.takes_files(s, n, spec);
+        }
         if let Some(press) = n.press.clone() {
             let (on_act, ui, form) = (self.on_act.clone(), self.ui.clone(), ctx.form.clone());
             let id = n.id.clone();
@@ -3630,6 +6517,7 @@ impl Draw {
                     on_act(Act::action(action, value.clone(), &id), cx)
                 }
                 Press::Handler(h) => on_act(Act::event(&id, h, Value::Null), cx),
+                Press::Sheet(name) => sheet::open(&ui, name, cx),
                 Press::Submit => {
                     let Some(form) = &form else {
                         return;
@@ -3648,9 +6536,11 @@ impl Draw {
                         Press::Handler(h) => {
                             Act::event(&form.node, h, Value::Object(values.into_iter().collect()))
                         }
-                        Press::Submit => return,
+                        Press::Submit | Press::Sheet(_) => return,
                     };
                     on_act(act, cx);
+                    // A form sent from a sheet opened by its name closes it.
+                    sheet::shut_named(&ui, cx);
                 }
             });
         }
@@ -3658,28 +6548,114 @@ impl Draw {
     }
 
     /// The node where its transform puts it, in the perspective of the box it's in
-    /// (`seen`), noting where it is when it gives a perspective of its own (`gives`).
+    /// (`outer`), noting where it is when it gives a perspective of its own (`inner`),
+    /// easing to its new place when it moves with `layout`, and noting where it is
+    /// when it leaves with an exit.
     fn moved(
         &self,
+        n: &Node,
         el: AnyElement,
         base: &Style,
-        seen: Option<Persp>,
-        gives: Option<Persp>,
+        outer: &Ctx,
+        inner: &Ctx,
     ) -> AnyElement {
         let tf = base.tf.unwrap_or_default();
         let moves = tf.tx != [0.0, 0.0] || tf.ty != [0.0, 0.0] || !tf.moves_only();
-        if !moves && gives.is_none() {
+        let layout = base.tr.as_ref().filter(|t| t.layout).cloned();
+        let exits = base.exit.is_some();
+        if !moves && inner.persp.is_none() && layout.is_none() && !exits {
             return el;
         }
+        let laid = (layout.is_some() || exits).then(|| Laid {
+            ui: self.ui.clone(),
+            id: n.id.clone(),
+            gives: layout.is_some().then(|| inner.anchor.clone()),
+            layout,
+            anchor: outer.anchor.clone(),
+            origin: self.origin.clone(),
+            exits,
+            turn: self.turn,
+        });
         Moved {
             child: el,
             tf,
             scale: self.scale,
-            seen,
-            gives,
+            seen: outer.persp.clone(),
+            gives: inner.persp.clone(),
+            laid,
         }
         .into_any_element()
     }
+
+    /// What's leaving, each drawn where it was, over the rest, as far through its exit
+    /// as it is.
+    fn ghosts(&self, ctx: &Ctx, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        type Going = (Node, Enter, Bounds<Pixels>, Hsla, f32, f32);
+        let going: Vec<Going> = self.ui.update(cx, |u, _| {
+            u.leaving
+                .retain(|g| g.exit.raw(since_ms(g.start, now)) < 1.0);
+            u.leaving
+                .iter()
+                .map(|g| {
+                    let e = &g.exit;
+                    let k = eased(e.ease, e.raw(since_ms(g.start, now)).clamp(0.0, 1.0));
+                    (g.node.clone(), e.clone(), g.at, g.fg, g.size, k)
+                })
+                .collect()
+        });
+        if going.is_empty() {
+            return Vec::new();
+        }
+        self.moving.set(true);
+        going
+            .into_iter()
+            .map(|(mut node, e, at, fg, size, k)| {
+                let s = &mut node.s;
+                s.w = Some(Len::Full);
+                s.h = Some(Len::Full);
+                s.abs = None;
+                s.inset = None;
+                s.m = None;
+                // With less motion, it only fades, all the way.
+                let fade = if still { 0.0 } else { e.fade };
+                s.opacity = Some(s.opacity.unwrap_or(1.0) * lerp(1.0, fade, k));
+                if !still {
+                    entered_by(s, &e, k);
+                }
+                let inner = Ctx {
+                    fg,
+                    size,
+                    ..ctx.clone()
+                };
+                let el = self.node(&node, &inner, window, cx);
+                div()
+                    .absolute()
+                    .left(at.origin.x)
+                    .top(at.origin.y)
+                    .w(at.size.width)
+                    .h(at.size.height)
+                    .child(el)
+                    .into_any_element()
+            })
+            .collect()
+    }
+}
+
+/// `base` moved `k` of the way to how its entrance or exit `e` has it: shifted, turned
+/// and scaled. The desktop doesn't blur a box.
+fn entered_by(base: &mut Style, e: &Enter, k: f32) {
+    if k == 0.0 || (e.x == 0.0 && e.y == 0.0 && e.rotate == 0.0 && e.scale == 1.0) {
+        return;
+    }
+    let mut tf = base.tf.unwrap_or_default();
+    tf.tx[0] += e.x * k;
+    tf.ty[0] += e.y * k;
+    tf.rotate += e.rotate * k;
+    let s = lerp(1.0, e.scale, k);
+    tf.scale = [tf.scale[0] * s, tf.scale[1] * s];
+    base.tf = Some(tf);
 }
 
 /// Where the pointer is on a node, for its handlers: in its own pixels, or in its
@@ -3739,11 +6715,15 @@ fn blend(a: Hsla, b: Hsla, k: f32) -> Hsla {
     .into()
 }
 
-/// A colour as the tree's own, for a style.
-fn solid(h: Hsla) -> Color {
+/// A colour as it shows, turned `by` degrees round the colour wheel, as the tree's
+/// own, for a style.
+fn solid(h: Hsla, by: f32) -> Color {
     let c: Rgba = h.into();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    Color::Rgba(byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a))
+    Color::Shown(
+        byte(c.r) << 24 | byte(c.g) << 16 | byte(c.b) << 8 | byte(c.a),
+        by,
+    )
 }
 
 /// A node drawn where its transform puts it and laid out where it was, as CSS's
@@ -3758,6 +6738,120 @@ struct Moved {
     seen: Option<Persp>,
     /// The perspective it gives what's inside it, where it notes its box.
     gives: Option<Persp>,
+    /// Where it's laid out, for a node that moves with `layout` or leaves with an exit.
+    laid: Option<Laid>,
+}
+
+/// What a node that moves with `layout` or leaves with an exit notes as it's drawn.
+struct Laid {
+    ui: Entity<Ui>,
+    id: String,
+    /// Its `tr`, when it moves with `layout`.
+    layout: Option<Tr>,
+    /// Where the box it moves in shows.
+    anchor: Rc<Cell<Option<Point<Pixels>>>>,
+    /// Where it shows, for what's inside it, when it moves with `layout`.
+    gives: Option<Rc<Cell<Option<Point<Pixels>>>>>,
+    /// Where the view's top left is.
+    origin: Rc<Cell<Option<Point<Pixels>>>>,
+    exits: bool,
+    turn: u64,
+}
+
+impl Laid {
+    /// How far from `at`, where it's laid out, it shows this frame, noting where it is.
+    fn place(&self, at: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Point<Pixels> {
+        let mut off = Point::default();
+        if let Some(tr) = &self.layout {
+            let still = cx.reduce_motion();
+            let flip = self.ui.update(cx, |u, _| {
+                u.flips.entry(self.id.clone()).or_default().clone()
+            });
+            let from = self.anchor.get().unwrap_or(at.origin);
+            let (o, moving) =
+                flip.borrow_mut()
+                    .place(at.origin - from, self.turn, Instant::now(), tr, still);
+            if moving {
+                window.request_animation_frame();
+            }
+            off = o;
+        }
+        if self.exits {
+            if let (Some(was), Some(origin)) = (
+                self.ui.read(cx).exits.get(&self.id).cloned(),
+                self.origin.get(),
+            ) {
+                was.at.set(Some(Bounds {
+                    origin: at.origin + off - origin,
+                    size: at.size,
+                }));
+            }
+        }
+        off
+    }
+}
+
+/// The view's tree, noting where its top left is this frame before it's drawn.
+struct Origin {
+    child: AnyElement,
+    at: Rc<Cell<Option<Point<Pixels>>>>,
+}
+
+impl IntoElement for Origin {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Origin {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.at.set(Some(bounds.origin));
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// How a node is turned this frame.
@@ -3833,7 +6927,14 @@ impl Element for Moved {
         let (x, y) = self
             .tf
             .offset(bounds.size.width.f(), bounds.size.height.f(), self.scale);
-        let moved = point(px(x), px(y));
+        let mut moved = point(px(x), px(y));
+        if let Some(laid) = &self.laid {
+            let off = laid.place(bounds, window, cx);
+            moved += off;
+            if let Some(gives) = &laid.gives {
+                gives.set(Some(bounds.origin + moved));
+            }
+        }
         if let Some(gives) = &self.gives {
             gives.at.set(Some(bounds + moved));
         }
@@ -3897,4 +6998,276 @@ fn words_in(n: &Node) -> String {
         out.push_str(&words_in(k));
     }
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        entered_by, ghostly, gone_with_exits, hue_rotated, paint, staggered, Color, Enter, Flip,
+        Len, Node, Palette, Snap, Style, Tf, Theme, Tween, Ui, View,
+    };
+    use crate::weft::paint::F as _;
+    use gpui_kit::{point, px, rgb, Hsla, Point, Rgba};
+    use serde_json::{json, Value};
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_stagger_counts_only_what_comes_with_it() {
+        let row = |id: &str| json!({ "t": "box", "id": id, "s": { "enter": { "fade": 0, "stagger": 70 } }, "c": [] });
+        let list = tree(
+            json!({ "t": "box", "id": "n0", "c": [row("ka"), row("kb"), { "t": "box", "id": "n1", "c": [] }, row("kc")] }),
+        );
+        // All of it at first: one after another, what doesn't enter not counted.
+        let mut ranks = HashMap::new();
+        staggered(&list, &HashMap::new(), &mut ranks);
+        assert_eq!(
+            ranks,
+            HashMap::from([
+                ("ka".to_string(), 0.0),
+                ("kb".to_string(), 70.0),
+                ("kc".to_string(), 140.0)
+            ])
+        );
+        // One added after the rest came in comes at once.
+        let now = Instant::now();
+        let entered = HashMap::from([("ka".to_string(), now), ("kb".to_string(), now)]);
+        let mut ranks = HashMap::new();
+        staggered(&list, &entered, &mut ranks);
+        assert_eq!(ranks, HashMap::from([("kc".to_string(), 0.0)]));
+    }
+
+    fn theme(hue: f32) -> Theme {
+        Theme {
+            p: Palette::new(false),
+            tint: rgb(0x6a5acd).into(),
+            hue,
+        }
+    }
+
+    fn close(a: Hsla, b: Hsla) -> bool {
+        let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+        [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a]
+            .iter()
+            .all(|d| d.abs() < 0.01)
+    }
+
+    fn tree(v: Value) -> Node {
+        View::of(&json!({ "tree": v })).unwrap().tree
+    }
+
+    #[test]
+    fn a_hue_turns_colours_round_the_wheel() {
+        let red: Hsla = rgb(0xff0000).into();
+        assert_eq!(hue_rotated(red, 0.0), red);
+        assert!(close(hue_rotated(red, 360.0), red));
+        // A grey stays grey; red half way round is cyan-ish, as CSS has it.
+        let grey: Hsla = rgb(0x808080).into();
+        assert!(close(hue_rotated(grey, 120.0), grey));
+        let turned: Rgba = hue_rotated(red, 180.0).into();
+        assert!(turned.r < 0.1 && turned.g > 0.2 && turned.b > 0.2);
+        // A colour in the tree is turned; one worked out as it shows isn't turned again,
+        // only by what it wasn't turned by yet.
+        let t = theme(90.0);
+        let ink = t.p.ink;
+        assert!(close(
+            t.color(&Color::Rgba(0xff0000ff), ink),
+            hue_rotated(red, 90.0)
+        ));
+        assert!(close(t.color(&Color::Shown(0xff0000ff, 90.0), ink), red));
+        assert!(close(
+            t.color(&Color::Shown(0xff0000ff, 30.0), ink),
+            hue_rotated(red, 60.0)
+        ));
+        assert_eq!(t.color(&Color::Current, ink), ink);
+    }
+
+    #[test]
+    fn a_change_eases_its_colours_opacity_transform_and_size() {
+        let t = theme(0.0);
+        let ink = t.p.ink;
+        let a = Snap::of(
+            &Style::of(&json!({"fg": "#000000", "opacity": 0.2, "w": 100,
+                "tf": {"rotate": 0}})),
+            &t,
+            ink,
+        );
+        let b = Snap::of(
+            &Style::of(&json!({"fg": "#ffffff", "opacity": 1, "w": 200,
+                "tf": {"rotate": 1980}})),
+            &t,
+            ink,
+        );
+        let mid = a.mix(&b, 0.5, false);
+        assert!(close(mid.fg.unwrap(), rgb(0x808080).into()));
+        assert!((mid.opacity - 0.6).abs() < 1e-5);
+        // A turn of many turns goes all the way round, not the short way.
+        assert_eq!(mid.tf.rotate, 990.0);
+        assert_eq!(mid.w, Some(Len::Px(150.0)));
+        // With less motion, its transform and size are where they end at once.
+        let still = a.mix(&b, 0.5, true);
+        assert_eq!((still.tf.rotate, still.w), (1980.0, Some(Len::Px(200.0))));
+        assert!((still.opacity - 0.6).abs() < 1e-5);
+        // A gradient doesn't ease; it's the new one at once.
+        let rich = Snap::of(
+            &Style::of(&json!({"bg": {"linear": 90, "stops": [[0, "#000000"], [1, "#ffffff"]]}})),
+            &t,
+            ink,
+        );
+        assert!(rich.rich && a.mix(&rich, 0.1, false).bg.is_none());
+    }
+
+    #[test]
+    fn a_tween_eases_from_where_it_was() {
+        let t = theme(0.0);
+        let ink = t.p.ink;
+        let tr = Style::of(
+            &json!({"tr": {"props": ["opacity"], "ms": 100, "ease": "linear",
+            "delay": 20}}),
+        )
+        .tr
+        .unwrap();
+        let from = Snap::of(&Style::of(&json!({"opacity": 0})), &t, ink);
+        let to = Snap::of(&Style::of(&json!({"opacity": 1})), &t, ink);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let tw = Tween {
+            from,
+            to: to.clone(),
+            start: Some(t0),
+            tr: tr.clone(),
+        };
+        // It waits out its delay, then eases.
+        assert_eq!(tw.at(at(10), false), (tw.from.clone(), true));
+        let (half, going) = tw.at(at(70), false);
+        assert!(going && (half.opacity - 0.5).abs() < 0.02);
+        assert_eq!(tw.at(at(200), false), (to.clone(), false));
+        // One that hasn't changed is as it is.
+        let idle = Tween {
+            from: to.clone(),
+            to: to.clone(),
+            start: None,
+            tr,
+        };
+        assert_eq!(idle.at(at(0), false), (to, false));
+    }
+
+    #[test]
+    fn a_node_with_layout_eases_to_its_new_place() {
+        let tr = Style::of(&json!({"tr": {"props": ["layout"], "ms": 100, "ease": "linear"}}))
+            .tr
+            .unwrap();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut f = Flip::default();
+        // Where it's first laid out, it stays.
+        assert!(!f.place(point(px(0.0), px(0.0)), 1, at(0), &tr, false).1);
+        // Moved without the tree changing (the window was resized), it jumps.
+        let (o, going) = f.place(point(px(0.0), px(10.0)), 1, at(5), &tr, false);
+        assert_eq!((o, going), (Point::default(), false));
+        // Moved 40px down by a change, it shows where it was, then eases there.
+        let (o, going) = f.place(point(px(0.0), px(50.0)), 2, at(10), &tr, false);
+        assert!(going && o == point(px(0.0), px(-40.0)));
+        let (o, _) = f.place(point(px(0.0), px(50.0)), 2, at(60), &tr, false);
+        assert!((o.y.f() + 20.0).abs() < 0.5);
+        // Moved again halfway, it carries on from where it shows.
+        let (o, _) = f.place(point(px(0.0), px(70.0)), 3, at(60), &tr, false);
+        assert!((o.y.f() + 40.0).abs() < 0.5);
+        assert!(!f.place(point(px(0.0), px(70.0)), 3, at(200), &tr, false).1);
+        // With less motion, it jumps.
+        let (o, going) = f.place(point(px(0.0), px(0.0)), 4, at(300), &tr, true);
+        assert_eq!((o, going), (Point::default(), false));
+    }
+
+    #[test]
+    fn what_leaves_with_an_exit_is_drawn_as_it_was() {
+        let exit = json!({"exit": {"fade": 0}});
+        let leaves = json!({"exit": {"fade": 0}, "anim": {"name": "spin"},
+            "enter": {"fade": 0}, "tr": {"props": ["colors"]}});
+        let inside = json!({"t": "box", "id": "kgone.0", "s": exit});
+        let gone = json!({"t": "box", "id": "kgone", "s": leaves, "c": [inside],
+            "press": {"action": "event", "handler": "h"}});
+        let stays = json!({"t": "box", "id": "kstays", "s": exit});
+        let plain = json!({"t": "box", "id": "n1", "c": [{"t": "box", "id": "kplain"}]});
+        let old = tree(json!({"t": "box", "id": "n0", "c": [gone, stays, plain]}));
+        let ids: HashSet<&str> = ["n0", "kstays", "n1"].into_iter().collect();
+        let mut gone = Vec::new();
+        gone_with_exits(&old, &ids, &mut gone);
+        // Only the outermost that leaves with an exit; what's in it goes with it, and
+        // one without an exit just goes.
+        assert_eq!(
+            gone.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["kgone"]
+        );
+        let g = ghostly(gone[0]);
+        assert!(g.s.exit.is_none() && g.s.enter.is_none() && g.s.anim.is_none());
+        assert!(g.s.tr.is_none() && g.press.is_none());
+        assert!(g.c[0].s.exit.is_none());
+    }
+
+    #[test]
+    fn an_entrance_or_exit_moves_a_node_part_way() {
+        let e = Enter::of(&json!({"x": 10, "y": -8, "rotate": 90, "scale": 0.5})).unwrap();
+        let mut s = Style::of(&json!({"tf": {"scale": [2, 2]}}));
+        entered_by(&mut s, &e, 0.0);
+        assert_eq!(s.tf.unwrap().scale, [2.0, 2.0]);
+        entered_by(&mut s, &e, 0.5);
+        let tf = s.tf.unwrap();
+        assert_eq!((tf.tx[0], tf.ty[0], tf.rotate), (5.0, -4.0, 45.0));
+        assert_eq!(tf.scale, [1.5, 1.5]);
+        // One that only fades leaves the style as it is.
+        let mut plain = Style::of(&json!({}));
+        entered_by(&mut plain, &Enter::of(&json!({"fade": 0})).unwrap(), 0.5);
+        assert!(plain.tf.is_none());
+    }
+
+    #[test]
+    fn a_picture_not_drawn_in_a_frame_is_let_go() {
+        let mut u = Ui::default();
+        for (key, n) in [("a/draw", 1), ("b/bg", 2), ("c/draw", 3)] {
+            u.pics.insert(
+                key.into(),
+                Rc::new(RefCell::new(Some(paint::Pic::blank(n)))),
+            );
+        }
+        u.pics_drawn.insert("b/bg".into());
+        let mut gone: Vec<u64> = u.undrawn_pics().iter().map(paint::Pic::key).collect();
+        gone.sort_unstable();
+        assert_eq!(gone, [1, 3]);
+        assert_eq!(u.pics.keys().collect::<Vec<_>>(), ["b/bg"]);
+        // The next frame starts again: one it doesn't draw goes too.
+        assert!(u.pics_drawn.is_empty());
+        assert_eq!(u.undrawn_pics().len(), 1);
+        assert!(u.pics.is_empty());
+    }
+
+    #[test]
+    fn a_drawings_groups_that_went_lose_their_clocks() {
+        let now = Instant::now();
+        let mut u = Ui::default();
+        for k in ["n1#g0/draw", "n1#g1/spin", "n1/spin", "n2#g0/draw"] {
+            u.started.insert(k.into(), now);
+        }
+        for k in ["n1#g0", "n1#g1", "n1"] {
+            u.entered.insert(k.into(), now);
+        }
+        u.eased
+            .insert("n1#g1".into(), (Tf::default(), Tf::default(), None));
+        let seen: HashSet<String> = ["n1#g0/draw", "n1#g0"].map(String::from).into();
+        u.forget_groups("n1", &seen);
+        // The group still drawn keeps its clocks; the one that went loses them, and
+        // the node's own and other drawings' are left alone.
+        let mut started: Vec<_> = u.started.keys().cloned().collect();
+        started.sort();
+        assert_eq!(started, ["n1#g0/draw", "n1/spin", "n2#g0/draw"]);
+        let mut entered: Vec<_> = u.entered.keys().cloned().collect();
+        entered.sort();
+        assert_eq!(entered, ["n1", "n1#g0"]);
+        assert!(u.eased.is_empty());
+        // A drawing with nothing moving left forgets them all.
+        u.forget_groups("n1", &HashSet::new());
+        assert!(!u.started.contains_key("n1#g0/draw") && u.started.contains_key("n1/spin"));
+    }
 }

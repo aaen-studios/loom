@@ -554,7 +554,9 @@ enum WeftFlow {
             var most = 0.0
             for (i, s) in spots where s.c == c && s.cs == 1 {
                 let it = items[i]
-                if let w = it.w?.resolve(iw) { most = max(most, w + margins(it, row: true)); continue }
+                // A width in points; a percentage is of the cell, not yet known, so it's
+                // as wide as what's in it, as CSS sizes a track.
+                if let w = it.w?.resolve(nil) { most = max(most, w + margins(it, row: true)); continue }
                 most = max(most, Double(measure(i, useMin ? 0 : nil, nil).width) + margins(it, row: true))
             }
             return most

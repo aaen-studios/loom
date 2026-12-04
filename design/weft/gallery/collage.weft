@@ -1,0 +1,42 @@
+<view title="Collage" width="fit" actions="export">
+<script>
+  type Photo = { file: string, name: string, w?: number, h?: number }
+  export const state = { photos: [] as Photo[], saved: "" }
+
+  // Photos picked or dropped fill the grid in order, the newest nine kept.
+  function add(files: Photo[]) {
+    state.photos = [...state.photos, ...files].slice(-9)
+    state.saved = ""
+  }
+
+  async function save() {
+    const f = await act("export", { node: "grid", name: "Collage" })
+    state.saved = f.name
+  }
+
+  export default function View() {
+    const cells = Array.from({ length: 9 }, (_, i) => state.photos[i])
+    return (
+      <col class="w-[320px] gap-3 p-4 rounded-2xl border border-line bg-raised">
+        <row class="items-center gap-2">
+          <h3 class="text-[15px] font-semibold">Collage</h3>
+          <spacer />
+          <text class="text-xs text-ink-3 tabular-nums">{state.photos.length} of 9</text>
+        </row>
+        <box id="grid" drop accept="image/*" onDrop={add} class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-raised-2">
+          {cells.map((p) => p
+            ? <img src={"loom:file/" + p.file} alt={p.name} fit="cover" class="w-full aspect-square rounded-md" />
+            : <box class="w-full aspect-square rounded-md bg-bg" />)}
+        </box>
+        <input type="file" accept="image/*" multiple onPick={add} />
+        <row class="gap-2 items-center">
+          <button variant="ghost" disabled={state.photos.length === 0} onClick={() => { state.photos = []; state.saved = "" }}>Clear</button>
+          <spacer />
+          {state.saved && <text class="text-xs text-ink-3">Saved {state.saved}</text>}
+          <button disabled={state.photos.length === 0} onClick={save}>Export</button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>

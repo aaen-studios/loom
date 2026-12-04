@@ -4,8 +4,8 @@ use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
 use gpui::{
-    AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, Point, PrimitiveBatch,
-    ScaledPixels, Scene, Size, get_gamma_correction_ratios,
+    AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, PathPlane, Point,
+    PrimitiveBatch, ScaledPixels, Scene, Size, get_gamma_correction_ratios,
 };
 use log::warn;
 #[cfg(not(target_family = "wasm"))]
@@ -110,6 +110,8 @@ struct PathRasterizationVertex {
     st_position: Point<f32>,
     color: Background,
     bounds: Bounds<ScaledPixels>,
+    /// loom: the plane its path was laid out in, for its gradient, its clips and its corners.
+    plane: PathPlane,
 }
 
 pub struct WgpuSurfaceConfig {
@@ -1872,6 +1874,7 @@ impl WgpuRendererCore {
                 st_position: v.st_position,
                 color: path.color,
                 bounds,
+                plane: path.plane,
             }));
         }
 
@@ -2652,7 +2655,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     use gpui::{DevicePixels, PlatformHeadlessRenderer, Scene};
     // loom: how primitives drawn inside a transform are projected.
-    use gpui::{Projection, ProjectiveTransform};
+    use gpui::{PlaneClip, Projection, ProjectiveTransform};
 
     #[cfg(target_os = "linux")]
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
@@ -2833,17 +2836,20 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        // loom: each with its projection last, 16 words more.
-        assert_eq!(std::mem::size_of::<Projection>(), 16 * 4);
-        assert_eq!(std::mem::size_of::<Quad>(), 56 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 44 * 4);
-        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 26 * 4);
+        // loom: each with its projection last, 32 words more, and a path's vertex with the
+        // plane its path was laid out in, 44.
+        assert_eq!(std::mem::size_of::<PlaneClip>(), 16 * 4);
+        assert_eq!(std::mem::size_of::<Projection>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<PathPlane>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<Quad>(), 72 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 60 * 4);
+        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 70 * 4);
         assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 44 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 48 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 60 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 60 * 4);
         // loom: with its transformation, six words more.
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 46 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 62 * 4);
         assert_eq!(
             std::mem::offset_of!(PolychromeSprite, transformation),
             24 * 4
@@ -2939,6 +2945,23 @@ mod tests {
                         height: 49.0.into(),
                     },
                 },
+                outer: PlaneClip {
+                    inverse: ProjectiveTransform {
+                        m: [50.0, 51.0, 52.0, 53.0, 54.0, 55.0, 56.0, 57.0, 58.0],
+                    },
+                    clipped: 59,
+                    pad: [60, 61],
+                    bounds: Bounds {
+                        origin: Point {
+                            x: 62.0.into(),
+                            y: 63.0.into(),
+                        },
+                        size: Size {
+                            width: 64.0.into(),
+                            height: 65.0.into(),
+                        },
+                    },
+                },
             },
         };
 
@@ -3003,6 +3026,22 @@ mod tests {
                 47.0_f32.to_bits(),
                 48.0_f32.to_bits(),
                 49.0_f32.to_bits(),
+                50.0_f32.to_bits(),
+                51.0_f32.to_bits(),
+                52.0_f32.to_bits(),
+                53.0_f32.to_bits(),
+                54.0_f32.to_bits(),
+                55.0_f32.to_bits(),
+                56.0_f32.to_bits(),
+                57.0_f32.to_bits(),
+                58.0_f32.to_bits(),
+                59,
+                60,
+                61,
+                62.0_f32.to_bits(),
+                63.0_f32.to_bits(),
+                64.0_f32.to_bits(),
+                65.0_f32.to_bits(),
             ]
         );
     }

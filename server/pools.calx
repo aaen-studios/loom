@@ -92,7 +92,7 @@ fn read(job: Job) -> Done {
 pub fn checked(kind: String, address: String, secret: String) -> (Json, String) {
     if kind != KINDS[0] { return (Json.Null, "kind is one of: {KINDS[0]}.") }
     let a = address.trim().trim_suffix("/").copy()
-    if not a.starts_with("http://") and not a.starts_with("https://") { return (Json.Null, String("address is the pool's http(s) address, such as http://127.0.0.1:8317.")) }
+    if not a.starts_with("http://") and not a.starts_with("https://") { return (Json.Null, String("address is the pool's http(s) address, such as https://host:port.")) }
     if secret.trim().len() == 0 { return (Json.Null, String("secret is the name of the secret that holds the pool's management key.")) }
     return (Obj.new().s("kind", kind).s("address", a).s("secret", secret.trim().copy()).done(), String())
 }

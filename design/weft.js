@@ -4,10 +4,22 @@
 //   weft.render(view, root, opts)  draws `view` into `root`, replacing what's there.
 //     opts.onPress(press, value, nodeId)  a press: {action, value}, {handler} (value null),
 //       a form sent ({submit: true, action | handler}, its fields by name: lines of
-//       "Name: value" for a reply, an object otherwise), a field's `on` ({handler}, its
-//       new value), or a field a view keeps ({keep: its name}, its new value, for
-//       view.keep). Return false to leave it to the page: `confirm` is then asked with
-//       window.confirm, `open` opens and `copy` copies.
+//       "Name: value" for a reply, an object otherwise; its nodeId the form's, which the
+//       instance checks the fields of), a field's `on` ({handler}, its
+//       new value), a field a view keeps ({keep: its name}, its new value, for
+//       view.keep), or a table's cell changed ({action: "rows"}, or {handler} for its
+//       onEdit, with the cell's new value and the cell's field's id, sent as view.action
+//       or view.event with that `node`). Return false to leave it to the page: `confirm`
+//       is then asked with window.confirm, `open` opens and `copy` copies. A file field's
+//       value, and what a box that takes a drop hears ({handler}, or {drop: true, action,
+//       value} without a script), is its files: [{file, name, mime, size, w, h}]. A
+//       sortable box let go in a new order comes as {handler} or {action: "rows"} with
+//       {from, to}, and something dropped on a box of its group as {handler} or {action}
+//       with {drag: the dragged node's id}, both with the box's id (docs/weft-ir.md,
+//       "Dragging").
+//     opts.upload(file)  puts a File the person picked, dropped or pasted where the view
+//       can have it (POST /files), resolving with its answer, {file, name, mime, size,
+//       width, height}. Without it, a view takes no files.
 //     opts.accent  the agent's colour, for @accent: "#rrggbb", "@mint" or "mint".
 //     opts.files  where a person's file is drawn from, by its SHA, for a page that can't
 //       fetch /files/ (the instance's pictures of a view): {sha: "data:image/png;base64,…"}.
@@ -18,7 +30,8 @@
 //     A range being dragged keeps its drag through the view drawn again.
 //     opts.drums  where loom's drums are (design/sounds/weft/): a folder's address, or
 //       {kick: url, …}. Without it a view's drums are silent.
-//     opts.sound  false: the view plays no sound.
+//     opts.sound  false: the view plays no sound, and nothing for its sounds is set up or
+//       fetched (loom.rip).
 //     opts.message  the message the view is in, which its `view.sound` frames name.
 //     opts.live  for a page where someone can act on a live view (PLAN.md, "Live views"):
 //       its line under the view, from `view.live`, as the apps draw it, its controls
@@ -29,6 +42,8 @@
 //     tree, or its changes (`ops`) to the tree at `base`. False when it was left, as one
 //     older than what's drawn or changes to a tree it doesn't have.
 //   weft.sound(frame)  a `view.sound` frame (protocol.md, "Views"): a sound played or stopped.
+//   weft.invalid(root, errors)  a refused form's fields, from view.invalid: each one's
+//     words drawn under it, with its `invalid:` variant, until it changes.
 //   weft.lint(root)  what's wrong with the view drawn in `root`: [{kind, node, text}].
 //   weft.copy(frame, files)  a view.copy (protocol.md, "Views") on the clipboard, where the
 //     browser lets it: its words, or its picture, fetched from files(sha), an address
@@ -52,11 +67,10 @@
   const SPILL_MOST = 240;
   // Moves, hovers and wheels go at most this often, in ms: 60 a second.
   const FRAME_MS = 16;
-  const EASE = { linear: "linear", in: "ease-in", out: "ease-out", "in-out": "ease-in-out", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" };
   const ITEMS = { start: "flex-start", end: "flex-end", center: "center", stretch: "stretch", baseline: "baseline" };
   const SPREAD = { start: "flex-start", end: "flex-end", center: "center", between: "space-between", around: "space-around", evenly: "space-evenly", stretch: "stretch" };
-  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]" };
-  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open", "current"];
+  const STATES = { hover: ":hover", pressed: ":active", focus: ":focus-within", disabled: "[data-disabled]", selected: '[aria-selected="true"]', checked: "[data-checked]", open: "[data-open]", current: "[data-current]", invalid: "[data-invalid]" };
+  const RANK = ["sm", "md", "lg", "dark", "light", "hover", "group-hover", "focus", "pressed", "disabled", "selected", "checked", "open", "current", "invalid"];
   const CHEVRON = { down: "M6 9l6 6 6-6", right: "M9 18l6-6-6-6" };
   let seq = 0;
 
@@ -75,6 +89,12 @@
 .weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
 .weft-view [tabindex]:focus-visible,.weft-b:focus-visible{outline:2px solid var(--weft-accent);outline-offset:2px}
 .weft-field{font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;outline:none;width:100%;min-width:0;height:100%;border-radius:0}
+.weft-view [data-weft-lit]{box-shadow:inset 0 0 0 2px var(--weft-accent)!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
+.weft-view [data-weft-over]{outline:1.5px solid var(--weft-accent)!important;outline-offset:-1.5px;border-color:transparent!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
+.weft-view [data-weft-file]:not([data-disabled]){cursor:pointer}
+.weft-view [data-weft-plain][data-invalid]{border-color:var(--bad)!important}
+.weft-cell{display:flex;align-items:center;min-height:22px;cursor:text;border-radius:4px;outline-offset:2px}
+.weft-cell:hover{background:var(--hover)}
 .weft-tab:hover:not([aria-selected="true"]){color:var(--ink-2)!important}
 .weft-seg:not([aria-checked="true"]):hover{color:var(--ink)!important}
 .weft-md>:first-child{margin-top:0}.weft-md>:last-child{margin-bottom:0}
@@ -101,11 +121,191 @@
 .weft-live-acts{display:flex;align-items:center;gap:2px;flex:none}
 .weft-live-b{padding:2px var(--space-s,8px);border-radius:var(--radius-row,6px);font-size:var(--size-caption,12px);font-weight:500;color:var(--ink-2)}
 .weft-live-b:hover{background:var(--hover);color:var(--ink)}
+@keyframes weft-spin-slow{to{transform:rotate(360deg)}}
+@keyframes weft-pop{0%{transform:scale(.5);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes weft-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes weft-wiggle{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+@keyframes weft-shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-4px)}40%,80%{transform:translateX(4px)}}
+@keyframes weft-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.85)}}
+@keyframes weft-draw{0%{--weft-draw:0}100%{--weft-draw:1}}
+.weft-drawin path{stroke-dasharray:1 1;stroke-dashoffset:calc(1 - var(--weft-draw,1))}
+.weft-view[data-weft-off] *{animation-play-state:paused!important}
+.weft-menu{position:fixed;inset:auto;margin:0;width:230px;padding:4px;display:flex;flex-direction:column;background:var(--raised);color:var(--ink);border:1px solid var(--line-strong);border-radius:var(--radius-card,12px);box-shadow:0 10px 30px rgba(0,0,0,.12);font-family:var(--font,system-ui,sans-serif);font-size:var(--size-small,13px);line-height:18px;overflow:visible;z-index:60}
+.weft-menu-sub{position:absolute}
+.weft-menu-row{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:var(--radius-row,6px);cursor:pointer;outline:none;white-space:nowrap}
+.weft-menu-row:hover,.weft-menu-row:focus-visible{background:var(--hover)}
+.weft-menu-row[aria-disabled]{opacity:.45;cursor:default;background:none}
+.weft-menu-row[data-danger]{color:var(--bad)}
+.weft-menu-icon{width:14px;height:14px;flex:none;color:var(--ink-2)}
+.weft-menu-row[data-danger] .weft-menu-icon{color:var(--bad)}
+.weft-menu-icon svg{display:block;width:14px;height:14px}
+.weft-menu-words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.weft-menu-keys{color:var(--ink-3);font-size:var(--size-caption,12px)}
+.weft-menu-end{width:14px;height:14px;flex:none;color:var(--ink-2)}
+.weft-menu-end svg{display:block;width:14px;height:14px}
+.weft-menu-line{margin:4px 0;height:1px;background:var(--line)}
+.weft-menu-ask{padding:8px 12px 4px;color:var(--ink)}
+.weft-menu-acts{display:flex;justify-content:flex-end;gap:4px;padding:8px}
+.weft-menu-cancel,.weft-menu-yes{padding:4px 10px!important;border-radius:var(--radius-row,6px)!important;font-weight:500}
+.weft-menu-cancel{color:var(--ink-2)}.weft-menu-cancel:hover{background:var(--hover)}
+.weft-menu-yes{background:var(--button)!important;color:var(--button-ink)!important}
+.weft-menu-bad{background:var(--bad)!important;color:#fff!important}
+.weft-sheet{padding:0;border:1px solid var(--line);border-radius:var(--radius-card,12px);background:var(--bg);color:var(--ink);width:min(480px,calc(100vw - 32px));min-width:min(280px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.18);font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55}
+.weft-sheet[open]{display:flex;flex-direction:column}
+.weft-sheet::backdrop{background:color-mix(in srgb,var(--bg,#fff) 70%,transparent)}
+.weft-sheet-head{display:flex;align-items:center;gap:8px;height:48px;flex:none;padding:0 8px 0 16px;border-bottom:1px solid var(--line)}
+.weft-sheet-who{flex:1;min-width:0;font-size:var(--size-small,13px);font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.weft-sheet-x{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-row,6px)!important;color:var(--ink-2)}
+.weft-sheet-x:hover{background:var(--hover)}
+.weft-sheet-body{display:flex;flex-direction:column;gap:12px;padding:16px 20px 20px;overflow:auto}
+.weft-sheet-title{font-size:20px;line-height:26px;font-weight:600}
+.weft-media:fullscreen{width:100vw!important;height:100vh!important;border-radius:0!important}
+.weft-media:fullscreen>[data-weft-picture]{flex:1;aspect-ratio:auto!important}
 `;
     const s = document.createElement("style");
     s.id = "weft-css";
     s.textContent = css;
     document.head.appendChild(s);
+    // What keyframes ease that CSS can't on its own: a stroke drawn in, and a
+    // gradient's angle, stops and colours, stop by stop.
+    if (window.CSS && typeof CSS.registerProperty === "function") {
+      const reg = (name, syntax, initialValue, inherits) => {
+        try {
+          CSS.registerProperty({ name, syntax, inherits, initialValue });
+        } catch (e) {
+          // Registered already, by another copy of this file.
+        }
+      };
+      reg("--weft-draw", "<number>", "1", true);
+      reg("--weft-ga", "<angle>", "180deg", false);
+      for (let i = 0; i < GRADIENT_STOPS; i++) {
+        reg(`--weft-gs${i}`, "<color>", "transparent", false);
+        reg(`--weft-gp${i}`, "<percentage>", "0%", false);
+      }
+    }
+  }
+
+  // ---- Motion: easings, springs, and what changes, enters and leaves.
+
+  // loom's own animations, as the apps have them (desktop/src/weft/mod.rs, `own_keys`).
+  const OWN = { spin: 1, "spin-slow": 1, pulse: 1, bounce: 1, ping: 1, shimmer: 1, pop: 1, float: 1, wiggle: 1, shake: 1, twinkle: 1, draw: 1 };
+  // The most stops a gradient eases stop by stop in keyframes.
+  const GRADIENT_STOPS = 8;
+  const CURVES = { linear: [0, 0, 1, 1], in: [0.42, 0, 1, 1], out: [0, 0, 0.58, 1], "in-out": [0.42, 0, 0.58, 1], spring: [0.34, 1.56, 0.64, 1], ease: [0.25, 0.1, 0.25, 1] };
+
+  // A spring of stiffness `k` and damping `c` (mass 1) let go from 0 towards 1, at rest:
+  // where it is `t` seconds on, how long it takes to settle (within a thousandth, 2 s at
+  // most), and that path as CSS's `linear()`. The apps work it out alike.
+  const springs = new Map();
+  function spring(k, c) {
+    const key = k + "," + c;
+    if (springs.has(key)) return springs.get(key);
+    const w = Math.sqrt(Math.max(+k || 0, 1e-6));
+    const z = Math.max(+c || 0, 0) / (2 * w);
+    const at = (t) => {
+      if (z < 1) {
+        const wd = w * Math.sqrt(1 - z * z);
+        return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
+      }
+      if (z === 1) return 1 - Math.exp(-w * t) * (1 + w * t);
+      const s = Math.sqrt(z * z - 1);
+      const r1 = -w * (z - s);
+      const r2 = -w * (z + s);
+      return 1 - (r2 * Math.exp(r1 * t) - r1 * Math.exp(r2 * t)) / (r2 - r1);
+    };
+    let ms = 1;
+    for (let t = 1; t <= 2000; t++) if (Math.abs(1 - at(t / 1000)) >= 0.001) ms = t + 1;
+    ms = Math.min(ms, 2000);
+    const pts = [];
+    for (let i = 0; i <= 60; i++) pts.push(+at(((i / 60) * ms) / 1000).toFixed(4));
+    pts[60] = 1;
+    const out = { at: (p) => (p >= 1 ? 1 : at((p * ms) / 1000)), ms, css: `linear(${pts.join(", ")})` };
+    springs.set(key, out);
+    return out;
+  }
+
+  // CSS's cubic-bezier as a function of how far through, as the apps solve it.
+  function bezier([x1, y1, x2, y2]) {
+    const curve = (a, b, s) => {
+      const r = 1 - s;
+      return 3 * r * r * s * a + 3 * r * s * s * b + s * s * s;
+    };
+    return (t) => {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      let lo = 0, hi = 1, s = t;
+      for (let i = 0; i < 30; i++) {
+        const x = curve(x1, x2, s);
+        if (Math.abs(x - t) < 1e-5) break;
+        if (x < t) lo = s;
+        else hi = s;
+        s = (lo + hi) / 2;
+      }
+      return curve(y1, y2, s);
+    };
+  }
+
+  // An easing (docs/weft-ir.md, "Style"): a name, `{"bezier": [x1, y1, x2, y2]}` or
+  // `{"spring": [k, c]}`. `easeCss` is it as CSS, `easeFn` as a function, and `lasts`
+  // how long it takes given `ms`, a spring taking its own time.
+  function curveOf(e, or) {
+    if (typeof e === "string" && CURVES[e]) return CURVES[e];
+    if (e && Array.isArray(e.bezier) && e.bezier.length === 4 && e.bezier.every((x) => typeof x === "number")) return e.bezier;
+    return CURVES[or] || CURVES.ease;
+  }
+  function springOf(e) {
+    return e && Array.isArray(e.spring) && e.spring.length === 2 ? spring(e.spring[0], e.spring[1]) : null;
+  }
+  function easeCss(e, or) {
+    const s = springOf(e);
+    if (s) return s.css;
+    return `cubic-bezier(${curveOf(e, or).join(", ")})`;
+  }
+  function easeFn(e, or) {
+    const s = springOf(e);
+    return s ? s.at : bezier(curveOf(e, or));
+  }
+  function lasts(e, ms) {
+    const s = springOf(e);
+    return s ? s.ms : ms;
+  }
+
+  // A transform with every part, so two ease part by part (a wheel turning five times
+  // goes round five times) rather than as matrices. `extra` comes first: an entrance's or
+  // an exit's move, or a `layout` move from where it was.
+  function fullTransform(t, extra) {
+    t = t && typeof t === "object" ? t : {};
+    const n = (v, or) => (typeof v === "number" && isFinite(v) ? v : or);
+    const l = (v) => (typeof v === "string" && /%$/.test(v) ? v : n(v, 0) + "px");
+    const scale = Array.isArray(t.scale) ? t.scale : typeof t.scale === "number" ? [t.scale, t.scale] : [1, 1];
+    const skew = Array.isArray(t.skew) ? t.skew : [0, 0];
+    const e = extra || {};
+    return `translate(${n(e.x, 0)}px, ${n(e.y, 0)}px) rotate(${n(e.rotate, 0)}deg) scale(${n(e.scale, 1)}) translate(${l(t.tx)}, ${l(t.ty)}) translateZ(${n(t.tz, 0)}px) rotateX(${n(t.rx, 0)}deg) rotateY(${n(t.ry, 0)}deg) rotate(${n(t.rotate, 0)}deg) scale(${n(scale[0], 1)}, ${n(scale[1], 1)}) skew(${n(skew[0], 0)}deg, ${n(skew[1], 0)}deg)`;
+  }
+
+  // A transform `k` of the way from `a` to `b`, part by part.
+  function mixTf(a, b, k) {
+    a = a || {};
+    b = b || {};
+    const n = (v, or) => (typeof v === "number" && isFinite(v) ? v : or);
+    const pair = (v, or) => (Array.isArray(v) ? v : typeof v === "number" ? [v, v] : or);
+    const m = (x, y) => x + (y - x) * k;
+    const out = Object.assign({}, b);
+    for (const f of ["rotate", "rx", "ry", "tz"]) out[f] = m(n(a[f], 0), n(b[f], 0));
+    for (const f of ["tx", "ty"]) if (typeof a[f] !== "string" && typeof b[f] !== "string") out[f] = m(n(a[f], 0), n(b[f], 0));
+    const sa = pair(a.scale, [1, 1]), sb = pair(b.scale, [1, 1]);
+    out.scale = [m(sa[0], sb[0]), m(sa[1], sb[1])];
+    const ka = pair(a.skew, [0, 0]), kb = pair(b.skew, [0, 0]);
+    out.skew = [m(ka[0], kb[0]), m(ka[1], kb[1])];
+    return out;
+  }
+
+  // What a node's transition was doing: its transform now, `at` ms in.
+  function tfNow(run, at) {
+    if (!run) return null;
+    const p = (at - run.t0 - run.delay) / Math.max(1, run.ms);
+    if (p >= 1) return run.to;
+    return mixTf(run.from, run.to, p <= 0 ? 0 : run.ease(p));
   }
 
   // ---- Colours and lengths.
@@ -251,6 +451,7 @@
     if (typeof s.opacity === "number") put("opacity", s.opacity);
     const filters = [];
     if (typeof s.blur === "number") filters.push(`blur(${s.blur}px)`);
+    if (typeof s.hue === "number") filters.push(`hue-rotate(${s.hue}deg)`);
     if (s.filter && typeof s.filter === "object") {
       if (typeof s.filter.grayscale === "number") filters.push(`grayscale(${s.filter.grayscale})`);
       if (typeof s.filter.brightness === "number") filters.push(`brightness(${s.filter.brightness})`);
@@ -268,16 +469,24 @@
     if (s.tr && typeof s.tr === "object") {
       const props = { colors: "color, background-color, border-color, outline-color, fill, stroke, box-shadow", opacity: "opacity", transform: "transform", size: "width, height" };
       const list = (Array.isArray(s.tr.props) ? s.tr.props : ["colors"]).map((p) => props[p]).filter(Boolean).join(", ");
-      put("transition-property", list || "all");
-      put("transition-duration", (s.tr.ms || 150) + "ms");
-      put("transition-timing-function", EASE[s.tr.ease] || "ease");
-      put("transition-delay", (s.tr.delay || 0) + "ms");
+      if (list) {
+        put("transition-property", list);
+        put("transition-duration", lasts(s.tr.ease, typeof s.tr.ms === "number" ? s.tr.ms : 150) + "ms");
+        put("transition-timing-function", easeCss(s.tr.ease, "ease"));
+        put("transition-delay", (s.tr.delay || 0) + "ms");
+      }
     }
-    if (s.anim && typeof s.anim === "object" && s.anim.name) {
+    // With less motion, keyframes don't play: the node is as its style says.
+    if (s.anim && typeof s.anim === "object" && s.anim.name && !(cx && cx.still)) {
       const own = cx && cx.view && cx.view.keyframes && Object.prototype.hasOwnProperty.call(cx.view.keyframes, s.anim.name);
-      const name = own ? `weft-${cx.uid}-${clean(s.anim.name)}` : `weft-${clean(s.anim.name)}`;
-      const iter = s.anim.iter === "inf" ? "infinite" : typeof s.anim.iter === "number" ? s.anim.iter : 1;
-      put("animation", `${name} ${s.anim.ms || 1000}ms ${EASE[s.anim.ease] || "ease"} ${s.anim.delay || 0}ms ${iter} ${s.anim.dir || "normal"}`);
+      if (own || OWN[s.anim.name]) {
+        const name = own ? `weft-${cx.uid}-${clean(s.anim.name)}` : `weft-${clean(s.anim.name)}`;
+        const iter = s.anim.iter === "inf" ? "infinite" : typeof s.anim.iter === "number" ? s.anim.iter : 1;
+        put("animation", `${name} ${lasts(s.anim.ease, s.anim.ms || 1000)}ms ${easeCss(s.anim.ease, "ease")} ${s.anim.delay || 0}ms ${iter} ${s.anim.dir || "normal"} backwards`);
+        // Keyframes that ease a gradient stop by stop paint it from what they set.
+        const g = own && cx.gradients ? cx.gradients[s.anim.name] : null;
+        if (g) put("background-image", g);
+      }
     }
     if (typeof s.size === "number") put("font-size", s.size + "px");
     if (typeof s.weight === "number") put("font-weight", s.weight);
@@ -329,11 +538,32 @@
           else holds = false;
         }
         if (!holds) continue;
-        if (!st.length) Object.assign(base, n.v[k]);
-        else states.push([st, n.v[k]]);
+        if (!st.length) {
+          const tf = tfOver(base.tf, n.v[k].tf);
+          Object.assign(base, n.v[k]);
+          if (tf) base.tf = tf;
+        } else states.push([st, n.v[k]]);
       }
     }
-    return { base, states };
+    // A state's transform is over the box's own, and a press's over its hover's too (every
+    // hover that holds, `dark+hover` in the dark too, in order), as the desktop and the
+    // iPhone put them.
+    const hovers = states.filter(([st]) => st.length === 1 && st[0] === "hover");
+    const over = states.map(([st, s]) => {
+      if (!s || !s.tf) return [st, s];
+      let own = base.tf;
+      if (st.includes("pressed")) for (const [, h] of hovers) if (h !== s) own = tfOver(own, h.tf);
+      return [st, Object.assign({}, s, { tf: tfOver(own, s.tf) })];
+    });
+    return { base, states: over };
+  }
+
+  // A transform with the parts `over` gives over `own`'s, as Tailwind keeps a box's
+  // rotate, scale and translate apart: `rotate-12 hover:scale-110` keeps the turn.
+  function tfOver(own, over) {
+    if (!over || typeof over !== "object") return own;
+    if (!own || typeof own !== "object") return over;
+    return Object.assign({}, own, over);
   }
 
   function stateRules(n, states, cx) {
@@ -380,9 +610,20 @@
       el.setAttribute("role", "heading");
       el.setAttribute("aria-level", String(n.heading));
     }
+    if ((n.t === "input" || n.t === "select" || n.t === "toggle") && errorOf(n, cx)) {
+      el.setAttribute("data-invalid", "");
+      el.setAttribute("aria-invalid", "true");
+    }
     stateRules(n, states, cx);
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
+    if (n.drop && typeof n.drop === "object") {
+      if (typeof n.drop.group === "string") groupDrop(el, n);
+      else dropBox(el, n, cx);
+    }
+    if (n.sort && typeof n.sort === "object" && n.disabled !== true) sortable(el, n, cx);
+    if (n.drag && typeof n.drag === "object" && typeof n.drag.group === "string" && n.disabled !== true) draggable(el, n, cx);
+    if (n.menu && typeof n.menu === "object") menuOn(el, n, cx);
     if (Array.isArray(n.step) && n.t !== "input") el.setAttribute("data-weft-step", JSON.stringify(n.step));
     if (n.fx && typeof n.fx.sound === "string" && typeof cx.view.id === "string") {
       const name = n.fx.sound;
@@ -398,17 +639,67 @@
       cx.state.keyed[n.id] = n.keys;
     }
     if (typeof n.tip === "string" && n.tip) tipOn(el, n.tip, cx);
+    cx.present.add(String(n.id));
+    // An entrance, once each time the node comes into the tree: from its look to its own,
+    // after its delay. With less motion, only its fade.
     if (base.enter && typeof base.enter === "object" && !cx.state.entered.has(n.id)) {
       cx.state.entered.add(n.id);
       const e = base.enter;
-      const from = { opacity: typeof e.fade === "number" ? e.fade : 1, transform: `translate(${e.x || 0}px, ${e.y || 0}px) scale(${typeof e.scale === "number" ? e.scale : 1})` };
-      cx.after.push(() => el.animate && el.animate([from, { opacity: el.style.opacity || 1, transform: "none" }], { duration: e.ms || 200, easing: EASE[e.ease] || "ease-out" }));
+      const fade = typeof e.fade === "number" ? e.fade : 1;
+      const own = base.opacity === undefined ? 1 : +base.opacity;
+      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 200), easing: easeCss(e.ease, "out"), delay: (e.delay || 0) + (cx.ranks.get(n.id) || 0), fill: "backwards" };
+      cx.after.push(() => {
+        if (!el.animate) return;
+        if (cx.still) {
+          if (fade < 1) el.animate([{ opacity: fade * own }, { opacity: own }], timing);
+          return;
+        }
+        const ownFilter = el.style.filter || "";
+        el.animate(
+          [
+            { opacity: fade * own, transform: fullTransform(base.tf, { x: e.x, y: e.y, rotate: e.rotate, scale: e.scale }), filter: `${ownFilter} blur(${e.blur || 0}px)`.trim() },
+            { opacity: own, transform: fullTransform(base.tf), filter: `${ownFilter} blur(0px)`.trim() },
+          ],
+          timing,
+        );
+      });
+    }
+    // What its changes ease, and how it leaves, for the next drawing (`carry`).
+    if ((base.tr && typeof base.tr === "object") || (base.exit && typeof base.exit === "object")) el.__weft = { tr: base.tr, exit: base.exit, tf: base.tf || null, opacity: base.opacity };
+    if (base.anim && !cx.still && animates(cx.view, base.anim.name, "draw")) {
+      el.classList.add("weft-drawin");
+      cx.after.push(() => el.querySelectorAll("path").forEach((p) => p.setAttribute("pathLength", "1")));
     }
     return el;
   }
 
+  // Whether the keyframes `name` (the view's, or loom's own) animate `prop`.
+  function animates(view, name, prop) {
+    if (name === "draw") return prop === "draw";
+    const frames = view && view.keyframes && view.keyframes[name];
+    return Array.isArray(frames) && frames.some((f) => Array.isArray(f) && f[1] && typeof f[1] === "object" && prop in f[1]);
+  }
+
   function kids(n) {
     return Array.isArray(n.c) ? n.c : [];
+  }
+
+  // How long each node that enters now waits after its siblings that enter with it
+  // (`stagger`), in ms, by id: those that entered already don't count.
+  function staggered(n, entered, out) {
+    out = out || new Map();
+    if (!n || typeof n !== "object") return out;
+    let rank = 0;
+    for (const k of kids(n)) {
+      const e = k && k.s && k.s.enter;
+      if (e && typeof e === "object" && e.stagger > 0 && !entered.has(k.id)) {
+        out.set(k.id, rank * e.stagger);
+        rank++;
+      }
+      staggered(k, entered, out);
+    }
+    if (Array.isArray(n.rows)) for (const r of n.rows) for (const c of (r && r.cells) || []) for (const k of (c && c.c) || []) staggered(k, entered, out);
+    return out;
   }
 
   function box(n, s, cx) {
@@ -421,9 +712,13 @@
     if (n.form && typeof n.form === "object") {
       const fields = [];
       fieldsOf(n, fields);
-      inner = Object.assign({}, cx, { form: { press: n.form, fields } });
+      inner = Object.assign({}, cx, { form: { press: n.form, fields, node: n.id } });
     }
-    for (const k of kids(n)) el.appendChild(node(k, inner));
+    for (const k of kids(n)) {
+      el.appendChild(node(k, inner));
+      const line = errorLine(k, inner);
+      if (line) el.appendChild(line);
+    }
     return el;
   }
 
@@ -433,7 +728,10 @@
     for (const k of list) {
       if (!k || typeof k !== "object") continue;
       if ((k.t === "input" || k.t === "select" || k.t === "toggle") && typeof k.name === "string" && k.name) {
-        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.value === undefined || k.value === null ? "" : String(k.value) });
+        // A check list's value is a list, a radio's null until one's picked, a date
+        // range's {from, to}, and a file field's its files.
+        const kept = (k.t === "select" && (k.style === "checks" || k.style === "radio")) || (k.t === "input" && k.range === true);
+        out.push({ id: k.id, name: k.name, start: k.t === "toggle" ? k.value === true : k.kind === "checkbox" ? k.value === true || k.value === "true" : k.kind === "file" ? (Array.isArray(k.value) ? k.value : []) : kept ? (k.value === undefined ? null : k.value) : k.value === undefined || k.value === null ? "" : String(k.value) });
       }
       fieldsOf(k, out);
     }
@@ -625,14 +923,20 @@
     if (s.h === undefined && s.aspect === undefined) el.style.aspectRatio = `${Math.max(vb[2], 0.001)} / ${Math.max(vb[3], 0.001)}`;
     apply(el, decls(s, cx));
     if (s.r) el.style.overflow = "hidden";
-    el.appendChild(drawing(n.ops, vb, n.fit === "fill", cx));
+    if (Array.isArray(n.ops) && n.ops.some((o) => motionOf(o))) play(el, n, s, vb, cx);
+    else {
+      // Its groups that moved are gone: each starts again if it comes back.
+      if (cx.state.drawn) forgetGroups(cx.state.drawn, n.id, new Set());
+      el.appendChild(drawing(n.ops, vb, n.fit === "fill", cx));
+    }
     return el;
   }
 
   // A drawing's ops as SVG, its `vb` scaled into the box. A group or an op with effects
   // is drawn as one layer: blurred, over its shadow, mixed by its blend with what's in
-  // the drawing only.
-  function drawing(ops, vb, fill, cx) {
+  // the drawing only. With `els`, each op's element goes in it at the op's place (a
+  // group's outer one), for a moving drawing's next frames.
+  function drawing(ops, vb, fill, cx, els) {
     const svg = svgEl("svg", { viewBox: vb.join(" "), preserveAspectRatio: fill ? "none" : "xMidYMid meet", width: "100%", height: "100%" });
     svg.style.display = "block";
     svg.style.overflow = "visible";
@@ -645,6 +949,8 @@
     const ink = (p) => {
       if (typeof p === "string") return color(p) || "none";
       if (!p || typeof p !== "object") return "none";
+      // A colour a keyframe has eased to, as CSS already.
+      if (typeof p.mix === "string") return p.mix;
       const id = uid("g");
       let g;
       if (Array.isArray(p.linear) && p.linear.length === 4) {
@@ -691,24 +997,33 @@
     };
     const hasFx = (o) => (typeof o.blur === "number" && o.blur > 0) || !!(o.shadow && typeof o.shadow === "object") || (typeof o.blend === "string" && o.blend !== "normal");
     const n = (x) => (typeof x === "number" && isFinite(x) ? +x.toFixed(3) : 0);
-    for (const o of Array.isArray(ops) ? ops : []) {
+    for (const [i, o] of (Array.isArray(ops) ? ops : []).entries()) {
       if (!o || typeof o !== "object") continue;
       const at = stack[stack.length - 1];
       const alpha = typeof o.alpha === "number" ? o.alpha : null;
       if (o.op === "path") {
+        // A path whose stroke draws in (`draw`) has its stroke apart, cut to how much of
+        // it is drawn, in a group with its fill.
+        const apart = typeof o.draw === "number" && o.stroke !== undefined;
         const e = svgEl("path", { d: pathD(o.d) });
+        const s = apart ? svgEl("path", { d: pathD(trimmed(o.d, o.draw)) }) : e;
         e.style.fill = o.fill !== undefined ? ink(o.fill) : "none";
-        e.style.stroke = o.stroke !== undefined ? ink(o.stroke) : "none";
+        e.style.stroke = "none";
+        if (apart) s.style.fill = "none";
+        s.style.stroke = o.stroke !== undefined ? ink(o.stroke) : "none";
         if (o.stroke !== undefined) {
-          e.style.strokeWidth = String(typeof o.sw === "number" ? o.sw : 1);
-          if (o.cap) e.style.strokeLinecap = o.cap;
-          if (o.join) e.style.strokeLinejoin = o.join;
-          if (Array.isArray(o.dash) && o.dash.length) e.style.strokeDasharray = o.dash.join(" ");
+          s.style.strokeWidth = String(typeof o.sw === "number" ? o.sw : 1);
+          if (o.cap) s.style.strokeLinecap = o.cap;
+          if (o.join) s.style.strokeLinejoin = o.join;
+          if (Array.isArray(o.dash) && o.dash.length) s.style.strokeDasharray = o.dash.join(" ");
         }
         if (o.even) e.style.fillRule = "evenodd";
-        if (alpha !== null) e.style.opacity = String(alpha);
-        effects(o, e);
-        at.appendChild(e);
+        const el = apart ? svgEl("g") : e;
+        if (apart) el.append(e, s);
+        if (alpha !== null) el.style.opacity = String(alpha);
+        effects(o, el);
+        at.appendChild(el);
+        if (els) els[i] = el;
       } else if (o.op === "text") {
         const e = svgEl("text", { x: o.x || 0, y: o.y || 0 });
         e.textContent = String(o.text || "").replace(/\n/g, " ");
@@ -722,9 +1037,10 @@
         if (alpha !== null) e.style.opacity = String(alpha);
         effects(o, e);
         at.appendChild(e);
-      } else if (o.op === "image") {
-        if (typeof o.file !== "string") continue;
-        at.appendChild(svgEl("image", { href: fileSrc(o.file, cx), x: o.x || 0, y: o.y || 0, width: o.w || 0, height: o.h || 0, preserveAspectRatio: "xMidYMid slice" }));
+      } else if (o.op === "image" || o.op === "tiles") {
+        const e = drawnPicture(o, cx);
+        if (alpha !== null) e.style.opacity = String(alpha);
+        at.appendChild(e);
       } else if (o.op === "dots" || o.op === "rects") {
         // A path a colour: a batch's shapes of one colour are drawn together.
         const dots = o.op === "dots";
@@ -771,6 +1087,7 @@
         at.appendChild(e);
       } else if (o.op === "push") {
         const g = svgEl("g");
+        if (els) els[i] = g;
         if (Array.isArray(o.m) && o.m.length === 6) g.setAttribute("transform", `matrix(${o.m.join(" ")})`);
         if (alpha !== null) g.style.opacity = String(alpha);
         if (Array.isArray(o.clip)) {
@@ -796,6 +1113,522 @@
       }
     }
     return svg;
+  }
+
+  // The first `k` (0 to 1) of a path's length, as its stroke draws in: the whole pieces
+  // before the cut and the one it falls in cut there (de Casteljau's), each curve
+  // measured in 24 steps, as the apps cut it. A dash restarts at each subpath in SVG,
+  // so the path itself is cut.
+  function trimmed(d, k) {
+    if (!Array.isArray(d) || !(k < 1)) return d;
+    if (!(k > 0)) return [];
+    const STEPS = 24;
+    const point = (p0, s, t) => {
+      const r = 1 - t;
+      if (s[0] === "C") return [0, 1].map((j) => r * r * r * p0[j] + 3 * r * r * t * s[1 + j] + 3 * r * t * t * s[3 + j] + t * t * t * s[5 + j]);
+      if (s[0] === "Q") return [0, 1].map((j) => r * r * p0[j] + 2 * r * t * s[1 + j] + t * t * s[3 + j]);
+      return [0, 1].map((j) => p0[j] + (s[1 + j] - p0[j]) * t);
+    };
+    // Each piece as it's drawn, from where it starts, a closing Z as a line back.
+    const pieces = [];
+    let at = [0, 0], start = [0, 0];
+    for (const c of d) {
+      if (!Array.isArray(c)) continue;
+      const v = c.slice(1).map((x) => (typeof x === "number" && isFinite(x) ? x : 0));
+      if (c[0] === "M") {
+        at = start = [v[0], v[1]];
+        pieces.push({ s: ["M", v[0], v[1]] });
+        continue;
+      }
+      const s = c[0] === "Z" ? ["L", start[0], start[1]] : [c[0]].concat(v);
+      const lens = [];
+      let total = 0, prev = at;
+      for (let i = 1; i <= STEPS; i++) {
+        const p = point(at, s, i / STEPS);
+        total += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+        lens.push(total);
+        prev = p;
+      }
+      pieces.push({ p0: at, s, lens, len: total, closing: c[0] === "Z" });
+      at = c[0] === "Z" ? start : [v[v.length - 2], v[v.length - 1]];
+    }
+    let left = k * pieces.reduce((a, p) => a + (p.len || 0), 0);
+    const out = [];
+    for (const p of pieces) {
+      if (p.s[0] === "M") {
+        out.push(p.s);
+        continue;
+      }
+      if (left >= p.len) {
+        out.push(p.closing ? ["Z"] : p.s);
+        left -= p.len;
+        continue;
+      }
+      // Where along it the cut falls, between its steps.
+      let i = p.lens.findIndex((x) => x >= left);
+      if (i < 0) i = STEPS - 1;
+      const before = i ? p.lens[i - 1] : 0;
+      const t = (i + (p.lens[i] > before ? (left - before) / (p.lens[i] - before) : 0)) / STEPS;
+      const l = (a, b) => a + (b - a) * t;
+      const [x0, y0] = p.p0, s = p.s;
+      if (s[0] === "C") {
+        const a = [l(x0, s[1]), l(y0, s[2])], b = [l(s[1], s[3]), l(s[2], s[4])], c = [l(s[3], s[5]), l(s[4], s[6])];
+        const e = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], f = [b[0] + (c[0] - b[0]) * t, b[1] + (c[1] - b[1]) * t];
+        out.push(["C", a[0], a[1], e[0], e[1], e[0] + (f[0] - e[0]) * t, e[1] + (f[1] - e[1]) * t]);
+      } else if (s[0] === "Q") {
+        const a = [l(x0, s[1]), l(y0, s[2])], b = [l(s[1], s[3]), l(s[2], s[4])];
+        out.push(["Q", a[0], a[1], a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      } else out.push(["L", l(x0, s[1]), l(y0, s[2])]);
+      break;
+    }
+    return out;
+  }
+
+  // --- Motion inside drawings (docs/weft-ir.md, "Drawings") ---
+  // A drawing whose groups move is drawn again each frame, as the apps draw it: each
+  // group's animation, entrance and transition worked out, its matrix and alpha
+  // changed, and the shapes, colours and drawn part of the paths in it from its
+  // keyframes. One with a group that turns in 3D is projected into its plane, each
+  // point through the 4 × 4 matrices of the groups it's in.
+
+  const BEZ = { linear: [0, 0, 1, 1], in: [0.42, 0, 1, 1], out: [0, 0, 0.58, 1], "in-out": [0.42, 0, 0.58, 1], spring: [0.34, 1.56, 0.64, 1], ease: [0.25, 0.1, 0.25, 1] };
+  const bez = (v, or) => (typeof v === "string" && (BEZ[v] || BEZ[v.replace(/^ease-/, "")])) || or;
+  const num = (v) => (typeof v === "number" && isFinite(v) ? v : undefined);
+  const pair = (v) => (num(v) !== undefined ? [v, v] : Array.isArray(v) && v.length === 2 && v.every((x) => num(x) !== undefined) ? v : undefined);
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const lerp2 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+  // How far an easing (cubic-bezier's four numbers) has got at `t`.
+  function eased(e, t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const [x1, y1, x2, y2] = e;
+    if (x1 === 0 && y1 === 0 && x2 === 1 && y2 === 1) return t;
+    const curve = (a, b, s) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+    let s = t;
+    for (let i = 0; i < 8; i++) {
+      const x = curve(x1, x2, s) - t;
+      if (Math.abs(x) < 1e-5) return curve(y1, y2, s);
+      const dx = 3 * (1 - s) * (1 - s) * x1 + 6 * (1 - s) * s * (x2 - x1) + 3 * s * s * (1 - x2);
+      if (Math.abs(dx) < 1e-6) break;
+      s -= x / dx;
+    }
+    let lo = 0, hi = 1;
+    s = t;
+    for (let i = 0; i < 30; i++) {
+      const x = curve(x1, x2, s);
+      if (Math.abs(x - t) < 1e-5) break;
+      if (x < t) lo = s;
+      else hi = s;
+      s = (lo + hi) / 2;
+    }
+    return curve(y1, y2, s);
+  }
+
+  // A keyframe as a drawing's groups and paths read it.
+  function keyOf(f) {
+    if (!Array.isArray(f) || num(f[0]) === undefined) return null;
+    const s = f[1] && typeof f[1] === "object" ? f[1] : {};
+    const tf = s.tf && typeof s.tf === "object" ? s.tf : {};
+    const get = (k) => (tf[k] !== undefined ? tf[k] : s[k]);
+    return {
+      at: clamp01(f[0]),
+      opacity: num(s.opacity),
+      tx: num(get("tx")),
+      ty: num(get("ty")),
+      rotate: num(get("rotate")),
+      scale: pair(get("scale")),
+      skew: pair(get("skew")),
+      rx: num(get("rx")),
+      ry: num(get("ry")),
+      tz: num(get("tz")),
+      draw: num(s.draw) === undefined ? undefined : clamp01(s.draw),
+      d: Array.isArray(s.d) ? s.d : undefined,
+      fill: typeof s.fill === "string" ? s.fill : undefined,
+      stroke: typeof s.stroke === "string" ? s.stroke : undefined,
+    };
+  }
+  const keysOf = (frames) => frames.map(keyOf).filter(Boolean).sort((a, b) => a.at - b.at);
+
+  // loom's own animations, as a drawing's groups play them.
+  const OWN_KEYS = {
+    spin: keysOf([[1, { rotate: 360 }]]),
+    "spin-slow": keysOf([[1, { rotate: 360 }]]),
+    pulse: keysOf([[0.5, { opacity: 0.5 }]]),
+    ping: keysOf([[0.75, { scale: 2, opacity: 0 }], [1, { scale: 2, opacity: 0 }]]),
+    shimmer: keysOf([[0, { opacity: 1 }], [0.5, { opacity: 0.55 }], [1, { opacity: 1 }]]),
+    pop: keysOf([[0, { opacity: 0, scale: 0.5 }], [1, { opacity: 1, scale: 1 }]]),
+    float: keysOf([[0, { ty: 0 }], [0.5, { ty: -6 }], [1, { ty: 0 }]]),
+    wiggle: keysOf([[0, { rotate: -3 }], [0.5, { rotate: 3 }], [1, { rotate: -3 }]]),
+    shake: keysOf([0, -4, 4, -4, 4, 0].map((x, i) => [i / 5, { tx: x }])),
+    twinkle: keysOf([[0, { opacity: 1, scale: 1 }], [0.5, { opacity: 0.35, scale: 0.85 }], [1, { opacity: 1, scale: 1 }]]),
+    draw: keysOf([[0, { draw: 0 }], [1, { draw: 1 }]]),
+  };
+
+  // A property through keyframes at `p`: from frame to frame, eased as the animation
+  // is, with `own` at the start and end where no frame says it. Undefined when none does.
+  function along(keys, get, own, p, e, mix) {
+    const pts = [];
+    for (const k of keys) {
+      const v = get(k);
+      if (v !== undefined) pts.push([k.at, v]);
+    }
+    if (!pts.length) return undefined;
+    if (own !== undefined) {
+      if (pts[0][0] > 0) pts.unshift([0, own]);
+      if (pts[pts.length - 1][0] < 1) pts.push([1, own]);
+    }
+    if (p <= pts[0][0]) return pts[0][1];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [aAt, a] = pts[i], [bAt, b] = pts[i + 1];
+      if (p <= bAt) return mix(a, b, eased(e, bAt > aAt ? (p - aAt) / (bAt - aAt) : 1));
+    }
+    return pts[pts.length - 1][1];
+  }
+
+  function tfOf(t) {
+    t = t && typeof t === "object" ? t : {};
+    const or = (v, d) => (num(v) === undefined ? d : v);
+    return { tx: or(t.tx, 0), ty: or(t.ty, 0), rotate: or(t.rotate, 0), scale: pair(t.scale) || [1, 1], skew: pair(t.skew) || [0, 0], rx: or(t.rx, 0), ry: or(t.ry, 0), tz: or(t.tz, 0), persp: Math.max(0, or(t.persp, 0)), backface: t.backface !== false };
+  }
+
+  function tfMix(a, b, k) {
+    const near = (d) => (d > 0 ? 1 / d : 0);
+    const n = lerp(near(a.persp), near(b.persp), k);
+    return { tx: lerp(a.tx, b.tx, k), ty: lerp(a.ty, b.ty, k), rotate: lerp(a.rotate, b.rotate, k), scale: lerp2(a.scale, b.scale, k), skew: lerp2(a.skew, b.skew, k), rx: lerp(a.rx, b.rx, k), ry: lerp(a.ry, b.ry, k), tz: lerp(a.tz, b.tz, k), persp: n > 0 ? 1 / n : 0, backface: b.backface };
+  }
+
+  // What moves a group: its id, animation, entrance, transition, transform and origin.
+  const MOTIONS = new WeakMap();
+  function motionOf(o) {
+    if (!o || o.op !== "push") return null;
+    if (MOTIONS.has(o)) return MOTIONS.get(o);
+    const ob = (v) => (v && typeof v === "object" ? v : null);
+    const a = ob(o.anim) && typeof o.anim.name === "string" ? o.anim : null;
+    const en = ob(o.enter), tr = ob(o.tr), t = ob(o.tf);
+    const or = (v, d) => (num(v) === undefined ? d : v);
+    const m = !a && !en && !tr && !t ? null : {
+      id: String(o.id || ""),
+      anim: a && { name: a.name, ms: Math.max(0, or(a.ms, 1000)), ease: bez(a.ease, BEZ.ease), delay: or(a.delay, 0), iter: a.iter === "inf" ? Infinity : Math.max(0, or(a.iter, 1)), dir: String(a.dir || "") },
+      enter: en && { fade: clamp01(or(en.fade, 1)), x: or(en.x, 0), y: or(en.y, 0), scale: or(en.scale, 1), rotate: or(en.rotate, 0), ms: Math.max(0, or(en.ms, 200)), delay: Math.max(0, or(en.delay, 0)), ease: bez(en.ease, BEZ.out) },
+      tr: tr && { ms: Math.max(0, or(tr.ms, 150)), ease: bez(tr.ease, BEZ.ease), delay: Math.max(0, or(tr.delay, 0)) },
+      tf: tfOf(t),
+      origin: pair(o.origin) || [0, 0],
+    };
+    MOTIONS.set(o, m);
+    return m;
+  }
+
+  // Where an animation is `ms` after it started, 0 to 1, or null before and after.
+  function phase(a, ms) {
+    const t = ms - a.delay;
+    if (t < 0 || a.ms <= 0) return null;
+    const n = t / a.ms;
+    if (n >= a.iter) return null;
+    const f = n - Math.floor(n), odd = Math.floor(n) % 2 === 1;
+    return a.dir === "reverse" || (a.dir === "alternate" && odd) || (a.dir === "alternate-reverse" && !odd) ? 1 - f : f;
+  }
+
+  // A moving group at this frame: its transform, alpha and where its keyframes are.
+  function groupNow(m, keyframes, c, still, moved) {
+    let tf = Object.assign({}, m.tf), alpha = 1, keys = null;
+    if (still) return { tf, alpha, keys };
+    if (m.tr && c.from && c.from[1] < 1) {
+      moved();
+      tf = tfMix(c.from[0], m.tf, eased(m.tr.ease, c.from[1]));
+    }
+    const a = m.anim;
+    const list = a ? keyframes[a.name] || OWN_KEYS[a.name] || [] : [];
+    if (list.length) {
+      if (a.iter === Infinity || c.anim - a.delay < a.ms * a.iter) moved();
+      const p = phase(a, c.anim);
+      if (p !== null) {
+        const e = a.ease, own = tf;
+        const one = (k) => {
+          const v = along(list, (x) => x[k], own[k], p, e, lerp);
+          return v === undefined ? own[k] : v;
+        };
+        const two = (k) => along(list, (x) => x[k], own[k], p, e, lerp2) || own[k];
+        const opacity = along(list, (x) => x.opacity, 1, p, e, lerp);
+        alpha = opacity === undefined ? 1 : opacity;
+        tf = Object.assign({}, own, { tx: one("tx"), ty: one("ty"), rotate: one("rotate"), rx: one("rx"), ry: one("ry"), tz: one("tz"), scale: two("scale"), skew: two("skew") });
+        keys = [list, p, e];
+      }
+    }
+    if (m.enter) {
+      // From its entrance's look, held there through its delay.
+      const { ms, delay } = m.enter;
+      const raw = ms <= 0 ? (c.enter < delay ? -1 : 1) : (c.enter - delay) / ms;
+      if (raw < 1) {
+        moved();
+        const k = eased(m.enter.ease, Math.max(0, raw)), s = lerp(m.enter.scale, 1, k);
+        alpha *= lerp(m.enter.fade, 1, k);
+        tf = Object.assign({}, tf, { tx: tf.tx + (1 - k) * m.enter.x, ty: tf.ty + (1 - k) * m.enter.y, rotate: tf.rotate + (1 - k) * m.enter.rotate, scale: [tf.scale[0] * s, tf.scale[1] * s] });
+      }
+    }
+    return { tf, alpha, keys };
+  }
+
+  // 4 × 4 matrices, row by row, as the apps have them.
+  const M4 = () => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+  const m4mul = (a, b) => a.map((row) => [0, 1, 2, 3].map((c) => row[0] * b[0][c] + row[1] * b[1][c] + row[2] * b[2][c] + row[3] * b[3][c]));
+  function m4move(x, y, z) {
+    const m = M4();
+    m[0][3] = x;
+    m[1][3] = y;
+    m[2][3] = z;
+    return m;
+  }
+  // A turn about x, y or z (0, 1, 2) as CSS's rotateX, rotateY and rotate.
+  function m4turn(axis, deg) {
+    const r = (deg * Math.PI) / 180, [a, b] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
+    const m = M4();
+    m[a][a] = Math.cos(r);
+    m[a][b] = -Math.sin(r);
+    m[b][a] = Math.sin(r);
+    m[b][b] = Math.cos(r);
+    return m;
+  }
+  // A group's own transform about `o`: moved, turned about x, y, then in the plane,
+  // scaled and skewed, as a box's is.
+  function turned(tf, o) {
+    const skew = M4(), scaled = M4();
+    skew[0][1] = Math.tan((tf.skew[0] * Math.PI) / 180);
+    skew[1][0] = Math.tan((tf.skew[1] * Math.PI) / 180);
+    scaled[0][0] = tf.scale[0];
+    scaled[1][1] = tf.scale[1];
+    return [m4move(o[0] + tf.tx, o[1] + tf.ty, tf.tz), m4turn(0, tf.rx), m4turn(1, tf.ry), m4turn(2, tf.rotate), scaled, skew, m4move(-o[0], -o[1], 0)].reduce(m4mul, M4());
+  }
+  const deepen = (m) => [[m[0], m[2], 0, m[4]], [m[1], m[3], 0, m[5]], [0, 0, 1, 0], [0, 0, 0, 1]];
+  const flatten = (m) => [m[0][0], m[1][0], m[0][1], m[1][1], m[0][3], m[1][3]];
+  const times = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  // Seen from `d` units in front of `eye`, as CSS's perspective.
+  function seenFrom(d, eye) {
+    const p = M4();
+    p[3][2] = -1 / d;
+    return m4mul(m4mul(m4move(eye[0], eye[1], 0), p), m4move(-eye[0], -eye[1], 0));
+  }
+  function project(m, x, y) {
+    const w = Math.max(0.01, m[3][0] * x + m[3][1] * y + m[3][3]);
+    return [(m[0][0] * x + m[0][1] * y + m[0][3]) / w, (m[1][0] * x + m[1][1] * y + m[1][3]) / w];
+  }
+  function facing(m, o) {
+    const a = project(m, o[0], o[1]), b = project(m, o[0] + 1, o[1]), c = project(m, o[0], o[1] + 1);
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  }
+  // How much `m` scales lengths near (x, y), as much as it does either way.
+  function spreadAt(m, x, y) {
+    const a = project(m, x, y), b = project(m, x + 1, y), c = project(m, x, y + 1);
+    return Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(c[0] - a[0], c[1] - a[1]));
+  }
+  const projectD = (d, m) => d.map((c) => (Array.isArray(c) && c[0] !== "Z" ? [c[0]].concat(...Array.from({ length: (c.length - 1) >> 1 }, (_, i) => project(m, c[1 + 2 * i], c[2 + 2 * i]))) : c));
+
+  // Two paths of the same commands `k` of the way from `a` to `b`.
+  function blendD(a, b, k) {
+    const same = a.length === b.length && a.every((c, i) => Array.isArray(c) && Array.isArray(b[i]) && c[0] === b[i][0] && c.length === b[i].length);
+    if (!same) return k < 0.5 ? a : b;
+    return a.map((c, i) => [c[0]].concat(c.slice(1).map((x, j) => lerp(x, b[i][j + 1], k))));
+  }
+
+  // A path through the animations of the groups it's in, the nearest first.
+  function keyedPath(o, levels) {
+    let d, draw, fill, stroke;
+    const paint = (keys, get, own, p, e) => {
+      if (!keys.some((k) => get(k) !== undefined)) return undefined;
+      const css = (c) => color(c) || "transparent";
+      const mixed = along(keys, (k) => (get(k) === undefined ? undefined : css(get(k))), typeof own === "string" ? css(own) : "transparent", p, e, (a, b, k) => (k <= 0 ? a : k >= 1 ? b : `color-mix(in srgb, ${a} ${+((1 - k) * 100).toFixed(2)}%, ${b})`));
+      return { mix: mixed };
+    };
+    for (let i = levels.length - 1; i >= 0; i--) {
+      if (!levels[i].keys) continue;
+      const [keys, p, e] = levels[i].keys;
+      if (d === undefined && Array.isArray(o.d)) d = along(keys, (k) => k.d, o.d, p, e, blendD);
+      if (draw === undefined) draw = along(keys, (k) => k.draw, typeof o.draw === "number" ? o.draw : 1, p, e, lerp);
+      if (fill === undefined) fill = paint(keys, (k) => k.fill, o.fill, p, e);
+      if (stroke === undefined) stroke = paint(keys, (k) => k.stroke, o.stroke, p, e);
+    }
+    if (d === undefined && draw === undefined && fill === undefined && stroke === undefined) return o;
+    const out = Object.assign({}, o);
+    if (d !== undefined) out.d = d;
+    if (draw !== undefined) out.draw = draw;
+    if (fill !== undefined) out.fill = fill;
+    if (stroke !== undefined) out.stroke = stroke;
+    return out;
+  }
+
+  // An op in a group's plane as it shows in the drawing's, through `m`.
+  function projected(o, m) {
+    const fx = { blur: o.blur, shadow: o.shadow, blend: o.blend, alpha: o.alpha };
+    const shape = (d, fill) => Object.assign({ op: "path", d: projectD(d, m), fill }, fx);
+    const box = (x, y, w, h) => {
+      const pts = [project(m, x, y), project(m, x + w, y), project(m, x, y + h), project(m, x + w, y + h)];
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    };
+    const fills = Array.isArray(o.fills) ? o.fills : [];
+    const inkAt = (i) => (fills.length ? fills[Math.min(i, fills.length - 1)] : o.fill !== undefined ? o.fill : "current");
+    const list = (v, per) => (Array.isArray(v) ? v : []).map((x) => num(x) || 0).reduce((out, x, i) => (i % per ? out[out.length - 1].push(x) : out.push([x]), out), []).filter((c) => c.length === per);
+    if (o.op === "path") {
+      const first = Array.isArray(o.d) && Array.isArray(o.d[0]) && o.d[0][0] === "M" ? o.d[0] : null;
+      const k = first ? spreadAt(m, first[1], first[2]) : 1;
+      return [Object.assign({}, o, { d: projectD(Array.isArray(o.d) ? o.d : [], m), sw: (typeof o.sw === "number" ? o.sw : 1) * k, dash: Array.isArray(o.dash) ? o.dash.map((x) => x * k) : o.dash })];
+    }
+    if (o.op === "text") {
+      const [x, y] = project(m, o.x || 0, o.y || 0);
+      return [Object.assign({}, o, { x, y, size: (typeof o.size === "number" ? o.size : 12) * spreadAt(m, o.x || 0, o.y || 0) })];
+    }
+    if (o.op === "dots") {
+      return list(o.xyr, 3).map(([cx, cy, r], i) => {
+        const k = 0.5522848 * r;
+        return shape([["M", cx + r, cy], ["C", cx + r, cy + k, cx + k, cy + r, cx, cy + r], ["C", cx - k, cy + r, cx - r, cy + k, cx - r, cy], ["C", cx - r, cy - k, cx - k, cy - r, cx, cy - r], ["C", cx + k, cy - r, cx + r, cy - k, cx + r, cy], ["Z"]], inkAt(i));
+      });
+    }
+    if (o.op === "rects") return list(o.xywh, 4).map(([x, y, w, h], i) => shape([["M", x, y], ["L", x + w, y], ["L", x + w, y + h], ["L", x, y + h], ["Z"]], inkAt(i)));
+    if (o.op === "image" || o.op === "pixels" || o.op === "tiles") return [Object.assign({}, o, box(o.x || 0, o.y || 0, o.w || 0, o.h || 0))];
+    return [o];
+  }
+
+  // A drawing's ops at one frame. `keyframes` are the view's, parsed; `persp` the
+  // drawing's own perspective, the eye over `eye`; `still` holds everything as its
+  // style says; `clock` says how far along each moving group is.
+  function motionFrame(ops, keyframes, persp, eye, still, clock) {
+    let moving = false, deep = false;
+    const moved = () => (moving = true);
+    const nows = [];
+    for (const o of ops) {
+      if (!o || o.op !== "push") continue;
+      const m = motionOf(o), n = m ? groupNow(m, keyframes, clock(m), still, moved) : null;
+      if (n) deep = deep || n.tf.rx !== 0 || n.tf.ry !== 0 || n.tf.tz !== 0 || n.tf.persp > 0;
+      nows.push([m, n]);
+    }
+    const out = [];
+    const levels = [{ keys: null, m: M4(), flat: [1, 0, 0, 1, 0, 0], gives: persp > 0 ? [persp, eye] : null, hidden: false }];
+    let pushes = 0;
+    for (const o of ops) {
+      if (!o || typeof o !== "object") continue;
+      const top = levels[levels.length - 1];
+      if (o.op === "push") {
+        const [mo, n] = nows[pushes++] || [null, null];
+        const tf = n ? n.tf : tfOf(null), org = n ? mo.origin : [0, 0];
+        const m6 = Array.isArray(o.m) && o.m.length === 6 ? o.m : [1, 0, 0, 1, 0, 0];
+        const own = m4mul(deepen(m6), turned(tf, org));
+        const seenIn = top.gives ? m4mul(top.m, seenFrom(top.gives[0], top.gives[1])) : top.m;
+        const flat = times(top.flat, times(m6, flatten(turned(Object.assign({}, tf, { rx: 0, ry: 0, tz: 0 }), org))));
+        const whole = m4mul(seenIn, own);
+        const away = !tf.backface && facing(whole, org) * (flat[0] * flat[3] - flat[1] * flat[2]) < 0;
+        levels.push({ keys: n ? n.keys : null, m: whole, flat, gives: tf.persp > 0 ? [tf.persp, org] : null, hidden: top.hidden || away });
+        if (top.hidden || away) continue;
+        const p = Object.assign({}, o, { m: deep ? [1, 0, 0, 1, 0, 0] : flatten(own).map((x) => +x.toFixed(5)) });
+        // In 3D its clip, in the group's plane, is projected as what's in it is.
+        if (deep && Array.isArray(o.clip)) p.clip = projectD(o.clip, whole);
+        const alpha = (typeof o.alpha === "number" ? o.alpha : 1) * (n ? n.alpha : 1);
+        if (alpha < 1) p.alpha = alpha;
+        else delete p.alpha;
+        out.push(p);
+      } else if (o.op === "pop") {
+        if (levels.length > 1 && !levels.pop().hidden) out.push(o);
+      } else if (!top.hidden) {
+        const k = o.op === "path" ? keyedPath(o, levels) : o;
+        if (deep) out.push(...projected(k, top.m));
+        else out.push(k);
+      }
+    }
+    return { ops: out, moving };
+  }
+
+  // Forgets the clocks of drawing `node`'s groups (`{node}#{group}`, and
+  // `{node}#{group}/{animation}`) but those in `seen`.
+  function forgetGroups(mem, node, seen) {
+    for (const map of [mem.started, mem.entered, mem.eased]) {
+      for (const k of [...map.keys()]) if (k.startsWith(`${node}#`) && !seen.has(k)) map.delete(k);
+    }
+  }
+
+  // A moving drawing in `el`, drawn again each frame while it moves and is on the page:
+  // in place while its ops are the same kinds as the last frame's, afresh when not.
+  function play(el, n, s, vb, cx) {
+    if (!cx.drawKeys) {
+      cx.drawKeys = {};
+      for (const [name, frames] of Object.entries(cx.view.keyframes && typeof cx.view.keyframes === "object" ? cx.view.keyframes : {})) {
+        if (Array.isArray(frames)) cx.drawKeys[name] = keysOf(frames);
+      }
+    }
+    const mem = cx.state.drawn || (cx.state.drawn = { started: new Map(), entered: new Map(), eased: new Map() });
+    const persp = s.tf && num(s.tf.persp) !== undefined ? Math.max(0, s.tf.persp) : 0;
+    const eye = [vb[0] + vb[2] / 2, vb[1] + vb[3] / 2];
+    const since = (map, key, t, seen) => {
+      seen.add(key);
+      if (!map.has(key)) map.set(key, t);
+      return t - map.get(key);
+    };
+    // `seen` gathers the clocks this frame asks for: the rest of this drawing's are
+    // its groups' that have gone, forgotten after it.
+    const clockAt = (t, seen) => (m) => {
+      const key = `${n.id}#${m.id}`;
+      let from = null;
+      if (m.tr) {
+        seen.add(key);
+        let e = mem.eased.get(key);
+        if (!e) mem.eased.set(key, (e = { to: m.tf, from: m.tf, at: null }));
+        const k = (at) => (at !== null && m.tr.ms > 0 ? clamp01((t - at - m.tr.delay) / m.tr.ms) : 1);
+        if (JSON.stringify(e.to) !== JSON.stringify(m.tf)) {
+          // From where it shows now, partway through the last one.
+          const shown = tfMix(e.from, e.to, eased(m.tr.ease, k(e.at)));
+          Object.assign(e, { to: m.tf, from: shown, at: t });
+        }
+        from = [e.from, k(e.at)];
+      }
+      return { anim: m.anim ? since(mem.started, `${key}/${m.anim.name}`, t, seen) : 0, enter: m.enter ? since(mem.entered, key, t, seen) : 0, from };
+    };
+    // A path whose stroke draws in has it apart (`drawing`), so one that starts or
+    // stops drawing in is drawn afresh.
+    const apart = (o) => o.op === "path" && typeof o.draw === "number" && o.stroke !== undefined;
+    let last = null, els = [];
+    const paint = (t) => {
+      const seen = new Set();
+      const f = motionFrame(n.ops, cx.drawKeys, persp, eye, still(), clockAt(t, seen));
+      forgetGroups(mem, n.id, seen);
+      const same = last && last.length === f.ops.length && f.ops.every((o, i) => o.op === last[i].op && apart(o) === apart(last[i]) && (o.op === "path" || o.op === "push" || o.op === "pop" || o === last[i]));
+      if (!same) {
+        els = [];
+        el.replaceChildren(drawing(f.ops, vb, n.fit === "fill", cx, els));
+      } else {
+        f.ops.forEach((o, i) => {
+          const e = els[i];
+          if (!e) return;
+          e.style.opacity = typeof o.alpha === "number" ? String(o.alpha) : "";
+          if (o.op === "push") {
+            e.setAttribute("transform", `matrix(${o.m.join(" ")})`);
+            // Its clip, which moves with it in 3D.
+            const ref = Array.isArray(o.clip) && /url\(#([^)]+)\)/.exec(e.getAttribute("clip-path") || "");
+            const c = ref && el.querySelector(`clipPath[id="${ref[1]}"] path`);
+            if (c) c.setAttribute("d", pathD(o.clip));
+          }
+          if (o.op !== "path") return;
+          // A path drawing in is its fill and its stroke apart, in a group.
+          const apart = e.tagName === "g", f = apart ? e.firstChild : e, st = apart ? e.lastChild : e;
+          f.setAttribute("d", pathD(o.d));
+          // Its colours as eased, or its own again once they aren't; a gradient
+          // doesn't ease, so it stays as it was drawn.
+          const plain = (p) => (typeof p === "string" ? color(p) || "none" : p && typeof p.mix === "string" ? p.mix : null);
+          const fill = o.fill === undefined ? "none" : plain(o.fill);
+          if (fill !== null) f.style.fill = fill;
+          if (o.stroke === undefined) return;
+          const stroke = plain(o.stroke);
+          if (stroke !== null) st.style.stroke = stroke;
+          st.style.strokeWidth = String(typeof o.sw === "number" ? o.sw : 1);
+          if (Array.isArray(o.dash) && o.dash.length) st.style.strokeDasharray = o.dash.join(" ");
+          if (apart) st.setAttribute("d", pathD(typeof o.draw === "number" ? trimmed(o.d, o.draw) : o.d));
+        });
+      }
+      last = f.ops;
+      return f.moving;
+    };
+    const go = (t) => {
+      if (el.isConnected && paint(t)) requestAnimationFrame(go);
+    };
+    if (paint(performance.now()) && !still()) requestAnimationFrame(go);
   }
 
   // A conic gradient, which SVG hasn't got: a pattern of thin wedges about its middle,
@@ -910,6 +1743,114 @@
     return g;
   }
 
+  // The pictures drawings draw from, by where they're drawn from, once loaded: a
+  // sprite sheet or a tile set is read once however often a script draws it.
+  const sheets = new Map();
+  function sheet(href, then) {
+    let s = sheets.get(href);
+    if (!s) {
+      if (sheets.size > 64) sheets.clear();
+      const im = new Image();
+      s = { im, ready: false, waiting: [] };
+      sheets.set(href, s);
+      im.onload = () => {
+        s.ready = true;
+        for (const f of s.waiting.splice(0)) f(im);
+      };
+      im.onerror = () => sheets.delete(href);
+      im.src = href;
+    }
+    if (s.ready) then(s.im);
+    else s.waiting.push(then);
+  }
+  // A tile map drawn at its tiles' own pixels, by what it draws, kept for the next
+  // drawing of the same map.
+  const maps = new Map();
+
+  // A drawing's picture, an `image` or `tiles` op: one of the person's files, or one
+  // by its address before the instance has kept it. One that isn't here draws
+  // nothing, and says which and why for the lint.
+  function drawnPicture(o, cx) {
+    const href = !o.missing && typeof o.file === "string" && /^[0-9a-f]{16,}$/i.test(o.file) ? fileSrc(o.file, cx) : !o.missing && typeof o.url === "string" && /^https:\/\//i.test(o.url) ? o.url : null;
+    const box = { x: o.x || 0, y: o.y || 0, width: Math.max(0, o.w || 0), height: Math.max(0, o.h || 0) };
+    if (!href) {
+      const g = svgEl("g");
+      g.setAttribute("data-weft-missing", (o.missing && o.missing.why) || "it hadn't been kept yet when the view was drawn");
+      g.setAttribute("data-weft-src", (o.missing && o.missing.src) || (o.file ? "loom:file/" + o.file : o.url || ""));
+      g.setAttribute("data-weft-in", "canvas");
+      return g;
+    }
+    if (o.op === "tiles") {
+      const cols = o.cols | 0, rows = o.rows | 0, tw = o.tw || 0, th = o.th || 0;
+      const cells = Array.isArray(o.cells) ? o.cells : [];
+      const e = svgEl("image", { ...box, preserveAspectRatio: "none" });
+      e.style.imageRendering = o.smooth ? "auto" : "pixelated";
+      if (cols < 1 || rows < 1 || cols > 256 || rows > 256 || tw <= 0 || th <= 0) return e;
+      const key = JSON.stringify([href, tw, th, cols, rows, !!o.smooth, cells]);
+      const had = maps.get(key);
+      if (had) {
+        e.setAttribute("href", had);
+        return e;
+      }
+      sheet(href, (im) => {
+        const across = Math.floor(im.naturalWidth / tw), down = Math.floor(im.naturalHeight / th);
+        // At the tiles' own pixels, no more than 4,096 a side.
+        const k = Math.min(1, 4096 / (cols * tw), 4096 / (rows * th));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(cols * tw * k));
+        c.height = Math.max(1, Math.round(rows * th * k));
+        const g = c.getContext("2d");
+        if (!g || across < 1) return;
+        g.imageSmoothingEnabled = !!o.smooth;
+        for (let i = 0; i < cols * rows; i++) {
+          const t = cells[i];
+          if (typeof t !== "number" || t < 0) continue;
+          const sx = (t % across) * tw, sy = Math.floor(t / across) * th;
+          if (Math.floor(t / across) >= down) continue;
+          const x = Math.round((i % cols) * tw * k), y = Math.round(Math.floor(i / cols) * th * k);
+          const x2 = Math.round(((i % cols) + 1) * tw * k), y2 = Math.round((Math.floor(i / cols) + 1) * th * k);
+          g.drawImage(im, sx, sy, tw, th, x, y, x2 - x, y2 - y);
+        }
+        const url = c.toDataURL("image/png");
+        if (maps.size > 16) maps.delete(maps.keys().next().value);
+        maps.set(key, url);
+        e.setAttribute("href", url);
+      });
+      return e;
+    }
+    // An image: part of its picture stretched over its box, or the whole cut to fill it.
+    const sharp = o.smooth === false ? "pixelated" : "auto";
+    let e;
+    if (Array.isArray(o.src) && o.src.length === 4) {
+      const [sx, sy, sw, sh] = o.src;
+      e = svgEl("svg", { ...box, viewBox: `${sx} ${sy} ${Math.max(sw, 0.001)} ${Math.max(sh, 0.001)}`, preserveAspectRatio: "none" });
+      e.style.overflow = "hidden";
+      const im = svgEl("image", { href, x: 0, y: 0 });
+      im.style.imageRendering = sharp;
+      // At its own size, which the instance says of one it kept, or once it's loaded.
+      if (o.iw > 0 && o.ih > 0) {
+        im.setAttribute("width", o.iw);
+        im.setAttribute("height", o.ih);
+      } else {
+        sheet(href, (p) => {
+          im.setAttribute("width", p.naturalWidth);
+          im.setAttribute("height", p.naturalHeight);
+        });
+      }
+      e.appendChild(im);
+    } else {
+      e = svgEl("image", { href, ...box, preserveAspectRatio: "xMidYMid slice" });
+      e.style.imageRendering = sharp;
+    }
+    if (o.flip === "x" || o.flip === "y" || o.flip === "xy") {
+      const fx = o.flip.includes("x"), fy = o.flip.includes("y");
+      const g = svgEl("g", { transform: `matrix(${fx ? -1 : 1} 0 0 ${fy ? -1 : 1} ${fx ? 2 * box.x + box.width : 0} ${fy ? 2 * box.y + box.height : 0})` });
+      g.appendChild(e);
+      return g;
+    }
+    return e;
+  }
+
   function pathD(d) {
     if (!Array.isArray(d)) return "";
     const n = (x) => (typeof x === "number" && isFinite(x) ? +x.toFixed(3) : 0);
@@ -932,10 +1873,14 @@
     apply(el, decls(s, cx));
     if (mins) el.style.overflowX = "auto";
     el.setAttribute("role", "table");
+    // A table the person changes: its cells' fields, in order, for the keys.
+    const edits = n.edit && typeof n.edit === "object" ? { press: typeof n.edit.handler === "string" ? { handler: n.edit.handler } : { action: "rows" }, cells: [] } : null;
+    let y = 0;
     for (const r of Array.isArray(n.rows) ? n.rows : []) {
       const row = div();
       row.style.display = "contents";
       row.setAttribute("role", "row");
+      let x = 0;
       for (const cell of (r && r.cells) || []) {
         const c = div();
         c.style.display = "flex";
@@ -946,12 +1891,172 @@
         if (cell.rowspan > 1) c.style.gridRow = `span ${Math.floor(cell.rowspan)}`;
         if (cell.align) c.style.textAlign = cell.align;
         c.setAttribute("role", cell.head || r.head ? "columnheader" : "cell");
-        for (const k of Array.isArray(cell.c) ? cell.c : []) c.appendChild(node(k, cx));
+        for (const k of Array.isArray(cell.c) ? cell.c : []) {
+          const field = edits && k && typeof k === "object" && k.edit && typeof k.edit.field === "string";
+          c.appendChild(field ? cellField(k, cell.s || {}, edits, x, y, cx) : node(k, cx));
+          const line = errorLine(k, cx);
+          if (line) c.appendChild(line);
+        }
         row.appendChild(c);
+        x += 1;
       }
       el.appendChild(row);
+      y += 1;
     }
+    if (edits) cx.after.push(() => reopen(edits, cx));
     return el;
+  }
+
+  // A cell's field (docs/weft-ir.md, "Tables"): drawn as the cell's words until it's
+  // pressed, then the field, written when the person leaves it or presses Enter. Tab
+  // and Shift+Tab move across, Enter and the arrows down and up, and Escape puts the
+  // cell back. A check box is a check box, written as it's ticked.
+  function cellField(k, cs, edits, x, y, cx) {
+    const kind = k.t === "select" ? "select" : typeof k.kind === "string" ? k.kind : "text";
+    const start = k.value === undefined ? null : k.value;
+    const send = (v) => emit(cx, edits.press, v, k.id);
+    if (kind === "checkbox") {
+      const f = document.createElement("input");
+      f.type = "checkbox";
+      f.checked = start === true;
+      f.style.cssText = "width:16px;height:16px;margin:0;accent-color:var(--weft-accent);cursor:pointer";
+      if (typeof k.label === "string") f.setAttribute("aria-label", k.label);
+      f.setAttribute("data-weft", String(k.id || ""));
+      f.addEventListener("change", () => {
+        cleared(k.id, cx);
+        send(f.checked);
+      });
+      return f;
+    }
+    const options = (Array.isArray(k.options) ? k.options : []).filter((o) => o && typeof o === "object");
+    const words = (v) => {
+      if (kind === "select") {
+        const o = options.find((o) => String(o.value) === String(v));
+        return o ? String(o.label ?? o.value) : said(v);
+      }
+      return said(v);
+    };
+    const el = div("weft-cell");
+    el.tabIndex = 0;
+    el.setAttribute("data-weft", String(k.id || ""));
+    el.setAttribute("role", "button");
+    if (cs.talign === "right") el.style.justifyContent = "flex-end";
+    const show = (v) => {
+      el.replaceChildren();
+      const t = document.createElement("span");
+      t.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      const w = words(v);
+      if (w) t.textContent = w;
+      else if (typeof k.placeholder === "string") {
+        t.textContent = k.placeholder;
+        t.style.color = "var(--ink-3)";
+      }
+      el.appendChild(t);
+    };
+    show(start);
+    let open = false;
+    const at = { id: k.id, x, y, el };
+    edits.cells.push(at);
+    // What's typed, as the field's value: a number's as a number when it is one.
+    const valueOf = (typed) => {
+      if (kind !== "number") return typed;
+      const t = String(typed).trim().replace(",", ".");
+      if (t === "") return null;
+      return isFinite(Number(t)) ? Number(t) : typed;
+    };
+    const go = (typed) => {
+      if (open) return;
+      open = true;
+      const f = kind === "select" ? document.createElement("select") : document.createElement("input");
+      f.className = "weft-field";
+      f.style.cssText = "height:22px;width:100%";
+      if (cs.talign === "right") f.style.textAlign = "right";
+      if (kind === "select") {
+        for (const o of options) {
+          const op = document.createElement("option");
+          op.value = String(o.value);
+          op.textContent = String(o.label ?? o.value);
+          f.appendChild(op);
+        }
+      } else {
+        f.type = FIELD[kind] || "text";
+        for (const a of ["min", "max", "step"]) if (k[a] !== undefined && k[a] !== null) f.setAttribute(a, String(k[a]));
+        if (typeof k.placeholder === "string") f.placeholder = k.placeholder;
+      }
+      f.value = typed !== null ? typed : start === null ? "" : String(start);
+      if (typeof k.label === "string") f.setAttribute("aria-label", k.label);
+      cx.state.cell = { id: k.id, typed: f.value };
+      let done = false;
+      const close = (keep, then) => {
+        if (done) return;
+        done = true;
+        open = false;
+        if (cx.state.cell && cx.state.cell.id === k.id) cx.state.cell = null;
+        const v = kind === "select" ? (options.find((o) => String(o.value) === f.value) || {}).value : valueOf(f.value);
+        const changed = keep && String(v ?? "") !== String(start ?? "");
+        show(changed ? v : start);
+        if (changed && !(k.edit.row === null && (v === null || v === ""))) {
+          cleared(k.id, cx);
+          send(v);
+        }
+        if (then) then();
+        else el.focus({ preventScroll: true });
+      };
+      f.addEventListener("input", () => {
+        if (cx.state.cell && cx.state.cell.id === k.id) cx.state.cell.typed = f.value;
+      });
+      // A choice is written once it's picked.
+      if (kind === "select") f.addEventListener("change", () => close(true));
+      f.addEventListener("blur", () => close(true, () => {}));
+      f.addEventListener("keydown", (e) => {
+        const to = (dx, dy) => () => move(edits, at, dx, dy, true);
+        if (e.key === "Escape") close(false);
+        else if (e.key === "Enter") close(true, to(0, e.shiftKey ? -1 : 1));
+        else if (e.key === "Tab") close(true, to(e.shiftKey ? -1 : 1, 0));
+        else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && kind !== "select") close(true, to(0, e.key === "ArrowDown" ? 1 : -1));
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.replaceChildren(f);
+      f.focus({ preventScroll: true });
+      if (f.select && typed === null) f.select();
+    };
+    el.addEventListener("click", () => go(null));
+    el.addEventListener("keydown", (e) => {
+      if (open) return;
+      if (e.key === "Enter" || e.key === "F2") go(null);
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") move(edits, at, 0, e.key === "ArrowDown" ? 1 : -1, false);
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") move(edits, at, e.key === "ArrowRight" ? 1 : -1, 0, false);
+      else return;
+      e.preventDefault();
+    });
+    at.reopen = (typed) => go(typed);
+    return el;
+  }
+
+  // The next cell from `at` across (dx) or down (dy), opened or only focused.
+  function move(edits, at, dx, dy, opening) {
+    const cells = edits.cells;
+    const i = cells.indexOf(at);
+    let next = null;
+    if (dx) next = cells[i + dx] || null;
+    else {
+      const below = cells.filter((c) => (dy > 0 ? c.y > at.y : c.y < at.y) && c.x === at.x);
+      next = dy > 0 ? below[0] || null : below[below.length - 1] || null;
+    }
+    if (!next) return at.el.focus({ preventScroll: true });
+    if (opening && next.reopen) next.reopen(null);
+    else next.el.focus({ preventScroll: true });
+  }
+
+  // A cell the person was in when the view was drawn again opens again, with what
+  // they'd typed.
+  function reopen(edits, cx) {
+    const c = cx.state.cell;
+    if (!c) return;
+    const at = edits.cells.find((x) => x.id === c.id);
+    if (at && at.reopen) at.reopen(c.typed);
   }
 
   // What a field's handler hears as it changes, or, for a field a view keeps, what the
@@ -962,6 +2067,7 @@
     let timer = 0, last = 0;
     return (value, now) => {
       cx.state.values[n.id] = value;
+      cleared(n.id, cx);
       const press = typeof n.on === "string" && n.on ? { handler: n.on } : typeof n.keep === "string" && n.keep ? { keep: n.keep } : null;
       if (!press) return;
       const send = () => {
@@ -980,14 +2086,55 @@
     };
   }
 
+  // A field's words after a refused send (weft.invalid), under it, and the field
+  // marked for its `invalid:` variant; both go once it changes.
+  function errorOf(n, cx) {
+    const e = cx.state.errors;
+    return e && typeof e[n.id] === "string" && e[n.id] ? e[n.id] : "";
+  }
+
+  function errorLine(n, cx) {
+    const words = n && (n.t === "input" || n.t === "select" || n.t === "toggle") ? errorOf(n, cx) : "";
+    if (!words) return null;
+    const line = div();
+    line.setAttribute("data-weft-error", String(n.id));
+    line.setAttribute("role", "alert");
+    line.style.cssText = "display:flex;align-items:center;column-gap:5px;font-size:12px;line-height:1.3;color:var(--bad)";
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+    svg.style.cssText = "flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round";
+    for (const d of ["M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z", "M12 8v4", "M12 16h.01"]) svg.appendChild(svgEl("path", { d }));
+    const label = document.createElement("span");
+    label.textContent = words;
+    line.append(svg, label);
+    return line;
+  }
+
+  function cleared(id, cx) {
+    const e = cx.state.errors;
+    if (!e || !(id in e)) return;
+    delete e[id];
+    const sel = cssId(id);
+    cx.container.querySelector(`[data-weft="${sel}"][data-invalid]`)?.removeAttribute("data-invalid");
+    cx.container.querySelector(`[data-weft-error="${sel}"]`)?.remove();
+  }
+
+  // The browser's own field for each kind.
+  const FIELD = { number: "number", range: "range", checkbox: "checkbox", color: "color", search: "search", date: "date", time: "time", datetime: "datetime-local", month: "month", email: "email", tel: "tel", url: "url" };
+
   function input(n, s, cx) {
+    if (n.kind === "file") return fileField(n, s, cx);
     const el = div();
     el.style.display = "flex";
     el.style.alignItems = "center";
-    if ((!n.s || !Object.keys(n.s).length) && !/^(checkbox|range|color)$/.test(n.kind)) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+    const plain = (!n.s || !Object.keys(n.s).length) && !/^(checkbox|range|color)$/.test(n.kind);
+    if (plain) {
+      apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+      el.setAttribute("data-weft-plain", "");
+    }
     apply(el, decls(s, cx));
     const kind = typeof n.kind === "string" ? n.kind : "text";
     const changed = onChange(n, cx);
+    if (kind === "date" && n.range === true) return dates(n, el, cx, changed);
     const now = n.id in cx.state.values ? cx.state.values[n.id] : kind === "checkbox" ? n.value === true || n.value === "true" : n.value === undefined || n.value === null ? "" : String(n.value);
     let f;
     if (kind === "area") {
@@ -999,12 +2146,14 @@
       el.style.alignItems = "stretch";
     } else {
       f = document.createElement("input");
-      f.type = { number: "number", range: "range", checkbox: "checkbox", color: "color", search: "search" }[kind] || "text";
+      f.type = FIELD[kind] || "text";
+      // A date's, a time's and a month's are ISO, and a time's step is in seconds, as
+      // the browser's own pickers take them.
       for (const k of ["min", "max", "step"]) if (n[k] !== undefined && n[k] !== null) f.setAttribute(k, String(n[k]));
     }
     f.className = "weft-field";
     if (n.name) f.name = n.name;
-    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : { date: "YYYY-MM-DD", time: "HH:MM" }[kind] || "";
+    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : "";
     if (hint && kind !== "checkbox" && kind !== "range" && kind !== "color") f.placeholder = hint;
     if (typeof n.label === "string") f.setAttribute("aria-label", n.label);
     if (kind === "checkbox") {
@@ -1037,9 +2186,115 @@
     return el;
   }
 
-  function select(n, s, cx) {
+  // A date range: the browser's date field for each end, its value {from, to}.
+  function dates(n, el, cx, changed) {
+    const given = n.id in cx.state.values ? cx.state.values[n.id] : n.value;
+    let now = { from: String((given && given.from) || ""), to: String((given && given.to) || "") };
+    el.style.columnGap = "8px";
+    const end = (k) => {
+      const f = document.createElement("input");
+      f.type = "date";
+      f.className = "weft-field";
+      f.style.width = "auto";
+      f.style.flex = "1 1 0";
+      for (const a of ["min", "max", "step"]) if (n[a] !== undefined && n[a] !== null) f.setAttribute(a, String(n[a]));
+      f.value = now[k];
+      f.setAttribute("aria-label", (typeof n.label === "string" ? n.label + ", " : "") + (k === "from" ? "from" : "to"));
+      f.addEventListener("input", () => {
+        now = Object.assign({}, now, { [k]: f.value });
+        // The end can't be picked before the start.
+        if (k === "from") to.min = f.value || (n.min ? String(n.min) : "");
+        changed(now, true);
+      });
+      if (n.disabled === true) {
+        f.disabled = true;
+        f.style.cssText += ";opacity:1;color:inherit;-webkit-text-fill-color:currentColor;cursor:default";
+      }
+      return f;
+    };
+    const from = end("from");
+    const to = end("to");
+    if (now.from) to.min = now.from;
+    const dash = document.createElement("span");
+    dash.textContent = "–";
+    dash.style.color = "var(--ink-3)";
+    el.append(from, dash, to);
+    if (n.disabled === true) el.setAttribute("data-disabled", "");
+    return el;
+  }
+
+  // Radio and check lists: a column of choices, one picked (its value the option's,
+  // or null) or several (a list), each with the mark the app's check box has.
+  function choices(n, s, cx, options) {
     const el = div();
-    const options = (Array.isArray(n.options) ? n.options : []).filter((o) => o && typeof o === "object").map((o) => ({ value: String(o.value ?? ""), label: String(o.label ?? o.value ?? "") }));
+    apply(el, [["display", "flex"], ["flex-direction", "column"], ["row-gap", "8px"]]);
+    apply(el, decls(s, cx));
+    const many = n.style === "checks";
+    const changed = onChange(n, cx);
+    const given = n.id in cx.state.values ? cx.state.values[n.id] : n.value;
+    let picked = many ? (Array.isArray(given) ? given.slice() : []) : given === undefined ? null : given;
+    const same = (a, b) => a !== null && a !== undefined && String(a) === String(b);
+    el.setAttribute("role", many ? "group" : "radiogroup");
+    if (n.label) el.setAttribute("aria-label", n.label);
+    const rows = options.map((o) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "weft-b";
+      b.setAttribute("role", many ? "checkbox" : "radio");
+      b.style.cssText = "display:flex;align-items:center;column-gap:10px;text-align:left;min-width:0";
+      const mark = document.createElement("span");
+      mark.style.cssText = `flex:none;display:grid;place-items:center;width:16px;height:16px;border-radius:${many ? "4px" : "50%"};color:var(--bg)`;
+      const label = document.createElement("span");
+      label.textContent = o.label;
+      b.append(mark, label);
+      b.addEventListener("click", () => {
+        if (n.disabled === true) return;
+        if (many) {
+          const on = picked.some((x) => same(x, o.raw));
+          picked = options.filter((x) => (x === o ? !on : picked.some((p) => same(p, x.raw)))).map((x) => x.raw);
+        } else picked = o.raw;
+        paint();
+        changed(many ? picked.slice() : picked, true);
+      });
+      el.appendChild(b);
+      return { b, mark, o };
+    });
+    const paint = () => {
+      for (const { b, mark, o } of rows) {
+        const on = many ? picked.some((x) => same(x, o.raw)) : same(picked, o.raw);
+        b.setAttribute("aria-checked", String(on));
+        if (many) {
+          mark.style.border = on ? "0" : "1px solid var(--line-strong)";
+          mark.style.background = on ? "var(--weft-accent)" : "var(--bg)";
+          mark.replaceChildren();
+          if (on) {
+            const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+            svg.style.cssText = "width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round";
+            svg.appendChild(svgEl("path", { d: "M20 6L9 17l-5-5" }));
+            mark.appendChild(svg);
+          }
+        } else {
+          // Picked: the accent with a dot of the page in it.
+          mark.style.border = on ? "5px solid var(--weft-accent)" : "1px solid var(--line-strong)";
+          mark.style.background = "var(--bg)";
+        }
+      }
+    };
+    paint();
+    if (n.disabled === true) {
+      for (const { b } of rows) {
+        b.disabled = true;
+        b.style.cursor = "default";
+      }
+      el.setAttribute("data-disabled", "");
+    }
+    return el;
+  }
+
+  function select(n, s, cx) {
+    const options = (Array.isArray(n.options) ? n.options : []).filter((o) => o && typeof o === "object").map((o) => ({ raw: o.value ?? null, value: String(o.value ?? ""), label: String(o.label ?? o.value ?? "") }));
+    if (n.style === "radio" || n.style === "checks") return choices(n, s, cx, options);
+    const el = div();
     const changed = onChange(n, cx);
     let now = n.id in cx.state.values ? cx.state.values[n.id] : String(n.value ?? "");
     if (n.style === "segmented" || options.length <= 1) {
@@ -1081,6 +2336,8 @@
     }
     el.style.display = "flex";
     el.style.flexDirection = "column";
+    // With no style of its own, a field's box, as an input has and the apps draw one.
+    if (!n.s || !Object.keys(n.s).length) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
     apply(el, decls(s, cx));
     const wrap = div();
     wrap.style.cssText = "position:relative;display:flex;align-items:center;flex:1 1 auto;min-height:0";
@@ -1340,7 +2597,7 @@
     return el;
   }
 
-  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles };
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, sheet, media };
 
   // ---- Markdown, the small part of it a view's `md` needs.
 
@@ -1759,8 +3016,572 @@
     return form.fields.map((f) => [f.name, f.id in cx.state.values ? cx.state.values[f.id] : f.start]);
   }
 
+  // A field's value as a reply's line says it: a list as "a, b", a date range as
+  // "from – to".
   function said(v) {
+    if (Array.isArray(v)) return v.map((f) => (f && typeof f === "object" ? String(f.name ?? "") : said(f))).join(", ");
+    if (v && typeof v === "object" && "from" in v && "to" in v) return `${said(v.from)} – ${said(v.to)}`;
     return v === true ? "yes" : v === false ? "no" : v === null || v === undefined ? "" : String(v);
+  }
+
+  // ---- Files (docs/weft-spec.md, "Files"): a file field, a box that takes a drop, and
+  // a paste into a view the person pressed in. Each file goes up with opts.upload.
+
+  const FILES_MOST = 10;
+  const FILE_BYTES_MOST = 25000000;
+  // Lucide's, as the apps draw them.
+  const GLYPHS = {
+    paperclip: ["m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"],
+    file: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4"],
+    x: ["M18 6 6 18", "m6 6 12 12"],
+    check: ["M20 6 9 17l-5-5"],
+  };
+
+  function glyph(name, size) {
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", width: String(size), height: String(size), fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    svg.style.flex = "none";
+    svg.style.display = "block";
+    for (const d of GLYPHS[name]) svg.appendChild(svgEl("path", { d }));
+    return svg;
+  }
+
+  // Whether `accept` ("image/*,.csv", as the tree has it) takes the File `f`.
+  function takes(accept, f) {
+    if (typeof accept !== "string" || !accept.trim()) return true;
+    const name = String(f.name || "").toLowerCase(), type = String(f.type || "").toLowerCase();
+    return accept.split(",").some((p) => {
+      p = p.trim().toLowerCase();
+      if (!p) return false;
+      if (p[0] === ".") return name.endsWith(p);
+      if (p.endsWith("/*")) return type.startsWith(p.slice(0, -1));
+      return type === p;
+    });
+  }
+
+  // The Files in `list` a field or a box takes (of a kind it takes, 25 MB at most each,
+  // 10 at most, one unless it takes more), uploaded with opts.upload, as a view gets
+  // them: [{file, name, mime, size, w, h}], `w` and `h` for a picture.
+  async function uploaded(list, accept, multiple, cx) {
+    const up = cx.opts && typeof cx.opts.upload === "function" ? cx.opts.upload : null;
+    if (!up) return [];
+    const chosen = Array.from(list || []).filter((f) => f && f.size <= FILE_BYTES_MOST && takes(accept, f)).slice(0, multiple ? FILES_MOST : 1);
+    const out = [];
+    for (const f of chosen) {
+      try {
+        const r = await up(f);
+        if (!r || typeof r.file !== "string") continue;
+        const g = { file: r.file, name: String(r.name ?? f.name), mime: String(r.mime ?? f.type), size: Number(r.size ?? f.size) };
+        const w = r.w ?? r.width, h = r.h ?? r.height;
+        if (w > 0 && h > 0) Object.assign(g, { w, h });
+        out.push(g);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    return out;
+  }
+
+  // Asks the browser for files, as `accept` and `multiple` say.
+  function pick(accept, multiple, then) {
+    const f = document.createElement("input");
+    f.type = "file";
+    if (typeof accept === "string" && accept) f.accept = accept;
+    f.multiple = !!multiple;
+    f.addEventListener("change", () => {
+      if (f.files && f.files.length) then(f.files);
+    });
+    f.click();
+  }
+
+  // `el` takes files dropped on it, lit in the agent's colour while one is over it, and
+  // pasted into the view when it's the nearest to what the person pressed (pasteOn).
+  function droppable(el, take) {
+    el.setAttribute("data-weft-drop", "");
+    el.__weftTake = take;
+    let depth = 0;
+    const files = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const off = () => {
+      depth = 0;
+      el.removeAttribute("data-weft-over");
+    };
+    el.addEventListener("dragenter", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      depth += 1;
+      el.setAttribute("data-weft-over", "");
+    });
+    el.addEventListener("dragover", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!files(e)) return;
+      e.stopPropagation();
+      depth -= 1;
+      if (depth <= 0) off();
+    });
+    el.addEventListener("drop", (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      off();
+      take(e.dataTransfer.files);
+    });
+  }
+
+  // A file field: the frame the other fields have, a paperclip and its words in it, and
+  // once files are picked, each picture small, its name or how many, and an × to clear.
+  function fileField(n, s, cx) {
+    const el = div();
+    el.style.display = "flex";
+    el.style.alignItems = "center";
+    el.style.gap = "8px";
+    if (!n.s || !Object.keys(n.s).length) apply(el, [["height", "34px"], ["padding", "0 12px"], ["border", "1px solid var(--line-strong)"], ["border-radius", "8px"], ["background", "var(--bg)"], ["font-size", "13px"]]);
+    apply(el, decls(s, cx));
+    el.setAttribute("data-weft-file", "");
+    const off = n.disabled === true;
+    if (off) el.setAttribute("data-disabled", "");
+    const multiple = n.multiple === true;
+    const pictures = typeof n.accept === "string" && n.accept.split(",").every((p) => p.trim().startsWith("image/"));
+    const hint = typeof n.placeholder === "string" && n.placeholder ? n.placeholder : pictures ? (multiple ? "Choose photos" : "Choose a photo") : multiple ? "Choose files" : "Choose a file";
+    const changed = onChange(n, cx);
+    if (!(n.id in cx.state.values)) cx.state.values[n.id] = Array.isArray(n.value) ? n.value : [];
+    const paint = () => {
+      const list = Array.isArray(cx.state.values[n.id]) ? cx.state.values[n.id] : [];
+      el.replaceChildren();
+      if (!list.length) {
+        const clip = glyph("paperclip", 15);
+        clip.style.color = "var(--ink-3)";
+        const words = document.createElement("span");
+        words.textContent = hint;
+        words.style.cssText = "flex:1;min-width:0;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+        el.append(clip, words);
+        return;
+      }
+      for (const f of list.slice(0, 4)) {
+        if (/^image\//.test(String(f.mime || "")) && typeof f.file === "string") {
+          const t = document.createElement("img");
+          t.src = fileSrc(f.file, cx);
+          t.alt = "";
+          t.style.cssText = "width:20px;height:20px;border-radius:4px;object-fit:cover;flex:none;background:var(--raised-2)";
+          el.appendChild(t);
+        } else {
+          const g = glyph("file", 15);
+          g.style.color = "var(--ink-3)";
+          el.appendChild(g);
+        }
+      }
+      const words = document.createElement("span");
+      const all = list.every((f) => /^image\//.test(String(f.mime || "")));
+      words.textContent = list.length === 1 ? String(list[0].name || "") : `${list.length} ${all ? "photos" : "files"}`;
+      words.style.cssText = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      el.appendChild(words);
+      if (!off) {
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "weft-b";
+        x.setAttribute("aria-label", "Clear");
+        x.style.cssText = "display:flex;color:var(--ink-3);flex:none";
+        x.appendChild(glyph("x", 13));
+        x.addEventListener("click", (e) => {
+          e.stopPropagation();
+          changed([], true);
+          paint();
+        });
+        el.appendChild(x);
+      }
+    };
+    paint();
+    if (off) return el;
+    const take = (list) =>
+      uploaded(list, n.accept, multiple, cx).then((got) => {
+        if (!got.length) return;
+        changed(got, true);
+        paint();
+      });
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-label", typeof n.label === "string" ? n.label : hint);
+    el.addEventListener("click", () => pick(n.accept, multiple, take));
+    el.addEventListener("keydown", (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      pick(n.accept, multiple, take);
+    });
+    droppable(el, take);
+    return el;
+  }
+
+  // A box that takes a drop: its script hears the files ({handler}), or, without a
+  // script, its action goes with them ({drop: true, action, value}). Pressed, when it
+  // has no press of its own, it asks for files as a field does.
+  function dropBox(el, n, cx) {
+    const d = n.drop;
+    const multiple = d.multiple !== false;
+    const take = (list) =>
+      uploaded(list, d.accept, multiple, cx).then((got) => {
+        if (!got.length) return;
+        if (typeof d.on === "string") emit(cx, { handler: d.on }, got, n.id);
+        else if (d.press && typeof d.press.action === "string") emit(cx, Object.assign({ drop: true }, d.press), got, n.id);
+      });
+    droppable(el, take);
+    if (n.press || n.disabled === true) return;
+    el.style.cursor = "pointer";
+    el.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("[data-weft-drop],a[href]") !== el) return;
+      pick(d.accept, multiple, take);
+    });
+  }
+
+  // ---- Dragging (docs/weft-ir.md, "Dragging"): a sortable box's children dragged into a
+  // new order, and a node with `drag` onto a box whose `drop` has its group. The page does
+  // the drag at its own rate and sends only where it was let go: {from, to} for a sort, as
+  // {handler} or {action: "rows"}; {drag: the dragged node's id} for a drop, as {handler}
+  // or {action} of its press. The instance decides what comes of it.
+  const LIFT_PX = 4;
+  const TOUCH_MS = 300;
+  const HOLD_MS = 3000;
+  function liftShadow(cx) {
+    return cx.dark ? "0 10px 24px #0000008c, 0 2px 6px #00000066" : "0 10px 24px #11111324, 0 2px 6px #11111314";
+  }
+
+  // Whether a press at `t` is one a drag shouldn't take: a field, a link or a control.
+  function ownPress(t, el) {
+    const c = t && t.closest && t.closest("input,select,textarea,a[href],[data-weft-file],[data-weft-drag-skip]");
+    return !!(c && el.contains(c));
+  }
+
+  // A drawing of `el` over everything at its place, lifted, which follows the pointer.
+  function ghostOf(el, cx) {
+    const r = el.getBoundingClientRect();
+    const g = el.cloneNode(true);
+    for (const x of [g, ...g.querySelectorAll("[data-weft]")]) x.removeAttribute("data-weft");
+    g.setAttribute("data-weft-lifted", "");
+    Object.assign(g.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px", margin: "0", zIndex: "1000", pointerEvents: "none", boxShadow: liftShadow(cx), transition: "none", transform: cx.still ? "none" : "scale(1.02)", opacity: "1", visibility: "visible", boxSizing: "border-box" });
+    cx.container.appendChild(g);
+    return { g, r };
+  }
+
+  // A press on `el` that moves LIFT_PX lifts it, or with a finger, one held TOUCH_MS
+  // without moving, so a swipe still scrolls: `lift(e)` starts the drag and gives its
+  // moves and let-go, `{move(e), up(e), cancel()}`, or null when it doesn't lift.
+  function liftable(el, cx, lift) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || ownPress(e.target, el)) return;
+      // The innermost that drags takes it.
+      e.stopPropagation();
+      const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+      const touch = e.pointerType === "touch";
+      let drag = null;
+      const start = () => {
+        drag = lift(e);
+        if (!drag) return end();
+        document.body.style.userSelect = "none";
+        if (touch && navigator.vibrate) navigator.vibrate(10);
+      };
+      const timer = touch ? setTimeout(start, TOUCH_MS) : 0;
+      const move = (m) => {
+        if (m.pointerId !== pid) return;
+        if (!drag) {
+          if (Math.hypot(m.clientX - x0, m.clientY - y0) < LIFT_PX) return;
+          // A finger that moves before it's held scrolls.
+          if (touch) return end();
+          start();
+          if (!drag) return;
+        }
+        m.preventDefault();
+        drag.move(m);
+      };
+      // Once lifted, a finger's moves drag rather than scroll.
+      const still = (t) => {
+        if (drag) t.preventDefault();
+      };
+      const end = () => {
+        clearTimeout(timer);
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", cancel, true);
+        window.removeEventListener("keydown", key, true);
+        window.removeEventListener("touchmove", still, { capture: true });
+        document.body.style.userSelect = "";
+      };
+      const up = (u) => {
+        if (u.pointerId !== pid) return;
+        end();
+        if (!drag) return;
+        // The click a let-go makes isn't a press.
+        const swallow = (c) => {
+          c.stopPropagation();
+          c.preventDefault();
+        };
+        window.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", swallow, true), 60);
+        // Where it was let go, which the last move may not have been.
+        drag.move(u);
+        drag.up(u);
+      };
+      const cancel = (c) => {
+        if (c.pointerId !== pid) return;
+        end();
+        if (drag) drag.cancel();
+      };
+      const key = (k) => {
+        if (k.key !== "Escape" || !drag) return;
+        k.preventDefault();
+        end();
+        drag.cancel();
+      };
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", cancel, true);
+      window.addEventListener("keydown", key, true);
+      if (touch) window.addEventListener("touchmove", still, { capture: true, passive: false });
+    });
+  }
+
+  // The `scroll` around `el` the pointer `y`, `x` is near the edge of, scrolled toward it.
+  function edgeScroll(el, x, y) {
+    for (let up = el.parentElement; up && !up.classList.contains("weft-view"); up = up.parentElement) {
+      const cs = getComputedStyle(up);
+      const sy = /(auto|scroll)/.test(cs.overflowY) && up.scrollHeight > up.clientHeight;
+      const sx = /(auto|scroll)/.test(cs.overflowX) && up.scrollWidth > up.clientWidth;
+      if (!sy && !sx) continue;
+      const r = up.getBoundingClientRect();
+      const by = (d) => Math.max(-12, Math.min(12, d));
+      if (sy && y < r.top + 40) up.scrollTop -= by(12 * (1 - (y - r.top) / 40));
+      else if (sy && y > r.bottom - 40) up.scrollTop += by(12 * (1 - (r.bottom - y) / 40));
+      if (sx && x < r.left + 40) up.scrollLeft -= by(12 * (1 - (x - r.left) / 40));
+      else if (sx && x > r.right - 40) up.scrollLeft += by(12 * (1 - (r.right - x) / 40));
+      return;
+    }
+  }
+
+  // After a let-go, the view drawn again shows what came of it; if none comes, the one
+  // drawn now is drawn again.
+  function holdUntilDrawn(cx) {
+    const root = cx.root, view = cx.view, opts = cx.opts;
+    setTimeout(() => {
+      if (root.__weft && root.__weft.state && root.__weft.state.cx === cx) render(view, root, opts);
+    }, HOLD_MS);
+  }
+
+  // A sortable box: each child lifts, and the others ease aside to open its gap where
+  // it'd land.
+  function sortable(el, n, cx) {
+    const items = () => [...el.children].filter((c) => c.hasAttribute("data-weft"));
+    // Its children lift to sort, not to drag elsewhere.
+    el.__weftSorts = true;
+    for (const child of items()) {
+      liftable(child, cx, (e) => {
+        // A new order that shows before the view is drawn again waits for it: its places
+        // now aren't the instance's.
+        if (el.__weftHeld) return null;
+        const list = items();
+        const from = list.indexOf(child);
+        if (from < 0) return null;
+        const rects = list.map((c) => c.getBoundingClientRect());
+        const cs = getComputedStyle(el);
+        const grid = cs.display.includes("grid") || cs.flexWrap === "wrap";
+        const across = !grid && cs.display.includes("flex") && cs.flexDirection.startsWith("row");
+        const size = across ? rects[from].width + (parseFloat(cs.columnGap) || 0) : rects[from].height + (parseFloat(cs.rowGap) || 0);
+        const { g, r } = ghostOf(child, cx);
+        const dx0 = e.clientX - r.left, dy0 = e.clientY - r.top;
+        child.style.visibility = "hidden";
+        const ease = cx.still ? "none" : "transform 200ms cubic-bezier(0, 0, 0.58, 1)";
+        for (const c of list) if (c !== child) c.style.transition = ease;
+        let to = from;
+        const place = (m) => {
+          if (grid) {
+            let best = from, far = Infinity;
+            rects.forEach((q, k) => {
+              const d = Math.hypot(m.clientX - (q.left + q.width / 2), m.clientY - (q.top + q.height / 2));
+              if (d < far) { far = d; best = k; }
+            });
+            return best;
+          }
+          const p = across ? m.clientX : m.clientY;
+          let k = 0;
+          rects.forEach((q, i) => {
+            if (i !== from && (across ? q.left + q.width / 2 : q.top + q.height / 2) < p) k += 1;
+          });
+          return k;
+        };
+        const lay = () => {
+          list.forEach((c, k) => {
+            if (c === child) return;
+            let shift = "";
+            if (grid) {
+              const at = k > from && k <= to ? k - 1 : k < from && k >= to ? k + 1 : k;
+              if (at !== k) shift = `translate(${rects[at].left - rects[k].left}px, ${rects[at].top - rects[k].top}px)`;
+            } else if (from < to && k > from && k <= to) shift = across ? `translateX(${-size}px)` : `translateY(${-size}px)`;
+            else if (from > to && k >= to && k < from) shift = across ? `translateX(${size}px)` : `translateY(${size}px)`;
+            c.style.transform = shift;
+          });
+        };
+        // Where the gap is, in the page: the slot the lifted one eases into.
+        const slot = () => {
+          if (grid || to === from) return rects[to];
+          const q = rects[from];
+          const off = from < to ? rects[to][across ? "right" : "bottom"] - q[across ? "right" : "bottom"] : rects[to][across ? "left" : "top"] - q[across ? "left" : "top"];
+          return across ? { left: q.left + off, top: q.top } : { left: q.left, top: q.top + off };
+        };
+        const settle = () => {
+          for (const c of list) {
+            c.style.transition = "none";
+            c.style.transform = "";
+          }
+          child.style.visibility = "";
+          g.remove();
+        };
+        return {
+          move(m) {
+            g.style.left = m.clientX - dx0 + "px";
+            g.style.top = m.clientY - dy0 + "px";
+            edgeScroll(el, m.clientX, m.clientY);
+            const k = place(m);
+            if (k !== to) {
+              to = k;
+              lay();
+            }
+          },
+          up() {
+            const s = slot();
+            const done = () => {
+              settle();
+              if (to === from) return;
+              // The new order shows until the view is drawn again with it.
+              const now = items();
+              const moved = now[from];
+              now.splice(from, 1);
+              el.insertBefore(moved, now[to] || null);
+              el.__weftHeld = true;
+              if (n.sort.on) emit(cx, { handler: n.sort.on }, { from, to }, n.id);
+              else emit(cx, { action: "rows" }, { from, to }, n.id);
+              holdUntilDrawn(cx);
+            };
+            if (cx.still || !g.animate) return done();
+            g.animate([{ left: g.style.left, top: g.style.top, transform: g.style.transform }, { left: s.left + "px", top: s.top + "px", transform: "none" }], { duration: 150, easing: "ease-out", fill: "forwards" }).onfinish = done;
+          },
+          cancel() {
+            to = from;
+            lay();
+            settle();
+          },
+        };
+      });
+    }
+  }
+
+  // A node that drags to a box of its group: lifted at the pointer, faded where it was,
+  // and the drop of its group under the pointer lit.
+  function draggable(el, n, cx) {
+    const group = String(n.drag.group || "");
+    liftable(el, cx, (e) => {
+      // A sortable's child sorts, as the desktop and the iPhone have it.
+      if (el.parentElement && el.parentElement.__weftSorts) return null;
+      const { g, r } = ghostOf(el, cx);
+      const dx0 = e.clientX - r.left, dy0 = e.clientY - r.top;
+      el.style.opacity = "0.35";
+      let lit = null;
+      const light = (to) => {
+        if (lit === to) return;
+        if (lit) lit.removeAttribute("data-weft-lit");
+        lit = to;
+        if (lit) lit.setAttribute("data-weft-lit", "");
+      };
+      const under = (m) => {
+        const at = document.elementFromPoint(m.clientX, m.clientY);
+        let box = at && at.closest && at.closest("[data-weft-drop-group]");
+        while (box && box.getAttribute("data-weft-drop-group") !== group) box = box.parentElement && box.parentElement.closest("[data-weft-drop-group]");
+        return box && cx.container.contains(box) && !el.contains(box) ? box : null;
+      };
+      const back = () => {
+        light(null);
+        const done = () => {
+          g.remove();
+          el.style.opacity = "";
+        };
+        if (cx.still || !g.animate) return done();
+        g.animate([{ left: g.style.left, top: g.style.top }, { left: r.left + "px", top: r.top + "px", transform: "none" }], { duration: 200, easing: "ease-out", fill: "forwards" }).onfinish = done;
+      };
+      return {
+        move(m) {
+          g.style.left = m.clientX - dx0 + "px";
+          g.style.top = m.clientY - dy0 + "px";
+          edgeScroll(el, m.clientX, m.clientY);
+          light(under(m));
+        },
+        up() {
+          const box = lit;
+          if (!box) return back();
+          light(null);
+          const id = box.getAttribute("data-weft");
+          const d = box.__weftDrop;
+          if (cx.still || !g.animate) g.remove();
+          else g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: "forwards" }).onfinish = () => g.remove();
+          if (d && typeof d.on === "string") emit(cx, { handler: d.on }, { drag: n.id }, id);
+          else if (d && d.press && typeof d.press.action === "string") emit(cx, { action: d.press.action }, { drag: n.id }, id);
+          holdUntilDrawn(cx);
+        },
+        cancel: back,
+      };
+    });
+  }
+
+  // A box that takes what's dragged of its group, lit while it's over it.
+  function groupDrop(el, n) {
+    el.setAttribute("data-weft-drop-group", String(n.drop.group));
+    el.__weftDrop = n.drop;
+  }
+
+  // A paste of files into a view the person last pressed in goes to the drop nearest
+  // what they pressed, or its first.
+  // The views that take a paste, and the one pressed in last with the nodes the press
+  // was in, innermost first. One pair of listeners for all of them; a view gone from
+  // the page is let go at the next press.
+  const pasting = { roots: new Set(), armed: null, ids: [] };
+  function pasteOn(root) {
+    if (pasting.roots.has(root)) return;
+    if (!pasting.roots.size && !pasting.listening) {
+      pasting.listening = true;
+      document.addEventListener(
+        "pointerdown",
+        (e) => {
+          pasting.armed = null;
+          pasting.ids = [];
+          for (const r of [...pasting.roots]) {
+            if (!r.isConnected) pasting.roots.delete(r);
+            else if (r.contains(e.target)) pasting.armed = r;
+          }
+          for (let at = pasting.armed ? e.target : null; at && at !== pasting.armed; at = at.parentElement) {
+            if (at.hasAttribute && at.hasAttribute("data-weft")) pasting.ids.push(at.getAttribute("data-weft"));
+          }
+        },
+        true,
+      );
+      document.addEventListener("paste", (e) => {
+        const root = pasting.armed;
+        if (!root || !root.isConnected) return;
+        const files = e.clipboardData && e.clipboardData.files;
+        if (!files || !files.length) return;
+        let to = null;
+        for (const id of pasting.ids) {
+          const at = id ? root.querySelector(`[data-weft="${CSS.escape(id)}"]`) : null;
+          if (at && at.hasAttribute("data-weft-drop")) {
+            to = at;
+            break;
+          }
+        }
+        to = to || root.querySelector("[data-weft-drop]");
+        if (!to || typeof to.__weftTake !== "function") return;
+        e.preventDefault();
+        to.__weftTake(files);
+      });
+    }
+    pasting.roots.add(root);
   }
 
   function emit(cx, press, value, id) {
@@ -1798,8 +3619,11 @@
         else press.action = fp.action;
         if (p.confirm || fp.confirm) press.confirm = p.confirm || fp.confirm;
         const value = press.action === "reply" ? vals.map(([k, v]) => `${k}: ${said(v)}`).join("\n") : Object.fromEntries(vals);
-        emit(cx, press, value, n.id);
-      } else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
+        // Sent as the form, which the instance checks by its fields.
+        emit(cx, press, value, form.node || n.id);
+        sentFrom(el);
+      } else if (typeof p.sheet === "string") openSheet(cx, p.sheet);
+      else if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
       else if (typeof p.action === "string") emit(cx, Object.assign({}, p), p.value === undefined ? null : p.value, n.id);
     };
     el.addEventListener("click", (e) => {
@@ -1811,6 +3635,316 @@
       e.preventDefault();
       go(e);
     });
+  }
+
+  // ---- Menus and sheets (docs/weft-spec.md, "Menus and sheets"): a node's menu, as a
+  // popover under its button or at a right click, and a sheet, as a dialog over the page.
+
+  // The menu open now, one in the page at a time.
+  let menuOpen = null;
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    const m = menuOpen;
+    menuOpen = null;
+    if (m.isConnected) {
+      try {
+        if (m.matches(":popover-open")) m.hidePopover();
+      } catch (e) {
+        // Not a popover where the browser has none.
+      }
+      m.remove();
+    }
+  }
+
+  function menuOn(el, n, cx) {
+    const m = n.menu;
+    // A locked node's menu doesn't open, as its press doesn't go.
+    if (n.disabled === true) return;
+    if (!Array.isArray(m.items)) return;
+    const open = (x, y, under) => {
+      closeMenu();
+      const panel = div("weft-menu");
+      panel.setAttribute("role", "menu");
+      panel.setAttribute("popover", "auto");
+      // The view's own colours, as its theme has them.
+      for (const k of ["bg", "raised", "raised-2", "hover", "line", "line-strong", "ink", "ink-2", "ink-3", "bad", "button", "button-ink"]) {
+        const v = getComputedStyle(cx.container).getPropertyValue(`--${k}`);
+        if (v) panel.style.setProperty(`--${k}`, v);
+      }
+      panel.style.setProperty("--weft-accent", getComputedStyle(cx.container).getPropertyValue("--weft-accent"));
+      menuRows(panel, m.items, n, cx, 0);
+      (el.closest("dialog") || document.body).appendChild(panel);
+      menuOpen = panel;
+      panel.addEventListener("toggle", (e) => {
+        if (e.newState === "closed" && menuOpen === panel) closeMenu();
+      });
+      try {
+        panel.showPopover();
+      } catch (e) {
+        // Without popovers it's an ordinary box over the page, closed by a press outside.
+        setTimeout(() => document.addEventListener("pointerdown", (d) => !panel.contains(d.target) && closeMenu(), { once: true }));
+      }
+      const w = panel.offsetWidth, h = panel.offsetHeight, M = 8;
+      const left = under ? x - w : x;
+      const top = y + h + M > innerHeight && under ? under.top - h - 4 : y;
+      panel.style.left = Math.max(M, Math.min(left, innerWidth - w - M)) + "px";
+      panel.style.top = Math.max(M, Math.min(top, innerHeight - h - M)) + "px";
+      if (!cx.still && panel.animate) panel.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: "ease-out" });
+      const first = panel.querySelector("[role=menuitem]:not([aria-disabled])");
+      if (first) first.focus({ preventScroll: true });
+    };
+    if (m.on === "context") {
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        open(e.clientX, e.clientY, null);
+      });
+      return;
+    }
+    el.style.cursor = "pointer";
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    el.setAttribute("aria-haspopup", "menu");
+    if (el.tabIndex < 0) el.tabIndex = 0;
+    const go = (e) => {
+      e.stopPropagation();
+      if (menuOpen && menuOpen.__weftOn === el) return closeMenu();
+      const r = el.getBoundingClientRect();
+      open(r.right, r.bottom + 4, r);
+      if (menuOpen) menuOpen.__weftOn = el;
+    };
+    el.addEventListener("click", go);
+    el.addEventListener("keydown", (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      go(e);
+    });
+  }
+
+  // The rows of a menu's `items` into `panel`: an item's icon, words, keys and check, a
+  // submenu beside it on hover, and an item that asks first asking in the menu.
+  function menuRows(panel, items, n, cx, depth) {
+    for (const it of items) {
+      if (!it || typeof it !== "object") continue;
+      if (it.divider === true) {
+        panel.appendChild(div("weft-menu-line"));
+        continue;
+      }
+      const row = document.createElement("div");
+      row.className = "weft-menu-row";
+      row.setAttribute("role", it.checked === undefined ? "menuitem" : "menuitemcheckbox");
+      if (it.checked !== undefined) row.setAttribute("aria-checked", String(it.checked === true));
+      row.tabIndex = -1;
+      if (it.danger === true) row.setAttribute("data-danger", "");
+      if (it.disabled === true) row.setAttribute("aria-disabled", "true");
+      const mark = div("weft-menu-icon");
+      if (Array.isArray(it.ops) && it.ops.length) mark.appendChild(drawing(it.ops, [0, 0, 24, 24], false, cx));
+      row.appendChild(mark);
+      const words = div("weft-menu-words");
+      words.textContent = String(it.label || "");
+      row.appendChild(words);
+      if (typeof it.keys === "string" && it.keys) {
+        const k = div("weft-menu-keys");
+        k.textContent = it.keys;
+        row.appendChild(k);
+      }
+      if (it.checked === true) {
+        const c = div("weft-menu-end");
+        c.appendChild(glyph("check", 14));
+        row.appendChild(c);
+      }
+      const subs = Array.isArray(it.items) && depth === 0 ? it.items : null;
+      if (subs) {
+        const c = div("weft-menu-end");
+        c.appendChild(chevron("right"));
+        row.appendChild(c);
+        row.setAttribute("aria-haspopup", "menu");
+        let sub = null;
+        const show = () => {
+          panel.querySelectorAll(":scope > .weft-menu-sub").forEach((s) => s !== sub && s.remove());
+          if (sub && sub.isConnected) return;
+          sub = div("weft-menu weft-menu-sub");
+          sub.setAttribute("role", "menu");
+          menuRows(sub, subs, n, cx, 1);
+          panel.appendChild(sub);
+          const r = row.getBoundingClientRect(), p = panel.getBoundingClientRect();
+          const right = p.right + sub.offsetWidth + 8 < innerWidth;
+          sub.style.left = (right ? p.width - 1 : -sub.offsetWidth + 1) + "px";
+          sub.style.top = r.top - p.top - 5 + "px";
+        };
+        row.addEventListener("mouseenter", show);
+        row.addEventListener("click", (e) => {
+          e.stopPropagation();
+          show();
+          const f = sub && sub.querySelector("[role^=menuitem]:not([aria-disabled])");
+          if (f) f.focus({ preventScroll: true });
+        });
+      } else {
+        row.addEventListener("mouseenter", () => panel.querySelectorAll(":scope > .weft-menu-sub").forEach((s) => s.remove()));
+        if (it.disabled !== true && it.press && typeof it.press === "object") {
+          const run = () => {
+            closeMenu();
+            const p = it.press;
+            if (typeof p.handler === "string") emit(cx, { handler: p.handler }, null, n.id);
+            else if (typeof p.sheet === "string") openSheet(cx, p.sheet);
+            else if (typeof p.action === "string") {
+              const press = Object.assign({}, p);
+              delete press.confirm;
+              emit(cx, press, p.value === undefined ? null : p.value, n.id);
+            }
+          };
+          row.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const q = it.press.confirm;
+            if (typeof q === "string" && q) ask(panel, q, it, run);
+            else run();
+          });
+        }
+      }
+      row.addEventListener("keydown", (e) => {
+        const rows = [...row.parentElement.querySelectorAll(":scope > [role^=menuitem]:not([aria-disabled])")];
+        const at = rows.indexOf(row);
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const to = rows[(at + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length];
+          if (to) to.focus({ preventScroll: true });
+        } else if (e.key === "Enter" || e.key === " " || (e.key === "ArrowRight" && subs)) {
+          e.preventDefault();
+          row.click();
+        } else if (e.key === "ArrowLeft" && depth > 0) {
+          e.preventDefault();
+          const up = row.parentElement;
+          up.remove();
+        } else if (e.key === "Escape") closeMenu();
+      });
+      panel.appendChild(row);
+    }
+  }
+
+  // An item that asks first: its question in the menu, in place of its rows, with Cancel
+  // and the item's own words.
+  function ask(panel, words, it, run) {
+    const kept = [...panel.childNodes];
+    const q = div("weft-menu-ask");
+    q.textContent = words;
+    const acts = div("weft-menu-acts");
+    const b = (words, cls, then) => {
+      const e = document.createElement("button");
+      e.type = "button";
+      e.className = "weft-b " + cls;
+      e.textContent = words;
+      e.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        then();
+      });
+      acts.appendChild(e);
+      return e;
+    };
+    b("Cancel", "weft-menu-cancel", () => panel.replaceChildren(...kept));
+    const yes = b(String(it.label || "OK"), it.danger === true ? "weft-menu-yes weft-menu-bad" : "weft-menu-yes", run);
+    panel.replaceChildren(q, acts);
+    yes.focus({ preventScroll: true });
+  }
+
+  // A sheet: a dialog over the page, the agent's thread and the view's title at its top,
+  // which the view can't draw over, then its title and what's in it.
+  function sheet(n, s, cx) {
+    const d = document.createElement("dialog");
+    d.className = "weft-sheet";
+    const name = typeof n.name === "string" && n.name ? n.name : null;
+    const key = name || String(n.id);
+    if (!cx.state.sheets) cx.state.sheets = { open: new Set(), shut: new Set(), shown: new Set(), els: {} };
+    const st = cx.state.sheets;
+    st.els[key] = d;
+    d.__weftState = st;
+    if (name) d.setAttribute("data-weft-sheet", name);
+    const head = div("weft-sheet-head");
+    const mark = liveMark("slow");
+    head.appendChild(mark);
+    const who = div("weft-sheet-who");
+    who.textContent = String(cx.view.title || "");
+    head.appendChild(who);
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "weft-b weft-sheet-x";
+    x.setAttribute("aria-label", "Close");
+    x.appendChild(glyph("x", 16));
+    x.addEventListener("click", () => d.close());
+    head.appendChild(x);
+    d.appendChild(head);
+    const body = div("weft-sheet-body");
+    const h = div("weft-sheet-title");
+    h.setAttribute("role", "heading");
+    h.setAttribute("aria-level", "2");
+    h.textContent = String(n.title || "");
+    body.appendChild(h);
+    const inside = div();
+    inside.style.display = "flex";
+    inside.style.flexDirection = "column";
+    apply(inside, decls(s, cx));
+    for (const k of kids(n)) inside.appendChild(node(k, cx));
+    body.appendChild(inside);
+    d.appendChild(body);
+    // A press on the dim around it closes it.
+    d.addEventListener("click", (e) => {
+      if (e.target !== d) return;
+      const r = d.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+    });
+    d.addEventListener("close", () => {
+      // Taken out of the page by a new drawing: that drawing has it.
+      if (!d.isConnected) return;
+      // Closed by a form sent in it: nothing more to do, this once.
+      if (d.__weftQuiet) {
+        d.__weftQuiet = false;
+        return;
+      }
+      st.open.delete(key);
+      st.shown.delete(key);
+      if (n.open === true) st.shut.add(key);
+      if (typeof n.close === "string" && n.close) emit(cx, { handler: n.close }, null, n.id);
+    });
+    if (n.open !== true) st.shut.delete(key);
+    const shown = n.open === true ? !st.shut.has(key) : name !== null && st.open.has(name);
+    if (shown) cx.after.push(() => showSheet(d, key, cx));
+    else st.shown.delete(key);
+    return d;
+  }
+
+  function showSheet(d, key, cx) {
+    const st = cx.state.sheets;
+    if (!d.isConnected || d.open) return;
+    try {
+      d.showModal();
+    } catch (e) {
+      d.setAttribute("open", "");
+    }
+    if (st.shown.has(key)) return;
+    st.shown.add(key);
+    if (!cx.still && d.animate) d.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0, 0, 0.58, 1)" });
+    const f = d.querySelector(".weft-sheet-body input, .weft-sheet-body select, .weft-sheet-body textarea, .weft-sheet-body [tabindex='0']");
+    if (f) f.focus({ preventScroll: true });
+  }
+
+  // A press asks for the sheet `name`: it opens, as the person's own.
+  function openSheet(cx, name) {
+    const st = cx.state.sheets;
+    if (!st || !st.els[name]) return;
+    st.open.add(name);
+    showSheet(st.els[name], name, cx);
+  }
+
+  // A form sent from inside a sheet opened by its name closes it.
+  function sentFrom(el) {
+    const d = el.closest && el.closest("dialog.weft-sheet[data-weft-sheet]");
+    if (!d) return;
+    const st = d.__weftState;
+    d.__weftQuiet = true;
+    if (st) {
+      st.open.delete(d.getAttribute("data-weft-sheet"));
+      st.shown.delete(d.getAttribute("data-weft-sheet"));
+    }
+    d.close();
   }
 
   function tipOn(el, words, cx) {
@@ -2508,9 +4642,18 @@
   // A view drawn: its sounds and sequencers as it has them now. A change plays from the
   // next step; a sequencer that starts playing starts its bar. Only the view's `playing`
   // turning true starts it (`asked`), so one that doesn't loop plays once a start.
+  // With opts.sound false nothing is set up: no audio, nothing fetched, a press starts nothing.
   function syncSound(view, container, cx) {
     if (typeof view.id !== "string") return;
     const key = deckKey(cx.opts.message, view.id);
+    if (cx.opts.sound === false) {
+      const d = AUDIO.decks.get(key);
+      if (d) {
+        d.opts = cx.opts;
+        regate();
+      }
+      return;
+    }
     const has = (view.sounds && typeof view.sounds === "object") || (view.seqs && typeof view.seqs === "object");
     if (!has && !AUDIO.decks.has(key)) return;
     const d = deckOf(key);
@@ -2726,6 +4869,308 @@
     return row;
   }
 
+  // ---- Audio and video (docs/weft-spec.md, "Audio and video"): a person's file played
+  // with loom's own player, the same as the desktop's and the iPhone's. A sound is a
+  // row: a round play button, its waveform as the scrubber (the played part in ink, the
+  // rest faint) and the time. A video is its picture with a bar under it, never over it:
+  // play, a scrubber, the time, volume and full screen. Each plays once the person
+  // presses its play (a video with `autoplay` plays muted by itself), only while it's on
+  // screen and the page is shown; a video is muted until its volume is pressed, and
+  // where opts.sound is false nothing is heard and a sound's file isn't fetched (loom.rip,
+  // LOO-694). The element is kept from one drawing of
+  // the view to the next, so a change to the view doesn't stop it.
+
+  const PLAYERS = new Map();
+  const PLAYER_ICONS = {
+    play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>',
+    pause: '<rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none"/>',
+    volume: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+    muted: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>',
+    full: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/>',
+  };
+  const PLAYER_WORDS = { play: "Play", pause: "Pause", volume: "Mute", muted: "Unmute", full: "Full screen" };
+
+  // "m:ss", as the players say a time.
+  function clock(secs) {
+    const s = Math.max(0, Math.floor(isFinite(secs) ? secs : 0));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  // One of the players' buttons: an icon `size` square, its words for a screen reader.
+  function playerButton(name, size, onPress) {
+    const b = document.createElement("button");
+    b.className = "weft-b";
+    b.type = "button";
+    b.style.cssText = `display:grid;place-items:center;flex:none;width:${size}px;height:${size}px`;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onPress();
+    });
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    setPlayerIcon(b, name, size);
+    return b;
+  }
+
+  function setPlayerIcon(b, name, size) {
+    if (b.getAttribute("data-icon") === name) return;
+    b.setAttribute("data-icon", name);
+    b.setAttribute("aria-label", PLAYER_WORDS[name]);
+    b.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${PLAYER_ICONS[name]}</svg>`;
+  }
+
+  // Where a media node's file is played from: none on a page that fetches nothing
+  // and wasn't given it (the instance's pictures of a view).
+  function mediaSrc(file, cx) {
+    if (typeof file !== "string" || !/^[0-9a-f]{16,}$/i.test(file)) return null;
+    if (cx.opts && cx.opts.files && typeof cx.opts.files === "object" && !(file in cx.opts.files)) return null;
+    return fileSrc(file, cx);
+  }
+
+  // How loud each twentieth of a second of a file is, 0 to 1 of its loudest, for the
+  // waveform: fetched and decoded once.
+  const LOOKS = new Map();
+  function peaksOf(url, done) {
+    let l = LOOKS.get(url);
+    if (l) return l.peaks ? done(l.peaks) : l.wait.push(done);
+    l = { peaks: null, wait: [done] };
+    LOOKS.set(url, l);
+    const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!C) return;
+    fetch(url)
+      .then((r) => r.arrayBuffer())
+      .then((a) => new Promise((ok, bad) => new C(1, 1, 44100).decodeAudioData(a, ok, bad)))
+      .then((b) => {
+        const per = Math.max(1, Math.floor(b.sampleRate * 0.05));
+        const chans = [];
+        for (let c = 0; c < b.numberOfChannels; c++) chans.push(b.getChannelData(c));
+        const peaks = [];
+        let most = 1e-4;
+        for (let i = 0; i < b.length; i += per) {
+          let m = 0;
+          for (const ch of chans) for (let j = i; j < Math.min(b.length, i + per); j++) m = Math.max(m, Math.abs(ch[j]));
+          peaks.push(m);
+          most = Math.max(most, m);
+        }
+        l.peaks = peaks.map((p) => p / most);
+        for (const f of l.wait) f(l.peaks);
+      })
+      .catch(() => {});
+  }
+
+  // The waveform's bars for `width`: each 2 px apart, about 3 wide, each the loudest of
+  // its part of the file, 3 px at least, as the apps draw it.
+  function waveBars(peaks, width) {
+    const count = Math.max(8, Math.round((width + 2) / 5));
+    const bars = [];
+    for (let i = 0; i < count; i++) {
+      let lv = 0;
+      if (peaks && peaks.length) {
+        const a = Math.floor((i * peaks.length) / count);
+        const z = Math.max(a + 1, Math.floor(((i + 1) * peaks.length) / count));
+        for (let j = a; j < Math.min(z, peaks.length); j++) lv = Math.max(lv, peaks[j]);
+      }
+      bars.push(lv);
+    }
+    return bars;
+  }
+
+  // Whether a player plays now, and whether it's heard.
+  function gatePlayer(m) {
+    const may = m.wanted && m.seen && !document.hidden && m.src;
+    // Muted first: a browser lets a muted video play by itself, and decides at play().
+    m.el.muted = m.opts.sound === false || (m.kind === "video" && m.quiet);
+    if (may && m.el.paused) m.el.play().catch(() => {});
+    else if (!may && !m.el.paused) m.el.pause();
+  }
+
+  function gatePlayers() {
+    for (const m of PLAYERS.values()) gatePlayer(m);
+  }
+
+  // Draws a player as it is now, and again each frame while it plays.
+  function tickPlayer(m) {
+    if (m.draw) m.draw();
+    if (!m.el.paused && !m.raf) {
+      m.raf = requestAnimationFrame(() => {
+        m.raf = 0;
+        tickPlayer(m);
+      });
+    }
+  }
+
+  function media(n, s, cx) {
+    const video = n.kind === "video";
+    const outer = div("weft-media");
+    outer.style.display = "flex";
+    outer.style.minWidth = "0";
+    apply(outer, decls(s, cx));
+    // Where nothing sounds a sound's row is drawn, and its file isn't fetched.
+    const src = video || cx.opts.sound !== false ? mediaSrc(n.file, cx) : null;
+    const key = deckKey(cx.opts.message, String(cx.view.id || "")) + "\u001f" + String(n.id || "");
+    let m = PLAYERS.get(key);
+    if (!m || m.src !== src || m.kind !== n.kind) {
+      if (m) m.el.pause();
+      const el = document.createElement(video ? "video" : "audio");
+      el.preload = "metadata";
+      if (src) el.src = src;
+      if (video) {
+        el.playsInline = true;
+        el.muted = true;
+      }
+      m = { key, src, kind: n.kind, el, wanted: video && !!n.autoplay, quiet: true, seen: false, opts: cx.opts, draw: null, watch: null, raf: 0, peaks: null };
+      PLAYERS.set(key, m);
+      el.addEventListener("ended", () => {
+        if (!el.loop) m.wanted = false;
+        tickPlayer(m);
+      });
+      for (const ev of ["play", "pause", "loadedmetadata", "seeked"]) el.addEventListener(ev, () => tickPlayer(m));
+    }
+    m.opts = cx.opts || {};
+    m.el.loop = !!n.loop;
+    const el = m.el;
+    if (video) el.poster = typeof n.poster === "string" && mediaSrc(n.poster, cx) ? mediaSrc(n.poster, cx) : "";
+    if (!cx.state.players) cx.state.players = new Set();
+    cx.state.players.add(key);
+    const toggle = () => {
+      m.wanted = el.paused || !m.wanted;
+      if (m.wanted && el.ended) el.currentTime = 0;
+      gatePlayer(m);
+      tickPlayer(m);
+    };
+    const seekTo = (e, over) => {
+      const r = over.getBoundingClientRect();
+      if (!isFinite(el.duration) || r.width <= 0) return;
+      el.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * el.duration;
+      tickPlayer(m);
+    };
+    const scrubs = (over) => {
+      over.style.cursor = "pointer";
+      over.style.touchAction = "none";
+      over.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        try {
+          over.setPointerCapture(e.pointerId);
+        } catch (_) {}
+        seekTo(e, over);
+        const move = (ev) => seekTo(ev, over);
+        const up = () => (over.removeEventListener("pointermove", move), over.removeEventListener("pointerup", up));
+        over.addEventListener("pointermove", move);
+        over.addEventListener("pointerup", up);
+      });
+    };
+    const time = document.createElement("span");
+    time.style.cssText = "flex:none;white-space:nowrap;font-family:var(--font-mono,ui-monospace,monospace);font-size:11.5px;line-height:1;color:var(--ink-3)";
+    const said = () => `${clock(el.currentTime)} / ${clock(el.duration)}`;
+    if (video) {
+      outer.style.flexDirection = "column";
+      outer.style.overflow = "hidden";
+      const pic = div();
+      pic.setAttribute("data-weft-picture", "");
+      pic.style.cssText = `position:relative;width:100%;min-height:0;background:#000;${s.h ? "flex:1" : `aspect-ratio:${typeof n.aspect === "number" && n.aspect > 0 ? n.aspect : 16 / 9}`}`;
+      el.style.cssText = `position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:${n.fit === "cover" || n.fit === "fill" ? n.fit : "contain"}`;
+      pic.appendChild(el);
+      pic.style.cursor = src ? "pointer" : "default";
+      pic.addEventListener("click", (e) => (e.stopPropagation(), src && toggle()));
+      outer.appendChild(pic);
+      if (n.controls !== false) {
+        const bar = div();
+        bar.style.cssText = "flex:none;display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;background:var(--raised-2);color:var(--ink-2)";
+        const play = playerButton("play", 15, toggle);
+        const track = div();
+        track.style.cssText = "position:relative;flex:1;min-width:0;height:16px;display:flex;align-items:center";
+        track.innerHTML = '<div style="position:relative;width:100%;height:4px;border-radius:2px;background:var(--line-strong)"><b style="position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--ink-2);width:0"></b><i style="position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ink);left:0"></i></div>';
+        scrubs(track);
+        const vol = playerButton(m.quiet ? "muted" : "volume", 15, () => {
+          m.quiet = !m.quiet;
+          gatePlayer(m);
+          tickPlayer(m);
+        });
+        const full = playerButton("full", 15, () => {
+          if (document.fullscreenElement === outer) document.exitFullscreen();
+          else if (outer.requestFullscreen) outer.requestFullscreen().catch(() => {});
+          else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen();
+        });
+        bar.append(play, track, time, vol, full);
+        outer.appendChild(bar);
+        m.draw = () => {
+          const f = isFinite(el.duration) && el.duration > 0 ? el.currentTime / el.duration : 0;
+          track.querySelector("b").style.width = f * 100 + "%";
+          track.querySelector("i").style.left = f * 100 + "%";
+          time.textContent = said();
+          setPlayerIcon(play, el.paused ? "play" : "pause", 15);
+          setPlayerIcon(vol, m.quiet ? "muted" : "volume", 15);
+        };
+      } else m.draw = null;
+    } else {
+      outer.style.alignItems = "center";
+      outer.style.gap = "10px";
+      const play = playerButton("play", 13, toggle);
+      play.style.cssText += ";width:30px;height:30px;border-radius:50%;background:var(--button);color:var(--button-ink)";
+      const wave = document.createElement("canvas");
+      wave.style.cssText = "flex:1;min-width:0;height:30px;display:block";
+      if (src) scrubs(wave);
+      const paint = () => {
+        const w = wave.clientWidth, h = 30, dpr = window.devicePixelRatio || 1;
+        if (!w) return;
+        if (wave.width !== Math.round(w * dpr)) (wave.width = Math.round(w * dpr)), (wave.height = h * dpr);
+        const g = wave.getContext("2d");
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+        const cs = getComputedStyle(wave);
+        const bars = waveBars(m.peaks, w);
+        const bw = (w - 2 * (bars.length - 1)) / bars.length;
+        const f = isFinite(el.duration) && el.duration > 0 ? el.currentTime / el.duration : 0;
+        bars.forEach((lv, i) => {
+          const tall = Math.max(3, lv * h);
+          const lit = (i + 0.5) / bars.length <= f;
+          g.globalAlpha = lit ? 1 : 0.45;
+          g.fillStyle = cs.getPropertyValue(lit ? "--ink" : "--ink-3").trim() || (lit ? "#111113" : "#707079");
+          g.beginPath();
+          if (g.roundRect) g.roundRect(i * (bw + 2), (h - tall) / 2, bw, tall, 1);
+          else g.rect(i * (bw + 2), (h - tall) / 2, bw, tall);
+          g.fill();
+        });
+      };
+      if (src && !m.peaks) peaksOf(src, (p) => ((m.peaks = p), paint()));
+      outer.append(play, wave, time);
+      m.draw = () => {
+        paint();
+        time.textContent = said();
+        setPlayerIcon(play, el.paused ? "play" : "pause", 13);
+      };
+      cx.after.push(paint);
+    }
+    time.textContent = said();
+    if (m.draw) cx.after.push(m.draw);
+    // On screen or not, as the sound's views are.
+    if (m.watch) m.watch.disconnect();
+    if (typeof IntersectionObserver === "function") {
+      m.watch = new IntersectionObserver((es) => {
+        m.seen = es.some((e) => e.isIntersecting);
+        gatePlayer(m);
+      });
+      m.watch.observe(outer);
+    } else m.seen = true;
+    if (!PLAYERS.listening) {
+      PLAYERS.listening = true;
+      document.addEventListener("visibilitychange", gatePlayers);
+    }
+    return outer;
+  }
+
+  // The players a view drew before and not now are let go.
+  function dropPlayers(view, cx, had) {
+    const now = cx.state.players || new Set();
+    for (const key of had) {
+      if (now.has(key)) continue;
+      const m = PLAYERS.get(key);
+      if (!m) continue;
+      m.el.pause();
+      if (m.watch) m.watch.disconnect();
+      PLAYERS.delete(key);
+    }
+  }
+
   // ---- Drawing a view.
 
   function contentWidth(el) {
@@ -2897,18 +5342,223 @@
     return true;
   }
 
+  // A view's keyframes as CSS's: each frame's style, its transform with every part and its
+  // filter with each part the frames use (so they ease part by part), a gradient as the
+  // registered properties its angle and stops ease through, a stroke drawn in as
+  // `--weft-draw`, and each stretch's own easing.
+  function keyframesCss(name, frames, own, cx) {
+    const list = frames.filter((f) => Array.isArray(f) && typeof f[0] === "number" && f[1] && typeof f[1] === "object");
+    const has = (k) => list.some(([, st]) => k in st);
+    const TURNS = ["tx", "ty", "tz", "rx", "ry", "rotate", "scale", "skew"];
+    const blur = has("blur"), hue = has("hue");
+    const first = list.map(([, st]) => st.bg).find((p) => p && typeof p === "object" && Array.isArray(p.stops));
+    const count = first ? Math.min(GRADIENT_STOPS, first.stops.length) : 0;
+    if (first) {
+      const vars = Array.from({ length: count }, (_, i) => `var(--weft-gs${i}) var(--weft-gp${i})`).join(", ");
+      const at = (xy) => `${(+xy[0] || 0) * 100}% ${(+xy[1] || 0) * 100}%`;
+      cx.gradients[own] =
+        typeof first.linear === "number" ? `linear-gradient(var(--weft-ga), ${vars})`
+        : Array.isArray(first.radial) ? `radial-gradient(circle at ${at(first.radial)}, ${vars})`
+        : Array.isArray(first.conic) ? `conic-gradient(from var(--weft-ga) at ${at(first.conic)}, ${vars})`
+        : null;
+    }
+    const body = list
+      .map(([at, st]) => {
+        const s = Object.assign({}, st);
+        const grad = first && s.bg && typeof s.bg === "object" && Array.isArray(s.bg.stops) ? s.bg : null;
+        for (const k of ["blur", "hue", "ease", "draw", "d", "fill", "stroke"]) delete s[k];
+        if (grad) delete s.bg;
+        const d = decls(s, null);
+        if (TURNS.some((k) => k in st)) d.push(["transform", fullTransform(st)]);
+        const fx = [];
+        if (blur && "blur" in st) fx.push(`blur(${st.blur}px)`);
+        else if (blur && "hue" in st) fx.push("blur(0px)");
+        if (hue && "hue" in st) fx.push(`hue-rotate(${st.hue}deg)`);
+        else if (hue && "blur" in st) fx.push("hue-rotate(0deg)");
+        if (fx.length) d.push(["filter", fx.join(" ")]);
+        if (typeof st.draw === "number") d.push(["--weft-draw", st.draw]);
+        if (grad) {
+          d.push(["--weft-ga", `${typeof grad.linear === "number" ? grad.linear : Array.isArray(grad.conic) ? +grad.conic[2] || 0 : 180}deg`]);
+          for (let i = 0; i < count; i++) {
+            const stop = grad.stops[Math.min(i, grad.stops.length - 1)] || [1, "transparent"];
+            d.push([`--weft-gs${i}`, color(stop[1]) || "transparent"]);
+            d.push([`--weft-gp${i}`, `${+(stop[0] * 100).toFixed(3)}%`]);
+          }
+        }
+        if (st.ease !== undefined) d.push(["animation-timing-function", easeCss(st.ease, "ease")]);
+        return `${+(at * 100).toFixed(3)}%{${d.map(([k, v]) => `${k}:${v}`).join(";")}}`;
+      })
+      .join("");
+    return `@keyframes ${name}{${body}}`;
+  }
+
+  // The nodes drawn in `root` whose changes ease or that leave with an exit, by id: where
+  // each is (from the nearest box around it that moves with `layout`, or the view), how
+  // it looks now, and its element; and the exits still playing, to carry on with.
+  function snapshot(root) {
+    const view = root.querySelector(":scope > .weft-view");
+    if (!view) return null;
+    const at = view.getBoundingClientRect();
+    const nodes = new Map();
+    for (const el of view.querySelectorAll("[data-weft]")) {
+      if (!el.__weft) continue;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      nodes.set(el.getAttribute("data-weft"), {
+        el, m: el.__weft, x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height,
+        look: { color: cs.color, backgroundColor: cs.backgroundColor, borderColor: cs.borderColor, opacity: cs.opacity, width: cs.width, height: cs.height, transform: cs.transform, filter: cs.filter },
+      });
+    }
+    // Where each is from the nearest box around it that moves with `layout`.
+    for (const [, o] of nodes) {
+      const up = layoutAbove(o.el);
+      const u = up && nodes.get(up.getAttribute("data-weft"));
+      o.rx = u ? o.x - u.x : o.x;
+      o.ry = u ? o.y - u.y : o.y;
+    }
+    return { nodes, ghosts: [...view.querySelectorAll(":scope > [data-weft-ghost]")] };
+  }
+
+  function layoutAbove(el) {
+    for (let up = el.parentElement && el.parentElement.closest("[data-weft]"); up; up = up.parentElement && up.parentElement.closest("[data-weft]")) {
+      const m = up.__weft;
+      if (m && m.tr && Array.isArray(m.tr.props) && m.tr.props.includes("layout")) return up;
+    }
+    return null;
+  }
+
+  // What was drawn before carried into the view drawn now in `container`: a node whose
+  // style changed eases from how it looked, as its `tr` says (its transform part by part,
+  // from where its last transition had it); one with `layout` moves from where it was;
+  // and one that left with an `exit` is drawn where it was, over the rest, easing out,
+  // then dropped. With less motion, only colours and opacity ease, and exits fade.
+  function carry(before, container, state, still) {
+    const at = container.getBoundingClientRect();
+    const now = performance.now();
+    const seen = new Set();
+    const fresh = new Map();
+    for (const el of container.querySelectorAll("[data-weft]")) {
+      const id = el.getAttribute("data-weft");
+      seen.add(id);
+      if (!el.__weft) continue;
+      const r = el.getBoundingClientRect();
+      fresh.set(id, { el, x: r.left - at.left, y: r.top - at.top });
+    }
+    for (const [, o] of fresh) {
+      const up = layoutAbove(o.el);
+      const u = up && fresh.get(up.getAttribute("data-weft"));
+      o.rx = u ? o.x - u.x : o.x;
+      o.ry = u ? o.y - u.y : o.y;
+    }
+    // A node back while it was leaving comes back as it is.
+    for (const g of before.ghosts) {
+      if (!seen.has(g.getAttribute("data-weft-ghost"))) container.appendChild(g);
+      else g.remove();
+    }
+    for (const [id, o] of fresh) {
+      const el = o.el;
+      const m = el.__weft;
+      const tr = m.tr;
+      const old = before.nodes.get(id);
+      const run = state.motion[id];
+      delete state.motion[id];
+      if (!old || !tr || !el.animate) continue;
+      const props = Array.isArray(tr.props) ? tr.props : ["colors"];
+      const cs = getComputedStyle(el);
+      const keys = [];
+      if (props.includes("colors")) keys.push("color", "backgroundColor", "borderColor");
+      if (props.includes("opacity")) keys.push("opacity");
+      if (!still && props.includes("size")) keys.push("width", "height");
+      const target = {};
+      for (const k of keys) target[k] = cs[k];
+      const tf = m.tf || {};
+      let moved = null;
+      if (!still && props.includes("layout")) {
+        const dx = old.rx - o.rx, dy = old.ry - o.ry;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moved = { x: dx, y: dy };
+      }
+      const timing = { duration: lasts(tr.ease, typeof tr.ms === "number" ? tr.ms : 150), easing: easeCss(tr.ease, "in-out"), delay: tr.delay || 0, fill: "backwards" };
+      // Drawn again on its way to the same look: it carries on where it was.
+      if (run && !moved && now < run.t0 + run.delay + run.ms && JSON.stringify(run.target) === JSON.stringify(target) && JSON.stringify(run.to) === JSON.stringify(tf)) {
+        el.animate(run.frames, run.timing).currentTime = now - run.t0;
+        state.motion[id] = run;
+        continue;
+      }
+      const from = {}, to = {};
+      for (const k of keys) {
+        if (old.look[k] !== target[k]) {
+          from[k] = old.look[k];
+          to[k] = target[k];
+        }
+      }
+      // Its transform from where its last transition had it, part by part.
+      const was = (run && tfNow(run, now)) || old.m.tf || {};
+      const turns = !still && props.includes("transform") && JSON.stringify(mixTf(was, was, 0)) !== JSON.stringify(mixTf(tf, tf, 0));
+      if (moved || turns) {
+        from.transform = fullTransform(turns ? was : tf, moved);
+        to.transform = fullTransform(tf);
+      }
+      if (!Object.keys(from).length) continue;
+      const frames = [from, to];
+      el.animate(frames, timing);
+      state.motion[id] = { from: turns ? was : tf, to: tf, target, frames, timing, t0: now, delay: timing.delay, ms: timing.duration, ease: easeFn(tr.ease, "in-out") };
+    }
+    // What leaves with an exit; one inside another that does goes with it.
+    const going = new Set();
+    for (const [id, old] of before.nodes) if (!seen.has(id) && old.m.exit && old.el.animate) going.add(id);
+    const outermost = [...going].filter((id) => {
+      for (let up = before.nodes.get(id).el.parentElement; up && up !== container; up = up.parentElement) {
+        if (going.has(up.getAttribute("data-weft"))) return false;
+      }
+      return true;
+    });
+    for (const id of outermost) {
+      const old = before.nodes.get(id);
+      const e = old.m.exit;
+      const ghost = old.el;
+      ghost.setAttribute("data-weft-ghost", id);
+      for (const x of [ghost, ...ghost.querySelectorAll("[data-weft]")]) x.removeAttribute("data-weft");
+      Object.assign(ghost.style, { position: "absolute", left: old.x + "px", top: old.y + "px", width: old.w + "px", height: old.h + "px", margin: "0", pointerEvents: "none", zIndex: "20", transition: "none" });
+      container.appendChild(ghost);
+      for (const a of ghost.getAnimations()) a.cancel();
+      const o = +old.look.opacity;
+      const timing = { duration: lasts(e.ease, typeof e.ms === "number" ? e.ms : 150), easing: easeCss(e.ease, "in"), delay: e.delay || 0, fill: "forwards" };
+      const fade = typeof e.fade === "number" ? e.fade : 1;
+      const tf = state.motion[id] ? tfNow(state.motion[id], now) : old.m.tf;
+      delete state.motion[id];
+      const out = still
+        ? ghost.animate([{ opacity: o }, { opacity: 0 }], timing)
+        : ghost.animate(
+            [
+              { opacity: o, transform: fullTransform(tf), filter: "blur(0px)" },
+              { opacity: fade * o, transform: fullTransform(tf, { x: e.x, y: e.y, rotate: e.rotate, scale: e.scale }), filter: `blur(${e.blur || 0}px)` },
+            ],
+            timing,
+          );
+      out.onfinish = () => ghost.remove();
+    }
+  }
+
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
     opts = opts || {};
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
-    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null };
+    if (prev && prev.seen) prev.seen.disconnect();
+    const still = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    // The same view drawn again: how its nodes looked and where they were, so what
+    // changed eases and what left plays out (carry).
+    const before = prev && prev.id === view.id ? snapshot(root) : null;
+    const state = prev && prev.id === view.id && prev.state ? prev.state : { picked: {}, open: {}, values: {}, hover: {}, entered: new Set(), drags: new Map(), queued: new Map(), flushed: 0, fx: {}, keyTo: null, motion: {}, errors: {}, cell: null };
     // What the tree drawn now has: the nodes that hear pointers and keys, and the
-    // fields' handlers, by id.
+    // fields' handlers, by id, and its players.
     state.pointed = {};
     state.keyed = {};
     state.fields = {};
+    // Those of the view drawn here before, this one or another, so another's go too.
+    const hadPlayers = prev && prev.state && prev.state.players ? [...prev.state.players] : [];
+    state.players = new Set();
     state.root = root;
     // A range the pointer holds keeps its element, so its drag goes on (transplant).
     const held = prev && prev.state === state ? heldField(root, state) : null;
@@ -2950,22 +5600,13 @@
       root.appendChild(aside);
     } else root.replaceChildren(container);
     const width = typeof view.width === "number" ? Math.min(view.width, room) : room;
-    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null };
+    const cx = { uid, ids: 0, state, dark: view.scheme === "light" || view.scheme === "dark" ? view.scheme === "dark" : isDark(container), width, opts, rules: [], after: [], view, container, root, form: null, still, present: new Set(), gradients: {}, ranks: staggered(view.tree, state.entered) };
     state.cx = cx;
+    if (!state.motion) state.motion = {};
     if (view.keyframes && typeof view.keyframes === "object") {
       for (const [name, frames] of Object.entries(view.keyframes)) {
         if (!Array.isArray(frames)) continue;
-        const body = frames
-          .filter((f) => Array.isArray(f) && typeof f[0] === "number")
-          .map(([at, st]) => {
-            st = st && typeof st === "object" ? st : {};
-            const list = decls(st, null);
-            const t = transform(st);
-            if (t && t !== "none") list.push(["transform", t]);
-            return `${+(at * 100).toFixed(3)}%{${list.map(([k, v]) => `${k}:${v}`).join(";")}}`;
-          })
-          .join("");
-        cx.rules.push(`@keyframes weft-${uid}-${clean(name)}{${body}}`);
+        cx.rules.push(keyframesCss(`weft-${uid}-${clean(name)}`, frames, name, cx));
       }
     }
     let tree = null;
@@ -3002,8 +5643,20 @@
       } else root.replaceChildren(container);
     }
     syncSound(view, cx.container, cx);
-    const kept = { id: view.id, state, watch: null, view, opts };
+    dropPlayers(view, cx, hadPlayers);
+    if (before) carry(before, cx.container, state, still);
+    // A node that left the tree enters again when it comes back.
+    for (const id of [...state.entered]) if (!cx.present.has(String(id))) state.entered.delete(id);
+    if (typeof opts.upload === "function") pasteOn(root);
+    const kept = { id: view.id, state, watch: null, seen: null, view, opts };
     root.__weft = kept;
+    // Nothing moves off screen.
+    if (typeof IntersectionObserver === "function") {
+      kept.seen = new IntersectionObserver((es) => {
+        for (const e of es) cx.container.toggleAttribute("data-weft-off", !e.isIntersecting);
+      });
+      kept.seen.observe(cx.container);
+    }
     if (typeof ResizeObserver === "function" && view.width !== "fit") {
       const band = bands(width);
       kept.watch = new ResizeObserver(() => {
@@ -3012,6 +5665,15 @@
       });
       kept.watch.observe(root);
     }
+  }
+
+  // A refused form's fields (view.invalid's `errors`, each field's words by its id),
+  // drawn under each with its `invalid:` variant, until it changes.
+  function invalid(root, errors) {
+    const k = root && root.__weft;
+    if (!k) return;
+    k.state.errors = Object.assign({}, errors && typeof errors === "object" ? errors : {});
+    render(k.view, root, k.opts);
   }
 
   // ---- Checking what's drawn.
@@ -3072,6 +5734,11 @@
       for (const el of view.querySelectorAll("[data-weft-missing]")) {
         const src = el.getAttribute("data-weft-src") || "";
         const shown = src.length > 120 ? src.slice(0, 117) + "…" : src;
+        if (el.getAttribute("data-weft-in") === "canvas") {
+          const node = el.closest("[data-weft]");
+          add("picture", node ? node.getAttribute("data-weft") : null, `the canvas's picture "${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. Nothing is drawn there.`);
+          continue;
+        }
         add("picture", el.getAttribute("data-weft"), `img src="${shown}" didn't load: ${el.getAttribute("data-weft-missing")}. The person sees a grey box with a picture icon there.`);
       }
       // The view wider than what holds it.
@@ -3405,5 +6072,5 @@
     }
   }
 
-  window.weft = { render, frame, lint, copy, sound };
+  window.weft = { render, frame, lint, copy, sound, invalid };
 })();

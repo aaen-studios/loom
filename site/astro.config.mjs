@@ -19,8 +19,8 @@ export default defineConfig({
 	// Every page, with when it was last built: the site is built again whenever what's on it changes.
 	integrations: [
 		sitemap({
-			// The shop's page has nothing of its own at /shop/ until its browse page is there.
-			filter: (page) => !page.includes('/404') && !page.endsWith('/shop/'),
+			// The shop's packages and authors are drawn from its API, so only /shop/ itself is a page here.
+			filter: (page) => !page.includes('/404'),
 			serialize: (item) => ({ ...item, lastmod: new Date().toISOString() }),
 		}),
 	],

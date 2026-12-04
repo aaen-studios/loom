@@ -129,14 +129,6 @@ impl Pool {
             reading,
         })
     }
-
-    /// The pool's kind as people know it.
-    pub fn kind_name(&self) -> &str {
-        match self.kind.as_str() {
-            "cliproxyapi" => "CLIProxyAPI",
-            other => other,
-        }
-    }
 }
 
 impl Account {
@@ -239,7 +231,7 @@ mod tests {
             ], "total": {"accounts": 2, "ready": 1, "ok": 3, "failed": 0, "limits": [{"window": "7d", "label": "Week", "used": 20}]}}
         }))
         .unwrap();
-        assert_eq!(p.kind_name(), "CLIProxyAPI");
+        assert_eq!(p.kind, "cliproxyapi");
         let r = p.reading.unwrap();
         assert_eq!(r.accounts.len(), 2);
         assert_eq!(r.accounts[0].limits.len(), 2);

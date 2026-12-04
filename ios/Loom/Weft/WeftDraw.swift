@@ -19,6 +19,8 @@ struct WeftBlock: View {
     var picked: WeftPicked?
     /// What its sounds go by here (`WeftAudio.key`): "" where it can't sound.
     var key = ""
+    /// What the instance said was wrong with a form sent from here.
+    var invalid: WeftInvalid?
     var act: (WAct) -> Void
 
     @State private var ui = WeftUi()
@@ -39,8 +41,16 @@ struct WeftBlock: View {
         .onChange(of: view, initial: true) { if !key.isEmpty { audio.sync(key, view, files: files) } }
         // A sound's file that came after it was drawn, and a view let go off screen.
         .onChange(of: soundFiles) { if !key.isEmpty { audio.sync(key, view, files: files) } }
-        .onAppear { if !key.isEmpty { audio.sync(key, view, files: files) } }
+        .onAppear {
+            if !key.isEmpty { audio.sync(key, view, files: files) }
+            // Outside a message, its players are on screen while it is.
+            if key.isEmpty && view.hasMedia { audio.onScreen(mediaKey, true) }
+        }
+        .onDisappear { if key.isEmpty && view.hasMedia { audio.onScreen(mediaKey, false) } }
     }
+
+    /// What its players go by: its sounds' key, or the view's own outside a message.
+    private var mediaKey: String { key.isEmpty ? WeftAudio.key("here", view.id) : key }
 
     /// The files its sounds play that the app has.
     private var soundFiles: [String] {
@@ -66,11 +76,19 @@ struct WeftBlock: View {
         var ctx = WCtx(theme: WTheme(dark: dark, tint: tint), width: width, text: WText(fg: P.ink), ui: ui, keyframes: view.keyframes, files: files, picked: picked, still: still)
         ctx.key = key
         ctx.heads = heads
+        // A change of the tree: what left with an exit starts to leave.
+        ctx.turn = ui.changed(view.tree, rev: view.rev)
+        ctx.media = mediaKey
         var root = WItem(ctx.style(view.tree))
         if case .px(let w) = view.width, root.w == nil { root.maxw = .px(w) }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             WeftFitLayout(fit: view.width != .fill) {
                 WNodeView(node: view.tree, ctx: ctx)
+                    .coordinateSpace(.named(WCtx.root))
+                    // What's leaving is drawn over the rest, where it was.
+                    .overlay(alignment: .topLeading) { WGhosts(ctx: ctx) }
+                    // What's lifted, over the rest, where the finger has it.
+                    .overlay(alignment: .topLeading) { WLifted(ui: ui, dark: dark) }
                     .layoutValue(key: WItemKey.self, value: root)
             }
             .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
@@ -84,8 +102,12 @@ struct WeftBlock: View {
         .focusEffectDisabled()
         .focused($keysOn)
         .onKeyPress(phases: [.down, .repeat, .up]) { k in keyPressed(k, keyed) }
+        .onAppear { ui.refusal(invalid) }
+        .onChange(of: invalid) { _, r in ui.refusal(r) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(view.title)
+        // Its sheets, and a menu item asking first (WeftMenus.swift).
+        .weftSheets(view: view, ctx: ctx)
     }
 
     /// A key from a keyboard, while the view has its keys: to the node touched last with
@@ -216,6 +238,18 @@ struct WCtx {
     /// heard now, which `current` lights.
     var key = ""
     var heads: [String: Int] = [:]
+    /// How many times the view's tree has changed, and the space a node that moves with
+    /// `layout` measures its place in: the nearest box around it with `layout`, or the
+    /// view's (`root`).
+    var turn = 0
+    var space = WCtx.root
+    /// What the table it's in does with a change to a cell, for a cell's field.
+    var edits: WTableEdit?
+
+    static let root = "weft-root"
+    static func space(_ id: String) -> String { "weft-layout-\(id)" }
+    /// What its players go by: its sounds' key, or one of its own outside a message.
+    var media = ""
 
     /// A node's style as it holds now: its own, with what loom draws a kind with where it
     /// says nothing, and the variants that hold (the theme's, the view's width, and
@@ -235,6 +269,7 @@ struct WCtx {
                 case "checked": holds = holds && checked
                 case "open": holds = holds && open
                 case "current": holds = holds && n.step.map { heads[$0.seq] == $0.at } == true
+                case "invalid": holds = holds && ui.errors[n.id] != nil
                 default: holds = false
                 }
             }
@@ -253,7 +288,8 @@ struct WCtx {
             s.p = [12, 12, 12, 12]
             s.r = [8, 8, 8, 8]
         case .input(let i):
-            if n.s == WStyle() && !["checkbox", "range", "color"].contains(i.kind) {
+            // A table's cell field shows as the cell's words.
+            if n.s == WStyle() && n.edit == nil && !["checkbox", "range", "color"].contains(i.kind) {
                 s.h = i.kind == "area" ? nil : .px(34)
                 s.p = i.kind == "area" ? [8, 12, 8, 12] : [0, 12, 0, 12]
                 s.bw = [1, 1, 1, 1]
@@ -291,11 +327,25 @@ struct WCtx {
             s.h = .px(ch.kind == "sparkline" && n.s.h == nil ? 32 : 200)
         case .select(let sel) where sel.segmented || sel.options.count <= 1:
             s.w = .full
+        case .select(let sel):
+            // Its style is the field's box, as an input's is; with none, a field's. A
+            // table's cell shows its words, and a radio or check list is a column.
+            if n.s == WStyle(), n.edit == nil, !sel.radio, !sel.checks {
+                s.h = .px(34)
+                s.p = [0, 12, 0, 12]
+                s.bw = [1, 1, 1, 1]
+                s.bc = .token("line-strong", 1)
+                s.r = [8, 8, 8, 8]
+                s.bg = .color(.token("bg", 1))
+                s.size = 13
+            }
         case .web:
             s.w = .full
             s.h = .px(320)
             s.r = [10, 10, 10, 10]
             s.bg = .color(.token("raised-2", 1))
+        case .media:
+            s.w = .full
         case .img(let i):
             s.overflow = "hidden"
             if i.file.isEmpty {
@@ -318,6 +368,7 @@ struct WCtx {
         c.text = text.with(s, theme)
         c.persp = s.tf?.persp ?? 0
         c.depth = depth + 1
+        if s.tr?.layout == true { c.space = WCtx.space(n.id) }
         let grid = s.display == "grid"
         let row = s.dir == "row" || s.dir == "row-rev" || (s.display == "flex" && s.dir == nil)
         c.column = !(grid || row)
@@ -335,6 +386,17 @@ struct WCtx {
             if it.h == nil { it.h = .px(side) }
         }
         return it
+    }
+
+    /// The item a node is in the box it's in at `now`, its width and height as its `tr`
+    /// eases them, and whether they're still easing.
+    func item(_ n: WNode, at now: Date) -> (WItem, Bool) {
+        var it = item(n)
+        guard let tr = style(n).tr, tr.size else { return (it, false) }
+        let (wh, going) = ui.sizing(n.id, [it.w, it.h], tr, still: still).at(now, still: still)
+        it.w = wh[0]
+        it.h = wh[1]
+        return (it, going)
     }
 
     /// A press of `n`: the particles it bursts throw theirs at once, here, and then its
@@ -356,8 +418,12 @@ struct WCtx {
             }
         case .handler(let h):
             ui.now(n.id, h, .null)
+        case .sheet(let name):
+            ui.sheets.insert(name)
         case .submit:
             guard let form else { return }
+            // A form sent from a sheet opened by its name closes it.
+            defer { ui.sheets.removeAll() }
             let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
             let byName: JSON = .object(Dictionary(values, uniquingKeysWith: { _, b in b }))
             switch form.press {
@@ -367,7 +433,7 @@ struct WCtx {
                 ui.act(WAct(action: a, value: byName, node: form.node, values: byName))
             case .handler(let h):
                 ui.act(.event(form.node, h, .object(Dictionary(values, uniquingKeysWith: { _, b in b }))))
-            case .submit:
+            case .submit, .sheet:
                 break
             }
         }
@@ -384,6 +450,10 @@ struct WNodeView: View {
     var body: some View {
         if ctx.column, let a = ctx.ui.asking, a.id == node.id {
             WAsking(node: node, words: a.words, ctx: ctx)
+        } else if let m = node.menu {
+            // Its menu: the system's, from its press, or from a long press with the view's
+            // own items after it (WeftMenus.swift).
+            WMenuNode(node: node, menu: m, ctx: ctx)
         } else if node.press != nil || node.burst != nil || node.fx != nil {
             Button {
                 if let fx = node.fx, !ctx.key.isEmpty { WeftAudio.shared.fx(ctx.key, fx) }
@@ -391,6 +461,12 @@ struct WNodeView: View {
             } label: { Color.clear }
                 .buttonStyle(WPressStyle(node: node, ctx: ctx))
                 .accessibilityLabel(node.label ?? node.words)
+        } else if let d = node.drop, !node.disabled {
+            // A box that takes files: a tap opens the menu a file field has.
+            WPickMenu(spec: WeftFiles.spec(ctx.ui, node: node.id, accept: d.accept, multiple: d.multiple, to: d.to), accept: d.accept, multiple: d.multiple, ui: ctx.ui) {
+                WFace(node: node, ctx: ctx, pressed: false).contentShape(Rectangle())
+            }
+            .accessibilityLabel(node.label ?? node.words)
         } else {
             WFace(node: node, ctx: ctx, pressed: false)
         }
@@ -445,21 +521,48 @@ struct WFace: View {
     var body: some View {
         let s = ctx.style(node, pressed: pressed, checked: checked, open: open)
         let keys = s.anim.flatMap { ctx.keyframes[$0.name] ?? WKey.own($0.name) } ?? []
+        let plays = s.anim != nil && !ctx.still && !keys.isEmpty
+        // A change to its style, from logic, update_view, its data or a press, eases
+        // first, under its animation.
+        let tween = s.tr.flatMap { $0.changes ? ctx.ui.tween(node.id, WSnap(s, ctx), $0, still: ctx.still) : nil }
         Group {
-            if let a = s.anim, !ctx.still, !keys.isEmpty {
-                let start = ctx.ui.firstSeen("\(node.id)/\(a.name)", entrance: false)
-                TimelineView(.animation(paused: !a.going(Date.now.timeIntervalSince(start) * 1000))) { tl in
-                    let ms = tl.date.timeIntervalSince(start) * 1000
-                    face(a.phase(ms).map { keyed(s, keys, $0, a.ease) } ?? s)
+            if plays || tween != nil {
+                let _ = ctx.ui.settled
+                let start = s.anim.map { ctx.ui.firstSeen("\(node.id)/\($0.name)", entrance: false) } ?? .now
+                let moving = going(s, tween, start, .now)
+                TimelineView(.animation(paused: !moving)) { tl in
+                    face(shown(s, tween, keys, start, tl.date, wasGoing: moving))
                 }
             } else {
                 face(s)
             }
         }
-        .modifier(WEnterEffect(enter: ctx.still ? nil : s.enter, played: ctx.ui.entered[node.id] != nil) {
+        .modifier(WEnterEffect(enter: s.enter, still: ctx.still, played: ctx.ui.entered[node.id] != nil, after: ctx.ui.ranks[node.id] ?? 0) {
             _ = ctx.ui.firstSeen(node.id, entrance: true)
         })
-        .animation(s.tr.map { .timingCurve($0.ease.x1, $0.ease.y1, $0.ease.x2, $0.ease.y2, duration: $0.ms / 1000).delay($0.delay / 1000) }, value: pressed)
+        .modifier(WMoved(node: node, s: s, ctx: ctx))
+    }
+
+    /// Whether its change or its animation moves it at `now`.
+    private func going(_ s: WStyle, _ tween: WTween?, _ start: Date, _ now: Date) -> Bool {
+        if tween?.at(now, still: ctx.still).1 == true { return true }
+        guard let a = s.anim, !ctx.still else { return false }
+        return a.going(now.timeIntervalSince(start) * 1000)
+    }
+
+    /// Its style as it shows at `now`: its change eased, then its animation; once neither
+    /// moves it, the view is drawn again to stop drawing it each frame.
+    private func shown(_ s: WStyle, _ tween: WTween?, _ keys: [WKey], _ start: Date, _ now: Date, wasGoing: Bool) -> WStyle {
+        var out = s
+        if let t = tween {
+            let (snap, easing) = t.at(now, still: ctx.still)
+            if easing { snap.apply(&out, t.tr) }
+        }
+        if let a = s.anim, !ctx.still, !keys.isEmpty, let p = a.phase(now.timeIntervalSince(start) * 1000) {
+            out = keyed(out, keys, p, a.ease)
+        }
+        if wasGoing && !going(s, tween, start, now) { ctx.ui.rest() }
+        return out
     }
 
     private var checked: Bool {
@@ -472,7 +575,9 @@ struct WFace: View {
         return false
     }
 
-    private func face(_ s: WStyle) -> some View {
+    private func face(_ drawn: WStyle) -> some View {
+        // A box taking what's dragged, lit while it's under the finger.
+        let s = node.takes != nil && ctx.ui.lift?.lit == node.id ? drawn.lit(ctx.theme, fg: ctx.text.fg) : drawn
         let inner = ctx.inner(node, s)
         let leaf: Bool
         if case .box = node.kind { leaf = false } else { leaf = true }
@@ -497,17 +602,39 @@ struct WFace: View {
         if let v = keyTrack(keys, { $0.ry }, own: own.ry, p, e, lerp) { tf.ry = v; moved = true }
         if let v = keyTrack(keys, { $0.tz }, own: own.tz, p, e, lerp) { tf.tz = v; moved = true }
         if moved { s.tf = tf }
+        if let h = keyTrack(keys, { $0.hue }, own: s.hue ?? 0, p, e, lerp) { s.hue = h }
+        if let b = keyTrack(keys, { $0.blur }, own: s.blur ?? 0, p, e, lerp) { s.blur = b }
         let ink = { (c: WColor?) -> [Double]? in c.map { rgba(ctx.theme.color($0, ctx.text.fg), dark: ctx.theme.dark) } }
-        let ownBg: [Double]? = { if case .color(let c)? = s.bg { return ink(c) } else { return [0, 0, 0, 0] } }()
-        if let c = keyTrack(keys, { ink($0.bg) }, own: ownBg, p, e, mixRGBA) { s.bg = .color(.rgba(packed(c))) }
+        if let paint = keyTrack(keys, { $0.bg }, own: s.bg ?? .color(.transparent), p, e, { a, b, k in mixPaint(a, b, k, ink) }) { s.bg = paint }
         if let c = keyTrack(keys, { ink($0.fg) }, own: ink(s.fg) ?? rgba(ctx.text.fg, dark: ctx.theme.dark), p, e, mixRGBA) { s.fg = .rgba(packed(c)) }
         if let c = keyTrack(keys, { ink($0.bc) }, own: ink(s.bc) ?? [0, 0, 0, 0], p, e, mixRGBA) { s.bc = .rgba(packed(c)) }
         return s
     }
 }
 
+/// Paint `a` `k` of the way to `b`, its colours as `ink` has them: colour to colour, and
+/// gradient to gradient of the same kind and stops, stop by stop; anything else changes
+/// halfway.
+func mixPaint(_ a: WPaint, _ b: WPaint, _ k: Double, _ ink: (WColor?) -> [Double]?) -> WPaint {
+    let clear = [0.0, 0, 0, 0]
+    func color(_ x: WColor, _ y: WColor) -> WColor { .rgba(packed(mixRGBA(ink(x) ?? clear, ink(y) ?? clear, k))) }
+    func stops(_ x: [WStop], _ y: [WStop]) -> [WStop] {
+        zip(x, y).map { WStop(at: lerp($0.at, $1.at, k), color: color($0.color, $1.color)) }
+    }
+    switch (a, b) {
+    case (.color(let x), .color(let y)): return .color(color(x, y))
+    case (.linear(let x, let xs), .linear(let y, let ys)) where xs.count == ys.count:
+        return .linear(lerp(x, y, k), stops(xs, ys))
+    case (.radial(let x0, let x1, let xs), .radial(let y0, let y1, let ys)) where xs.count == ys.count:
+        return .radial(lerp(x0, y0, k), lerp(x1, y1, k), stops(xs, ys))
+    case (.conic(let x0, let x1, let x2, let xs), .conic(let y0, let y1, let y2, let ys)) where xs.count == ys.count:
+        return .conic(lerp(x0, y0, k), lerp(x1, y1, k), lerp(x2, y2, k), stops(xs, ys))
+    default: return k < 0.5 ? a : b
+    }
+}
+
 /// A colour's channels in sRGB, from 0 to 1, in the light or the dark.
-private func rgba(_ c: Color, dark: Bool) -> [Double] {
+func rgba(_ c: Color, dark: Bool) -> [Double] {
     let ui = UIColor(c).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
     var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
     ui.getRed(&r, green: &g, blue: &b, alpha: &a)
@@ -516,37 +643,44 @@ private func rgba(_ c: Color, dark: Bool) -> [Double] {
 
 /// `a` `k` of the way to `b`, as CSS mixes colours: by how opaque each is, so a fade from
 /// nothing doesn't pass through black.
-private func mixRGBA(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
+func mixRGBA(_ a: [Double], _ b: [Double], _ k: Double) -> [Double] {
     let alpha = a[3] + (b[3] - a[3]) * k
     if alpha <= 0 { return [0, 0, 0, 0] }
     let ch = { (i: Int) in (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * k) / alpha }
     return [ch(0), ch(1), ch(2), alpha]
 }
 
-private func packed(_ c: [Double]) -> UInt32 {
+func packed(_ c: [Double]) -> UInt32 {
     let byte = { (v: Double) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
     return byte(c[0]) << 24 | byte(c[1]) << 16 | byte(c[2]) << 8 | byte(c[3])
 }
 
-/// A node played in once when it first shows, from its entrance's look to its own.
+/// A node played in when it comes into the tree, from its entrance's look to its own,
+/// after its delay: with less motion, only its fade.
 struct WEnterEffect: ViewModifier {
     var enter: WEnter?
+    var still: Bool
     var played: Bool
+    /// How long it waits after its siblings that came with it, in ms (`stagger`).
+    var after: Double = 0
     var seen: () -> Void
     @State private var shown: Bool?
 
     func body(content: Content) -> some View {
         if let e = enter {
             let on = shown ?? played
+            let moves = !still && !on
             content
                 .opacity(on ? 1 : e.fade)
-                .offset(x: on ? 0 : e.x, y: on ? 0 : e.y)
-                .scaleEffect(on ? 1 : e.scale)
+                .blur(radius: moves ? e.blur : 0)
+                .rotationEffect(.degrees(moves ? e.rotate : 0))
+                .scaleEffect(moves ? e.scale : 1)
+                .offset(x: moves ? e.x : 0, y: moves ? e.y : 0)
                 .onAppear {
                     guard !on else { return }
                     seen()
                     shown = false
-                    withAnimation(.timingCurve(e.ease.x1, e.ease.y1, e.ease.x2, e.ease.y2, duration: e.ms / 1000)) { shown = true }
+                    withAnimation(e.ease.animation(e.ms).delay((e.delay + after) / 1000)) { shown = true }
                 }
         } else {
             content
@@ -593,6 +727,7 @@ struct WChrome: ViewModifier {
             .grayscale(s.filter?.grayscale ?? 0)
             .brightness((s.filter?.brightness ?? 1) - 1)
             .modifier(WInvert(on: (s.filter?.invert ?? 0) >= 0.5))
+            .modifier(WHue(degrees: s.hue ?? 0))
             .modifier(WTransformEffect(tf: s.tf ?? WTf(), persp: persp))
             .modifier(WTipModifier(id: id, tip: tip, ui: ui))
     }
@@ -603,6 +738,15 @@ struct WInvert: ViewModifier {
 
     func body(content: Content) -> some View {
         if on { content.colorInvert() } else { content }
+    }
+}
+
+/// Every colour a node and what's in it paint turned round the colour wheel.
+struct WHue: ViewModifier {
+    var degrees: Double
+
+    func body(content: Content) -> some View {
+        if degrees != 0 { content.hueRotation(.degrees(degrees)) } else { content }
     }
 }
 
@@ -824,16 +968,22 @@ struct WContent: View {
                         .foregroundStyle(ctx.text.fg)
                         .padding(1.5)
                 } else {
-                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files)
+                    WDrawing(d: d, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files, motion: WDrawMotion(keyframes: ctx.keyframes, ui: ctx.ui, still: ctx.still, node: node.id, persp: s.tf?.persp ?? 0))
                 }
             }
             .accessibilityHidden(d.icon && node.label == nil)
         case .chart(let ch):
             WChartView(id: node.id, ch: ch, theme: ctx.theme, ui: ctx.ui)
-        case .table(let cols, let rows, let sticky, let mins):
-            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, mins: mins, s: s, ctx: ctx)
+        case .table(let cols, let rows, let sticky, let mins, let edit):
+            WTableView(node: node, cols: cols, rows: rows, sticky: sticky, mins: mins, edit: edit, s: s, ctx: ctx)
+        case .input where node.edit != nil, .select where node.edit != nil:
+            WCellField(node: node, ctx: ctx)
+        case .input(let i) where WeftDates.kinds.contains(i.kind):
+            WDateView(node: node, input: i, ctx: ctx)
         case .input(let i):
             WInputView(node: node, input: i, ctx: ctx)
+        case .select(let sel) where sel.radio || sel.checks:
+            WChoicesView(node: node, sel: sel, ctx: ctx)
         case .select(let sel):
             WSelectView(node: node, sel: sel, ctx: ctx)
         case .toggle(_, let value, let runs):
@@ -875,7 +1025,11 @@ struct WContent: View {
             WeftLeafLayout(least: 0, flexible: true) {
                 WParticlesView(node: node, emit: emit, burst: burst, spill: spill, ctx: ctx)
             }
-        case .web, .other:
+        case .media(let m):
+            WeftLeafLayout(least: 0, flexible: true) {
+                WMediaView(node: node, media: m, s: s, ctx: ctx)
+            }
+        case .web, .other, .sheet:
             WBoxView(node: node, s: s, ctx: ctx)
         }
     }
@@ -888,19 +1042,43 @@ struct WBoxView: View {
     let ctx: WCtx
 
     var body: some View {
-        let shown = node.c.filter { $0.s.display != "none" }
+        let shown = ctx.ui.order(node, node.c.filter { $0.s.display != "none" && !$0.isSheet })
+        // What's in it whose width and height ease as they change is laid out again each
+        // frame while they do.
+        if shown.contains(where: { ctx.style($0).tr?.size == true }) {
+            let _ = ctx.ui.settled
+            let moving = shown.contains { ctx.item($0, at: .now).1 }
+            TimelineView(.animation(paused: !moving)) { tl in
+                laid(shown, at: tl.date, wasMoving: moving)
+            }
+        } else {
+            laid(shown, at: nil, wasMoving: false)
+        }
+    }
+
+    /// What's in it, laid out as it is at `now`.
+    @ViewBuilder
+    private func laid(_ shown: [WNode], at now: Date?, wasMoving: Bool) -> some View {
         // A press asking first in this row: the row is the question, Cancel and the
         // action, until it's answered.
         let asking = ctx.column ? nil : shown.first { k in ctx.ui.asking?.id == k.id }
+        let items = shown.map { k in now.map { ctx.item(k, at: $0) } ?? (ctx.item(k), false) }
+        let _ = wasMoving && !items.contains(where: \.1) ? ctx.ui.rest() : ()
         let layout = WeftBoxLayout(box: WBox(s)) {
             if let k = asking {
                 WAsking(node: k, words: ctx.ui.asking?.words ?? "", ctx: ctx)
                     .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.w = .full; return it }())
             } else {
-                ForEach(shown) { k in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, k in
                     WNodeView(node: k, ctx: ctx)
+                        .modifier(WDragKid(kid: k, box: node, s: s, shown: shown, index: i, ctx: ctx))
                         .zIndex(k.s.z ?? 0)
-                        .layoutValue(key: WItemKey.self, value: ctx.item(k))
+                        .layoutValue(key: WItemKey.self, value: items[i].0)
+                    // What's wrong with a field a form was refused for, under it.
+                    if let words = ctx.ui.errors[k.id] {
+                        WErrorLine(words: words)
+                            .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.w = .full; return it }())
+                    }
                 }
             }
         }
@@ -1141,6 +1319,8 @@ struct WTableView: View {
     let rows: [WRow]
     let sticky: Bool
     let mins: [Double]
+    /// What a change to one of its cells does, for a table the person changes.
+    let edit: WTableEdit?
     let s: WStyle
     let ctx: WCtx
 
@@ -1199,7 +1379,11 @@ struct WTableView: View {
     private func cellView(_ cell: WCell, key: String) -> some View {
         let cs = cellStyle(cell)
         let n = WNode(id: key, kind: .box(heading: 0, role: "", form: nil), s: cs, v: [], c: cell.c)
-        let inner = ctx.inner(n, cs)
+        let inner = {
+            var i = ctx.inner(n, cs)
+            i.edits = edit
+            return i
+        }()
         let face = WBoxView(node: n, s: cs, ctx: inner)
             .modifier(WChrome(s: cs, theme: ctx.theme, fg: inner.text.fg, padded: false, id: key, tip: nil, ui: ctx.ui))
         if let field = cell.sort {
@@ -1275,6 +1459,8 @@ struct WInputView: View {
     private var content: some View {
         let t = ctx.text
         switch input.kind {
+        case "file":
+            WFileField(node: node, input: input, ctx: ctx)
         case "range":
             WeftLeafLayout(least: 0, height: 28, flexible: true) {
                 Slider(value: $number, in: (input.min ?? 0)...max(input.max ?? 100, (input.min ?? 0) + 0.0001), step: input.step ?? 1)
@@ -1316,16 +1502,16 @@ struct WInputView: View {
                     .onChange(of: text) { _, v in heard(v) }
             }
         default:
-            let hint = input.placeholder.isEmpty ? (input.kind == "date" ? "YYYY-MM-DD" : input.kind == "time" ? "HH:MM" : "") : input.placeholder
             WeftLeafLayout(least: 0, flexible: true) {
                 HStack(spacing: 6) {
                     if input.kind == "search" {
                         Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(P.ink3)
                     }
-                    TextField(hint, text: $text)
+                    TextField(input.placeholder, text: $text)
                         .font(weftFont(t.size, t.weight, mono: t.mono))
                         .foregroundStyle(t.fg)
-                        .keyboardType(input.kind == "number" ? .decimalPad : .default)
+                        .keyboardType(Self.keyboard(input.kind))
+                        .textContentType(Self.content(input.kind))
                         .textInputAutocapitalization(input.kind == "text" ? .sentences : .never)
                         .autocorrectionDisabled(input.kind != "text")
                         .submitLabel(input.kind == "search" ? .search : .done)
@@ -1334,6 +1520,28 @@ struct WInputView: View {
                 }
                 .frame(maxHeight: .infinity)
             }
+        }
+    }
+
+    /// The keyboard a field's kind types with: digits for a number, and the phone's own for
+    /// an email, a phone number and a web address.
+    static func keyboard(_ kind: String) -> UIKeyboardType {
+        switch kind {
+        case "number": return .decimalPad
+        case "email": return .emailAddress
+        case "tel": return .phonePad
+        case "url": return .URL
+        default: return .default
+        }
+    }
+
+    /// What the phone may fill a field of `kind` in with.
+    static func content(_ kind: String) -> UITextContentType? {
+        switch kind {
+        case "email": return .emailAddress
+        case "tel": return .telephoneNumber
+        case "url": return .URL
+        default: return nil
         }
     }
 
@@ -1414,9 +1622,12 @@ struct WSelectView: View {
         }
     }
 
+    /// The field's own style is its box, its one border and its padding, as an input's
+    /// is, so the menu's label only fills it: the option picked and a chevron.
     private func menu(_ now: String) -> some View {
         let shown = sel.options.first { $0.value == now }?.label ?? now
-        return WeftLeafLayout(least: 0, height: 34, flexible: true) {
+        let t = ctx.text
+        return WeftLeafLayout(least: 0, flexible: true) {
             Menu {
                 ForEach(Array(sel.options.enumerated()), id: \.offset) { _, o in
                     Button { pick(o) } label: {
@@ -1424,17 +1635,14 @@ struct WSelectView: View {
                     }
                 }
             } label: {
-                HStack {
-                    Text(shown).font(weftFont(13)).foregroundStyle(P.ink).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(shown).font(weftFont(t.size, t.weight, mono: t.mono)).foregroundStyle(t.fg).lineLimit(1)
                     Spacer(minLength: 4)
                     if !node.disabled {
                         Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(P.ink3)
                     }
                 }
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34)
-                .background(P.bg, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(P.lineStrong, lineWidth: 1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
         }
@@ -1569,7 +1777,7 @@ struct WDetailsView: View {
             .accessibilityValue(now ? "Open" : "Closed")
             .layoutValue(key: WItemKey.self, value: { var it = WItem(); it.alignSelf = "start"; return it }())
             if now {
-                ForEach(node.c.filter { $0.s.display != "none" }) { k in
+                ForEach(node.c.filter { $0.s.display != "none" && !$0.isSheet }) { k in
                     WNodeView(node: k, ctx: ctx).layoutValue(key: WItemKey.self, value: ctx.item(k))
                 }
             }
@@ -1595,6 +1803,9 @@ enum ViewItem: Equatable, Sendable {
     case unmute
     /// For a live view, what its own menu has (LiveViews.swift), for its routine `id`.
     case live(LiveItem, id: String)
+    /// For a view with reminders: a submenu of them, each with when it comes, which a
+    /// tap stops (docs/weft-spec.md, "Reminders").
+    case reminders
 
     var title: String {
         switch self {
@@ -1604,6 +1815,7 @@ enum ViewItem: Equatable, Sendable {
         case .mute: "Mute"
         case .unmute: "Unmute"
         case .live(let item, _): item.title
+        case .reminders: "Reminders"
         }
     }
 
@@ -1615,6 +1827,7 @@ enum ViewItem: Equatable, Sendable {
         case .mute: "speaker.slash"
         case .unmute: "speaker.wave.2"
         case .live(let item, _): item.icon
+        case .reminders: "bell"
         }
     }
 
@@ -1632,7 +1845,7 @@ enum ViewItem: Equatable, Sendable {
     /// What the menu of `view` has, in order, nil being a line between two groups: for a
     /// live view, its badge being `live`, its own items first; then Save as app… for a
     /// view that isn't one; and with sounds, Mute after a line, or Unmute where the person
-    /// `muted` it here.
+    /// `muted` it here; with reminders, Reminders after them.
     static func items(_ view: WeftView, muted: Bool = false, live: LiveBadge? = nil, now: Date = .now) -> [ViewItem?] {
         var out: [ViewItem?] = []
         if let live {
@@ -1641,7 +1854,10 @@ enum ViewItem: Equatable, Sendable {
         }
         out += [.copyPicture, .savePicture]
         if view.app == nil { out.append(.saveApp) }
-        if !view.sounds.isEmpty || !view.seqs.isEmpty { out += [nil, muted ? .unmute : .mute] }
+        let sounds = !view.sounds.isEmpty || !view.seqs.isEmpty
+        if sounds || !view.reminders.isEmpty { out.append(nil) }
+        if sounds { out.append(muted ? .unmute : .mute) }
+        if !view.reminders.isEmpty { out.append(.reminders) }
         return out
     }
 
@@ -1733,9 +1949,13 @@ struct WeftInChat: View {
         let key = WeftAudio.key(message, view.id)
         VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             VStack(alignment: .leading, spacing: 0) {
-                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key) { a in
+                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key, invalid: model.weft.invalid[WeftState.key(message, view.id)]) { a in
                     session.viewAct(message: message, view: view.id, a)
                 }
+                // A node's context menu ends with the view's own items; a new ask of
+                // loom's own closes its sheets.
+                .environment(\.weftViewMenu, messageMenu == nil ? nil : WeftViewMenu { AnyView(viewItems(view, badge: badge, key: key)) })
+                .environment(\.weftAsks, (model.approvals.map(\.call) + model.openAsks.map(\.id)).joined(separator: " "))
                 // What its data from outside waits on hangs from its bottom edge, one at a time.
                 if let ask = view.asks.first {
                     WeftAskTab(ask: ask) { allow in
@@ -1745,27 +1965,7 @@ struct WeftInChat: View {
             }
             // A long press lifts it, with its own items, then its message's.
             .contextMenu {
-                if let messageMenu {
-                    ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
-                        if let item {
-                            Button(role: item.destructive ? .destructive : nil) {
-                                if case .saveApp = item {
-                                    name = ViewItem.appName(view.title)
-                                    naming = true
-                                } else {
-                                    session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
-                                }
-                            } label: {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                            .disabled(item.disabled)
-                        } else {
-                            Divider()
-                        }
-                    }
-                    Divider()
-                    messageMenu.items()
-                }
+                if messageMenu != nil { viewItems(view, badge: badge, key: key) }
             }
             // The system's alert with the name, the view's title to start.
             .alert("Save as app", isPresented: $naming) {
@@ -1808,6 +2008,51 @@ struct WeftInChat: View {
         .onDisappear {
             WeftAudio.shared.onScreen(key, false)
             if view.logic || view.outside { session.viewOnScreen(message: message, view: view.id, false) }
+        }
+    }
+
+    /// The view's own items, then its message's: its menu, and the end of a node's
+    /// context menu in it.
+    @ViewBuilder
+    private func viewItems(_ view: WeftView, badge: LiveBadge?, key: String) -> some View {
+        if let messageMenu {
+            ForEach(Array(ViewItem.items(view, muted: WeftAudio.shared.muted.contains(key), live: badge).enumerated()), id: \.offset) { _, item in
+                if item == .reminders {
+                    // Each with when it comes; a tap stops it.
+                    Menu {
+                        ForEach(view.reminders) { r in
+                            Button(role: .destructive) {
+                                session.unremind(message: message, view: view.id, reminder: r.id)
+                            } label: {
+                                Label {
+                                    Text(r.text)
+                                    Text(r.when())
+                                } icon: {
+                                    Image(systemName: "bell.slash")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(ViewItem.reminders.title, systemImage: ViewItem.reminders.icon)
+                    }
+                } else if let item {
+                    Button(role: item.destructive ? .destructive : nil) {
+                        if case .saveApp = item {
+                            name = ViewItem.appName(view.title)
+                            naming = true
+                        } else {
+                            session.viewItem(item, message: message, view: view.id, dark: scheme == .dark)
+                        }
+                    } label: {
+                        Label(item.title, systemImage: item.icon)
+                    }
+                    .disabled(item.disabled)
+                } else {
+                    Divider()
+                }
+            }
+            Divider()
+            messageMenu.items()
         }
     }
 }

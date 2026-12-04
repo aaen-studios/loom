@@ -1,0 +1,518 @@
+module scripts.credits
+
+// Who a release's notes credit (release-notes/README.md, "Credits"): everyone outside
+// loom whose work went into it, read from git and GitHub, with the line to write under
+// the entry their work became.
+//
+//     calx scripts/credits.calx                the release being written: what's merged
+//                                              since the newest tag
+//     calx scripts/credits.calx 0.6.1          release 0.6.1: since the tag before it, up
+//                                              to its own
+//     calx scripts/credits.calx --check 0.7.0  fails when someone it finds isn't credited
+//                                              in release-notes/0.7.0.md
+//     calx scripts/credits.calx --check        the same for the newest file there, as CI
+//                                              checks a pull request that changes them
+//
+// For each pull request merged in that time, it credits:
+//
+// - who opened it, and who's a `Co-authored-by` on its commits: "Contributed by";
+// - who opened an issue it closes ("Fixes #428", or `(#428)` in its title), or one
+//   closed in that time that points at it, as #482 does at #475 ("Already fixed on
+//   main by #475"), or one closed as a duplicate of those: "Suggested by" for an idea
+//   (the `enhancement` label, which the Idea form gives), "Reported by" otherwise. A
+//   co-author who opened the issue it closes is credited for the issue alone.
+//
+// It never credits Elliot (shared/credits.calx, `is_self`), whose agents commit as him,
+// a bot, or an AI tool named as a co-author. A person can be left out of the check by
+// hand with `<!-- no credit: @login -->` in the notes.
+//
+// It reads GitHub with `gh`, which needs to be signed in, or GH_TOKEN, as in CI. Run it
+// from the repository's root, with the tags fetched.
+import std.env.{args}
+import std.fs
+import std.process.{Command, exit}
+import std.time.{Timestamp}
+import shared.credits.{and_list, is_self, render}
+
+const REPO: str = "aaen-studios/loom"
+/// Words in a co-author's name or address that mark an AI tool rather than a person.
+const TOOLS: str = "claude anthropic copilot codex openai chatgpt cursor devin gemini aider jules"
+
+/// One person's part in one pull request.
+struct Found {
+    pr: i64
+    kind: String    // "contributed", "reported" or "suggested"
+    who: String     // a GitHub login, or a name
+    github: bool
+    refs: List<i64>
+}
+
+/// A pull request merged in the release, from its squash commit.
+struct Merged {
+    number: i64
+    title: String
+    sha: String
+    author_email: String
+    coauthors: List<String>    // "Name <address>"
+    issues: List<i64>    // the `(#428)`s before its own number in its title
+}
+
+fn gh(list: List<String>) -> String ! Error {
+    return try Command.new(String("gh")).args(list).read()
+}
+
+fn git(list: List<String>) -> String ! Error {
+    return try Command.new(String("git")).args(list).read()
+}
+
+/// The numbers written `(#N)` in a commit's subject, in order.
+fn numbers_in(subject: String) -> List<i64> {
+    var out = List<i64>()
+    for part in subject.split("(#") {
+        if let (n, _) = part.split_once(")") {
+            if let v = i64.parse(n.trim()) { out.push(v) }
+        }
+    }
+    return out
+}
+
+/// A GitHub login from a commit address `ID+login@users.noreply.github.com`, or empty.
+fn noreply_login(address: String) -> String {
+    let a = address.to_lower_root()
+    if not a.ends_with("@users.noreply.github.com") { return String() }
+    let local = address[..address.find("@") ?? 0].copy()
+    if let (_, login) = local.split_once("+") { return login.copy() }
+    return local
+}
+
+/// Whether a co-author is an AI tool or a bot rather than a person.
+fn is_tool(name: String, address: String) -> bool {
+    let both = "{name} {address}".to_lower_root()
+    if both.contains("[bot]") { return true }
+    for w in TOOLS.split(" ") {
+        if both.contains(w) { return true }
+    }
+    return false
+}
+
+/// The tags, newest first, with when each was made (Unix seconds).
+fn tags() -> List<(String, i64)> ! Error {
+    var out = List<(String, i64)>()
+    let said = try git([String("for-each-ref"), String("--sort=-v:refname"), String("--format=%(refname:short) %(creatordate:unix)"), String("refs/tags/v*")])
+    for line in said.split("\n") {
+        if let (tag, secs) = line.trim().split_once(" ") {
+            if tag.contains("-") { continue }
+            out.push((tag.copy(), i64.parse(secs.trim()) ?? 0))
+        }
+    }
+    return out
+}
+
+/// Whether version `a` comes after version `b`, both as `X.Y.Z`.
+fn after(a: String, b: String) -> bool {
+    let x = a.split(".")
+    let y = b.split(".")
+    for i in 0..3usize {
+        let p = if i < x.len() { i64.parse(x[i]) ?? 0 } else { 0 }
+        let q = if i < y.len() { i64.parse(y[i]) ?? 0 } else { 0 }
+        if p != q { return p > q }
+    }
+    return false
+}
+
+/// The release's span: the tag it starts after and when, and where it ends and when.
+fn span(version: String) -> (String, i64, String, i64) ! Error {
+    let all = try tags()
+    if all.len() == 0 { fail "there are no release tags here; fetch them first" }
+    let now = unsafe { Timestamp.now() }.unix_ms / 1000
+    if version.len() == 0 { return (all[0].0.copy(), all[0].1, String("HEAD"), now) }
+    for i in 0..all.len() {
+        if all[i].0 == "v{version}" {
+            if i + 1 >= all.len() { fail "v{version} is the first release" }
+            return (all[i + 1].0.copy(), all[i + 1].1, all[i].0.copy(), all[i].1)
+        }
+    }
+    // Not tagged yet: since the newest tag before it.
+    for t in all {
+        if after(version.copy(), t.0[1..].copy()) { return (t.0.copy(), t.1, String("HEAD"), now) }
+    }
+    fail "no tag comes before {version}"
+}
+
+/// The pull requests squash-merged between `from` and `to`, oldest first.
+fn merged(from: String, to: String) -> List<Merged> ! Error {
+    var out = List<Merged>()
+    // Fields split by 0x1f and commits by 0x1e.
+    let said = try git([String("log"), String("--reverse"), String("--format=%H%x1f%ae%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e"), "{from}..{to}"])
+    for record in said.split("\u{1e}") {
+        let f = record.trim().split("\u{1f}")
+        if f.len() < 4 { continue }
+        let ns = numbers_in(f[2].copy())
+        if ns.len() == 0 { continue }
+        let number = ns[ns.len() - 1]
+        var issues = List<i64>()
+        for i in 0..ns.len() - 1 {
+            issues.push(ns[i])
+        }
+        var title = f[2].trim().copy()
+        if let at = title.find_last(" (#") { title = title[..at].copy() }
+        var coauthors = List<String>()
+        for c in f[3].split("\u{1d}") {
+            if c.trim().len() > 0 { coauthors.push(c.trim().copy()) }
+        }
+        out.push(Merged { number: number, title: title, sha: f[0].trim().copy(), author_email: f[1].trim().copy(), coauthors: coauthors, issues: issues })
+    }
+    return out
+}
+
+/// An issue or pull request: who opened it, whether they're a bot, whether it's a pull
+/// request, its labels and why it was closed.
+struct Issue {
+    login: String
+    bot: bool
+    is_pr: bool
+    labels: String
+    reason: String
+}
+
+fn issue(n: i64) -> Issue ! Error {
+    let said = try gh([String("api"), "repos/{REPO}/issues/{n}", String("--jq"), String("[.user.login, .user.type, (.pull_request != null | tostring), ([.labels[].name] | join(\",\")), (.state_reason // \"\")] | @tsv")])
+    let f = said.split("\t")
+    if f.len() < 5 { fail "GitHub said nothing of #{n}" }
+    return Issue { login: f[0].trim().copy(), bot: f[1].trim() == "Bot" or f[0].ends_with("[bot]"), is_pr: f[2].trim() == "true", labels: f[3].trim().copy(), reason: f[4].trim().copy() }
+}
+
+/// The issues a pull request closes, as GitHub links them ("Fixes #428" in its words).
+fn closes(pr: i64) -> List<i64> ! Error {
+    var out = List<i64>()
+    let said = try gh([String("pr"), String("view"), "{pr}", String("--repo"), String(REPO), String("--json"), String("closingIssuesReferences"), String("--jq"), String("[.closingIssuesReferences[].number] | map(tostring) | join(\" \")")])
+    for w in said.split(" ") {
+        if let n = i64.parse(w.trim()) { out.push(n) }
+    }
+    return out
+}
+
+/// The kind of credit for opening an issue.
+fn kind_of(i: Issue) -> String {
+    for l in i.labels.split(",") {
+        if l.trim() == "enhancement" { return String("suggested") }
+    }
+    return String("reported")
+}
+
+/// Whether a login is never credited: Elliot or a bot.
+fn skipped(login: String, bot: bool) -> bool {
+    return login.len() == 0 or bot or login.ends_with("[bot]") or is_self(login.copy())
+}
+
+/// An issue closed in the release's time, by someone outside, not yet credited: its
+/// number, who opened it, the kind of credit, and why it was closed.
+struct Closed {
+    number: i64
+    login: String
+    kind: String
+    reason: String
+}
+
+fn closed_between(start: i64, end: i64) -> List<Closed> ! Error {
+    var out = List<Closed>()
+    let since = Timestamp { unix_ms: start * 1000 }.iso(0)
+    let said = try gh([String("api"), String("--paginate"), "repos/{REPO}/issues?state=closed&since={since}&per_page=100", String("--jq"), String(".[] | select(.pull_request == null) | [.number, .user.login, .user.type, .closed_at, (.state_reason // \"\"), ([.labels[].name] | join(\",\"))] | @tsv")])
+    for line in said.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 6 { continue }
+        let at = match Timestamp.parse_iso(f[3].trim().copy()) {
+            some(t) => t.unix_ms / 1000,
+            none => continue,
+        }
+        if at < start or at > end { continue }
+        let reason = f[4].trim().copy()
+        if reason != "completed" and reason != "duplicate" { continue }
+        let login = f[1].trim().copy()
+        if skipped(login.copy(), f[2].trim() == "Bot") { continue }
+        let kind = if f[5].contains("enhancement") { String("suggested") } else { String("reported") }
+        out.push(Closed { number: i64.parse(f[0].trim()) ?? 0, login: login, kind: kind, reason: reason })
+    }
+    return out
+}
+
+/// The numbers an issue's history points at: issues and pull requests that mention it
+/// or that it mentions, and commits that close it or name it.
+fn pointed_at(n: i64, shas: List<String>, prs: List<Merged>) -> List<i64> ! Error {
+    var out = List<i64>()
+    let said = try gh([String("api"), String("--paginate"), "repos/{REPO}/issues/{n}/timeline?per_page=100", String("--jq"), String(".[] | [.event, ((.source.issue.number // \"\") | tostring), (.commit_id // \"\"), ((.body // \"\") | gsub(\"[\\t\\n\\r]\"; \" \"))] | @tsv")])
+    for line in said.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 4 { continue }
+        if let v = i64.parse(f[1].trim()) { out.push(v) }
+        let sha = f[2].trim().copy()
+        if sha.len() > 0 {
+            for i in 0..shas.len() {
+                if shas[i] == sha { out.push(prs[i].number) }
+            }
+        }
+        for part in f[3].split("#") {
+            var digits = String()
+            for c in part.runes() {
+                if c < '0' or c > '9' { break }
+                digits.push(c)
+            }
+            if let v = i64.parse(digits) { out.push(v) }
+        }
+    }
+    return out
+}
+
+/// Adds a credit, or a number to one the person has already for that pull request.
+fn add(found: mut List<Found>, pr: i64, kind: String, who: String, github: bool, number: i64) {
+    for i in 0..found.len() {
+        if found[i].pr == pr and found[i].kind == kind and found[i].who.to_lower_root() == who.to_lower_root() {
+            if not found[i].refs.contains(number) { found[i].refs.push(number) }
+            return
+        }
+    }
+    var refs = List<i64>()
+    refs.push(number)
+    found.push(Found { pr: pr, kind: kind.copy(), who: who.copy(), github: github, refs: refs })
+}
+
+/// Whether someone has a credit for a pull request already.
+fn has_credit(found: List<Found>, pr: i64, who: String) -> bool {
+    for f in found {
+        if f.pr == pr and f.who.to_lower_root() == who.to_lower_root() { return true }
+    }
+    return false
+}
+
+/// Everyone outside loom whose work went into the release, by pull request.
+fn find(version: String) -> (List<Merged>, List<Found>) ! Error {
+    let (from, start, to, end) = try span(version.copy())
+    eprintln("credits: {from}..{to}")
+    let prs = try merged(from, to)
+    var shas = List<String>()
+    for p in prs {
+        shas.push(p.sha.copy())
+    }
+    var found = List<Found>()
+    var credited_issues = List<i64>()
+    var issue_pr = List<i64>()
+    // The pull request's author, and the issues it closes.
+    var self_emails = List<String>()
+    for p in prs {
+        let me = try issue(p.number)
+        if skipped(me.login.copy(), me.bot) {
+            self_emails.push(p.author_email.to_lower_root())
+        } else {
+            add(mut found, p.number, String("contributed"), me.login.copy(), true, p.number)
+        }
+        var linked = try closes(p.number)
+        for n in p.issues {
+            if not linked.contains(n) { linked.push(n) }
+        }
+        for n in linked {
+            let i = try issue(n)
+            credited_issues.push(n)
+            issue_pr.push(p.number)
+            if skipped(i.login.copy(), i.bot) { continue }
+            if i.is_pr {
+                add(mut found, p.number, String("contributed"), i.login.copy(), true, n)
+            } else {
+                add(mut found, p.number, kind_of(i), i.login.copy(), true, n)
+            }
+        }
+    }
+    // Issues closed in that time that point at one of its pull requests, or at an issue
+    // credited already, as a duplicate of it.
+    for c in try closed_between(start, end) {
+        if credited_issues.contains(c.number) { continue }
+        let points = try pointed_at(c.number, shas.copy(), prs.copy())
+        var pr: i64 = 0
+        for n in points {
+            for p in prs {
+                if p.number == n and pr == 0 { pr = n }
+            }
+        }
+        if pr == 0 and c.reason == "duplicate" {
+            for n in points {
+                for i in 0..credited_issues.len() {
+                    if credited_issues[i] == n and pr == 0 { pr = issue_pr[i] }
+                }
+            }
+        }
+        if pr == 0 { continue }
+        add(mut found, pr, c.kind.copy(), c.login.copy(), true, c.number)
+    }
+    // Co-authors: a person, not Elliot or a tool, credited for the issue alone when they
+    // opened the one it closes.
+    for p in prs {
+        for co in p.coauthors {
+            var name = co.trim().copy()
+            var address = String()
+            if let at = co.find("<") {
+                name = co[..at].trim().copy()
+                address = co[at + 1..].trim().trim_suffix(">").copy()
+            }
+            if is_tool(name.copy(), address.copy()) or self_emails.contains(address.to_lower_root()) { continue }
+            let login = noreply_login(address.copy())
+            if login.len() > 0 {
+                if skipped(login.copy(), false) or has_credit(found.copy(), p.number, login.copy()) { continue }
+                add(mut found, p.number, String("contributed"), login, true, p.number)
+            } else {
+                if has_credit(found.copy(), p.number, name.copy()) { continue }
+                add(mut found, p.number, String("contributed"), name, false, p.number)
+            }
+        }
+    }
+    return (prs, found)
+}
+
+/// A credit line for some of a pull request's credits, as release-notes/ writes it.
+fn line_for(found: List<Found>) -> String {
+    var sentences = List<String>()
+    for (k, word) in [("contributed", "Contributed"), ("reported", "Reported"), ("suggested", "Suggested")] {
+        var people = List<String>()
+        for f in found {
+            if f.kind != k { continue }
+            var numbers = List<String>()
+            for n in f.refs {
+                numbers.push("#{n}")
+            }
+            let who = if f.github { "@{f.who}" } else { f.who.copy() }
+            people.push("{who} in {and_list(numbers)}")
+        }
+        if people.len() > 0 { sentences.push("{word} by {and_list(people)}.") }
+    }
+    return sentences.join(" ")
+}
+
+/// What notes as written credit, lowercase: `who#540` for each person and number, and
+/// `who#*` for a person credited with no number or left out by hand.
+fn credited_in(notes: String) -> List<String> {
+    var out = List<String>()
+    for p in render(notes.copy(), false).people {
+        let who = p.who.to_lower_root()
+        for n in p.contributed {
+            out.push("{who}#{n}")
+        }
+        for n in p.reported {
+            out.push("{who}#{n}")
+        }
+        for n in p.suggested {
+            out.push("{who}#{n}")
+        }
+        if p.loose_kinds.len() > 0 { out.push("{who}#*") }
+    }
+    for part in notes.split("<!-- no credit:") {
+        if let (names, _) = part.split_once("-->") {
+            for w in names.split_whitespace() {
+                out.push("{w.trim_prefix("@").trim_suffix(",").to_lower_root()}#*")
+            }
+        }
+    }
+    return out
+}
+
+/// Whether notes credit a person for each of a credit's numbers.
+fn covered(have: List<String>, f: Found) -> bool {
+    let who = f.who.to_lower_root()
+    if have.contains("{who}#*") { return true }
+    for n in f.refs {
+        if not have.contains("{who}#{n}") { return false }
+    }
+    return true
+}
+
+/// The newest release with a file in release-notes/, as CI checks it.
+fn newest_notes() -> String ! Error {
+    var best = String()
+    for name in try fs.list(String("release-notes")) {
+        if not name.ends_with(".md") { continue }
+        let v = name.trim_suffix(".md").copy()
+        let parts = v.split(".")
+        if parts.len() != 3 { continue }
+        var plain = true
+        for p in parts {
+            if i64.parse(p) == none { plain = false }
+        }
+        if plain and (best.len() == 0 or after(v.copy(), best.copy())) { best = v }
+    }
+    return best
+}
+
+fn main() ! Error {
+    let a = args()
+    let checking = a.len() > 0 and a[0] == "--check"
+    var version = String()
+    if checking and a.len() > 1 {
+        version = a[1].copy()
+    } else if checking {
+        version = try newest_notes()
+    } else if a.len() > 0 {
+        version = a[0].copy()
+    }
+    let (prs, found) = try find(version.copy())
+    if not checking {
+        var any = false
+        for p in prs {
+            var mine = List<Found>()
+            for f in found {
+                if f.pr == p.number { mine.push(f.copy()) }
+            }
+            if mine.len() == 0 { continue }
+            any = true
+            println("#{p.number} {p.title}")
+            println("  {line_for(mine)}")
+        }
+        if not any { println("credits: nobody outside loom to credit") }
+        return
+    }
+    if version.len() == 0 {
+        eprintln("credits: there's no release's file in release-notes/ to check")
+        exit(2)
+    }
+    let path = "release-notes/{version}.md"
+    let notes = match fs.read_text(path.copy()) {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+    let have = credited_in(notes)
+    var missing = 0
+    for p in prs {
+        for f in found {
+            if f.pr != p.number or covered(have.copy(), f.copy()) { continue }
+            if missing == 0 { eprintln("credits: {path} doesn't credit everyone whose work went into loom {version}:") }
+            missing += 1
+            eprintln("  #{p.number} {p.title}")
+            eprintln("    {line_for([f.copy()])}")
+        }
+    }
+    if missing > 0 {
+        eprintln("Put each line under the entry that work became, or under ## Thanks, or leave a person out with <!-- no credit: @login --> (release-notes/README.md, \"Credits\").")
+        exit(1)
+    }
+    println("credits: {path} credits everyone ({found.len()} credits)")
+}
+
+@test
+fn subjects_and_addresses_are_read() {
+    let ns = numbers_in(String("Keep long chats' context small (#429) (#479)"))
+    assert(ns.len() == 2 and ns[0] == 429 and ns[1] == 479)
+    assert(noreply_login(String("57544728+TrygveDev@users.noreply.github.com")) == "TrygveDev")
+    assert(noreply_login(String("anna@example.com")) == "")
+    assert(is_tool(String("Claude"), String("noreply@anthropic.com")) and is_tool(String("Copilot"), String("175728472+Copilot@users.noreply.github.com")))
+    assert(not is_tool(String("Trygve"), String("57544728+TrygveDev@users.noreply.github.com")))
+    assert(after(String("0.6.2"), String("0.6.1")) and not after(String("0.6.1"), String("0.6.1")) and after(String("0.10.0"), String("0.9.9")))
+}
+
+@test
+fn lines_are_written_as_the_notes_read_them() {
+    var found = List<Found>()
+    add(mut found, 541, String("contributed"), String("olahansen"), true, 541)
+    add(mut found, 541, String("reported"), String("kari-n"), true, 540)
+    add(mut found, 541, String("reported"), String("kari-n"), true, 544)
+    add(mut found, 541, String("reported"), String("Anna Berg"), false, 545)
+    assert(line_for(found.copy()) == "Contributed by @olahansen in #541. Reported by @kari-n in #540 and #544 and Anna Berg in #545.")
+    let have = credited_in(String("- **X.** Y.\n  Reported by @Kari-N in #540.\n\n<!-- no credit: @olahansen -->\n"))
+    assert(have.contains(String("kari-n#540")) and have.contains(String("olahansen#*")))
+    assert(covered(have.copy(), found[0].copy()) and not covered(have.copy(), found[1].copy()))
+}

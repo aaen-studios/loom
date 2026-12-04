@@ -1892,7 +1892,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var answered: Answer?
     /// For a secret's first use in a place, what it asks (Vault.swift).
     var secret: FirstUse?
-    /// For a worker's call, its job and its lead's chat, where the question shows.
+    /// For a worker's call, its job and its lead's chat, where the question shows; for a
+    /// view's tool call, the view's title and its chat.
     var worker: WorkerOf?
     var id: String { call }
 
@@ -2086,6 +2087,8 @@ final class Model {
     var passwordError: String?
     /// What's new: the releases the person hasn't seen, and the sheet (Model/WhatsNew.swift).
     var whatsNew = WhatsNewState()
+    /// Free up space: the server's disk and the images loom no longer needs (Model/Space.swift).
+    var space = SpaceState()
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2672,6 +2675,24 @@ final class Model {
         jumpTo = message
     }
 
+    /// Opens chat `conversation` at `message`, from a view's reminder tapped: a group chat,
+    /// or its agent's chat or one of that agent's threads. `agent` is the one that showed
+    /// the view, or "" to take the conversation's.
+    func openReminded(conversation: String, agent: String, message: String) {
+        let c = conversations.first { $0.id == conversation }
+        if c?.room != nil {
+            openAgent = "room:" + conversation
+            jumpTo = message
+            return
+        }
+        let owner = agent.isEmpty ? c?.agent ?? "" : agent
+        guard !owner.isEmpty else { return }
+        openAsked(agent: owner, message: message)
+        let other = c.map { !$0.main && $0.agent == owner } ?? false
+        open(thread: other ? conversation : nil)
+        openAgent = owner
+    }
+
     // MARK: Taking frames from the core
 
     func select(_ agent: String?) {
@@ -2702,7 +2723,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
@@ -2813,6 +2834,8 @@ final class Model {
             // A live view's update started (LiveViews.swift); not voice's live mode,
             // whose frames are the core's `core.live`.
             liveUpdatingFrame(f)
+        case "view.invalid":
+            viewInvalid(f)
         case "view.copy":
             viewCopy(f)
         case "view.open":
@@ -2867,7 +2890,8 @@ final class Model {
             // goes back to how it stands, and typed words wait in the composer again.
             if let a = answersGoing.removeValue(forKey: f["ref"].text) {
                 if a.typed { answerBack = a.text }
-                notice = f["message"].text
+                // A view's form with a field that isn't right says so under the field.
+                if f["code"].text != "invalid" { notice = f["message"].text }
                 dirty.insert(.messages)
                 break
             }
@@ -3213,7 +3237,7 @@ final class Model {
             }
         case .approvals:
             approvals = items.map { a in
-                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) })
+                Approval(call: a["call"].text, run: a["run"].text, kind: a["tool"].text, title: a["title"].text, shown: Shown(a), canAlways: a["can_always"].bool ?? false, risky: a["risky"].bool ?? false, yes: a["yes"].string, no: a["no"].string, secret: FirstUse(a), worker: a["worker"]["lead"].string.map { WorkerOf(job: a["worker"]["job"].text, lead: $0) } ?? a["view"]["conversation"].string.map { WorkerOf(job: a["view"]["title"].text, lead: $0) })
             }
             // An answer given here is for a question that's still open.
             let open = Set(approvals.map(\.call))
@@ -3376,6 +3400,7 @@ final class Model {
     }
 
     private func fileCame(_ f: JSON) {
+        if viewFileCame(f) { return }
         let id = f["id"].text
         let error = f["error"].isNull ? nil : f["error"]["message"].text
         if let i = attachments.firstIndex(where: { $0.id == id }) {
@@ -3508,12 +3533,15 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
-        // The pictures views show, whole, and the app open on its own.
-        for sha in weftPictures(shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).union(apps.view?.pictures ?? []) {
+        // The pictures views show, whole, and the app open on its own; a sound's or a
+        // video's file by its own name, so its player knows its kind.
+        let viewBlocks = shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)
+        let names = weftMediaNames(viewBlocks.compactMap(\.view) + [apps.view].compactMap { $0 })
+        for sha in weftPictures(viewBlocks).union(apps.view?.pictures ?? []) {
             if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
             let id = id("app.get")
             getting[id] = (sha, false)
-            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "picture"])
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": JSON(names[sha] ?? "picture")])
         }
         // And each view's tree for what was picked in it, again where it changed.
         out += weftSettle()

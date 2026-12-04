@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import Loom
 
@@ -48,6 +49,32 @@ import Testing
         #expect(r.sections[0].markdown == "- **Live tables.** They update.\n\n### More")
         #expect(r.sections[1].markdown == "- **One each.** A container.\n  - Watch it.")
         #expect(r.sections[2].markdown == "Thanks.")
+        #expect(r.thanks.isEmpty)
+    }
+
+    /// Credits (release-notes/README.md, "Credits"): an entry's tag small and in the
+    /// quietest ink, its links too, and Thanks a row for each person, with their picture
+    /// when the instance has it.
+    @Test func creditsAreTagsAndThanks() {
+        let tagged = MarkdownView.inline("**Fixed.** It works. <small>Reported by [@TrygveDev](https://github.com/TrygveDev) in [#482](https://github.com/aaen-studios/loom/issues/482)</small>")
+        let text = String(tagged.characters)
+        #expect(text == "Fixed. It works. Reported by @TrygveDev in #482")
+        let reported = tagged.range(of: "Reported by")!
+        #expect(tagged[reported].foregroundColor == P.ink3)
+        let link = tagged.range(of: "#482")!
+        #expect(tagged[link].foregroundColor == P.ink3 && tagged[link].link != nil)
+        #expect(tagged[tagged.range(of: "It works.")!].foregroundColor == nil)
+        // In code it stays as it is.
+        #expect(String(MarkdownView.inline("`<small>`").characters) == "<small>")
+
+        let r = Release(["version": "0.6.1", "date": 2, "url": "", "intro": "", "sections": [], "thanks": [
+            ["name": "TrygveDev", "initial": "T", "markdown": "**TrygveDev** reported [#482](https://github.com/aaen-studios/loom/issues/482).",
+             "login": "TrygveDev", "avatar": JSON(Data([1, 2, 3]).base64EncodedString())],
+            ["name": "Kari Nordmann", "initial": "K", "markdown": "**Kari Nordmann** contributed [#12](https://github.com/aaen-studios/loom/pull/12)."],
+        ]])
+        #expect(r.thanks.map(\.name) == ["TrygveDev", "Kari Nordmann"])
+        #expect(r.thanks[0].avatar == Data([1, 2, 3]) && r.thanks[1].avatar.isEmpty)
+        #expect(r.thanks[1].initial == "K")
     }
 
     @Test func hiddenOnAnotherDeviceBeforeTheNotesCame() {

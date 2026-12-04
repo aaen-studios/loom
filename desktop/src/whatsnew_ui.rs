@@ -8,7 +8,7 @@
 //! (`model/whatsnew.rs`); this draws it.
 
 use super::*;
-use crate::model::whatsnew::Release;
+use crate::model::whatsnew::{Release, Thanks};
 
 /// How wide the popup is at the most.
 const WHATS_NEW_W: f32 = 660.0;
@@ -18,6 +18,29 @@ const WHATS_NEW_TITLE: f32 = 24.0;
 const AREA_GAP: f32 = 18.0;
 /// The changelog on loom.rip, every release's notes.
 const CHANGELOG: &str = "https://loom.rip/changelog/";
+/// A person's picture in Thanks: its side, its corners, and the initial in its place
+/// when they have none.
+const THANKS_PICTURE: f32 = 20.0;
+const THANKS_CORNER: f32 = 5.0;
+const THANKS_INITIAL: f32 = 11.0;
+
+/// A person's picture in Thanks, made once from its file, or None without one.
+fn thanks_picture(t: &Thanks) -> Option<Arc<RenderImage>> {
+    thread_local! {
+        static MADE: std::cell::RefCell<HashMap<String, Option<Arc<RenderImage>>>> =
+            Default::default();
+    }
+    if t.avatar.is_empty() {
+        return None;
+    }
+    if let Some(done) = MADE.with(|m| m.borrow().get(&t.name).cloned()) {
+        return done;
+    }
+    let made = picture_pixels(&t.avatar)
+        .map(|bgra| Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])));
+    MADE.with(|m| m.borrow_mut().insert(t.name.clone(), made.clone()));
+    made
+}
 
 /// A release's date as the popup says it: "1 December", with the year when it isn't this
 /// one's.
@@ -79,11 +102,68 @@ impl Loom {
             )
     }
 
+    /// An area's name, in small capitals in the thread's colour.
+    fn area_name(&self, title: &str, first: bool) -> Div {
+        div()
+            .pt(px(if first { space::XS } else { AREA_GAP }))
+            .pb(px(space::S))
+            .text_size(px(size::CAPTION))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(thread::color("periwinkle", self.p.dark))
+            .child(title.to_uppercase())
+    }
+
+    /// Thanks (shared/credits.calx): a row for each person the release credits, their
+    /// picture, or their initial on a tile without one, then their name in ink and what
+    /// they did.
+    fn thanks_rows(&self, r: &Release, first: bool, cx: &App) -> Div {
+        let p = self.p;
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .child(self.area_name("Thanks", first));
+        for (k, t) in r.thanks.iter().enumerate() {
+            let picture = match thanks_picture(t) {
+                Some(image) => img(ImageSource::Render(image))
+                    .size(px(THANKS_PICTURE))
+                    .rounded(px(THANKS_CORNER))
+                    .into_any_element(),
+                None => div()
+                    .size(px(THANKS_PICTURE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(THANKS_CORNER))
+                    .bg(p.raised)
+                    .border_1()
+                    .border_color(p.line)
+                    .text_size(px(THANKS_INITIAL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink_2)
+                    .child(t.initial.clone())
+                    .into_any_element(),
+            };
+            col = col.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(space::S + 2.0))
+                    .pb(px(space::XS + 2.0))
+                    .child(div().flex_none().mt(px(2.0)).child(picture))
+                    .child(div().flex_1().min_w_0().child(self.notes_text(
+                        format!("whatsnew-{}-thanks-{k}", r.version),
+                        &t.markdown,
+                        cx,
+                    ))),
+            );
+        }
+        col
+    }
+
     /// One release's areas: each area's name in small capitals in the thread's colour,
-    /// then what's under it as Markdown. With `intro`, the release's one line first, as
-    /// for a release under the newest, whose own line is in the head.
+    /// then what's under it as Markdown, and Thanks last. With `intro`, the release's one
+    /// line first, as for a release under the newest, whose own line is in the head.
     fn release_notes(&self, r: &Release, intro: bool, cx: &App) -> Div {
-        let tint = thread::color("periwinkle", self.p.dark);
         let mut body = div().flex().flex_col();
         let mut first = true;
         if intro && !r.intro.is_empty() {
@@ -93,15 +173,7 @@ impl Loom {
         }
         for (k, sec) in r.sections.iter().enumerate() {
             if !sec.title.is_empty() {
-                body = body.child(
-                    div()
-                        .pt(px(if first { space::XS } else { AREA_GAP }))
-                        .pb(px(space::S))
-                        .text_size(px(size::CAPTION))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tint)
-                        .child(sec.title.to_uppercase()),
-                );
+                body = body.child(self.area_name(&sec.title, first));
             } else if !first {
                 body = body.child(div().h(px(space::M)));
             }
@@ -113,6 +185,9 @@ impl Loom {
                 ));
             }
             first = false;
+        }
+        if !r.thanks.is_empty() {
+            body = body.child(self.thanks_rows(r, first, cx));
         }
         body
     }

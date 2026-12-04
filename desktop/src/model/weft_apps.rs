@@ -57,6 +57,8 @@ impl App {
 pub struct Open {
     pub app: App,
     pub view: Option<Arc<View>>,
+    /// The fields of a form of it the instance refused, with their words.
+    pub invalid: Option<Arc<crate::weft::Invalid>>,
 }
 
 #[derive(Default)]
@@ -170,8 +172,14 @@ impl Model {
 
     /// A press or a field's change in the app open on its own: `view.event` with its
     /// handler, `view.keep` for a kept field, or `view.action` for an action of a view
-    /// without logic.
-    pub fn app_action(&mut self, action: &str, value: Value, node: &str) -> Option<Value> {
+    /// without logic, a form's reply with its `values`, which the instance checks first.
+    pub fn app_action(
+        &mut self,
+        action: &str,
+        value: Value,
+        node: &str,
+        values: Value,
+    ) -> Option<Value> {
         let app = self.apps.open.as_ref()?.app.id.clone();
         let cmd = self.id(ACT);
         let part = |k: &str| value.get(k).cloned().unwrap_or(Value::Null);
@@ -189,6 +197,9 @@ impl Model {
             let mut args = json!({"app": app, "action": action, "value": value});
             if !node.is_empty() {
                 args["node"] = json!(node);
+            }
+            if action == "reply" && !values.is_null() {
+                args["values"] = values;
             }
             ("view.action", args)
         };
@@ -235,7 +246,10 @@ impl Model {
         // opens beside it.
         if id.starts_with(ACT) {
             if let Some(e) = f.get("error") {
-                self.notices.push(s(e, "message"));
+                // A form with fields that aren't right says so under them (`view.invalid`).
+                if s(e, "code") != "invalid" {
+                    self.notices.push(s(e, "message"));
+                }
             } else if let Some(c) = f.pointer("/value/conversation").and_then(Value::as_str) {
                 if let Some(open) = &self.apps.open {
                     self.apps.chat_to_open = Some((open.app.agent.clone(), c.to_string()));
@@ -276,6 +290,7 @@ impl Model {
         self.apps.open = Some(Open {
             app,
             view: v.get("view").and_then(View::of).map(Arc::new),
+            invalid: None,
         });
         true
     }
@@ -455,6 +470,7 @@ mod tests {
                 "event",
                 json!({"handler": "h1", "node": "n3", "value": null}),
                 "",
+                Value::Null,
             )
             .unwrap();
         assert_eq!(
@@ -463,7 +479,12 @@ mod tests {
         );
         // A kept field goes by the app too.
         let kept = m
-            .app_action("keep", json!({"name": "boots", "value": true}), "")
+            .app_action(
+                "keep",
+                json!({"name": "boots", "value": true}),
+                "",
+                Value::Null,
+            )
             .unwrap();
         assert_eq!(
             (
@@ -555,7 +576,9 @@ mod tests {
         m.take(&json!({"t": "result", "id": open["id"], "value": {
             "app": {"id": "app_1", "name": "Packing", "icon": "app-window", "agent": "a_1"},
             "view": app_view("packing", 1, "4 things")}}));
-        let reply = m.app_action("reply", json!("Pack it all"), "n7").unwrap();
+        let reply = m
+            .app_action("reply", json!("Pack it all"), "n7", Value::Null)
+            .unwrap();
         assert_eq!(reply["name"], "view.action");
         assert_eq!(
             reply["args"],
@@ -567,12 +590,28 @@ mod tests {
             Some(("a_1".to_string(), "c_1".to_string()))
         );
         // Its chat gone, it says so.
-        let reply = m.app_action("reply", json!("Again"), "").unwrap();
+        let reply = m
+            .app_action("reply", json!("Again"), "", Value::Null)
+            .unwrap();
         m.take(
             &json!({"t": "result", "id": reply["id"], "error": {"code": "not_found",
             "message": "The chat it was saved in is gone."}}),
         );
         assert_eq!(m.notices, vec!["The chat it was saved in is gone."]);
+        // A form's reply takes its values, for the instance to check; refused, its
+        // fields say why, with no notice.
+        let form = m
+            .app_action("reply", json!("Email: "), "n9", json!({"email": ""}))
+            .unwrap();
+        assert_eq!(form["args"]["values"], json!({"email": ""}));
+        m.take(&json!({"t": "view.invalid", "app": "app_1", "node": "n9",
+            "errors": {"n10": "Fill this in"}}));
+        m.take(
+            &json!({"t": "result", "id": form["id"], "error": {"code": "invalid",
+            "message": "Some fields aren't right."}}),
+        );
+        assert_eq!(m.notices.len(), 1);
+        assert!(m.apps.open.as_ref().unwrap().invalid.is_some());
     }
 
     #[test]

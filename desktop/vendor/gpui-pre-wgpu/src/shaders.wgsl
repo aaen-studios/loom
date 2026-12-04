@@ -167,15 +167,29 @@ struct TransformationMatrix {
     translation: vec2<f32>,
 }
 
+// loom: a clip in a plane other than a primitive's own (`PlaneClip` in GPUI's scene.rs): the
+// content mask between two transforms, in the outer one's plane. The window, in scaled pixels,
+// is taken to that plane by a 3 × 3 matrix, row by row. One that doesn't clip (`clipped` is 0)
+// lets everything show.
+struct PlaneClip {
+    m: array<f32, 9>,
+    clipped: u32,
+    pad0: u32,
+    pad1: u32,
+    bounds: Bounds,
+}
+
 // loom: how a primitive is projected onto the window (`Projection` in GPUI's scene.rs): its
-// own plane taken to the window by a 3 × 3 matrix, row by row, and clipped there by `clip`.
-// One that isn't projected (`projected` is 0) is drawn as before.
+// own plane taken to the window by a 3 × 3 matrix, row by row, and clipped there by `clip`,
+// and in an outer transform's plane by `outer`. One that isn't projected (`projected` is 0)
+// is drawn as before.
 struct Projection {
     m: array<f32, 9>,
     projected: u32,
     pad0: u32,
     pad1: u32,
     clip: Bounds,
+    outer: PlaneClip,
 }
 
 fn to_device_position_impl(position: vec2<f32>) -> vec4<f32> {
@@ -273,10 +287,55 @@ fn projected_scale(position: vec2<f32>) -> f32 {
     return select(1.0, inverseSqrt(area), area > 0.0);
 }
 
+// loom: how much of a point of a plane `mask` lets show, its edges smoothed over a window's
+// pixel, `scale` being how many of those one of the plane's covers.
+fn mask_coverage(position: vec2<f32>, mask: Bounds, scale: f32) -> f32 {
+    let tl = position - mask.origin;
+    let br = mask.origin + mask.size - position;
+    let inside = min(min(tl.x, tl.y), min(br.x, br.y));
+    return saturate(inside * scale + 0.5);
+}
+
+// loom: how much of the window's pixel at `position`, in scaled pixels, a clip in another plane
+// lets show. Its scale there is worked out from its matrix, without derivatives.
+fn plane_clip_coverage(clip: PlaneClip, position: vec2<f32>) -> f32 {
+    if (clip.clipped == 0u) {
+        return 1.0;
+    }
+    let m = clip.m;
+    let q = vec3<f32>(
+        m[0] * position.x + m[1] * position.y + m[2],
+        m[3] * position.x + m[4] * position.y + m[5],
+        m[6] * position.x + m[7] * position.y + m[8],
+    );
+    if (q.z <= 0.0) {
+        return 0.0;
+    }
+    let at = q.xy / q.z;
+    let dx = (vec2<f32>(m[0], m[3]) - at * m[6]) / q.z;
+    let dy = (vec2<f32>(m[1], m[4]) - at * m[7]) / q.z;
+    let area = abs(dx.x * dy.y - dx.y * dy.x);
+    return mask_coverage(at, clip.bounds, select(1.0, inverseSqrt(area), area > 0.0));
+}
+
+// loom: how much of a projected primitive its clips let show where its fragment at `window` is
+// `local` in its own plane: its content mask there, its edges smoothed, and the clip in an
+// outer transform's plane.
+fn projected_clips(projection: Projection, content_mask: Bounds, local: vec2<f32>, scale: f32, window: vec2<f32>) -> f32 {
+    return mask_coverage(local, content_mask, scale) * plane_clip_coverage(projection.outer, window);
+}
+
+// loom: `color`, as `blend_color` gives it, with only `coverage` of it showing.
+fn fade(color: vec4<f32>, coverage: f32) -> vec4<f32> {
+    let multiplier = select(1.0, coverage, globals.premultiplied_alpha != 0u);
+    return vec4<f32>(color.rgb * multiplier, color.a * coverage);
+}
+
 // loom: a corner of a primitive's quad: where it shows on the window, where it is in its own
-// plane, and how far it is inside the content mask (in its own plane) and inside the
-// projection's clip (on the window). A projected one's quad reaches past its bounds so its
-// smoothing shows; one that isn't is placed exactly as before.
+// plane, and how far it is inside the content mask (in its own plane, and a window's pixel
+// more, so its smoothed edges aren't cut) and inside the projection's clip (on the window). A
+// projected one's quad reaches past its bounds so its smoothing shows; one that isn't is
+// placed exactly as before.
 struct Placed {
     position: vec4<f32>,
     local_position: vec2<f32>,
@@ -292,7 +351,8 @@ fn place(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: Bounds, projectio
         return Placed(
             to_device_position_projected(shown),
             local_position,
-            distance_from_clip_rect_impl(local_position, content_mask),
+            distance_from_clip_rect_impl(local_position, content_mask)
+                + projected_margin(projection, local_position),
             distance_from_clip_rect_projected(shown, projection.clip),
         );
     }
@@ -306,10 +366,12 @@ fn place(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: Bounds, projectio
 
 // loom: a sprite's corner moved by its transformation and then projected, its quad reaching a
 // window's pixel past its bounds, so its edges are smoothed outside as well as inside.
-// `unit_vertex` comes back moved out with it, for the tile.
+// `unit_vertex` comes back moved out with it, for the tile, and where it is once moved by its
+// transformation, where its content mask is.
 struct PlacedSprite {
     placed: Placed,
     unit_vertex: vec2<f32>,
+    mask_position: vec2<f32>,
 }
 
 fn place_projected_sprite(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: Bounds, transform: TransformationMatrix, projection: Projection) -> PlacedSprite {
@@ -324,10 +386,12 @@ fn place_projected_sprite(unit_vertex: vec2<f32>, bounds: Bounds, content_mask: 
         Placed(
             to_device_position_projected(shown),
             local_position,
-            distance_from_clip_rect_impl(transformed, content_mask),
+            distance_from_clip_rect_impl(transformed, content_mask)
+                + projected_margin(projection, transformed),
             distance_from_clip_rect_projected(shown, projection.clip),
         ),
         moved,
+        transformed,
     );
 }
 
@@ -712,10 +776,21 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     return out;
 }
 
+// loom: a projected quad shows only inside its content mask, its edges smoothed, and inside the
+// clip in an outer transform's plane.
 @fragment
 fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // loom: measured before anything returns early, as derivatives need.
     let measured_scale = projected_scale(input.local_position);
+    let color = quad_color(input, measured_scale);
+    let quad = load_quad(input.quad_id);
+    if (quad.projection.projected == 0u) {
+        return color;
+    }
+    return fade(color, projected_clips(quad.projection, quad.content_mask, input.local_position, measured_scale, input.position.xy));
+}
+
+fn quad_color(input: QuadVarying, measured_scale: f32) -> vec4<f32> {
     // Alpha clip first, since we don't have `clip_distance`.
     if (any(input.clip_distances < vec4<f32>(0.0)) ||
             any(input.projected_clip_distances < vec4<f32>(0.0))) {
@@ -1169,10 +1244,20 @@ fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) ins
     return out;
 }
 
+// loom: a projected shadow shows only inside its clips, as a projected quad does.
 @fragment
 fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
     // loom: measured before anything returns early, as derivatives need.
     let measured_scale = projected_scale(input.local_position);
+    let color = shadow_color(input, measured_scale);
+    let shadow = load_shadow(input.shadow_id);
+    if (shadow.projection.projected == 0u) {
+        return color;
+    }
+    return fade(color, projected_clips(shadow.projection, shadow.content_mask, input.local_position, measured_scale, input.position.xy));
+}
+
+fn shadow_color(input: ShadowVarying, measured_scale: f32) -> vec4<f32> {
     // Alpha clip first, since we don't have `clip_distance`.
     if (any(input.clip_distances < vec4<f32>(0.0)) ||
             any(input.projected_clip_distances < vec4<f32>(0.0))) {
@@ -1227,21 +1312,41 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
 
 // --- path rasterization --- //
 
+// loom: the plane a path was laid out in (`PathPlane` in GPUI's scene.rs). A path moved by a
+// transform (`projected` is 1) is rasterised where it shows, and each fragment is taken back to
+// this plane by the 3 × 3 matrix, row by row, where its gradient spans `bounds`, its content
+// mask is `mask`, and, when it's `rounded`, it's cut to `clip` with `radii` its corners.
+struct PathPlane {
+    m: array<f32, 9>,
+    projected: u32,
+    rounded: u32,
+    pad: u32,
+    bounds: Bounds,
+    mask: Bounds,
+    clip: Bounds,
+    radii: Corners,
+    outer: PlaneClip,
+}
+
 struct PathRasterizationVertex {
     xy_position: vec2<f32>,
     st_position: vec2<f32>,
     color: Background,
     bounds: Bounds,
+    plane: PathPlane,
 }
 
 
 
+// loom: with where it is in the plane its path was laid out in, as (x, y, w) before dividing by
+// w, which is linear across the window.
 struct PathRasterizationVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) st_position: vec2<f32>,
     @location(1) @interpolate(flat) vertex_id: u32,
     //TODO: use `clip_distance` once Naga supports it
     @location(3) clip_distances: vec4<f32>,
+    @location(4) own: vec3<f32>,
 }
 
 @vertex
@@ -1253,6 +1358,13 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
     out.st_position = v.st_position;
     out.vertex_id = vertex_id;
     out.clip_distances = distance_from_clip_rect_impl(v.xy_position, v.bounds);
+    let m = v.plane.m;
+    let shown = v.xy_position;
+    out.own = vec3<f32>(
+        m[0] * shown.x + m[1] * shown.y + m[2],
+        m[3] * shown.x + m[4] * shown.y + m[5],
+        m[6] * shown.x + m[7] * shown.y + m[8],
+    );
     return out;
 }
 
@@ -1260,13 +1372,20 @@ fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasteriza
 fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f32> {
     let dx = dpdx(input.st_position);
     let dy = dpdy(input.st_position);
+    // loom: where the fragment is in the plane the path was laid out in, and how many of the
+    // window's pixels one of that plane's covers there, measured before anything returns early.
+    let local = input.own.xy / max(input.own.z, 1e-6);
+    let scale = projected_scale(local);
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
     let v = load_path_vertex(input.vertex_id);
+    let plane = v.plane;
+    let projected = plane.projected != 0u;
     let background = v.color;
-    let bounds = v.bounds;
+    // loom: its gradient across its bounds in its own plane, so it turns with it.
+    let bounds = plane.bounds;
 
     var alpha: f32;
     if (length(vec2<f32>(dx.x, dy.x)) < 0.001) {
@@ -1278,13 +1397,21 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
         let distance = f / length(gradient);
         alpha = saturate(0.5 - distance);
     }
+    // loom: inside a transform its content mask is in its own plane, smoothed, and so is the
+    // clip in an outer transform's plane; one cut to rounded corners is cut there too.
+    if (projected) {
+        alpha *= mask_coverage(local, plane.mask, scale) * plane_clip_coverage(plane.outer, input.position.xy);
+    }
+    if (plane.rounded != 0u) {
+        alpha *= saturate(0.5 - quad_sdf(local, plane.clip, plane.radii) * scale);
+    }
     let prepared_gradient = prepare_gradient_color(
         background.tag,
         background.color_space,
         background.solid,
         background.colors,
     );
-    let color = gradient_color(background, input.position.xy, bounds,
+    let color = gradient_color(background, select(input.position.xy, local, projected), bounds,
         prepared_gradient.solid, prepared_gradient.color0, prepared_gradient.color1);
     return vec4<f32>(color.rgb * color.a * alpha, color.a * alpha);
 }
@@ -1367,13 +1494,23 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
     return out;
 }
 
+// loom: a projected underline shows only inside its clips, as a projected quad does.
 @fragment
 fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
+    // loom: measured before anything returns early, as derivatives need.
+    let measured_scale = projected_scale(input.local_position);
+    let color = underline_color(input, measured_scale);
+    let underline = load_underline(input.underline_id);
+    if (underline.projection.projected == 0u) {
+        return color;
+    }
+    return fade(color, projected_clips(underline.projection, underline.content_mask, input.local_position, measured_scale, input.position.xy));
+}
+
+fn underline_color(input: UnderlineVarying, measured_scale: f32) -> vec4<f32> {
     const WAVE_FREQUENCY: f32 = 2.0;
     const WAVE_HEIGHT_RATIO: f32 = 0.8;
 
-    // loom: measured before anything returns early, as derivatives need.
-    let measured_scale = projected_scale(input.local_position);
     // Alpha clip first, since we don't have `clip_distance`.
     if (any(input.clip_distances < vec4<f32>(0.0)) ||
             any(input.projected_clip_distances < vec4<f32>(0.0))) {
@@ -1427,8 +1564,9 @@ struct MonochromeSprite {
 
 
 // loom: with how far it is inside the clip on the window when it's projected, and for a
-// projected one where it is in its own plane, its bounds there and the texels its tile may be
-// sampled from.
+// projected one where it is in its own plane, its bounds there, the texels its tile may be
+// sampled from, where it is once moved by its transformation, where its content mask is, and
+// which it is, for its clips.
 struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
@@ -1439,6 +1577,8 @@ struct MonoSpriteVarying {
     @location(6) @interpolate(flat) tile_clamp: vec4<f32>,
     @location(7) @interpolate(flat) local_bounds: vec4<f32>,
     @location(8) @interpolate(flat) projected: u32,
+    @location(9) mask_position: vec2<f32>,
+    @location(10) @interpolate(flat) sprite_id: u32,
 }
 
 @vertex
@@ -1459,6 +1599,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
         out.clip_distances = placed.placed.clip_distances;
         out.projected_clip_distances = placed.placed.projected_clip_distances;
         out.tile_clamp = tile_clamp_of(sprite.tile);
+        out.mask_position = placed.mask_position;
     } else {
         out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
         out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
@@ -1469,6 +1610,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.local_position = unit_vertex * sprite.bounds.size + sprite.bounds.origin;
     out.local_bounds = vec4<f32>(sprite.bounds.origin, sprite.bounds.size);
     out.projected = sprite.projection.projected;
+    out.sprite_id = instance_id;
     return out;
 }
 
@@ -1478,6 +1620,7 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
     let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
     // loom: measured before anything returns early, as derivatives need.
     let aa_scale = projected_scale(input.local_position);
+    let mask_scale = projected_scale(input.mask_position);
 
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0)) ||
@@ -1485,11 +1628,13 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    // loom: a projected glyph shows inside its bounds, its edges smoothed over a window's
-    // pixel. One that isn't is drawn exactly as before.
+    // loom: a projected glyph shows inside its bounds and its clips, its edges smoothed over a
+    // window's pixel. One that isn't is drawn exactly as before.
     if (input.projected != 0u) {
         let bounds = Bounds(input.local_bounds.xy, input.local_bounds.zw);
-        return blend_color(input.color, alpha_corrected * projected_coverage(input.local_position, bounds, aa_scale));
+        let sprite = load_mono_sprite(input.sprite_id);
+        let clips = projected_clips(sprite.projection, sprite.content_mask, input.mask_position, mask_scale, input.position.xy);
+        return blend_color(input.color, alpha_corrected * projected_coverage(input.local_position, bounds, aa_scale) * clips);
     }
     return blend_color(input.color, alpha_corrected);
 }
@@ -1523,6 +1668,8 @@ struct PolySpriteVarying {
     @location(4) local_position: vec2<f32>,
     @location(5) @interpolate(flat) tile_clamp: vec4<f32>,
     @location(6) projected_clip_distances: vec4<f32>,
+    // loom: where it is once moved by its transformation, where its content mask is.
+    @location(7) mask_position: vec2<f32>,
 }
 
 // loom: whether a transformation moves anything.
@@ -1560,6 +1707,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
         out.clip_distances = placed.placed.clip_distances;
         out.projected_clip_distances = placed.placed.projected_clip_distances;
         out.tile_clamp = tile_clamp_of(sprite.tile);
+        out.mask_position = placed.mask_position;
     } else {
         // loom: positioned with the transformation, as a monochrome sprite is.
         out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
@@ -1577,6 +1725,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_clamp.xy, input.tile_clamp.zw));
     // loom: measured before anything returns early, as derivatives need.
     let measured_scale = projected_scale(input.local_position);
+    let mask_scale = projected_scale(input.mask_position);
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0)) ||
             any(input.projected_clip_distances < vec4<f32>(0.0))) {
@@ -1585,7 +1734,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
 
     let sprite = load_poly_sprite(input.sprite_id);
     // loom: a projected image's edges are smoothed over a window's pixel, as a projected
-    // quad's are.
+    // quad's are, and it shows only inside its clips.
     let projected = sprite.projection.projected != 0u;
     let aa_scale = select(1.0, measured_scale, projected);
     // loom: rounded in the image's own space, so the corners turn with it. An image that
@@ -1598,7 +1747,11 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance * aa_scale));
+    var clips = 1.0;
+    if (projected) {
+        clips = projected_clips(sprite.projection, sprite.content_mask, input.mask_position, mask_scale, input.position.xy);
+    }
+    return blend_color(color, sprite.opacity * saturate(0.5 - distance * aa_scale) * clips);
 }
 
 // --- surfaces --- //

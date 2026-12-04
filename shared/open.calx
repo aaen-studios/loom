@@ -1,0 +1,31 @@
+module shared.open
+
+// Links that open a chat in loom (PLAN.md, "Chat apps"): an agent's post on
+// Discord links through loom.rip, whose page hands `loom://chat/...` to the app.
+// The instance writes them, and the core says which instance it's connected to,
+// so the app opens the link on the server it's for.
+import std.bytes
+import std.hash.{sha256}
+
+/// Which instance a link is for: the first 16 hex characters of the SHA-256 of
+/// its public key, given as `welcome`'s `key` gives it (base64). Conversation ids
+/// count up on each instance, so a link names both.
+pub fn instance_print(key: String) -> String {
+    let raw = bytes.from_base64(key) ?? List<u8>()
+    return bytes.hex(sha256(raw))[..16].copy()
+}
+
+/// The address that opens `conversation` in loom, through loom.rip, since
+/// Discord's link buttons take only https. The ids are in the fragment, so they
+/// never reach a server.
+pub fn open_url(instance: String, conversation: String) -> String {
+    return "https://loom.rip/open/#c={conversation}&i={instance}"
+}
+
+@test
+fn a_link_names_the_instance_and_the_chat() {
+    // SHA-256 of 32 zero bytes starts 66687aadf862bd77.
+    let fp = instance_print(bytes.base64([0u8; 32]))
+    assert(fp == "66687aadf862bd77")
+    assert(open_url(fp, String("c_9")) == "https://loom.rip/open/#c=c_9&i=66687aadf862bd77")
+}

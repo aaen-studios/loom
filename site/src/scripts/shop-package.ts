@@ -7,7 +7,7 @@ import { call, message } from './shop';
 
 // Weft's web renderer: it sets window.weft. Only this page and the admin area load it.
 import '../../../design/weft.js';
-declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
+declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false }) => void };
 
 type Example = { name: string; view: unknown };
 
@@ -141,7 +141,7 @@ export async function packagePage(view: HTMLElement, name: string): Promise<stri
 	let shown = 0;
 	const draw = () => {
 		for (const [i, b] of [...picks.children].entries()) b.classList.toggle('on', i === shown);
-		if (examples.length) weft.render(examples[shown].view, preview, {});
+		if (examples.length) weft.render(examples[shown].view, preview, { sound: false });
 		else preview.replaceChildren(el('span', 'quiet', 'Its examples don’t draw.'));
 	};
 	examples.forEach((e, i) => {

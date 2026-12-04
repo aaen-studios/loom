@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // The sample core's views: the gallery's (design/weft/gallery), as an instance draws
@@ -15,21 +16,83 @@ extension Sample {
         return all.array.map { ($0["name"].text, $0["view"]) }
     }()
 
+    /// The pictures the gallery's views give as `data:` pictures in their scripts, as the
+    /// instance kept each, by its SHA-256, written out where `picture` finds them.
+    static let galleryFiles: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "SampleViews", withExtension: "json"),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              let found = try? NSRegularExpression(pattern: "data:image/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)")
+        else { return [:] }
+        var out: [String: String] = [:]
+        for m in found.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let r = Range(m.range(at: 1), in: text), let data = Data(base64Encoded: String(text[r])) else { continue }
+            let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha)").path
+            if out[sha] == nil, FileManager.default.createFile(atPath: path, contents: data) { out[sha] = path }
+        }
+        return out
+    }()
+
+    /// What the gallery's moving views change to once pressed, by name: each the tree and
+    /// state their script drew, and how long after the one before, in ms.
+    static let thens: [String: [(after: Double, tree: JSON, state: JSON)]] = {
+        guard let url = Bundle.main.url(forResource: "SampleViews", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let all = try? JSON(parsing: data)
+        else { return [:] }
+        var out: [String: [(after: Double, tree: JSON, state: JSON)]] = [:]
+        for v in all.array where !v["then"].array.isEmpty {
+            out[v["name"].text] = v["then"].array.map { ($0["after"].double ?? 1000, $0["tree"], $0["state"]) }
+        }
+        return out
+    }()
+
     /// `-weft name`'s turn in the Builder's chat: the person asking for a view of the
     /// gallery's, and the reply that shows it; or every view, a reply each, for `-weft`
-    /// alone. With `-weftPlaying`, their sequencers play.
+    /// alone. A path to a `.json` file shows the view in it, as tests/weft/build.calx
+    /// prints one. With `-weftPlaying`, their sequencers play, and with `-weftReminders`,
+    /// each has two reminders.
     static func weftTurns(_ name: String?) -> [JSON] {
-        let shown = views.filter { name == nil || $0.name == name }
-        let play = ProcessInfo.processInfo.arguments.contains("-weftPlaying")
+        let file = name.flatMap { $0.hasSuffix(".json") ? FileManager.default.contents(atPath: $0) : nil }.flatMap { try? JSON(parsing: $0) }
+        let shown = file.map { [(name: "file", view: $0)] } ?? views.filter { name == nil || $0.name == name }
+        let args = ProcessInfo.processInfo.arguments
+        let play = args.contains("-weftPlaying")
+        let remind = args.contains("-weftReminders")
         var out: [JSON] = []
         for (n, v) in shown.enumerated() {
             let at = 1795187300000 + n * 60_000
+            var view = play ? playing(v.view) : v.view
+            if remind { view = reminded(view) }
             out.append(["id": JSON("msg_weft_ask_\(n)"), "conversation": "c_1", "role": "person", "from": "d_4", "at": JSON(at),
                         "blocks": [["kind": "text", "text": v.view["title"]]]])
             out.append(["id": JSON("msg_weft_\(n)"), "conversation": "c_1", "role": "agent", "agent": "a_1", "run": JSON("run_weft_\(n)"), "at": JSON(at + 5_000),
-                        "blocks": [["kind": "view", "view": play ? playing(v.view) : v.view]]])
+                        "blocks": [["kind": "view", "view": view]]])
         }
         return out
+    }
+
+    /// The view with two reminders, for screenshots of its menu's Reminders: a round's
+    /// break in 25 minutes, and a plan for the day each weekday at 09:00.
+    static func reminded(_ view: JSON) -> JSON {
+        guard case .object(var v) = view else { return view }
+        let now = Date()
+        var nine = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: now) ?? now
+        if nine <= now { nine = Calendar.current.date(byAdding: .day, value: 1, to: nine) ?? nine }
+        let ms = { (d: Date) in JSON(Int(d.timeIntervalSince1970 * 1000)) }
+        v["reminders"] = .array([
+            ["id": "round", "at": ms(now.addingTimeInterval(25 * 60)), "every": "", "text": "Time for a break"],
+            ["id": "plan", "at": ms(nine), "every": "weekday", "text": "Plan the day"],
+        ])
+        return .object(v)
+    }
+
+    /// The pomodoro's reminder as the core hands one on to notify (`core.notify`), which
+    /// a tap opens the Builder's chat at, for `-remindNow`.
+    static var reminderNotice: JSON {
+        let view = views.first { $0.name == "pomodoro" }?.view ?? .null
+        let name = agents.first { $0["id"].text == "a_1" }?["name"].text ?? "Builder"
+        return ["t": "core.notify", "kind": "notify", "agent": "a_1", "title": JSON("\(name): \(view["title"].text)"),
+                "body": "Time for a break", "conversation": "c_1", "message": "msg_weft_0", "view": view["id"], "tag": "n_remind"]
     }
 
     /// The person's one app, a drum machine, as `app.list` and `app.open` give it, from
@@ -73,6 +136,26 @@ extension Sample {
         ]
     }
 
+    /// With `-weftInvalid`, what the instance says when `-weft name`'s form is sent with
+    /// nothing in it (protocol.md, "Views", `view.invalid`): each required field's words,
+    /// for screenshots of a refused form.
+    static func refused() -> JSON? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-weftInvalid"), let i = args.firstIndex(of: "-weft"), i + 1 < args.count,
+              let v = views.first(where: { $0.name == args[i + 1] })?.view else { return nil }
+        var errors: [String: JSON] = [:]
+        func walk(_ n: JSON) {
+            if n["check"]["required"].bool == true {
+                let style = n["style"].text
+                let said = n["t"].text == "select" ? (style == "checks" ? "Pick at least one" : "Pick one") : "Fill this in"
+                errors[n["id"].text] = JSON(n["check"]["error"].string ?? said)
+            }
+            for k in n["c"].array { walk(k) }
+        }
+        walk(v["tree"])
+        return ["t": "view.invalid", "message": "msg_weft_0", "view": v["id"], "node": "", "errors": .object(errors)]
+    }
+
     /// The view with its sequencers playing, for screenshots of a view that plays. Only
     /// they change: the sample has no script to draw the tree again, so a button that
     /// says Play still does.
@@ -90,6 +173,23 @@ extension Sample {
 }
 
 extension SampleCore {
+    /// `-weftThen`: once on screen, the view `-weft name` shows changes as its script drew
+    /// it once pressed, each change after the last, as `view.changed`, for recordings of its
+    /// motion.
+    func playThen(_ name: String) {
+        guard let view = Sample.views.first(where: { $0.name == name })?.view["id"].string else { return }
+        var at = 0.0
+        for step in Sample.thens[name] ?? [] {
+            at += step.after / 1000
+            later(at) { [self] in
+                changeView("msg_weft_0", view) { v in
+                    v["tree"] = step.tree
+                    v["state"] = step.state
+                }
+            }
+        }
+    }
+
     /// What the instance answers a view's commands with, if it's one of them.
     func weftCmd(_ f: JSON) -> Bool {
         func ok(_ value: JSON) { tell(["t": "result", "id": f["id"], "ok": true, "value": value]) }
@@ -122,6 +222,10 @@ extension SampleCore {
             ok(["ok": true])
         case "view.watch":
             ok(["watching": JSON(a["views"].array.count)])
+            if let name = weftThen, a["views"].array.contains(where: { $0["message"].text == "msg_weft_0" }) {
+                weftThen = nil
+                playThen(name)
+            }
         case "view.filter":
             // The instance filters a view's kept data; the sample has none, so its tree
             // comes back as it is: a view in a message, or an app open on its own.
@@ -153,6 +257,12 @@ extension SampleCore {
             changeView(a["message"].text, a["view"].text) { view in
                 view["asks"] = .array([])
             }
+        case "view.unremind":
+            // Stopped from the view's menu: it has the rest.
+            ok(.bool(true))
+            changeView(a["message"].text, a["view"].text) { view in
+                view["reminders"] = .array((view["reminders"] ?? .null).array.filter { $0["id"] != a["id"] })
+            }
         default:
             return false
         }
@@ -175,9 +285,19 @@ extension SampleCore {
                 kept["blocks"] = .array(blocks)
                 messages[conversation]?[i] = .object(kept)
                 event("view.changed", ["conversation": JSON(conversation), "message": JSON(message), "view": JSON(view), "rev": rev,
-                                       "tree": v["tree"] ?? .null, "state": v["state"] ?? .null, "asks": v["asks"] ?? .null])
+                                       "tree": v["tree"] ?? .null, "state": v["state"] ?? .null, "asks": v["asks"] ?? .null,
+                                       "reminders": v["reminders"] ?? .null])
                 return
             }
+        }
+    }
+
+    /// `-remindNow`: once the phone lets loom notify, the pomodoro's reminder comes, for
+    /// screenshots of it and of the tap that opens its view.
+    func remindSoon() {
+        Task { @MainActor [self] in
+            guard await Notifications.ask() else { return }
+            later(2) { [self] in tell(Sample.reminderNotice) }
         }
     }
 

@@ -75,6 +75,17 @@ import Testing
         #expect(m.liveMode.playing == nil)
     }
 
+    /// Muting moves the piece playing from the mic's engine to the speaker's player, and
+    /// letting go moves it back, each on from where it was (LOO-700).
+    @Test func aPieceGoesOnFromWhereItWas() throws {
+        let m = caughtUp()
+        let t0 = Date(timeIntervalSince1970: 2_500)
+        _ = m.liveFrame(live("speaking", ["play": piece]), now: t0)
+        let p = try #require(m.liveMode.playing)
+        #expect(p.offset(t0) == 0 && p.offset(t0 + 0.5) == 0.5)
+        #expect(p.offset(t0 + 1.4) == nil && p.offset(t0 + 3) == nil)
+    }
+
     @Test func theThreadFollowsTheLevel() {
         let m = caughtUp()
         let t0 = Date(timeIntervalSince1970: 3_000)

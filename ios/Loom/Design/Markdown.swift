@@ -123,9 +123,10 @@ struct MarkdownView: View {
         let key = (strongInk ? "\u{1}" + s : s) as NSString
         if let kept = inlineKept.object(forKey: key) { return kept.value }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let marked = footnotes(s)
+        let feet = footnotes(s)
+        let marked = smalls(feet)
         var out = (try? AttributedString(markdown: marked, options: options)) ?? AttributedString(marked)
-        if marked != s { italicFootnotes(&out) }
+        if feet != s { italicFootnotes(&out) }
         for run in out.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
                 out[run.range].font = Fonts.code
@@ -142,6 +143,7 @@ struct MarkdownView: View {
                 out[run.range].underlineStyle = .single
             }
         }
+        if marked != feet { quietSmalls(&out) }
         inlineKept.setObject(Kept(out), forKey: key, cost: s.utf8.count)
         return out
     }
@@ -168,6 +170,39 @@ struct MarkdownView: View {
             var mark = AttributedString("[") + inner + AttributedString("]")
             mark.inlinePresentationIntent = (out[open..<close].inlinePresentationIntent ?? []).union(.emphasized)
             out.replaceSubrange(open...close, with: mark)
+        }
+    }
+
+    /// `<small>` and `</small>`, as release notes' credits use them (release-notes/README.md,
+    /// "Credits"), as two characters of the private use area, which `inline` draws smaller
+    /// and quieter, as the desktop does. Code is left as it is.
+    static func smalls(_ s: String) -> String {
+        guard s.contains("<small>") else { return s }
+        return s.components(separatedBy: "`").enumerated().map { i, piece in
+            i % 2 == 1 ? piece : piece.replacingOccurrences(of: "<small>", with: String(smallOpen)).replacingOccurrences(of: "</small>", with: String(smallClose))
+        }.joined(separator: "`")
+    }
+
+    static let smallOpen: Character = "\u{E002}"
+    static let smallClose: Character = "\u{E003}"
+
+    /// What `smalls` marked, small and in the quietest ink, its links too, up to its end or
+    /// the end of the words.
+    private static func quietSmalls(_ out: inout AttributedString) {
+        while let open = out.characters.firstIndex(of: smallOpen) {
+            let close = out.characters[open...].firstIndex(of: smallClose)
+            var words = AttributedString(out[out.characters.index(after: open)..<(close ?? out.endIndex)])
+            words.font = Fonts.small
+            words.foregroundColor = P.ink3
+            if let close {
+                out.replaceSubrange(open...close, with: words)
+            } else {
+                out.replaceSubrange(open..<out.endIndex, with: words)
+            }
+        }
+        // A close without its open.
+        while let stray = out.characters.firstIndex(of: smallClose) {
+            out.removeSubrange(stray...stray)
         }
     }
 

@@ -25,7 +25,7 @@ impl Styles {
     }
 }
 
-const VARIANTS: str = " sm md lg dark light hover pressed focus disabled selected checked open group-hover current "
+const VARIANTS: str = " sm md lg dark light hover pressed focus disabled selected checked open group-hover current invalid "
 // Classes that change nothing a view draws, taken so pasted markup isn't refused.
 const IGNORED: str = " cursor-pointer cursor-default cursor-not-allowed cursor-text pointer-events-none pointer-events-auto outline-none appearance-none antialiased subpixel-antialiased box-border box-content focus:outline-none select-text isolate transform-gpu will-change-transform overflow-visible static not-italic normal-case not-sr-only container prose "
 
@@ -199,6 +199,72 @@ fn blur_value(v: String) -> f64? {
 
 fn word(list: String, v: String) -> bool {
     return " {list} ".contains(" {v} ")
+}
+
+// `spin-in-12`, `blur-in` and their `-out`s, an entrance's turn in degrees or
+// blur in pixels (`which` "enter"), or a leaving's ("exit").
+fn turned_or_blurred(u: String, sign: f64, which: str, f: mut Flat) -> bool {
+    if u.starts_with("spin-in") or u.starts_with("spin-out") {
+        let rest = if u.starts_with("spin-in") { u[7..] } else { u[8..] }
+        let n = if rest.len() == 0 { 90.0 } else if rest.starts_with("-") { f64.parse(rest[1..]) ?? -1.0 } else { -1.0 }
+        if n < 0.0 { return false }
+        set(mut f, if which == "enter" { "enterrotate" } else { "exitrotate" }, num(n * sign))
+        return true
+    }
+    let rest = if u.starts_with("blur-in") { u[7..] } else { u[8..] }
+    if rest.len() > 0 and not rest.starts_with("-") { return false }
+    let px = blur_value(if rest.len() > 0 { rest[1..] } else { String() }) else return false
+    set(mut f, if which == "enter" { "enterblur" } else { "exitblur" }, num(px))
+    return true
+}
+
+// loom's own animations (docs/weft-ir.md, "Style"): how long one takes, its
+// easing, and whether it plays on and on rather than once.
+fn own_animation(v: String) -> (i64, String, bool)? {
+    let all = "spin 1000 linear 1 spin-slow 3000 linear 1 pulse 2000 in-out 1 bounce 1000 in-out 1 ping 2000 in-out 1 shimmer 2000 in-out 1 float 3000 in-out 1 wiggle 1000 in-out 1 twinkle 2000 in-out 1 pop 400 spring 0 shake 500 in-out 0 draw 800 out 0".split(" ")
+    var k = 0usize
+    while k + 3 < all.len() {
+        if all[k] == v { return some((i64.parse(all[k + 1]) ?? 1000, all[k + 2].copy(), all[k + 3] == "1")) }
+        k += 4
+    }
+    return none
+}
+
+// An easing of a view's own, as the tree has it (docs/weft-ir.md, "Style"):
+// `spring(170,26)`, a spring of that stiffness and damping (mass 1), or
+// `cubic-bezier(.2,.8,.2,1)`.
+pub fn curve(v: String) -> Json? {
+    let t = v.trim().replace(" ", "").replace("_", "")
+    let (name, rest) = t.split_once("(") else return none
+    if not rest.ends_with(")") { return none }
+    var nums = List<f64>()
+    for p in rest[0..rest.len() - 1].split(",") {
+        let n = f64.parse(p) else return none
+        nums.push(n)
+    }
+    if name == "spring" and nums.len() == 2 {
+        let (k, c) = (nums[0], nums[1])
+        if k <= 0.0 or k > 2000.0 or c < 0.0 or c > 200.0 { return none }
+        return some(Obj.new().j("spring", Json.Array([num(k), num(c)])).done())
+    }
+    if name == "cubic-bezier" and nums.len() == 4 {
+        if nums[0] < 0.0 or nums[0] > 1.0 or nums[2] < 0.0 or nums[2] > 1.0 { return none }
+        var list = List<Json>()
+        for n in nums {
+            list.push(num(n))
+        }
+        return some(Obj.new().j("bezier", Json.Array(list)).done())
+    }
+    return none
+}
+
+// An easing as CSS or a class names it (`ease-in-out`, `in-out`, `linear`,
+// `spring`), or `spring(…)` and `cubic-bezier(…)`, as the tree has it.
+pub fn easing(v: String) -> Json? {
+    if word("linear in out in-out spring", v.copy()) { return some(Json.Str(v.copy())) }
+    if word("ease-in ease-out ease-in-out", v.copy()) { return some(Json.Str(v.trim_prefix("ease-"))) }
+    if v == "ease" { return some(Json.Str(String("in-out"))) }
+    return curve(v)
 }
 
 // A grid's tracks, from `3` or `[200px_1fr_auto]`.
@@ -854,7 +920,7 @@ pub fn utility(class: String, f: mut Flat) -> bool {
     }
 
     // Effects.
-    if u == "blur" or u.starts_with("blur-") {
+    if u == "blur" or (u.starts_with("blur-") and not u.starts_with("blur-in") and not u.starts_with("blur-out")) {
         let px = blur_value(if u == "blur" { String() } else { u[5..] }) else return false
         set(mut f, "blur", num(px))
         return true
@@ -874,6 +940,14 @@ pub fn utility(class: String, f: mut Flat) -> bool {
         return true
     }
     if u.starts_with("mix-blend-") { return true }
+    // Every colour the node paints turned round the colour wheel, in degrees.
+    if u.starts_with("hue-rotate-") {
+        let rest = u[11..]
+        let parsed = if rest.starts_with("[") and rest.ends_with("]") { f64.parse(rest[1..rest.len() - 1].trim_suffix("deg")) } else { f64.parse(rest) }
+        let n = parsed else return false
+        set(mut f, "hue", num(n * sign))
+        return true
+    }
 
     // Transforms, and turns in 3D.
     if u.starts_with("rotate-x-") or u.starts_with("rotate-y-") {
@@ -970,6 +1044,11 @@ pub fn utility(class: String, f: mut Flat) -> bool {
     }
     if u.starts_with("ease-") {
         let v = u[5..]
+        if v.starts_with("[") and v.ends_with("]") {
+            let e = curve(v[1..v.len() - 1]) else return false
+            set(mut f, "trease", e)
+            return true
+        }
         if not word("linear in out in-out spring", v.copy()) { return false }
         set(mut f, "trease", Json.Str(v))
         return true
@@ -981,25 +1060,31 @@ pub fn utility(class: String, f: mut Flat) -> bool {
             set(mut f, "enter", Json.Bool(true))
             return true
         }
-        if word("spin pulse bounce ping shimmer", v.copy()) {
-            let ms: i64 = if v == "spin" { 1000 } else if v == "bounce" { 1000 } else { 2000 }
-            set(mut f, "anim", Obj.new().s("name", v).i("ms", ms).s("iter", String("inf")).s("ease", String(if v == "spin" { "linear" } else { "in-out" })).done())
+        if v == "out" {
+            set(mut f, "exit", Json.Bool(true))
+            return true
+        }
+        if let (ms, ease, endless) = own_animation(v.copy()) {
+            let a = Obj.new().s("name", v).i("ms", ms).s("ease", ease)
+            set(mut f, "anim", (if endless { a.s("iter", String("inf")) } else { a.i("iter", 1) }).done())
             return true
         }
         if v.starts_with("[") and v.ends_with("]") {
             let bits = v[1..v.len() - 1].split("_")
             var anim = Obj.new().s("name", bits[0].copy()).i("ms", 1000).s("ease", String("in-out")).i("iter", 1)
+            // As CSS's shorthand: the first time is how long, the second the delay.
+            var times = 0
             for p in bits[1..] {
-                if p.ends_with("ms") {
-                    anim = anim.j("ms", num(f64.parse(p.trim_suffix("ms")) ?? 1000.0))
-                } else if p.ends_with("s") and f64.parse(p.trim_suffix("s")) != none {
-                    anim = anim.j("ms", num((f64.parse(p.trim_suffix("s")) ?? 1.0) * 1000.0))
+                let ms = if p.ends_with("ms") { f64.parse(p.trim_suffix("ms")) } else if p.ends_with("s") { f64.parse(p.trim_suffix("s")).map(|n| n * 1000.0) } else { none }
+                if let t = ms {
+                    anim = anim.j(if times == 0 { "ms" } else { "delay" }, num(t))
+                    times += 1
                 } else if p == "infinite" {
                     anim = anim.s("iter", String("inf"))
-                } else if word("linear ease-in ease-out ease-in-out in out in-out spring", p.copy()) {
-                    anim = anim.s("ease", p.trim_prefix("ease-"))
-                } else if word("alternate reverse normal", p.copy()) {
+                } else if word("alternate reverse normal alternate-reverse", p.copy()) {
                     anim = anim.s("dir", p.copy())
+                } else if let e = easing(p.copy()) {
+                    anim = anim.j("ease", e)
                 } else if let n = i64.parse(p) {
                     anim = anim.i("iter", n)
                 } else {
@@ -1010,6 +1095,56 @@ pub fn utility(class: String, f: mut Flat) -> bool {
             return true
         }
         return false
+    }
+    if u.starts_with("spin-in") or u.starts_with("blur-in") {
+        set(mut f, "enter", Json.Bool(true))
+        return turned_or_blurred(u, sign, "enter", mut f)
+    }
+    // A leaving: what the node eases to as it goes, as an entrance is what it
+    // comes from.
+    if u.starts_with("fade-out") or u.starts_with("zoom-out") or u.starts_with("slide-out-to-") or u.starts_with("spin-out") or u.starts_with("blur-out") {
+        set(mut f, "exit", Json.Bool(true))
+        if u == "fade-out" {
+            set(mut f, "exitfade", Json.Int(0))
+        } else if u.starts_with("fade-out-") {
+            let n = f64.parse(u[9..]) else return false
+            set(mut f, "exitfade", Json.Float(n / 100.0))
+        } else if u == "zoom-out" {
+            set(mut f, "exitscale", Json.Float(0.95))
+        } else if u.starts_with("zoom-out-") {
+            let n = f64.parse(u[9..]) else return false
+            set(mut f, "exitscale", Json.Float(n / 100.0))
+        } else if u.starts_with("slide-out-to-") {
+            let rest = u[13..]
+            let (side, amount) = rest.split_once("-") ?? (rest.copy(), String("2"))
+            let px = spacing(amount) else return false
+            if side == "bottom" {
+                set(mut f, "exity", num(px))
+            } else if side == "top" {
+                set(mut f, "exity", num(-px))
+            } else if side == "left" {
+                set(mut f, "exitx", num(-px))
+            } else if side == "right" {
+                set(mut f, "exitx", num(px))
+            } else {
+                return false
+            }
+        } else {
+            return turned_or_blurred(u, sign, "exit", mut f)
+        }
+        return true
+    }
+    // Each child's entrance N ms after the one before it.
+    if u.starts_with("stagger-") {
+        let n = f64.parse(u[8..]) else return false
+        if n < 0.0 or n > 2000.0 { return false }
+        set(mut f, "stagger", num(n))
+        return true
+    }
+    // Moved to its new place, when what's around it changes, over its transition.
+    if u == "layout" {
+        set(mut f, "layout", Json.Bool(true))
+        return true
     }
     if u.starts_with("fade-in") or u.starts_with("zoom-in") or u.starts_with("slide-in-from-") {
         set(mut f, "enter", Json.Bool(true))
@@ -1075,7 +1210,7 @@ fn parts(class: String) -> List<String> {
     return out
 }
 
-const ORDER: str = "sm md lg dark light group-hover hover focus pressed disabled selected checked open current"
+const ORDER: str = "sm md lg dark light group-hover hover focus pressed disabled selected checked open current invalid"
 
 // The variants of a class, in the tree's order, joined with `+`.
 fn variant_key(names: List<String>) -> String {
@@ -1097,7 +1232,7 @@ pub fn apply(classes: String, st: mut Styles, line: i64, problems: mut List<Stri
             if let n = variant(v.copy()) {
                 names.push(n)
             } else {
-                problems.push("line {line}: \"{v}:\" isn't a variant. They're hover, pressed, focus, disabled, selected, checked, open, group-hover, current, dark, light, sm, md and lg")
+                problems.push("line {line}: \"{v}:\" isn't a variant. They're hover, pressed, focus, disabled, selected, checked, open, invalid, group-hover, current, dark, light, sm, md and lg")
                 bad = true
             }
         }
@@ -1197,10 +1332,19 @@ fn insets(f: Flat, out: mut Obj) {
 // The tree's style from a flat one (docs/weft-ir.md, "Style").
 pub fn finish(f: Flat) -> Json {
     var out = Obj.new()
-    for k in ["display", "dir", "wrap", "align", "justify", "self", "content", "grow", "shrink", "basis", "cols", "rows", "flow", "pos", "z", "w", "h", "minw", "minh", "maxw", "maxh", "aspect", "overflow", "fg", "bs", "opacity", "blur", "bblur", "size", "weight", "font", "italic", "lh", "lhpx", "track", "talign", "case", "deco", "num", "clamp", "ws", "wbreak", "select", "shadow", "anim", "group"] {
+    for k in ["display", "dir", "wrap", "align", "justify", "self", "content", "grow", "shrink", "basis", "cols", "rows", "flow", "pos", "z", "w", "h", "minw", "minh", "maxw", "maxh", "aspect", "overflow", "fg", "bs", "opacity", "blur", "bblur", "hue", "size", "weight", "font", "italic", "lh", "lhpx", "track", "talign", "case", "deco", "num", "clamp", "ws", "wbreak", "select", "shadow", "anim", "group"] {
         if let v = val(f, k) { out = out.j(k, v) }
     }
     if f.contains("dir") and not f.contains("display") { out = out.s("display", String("flex")) }
+    // CSS's `animation-delay` and `animation-direction`, over its animation.
+    if f.contains("animdelay") or f.contains("animdir") {
+        if let Json.Object(m) = val(f, "anim") ?? Json.Null {
+            var a = m
+            if let d = val(f, "animdelay") { a.insert(String("delay"), d) }
+            if let d = val(f, "animdir") { a.insert(String("dir"), d) }
+            out = out.j("anim", Json.Object(a))
+        }
+    }
     if f.contains("gapr") or f.contains("gapc") {
         out = out.j("gap", Json.Array([val(f, "gapr") ?? Json.Int(0), val(f, "gapc") ?? Json.Int(0)]))
     }
@@ -1275,16 +1419,40 @@ pub fn finish(f: Flat) -> Json {
         }
         out = out.j("tf", tf.done())
     }
-    if f.contains("trprops") or f.contains("trms") or f.contains("trease") {
-        out = out.j("tr", Obj.new().j("props", val(f, "trprops") ?? Json.Array([Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))])).j("ms", val(f, "trms") ?? Json.Int(150)).j("ease", val(f, "trease") ?? Json.Str(String("in-out"))).j("delay", val(f, "trdelay") ?? Json.Int(0)).done())
+    // `layout` alone moves the node to its new place over 300 ms of loom's
+    // spring; with a transition, as that says.
+    let eases = f.contains("trprops") or f.contains("trms") or f.contains("trease")
+    if eases or f.contains("layout") {
+        var props = List<Json>()
+        if let Json.Array(list) = val(f, "trprops") ?? Json.Null {
+            props = list
+        } else if eases {
+            props = [Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))]
+        }
+        if f.contains("layout") { props.push(Json.Str(String("layout"))) }
+        let ms = val(f, "trms") ?? Json.Int(if eases { 150 } else { 300 })
+        let ease = val(f, "trease") ?? Json.Str(String(if eases { "in-out" } else { "spring" }))
+        out = out.j("tr", Obj.new().j("props", Json.Array(props)).j("ms", ms).j("ease", ease).j("delay", val(f, "trdelay") ?? Json.Int(0)).done())
     }
-    if f.contains("enter") {
-        var e = Obj.new().j("ms", val(f, "trms") ?? Json.Int(200)).j("ease", val(f, "trease") ?? Json.Str(String("out")))
-        e = e.j("fade", val(f, "enterfade") ?? Json.Int(if f.contains("enterscale") or f.contains("enterx") or f.contains("entery") { 1 } else { 0 }))
-        if let v = val(f, "enterscale") { e = e.j("scale", v) }
-        if let v = val(f, "enterx") { e = e.j("x", v) }
-        if let v = val(f, "entery") { e = e.j("y", v) }
-        out = out.j("enter", e.done())
-    }
+    if f.contains("enter") { out = out.j("enter", motion_end(f, "enter", 200, "out")) }
+    if f.contains("exit") { out = out.j("exit", motion_end(f, "exit", 150, "in")) }
+    if let v = val(f, "stagger") { out = out.j("stagger", v) }
     return out.done()
+}
+
+// An entrance (`which` "enter") or a leaving ("exit"): the look it plays from,
+// or to, faded only when it says nothing else, how long it takes, its easing
+// and its delay.
+fn motion_end(f: Flat, which: str, ms: i64, ease: str) -> Json {
+    var e = Obj.new().j("ms", val(f, "trms") ?? Json.Int(ms)).j("ease", val(f, "trease") ?? Json.Str(String(ease)))
+    var moves = false
+    for k in ["scale", "x", "y", "rotate", "blur"] {
+        if f.contains("{which}{k}") { moves = true }
+    }
+    e = e.j("fade", val(f, "{which}fade") ?? Json.Int(if moves { 1 } else { 0 }))
+    for k in ["scale", "x", "y", "rotate", "blur"] {
+        if let v = val(f, "{which}{k}") { e = e.j(k, v) }
+    }
+    if let v = val(f, "trdelay") { e = e.j("delay", v) }
+    return e.done()
 }

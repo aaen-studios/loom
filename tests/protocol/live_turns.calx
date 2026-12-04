@@ -5,12 +5,13 @@ module tests.protocol.live_turns
 // typed one is told nothing. A turn of plain talk runs at low effort, and the session
 // goes back to its effort on the next typed turn, the agent's pick never changed; one
 // that asks for work keeps it. `say` sends the person's devices a `say` frame during a
-// live turn, kept nowhere, and does nothing in a typed one.
+// live turn, kept nowhere, and does nothing in a typed one. A live turn that steers a
+// run in the middle of a tool call waits for the call to finish before it stops the run.
 //
 //     calx tests/protocol/live_turns.calx
 import std.json.{Json}
 import std.process.{exit}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, bool_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check}
 
@@ -83,6 +84,25 @@ fn run(i: Instance) ! Error {
         if reply_text(m.copy()).contains("Found the card, writing it now.") and not reply_text(m).contains("/mcp") { kept = true }
     }
     try check(not kept, "what it said is kept as no message")
+
+    // --- Talking over a call never cuts it short (LOO-700) ---
+    let commit = #"/use Bash {"command":"git commit -m wip"}"#
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_8")).s("conversation", chat.copy()).s("text", "/slow 1500\n{commit}\n/sleep 20000\nnever").b("live", true).done())
+    let busy = try app.until("event", "run.started")
+    let call = str_at(try app.until("event", "tool.started"), "call") ?? String()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_9")).s("conversation", chat.copy()).s("text", String("/context")).b("live", true).done())
+    var ack = Json.Null
+    loop {
+        ack = try app.until("ack", "")
+        if str_at(ack.copy(), "cid") == some(String("m_9")) { break }
+    }
+    try check(bool_at(ack.copy(), "queued") == some(true) and bool_at(ack, "steered") == some(true), "a turn said while the agent works steers it")
+    let finished = try app.until("event", "tool.finished")
+    try check(str_at(finished.copy(), "call") == some(call) and str_at(finished, "status") == some(String("done")), "but the call it's in the middle of runs to its end")
+    let stopped = try app.until("event", "run.finished")
+    try check(str_at(stopped.copy(), "run") == str_at(busy, "run") and str_at(stopped, "status") == some(String("cancelled")), "and then the turn stops for it")
+    let steered = reply_text(try app.reply())
+    try check(steered.contains("Your person stopped you to say this") and steered.contains(NOTE), "and it goes, as said in live mode")
     app.close()
 }
 

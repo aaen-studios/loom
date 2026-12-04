@@ -24,7 +24,7 @@ To make them again, from the repo's root:
 calx run --release design/sounds/sounds.calx -- design/sounds
 ```
 
-The desktop app builds them in, the Mac app's bundle and the iPhone app carry them as resources, where a notification names one, and loom.rip's demo plays these same files.
+The desktop app builds them in, the Mac app's bundle and the iPhone app carry them as resources, where a notification names one. loom.rip plays none of them.
 
 ## Weft's drums
 

@@ -1,0 +1,130 @@
+# The group chats' router's evals (tests/rooms/evals/run.calx). Each case is a
+# message in one of the chats below, and who should answer it: every member
+# (`all = true`), or exactly the members in `picks`.
+
+name = "Home"
+
+[[members]]
+name = "Ledger"
+for = "money, bills and the budget"
+
+[[members]]
+name = "Hermes"
+for = "mail and messages"
+
+[[members]]
+name = "Forge"
+for = "code, the servers and deploys"
+mcp = ["github", "cloudflare"]
+
+[[members]]
+name = "Nova"
+for = "the house, the calendar and errands"
+
+# A group chat made before loom picked several members for one message
+# (0.5.9): every reply in it is one member's, Ledger answered last, and two
+# corrections were kept back then.
+[chats.old]
+last = "Ledger"
+recent = [
+    ["Your person", "what did the vps cost in September?"],
+    ["Ledger", "The VPS cost 412 NOK in September: 380 for the server and 32 for its backups."],
+    ["Your person", "and the domain renewals?"],
+    ["Ledger", "Two renewals went through: example.no for 210 NOK and example.com for 150 NOK."],
+    ["Your person", "ok, put both in the budget sheet"],
+    ["Ledger", "Done: both are in the budget sheet under Hosting, October."],
+]
+examples = [
+    ["deploy the site", "Forge"],
+    ["did the landlord answer my mail", "Hermes"],
+]
+
+# A group chat made just now: nothing said yet.
+[chats.new]
+last = ""
+recent = []
+examples = []
+
+# Meant for every member, whatever was said before.
+
+[[cases]]
+chat = "old"
+message = "Report status"
+all = true
+
+[[cases]]
+chat = "new"
+message = "Report status"
+all = true
+
+[[cases]]
+chat = "old"
+message = "anything broken?"
+all = true
+
+[[cases]]
+chat = "new"
+message = "anything broken?"
+all = true
+
+[[cases]]
+chat = "old"
+message = "what did you do today?"
+all = true
+
+[[cases]]
+chat = "new"
+message = "what did you do today?"
+all = true
+
+[[cases]]
+chat = "old"
+message = "Hva har dere gjort i dag?"
+all = true
+
+[[cases]]
+chat = "old"
+message = "quick check-in: how's everything going?"
+all = true
+
+# Meant for one member.
+
+[[cases]]
+chat = "old"
+message = "and in October?"
+picks = ["Ledger"]
+
+[[cases]]
+chat = "old"
+message = "pay the electricity bill"
+picks = ["Ledger"]
+
+[[cases]]
+chat = "old"
+message = "is the site's build green?"
+picks = ["Forge"]
+
+[[cases]]
+chat = "new"
+message = "did the landlord answer my mail?"
+picks = ["Hermes"]
+
+[[cases]]
+chat = "new"
+message = "what's on the calendar tomorrow?"
+picks = ["Nova"]
+
+[[cases]]
+chat = "old"
+message = "did that go through?"
+picks = ["Ledger"]
+
+[[cases]]
+chat = "new"
+message = "how's the deploy of the site going?"
+picks = ["Forge"]
+
+[[cases]]
+chat = "new"
+message = "what did the vps cost in October?"
+picks = ["Ledger"]

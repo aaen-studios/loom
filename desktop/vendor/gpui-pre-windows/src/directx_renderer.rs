@@ -641,6 +641,7 @@ impl DirectXRenderer {
                 st_position: v.st_position,
                 color: path.color,
                 bounds: path.clipped_bounds(),
+                plane: path.plane,
             }));
         }
 
@@ -1273,6 +1274,8 @@ struct PathRasterizationSprite {
     st_position: Point<f32>,
     color: Background,
     bounds: Bounds<ScaledPixels>,
+    // loom: the plane it was laid out in, for its gradient, its mask and its corners.
+    plane: PathPlane,
 }
 
 #[derive(Clone, Copy)]

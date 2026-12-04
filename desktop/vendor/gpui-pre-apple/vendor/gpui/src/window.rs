@@ -27,7 +27,7 @@ use crate::{
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 // loom: how primitives drawn inside a transform are projected.
-use crate::{Projection, ProjectiveTransform};
+use crate::{PlaneClip, Projection, ProjectiveTransform};
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
@@ -899,23 +899,40 @@ struct ActiveTransform {
     /// they show, every transform outside it included.
     matrix: ProjectiveTransform,
     /// What clips them where they show, in logical pixels: the content mask where the
-    /// outermost transform was pushed, and those between.
+    /// outermost transform was pushed, and the boxes around those between.
     clip: Bounds<Pixels>,
+    /// The nearest content mask between two transforms, in the outer one's plane, in logical
+    /// pixels, with what takes the window there: what clips them exactly, where `clip` has
+    /// only the box around it.
+    outer: Option<(ProjectiveTransform, Bounds<Pixels>)>,
+}
+
+/// loom: whether a content mask clips at all, rather than being the unbounded one a
+/// transform starts with.
+fn bounded(mask: &Bounds<Pixels>) -> bool {
+    mask.size.width.0 < UNBOUNDED_MASK && mask.size.height.0 < UNBOUNDED_MASK
 }
 
 /// loom: how a pointer finds a hitbox inserted inside a transform: taken back through
-/// `inverse` to where the hitbox was laid out, once it's inside `clip` on the window.
+/// `inverse` to where the hitbox was laid out, once it's inside `clip` on the window and
+/// `outer` in the plane of a transform outside.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct HitboxTransform {
     inverse: ProjectiveTransform,
     clip: Bounds<Pixels>,
+    outer: Option<(ProjectiveTransform, Bounds<Pixels>)>,
 }
 
 impl HitboxTransform {
-    /// Where `position` on the window is in the hitbox's own plane, if it's inside the clip.
+    /// Where `position` on the window is in the hitbox's own plane, if it's inside the clips.
     fn local(&self, position: Point<Pixels>) -> Option<Point<Pixels>> {
         if !self.clip.contains(&position) {
             return None;
+        }
+        if let Some((inverse, mask)) = &self.outer {
+            if !inverse.apply(position).is_some_and(|p| mask.contains(&p)) {
+                return None;
+            }
         }
         self.inverse.apply(position)
     }
@@ -992,7 +1009,9 @@ impl TooltipId {
             .as_ref()
             .is_some_and(|tooltip_bounds| {
                 tooltip_bounds.id == *self
-                    && tooltip_bounds.bounds.contains(&window.mouse_position())
+                    && tooltip_bounds
+                        .bounds
+                        .contains(&window.window_mouse_position())
             })
     }
 }
@@ -1071,6 +1090,8 @@ pub(crate) struct DeferredDraw {
     /// The entities the deferred element accessed while it was last drawn, in
     /// any phase, restored when its prepaint is reused.
     accessed_entities: FxHashSet<EntityId>,
+    /// loom: the transforms it was deferred inside, which it's drawn inside.
+    transforms: Vec<ActiveTransform>,
 }
 
 pub(crate) struct Frame {
@@ -1294,6 +1315,9 @@ pub struct Window {
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     /// loom: the transforms what's drawn now is inside, innermost last.
     transform_stack: Vec<ActiveTransform>,
+    /// loom: while a mouse listener added inside a transform hears an event, what takes the
+    /// window to the transform's plane, for `mouse_position`.
+    listening_inverse: Option<ProjectiveTransform>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2423,6 +2447,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             transform_stack: Vec::new(),
+            listening_inverse: None,
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -3650,7 +3675,25 @@ impl Window {
     }
 
     /// The position of the mouse relative to the window.
+    ///
+    /// loom: inside a transform ([`Self::with_transform`]), as an element inside is drawn or
+    /// its mouse listener hears an event, it's where the pointer is in the transform's plane,
+    /// where the elements inside are laid out. [`Self::window_mouse_position`] is where it is
+    /// on the window.
     pub fn mouse_position(&self) -> Point<Pixels> {
+        let inverse = self
+            .listening_inverse
+            .or_else(|| self.transform_stack.last().and_then(|t| t.matrix.inverse()));
+        match inverse {
+            Some(inverse) => inverse
+                .apply(self.mouse_position)
+                .unwrap_or(self.mouse_position),
+            None => self.mouse_position,
+        }
+    }
+
+    /// loom: the position of the mouse on the window, whatever transform what's being drawn is in.
+    pub fn window_mouse_position(&self) -> Point<Pixels> {
         self.mouse_position
     }
 
@@ -4019,7 +4062,7 @@ impl Window {
             self.prompt = Some(prompt);
         } else if let Some(active_drag) = cx.active_drag.take() {
             let mut element = active_drag.view.clone().into_any_element();
-            let offset = self.mouse_position() - active_drag.cursor_offset;
+            let offset = self.window_mouse_position() - active_drag.cursor_offset;
             element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
             active_drag_element = Some(element);
             cx.active_drag = Some(active_drag);
@@ -4201,14 +4244,22 @@ impl Window {
                     )
                 };
                 self.next_frame.dispatch_tree.set_active_node(parent_node);
+                // loom: inside the transforms it was deferred in.
+                let transforms =
+                    mem::take(&mut self.next_frame.deferred_draws[deferred_draw_ix].transforms);
 
                 let prepaint_start = self.prepaint_index();
                 if let Some(mut element) = element {
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
-                                window.with_absolute_element_offset(absolute_offset, |window| {
-                                    element.prepaint(window, cx);
+                                window.with_deferred_transforms(&transforms, |window| {
+                                    window.with_absolute_element_offset(
+                                        absolute_offset,
+                                        |window| {
+                                            element.prepaint(window, cx);
+                                        },
+                                    );
                                 });
                             });
                         });
@@ -4228,6 +4279,7 @@ impl Window {
                 let prepaint_end = self.prepaint_index();
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
                     prepaint_start..prepaint_end;
+                self.next_frame.deferred_draws[deferred_draw_ix].transforms = transforms;
             }
 
             self.element_id_stack.clear();
@@ -4258,12 +4310,16 @@ impl Window {
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
+                let transforms = &deferred_draw.transforms;
                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
-                            });
+                        // loom: inside the transforms it was deferred in.
+                        window.with_deferred_transforms(transforms, |window| {
+                            window.with_content_mask(content_mask, |window| {
+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                    element.paint(window, cx);
+                                });
+                            })
                         })
                     })
                 });
@@ -4352,6 +4408,7 @@ impl Window {
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
                     accessed_entities: deferred_draw.accessed_entities.clone(),
+                    transforms: deferred_draw.transforms.clone(),
                 }),
         );
     }
@@ -4513,9 +4570,11 @@ impl Window {
     /// `transform` doesn't change layout.
     ///
     /// Inside, the content mask starts out unbounded and works in the elements' own plane, and
-    /// the mask outside clips what's drawn where it shows. Text drawn turned, scaled or in
-    /// perspective is smoothed in grey rather than by subpixel. Deferred draws and surfaces
-    /// inside aren't moved.
+    /// the mask outside clips what's drawn where it shows, its edges smoothed: the window's
+    /// where the outermost transform was pushed, and the nearest between two transforms in
+    /// the outer one's plane, exactly. Text drawn turned, scaled or in perspective is smoothed
+    /// in grey rather than by subpixel. Deferred draws inside are moved with it, and
+    /// `mouse_position` gives the pointer in its plane.
     pub fn with_transform<R>(
         &mut self,
         transform: ProjectiveTransform,
@@ -4526,7 +4585,7 @@ impl Window {
             return f(self);
         }
         let mask = self.content_mask().bounds;
-        let (outer, clip) = match self.transform_stack.last() {
+        let (matrix, clip, outer) = match self.transform_stack.last() {
             Some(active) => (
                 active.matrix,
                 // The mask between this transform and the one outside, as the box it shows
@@ -4535,12 +4594,19 @@ impl Window {
                     .matrix
                     .transform_bounds(mask)
                     .map_or(active.clip, |shown| shown.intersect(&active.clip)),
+                // And exactly, in the outer one's plane, when it clips; otherwise the one
+                // the outer transform had.
+                match active.matrix.inverse() {
+                    Some(inverse) if bounded(&mask) => Some((inverse, mask)),
+                    _ => active.outer,
+                },
             ),
-            None => (ProjectiveTransform::identity(), mask),
+            None => (ProjectiveTransform::identity(), mask, None),
         };
         self.transform_stack.push(ActiveTransform {
-            matrix: outer.compose(&transform),
+            matrix: matrix.compose(&transform),
             clip,
+            outer,
         });
         self.content_mask_stack.push(ContentMask {
             bounds: Bounds::from_corners(
@@ -4566,9 +4632,16 @@ impl Window {
             None => Projection::default(),
             Some(active) => {
                 let scale_factor = self.scale_factor();
+                let outer = match active.outer {
+                    Some((inverse, mask)) => {
+                        PlaneClip::new(inverse.scaled(scale_factor), mask.scale(scale_factor))
+                    }
+                    None => PlaneClip::default(),
+                };
                 Projection::new(
                     active.matrix.scaled(scale_factor),
                     self.cover_bounds(active.clip),
+                    outer,
                 )
             }
         }
@@ -4932,7 +5005,44 @@ impl Window {
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
             accessed_entities: FxHashSet::default(),
+            // loom: moved as what it was made in is moved, but clipped by none of its masks,
+            // as a deferred draw outside a transform is drawn over everything.
+            transforms: self
+                .transform_stack
+                .iter()
+                .map(|active| ActiveTransform {
+                    matrix: active.matrix,
+                    clip: Bounds::from_corners(
+                        point(px(-UNBOUNDED_MASK), px(-UNBOUNDED_MASK)),
+                        point(px(UNBOUNDED_MASK), px(UNBOUNDED_MASK)),
+                    ),
+                    outer: None,
+                })
+                .collect(),
         });
+    }
+
+    /// loom: draws what `f` draws inside `transforms`, the ones a deferred draw was made in,
+    /// as it would have been drawn there: moved with them, its content mask in their plane.
+    fn with_deferred_transforms<R>(
+        &mut self,
+        transforms: &[ActiveTransform],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if transforms.is_empty() {
+            return f(self);
+        }
+        let outside = mem::replace(&mut self.transform_stack, transforms.to_vec());
+        self.content_mask_stack.push(ContentMask {
+            bounds: Bounds::from_corners(
+                point(px(-UNBOUNDED_MASK), px(-UNBOUNDED_MASK)),
+                point(px(UNBOUNDED_MASK), px(UNBOUNDED_MASK)),
+            ),
+        });
+        let result = f(self);
+        self.content_mask_stack.pop();
+        self.transform_stack = outside;
+        result
     }
 
     /// Creates a new painting layer for the specified bounds. A "layer" is a batch
@@ -5183,7 +5293,9 @@ impl Window {
         let color: Background = color.into();
         path.color = color.opacity(opacity);
         let mut path = path.scale(scale_factor);
-        // loom: inside a transform its points are moved before it's rasterised.
+        // loom: inside a transform its points are moved before it's rasterised, and its
+        // fragments taken back to the plane it's laid out in.
+        path.lay_plane();
         let projection = self.projection();
         if projection.is_projected() && !path.project(&projection) {
             return;
@@ -5634,6 +5746,8 @@ impl Window {
             order: 0,
             bounds,
             content_mask,
+            // loom: moved by the transform it's inside, as an image is.
+            projection: self.projection(),
             image_buffer,
         });
     }
@@ -5778,10 +5892,12 @@ impl Window {
                 Some(inverse) => HitboxTransform {
                     inverse,
                     clip: active.clip,
+                    outer: active.outer,
                 },
                 None => HitboxTransform {
                     inverse: ProjectiveTransform::identity(),
                     clip: Bounds::default(),
+                    outer: None,
                 },
             };
             self.next_frame.hitbox_transforms.insert(id, transform);
@@ -5940,7 +6056,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         // loom: added inside a transform, it hears the pointer where the elements it's for
-        // were laid out.
+        // were laid out, and `mouse_position` gives it there.
         let inverse = self.transform().and_then(|t| t.inverse());
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
@@ -5948,7 +6064,9 @@ impl Window {
                     let local = inverse.and_then(|inverse| {
                         event.with_position(&|p| inverse.apply(p).unwrap_or(p))
                     });
-                    listener(local.as_ref().unwrap_or(event), phase, window, cx)
+                    let outside = mem::replace(&mut window.listening_inverse, inverse);
+                    listener(local.as_ref().unwrap_or(event), phase, window, cx);
+                    window.listening_inverse = outside;
                 }
             },
         )));
@@ -6454,7 +6572,7 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        self.mouse_hit_test = self.rendered_frame.hit_test(self.window_mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {

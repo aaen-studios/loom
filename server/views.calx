@@ -16,6 +16,7 @@ import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
 import shared.weft.sound
+import shared.weft.fields as wf
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
@@ -128,6 +129,16 @@ pub fn keeps(view: Json, name: String) -> bool {
     return false
 }
 
+// Whether the field `view` keeps as `name` is a file field.
+pub fn keeps_files(view: Json, name: String) -> bool {
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all {
+        if str_at(n.copy(), "keep") == some(name.copy()) and str_at(n, "kind") == some(String("file")) { return true }
+    }
+    return false
+}
+
 // The most of a kept field's value, in bytes of its JSON.
 pub const KEPT_MOST: usize = 10000
 // The most of a view's state.
@@ -136,11 +147,14 @@ pub const STATE_MOST: usize = 262144
 // `view` with its field `name` set to `value`, kept as its state and shown in
 // its tree, one rev on; or why it can't be.
 pub fn with_field(view: Json, name: String, value: Json) -> Json ! Error {
+    // A file field keeps its files, which the instance has checked.
+    let files = keeps_files(view.copy(), name.copy())
     match value {
-        Json.Bool(_) => {},
-        Json.Int(_) => {},
-        Json.Float(_) => {},
-        Json.Str(_) => {},
+        Json.Bool(_) => if files { fail "a file field keeps a list of files" },
+        Json.Int(_) => if files { fail "a file field keeps a list of files" },
+        Json.Float(_) => if files { fail "a file field keeps a list of files" },
+        Json.Str(_) => if files { fail "a file field keeps a list of files" },
+        Json.Array(_) => if not files { fail "a kept field's value is words, a number or true or false" },
         _ => fail "a kept field's value is words, a number or true or false",
     }
     if "{value}".len() > KEPT_MOST { fail "a kept field's value is {KEPT_MOST} bytes at most" }
@@ -291,7 +305,7 @@ pub fn drawn_with(p: Prepared, had: Json, elements: Json, state: Json) -> Made {
 
 // What a view's logic changes in it, which a kept copy of it takes on: the
 // rest (its pictures) stays the kept one's.
-const LIVE_FIELDS: str = "v tree state data rev title width keyframes sounds seqs stopped data_errors asks"
+const LIVE_FIELDS: str = "v tree state data rev title width keyframes sounds seqs stopped data_errors asks picked"
 
 // `kept`, a view as a message keeps it, with what `now` (the same view, as its
 // logic left it) has changed.
@@ -399,6 +413,75 @@ pub fn only_drawn(had: Json, now: Json) -> bool {
     return not ops.any(|o| str_at(o.copy(), "op") == some(String("set")))
 }
 
+// A drawing of `now`'s from its logic that didn't answer the person's press opens
+// no sheet (docs/weft-spec.md, "Menus and sheets"): a timer, a frame or a move
+// can't put one over the chat. Each sheet open in `now` that wasn't open in `had`
+// (by its id, its name or its title) is drawn shut; `had` is null for a view's
+// first drawing.
+pub fn sheets_held(had: Json, now: own Json) -> Json {
+    let tree = at(now.copy(), "tree")
+    if not "{tree}".contains("\"open\":true") { return now }
+    var open = List<String>()
+    open_sheets(at(had, "tree"), mut open)
+    var shut = false
+    let held = held_tree(tree, open, mut shut)
+    if not shut { return now }
+    return merge(now, Obj.new().j("tree", held).done())
+}
+
+fn sheet_marks(n: Json) -> List<String> {
+    var out = List<String>()
+    for k in ["id", "name", "title"] {
+        if let v = str_at(n.copy(), k) { out.push("{k}:{v}") }
+    }
+    return out
+}
+
+fn open_sheets(n: Json, out: mut List<String>) {
+    if str_at(n.copy(), "t") == some(String("sheet")) and bool_at(n.copy(), "open") == some(true) {
+        for m in sheet_marks(n.copy()) { out.push(m.copy()) }
+    }
+    if let Json.Array(kids) = at(n.copy(), "c") {
+        for k in kids { open_sheets(k, mut out) }
+    }
+    if let Json.Array(rows) = at(n, "rows") {
+        for r in rows {
+            if let Json.Array(cells) = at(r, "cells") {
+                for c in cells { open_sheets(c, mut out) }
+            }
+        }
+    }
+}
+
+fn held_tree(n: Json, open: List<String>, shut: mut bool) -> Json {
+    var out = n.copy()
+    if str_at(n.copy(), "t") == some(String("sheet")) and bool_at(n.copy(), "open") == some(true) {
+        if not sheet_marks(n.copy()).any(|m| open.contains(m.copy())) {
+            out = merge(out, Obj.new().b("open", false).done())
+            shut = true
+        }
+    }
+    if let Json.Array(kids) = at(n.copy(), "c") {
+        var list = List<Json>()
+        for k in kids { list.push(held_tree(k, open.copy(), mut shut)) }
+        out = merge(out, Obj.new().j("c", Json.Array(list)).done())
+    }
+    if let Json.Array(rows) = at(n, "rows") {
+        var rs = List<Json>()
+        for r in rows {
+            var row = r.copy()
+            if let Json.Array(cells) = at(r, "cells") {
+                var cs = List<Json>()
+                for c in cells { cs.push(held_tree(c, open.copy(), mut shut)) }
+                row = merge(row, Obj.new().j("cells", Json.Array(cs)).done())
+            }
+            rs.push(row)
+        }
+        out = merge(out, Obj.new().j("rows", Json.Array(rs)).done())
+    }
+    return out
+}
+
 // `view` stopped, saying why, one rev on: it keeps its last tree.
 pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
@@ -437,9 +520,12 @@ pub fn changed(had: Json, args: Json, saved: Json) -> Made {
         let next = merge(had.copy(), Obj.new().i("rev", (int_at(had.copy(), "rev") ?? 0) + 1).done())
         return Made { view: in_theme(next, theme ?? String("auto")), problems: List<String>(), warnings: List<String>() }
     }
-    var m = made(given.done(), id, (int_at(had, "rev") ?? 0) + 1, saved)
+    var m = made(given.done(), id, (int_at(had.copy(), "rev") ?? 0) + 1, saved)
     if m.problems.len() > 0 { return m }
     if let t = theme { m.view = in_theme(m.view.copy(), t) }
+    // The files its person gave it stay its script's to read.
+    let picked = at(had, "picked")
+    if picked != Json.Null { m.view = merge(m.view.copy(), Obj.new().j("picked", picked).done()) }
     return m
 }
 
@@ -659,11 +745,31 @@ fn gather_urls(j: Json, kind: str, out: mut List<String>) {
     })
 }
 
-// An `img` node's address, when it has no file yet.
+// Whether `x` draws a picture by its `file`, or its `url` until it has one: an
+// `img` node, or a drawing's `image` or `tiles` op.
+fn draws_picture(x: Json) -> bool {
+    let Json.Object(m) = x else return false
+    return picture_node(m)
+}
+
+fn picture_node(m: LinkedMap<String, Json>) -> bool {
+    if let t = m.find(String("t")) { return t.as_str() == some(String("img")) }
+    let op = m.find(String("op")) else return false
+    let name = op.as_str() ?? String()
+    return name == "image" or name == "tiles"
+}
+
+// An `img` node's address, or a drawing's picture's, when it has no file yet, or a
+// video's poster's from an address or a path, which is a picture too.
 fn waiting_url(x: Json) -> String? {
     let Json.Object(m) = x else return none
-    let t = m.find(String("t")) else return none
-    if t.as_str() != some(String("img")) { return none }
+    if let t = m.find(String("t")) {
+        if t.as_str() == some(String("media")) {
+            let u = m.find(String("poster_url")) else return none
+            return u.as_str()
+        }
+    }
+    if not picture_node(m) { return none }
     if let f = m.find(String("file")) {
         if f.as_str() != none { return none }
     }
@@ -671,11 +777,25 @@ fn waiting_url(x: Json) -> String? {
     return u.as_str()
 }
 
-// Whether `tree` has a picture by address with no file yet, for `kept` to fill.
-fn waits_for_pictures(tree: Json) -> bool {
+// Whether `x` is a sound or a video still waiting: on its path's file, or on its
+// file's name, which the apps keep it by, once `kept` has it.
+fn waiting_media(x: Json, kept: Map<String, Json>) -> bool {
+    let Json.Object(m) = x else return false
+    let t = m.find(String("t")) else return false
+    if t.as_str() != some(String("media")) { return false }
+    if m.contains(String("url")) { return true }
+    if m.contains(String("name")) { return false }
+    let f = m.find(String("file")) else return false
+    let sha = f.as_str() else return false
+    return kept.contains(media_key(sha))
+}
+
+// Whether `tree` has a picture, a sound or a video by address with no file yet,
+// or a sound or a video without the name `kept` has for it, for `kept` to fill.
+fn waits_for_pictures(tree: Json, kept: Map<String, Json>) -> bool {
     var any = false
     tree.walk(|_, x| {
-        if not any and waiting_url(x) != none { any = true }
+        if not any and (waiting_url(x) != none or waiting_media(x, kept)) { any = true }
     })
     return any
 }
@@ -689,7 +809,7 @@ pub fn told_src(url: String) -> String {
 // `view` with the pictures `kept` has (each address's `{file, iw, ih}`, as the
 // person's file) in place of their addresses, one rev on when any changed.
 pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
-    if kept.len() == 0 or not waits_for_pictures(view) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
+    if kept.len() == 0 or not waits_for_pictures(view, kept) { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return Made { view: view.copy(), problems: List<String>(), warnings: List<String>() } }
@@ -700,7 +820,7 @@ pub fn pictured(view: Json, kept: Map<String, Json>) -> Made {
 // `view`, before any app has it, with the pictures `kept` has in place of their
 // addresses, as `pictured` puts them, its rev as it is.
 pub fn with_pictures(view: Json, kept: Map<String, Json>) -> Json {
-    if kept.len() == 0 or not waits_for_pictures(view) { return view.copy() }
+    if kept.len() == 0 or not waits_for_pictures(view, kept) { return view.copy() }
     var swapped = false
     let tree = with_kept(at(view.copy(), "tree"), kept, mut swapped)
     if not swapped { return view.copy() }
@@ -717,13 +837,36 @@ pub fn picture_key(url: String) -> String {
 fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) and str_at(j.copy(), "file") == none {
+            if draws_picture(j.copy()) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
                     if let k = kept.find(picture_key(u)) {
                         swapped = true
                         return merge(without(j.copy(), "url"), k.copy())
                     }
                 }
+            }
+            // A sound or video from a path, and a video's poster from one; and the
+            // file's name, which the apps keep it by, so their players know its kind.
+            if str_at(j.copy(), "t") == some(String("media")) {
+                var n = j.copy()
+                for (from, to) in [("url", "file"), ("poster_url", "poster")] {
+                    let u = str_at(n.copy(), from) else continue
+                    let k = kept.find(picture_key(u)) else continue
+                    let f = str_at(k.copy(), "file") else continue
+                    swapped = true
+                    n = merge(without(n, from), Obj.new().s(to, f).done())
+                }
+                if str_at(n.copy(), "name") == none {
+                    if let f = str_at(n.copy(), "file") {
+                        if let k = kept.find(media_key(f)) {
+                            if let name = str_at(k.copy(), "name") {
+                                swapped = true
+                                n = merge(n, Obj.new().s("name", name).done())
+                            }
+                        }
+                    }
+                }
+                return n
             }
             var o = Obj.new()
             for (key, v) in m {
@@ -866,7 +1009,7 @@ pub fn marked(view: Json, given: Map<String, String>, whys: Map<String, String>)
 fn mark_missing(j: Json, given: Map<String, String>, whys: Map<String, String>) -> Json {
     match j {
         Json.Object(m) => {
-            if str_at(j.copy(), "t") == some(String("img")) {
+            if draws_picture(j.copy()) {
                 if let file = str_at(j.copy(), "file") {
                     if given.contains(file.copy()) { return j.copy() }
                     let why = if let w = whys.find("file:{file}") { w.copy() } else { String("it couldn't be read") }
@@ -897,20 +1040,97 @@ fn mark_missing(j: Json, given: Map<String, String>, whys: Map<String, String>) 
     }
 }
 
-// The person's files `view` draws: each `img`'s `file` and each drawing's
-// `image` (docs/weft-ir.md), by SHA-256, once each.
+// The person's files `view` draws: each `img`'s `file`, each drawing's `image`
+// and each video's `poster` (docs/weft-ir.md), by SHA-256, once each.
 pub fn picture_files(view: Json) -> List<String> {
     var out = List<String>()
     gather_files(at(view, "tree"), mut out)
     return out
 }
 
+// The person's files `view` plays: each `media`'s `file`, once each, with its
+// kind ("audio" or "video").
+pub fn media_files(view: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    gather_media(at(view, "tree"), "file", mut out)
+    return out
+}
+
+// The sounds and videos `view` gives as paths in its agent's folder or the
+// shared folder (`media`'s `url`), once each, with their kind: the instance
+// reads each and keeps it as the person's file, as it does a picture's.
+pub fn media_paths(view: Json) -> List<(String, String)> {
+    var out = List<(String, String)>()
+    gather_media(at(view, "tree"), "url", mut out)
+    return out
+}
+
+// Where they are, gone through without copying, as a big drawing is each time
+// it's drawn again.
+fn gather_media(j: Json, key: str, out: mut List<(String, String)>) {
+    j.walk(|_, x| {
+        if let p = media_of(x, key) {
+            if not out.any(|o| o.0 == p.0) { out.push(p) }
+        }
+    })
+}
+
+// A `media` node's `key` ("file" or "url") and its kind, when it has one.
+fn media_of(x: Json, key: str) -> (String, String)? {
+    let Json.Object(m) = x else return none
+    let t = m.find(String("t")) else return none
+    if t.as_str() != some(String("media")) { return none }
+    let v = m.find(String(key)) else return none
+    let f = v.as_str() else return none
+    var kind = String("audio")
+    if let k = m.find(String("kind")) { kind = k.as_str() ?? String("audio") }
+    return some((f, kind))
+}
+
+// What the name of the person's file `sha` that a view plays is kept by, beside
+// its pictures: {name}.
+pub fn media_key(sha: String) -> String {
+    return "media:{sha}"
+}
+
+// The most bytes a sound or video a view plays may be, as attach_files takes.
+pub const MEDIA_MOST: i64 = 67108864
+
+// What a file of type `mime` named `name` is to a view's player: "audio" for a
+// WAV, an MP3, an M4A or a FLAC, "video" for an MP4, a MOV or an M4V, which
+// every app plays; none for anything else. A video's sound plays in <audio> too.
+pub fn media_kind(mime: String, name: String) -> str? {
+    let low = name.to_lower_root()
+    let ext = if let dot = low.find_last(".") { low[dot + 1..].copy() } else { String() }
+    let m = mime.to_lower_root().copy()
+    if m == "video/mp4" or m == "video/quicktime" or m == "video/x-m4v" or " mp4 mov m4v ".contains(" {ext} ") { return some("video") }
+    if m == "audio/mpeg" or m == "audio/mp3" or m == "audio/wav" or m == "audio/x-wav" or m == "audio/wave" or m == "audio/flac" or m == "audio/mp4" or m == "audio/x-m4a" or m == "audio/aac" { return some("audio") }
+    if " mp3 wav m4a flac ".contains(" {ext} ") { return some("audio") }
+    return none
+}
+
+// Why a file of the person's can't be played as `kind` ("audio" or "video") in
+// a view: its type or its size; none when it can.
+pub fn media_unplayable(kind: String, mime: String, name: String, size: i64) -> String? {
+    let found = media_kind(mime, name)
+    if found == none or (kind == "video" and found != some("video")) {
+        return some(String(if kind == "video" { "it isn't a video loom plays: an MP4, a MOV or an M4V" } else { "it isn't a sound loom plays: a WAV, an MP3, an M4A or a FLAC, or a video's sound" }))
+    }
+    if size > MEDIA_MOST { return some("it's {size / 1048576} MB, and a view plays {MEDIA_MOST / 1048576} MB at most") }
+    return none
+}
+
 fn gather_files(j: Json, out: mut List<String>) {
     match j {
         Json.Object(m) => {
             let kind = str_at(j.copy(), if str_at(j.copy(), "op") != none { "op" } else { "t" }) ?? String()
-            if kind == "img" or kind == "image" {
+            if kind == "img" or kind == "image" or kind == "tiles" {
                 if let f = str_at(j.copy(), "file") {
+                    if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
+                }
+            }
+            if kind == "media" {
+                if let f = str_at(j.copy(), "poster") {
                     if is_sha(f.copy()) and not out.contains(f.copy()) { out.push(f) }
                 }
             }
@@ -1058,8 +1278,12 @@ pub fn answer_refused(view: Json, node: String, action: str) -> String {
     if not declares(view.copy(), String(action)) { return "That view has no {action} action." }
     let n = node_in(at(view, "tree"), node.copy()) else return "There's no {node} in that view."
     if str_at(at(n.copy(), "form"), "action") == some(String(action)) { return String() }
-    if action == "reply" and str_at(at(n, "press"), "action") == some(String("reply")) { return String() }
-    return if action == "reply" { "{node} isn't a button or a form that replies." } else { "{node} isn't a form that sends to the agent." }
+    if action == "reply" and str_at(at(n.copy(), "press"), "action") == some(String("reply")) { return String() }
+    // A box that takes a drop replies with the files dropped in it.
+    if action == "reply" and str_at(at(at(n.copy(), "drop"), "press"), "action") == some(String("reply")) { return String() }
+    // An item of its menu that replies (docs/weft-spec.md, "Menus and sheets").
+    if action == "reply" and "{at(n, "menu")}".contains("\"action\":\"reply\"") { return String() }
+    return if action == "reply" { "{node} isn't a button, a form, a drop box or a menu item that replies." } else { "{node} isn't a form that sends to the agent." }
 }
 
 // `view` answered through `node` at `at_ms`: a form, with its fields' `values`
@@ -1096,12 +1320,14 @@ pub fn nodes_in(j: Json, out: mut List<Json>) {
 // field would hold it, or none for words a toggle or a checkbox can't be.
 fn field_value(field: Json, said: String) -> Json? {
     let t = str_at(field.copy(), "t") ?? String()
-    let kind = str_at(field, "kind") ?? String()
+    let kind = str_at(field.copy(), "kind") ?? String()
     if t == "toggle" or kind == "checkbox" {
         if said == "yes" { return some(Json.Bool(true)) }
         if said == "no" { return some(Json.Bool(false)) }
         return none
     }
+    // A list of picks, or a range's two days.
+    if let v = wf.from_words(field, said.copy()) { return some(v) }
     if kind == "number" or kind == "range" {
         if let n = f64.parse(said.copy()) { return some(Json.Float(n)) }
     }
@@ -1156,6 +1382,223 @@ pub fn answered_by_words(view: Json, text: String) -> (String, Json)? {
     return none
 }
 
+// The fields of the form `form` in `tree` that `values` (by each field's name, as
+// an app sends them) doesn't pass, each by its node's id with the words the
+// person reads under it (docs/weft-spec.md, "Forms"): an empty object when every
+// one passes, or when there's no such form. The instance checks a form so before
+// it takes its answer, wakes its agent or runs its onSubmit.
+pub fn form_errors(tree: Json, form: String, values: Json) -> Json {
+    var out = Obj.new()
+    let f = node_in(tree, form) else return out.done()
+    if at(f.copy(), "form") == Json.Null { return out.done() }
+    var inside = List<Json>()
+    nodes_in(at(f, "c"), mut inside)
+    for n in inside {
+        let t = str_at(n.copy(), "t") ?? String()
+        if t != "input" and t != "select" and t != "toggle" { continue }
+        // A field the person can't change isn't checked, as HTML leaves it.
+        if bool_at(n.copy(), "disabled") == some(true) { continue }
+        let name = str_at(n.copy(), "name") else continue
+        let v = values.get(name) ?? Json.Null
+        let words = wf.problem(n.copy(), v)
+        if words.len() > 0 { out.m.insert(str_at(n, "id") ?? String(), Json.Str(words)) }
+    }
+    return out.done()
+}
+
+// What a refused form says to the device that sent it, with view.invalid.
+pub const INVALID: str = "Some of the form's fields aren't right."
+
+// The frame that tells the device that sent a form which of its fields aren't
+// right (protocol.md, "Views"): `view.invalid`, its view by `message` and `view`
+// (or `app`), the form's `node`, and `errors`, each wrong field's words by its id.
+pub fn invalid_frame(args: Json, errors: Json) -> Json {
+    var o = Obj.new().s("t", String("view.invalid"))
+    if let app = str_at(args.copy(), "app") { o = o.s("app", app) }
+    o = o.s("message", str_at(args.copy(), "message") ?? String()).s("view", str_at(args.copy(), "view") ?? String())
+    return o.s("node", str_at(args, "node") ?? String()).j("errors", errors).done()
+}
+
+// The table node in `tree` that holds the node `id` in one of its cells.
+fn table_of(tree: Json, id: String) -> Json? {
+    var all = List<Json>()
+    nodes_in(tree, mut all)
+    for n in all {
+        if str_at(n.copy(), "t") != some(String("table")) { continue }
+        if node_in(at(n.copy(), "rows"), id.copy()) != none { return some(n.copy()) }
+    }
+    return none
+}
+
+// The rows action a person's change to a table's cell makes (docs/weft-spec.md,
+// "Tables"): the field `node` of `view`'s tree, which a table that edits drew in a
+// cell, set to `value`, as `{table, set, where}`, or `{table, set}` from its empty
+// row, which adds one. Or why it can't be: a node that isn't a cell's field, a
+// table that hears its changes by its logic, or a value its field can't hold.
+pub fn cell_write(view: Json, node: String, value: Json) -> (Json, String) {
+    let tree = at(view, "tree")
+    let f = node_in(tree.copy(), node.copy()) else return (Json.Null, "There's no {node} in that view.")
+    let edit = at(f.copy(), "edit")
+    let field = str_at(edit.copy(), "field") else return (Json.Null, "{node} isn't a field in a table's cell.")
+    let t = table_of(tree, node.copy()) else return (Json.Null, "{node} isn't in a table.")
+    let table = str_at(at(t, "edit"), "table") else return (Json.Null, String("That table hears its changes by its logic."))
+    let kind = str_at(f.copy(), "kind") ?? String()
+    var v = value.copy()
+    if kind == "number" {
+        if let s = value.as_str() {
+            let typed = s.trim().replace(",", ".")
+            if typed.len() > 0 {
+                let n = f64.parse(typed) else return (Json.Null, "\"{s}\" isn't a number.")
+                v = if n == n.floor() and n.abs() < 1.0e15 { Json.Int(i64.saturate(n)) } else { Json.Float(n) }
+            } else {
+                v = Json.Null
+            }
+        }
+    }
+    if kind == "checkbox" and v.as_bool() == none { return (Json.Null, String("A check box is true or false.")) }
+    let wrong = wf.problem(f.copy(), v.copy())
+    if wrong.len() > 0 { return (Json.Null, "{field}: {wrong}") }
+    let row = at(edit, "row")
+    var set = Obj.new()
+    set.m.insert(field.copy(), v.copy())
+    if row == Json.Null {
+        if v == Json.Null or v == Json.Str(String()) { return (Json.Null, String("An empty row isn't added.")) }
+        return (Obj.new().s("table", table).j("set", set.done()).done(), String())
+    }
+    return (Obj.new().s("table", table).j("set", set.done()).j("where", Obj.new().j("id", row).done()).done(), String())
+}
+
+// What a view's logic hears from a cell's field or a row's × (`node`, given
+// `value`): `{row, field, value}`, or `{row}` for a delete; none for any other node.
+pub fn edit_heard(tree: Json, node: String, value: Json) -> Json? {
+    let n = node_in(tree, node) else return none
+    let edit = at(n, "edit")
+    if edit == Json.Null { return none }
+    if bool_at(edit.copy(), "delete") == some(true) { return some(Obj.new().j("row", at(edit, "row")).done()) }
+    let field = str_at(edit.copy(), "field") else return none
+    return some(Obj.new().j("row", at(edit, "row")).s("field", field).j("value", value).done())
+}
+
+// --- Dragging (docs/weft-spec.md, "Dragging") ---
+
+// A sortable box's children as an app sent them moved: `{from, to}`, each a
+// place among them. The box's `sort`, and the two places; or why not.
+pub fn sort_asked(tree: Json, node: String, value: Json) -> (Json, usize, usize, String) {
+    let n = node_in(tree, node) else return (Json.Null, 0, 0, String("There's no such sortable in the view."))
+    let sort = at(n.copy(), "sort")
+    if sort == Json.Null { return (Json.Null, 0, 0, String("That isn't a sortable box.")) }
+    let count = if let Json.Array(kids) = at(n, "c") { kids.len() } else { 0usize }
+    let from = int_at(value.copy(), "from") ?? -1
+    let to = int_at(value, "to") ?? -1
+    if from < 0 or to < 0 or from >= i64.wrap(u64(count)) or to >= i64.wrap(u64(count)) { return (Json.Null, 0, 0, "A sort goes as \{from, to\}, each a place from 0 to {count} less one.") }
+    return (sort, usize.wrap(u64.wrap(from)), usize.wrap(u64.wrap(to)), String())
+}
+
+// `list` with what's at `from` taken out and put at `to`.
+pub fn reordered(list: List<Json>, from: usize, to: usize) -> List<Json> {
+    var out = list.copy()
+    if from >= out.len() or to >= out.len() { return out }
+    let x = out.remove(from)
+    out.insert(to, x)
+    return out
+}
+
+// The node `id` in `tree` that's dragged, and its `drag`, `{group, value}`.
+fn dragged(tree: Json, id: String) -> Json? {
+    let n = node_in(tree, id) else return none
+    let d = at(n, "drag")
+    return if d == Json.Null { none } else { some(d) }
+}
+
+// What's dropped on the drop box `node` (`value`, `{drag}`, the dragged node's
+// id, as an app sends it): the drop's `drop` and the dragged one's value; or
+// why it can't be dropped there.
+pub fn drop_asked(tree: Json, node: String, value: Json) -> (Json, Json, String) {
+    let n = node_in(tree.copy(), node) else return (Json.Null, Json.Null, String("There's no such drop in the view."))
+    let drop = at(n, "drop")
+    let group = str_at(drop.copy(), "group") else return (Json.Null, Json.Null, String("That box doesn't take what's dragged."))
+    let from = str_at(value, "drag") else return (Json.Null, Json.Null, String("A drop goes as \{drag\}, the dragged node's id."))
+    let d = dragged(tree, from.copy()) else return (Json.Null, Json.Null, "There's no {from} that drags in the view.")
+    if str_at(d.copy(), "group") != some(group.copy()) { return (Json.Null, Json.Null, "{from} isn't dropped on a {group}.") }
+    return (drop, at(d, "value"), String())
+}
+
+// What a sortable's onSort or a drop's onDrop hears (`node`, `handler`, and the
+// `value` an app sent): `{from, to, key?}`, the moved child's key where it has
+// one; or the dragged node's value. None for any other handler, and why for one
+// that isn't right.
+pub fn drag_heard(tree: Json, node: String, handler: String, value: Json) -> (Json?, String) {
+    let n = node_in(tree.copy(), node.copy()) else return (none, String())
+    if str_at(at(n.copy(), "sort"), "on") == some(handler.copy()) {
+        let (sort, from, to, why) = sort_asked(tree, node, value)
+        if why.len() > 0 { return (none, why) }
+        var heard = Obj.new().i("from", i64.wrap(u64(from))).i("to", i64.wrap(u64(to)))
+        if let Json.Array(keys) = at(sort, "keys") {
+            if from < keys.len() and keys[from] != Json.Null { heard = heard.j("key", keys[from].copy()) }
+        }
+        return (some(heard.done()), String())
+    }
+    let drop = at(n, "drop")
+    if str_at(drop.copy(), "group") != none and str_at(drop, "on") == some(handler.copy()) {
+        let (_, v, why) = drop_asked(tree, node, value)
+        if why.len() > 0 { return (none, why) }
+        return (some(v), String())
+    }
+    return (none, String())
+}
+
+// A drop's value without a script with what was dropped put in: a string that's
+// only `{drag}` or `{drag.field}` is that value itself, a number staying a
+// number, and one with it among other words has it as words, in keys too.
+pub fn drag_filled(v: Json, drag: Json) -> Json {
+    match v {
+        Json.Str(s) => {
+            if s.starts_with("\{") and s.ends_with("\}") and s[1..].find("\{") == none {
+                if let got = drag_at(s[1..s.len() - 1].copy(), drag.copy()) { return got }
+            }
+            return Json.Str(drag_words(s.copy(), drag))
+        },
+        Json.Object(m) => {
+            var out = LinkedMap<String, Json>()
+            for (k, x) in m { out.insert(drag_words(k.copy(), drag.copy()), drag_filled(x.copy(), drag.copy())) }
+            return Json.Object(out)
+        },
+        Json.Array(xs) => {
+            var out = List<Json>()
+            for x in xs { out.push(drag_filled(x.copy(), drag.copy())) }
+            return Json.Array(out)
+        },
+        other => return other.copy(),
+    }
+}
+
+// `drag` or `drag.a.b` in `drag`, or none for anything else.
+fn drag_at(expr: String, drag: Json) -> Json? {
+    let e = expr.trim().copy()
+    if e == "drag" { return some(drag.copy()) }
+    if not e.starts_with("drag.") { return none }
+    var at_now = drag.copy()
+    for part in e["drag.".len()..].split(".") { at_now = at_now.get(part.copy()) ?? Json.Null }
+    return some(at_now)
+}
+
+fn drag_words(s: String, drag: Json) -> String {
+    var out = String()
+    var rest = s.copy()
+    loop {
+        let open = rest.find("\{") else break
+        let close = rest[open..].find("\}") else break
+        out.push_str(rest[..open])
+        match drag_at(rest[open + 1..open + close].copy(), drag.copy()) {
+            some(got) => out.push_str(if let t = got.as_str() { t } else if got == Json.Null { String() } else { "{got}" }),
+            none => out.push_str(rest[open..open + close + 1]),
+        }
+        rest = rest[open + close + 1..]
+    }
+    out.push_str(rest)
+    return out
+}
+
 // What an answer locks, as `answered` keeps it.
 struct Lock {
     node: String
@@ -1197,7 +1640,9 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
             let kind = str_at(j.copy(), "t") ?? String()
             let id = str_at(j.copy(), "id") ?? String()
             let is_node = kind.len() > 0 and id.len() > 0
-            if is_node and not l.form and id == l.node { return (chosen_button(j), true) }
+            // The node answered with: marked, unless it was an item of its menu, which is
+            // locked below as the others are.
+            if is_node and not l.form and id == l.node and at(j.copy(), "menu") == Json.Null { return (chosen_button(j), true) }
             let here = inside or (is_node and l.form and id == l.node)
             let press = at(j.copy(), "press")
             if is_node and here and bool_at(press.copy(), "submit") == some(true) { return (sent_line(id, l.time.copy()), false) }
@@ -1212,6 +1657,8 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
             }
             var n = o.done()
             if not is_node { return (n, false) }
+            // A menu's items that reply are locked too.
+            if let Json.Object(menu) = at(n.copy(), "menu") { n = merge(n, Obj.new().j("menu", Json.Object(locked_menu(menu))).done()) }
             if here and (kind == "input" or kind == "select" or kind == "toggle") {
                 if let name = str_at(n.copy(), "name") {
                     let sent = l.values.get(name) ?? Json.Null
@@ -1226,10 +1673,34 @@ fn lock_node(j: Json, l: Lock, inside: bool) -> (Json, bool) {
                 n = quiet(without(without(n, "press"), "v"), 0.45)
                 n = merge(n, Obj.new().b("disabled", true).done())
             }
+            // A box that replies with what's dropped on it takes no more.
+            if str_at(at(at(n.copy(), "drop"), "press"), "action") == some(String("reply")) {
+                n = merge(quiet(without(n, "drop"), 0.45), Obj.new().b("disabled", true).done())
+            }
             return (n, false)
         },
         _ => return (j.copy(), false),
     }
+}
+
+// An answered view's menu: each item that replies, or sends to the agent,
+// disabled, as a button that did is.
+fn locked_menu(menu: LinkedMap<String, Json>) -> LinkedMap<String, Json> {
+    var out = menu.copy()
+    if let Json.Array(items) = Json.Object(menu.copy()).get(String("items")) ?? Json.Null {
+        var list = List<Json>()
+        for it in items {
+            let act = str_at(at(it.copy(), "press"), "action") ?? String()
+            var x = it.copy()
+            if act == "reply" or act == "agent" { x = merge(without(x, "press"), Obj.new().b("disabled", true).done()) }
+            if let Json.Object(sub) = x.copy() {
+                if sub.contains(String("items")) { x = Json.Object(locked_menu(sub)) }
+            }
+            list.push(x)
+        }
+        out.insert(String("items"), Json.Array(list))
+    }
+    return out
 }
 
 // A node made quiet: `opacity` on its style.
@@ -1285,6 +1756,19 @@ pub fn pressed(id: String, value: Json) -> String {
         other => "{other}",
     }
     return "In your view {id}, your person pressed: {given}"
+}
+
+// What an agent is told of files its person dropped on a box in its view
+// `id` that sends them to it (`value`, the box's): the files come with it.
+pub fn dropped(id: String, value: Json, files: List<Json>) -> String {
+    var names = List<String>()
+    for f in files { names.push(str_at(f, "name") ?? String("a file")) }
+    let given = match value {
+        Json.Str(s) => ": {s}",
+        Json.Null => String(),
+        other => ": {other}",
+    }
+    return "In your view {id}, your person dropped {names.join(", ")}{given}"
 }
 
 @test
@@ -1383,6 +1867,27 @@ fn each_kind_of_picture_source_is_taken_in_its_own_way() {
     whys.insert("file:{sha}", String("it isn't one of your person's files"))
     let page_tree = "{at(marked(m.view, Map<String, String>(), whys), "tree")}"
     assert(page_tree.contains(#""src":"https://x.no/a.jpg","why":"it hadn't been fetched yet"#) and page_tree.contains(#""src":"data:image/gif;base64,…","why":"it couldn't be read""#) and page_tree.contains("\"src\":\"loom:file/{sha}\",\"why\":\"it isn't one of your person's files\""), page_tree)
+}
+
+@test
+fn a_canvas_draws_pictures_by_path_and_address_as_an_img_does() {
+    let canvas = #"<view><canvas viewBox="0 0 64 32" draw={[{"op": "image", "file": "sprites/hero.png", "x": 0, "y": 0, "w": 32, "h": 32, "sx": 16, "sw": 16, "sh": 16}, {"op": "tiles", "file": "https://x.no/tiles.png", "tw": 16, "th": 16, "x": 32, "cols": 2, "rows": 2, "cells": [0, 1, 2, -1]}]} /></view>"#
+    let m = made(Obj.new().s("source", String(canvas)).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(int_at(m.view.copy(), "v") == some(2), "{m.view}")
+    assert(path_urls(m.view.copy()) == [String("sprites/hero.png")] and picture_urls(m.view.copy()) == [String("https://x.no/tiles.png")])
+    // Each kept as the person's file takes its address's place, for every app to draw.
+    var kept = Map<String, Json>()
+    kept.insert(String("sprites/hero.png"), Obj.new().s("file", String("cd").repeat(32)).i("iw", 64).i("ih", 16).done())
+    kept.insert(String("https://x.no/tiles.png"), Obj.new().s("file", String("ef").repeat(32)).i("iw", 64).i("ih", 64).done())
+    let v = with_pictures(m.view.copy(), kept)
+    assert(path_urls(v.copy()).len() == 0 and picture_urls(v.copy()).len() == 0, "{v}")
+    assert(picture_files(v.copy()) == [String("cd").repeat(32), String("ef").repeat(32)], "{v}")
+    let tree = "{at(v, "tree")}"
+    assert(tree.contains("\"src\":[16,0,16,16]") and not tree.contains("\"url\""), tree)
+    // One that can't be had says so in the page.
+    let page_tree = "{at(marked(m.view, Map<String, String>(), Map<String, String>()), "tree")}"
+    assert(page_tree.contains(#""missing":{"src":"sprites/hero.png","why":"it couldn't be read"}"#), page_tree)
 }
 
 @test
@@ -1579,6 +2084,18 @@ fn a_button_that_replied_stays_picked() {
 }
 
 @test
+fn a_box_that_replied_with_files_locks_the_others() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","drop":{"multiple":true,"press":{"action":"reply"}},"c":[]},{"t":"box","id":"n2","drop":{"multiple":true,"press":{"action":"reply","value":"the export"}},"c":[]},{"t":"box","id":"n3","drop":{"multiple":true,"press":{"action":"agent"}},"c":[]}]}"#))!
+    let view = Obj.new().s("id", String("v")).i("rev", 1).j("tree", tree).done()
+    let a = at(answered(view, String("n1"), Json.Null, 1000, String()), "tree")
+    // The one dropped on is the answer; the other that replies takes no more; one to the agent still does.
+    assert(at(node_in(a.copy(), String("n1")) ?? Json.Null, "drop") == Json.Null)
+    let other = node_in(a.copy(), String("n2")) ?? Json.Null
+    assert(at(other.copy(), "drop") == Json.Null and bool_at(other, "disabled") == some(true))
+    assert(at(node_in(a, String("n3")) ?? Json.Null, "drop") != Json.Null)
+}
+
+@test
 fn a_view_uses_its_persons_saved_components() {
     let saved = Obj.new().s("TripCard", String(#"<component name="TripCard" props="to"><text>To {to}</text></component>"#)).done()
     let src = String(#"<view><TripCard to="Voss" /></view>"#)
@@ -1687,4 +2204,155 @@ fn a_move_that_changes_only_what_s_drawn_is_told_apart() {
     let field = merge(had.copy(), Obj.new().j("tree", parse(String(#"{"t":"box","id":"n0","c":[{"t":"draw","id":"n1","vb":[0,0,10,10],"ops":[]},{"t":"input","id":"n2","value":"1"}]}"#))!).done())
     assert(not only_drawn(field.copy(), merge(field, Obj.new().j("tree", valued).done())))
     assert(not only_drawn(had.copy(), merge(had.copy(), Obj.new().s("title", String("New")).done())))
+}
+
+@test
+fn a_views_sounds_and_videos_are_the_persons_files_it_plays() {
+    let sha = String("ab").repeat(32)
+    let poster = String("cd").repeat(32)
+    let source = "<view><video src=\"clips/voss.mp4\" poster=\"loom:file/{poster}\" /><audio src=\"loom:file/{sha}\" /><video src=\"loom:file/{sha}\" poster=\"pictures/voss.jpg\" /></view>"
+    let b = build(source, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let files = media_files(b.view.copy())
+    assert(files.len() == 1 and files[0].0 == sha and files[0].1 == "audio", "{files.len()}")
+    let paths = media_paths(b.view.copy())
+    assert(paths.len() == 1 and paths[0].0 == "clips/voss.mp4" and paths[0].1 == "video")
+    // The poster's file is a picture the view draws, and one from a path is read as one.
+    assert(picture_files(b.view.copy()) == [poster.copy()])
+    assert(path_urls(b.view.copy()) == [String("pictures/voss.jpg")])
+    // Kept, the paths become the person's files.
+    var kept = Map<String, Json>()
+    kept.insert(String("clips/voss.mp4"), Obj.new().s("file", String("ef").repeat(32)).done())
+    kept.insert(String("pictures/voss.jpg"), Obj.new().s("file", String("12").repeat(32)).i("iw", 10).i("ih", 10).done())
+    kept.insert(media_key(sha.copy()), Obj.new().s("name", String("Voice note.m4a")).done())
+    let shown = "{with_pictures(b.view, kept)}"
+    assert(shown.contains("\"kind\":\"video\",\"poster\":\"{poster}\"") and shown.contains("\"file\":\"{String("ef").repeat(32)}\"") and shown.contains("\"poster\":\"{String("12").repeat(32)}\"") and not shown.contains("\"url\"") and not shown.contains("poster_url") and shown.contains("\"kind\":\"audio\",\"file\":\"{sha}\",\"loop\":false,\"name\":\"Voice note.m4a\""), shown)
+    // What loom plays.
+    assert(media_kind(String("video/mp4"), String("a.mp4")) == some("video") and media_kind(String("application/octet-stream"), String("Voice note.M4A")) == some("audio"))
+    assert(media_kind(String("audio/ogg"), String("a.ogg")) == none and media_kind(String("video/webm"), String("a.webm")) == none)
+    assert(media_unplayable(String("audio"), String("video/mp4"), String("a.mp4"), 1000) == none)
+    assert((media_unplayable(String("video"), String("audio/mpeg"), String("a.mp3"), 1000) ?? String()).contains("isn't a video"))
+    assert((media_unplayable(String("audio"), String("audio/mpeg"), String("a.mp3"), MEDIA_MOST + 1) ?? String()).contains("64 MB at most"))
+}
+
+// The id of the first node in `view`'s tree that's a `t` named `name`.
+fn id_named(view: Json, t: str, name: str) -> String {
+    var all = List<Json>()
+    nodes_in(at(view, "tree"), mut all)
+    for n in all {
+        if str_at(n.copy(), "t") == some(String(t)) and str_at(n.copy(), "name") == some(String(name)) { return str_at(n, "id") ?? String() }
+    }
+    return String()
+}
+
+@test
+fn a_form_is_checked_before_its_sent() {
+    let src = String(#"<view><form action="agent"><input type="email" name="email" required /><input type="number" name="guests" min="1" max="8" /><radio name="room" required error="Pick a room"><option>Single</option><option>Double</option></radio><select name="diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><button type="submit">Book</button></form></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    var all = List<Json>()
+    nodes_in(at(m.view.copy(), "tree"), mut all)
+    var form = String()
+    for n in all {
+        if at(n.copy(), "form") != Json.Null { form = str_at(n, "id") ?? String() }
+    }
+    let wrong = parse(#"{"email": "ingrid.berg@gmail", "guests": "9", "room": null, "diet": ["Vegetarian"]}"#)!
+    let errors = form_errors(at(m.view.copy(), "tree"), form.copy(), wrong)
+    let email = id_named(m.view.copy(), "input", "email")
+    let room = id_named(m.view.copy(), "select", "room")
+    assert(errors.get(email.copy()) == some(Json.Str(String("Not an email address"))), "{errors}")
+    assert(errors.get(room.copy()) == some(Json.Str(String("Pick a room"))), "{errors}")
+    assert("{errors}".contains("At most 8") and "{errors}".contains(email.copy()), "{errors}")
+    let right = parse(#"{"email": "ingrid@berg.no", "guests": 3, "room": "Double", "diet": []}"#)!
+    assert("{form_errors(at(m.view.copy(), "tree"), form, right)}" == "\{\}")
+}
+
+@test
+fn a_cells_change_is_the_rows_it_writes() {
+    let rows = Obj.new().j("items", Json.Array([Obj.new().i("id", 7).s("item", String("Bread")).i("qty", 1).s("aisle", String("Bakery")).done()])).done()
+    let src = String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item qty aisle" edit="item qty aisle" options={{"aisle": ["Fruit", "Bakery"]}} add delete /></view>"#)
+    let m = made(Obj.new().s("source", src).j("data", rows).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    var all = List<Json>()
+    nodes_in(at(m.view.copy(), "tree"), mut all)
+    var qty = String()
+    var adds = String()
+    var aisle = String()
+    for n in all {
+        let field = str_at(at(n.copy(), "edit"), "field") ?? String()
+        let row = at(at(n.copy(), "edit"), "row")
+        if field == "qty" and row == Json.Int(7) { qty = str_at(n.copy(), "id") ?? String() }
+        if field == "item" and row == Json.Null { adds = str_at(n.copy(), "id") ?? String() }
+        if field == "aisle" and row == Json.Int(7) { aisle = str_at(n.copy(), "id") ?? String() }
+    }
+    let (change, why) = cell_write(m.view.copy(), qty.copy(), Json.Str(String("3")))
+    assert(why.len() == 0 and "{change}" == #"{"table":"groceries","set":{"qty":3},"where":{"id":7}}"#, "{change} {why}")
+    let (added, why2) = cell_write(m.view.copy(), adds.copy(), Json.Str(String("Apples")))
+    assert(why2.len() == 0 and "{added}" == #"{"table":"groceries","set":{"item":"Apples"}}"#, "{added} {why2}")
+    let (_, empty) = cell_write(m.view.copy(), adds, Json.Str(String()))
+    assert(empty.contains("empty row"), empty)
+    let (_, not_one) = cell_write(m.view.copy(), aisle, Json.Str(String("Garden")))
+    assert(not_one.contains("Not one of its choices"), not_one)
+    let (_, words) = cell_write(m.view.copy(), qty.copy(), Json.Str(String("lots")))
+    assert(words.contains("isn't a number"), words)
+    assert("{edit_heard(at(m.view, "tree"), qty, Json.Int(4))}" == #"some({"row":7,"field":"qty","value":4})"#)
+}
+
+@test
+fn a_reply_line_reads_back_as_its_field() {
+    let src = String(#"<view><form><select name="Diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><input type="date" range name="Stay" /><button type="submit">Send</button></form></view>"#)
+    let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    let (_, values) = answered_by_words(m.view, String("Diet: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22")) ?? (String(), Json.Null)
+    assert("{values}" == #"{"Diet":["Vegetarian","Nut allergy"],"Stay":{"from":"2026-12-19","to":"2026-12-22"}}"#, "{values}")
+}
+
+@test
+fn only_a_press_opens_a_sheet() {
+    let shut = #"{"tree":{"t":"box","id":"n0","c":[{"t":"sheet","id":"n1","title":"Rename","open":false,"c":[]}]}}"#
+    let open = #"{"tree":{"t":"box","id":"n0","c":[{"t":"sheet","id":"n1","title":"Rename","open":true,"c":[]}]}}"#
+    let had = parse(String(shut))!
+    let now = parse(String(open))!
+    // A timer's drawing that opens it is drawn with it shut.
+    let held = sheets_held(had.copy(), now.copy())
+    assert(held.pointer(String("/tree/c/0/open")) == some(Json.Bool(false)), "{held}")
+    // One open already stays open, and a first drawing opens nothing.
+    assert(sheets_held(now.copy(), now.copy()) == now, "{now}")
+    assert(sheets_held(Json.Null, now.copy()).pointer(String("/tree/c/0/open")) == some(Json.Bool(false)))
+    // Moved to another id, it's the same sheet by its title.
+    let moved = parse(String(#"{"tree":{"t":"box","id":"n0","c":[{"t":"text","id":"n1"},{"t":"sheet","id":"n2","title":"Rename","open":true,"c":[]}]}}"#))!
+    assert(sheets_held(now, moved.copy()) == moved)
+}
+
+@test
+fn an_answered_views_menu_replies_no_more() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","menu":{"on":"press","items":[{"label":"Book","press":{"action":"reply","value":"Book"}},{"label":"Copy","press":{"action":"copy","value":"x"}}]}},{"t":"box","id":"n2","press":{"action":"reply","value":"No"}}]}"#))!
+    let answer = Obj.new().s("node", String("n2")).s("time", String("14:02")).done()
+    let out = locked(tree, answer)
+    assert(out.pointer(String("/c/0/menu/items/0/disabled")) == some(Json.Bool(true)) and out.pointer(String("/c/0/menu/items/0/press")) == none, "{out}")
+    assert(out.pointer(String("/c/0/menu/items/1/press/action")) == some(Json.Str(String("copy"))), "{out}")
+    // Answered from that menu itself: its reply items lock as well, and the node isn't
+    // marked as a button pressed.
+    let by_menu = locked(parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","menu":{"on":"press","items":[{"label":"Book","press":{"action":"reply","value":"Book"}}]}}]}"#))!, Obj.new().s("node", String("n1")).s("time", String("14:02")).done())
+    assert(by_menu.pointer(String("/c/0/menu/items/0/press")) == none and by_menu.pointer(String("/c/1")) == none, "{by_menu}")
+}
+
+@test
+fn dragging_hears_and_fills_what_was_dragged() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","sort":{"on":"h0","keys":["wool",null]},"c":[{"t":"text","id":"kwool"},{"t":"text","id":"n2"}]},{"t":"box","id":"n3","drop":{"group":"card","on":"h1"},"c":[]},{"t":"box","id":"n4","drag":{"group":"card","value":{"id":7}}},{"t":"box","id":"n5","drag":{"group":"song","value":1}}]}"#))!
+    let (moved_wool, why) = drag_heard(tree.copy(), String("n1"), String("h0"), parse(String(#"{"from":0,"to":1}"#))!)
+    assert(why.len() == 0 and "{moved_wool}" == #"some({"from":0,"to":1,"key":"wool"})"#, "{moved_wool} {why}")
+    let (_, far) = drag_heard(tree.copy(), String("n1"), String("h0"), parse(String(#"{"from":0,"to":2}"#))!)
+    assert(far.contains("from 0 to 2"), far)
+    let (got, none_why) = drag_heard(tree.copy(), String("n3"), String("h1"), parse(String(#"{"drag":"n4"}"#))!)
+    assert(none_why.len() == 0 and "{got}" == #"some({"id":7})"#, "{got}")
+    let (_, other) = drag_heard(tree.copy(), String("n3"), String("h1"), parse(String(#"{"drag":"n5"}"#))!)
+    assert(other.contains("isn't dropped on a card"), other)
+    // Any other handler hears what it was sent.
+    let (plain, _) = drag_heard(tree, String("n4"), String("h9"), Json.Null)
+    assert(plain == none)
+    let filled = drag_filled(parse(String(#"{"table":"t","set":{"state":"done","note":"moved {drag.id}"},"where":{"id":"{drag.id}"}}"#))!, parse(String(#"{"id":7}"#))!)
+    assert("{filled}" == #"{"table":"t","set":{"state":"done","note":"moved 7"},"where":{"id":7}}"#, "{filled}")
+    let order = reordered([Json.Int(3), Json.Int(5), Json.Int(8)], 2, 0)
+    assert("{Json.Array(order)}" == "[8,3,5]")
 }

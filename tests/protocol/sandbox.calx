@@ -126,7 +126,7 @@ fn code_mode(runtime: String, ann: mut Session, owner: mut Session, ann_id: Stri
     let chat = str_at(at(try ann.cmd("q_13", "conversation.create", Obj.new().s("agent", agent).done()), "value"), "conversation") ?? String()
 
     try ann.send(Obj.new().s("t", String("send")).s("cid", String("c_1")).s("conversation", chat.copy()).s("text", String("/mcp list")).done())
-    try check(reply_text(try ann.reply()) == "tools: search_tools, run_code, search_messages, propose_note, skill_failed, fix_skill, list_devices, use_device, new_topic, say, show_card, draft_message, add_server, install_server, add_mcp_server, show_view, update_view, live_view, list_live_views, preview_view, weft_guide, search_components, read_component, install_component, publish_component, save_component, export_view, save_view, list_apps, remove_app, read_view, view_call", "in Code Mode, her agent's loom mcp offers search_tools and run_code, and the app's tools beside them")
+    try check(reply_text(try ann.reply()) == "tools: search_tools, run_code, message_agent, list_agents, search_messages, propose_note, skill_failed, fix_skill, list_devices, use_device, new_topic, say, show_card, draft_message, add_server, install_server, add_mcp_server, show_view, update_view, live_view, list_live_views, preview_view, weft_guide, search_components, read_component, install_component, publish_component, save_component, export_view, save_view, list_apps, remove_app, read_view, view_call", "in Code Mode, her agent's loom mcp offers search_tools and run_code, and the app's tools beside them")
 
     // A server her agent proposes goes in her own list once she says Add on its
     // card, never the owner's, and runs in her sandbox, where her session finds
@@ -314,6 +314,40 @@ fn moving_files(runtime: String, ann: mut Session, data: String, ann_id: String)
     _ = try ann.cmd("q_44", "agent.delete", Obj.new().s("agent", id).done())
 }
 
+// A model's proxy on the server (LOO-715): the instance itself stands in for one,
+// on the server's loopback at `port`. A member's own address for her model isn't
+// forwarded, so her agent reaches nothing there. The owner's is: pasta forwards
+// its port into the owner's sandbox, made again for it, and the program gets
+// 127.0.0.1 in place of localhost, which answers from the server.
+fn model_proxy(runtime: String, owner: mut Session, ann: mut Session, port: String, owner_id: String, owner_chat: String, ann_id: String, ann_chat: String) ! Error {
+    let local = "http://localhost:{port}"
+    let forwards = String(#"{{index .Config.Labels "loom.forwards"}}"#)
+    _ = try ann.cmd("q_50", "secret.put", Obj.new().s("name", String("ANTHROPIC_BASE_URL")).s("value", local.copy()).done())
+    try ann.send(Obj.new().s("t", String("send")).s("cid", String("m_50")).s("conversation", ann_chat).s("text", "/env ANTHROPIC_BASE_URL\n/net 127.0.0.1:{port}").done())
+    let hers = reply_text(try ann.reply())
+    println("      her agent, with her own address for its model: {hers.replace("\n", " ")}")
+    let her_box = try Command.new(runtime.copy()).args([String("inspect"), String("--format"), forwards.copy(), "loom-{ann_id}"]).output()
+    try check(hers.contains("ANTHROPIC_BASE_URL={local}") and hers.contains("net 127.0.0.1:{port}: direct closed") and her_box.text().trim() == "", "a member's own address for her model on the server isn't forwarded, and her sandbox reaches nothing there")
+    _ = try ann.until("event", "run.finished")
+
+    _ = try owner.cmd("q_51", "acp.settings", Obj.new().s("name", String("boxed")).j("env", Obj.new().s("ANTHROPIC_BASE_URL", local.copy()).done()).done())
+    try owner.send(Obj.new().s("t", String("send")).s("cid", String("m_51")).s("conversation", owner_chat).s("text", String("/env ANTHROPIC_BASE_URL\n/base ANTHROPIC_BASE_URL")).done())
+    let theirs = reply_text(try owner.reply())
+    println("      the owner's isolated agent, with a model on the server: {theirs.replace("\n", " ")}")
+    let owner_box = try Command.new(runtime.copy()).args([String("inspect"), String("--format"), forwards, "loom-{owner_id}"]).output()
+    println("      the owner's sandbox forwards: {owner_box.text().trim()}")
+    if runtime == "docker" {
+        // Docker has no pasta, so its sandboxes forward nothing of the server's loopback.
+        try check(theirs.contains("ANTHROPIC_BASE_URL={local}") and owner_box.text().trim() == "", "Docker's sandboxes forward no port of the server's, and the address stays as it was")
+    } else {
+        try check(theirs.contains("ANTHROPIC_BASE_URL=http://127.0.0.1:{port}"), "the owner's address for a model on the server names the sandbox's own loopback")
+        try check(theirs.contains("base ANTHROPIC_BASE_URL: HTTP/1.1 "), "which reaches the server's loopback, through pasta")
+        try check(owner_box.text().trim() == port, "made again for it, the owner's sandbox says the port it forwards")
+    }
+    _ = try owner.until("event", "run.finished")
+    _ = try owner.cmd("q_52", "acp.settings", Obj.new().s("name", String("boxed")).j("env", Obj.new().j("ANTHROPIC_BASE_URL", Json.Null).done()).done())
+}
+
 fn run(runtime: String, f: Fenced) ! Error {
     println("\n{runtime}:")
     try build_image(runtime.copy(), "1")
@@ -422,6 +456,9 @@ fn run(runtime: String, f: Fenced) ! Error {
     try check(owner_said.contains("OWNER_KEY=the owner's own") and owner_said.contains("remember"), "on the owner's own settings, with loom's tools")
     let owner_box = try Command.new(runtime.copy()).args([String("container"), String("inspect"), "loom-{owner_id}"]).output()
     try check(owner_box.status.success(), "in the owner's sandbox")
+    _ = try owner.until("event", "run.finished")
+    let instance_port = inst.base[(inst.base.find_last(":") ?? 0) + 1..].copy()
+    try model_proxy(runtime.copy(), mut owner, mut ann, instance_port, owner_id.copy(), isolated_chat.copy(), ann_id.copy(), chat.copy())
 
     // Private is a fresh start the computer keeps too (LOO-462): an agent of the
     // owner's made secluded is isolated, in a sandbox of its own, and made normal

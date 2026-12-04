@@ -1,0 +1,22 @@
+<view title="Cabin stay">
+<script>
+  export const state = { stay: { from: "2026-12-19", to: "2026-12-22" }, arrive: "15:00" }
+
+  export default function View() {
+    const nights = Math.max(0, Math.round((Date.parse(state.stay.to) - Date.parse(state.stay.from)) / 86_400_000))
+    const nok = (x: number) => new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 }).format(x) + " kr"
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <h3>Fjellro cabin</h3>
+        <label>Stay<input type="date" range value={state.stay} onInput={(v) => (state.stay = v)} /></label>
+        <label>Arriving<input type="time" step={900} value={state.arrive} onInput={(v) => (state.arrive = v)} /></label>
+        <row class="items-baseline justify-between">
+          <text class="text-ink-3">{nights} {nights === 1 ? "night" : "nights"} at {nok(1450)}</text>
+          <text class="text-2xl font-semibold tabular-nums">{nok(nights * 1450)}</text>
+        </row>
+        <button variant="primary" action="reply" value={`Book Fjellro from ${state.stay.from} to ${state.stay.to}, arriving at ${state.arrive}`}>Book {nights} {nights === 1 ? "night" : "nights"}</button>
+      </col>
+    )
+  }
+</script>
+</view>

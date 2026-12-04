@@ -663,6 +663,8 @@ pub fn placed(messages: &mut [Message]) -> (Vec<Message>, Option<Header>) {
                     routed: None,
                     learned: Vec::new(),
                     answers: false,
+                    via: None,
+                    sent_to: None,
                     ..m.clone()
                 });
             } else if header == Some((i, j)) {

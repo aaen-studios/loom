@@ -29,6 +29,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     var liveViews = SampleLive()
     /// The person's apps, as `app.save` and `app.remove` change them (SampleWeft.swift).
     var apps: [JSON] = Sample.apps
+    /// `-weftThen`'s view, until it's on screen and starts changing (SampleWeft.swift).
+    var weftThen: String?
     private var runs: [JSON] = []
     private var tools: [JSON] = []
     private var approvals: [JSON] = []
@@ -105,6 +107,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if let i = args.firstIndex(of: "-weft") {
             let name = i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : nil
             messages["c_1", default: []] += Sample.weftTurns(name)
+            // `-weftThen` has it change as its script drew it once pressed, once it's on
+            // screen, for recordings of its motion.
+            if args.contains("-weftThen") { weftThen = name }
         }
         // `-shopCards` adds a turn of the Builder's with a package to install and one to
         // publish, each on its card, and `-shopCards installed` has the first installed,
@@ -173,6 +178,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         if ProcessInfo.processInfo.arguments.contains("-whatsNew") { welcome["whatsnew"] = .array(Sample.releases) }
         tell(.object(welcome))
         tell(["t": "synced", "seq": JSON(seq)])
+        // `-weftInvalid`: the shown view's form sent empty and refused, for its pictures.
+        if let refused = Sample.refused() {
+            later(1.5) { [self] in tell(refused) }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-remindNow") { remindSoon() }
     }
 
     func event(_ kind: String, _ fields: [String: JSON]) {
@@ -465,7 +475,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "core.file", "id": f["id"], "path": JSON(path)])
             }
         case "file.get":
-            if let path = Sample.picture(f["file"].text) {
+            if let path = Sample.picture(f["file"].text) ?? Sample.pushedFile(f["file"].text) {
                 tell(["t": "core.file", "id": f["id"], "path": JSON(path)])
             } else {
                 tell(["t": "core.file", "id": f["id"], "error": ["code": "not_found", "message": "Sample files aren't kept."]])
@@ -1384,6 +1394,16 @@ enum Sample {
     ]
 
     /// The file of a sample picture, drawn the first time it's asked for.
+    /// A file put in the app's Caches for the sample, as `sample-files/<sha>.<ext>`: the
+    /// gallery's sound and video (design/weft/media), copied into a simulator to take
+    /// pictures of them playing.
+    static func pushedFile(_ sha: String) -> String? {
+        guard !sha.isEmpty, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("sample-files")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.first { $0.hasPrefix(sha + ".") }.map { dir.appendingPathComponent($0).path }
+    }
+
     static func picture(_ sha: String) -> String? {
         // The sky, the ground and the tomato of each: a tall one by day, a wide one at
         // dusk, leaves, and the rest of a week's.
@@ -1404,6 +1424,7 @@ enum Sample {
                               UIColor(red: 0.5, green: 0.35, blue: 0.2, alpha: 1), UIColor(red: 0.5, green: 0.75, blue: 0.3, alpha: 1)),
         ]
         if sha.hasPrefix("sample-forecast") { return forecast(sha, dark: sha.hasSuffix("-dark")) }
+        if let kept = galleryFiles[sha] { return kept }
         guard let look = looks[sha] else { return nil }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-\(sha).png").path
         if FileManager.default.fileExists(atPath: path) { return path }

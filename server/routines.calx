@@ -447,6 +447,8 @@ pub fn last_note(run: Json) -> String {
 // routine's when it's left out).
 pub fn posts_note(messages: List<Json>) -> String {
     var lines = List<String>()
+    // What it answered someone its person lets ask it from a chat app, in a thread of its own.
+    var asked = List<String>()
     for m in messages {
         var said = String()
         if let Json.Array(blocks) = at(m.copy(), "blocks") {
@@ -457,6 +459,10 @@ pub fn posts_note(messages: List<Json>) -> String {
         if said.trim().len() == 0 { continue }
         let when = Timestamp { unix_ms: int_at(m.copy(), "at") ?? 0 }.date_time(0).format("%Y-%m-%d %H:%M")
         let untold = at(m.copy(), "untold")
+        if str_at(untold.copy(), "routine") == some(String("chat")) {
+            asked.push("{cut(str_at(untold, "came") ?? String(), LAST_MOST)}, {when} UTC. You answered:\n{cut(said, LAST_MOST)}")
+            continue
+        }
         if untold != Json.Null and str_at(untold.copy(), "routine") == some(String()) {
             lines.push("When a watch woke you, {when} UTC, with this:\n{cut(str_at(untold, "came") ?? String(), LAST_MOST)}\nYou answered:\n{cut(said, LAST_MOST)}")
             continue
@@ -467,8 +473,10 @@ pub fn posts_note(messages: List<Json>) -> String {
         }
         lines.push("From {whose}, {when} UTC:\n{cut(said, LAST_MOST)}")
     }
-    if lines.len() == 0 { return String() }
-    return "[loom: Since your last turn here, these went in this chat as your messages, from sessions of their own: what your routines posted, and what you answered when a watch woke you while the chat was quiet. Your person has seen them, and may be answering one:\n\n{lines.join("\n\n")}]"
+    var parts = List<String>()
+    if lines.len() > 0 { parts.push("[loom: Since your last turn here, these went in this chat as your messages, from sessions of their own: what your routines posted, and what you answered when a watch woke you while the chat was quiet. Your person has seen them, and may be answering one:\n\n{lines.join("\n\n")}]") }
+    if asked.len() > 0 { parts.push("[loom: Since your last turn here, people your person lets ask you on Discord asked you these, each in a thread of its own, and your person saw a line for each in this chat:\n\n{asked.join("\n\n")}]") }
+    return parts.join("\n\n")
 }
 
 // --- A routine's gate (PLAN.md, "Routines") ---
@@ -1103,14 +1111,21 @@ pub fn loom_tools(prompt: String) -> String {
 // its agent said with routine_failed or routine_quiet (`mark`, with `why`),
 // whether it posted, and whether the routine has a flow: done (it posted, or
 // its answer goes on to the flow), quiet (nothing to say), failed with why, or
-// how the turn ended when it didn't end by itself.
+// how the turn ended when it didn't end by itself. A run loom stopped because
+// it would have waited for its person's yes (`needs_yes`, #532) failed, with
+// why, however its turn ended.
 pub fn outcome(status: String, error: String?, mark: String, why: String, posted: bool, flow: bool) -> (String, String?) {
+    if mark == NEEDS_YES { return (String("failed"), some(why.copy())) }
     if status != "done" { return (status.copy(), error.copy()) }
     if mark == "failed" { return (String("failed"), some(why.copy())) }
     if posted { return (String("done"), none) }
     if mark == "quiet" or not flow { return (String("quiet"), none) }
     return (String("done"), none)
 }
+
+// The mark of a routine's run that loom stopped, failed, because something in
+// it would have waited for its person's yes, with no one there to give it (#532).
+pub const NEEDS_YES: str = "needs_yes"
 
 // How long, in bytes, and in lines with something on them, an answer is when
 // it reads like a report rather than "Nothing new".
@@ -1162,7 +1177,9 @@ fn a_run_is_quiet_unless_it_posts() {
     assert(outcome(String("done"), none_given.copy(), String("quiet"), String(), false, true) == (String("quiet"), none_given.copy()))
     assert(outcome(String("done"), none_given.copy(), String("failed"), String("the shop was down"), true, false) == (String("failed"), some(String("the shop was down"))))
     assert(outcome(String("failed"), some(String("it crashed")), String("quiet"), String(), false, false) == (String("failed"), some(String("it crashed"))))
-    assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given))
+    assert(outcome(String("cancelled"), none_given.copy(), String(), String(), false, false) == (String("cancelled"), none_given.copy()))
+    // Stopped by loom where it would have waited for a yes: failed, with why.
+    assert(outcome(String("cancelled"), none_given, String(NEEDS_YES), String("it needed your yes"), true, false) == (String("failed"), some(String("it needed your yes"))))
 }
 
 @test
@@ -1361,6 +1378,9 @@ fn the_chat_is_told_what_routines_posted() {
     assert(posts_note([woken]).ends_with("When a watch woke you, 1970-01-01 00:02 UTC, with this:\nSHOP-31 moved to Done, by Ola\nYou answered:\nNice, SHOP-31 shipped.]"))
     let routine_post = parse(#"{"at":0,"routine_name":"Version check","blocks":[{"kind":"text","text":"Out."}],"untold":{"routine":"rt_1","came":""}}"#)!
     assert(posts_note([routine_post]).contains("From the routine \"Version check\""))
+    // What it answered someone on Discord, in a thread of its own.
+    let answered = parse(#"{"at":0,"blocks":[{"kind":"text","text":"Done, Sondre_09 is on."}],"untold":{"routine":"chat","came":"ola asked you on Discord, in #mc-admins: whitelist Sondre_09"}}"#)!
+    assert(posts_note([answered]) == "[loom: Since your last turn here, people your person lets ask you on Discord asked you these, each in a thread of its own, and your person saw a line for each in this chat:\n\nola asked you on Discord, in #mc-admins: whitelist Sondre_09, 1970-01-01 00:00 UTC. You answered:\nDone, Sondre_09 is on.]")
 }
 
 @test

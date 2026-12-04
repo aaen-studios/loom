@@ -1,0 +1,302 @@
+module tests.protocol.chat_apps
+
+// Chat apps (PLAN.md, "Chat apps"), against the fake Discord (tests/fake_discord).
+// A token Discord turns away is bad_token; the fake's is taken, and the bot's
+// server and its text channel show. A place gives the agent a role there. The
+// person links their Discord account with the code loom shows, sent to the bot.
+// Their own ask from the channel is their message in the agent's chat, with
+// `via`, told it's from Discord; the agent's webhook posts a working message in
+// a thread under the ask, which becomes the answer, and the reply gets `sent_to`.
+// Someone the place lets ask goes in a thread of the agent's of its own, with a
+// line in its chat, and runs no looser than auto: a step that changes something
+// asks, on Discord with Allow and Deny, which only the person can press. Anyone
+// else is ignored.
+//
+//     calx tests/protocol/chat_apps.calx
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+const TOKEN: str = "fake-bot-token-0123456789"
+
+fn start_fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_discord/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake discord: "), 120000) else {
+        child.kill()
+        fail "the fake Discord didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn calls(fake: String) -> List<Json> ! Error {
+    var req = get("{fake}/test/calls", List<Header>(), 30000, 8388608)
+    let r = try req.wait()
+    if let Json.Array(xs) = try parse(String.from_utf8(r.body) ?? String()) { return xs }
+    return List<Json>()
+}
+
+// The first call of the fake's HTTP API from the `from`th on whose method is
+// `method`, whose path has `path_has` and whose body has `body_has`, once
+// there is one, and how many calls there were by then.
+fn call_like(fake: String, from: usize, method: str, path_has: str, body_has: str) -> (Json, usize) ! Error {
+    var waited = 0
+    loop {
+        let cs = try calls(fake.copy())
+        var k = from
+        while k < cs.len() {
+            let c = cs[k].copy()
+            k += 1
+            if str_at(c.copy(), "method") == some(String(method)) and (str_at(c.copy(), "path") ?? String()).contains(path_has) and "{at(c.copy(), "body")}".contains(body_has) { return (c, k) }
+        }
+        if waited > 600 {
+            // What it had instead, to see why.
+            var k2 = from
+            while k2 < cs.len() {
+                eprintln("  call: {cs[k2]}")
+                k2 += 1
+            }
+            fail "the fake Discord had no {method} {path_has} with {body_has}"
+        }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+fn dispatch(fake: String, t: str, d: Json) ! Error {
+    var waited = 0
+    loop {
+        var req = post("{fake}/test/dispatch", [Header { name: String("Content-Type"), value: String("application/json") }], "{Obj.new().s("t", String(t)).j("d", d.copy()).done()}".to_bytes(), 30000, 65536)
+        let r = try req.wait()
+        if r.status == 200 { return }
+        if waited > 300 { fail "the bot never connected to the fake Discord's Gateway" }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+// A message on Discord, as MESSAGE_CREATE gives it.
+fn message(id: str, channel: str, guild: str, author: str, name: str, content: String, roles: List<String>) -> Json {
+    var role_ids = List<Json>()
+    for r in roles { role_ids.push(Json.Str(r.copy())) }
+    var o = Obj.new().s("id", String(id)).s("channel_id", String(channel)).s("content", content).j("author", Obj.new().s("id", String(author)).s("username", String(name)).done()).j("mentions", Json.Array(List<Json>())).j("mention_roles", Json.Array(role_ids)).j("attachments", Json.Array(List<Json>()))
+    if guild.len() > 0 { o = o.s("guild_id", String(guild)) }
+    return o.done()
+}
+
+// A press of a button on a message, as INTERACTION_CREATE gives it.
+fn press(id: str, presser: str, custom: String) -> Json {
+    return Obj.new().s("id", String(id)).s("token", "tok-{id}").i("type", 3).s("guild_id", String("77")).j("member", Obj.new().j("user", Obj.new().s("id", String(presser)).done()).done()).j("data", Obj.new().s("custom_id", custom).i("component_type", 2).done()).done()
+}
+
+// The chat as chat.updated gives it, the next time `key` in it is `value`.
+fn chat_with(app: mut Session, key: str, value: str) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "chat.updated", 60000)
+        let c = at(e, "chat")
+        if "{at(c.copy(), key)}".contains(value) { return c }
+    }
+}
+
+// The next message created in `conversation` with role `role`.
+fn created(app: mut Session, conversation: String, role: str) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String(role)) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+// The next message.updated of message `id`.
+fn updated(app: mut Session, id: String) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "message.updated", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "id") == some(id.copy()) { return m }
+    }
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Minecraft")).s("acp_agent", String("fake")).s("instructions", String("")).s("color", String("moss")).s("permission", String("allow")).b("code_mode", false).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let off = try app.cmd("q_2", "chat.get", Json.Null)
+    try check(str_at(at(at(off, "value"), "chat"), "state") == some(String("off")), "with no bot, chat apps are off")
+
+    let bad = try app.cmd("q_3", "chat.connect", Obj.new().s("app", String("discord")).s("token", String("not-the-bot-token-at-all")).done())
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_token")), "a token Discord turns away is bad_token")
+    let good = try app.cmd("q_4", "chat.connect", Obj.new().s("app", String("discord")).s("token", String(TOKEN)).done())
+    let chat = at(at(good, "value"), "chat")
+    try check(str_at(chat.copy(), "state") == some(String("connected")) and str_at(at(chat.copy(), "bot"), "name") == some(String("loom")), "the bot's token is taken, and the bot is the one Discord says")
+    try check((str_at(chat.copy(), "invite") ?? String()).contains("client_id=1144&scope=bot&permissions=310043069504"), "with the invite that adds it with what loom needs")
+    try check(not "{chat}".contains(TOKEN), "and the token is never shown")
+    var listed = chat
+    if not "{at(listed.copy(), "guilds")}".contains("mc-admins") { listed = try chat_with(mut app, "guilds", "mc-admins") }
+    try check(not "{at(listed, "guilds")}".contains("Voice"), "the bot's server shows, with its text channels only")
+    let secrets = try app.cmd("q_5", "secret.list", Json.Null)
+    try check("{secrets}".contains("DISCORD_BOT_TOKEN"), "the token is kept as the person's secret")
+
+    let placed = try app.cmd("q_6", "chat.place", Obj.new().j("place", Obj.new().s("id", String("501")).j("agents", Json.Array([Json.Str(agent.copy())])).j("people", Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done()])).done()).done())
+    let place = "{at(at(placed, "value"), "chat")}"
+    try check(place.contains(#""name":"mc-admins""#) and place.contains(#""everyone":"reads""#), "a channel the bot sees is a place")
+    let unseen = try app.cmd("q_7", "chat.place", Obj.new().j("place", Obj.new().s("id", String("999")).j("agents", Json.Array([Json.Str(agent.copy())])).done()).done())
+    try check(str_at(at(unseen, "error"), "code") == some(String("bad_request")), "one it doesn't see isn't")
+    // Someone added by name is looked up in the server.
+    let people = Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done(), Obj.new().s("name", String("Sondre")).done(), Obj.new().s("name", String("nobody")).done()])
+    let by_name = try app.cmd("q_6b", "chat.place", Obj.new().j("place", Obj.new().s("id", String("501")).j("people", people).done()).done())
+    try check("{at(at(by_name, "value"), "chat")}".contains(#"{"id":"","name":"Sondre"}"#), "someone added by name waits with no id")
+    let (search, _) = try call_like(fake.copy(), 0, "GET", "/guilds/77/members/search", "")
+    try check((str_at(search, "query") ?? String()).starts_with("query="), "while loom looks them up in the server")
+    let looked = try chat_with(mut app, "places", "No one called nobody")
+    try check("{at(looked.copy(), "places")}".contains(#"{"id":"9004","name":"sondre_09"}"#) and not "{at(looked, "places")}".contains(#""name":"nobody""#), "and is found by their display name, while no one by a name nobody has is dropped with why")
+    let (role, _) = try call_like(fake.copy(), 0, "POST", "/guilds/77/roles", "Minecraft")
+    try check(at(at(role, "body"), "mentionable") == Json.Bool(true), "the agent gets a role in the server, that reaches it as @Minecraft")
+
+    let linked = try app.cmd("q_8", "chat.link", Json.Null)
+    let code = str_at(at(at(at(linked, "value"), "chat"), "code"), "code") ?? String()
+    try check(code.len() == 6, "linking gives a code")
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("d1", "dm1", "", "9001", "elliot", "link {code}", List<String>()))
+    let you = try chat_with(mut app, "you", "9001")
+    try check(str_at(at(you, "you"), "name") == some(String("elliot")), "sent to the bot, it links the person's Discord account")
+    _ = try call_like(fake.copy(), 0, "POST", "/channels/dm1/messages", "Linked to loom as elliot")
+
+    // The person's own ask, from the channel.
+    let start = (try calls(fake.copy())).len()
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m1", "501", "77", "9001", "elliot", "<@1144>\n/context\nThe server is fine.", List<String>()))
+    let asked = try app.until("event", "message.created", 60000)
+    let mine = at(asked, "message")
+    let main_chat = str_at(mine.copy(), "conversation") ?? String()
+    try check(str_at(mine.copy(), "role") == some(String("person")) and str_at(at(mine.copy(), "via"), "place") == some(String("#mc-admins")), "the person's own ask is their message in the agent's chat, with where it came from")
+    try check("{at(mine, "blocks")}".contains("The server is fine.") and not "{asked}".contains("<@1144>"), "in its own words, without the mention")
+    let reply = try created(mut app, main_chat.copy(), "agent")
+    try check("{at(reply.copy(), "blocks")}".contains("Discord, in #mc-admins"), "the agent is told it's from Discord, and where")
+    let (working, at_working) = try call_like(fake.copy(), start, "POST", "/webhooks/", "Thinking")
+    try check(str_at(working.copy(), "query") == some(String("wait=true&with_components=true&thread_id=m1")), "the agent's webhook posts in a thread under the ask")
+    let (hook, _) = try call_like(fake.copy(), start, "POST", "/channels/501/webhooks", "data:image/png;base64,")
+    try check(str_at(at(hook, "body"), "name") == some(String("Minecraft")), "as the agent, with its name and its picture")
+    let (answer, at_answer) = try call_like(fake.copy(), at_working, "PATCH", "/messages/w", "This message comes from Discord")
+    try check("{at(answer, "body")}".contains(#""parse":[]"#), "the working message becomes its answer, pinging nobody")
+    let (rest, _) = try call_like(fake.copy(), at_answer, "POST", "/webhooks/", "The server is fine.")
+    try check(str_at(rest, "query") == some(String("wait=true&with_components=true&thread_id=m1")), "a long one goes on in more messages in its thread")
+    let sent = try updated(mut app, str_at(reply, "id") ?? String())
+    try check((str_at(at(sent, "sent_to"), "url") ?? String()).contains("discord.com/channels/77/m1/"), "and the reply says where it was sent")
+
+    // Someone the place lets ask, by the agent's role.
+    // The fake's first id went to the role.
+    let r1 = String("r1")
+    let before_ola = (try calls(fake.copy())).len()
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m2", "501", "77", "9002", "ola", "<@&{r1}>\n/context\n/ask Whitelist Sondre_09\nDone, Sondre_09 is on.", [r1.copy()]))
+    var thread = String()
+    var line = Json.Null
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String("person")) and str_at(at(m.copy(), "outside"), "name") == some(String("ola")) { thread = str_at(m.copy(), "conversation") ?? String() }
+        if str_at(m.copy(), "role") == some(String("loom")) and str_at(m.copy(), "conversation") == some(main_chat.copy()) { line = m.copy() }
+        if thread.len() > 0 and line != Json.Null { break }
+    }
+    try check(thread != main_chat, "someone else's ask goes in a thread of the agent's of its own")
+    let block = "{at(line.copy(), "blocks")}"
+    try check(block.contains(#""kind":"chat""#) and block.contains(#""status":"working""#) and block.contains(thread.copy()), "with a line in the agent's chat that opens it")
+    let (question, _) = try call_like(fake.copy(), before_ola, "POST", "/webhooks/", "needs elliot's OK")
+    try check(str_at(question.copy(), "query") == some(String("wait=true&with_components=true&thread_id=m2")), "a step that changes something asks, though the agent may do anything for its person")
+    let q = "{at(question, "body")}"
+    let allow_at = q.find("loom:") ?? 0
+    let allow = q[allow_at..].split("\"")[0].copy()
+    try check(allow.starts_with("loom:") and allow.contains(":y:") and q.contains(":n:"), "with Allow and Deny")
+    try dispatch(fake.copy(), "INTERACTION_CREATE", press("i1", "9002", allow.copy()))
+    let (refused, _) = try call_like(fake.copy(), before_ola, "POST", "/interactions/i1/", "Only elliot can answer this")
+    try check(int_at(at(at(refused, "body"), "data"), "flags") == some(64), "only the person can press them")
+    try dispatch(fake.copy(), "INTERACTION_CREATE", press("i2", "9001", allow))
+    let (pressed, _) = try call_like(fake.copy(), before_ola, "POST", "/interactions/i2/", "Allowed by elliot")
+    try check(int_at(at(pressed, "body"), "type") == some(7), "the person's press answers it, and the question says so")
+    let other_reply = try created(mut app, thread.copy(), "agent")
+    let said = "{at(other_reply, "blocks")}"
+    try check(said.contains("ola, someone on Discord in #mc-admins") and said.contains("isn't writing this"), "the agent is told who asks, and that it isn't its person")
+    _ = try call_like(fake.copy(), before_ola, "POST", "/webhooks/", "Done, Sondre_09 is on.")
+    loop {
+        let m = try updated(mut app, str_at(line.copy(), "id") ?? String())
+        if "{at(m, "blocks")}".contains(#""status":"answered""#) { break }
+    }
+    try check(true, "and its line says it's answered")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_1")).s("conversation", main_chat.copy()).s("text", String("/context")).done())
+    let next = try created(mut app, main_chat.copy(), "agent")
+    try check("{at(next, "blocks")}".contains("ola asked you on Discord, in #mc-admins"), "the agent's chat hears what it answered there, at its next turn")
+
+    // The person's "start a job on this", in the thread of their ask: a task, told
+    // what was said there.
+    let before_job = (try calls(fake.copy())).len()
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m4", "m1", "77", "9001", "elliot", "<@1144> start a job on this: /context", List<String>()))
+    _ = try call_like(fake.copy(), before_job, "GET", "/channels/m1/messages", "")
+    var task_chat = String()
+    loop {
+        let e = try app.until("event", "conversation.created", 60000)
+        let c = at(e, "conversation")
+        if str_at(c.copy(), "task") != none and str_at(c.copy(), "agent") == some(agent.copy()) {
+            task_chat = str_at(c, "id") ?? String()
+            break
+        }
+    }
+    try check(task_chat.len() > 0, "the person's \"start a job on this\" starts a task for the agent")
+    let (started, _) = try call_like(fake.copy(), before_job, "POST", "/webhooks/", "Started a job: /context")
+    try check(str_at(started.copy(), "query") == some(String("wait=true&with_components=true&thread_id=m1")), "said in its thread on Discord")
+    let open = "{at(started, "body")}"
+    try check(open.contains(#""label":"Open in loom","url":"https://loom.rip/open/#c="#) and open.contains("#c={task_chat}&i="), "with Open in loom, a link to the task's chat through loom.rip")
+    let job_reply = try created(mut app, task_chat.copy(), "agent")
+    let job_said = "{at(job_reply, "blocks")}"
+    try check(job_said.contains("elliot: The server crashed at 03:00") and job_said.contains("ola: Can someone look?"), "told what was said in the thread, the message it was started from first")
+    _ = try call_like(fake.copy(), before_job, "POST", "/webhooks/", "Can someone look?")
+    try check(true, "and its answer goes back there")
+
+    // An agent posts as itself in a channel it answers in, such as a routine's report.
+    let before_post = (try calls(fake.copy())).len()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_2")).s("conversation", main_chat.copy()).s("text", String(#"/mcp chat_post {"text":"Nightly report: all 4 servers up."}"#)).done())
+    let posted = "{at(try created(mut app, main_chat.copy(), "agent"), "blocks")}"
+    try check(posted.contains("Posted in #mc-admins on Discord"), "an agent's chat_post goes to the one channel it answers in")
+    let (report, _) = try call_like(fake.copy(), before_post, "POST", "/webhooks/", "Nightly report: all 4 servers up.")
+    try check(str_at(report.copy(), "query") == some(String("wait=true&with_components=true")) and "{at(report, "body")}".contains(#""parse":[]"#), "in the channel itself, as the agent, pinging nobody")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_3")).s("conversation", main_chat.copy()).s("text", "/mcp chat_post {Obj.new().s("channel", String("#general")).s("text", String("hi")).done()}").done())
+    let elsewhere = "{at(try created(mut app, main_chat.copy(), "agent"), "blocks")}"
+    try check(elsewhere.contains("chat_post failed") and elsewhere.contains("You aren't in #general on Discord. You're in #mc-admins."), "and never in one it doesn't")
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m5", "m2", "77", "9002", "ola", String(#"/mcp chat_post {"text":"spam"}"#), List<String>()))
+    _ = try call_like(fake.copy(), before_post, "PATCH", "/messages/", "Not while you answer someone else on Discord")
+    try check(true, "nor while it answers someone else there")
+
+    // Anyone else is ignored.
+    let before_stranger = (try calls(fake.copy())).len()
+    try dispatch(fake.copy(), "MESSAGE_CREATE", message("m3", "501", "77", "9003", "someone", "<@1144> hi", List<String>()))
+    unsafe { sleep(1500000000) }
+    try check((try calls(fake.copy())).len() == before_stranger, "someone the place doesn't let ask is ignored")
+
+    let gone = try app.cmd("q_9", "chat.disconnect", Json.Null)
+    try check(str_at(at(at(gone, "value"), "chat"), "state") == some(String("off")) and "{at(at(gone, "value"), "chat")}".contains("mc-admins"), "disconnecting stops the bot and keeps the places")
+    let left = try app.cmd("q_10", "secret.list", Json.Null)
+    try check(not "{left}".contains("DISCORD_BOT_TOKEN"), "and forgets its token")
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try start_fake()
+    let inst = match Instance.start_with([String("--test-discord"), "{fake}/api"]) {
+        ok(i) => i,
+        err(e) => {
+            fake_child.kill()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_child.kill()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nchat_apps: all good")
+}

@@ -30,6 +30,10 @@ Whatever a command or a call prints comes back to the agent with every one of yo
 
 The first time an agent uses a secret somewhere new (a site, commands, or calls to a host), the chat asks you, with the command or the call it would run and the secret named in it. **Allow** lets that agent use it there from then on; the menu beside it has **Allow once** and **Allow every agent**. **Deny** runs nothing.
 
+An agent set to **Doesn't ask** isn't asked again for a secret you've let it use somewhere: it uses it anywhere, and your activity log says each time, by name. It's still asked the first time for a secret it has never been let use.
+
+A routine's run never waits for your answer, since you may not be there. Where it would ask, it stops, failed, and you get a notification saying what it needed. Let the agent use the secret once in a chat, and its routines use it there from then on.
+
 ## When an agent needs one you don't keep
 
 The agent asks on a card in its reply, never in the chat: what it needs and why, the name and kind it offers, a field for the value, and where it would use it. Change the name or kind if you like, paste the value, and pick where it may use it, or **Ask each time**. **Save** keeps it; **Not now** tells the agent no. The agent hears what you kept it as, never what it is.

@@ -29,6 +29,8 @@ struct SettingsView: View {
     @State private var soundsOpen = ProcessInfo.processInfo.arguments.contains("-sounds")
     /// Settings → Voice, open at launch with `-voice`, or from the mic with no engine set up.
     @State private var voiceOpen = ProcessInfo.processInfo.arguments.contains("-voice")
+    /// Free up space's sheet.
+    @State private var spaceOpen = false
 
     var body: some View {
         let model = session.model
@@ -42,6 +44,29 @@ struct SettingsView: View {
                     Section("Instance") {
                         Row(label: "Address", value: server.isEmpty ? "—" : server)
                         Row(label: "Connection", value: connection(model.conn))
+                    }
+                    if model.space.shown {
+                        Section("Storage") {
+                            if let free = model.space.diskFree, let total = model.space.diskTotal, total > 0 {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("\(sizeText(free)) free of \(sizeText(total))").font(Fonts.body).foregroundStyle(P.ink)
+                                    ProgressView(value: Double(total - free), total: Double(total)).tint(P.ink)
+                                }
+                            }
+                            Button {
+                                session.send(model.loadSpace())
+                                spaceOpen = true
+                            } label: {
+                                HStack {
+                                    Text("Free up space").font(Fonts.body).foregroundStyle(P.ink)
+                                    Spacer()
+                                    if model.space.total > 0 {
+                                        Text(sizeText(model.space.total)).font(Fonts.body).foregroundStyle(P.ink3)
+                                    }
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(P.ink3)
+                                }
+                            }
+                        }
                     }
                     Section {
                         NavigationLink {
@@ -226,6 +251,9 @@ struct SettingsView: View {
                 } message: {
                     Text("Your agents and chats stay on the instance")
                 }
+                .sheet(isPresented: $spaceOpen) {
+                    FreeUpSpaceSheet().presentationDetents([.medium])
+                }
                 .navigationDestination(isPresented: $addingDevice) { AddDeviceView() }
                 .navigationDestination(isPresented: $emojiSettings) { EmojiSettingsView() }
                 .navigationDestination(isPresented: $spoolsOpen) { SpoolsView() }
@@ -245,6 +273,7 @@ struct SettingsView: View {
             model.loadDevices()
             model.loadDefaults()
             session.send(model.loadApps())
+            session.send(model.loadSpace())
             session.flush()
         }
     }
@@ -279,6 +308,61 @@ struct SettingsView: View {
 
 /// Add a device: the QR code another phone scans, and the code a computer pastes, for a
 /// device that joins this account once the person says yes here.
+/// Free up space (PLAN.md, "Room on the disk"): what goes from the server, each with the
+/// room it frees, and Remove; after, what that freed.
+private struct FreeUpSpaceSheet: View {
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let s = session.model.space
+        NavigationStack {
+            List {
+                if let freed = s.freed {
+                    Section {
+                        Text("Freed \(sizeText(freed))").font(Fonts.body).foregroundStyle(P.ink)
+                    }
+                } else if s.busy && s.images.isEmpty {
+                    Section { ProgressView() }
+                } else if s.total == 0 {
+                    Section {
+                        Text("Nothing to remove").font(Fonts.body).foregroundStyle(P.ink3)
+                    }
+                } else {
+                    Section("On the server") {
+                        ForEach(s.lines, id: \.0) { line in
+                            HStack {
+                                Text(line.0).font(Fonts.body).foregroundStyle(P.ink)
+                                Spacer()
+                                Text(sizeText(line.1)).font(Fonts.body).foregroundStyle(P.ink3)
+                            }
+                        }
+                    }
+                    Section {
+                        Button(role: .destructive) {
+                            session.send(session.model.loadSpace(free: true))
+                        } label: {
+                            Text(s.busy ? "Removing…" : "Remove \(sizeText(s.total))")
+                                .font(Fonts.body).foregroundStyle(P.bad).frame(maxWidth: .infinity)
+                        }
+                        .disabled(s.busy)
+                    }
+                }
+                if !s.error.isEmpty {
+                    Section { Text(s.error).font(Fonts.caption).foregroundStyle(P.ink3) }
+                }
+            }
+            .navigationTitle("Free up space")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
+                }
+            }
+        }
+    }
+}
+
 struct AddDeviceView: View {
     @Environment(Session.self) private var session
 

@@ -1,0 +1,34 @@
+<view title="Concert ticket" width="fit">
+  <box class="w-fit p-8">
+    <col class="group w-[300px] gap-3 p-4 rounded-2xl bg-raised border border-line shadow-lg rotate-[-4deg] hover:scale-105 transition">
+      <box class="relative h-24 rounded-xl overflow-hidden bg-indigo-950">
+        <box class="absolute left-[96px] -top-[72px] size-[120px] rounded-3xl bg-gradient-to-br from-fuchsia-500 to-orange-400 rotate-12 group-hover:rotate-45 transition duration-500" />
+        <col class="absolute left-3 bottom-2.5">
+          <text class="text-[11px] font-semibold uppercase tracking-widest text-white/80">Grieghallen, Bergen</text>
+          <text class="text-lg font-bold text-white">Kings of Convenience</text>
+        </col>
+      </box>
+      <svg class="w-full h-10 rounded-lg" viewBox="0 0 268 40">
+        <defs>
+          <linearGradient id="sea" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#0ea5e9" />
+            <stop offset="1" stop-color="#8b5cf6" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="268" height="40" fill="#e0f2fe" />
+        <path d="M0 24 C45 8 90 40 134 22 C178 4 223 36 268 18 L268 40 L0 40 Z" fill="url(#sea)" />
+      </svg>
+      <row class="justify-between items-center">
+        <col>
+          <text class="text-xs text-ink-3">Sat 12 Dec, doors 19:00</text>
+          <text class="text-sm font-semibold">Row F, seat 14</text>
+        </col>
+        <canvas class="size-14 rounded-xl" viewBox="0 0 56 56" draw={[
+          {"op": "rect", "x": 0, "y": 0, "w": 56, "h": 56, "fill": "#fef3c7"},
+          {"op": "circle", "cx": 28, "cy": 28, "r": 17, "fill": "#f59e0b", "shadow": {"x": 0, "y": 0, "blur": 6, "color": "#f59e0b"}},
+          {"op": "text", "x": 28, "y": 28, "text": "F14", "size": 12, "fill": "#451a03", "anchor": "middle"}
+        ]} />
+      </row>
+    </col>
+  </box>
+</view>

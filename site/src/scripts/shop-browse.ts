@@ -5,7 +5,7 @@ import { call, message, type Answer } from './shop';
 
 // Weft's web renderer: it sets window.weft. Only the shop's pages load it.
 import '../../../design/weft.js';
-declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string }) => void };
+declare const weft: { render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false }) => void };
 
 type Summary = {
 	name: string;
@@ -108,7 +108,7 @@ function card(p: Summary, line: string): HTMLAnchorElement {
 	words.append(el('span', 'line', line));
 	a.append(words);
 	// Drawn once it's on the page, since Weft lays a view out by the room it has.
-	if (p.preview?.view) requestAnimationFrame(() => weft.render(p.preview!.view, drawn, {}));
+	if (p.preview?.view) requestAnimationFrame(() => weft.render(p.preview!.view, drawn, { sound: false }));
 	return a;
 }
 
@@ -147,7 +147,11 @@ export async function browsePage(view: HTMLElement): Promise<string | null> {
 		grid(cards, list, (p) => `${p.author} · ${installs(p.installs)}`);
 		state.next = typeof a.body.next === 'number' ? a.body.next : null;
 		more.hidden = state.next === null;
-		empty.textContent = 'Nothing found';
+		empty.textContent = state.q
+			? `Nothing matches “${state.q}”.`
+			: state.category
+				? `Nothing in ${state.category[0].toUpperCase() + state.category.slice(1)} yet.`
+				: 'The shop has no components yet.';
 		empty.hidden = cards.children.length > 0;
 		// The address keeps what's picked, so it can be shared and Back comes back to it.
 		const shown = new URLSearchParams(q);

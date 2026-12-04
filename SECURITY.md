@@ -5,7 +5,7 @@
 Report a security problem privately, not in an issue, a discussion or a pull request:
 
 - **On GitHub:** [report a vulnerability](https://github.com/aaen-studios/loom/security/advisories/new) from the repository's Security tab. Only the maintainers see it.
-- **By email,** if you can't use GitHub: [elliot@aaenz.no](mailto:elliot@aaenz.no).
+- **By email,** if you can't use GitHub: [hi@aaen.studio](mailto:hi@aaen.studio).
 
 Say what's affected and which version, how to reproduce it, and what someone could do with it. You'll get an answer, the fix is worked out with you in the private report, and you're credited in the advisory unless you'd rather not be.
 

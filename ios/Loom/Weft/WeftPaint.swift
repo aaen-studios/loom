@@ -173,8 +173,8 @@ private extension WOp {
         case .text(_, let t): return t.fx.blend != .normal
         case .dots(let b), .rects(let b): return b.fx.blend != .normal
         case .pixels(let p): return p.fx.blend != .normal
-        case .push(_, _, _, let fx): return fx.blend != .normal
-        case .image, .pop: return false
+        case .push(_, _, _, let fx, _): return fx.blend != .normal
+        case .image, .tiles, .pop: return false
         }
     }
 }
@@ -239,14 +239,29 @@ func weftWidth(_ text: String, _ size: Double, _ weight: Double = 400, mono: Boo
     return Double((text as NSString).size(withAttributes: [.font: weftUIFont(size, weight, mono: mono)]).width)
 }
 
+/// What a drawing whose groups move plays them with: the view's keyframes, the clocks
+/// its nodes keep, whether the system asks for less motion, the node it is (for its
+/// groups' clocks) and its own perspective.
+struct WDrawMotion {
+    var keyframes: [String: [WKey]]
+    var ui: WeftUi
+    var still: Bool
+    var node: String
+    var persp: Double
+}
+
 /// A drawing's ops, its `vb` scaled into the box, keeping its shape unless `fill`. A
 /// group or an op with effects is drawn as one layer: blurred, over its shadow, mixed
-/// by its blend (docs/weft-ir.md, "Drawings").
+/// by its blend (docs/weft-ir.md, "Drawings"). One whose groups move is drawn as it is
+/// each frame (WeftMotion.swift).
 struct WDrawing: View {
     var d: WDraw
     var theme: WTheme
     var fg: Color
     var files: [String: String]
+    var motion: WDrawMotion?
+    /// Whether nothing in it moves any more, so its frames stop until it changes.
+    @State private var done = false
 
     /// Where the drawing has got to in its ops.
     private final class Cursor {
@@ -254,7 +269,23 @@ struct WDrawing: View {
     }
 
     var body: some View {
-        let canvas = Canvas { g, size in
+        // A blend mixes with what's in the drawing only.
+        Group {
+            if let mo = motion, d.moves {
+                TimelineView(.animation(paused: mo.still || done)) { tl in
+                    canvas(frame(mo, tl.date))
+                }
+                .onChange(of: d) { done = false }
+            } else {
+                let _ = forgetGone()
+                canvas(d.ops)
+            }
+        }
+        .modifier(Isolated(on: d.ops.contains { $0.blends }))
+    }
+
+    private func canvas(_ ops: [WOp]) -> some View {
+        Canvas { g, size in
             let (vw, vh) = (max(d.vb[2], 0.001), max(d.vb[3], 0.001))
             var (sx, sy) = (size.width / vw, size.height / vh)
             if !d.fill { sx = min(sx, sy); sy = sx }
@@ -263,10 +294,56 @@ struct WDrawing: View {
             var base = g
             base.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: ox, ty: oy))
             let at = Cursor()
-            while at.i < d.ops.count { run(at, &base) }
+            while at.i < ops.count { run(ops, at, &base) }
         }
-        // A blend mixes with what's in the drawing only.
-        return canvas.modifier(Isolated(on: d.ops.contains { $0.blends }))
+    }
+
+    /// Forgets its groups' clocks once none of them moves, so each starts again if it
+    /// comes back.
+    private func forgetGone() -> Bool {
+        guard let mo = motion, mo.ui.clocked.contains(mo.node) else { return false }
+        mo.ui.forgetGroups(mo.node, keeping: [])
+        return true
+    }
+
+    /// The drawing's ops as they are at `date`, its groups' clocks kept in `mo.ui`. Once
+    /// nothing in it moves, its timeline stops.
+    private func frame(_ mo: WDrawMotion, _ date: Date) -> [WOp] {
+        let ui = mo.ui
+        // The clocks this frame asks for: the rest of this drawing's are its groups' that
+        // have gone, forgotten after it.
+        var seen = Set<String>()
+        let f = weftFrame(d.ops, keyframes: mo.keyframes, persp: mo.persp, eye: [d.vb[0] + d.vb[2] / 2, d.vb[1] + d.vb[3] / 2], still: mo.still, shade: { c in rgba(theme.color(c, fg), dark: theme.dark) }) { m in
+            let key = "\(mo.node)#\(m.id)"
+            var c = WGroupClock()
+            if let a = m.anim {
+                let at = "\(key)/\(a.name)"
+                seen.insert(at)
+                c.anim = date.timeIntervalSince(ui.firstSeen(at, entrance: false)) * 1000
+            }
+            if m.enter != nil {
+                seen.insert(key)
+                c.enter = date.timeIntervalSince(ui.firstSeen(key, entrance: true)) * 1000
+            }
+            if let tr = m.tr {
+                seen.insert(key)
+                var e = ui.eased[key] ?? (m.tf, m.tf, nil)
+                let k = { (since: Date?) -> Double in
+                    guard let at = since, tr.ms > 0 else { return 1 }
+                    return min(max((date.timeIntervalSince(at) * 1000 - tr.delay) / tr.ms, 0), 1)
+                }
+                if e.0 != m.tf {
+                    // From where it shows now, partway through the last one.
+                    e = (m.tf, e.1.mix(e.0, tr.ease.at(k(e.2))), date)
+                }
+                ui.eased[key] = e
+                c.from = (e.1, k(e.2))
+            }
+            return c
+        }
+        ui.forgetGroups(mo.node, keeping: seen)
+        if !f.moving && !done { Task { @MainActor in done = true } }
+        return f.ops
     }
 
     /// A drawing that blends, drawn on its own before it's laid over the view.
@@ -279,14 +356,14 @@ struct WDrawing: View {
     }
 
     /// The ops from `at` into `g` until the group they're in ends.
-    private func run(_ at: Cursor, _ g: inout GraphicsContext) {
-        while at.i < d.ops.count {
-            let op = d.ops[at.i]
+    private func run(_ ops: [WOp], _ at: Cursor, _ g: inout GraphicsContext) {
+        while at.i < ops.count {
+            let op = ops[at.i]
             at.i += 1
             switch op {
             case .pop:
                 return
-            case .push(let m, let clip, let alpha, let fx):
+            case .push(let m, let clip, let alpha, let fx, _):
                 var c = g
                 c.concatenate(affine(m))
                 if let clip { c.clip(to: WSeg.path(clip)) }
@@ -295,10 +372,10 @@ struct WDrawing: View {
                     effects(fx, &c)
                     c.drawLayer { layer in
                         var l = layer
-                        run(at, &l)
+                        run(ops, at, &l)
                     }
                 } else {
-                    run(at, &c)
+                    run(ops, at, &c)
                 }
             case .path(let segs, let look):
                 var c = g
@@ -308,10 +385,12 @@ struct WDrawing: View {
                 if let fill = look.fill {
                     c.fill(p, with: shading(fill), style: FillStyle(eoFill: look.evenOdd))
                 }
-                if let stroke = look.stroke {
+                // Only `draw` of the stroke, from its start, as it draws itself in.
+                if let stroke = look.stroke, look.draw > 0 {
                     let cap: CGLineCap = look.cap == "round" ? .round : look.cap == "square" ? .square : .butt
                     let join: CGLineJoin = look.join == "round" ? .round : look.join == "bevel" ? .bevel : .miter
-                    c.stroke(p, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
+                    let drawn = look.draw < 1 ? p.trimmedPath(from: 0, to: look.draw) : p
+                    c.stroke(drawn, with: shading(stroke), style: StrokeStyle(lineWidth: look.sw, lineCap: cap, lineJoin: join, dash: look.dash.map { CGFloat($0) }))
                 }
             case .text(let words, let t):
                 var c = g
@@ -330,9 +409,60 @@ struct WDrawing: View {
                 default: y = t.y - baseline
                 }
                 c.draw(text, in: CGRect(x: t.x - m.width * ax, y: y, width: m.width, height: m.height))
-            case .image(let file, let r):
-                guard let path = files[file], let ui = UIImage(contentsOfFile: path) else { continue }
-                g.draw(Image(uiImage: ui), in: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
+            case .image(let i):
+                guard let path = files[i.file], let pic = WSheets.picture(path) else { continue }
+                var c = g
+                c.opacity *= i.alpha
+                let box = CGRect(x: i.r[0], y: i.r[1], width: i.r[2], height: i.r[3])
+                guard box.width > 0, box.height > 0 else { continue }
+                // Its part stretched over its box, or the whole covering it, cut to it.
+                var part = pic
+                var into = box
+                if let s = i.src {
+                    // What of the part is on the picture, where it falls in the box.
+                    let want = CGRect(x: s[0], y: s[1], width: s[2], height: s[3])
+                    let have = want.intersection(CGRect(x: 0, y: 0, width: pic.width, height: pic.height)).integral
+                    guard !have.isNull, have.width > 0, have.height > 0, let cut = WSheets.part(pic, path, have) else { continue }
+                    part = cut
+                    let (kx, ky) = (box.width / want.width, box.height / want.height)
+                    into = CGRect(x: box.minX + (have.minX - want.minX) * kx, y: box.minY + (have.minY - want.minY) * ky, width: have.width * kx, height: have.height * ky)
+                    c.clip(to: Path(box))
+                } else {
+                    let (iw, ih) = (CGFloat(pic.width), CGFloat(pic.height))
+                    let k = max(box.width / iw, box.height / ih)
+                    into = CGRect(x: box.midX - iw * k / 2, y: box.midY - ih * k / 2, width: iw * k, height: ih * k)
+                    c.clip(to: Path(box))
+                }
+                if i.flipX || i.flipY {
+                    c.translateBy(x: box.midX, y: box.midY)
+                    c.scaleBy(x: i.flipX ? -1 : 1, y: i.flipY ? -1 : 1)
+                    c.translateBy(x: -box.midX, y: -box.midY)
+                }
+                c.draw(Image(decorative: part, scale: 1).interpolation(i.smooth ? .high : .none), in: into)
+            case .tiles(let t):
+                guard let path = files[t.file], let pic = WSheets.picture(path) else { continue }
+                let across = Int(Double(pic.width) / t.tw), down = Int(Double(pic.height) / t.th)
+                guard across > 0, down > 0 else { continue }
+                var c = g
+                c.opacity *= t.alpha
+                let (cw, ch) = (t.at[2] / Double(t.cols), t.at[3] / Double(t.rows))
+                // Each tile's edges on the screen's pixels, so tiles side by side leave no
+                // seam, where nothing turns the drawing.
+                let m = c.transform
+                let upright = m.b == 0 && m.c == 0 && m.a != 0 && m.d != 0
+                let scale = c.environment.displayScale
+                for (n, tile) in t.cells.enumerated() where tile >= 0 && tile / across < down {
+                    guard let part = WSheets.part(pic, path, CGRect(x: Double(tile % across) * t.tw, y: Double(tile / across) * t.th, width: t.tw, height: t.th)) else { continue }
+                    let (col, row) = (Double(n % t.cols), Double(n / t.cols))
+                    var r = CGRect(x: t.at[0] + col * cw, y: t.at[1] + row * ch, width: cw, height: ch)
+                    if upright {
+                        let snap = { (v: CGFloat) in (v * scale).rounded() / scale }
+                        let (x0, x1) = (snap(r.minX * m.a + m.tx), snap(r.maxX * m.a + m.tx))
+                        let (y0, y1) = (snap(r.minY * m.d + m.ty), snap(r.maxY * m.d + m.ty))
+                        r = CGRect(x: (x0 - m.tx) / m.a, y: (y0 - m.ty) / m.d, width: (x1 - x0) / m.a, height: (y1 - y0) / m.d)
+                    }
+                    c.draw(Image(decorative: part, scale: 1).interpolation(t.smooth ? .high : .none), in: r)
+                }
             case .dots(let b):
                 batch(b, 3, &g) { p, v in
                     p.addEllipse(in: CGRect(x: v[v.startIndex] - v[v.startIndex + 2], y: v[v.startIndex + 1] - v[v.startIndex + 2], width: 2 * v[v.startIndex + 2], height: 2 * v[v.startIndex + 2]))
@@ -436,6 +566,45 @@ struct WDrawing: View {
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         return CGImage(width: px.cols, height: px.rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: px.cols * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: px.smooth, intent: .defaultIntent)
+    }
+}
+
+/// The pictures drawings draw from, read once, and the parts of them they draw: a game
+/// draws from the same sprite sheets and tile sets every frame.
+enum WSheets {
+    nonisolated(unsafe) private static let pictures: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
+        c.countLimit = 16
+        return c
+    }()
+    nonisolated(unsafe) private static let parts: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
+        c.countLimit = 1024
+        return c
+    }()
+
+    /// The picture at `path`, upright as its photo's orientation says.
+    static func picture(_ path: String) -> CGImage? {
+        if let had = pictures.object(forKey: path as NSString) { return had }
+        guard let ui = UIImage(contentsOfFile: path) else { return nil }
+        var pic = ui.cgImage
+        if ui.imageOrientation != .up {
+            let f = UIGraphicsImageRendererFormat()
+            f.scale = 1
+            pic = UIGraphicsImageRenderer(size: ui.size, format: f).image { _ in ui.draw(at: .zero) }.cgImage
+        }
+        guard let pic else { return nil }
+        pictures.setObject(pic, forKey: path as NSString)
+        return pic
+    }
+
+    /// The part `r` of `pic`, the picture at `path`, in its pixels.
+    static func part(_ pic: CGImage, _ path: String, _ r: CGRect) -> CGImage? {
+        let key = "\(path) \(r.minX) \(r.minY) \(r.width) \(r.height)" as NSString
+        if let had = parts.object(forKey: key) { return had }
+        guard let cut = pic.cropping(to: r.integral) else { return nil }
+        parts.setObject(cut, forKey: key)
+        return cut
     }
 }
 

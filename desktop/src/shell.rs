@@ -138,12 +138,16 @@ impl Tray {
 }
 
 /// What a notification is about: the server's folder ("" for the one on screen first),
-/// the agent and the conversation, which a click on it opens.
+/// the agent and the conversation, which a click on it opens; and for a view's
+/// reminder, the reply it's in, which the chat goes to, or the app it's of, which
+/// opens on its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub server: String,
     pub agent: String,
     pub conversation: String,
+    pub message: String,
+    pub app: String,
 }
 
 /// The notifications clicked since the app last looked, in the order they were.
@@ -396,8 +400,8 @@ pub fn notify(title: &str, body: &str, about: Option<About>, sound: Sound, tag: 
 #[cfg(any(target_os = "macos", test))]
 fn tag_of(n: u64, about: &About) -> String {
     format!(
-        "{n}\u{1f}{}\u{1f}{}\u{1f}{}",
-        about.server, about.agent, about.conversation
+        "{n}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+        about.server, about.agent, about.conversation, about.message, about.app
     )
 }
 
@@ -409,6 +413,8 @@ fn about_of(tag: &str) -> Option<About> {
         server: parts.next()?.to_string(),
         agent: parts.next()?.to_string(),
         conversation: parts.next()?.to_string(),
+        message: parts.next().unwrap_or_default().to_string(),
+        app: parts.next().unwrap_or_default().to_string(),
     })
 }
 
@@ -1427,11 +1433,22 @@ mod tests {
             server: "servers/2".into(),
             agent: "a_1".into(),
             conversation: "c_9".into(),
+            ..Default::default()
         };
         let tag = super::tag_of(7, &about);
         assert_ne!(tag, super::tag_of(8, &about));
-        assert_eq!(super::about_of(&tag), Some(about));
+        assert_eq!(super::about_of(&tag), Some(about.clone()));
         assert_eq!(super::about_of("nothing"), None);
+        // A view's reminder's: the reply it's in, or the app it's of.
+        let reminded = super::About {
+            message: "msg_4".into(),
+            app: "app_2".into(),
+            ..about
+        };
+        assert_eq!(
+            super::about_of(&super::tag_of(9, &reminded)),
+            Some(reminded)
+        );
     }
 
     /// The program a Mac's LaunchAgent starts, as auto-launch writes it.

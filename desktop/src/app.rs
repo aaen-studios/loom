@@ -47,6 +47,10 @@ mod rules;
 mod acta_ui;
 #[path = "apps_ui.rs"]
 mod apps_ui;
+#[path = "chat_app_view.rs"]
+mod chat_app_view;
+#[path = "chat_apps.rs"]
+mod chat_apps;
 #[path = "learned.rs"]
 mod learned;
 #[path = "room_view.rs"]
@@ -433,6 +437,9 @@ enum Screen {
     Installed,
     /// Settings › Voice: dictation and speech.
     Voice,
+    /// Settings › Chat apps: the person's Discord bot and the places it answers in
+    /// (chat_apps.rs).
+    ChatApps,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -705,6 +712,8 @@ pub struct Loom {
     list_ui: list_page::ListUi,
     /// Spools' search and the boxes of the form in its pane (spools.rs).
     spools_ui: spools::SpoolsUi,
+    /// Chat apps' token field and each place's field to add someone (chat_apps.rs).
+    chat_ui: chat_apps::ChatUi,
     /// The Shop tab's search, Report…'s reason and Publish…'s fields (shop_ui.rs).
     shop_ui: shop_ui::ShopUi,
     vault_ui: vault_ui::VaultUi,
@@ -743,6 +752,12 @@ pub struct Loom {
     emoji_rename: Entity<InputState>,
     /// One of the person's own emoji a right-click on a message was on, for Copy name.
     ctx_emoji: Option<String>,
+    /// Whether a view's menu shows the view's reminders in its place, after its
+    /// Reminders › was pressed (`view_menu`).
+    ctx_reminders: bool,
+    /// The context menu of a view's node a right-click on a message was on, its items
+    /// first in the message's menu (docs/weft-spec.md, "Menus and sheets").
+    ctx_weft: Option<crate::weft::draw::Context>,
     /// What's written and attached but not sent in each chat the person left, by
     /// `draft_key`, and the chat the composer holds now.
     drafts: HashMap<String, (InputContent, Vec<String>)>,
@@ -1598,6 +1613,7 @@ impl Loom {
         let t3_ui = t3_view::T3Ui::new(window, cx);
         let list_ui = list_page::ListUi::new(window, cx);
         let spools_ui = spools::SpoolsUi::new(window, cx);
+        let chat_ui = chat_apps::ChatUi::new(window, cx);
         let shop_ui = shop_ui::ShopUi::new(window, cx);
         let vault_ui = vault_ui::VaultUi::new(window, cx);
         let task_prompt_in = cx.new(|cx| {
@@ -1645,7 +1661,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let setting_value_in = input(window, cx, "Its value", true);
         let share_in = input(window, cx, "Tokens", false);
         let budget_in = input(window, cx, "Tokens", false);
-        let pool_address_in = input(window, cx, "http://127.0.0.1:8317", false);
+        let pool_address_in = input(window, cx, "https://host:port", false);
         let pool_secret_in = input(window, cx, "pool-key", false);
         let skill_desc_in = input(window, cx, "When it's for, in one sentence", false);
         let skill_body_in = cx.new(|cx| {
@@ -1856,6 +1872,8 @@ ACTA_KEY=secret:ACTA_KEY",
                                     server: loom.here.clone(),
                                     agent: s("agent"),
                                     conversation: s("conversation"),
+                                    message: s("message"),
+                                    app: s("app"),
                                 };
                                 loom.notify(&v, about);
                             }
@@ -1876,6 +1894,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     loom.route_updates(cx);
                     loom.fetch();
                     loom.open_fetched(cx);
+                    loom.views_given(cx);
                     loom.views_waiting(cx);
                     // A sign-in page, in the person's own browser.
                     let mut to_browse = std::mem::take(&mut loom.model.to_browse);
@@ -2101,6 +2120,7 @@ ACTA_KEY=secret:ACTA_KEY",
             settings_last: Screen::Profile,
             list_ui,
             spools_ui,
+            chat_ui,
             shop_ui,
             vault_ui,
             update_over: (false, false),
@@ -2120,6 +2140,8 @@ ACTA_KEY=secret:ACTA_KEY",
             emoji_search,
             emoji_rename,
             ctx_emoji: None,
+            ctx_reminders: false,
+            ctx_weft: None,
             drafts: HashMap::new(),
             draft_for: String::new(),
             server_in,
@@ -2327,6 +2349,11 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Esc steps back: closes a menu, the server form, a page, or a step of making an
     /// agent, whichever is on top.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A video over the whole window is on top of everything.
+        if crate::weft::draw::leave_full_screen() {
+            cx.notify();
+            return;
+        }
         if self.switcher.is_some() {
             self.close_switcher(window, cx);
         } else if self.keys_open {
@@ -2787,6 +2814,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 let f = self.model.voice.load();
                 self.send(f);
             }
+            Screen::ChatApps => {
+                for f in self.model.open_chat_apps() {
+                    self.send(f);
+                }
+            }
             Screen::Spools | Screen::Installed => {
                 for f in self.model.open_spools(None) {
                     self.send(f);
@@ -2869,6 +2901,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 if !is_server(screen) {
                     self.settings_last = screen;
                 }
+                crate::weft::draw::loom_asked();
                 self.popup = Some(screen);
             }
         }
@@ -2979,6 +3012,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             server: a.dir.clone(),
                             agent: s("agent"),
                             conversation: s("conversation"),
+                            message: s("message"),
+                            app: s("app"),
                         };
                         settings::notify_as(&prefs, &v, about);
                     }
@@ -3253,6 +3288,11 @@ ACTA_KEY=secret:ACTA_KEY",
             self.open_shop_package(&name, cx);
             return;
         }
+        // Open in loom, on an agent's post on Discord: the chat, on its server.
+        if let Some((conversation, instance)) = crate::single::chat_link(&link) {
+            self.open_chat_link(&conversation, &instance, cx);
+            return;
+        }
         let signed_out = self.here.is_empty()
             && matches!(self.model.conn, None | Some(Conn::SignedOut))
             && !self.local();
@@ -3272,6 +3312,46 @@ ACTA_KEY=secret:ACTA_KEY",
             }
         }
         cx.notify();
+    }
+
+    /// A `loom://chat` link: the server it names comes on screen, and its chat, task or
+    /// thread opens. Anyone in a Discord channel can press Open in loom, so a link for
+    /// a chat this loom hasn't says so.
+    fn open_chat_link(&mut self, conversation: &str, instance: &str, cx: &mut Context<Self>) {
+        let ours = |m: &Model| {
+            m.instance.as_deref() == Some(instance) && m.link_to(conversation).is_some()
+        };
+        if !ours(&self.model) {
+            if let Some(dir) = self
+                .away
+                .iter()
+                .find(|a| ours(&a.model))
+                .map(|a| a.dir.clone())
+            {
+                self.show_server(&dir, cx);
+            }
+        }
+        match self
+            .model
+            .link_to(conversation)
+            .filter(|_| ours(&self.model))
+        {
+            Some(model::LinkTo::Chat(agent)) => {
+                self.popup = None;
+                self.screen = Screen::Chat;
+                self.select(agent, cx);
+            }
+            Some(model::LinkTo::Task(task)) => self.open_task(Some(task), cx),
+            Some(model::LinkTo::Thread(agent, thread)) => self.open_thread(&agent, &thread, cx),
+            None => {
+                self.notice = Some((
+                    "That chat isn't in this loom.".into(),
+                    Instant::now(),
+                    false,
+                ));
+                cx.notify();
+            }
+        }
     }
 
     /// Stops waiting for a yes on the other device, here or in the popup.
@@ -3466,6 +3546,9 @@ ACTA_KEY=secret:ACTA_KEY",
         for f in self.model.watch_fetches() {
             self.core.send(&f.to_string());
         }
+        for f in self.model.chat_fetches() {
+            self.core.send(&f.to_string());
+        }
     }
 
     /// Shows the newest notice from the model, and hides one that's been up its time.
@@ -3594,6 +3677,11 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             // Done where the menu is built, with the live view's id.
             crate::view_menu::Item::Live(_) => {}
+            // Opens its list in the menu's place, from the menu (`ctx_menu`).
+            crate::view_menu::Item::Reminders => {
+                self.ctx_reminders = true;
+                cx.notify();
+            }
         }
     }
 
@@ -4831,6 +4919,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::Shop => self.shop_page(cx),
             Screen::Installed => self.installed_page(cx),
             Screen::Voice => self.voice_page(cx),
+            Screen::ChatApps => self.chat_apps_page(cx),
             Screen::AddServer => self.add_server_page(cx),
             _ => div(),
         };
@@ -5188,8 +5277,213 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(g) = self.self_update_group(cx) {
             groups.push(g);
         }
+        if let Some(g) = self.storage_group(cx) {
+            groups.push(g);
+        }
         groups.push(self.scripts_group(cx));
+        let popup = (self.model.space_open).then(|| self.space_popup(cx));
         self.settings_page("server-page", "This server", None, groups)
+            .relative()
+            .children(popup)
+    }
+
+    /// For an owner or admin: how full the server's disk is, and Free up space, which
+    /// opens a popup of what it would remove (PLAN.md, "Room on the disk").
+    fn storage_group(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.model.updates.as_ref().is_some_and(|u| u.may) {
+            return None;
+        }
+        let p = self.p;
+        let space = self.model.space.clone().unwrap_or_default();
+        let title = match (space.disk_free, space.disk_total) {
+            (Some(free), Some(total)) => format!(
+                "{} free of {}",
+                model::size_text(free),
+                model::size_text(total)
+            ),
+            _ => "Storage".to_string(),
+        };
+        let used = match (space.disk_free, space.disk_total) {
+            (Some(free), Some(total)) if total > 0 => {
+                Some(((total - free) as f32 / total as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        };
+        let button = self
+            .small_button("free-up-space", "Free up space", false)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let f = this.model.open_space();
+                this.send(f);
+                cx.notify();
+            }));
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS + 2.0))
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .text_color(p.ink)
+                    .truncate()
+                    .child(title),
+            )
+            .when_some(used, |d, used| {
+                d.child(
+                    div()
+                        .h(px(6.0))
+                        .w_full()
+                        .rounded(px(3.0))
+                        .bg(p.raised_2)
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(used)).rounded(px(3.0)).bg(p.ink)),
+                )
+            });
+        let row = div()
+            .min_h(px(control::ROW))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .px(px(space::L))
+            .py(px(space::S + 2.0))
+            .child(self.tile(Ico::HardDrive))
+            .child(words)
+            .child(div().flex_none().child(button));
+        Some(self.group(Some("Storage"), vec![row.into_any_element()]))
+    }
+
+    /// Free up space's popup: what goes, on the server and on this computer, each with
+    /// the room it frees, then Cancel and Remove; after, what that freed.
+    fn space_popup(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let space = self.model.space.clone().unwrap_or_default();
+        let busy = self.model.space_busy;
+        let close = cx.listener(|this, _, _, cx| {
+            this.model.space_open = false;
+            cx.notify();
+        });
+        let (server, here) = space.lines();
+        let total = space.total();
+        let heading = if let Some(freed) = space.freed {
+            format!("Freed {}", model::size_text(freed))
+        } else if busy && space.images.is_empty() && space.downloads.is_empty() {
+            "Looking…".to_string()
+        } else if total == 0 {
+            "Nothing to remove".to_string()
+        } else {
+            format!("Free up {}", model::size_text(total))
+        };
+        let part = |title: &str, lines: Vec<(String, i64)>| {
+            let mut d = div().flex().flex_col().gap(px(2.0)).child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(title.to_string()),
+            );
+            for (what, n) in lines {
+                d = d.child(
+                    div()
+                        .flex()
+                        .gap(px(space::M))
+                        .py(px(3.0))
+                        .text_size(px(size::SMALL))
+                        .child(div().flex_1().min_w_0().text_color(p.ink).child(what))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(p.ink_3)
+                                .child(model::size_text(n)),
+                        ),
+                );
+            }
+            d
+        };
+        let mut card = div()
+            .id("space-popup")
+            .occlude()
+            .w(px(360.0))
+            .p(px(space::L - 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.line_strong)
+            .rounded(px(radius::CARD))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.model.space_busy {
+                    this.model.space_open = false;
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(heading),
+            );
+        let removing = space.freed.is_none() && total > 0;
+        if removing {
+            if !server.is_empty() {
+                card = card.child(part("On the server", server));
+            }
+            if !here.is_empty() {
+                card = card.child(part("On this computer", here));
+            }
+        }
+        if !space.error.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(size::SMALL))
+                    .text_color(p.ink_2)
+                    .child(space.error.clone()),
+            );
+        }
+        let mut foot = div().flex().justify_end().gap(px(space::S));
+        if removing {
+            foot = foot
+                .child(
+                    self.small_button("space-cancel", "Cancel", false)
+                        .on_click(close),
+                )
+                .child(
+                    self.small_button(
+                        "space-remove",
+                        if busy { "Removing…" } else { "Remove" },
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.model.space_busy {
+                            let f = this.model.load_space(true);
+                            this.send(f);
+                            cx.notify();
+                        }
+                    })),
+                );
+        } else {
+            foot = foot.child(
+                self.small_button("space-done", "Done", true)
+                    .on_click(close),
+            );
+        }
+        card = card.child(foot);
+        let dim: Hsla = rgb(0x000000).into();
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .pt(px(space::XL + control::BUTTON + space::XL))
+            .bg(dim.opacity(if p.dark { 0.5 } else { 0.18 }))
+            .child(div().child(card))
+            .into_any_element()
     }
 
     /// The server's version in a line, as quiet as the rest of the row, and what the
@@ -10125,6 +10419,63 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(div().flex_1().child(title.to_string()))
     }
 
+    /// The view `view` in the chat's message `message`, when it has reminders.
+    fn view_reminders(&self, message: &str, view: &str) -> Option<Arc<crate::weft::View>> {
+        self.rows
+            .iter()
+            .find_map(|r| match r {
+                Row::Message(m) if m.id == message && !m.deleted => Some(m),
+                _ => None,
+            })?
+            .blocks
+            .iter()
+            .filter_map(|b| b.view.clone())
+            .find(|v| v.id == view && !v.reminders.is_empty())
+    }
+
+    /// A reminder in a view's menu: a bell, its words, and when it comes under them, as
+    /// the + menu's rows with a grey line are.
+    fn reminder_row(
+        &self,
+        n: usize,
+        r: &crate::weft::Reminder,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id(SharedString::from(format!("ctx-reminder-{n}")))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .pl(px(space::M))
+            .pr(px(space::XS))
+            .py(px(space::XS + 1.0))
+            .rounded(px(radius::ROW))
+            .text_size(px(size::SMALL))
+            .text_color(p.ink)
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(p.ink_2)
+                    .child(Icon::new(Ico::Bell).small()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(r.text.clone()))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(crate::view_menu::when_words(r, now)),
+                    ),
+            )
+    }
+
     /// How many wait, as a small pill in ink at the end of a nav row.
     fn count_badge(&self, n: usize) -> Div {
         let p = self.p;
@@ -11885,6 +12236,8 @@ ACTA_KEY=secret:ACTA_KEY",
         // The emoji under the pointer, its card showing, as the menu opens.
         self.ctx_emoji = crate::emoji::hovered()
             .and_then(|l| l.strip_prefix(crate::emoji::OWN_LINK).map(String::from));
+        self.ctx_reminders = false;
+        self.ctx_weft = crate::weft::draw::take_context();
         self.ctx = Some((at, on));
         cx.notify();
     }
@@ -11936,8 +12289,60 @@ ACTA_KEY=secret:ACTA_KEY",
             .border_color(p.line_strong)
             .rounded(px(radius::CARD))
             .shadow_lg()
-            .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)));
+            .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                // A view's submenu, beside its items here, is part of the menu.
+                if !crate::weft::draw::in_submenu(e.position) {
+                    close(this, cx)
+                }
+            }));
         match on {
+            // A view's reminders, after its Reminders › was pressed, in the menu's place:
+            // back, then each with when it comes and × to stop it. Once it has none,
+            // the menu is the view's own again.
+            Ctx::Message(id, _, Some(view))
+                if self.ctx_reminders && self.view_reminders(&id, &view).is_some() =>
+            {
+                let v = self.view_reminders(&id, &view)?;
+                panel = panel
+                    .child(
+                        self.menu_item("ctx-reminders-back", Ico::ChevronLeft, "Reminders", false)
+                            .text_color(p.ink_2)
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.ctx_reminders = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                let now = chrono::Local::now();
+                for (n, r) in v.reminders.iter().enumerate() {
+                    let (message, view, reminder) = (id.clone(), view.clone(), r.id.clone());
+                    panel = panel.child(
+                        self.reminder_row(n, r, now).child(
+                            div()
+                                .id(SharedString::from(format!("ctx-reminder-stop-{n}")))
+                                .role(Role::Button)
+                                .aria_label(format!("Stop {}", r.text))
+                                .size(px(22.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.0))
+                                .text_color(p.ink_3)
+                                .cursor_pointer()
+                                .soft_hover(transparent_black(), p.raised_2, Some((p.ink_3, p.ink)))
+                                .tooltip(tip("Stop"))
+                                .child(Icon::new(Ico::X).xsmall())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let f = this.model.unremind(&message, &view, &reminder);
+                                    this.send(f);
+                                    cx.notify();
+                                })),
+                        ),
+                    );
+                }
+            }
             Ctx::Message(id, picked, view) => {
                 let m = self
                     .rows
@@ -11955,12 +12360,38 @@ ACTA_KEY=secret:ACTA_KEY",
                         .find(|v| v.id == view)
                 });
                 if let Some(v) = v {
+                    // The node's own menu, from the view, first of all.
+                    if let Some(w) = self.ctx_weft.clone().filter(|w| w.view == v.id) {
+                        let this = cx.entity().downgrade();
+                        let done: crate::weft::draw::MenuDone = Rc::new(move |_, cx| {
+                            let _ = this.update(cx, |this, cx| close(this, cx));
+                        });
+                        panel = panel.children(w.rows(p, done, cx));
+                        panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                    }
                     let muted = crate::weft::audio::muted(&crate::weft::audio::key(&m.id, &v.id));
                     for item in crate::view_menu::items(&v, muted, model::now_ms()) {
                         let Some(item) = item else {
                             panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
                             continue;
                         };
+                        // One that opens a list of its own shows it in the menu's place.
+                        if item.opens() {
+                            panel = panel.child(
+                                self.menu_item(item.key(), item.icon(), item.title(), false)
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(p.ink_3)
+                                            .child(Icon::new(Ico::ChevronRight).xsmall()),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.ctx_reminders = true;
+                                        cx.notify();
+                                    })),
+                            );
+                            continue;
+                        }
                         let (message, view, title) = (m.id.clone(), v.id.clone(), v.title.clone());
                         let live = v.live.as_ref().map(|l| l.id.clone()).unwrap_or_default();
                         panel = panel.child(
@@ -20101,7 +20532,7 @@ ACTA_KEY=secret:ACTA_KEY",
         col
     }
 
-    /// The usage pool an open brain draws from, to its owner: its kind and when it was
+    /// The usage pool an open brain draws from, to its owner: when it was
     /// read, the whole pool's windows, then each account with how it stands and the
     /// limits it reports, which differ between accounts; or the form that links one.
     fn program_pool(&mut self, prog: &model::Program, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -20148,7 +20579,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             cx.notify();
                         })),
                 );
-            let row = self.wrapping_row("Usage pool · CLIProxyAPI", link.into_any_element());
+            let row = self.wrapping_row("Usage pool", link.into_any_element());
             return vec![self.brain_inset(row)];
         };
         let mut rows = Vec::new();
@@ -20167,7 +20598,7 @@ ACTA_KEY=secret:ACTA_KEY",
             }));
         let head = self.row(
             None,
-            format!("Usage pool · {}", pool.kind_name()),
+            "Usage pool".to_string(),
             Some(read),
             Some(unlink.into_any_element()),
         );
@@ -21917,7 +22348,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 a.map(|a| a.id.clone()).unwrap_or_default(),
             )
         });
+        // Someone else's on a chat app, their avatar and name.
+        let outsider = m.theirs();
         let (who, color, mark) = match (&from, m.role == "person") {
+            _ if outsider.is_some() => (
+                outsider.map_or("", |w| w.shown()).to_string(),
+                p.ink_3,
+                None,
+            ),
             (Some((from, c, a)), _) => (from.clone(), *c, Some(a.clone())),
             (None, true) => ("You".to_string(), p.ink_3, None),
             (None, false) => (name.to_string(), tint, Some(agent.to_string())),
@@ -21929,6 +22367,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .gap(px(space::S))
             .min_h(px(18.0))
             .text_size(px(size::SMALL))
+            .when_some(outsider, |d, w| d.child(chat_apps::avatar(p, w, 18.0)))
             .when_some(mark, |d, a| {
                 d.child(thread(
                     format!("pin-{a}-{id}"),
@@ -22660,6 +23099,20 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
             }
             "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
+            // Files for a field or a box (docs/weft-spec.md, "Files"): asked for with
+            // the system's open dialog, or dropped on it, then uploaded and sent on.
+            "pick" => self.view_pick(message, view, act.value, cx),
+            "files" => {
+                let paths = match act.value.get("paths") {
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(std::path::PathBuf::from)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.view_files(message, view, act.value, paths, cx)
+            }
             // A filter or a sort, kept here; the instance sends the tree for it.
             "filter" | "sort" => {
                 if let Some(frame) = self.model.view_pick(message, view, &act.action, &act.value) {
@@ -22679,6 +23132,165 @@ ACTA_KEY=secret:ACTA_KEY",
                 self.send(frame);
             }
         }
+    }
+
+    /// Asks the system for files for a view's field or box, as `spec` says what it
+    /// takes (`files_spec`), and sends them on (`view_files`). In the perf build, the
+    /// files listed one a line in the file `LOOM_ATTACH` names, as the composer's +
+    /// takes them, so it can be checked off screen.
+    fn view_pick(&mut self, message: &str, view: &str, spec: Value, cx: &mut Context<Self>) {
+        if let (true, Ok(list)) = (cfg!(feature = "perf"), std::env::var("LOOM_ATTACH")) {
+            let paths = std::fs::read_to_string(list)
+                .unwrap_or_default()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect();
+            self.view_files(message, view, spec, paths, cx);
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: spec.get("multiple") == Some(&Value::Bool(true)),
+            prompt: None,
+        });
+        let (message, view) = (message.to_string(), view.to_string());
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |loom, cx| {
+                    loom.view_files(&message, &view, spec, paths, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Files picked, dropped or pasted for a view's field or box: those it takes go up,
+    /// as the composer's do, and on to the view once they're all up (`views_given`).
+    fn view_files(
+        &mut self,
+        message: &str,
+        view: &str,
+        spec: Value,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let accept = spec
+            .get("accept")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let multiple = spec.get("multiple") != Some(&Value::Bool(false));
+        let taken = crate::weft::taken(&paths, &accept, multiple);
+        if taken.is_empty() {
+            if !paths.is_empty() {
+                self.model.notices.push(if accept.is_empty() {
+                    "Those files are over 25 MB.".to_string()
+                } else {
+                    format!("It takes {accept}, 25 MB at most.")
+                });
+                cx.notify();
+            }
+            return;
+        }
+        let paths = taken
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        for frame in self.model.view_upload(message, view, spec, paths) {
+            self.send(frame);
+        }
+    }
+
+    /// A view's files that are all up: its field shows them, and they're sent on as
+    /// what takes them says (`Model::view_given`).
+    fn views_given(&mut self, cx: &mut Context<Self>) {
+        for u in std::mem::take(&mut self.model.views_given) {
+            let key = u
+                .spec
+                .get("key")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let node = u
+                .spec
+                .get("node")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::weft::draw::give(key, node, u.files(), u.local(), cx);
+            if let Some(frame) = self.model.view_given(&u) {
+                self.send(frame);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Ctrl+V after a press in a view that takes files: the files copied, or the
+    /// picture, go to the drop nearest the press, or the view's first (docs/weft-spec.md,
+    /// "Files"). Gives whether it took the paste.
+    fn paste_into_view(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((on_act, spec)) = crate::weft::draw::aim() else {
+            return false;
+        };
+        let Some(item) = cx.read_from_clipboard() else {
+            return false;
+        };
+        let go = move |paths: Vec<std::path::PathBuf>, cx: &mut App| {
+            let mut v = spec.clone();
+            v["paths"] = json!(paths
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>());
+            on_act(crate::weft::draw::Act::action("files", v, ""), cx);
+        };
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::ExternalPaths(paths) => {
+                    let paths = paths.paths().to_vec();
+                    // After this, as the view's acts go to the app.
+                    cx.defer(move |cx| go(paths, cx));
+                    return true;
+                }
+                ClipboardEntry::Image(image) => {
+                    let (format, raw) = (image.format, image.bytes.clone());
+                    let ext = match format {
+                        ImageFormat::Jpeg => "jpg",
+                        ImageFormat::Webp => "webp",
+                        ImageFormat::Gif => "gif",
+                        _ => "png",
+                    };
+                    let at = chrono::Local::now().format("%Y-%m-%d %H.%M.%S%.3f");
+                    let path = std::path::Path::new(&data_dir())
+                        .join("pasted")
+                        .join(at.to_string())
+                        .join(format!("image.{ext}"));
+                    let task = cx.background_executor().spawn(async move {
+                        let bytes = match format {
+                            ImageFormat::Jpeg
+                            | ImageFormat::Webp
+                            | ImageFormat::Gif
+                            | ImageFormat::Png => raw,
+                            _ => shell::to_png(&raw)?,
+                        };
+                        let dir = path.parent()?.to_path_buf();
+                        std::fs::create_dir_all(&dir)
+                            .and_then(|_| std::fs::write(&path, &bytes))
+                            .ok()?;
+                        Some(path)
+                    });
+                    cx.spawn(async move |_, cx| {
+                        if let Some(path) = task.await {
+                            cx.update(|cx| go(vec![path], cx));
+                        }
+                    })
+                    .detach();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// A view the person filtered changed under its filtered tree: that tree stays a
@@ -22791,6 +23403,13 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.open_about(&about.agent, &about.conversation);
             self.fetch();
             self.refresh_rows(cx);
+            // A view's reminder: its app open on its own, or the chat at its reply.
+            if !about.app.is_empty() {
+                self.show_app(&about.app, cx);
+            } else if !about.message.is_empty() {
+                self.jumping = Some(about.message.clone());
+                self.jump_on(cx);
+            }
             cx.notify();
         }
     }
@@ -23247,10 +23866,17 @@ fn spined_quote(p: Palette, quote: Stateful<Div>) -> Div {
 
 /// What's left of a deleted message (PLAN.md, "Deleting a message"): a quiet line
 /// where it was, so replies to it still make sense. The person's on their side, an
-/// agent's level with its replies' words, past where its thread would be.
+/// agent's level with its replies' words, past where its thread would be, as someone
+/// else's on a chat app is.
 fn deleted_mark(p: Palette, m: &Message, name: &str, scale: f32) -> Div {
-    let mine = m.role == "person";
+    let mine = m.role == "person" && m.theirs().is_none();
     let said = match (&m.from_agent, mine) {
+        _ if m.theirs().is_some() => {
+            format!(
+                "{}'s message was deleted",
+                m.theirs().map_or("", |w| w.shown())
+            )
+        }
         (None, true) => "You deleted a message".to_string(),
         (Some(from), true) => format!("{from}'s message was deleted"),
         (_, false) => format!("{name}'s message was deleted"),
@@ -23480,13 +24106,15 @@ fn person(
         .map(|b| b.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    // Someone else's on a chat app sits on the left, outlined (chat_app_view.rs).
+    let theirs = m.theirs().is_some();
     // In the Pinned popover it starts at the left, under who said it.
     let mut out = div()
         .w_full()
         .flex()
         .flex_col()
         .map(|d| {
-            if pin.is_some() {
+            if pin.is_some() || theirs {
                 d.items_start()
             } else {
                 d.items_end()
@@ -23624,14 +24252,21 @@ fn person(
     };
     // Its corners on the right smaller where it joins the person's messages either side.
     // What the person wrote takes the agent's colour; what another agent sent, that
-    // agent's, a little.
-    let c = model::corners(true, joined);
+    // agent's, a little. Someone else's on a chat app is outlined on the left, its
+    // corners as an agent's, so it's never taken for the person's or the agent's; a long
+    // one fades into what's behind it.
+    let c = model::corners(!theirs, joined);
     let bg = match &sender {
+        _ if theirs => transparent_black(),
         Some((_, Some(a))) => motion::mix(p.bubble, thread::color(&a.color, p.dark), 0.1),
         Some((_, None)) => p.bubble,
         None => person_bubble(p, tint, vibrant),
     };
-    let ink = motion::ink_on(bg, p.ink, p.bg);
+    let (fill, ink) = match (theirs, pin) {
+        (true, Some(_)) => (p.raised, p.ink),
+        (true, None) => (p.bg, p.ink),
+        (false, _) => (bg, motion::ink_on(bg, p.ink, p.bg)),
+    };
     let kept = KeptText::new(
         SharedString::from(format!("m-{}-{room}", m.id)),
         words,
@@ -23642,7 +24277,7 @@ fn person(
     // lines when it was there before the chat opened, to open in place, and open while
     // the find box is on it (`model::folds`).
     let said = if pin.is_some() {
-        pin_cut(kept, &m.id, pin, size::BODY * scale, bg)
+        pin_cut(kept, &m.id, pin, size::BODY * scale, fill)
     } else {
         let fold = format!("more-{}", m.id);
         let unfolded = !model::folds(m.came, open.contains(&fold), find_is_on(&m.id));
@@ -23652,7 +24287,7 @@ fn person(
             kept.into_any_element(),
             size::BODY * scale * line::BODY,
             FOLD_LINES,
-            bg,
+            fill,
             ink.opacity(0.6),
             ink,
             unfolded,
@@ -23685,6 +24320,7 @@ fn person(
                 .rounded_br(px(c.br))
                 .rounded_bl(px(c.bl))
                 .bg(bg)
+                .when(theirs, |d| d.border_1().border_color(p.line))
                 .text_size(px(size::BODY * scale))
                 .text_color(ink)
                 .when(m.queued, |d| d.opacity(0.6))
@@ -30132,6 +30768,7 @@ impl ReplyDraw<'_> {
             self.files,
             on_act,
         )
+        .invalid(b.invalid.clone())
         .when(!self.m.live && !self.m.queued && !self.m.deleted, |w| {
             w.on_right(self.view_right(&v.id))
         })
@@ -32011,6 +32648,15 @@ impl Render for Loom {
         crate::perf::frame_start();
         self.frames += 1;
         self.tell_front(window, cx);
+        // What loom asks the person now, here and in chats away: a new ask closes the
+        // views' sheets (docs/weft-spec.md, "Menus and sheets").
+        let mut asks = Vec::new();
+        for m in std::iter::once(&mut self.model).chain(self.away.iter_mut().map(|a| &mut a.model))
+        {
+            asks.extend(m.approvals.iter().map(|a| a.call.clone()));
+            asks.extend(m.open_asks().into_iter().map(|a| a.id));
+        }
+        crate::weft::draw::loom_asks(&asks.join(" "));
         // The emoji the core said of what was typed, and what the chat draws them from.
         crate::emoji::set_play(!self.prefs.emoji_hover, cx.reduce_motion());
         self.take_emoji(window, cx);
@@ -32061,6 +32707,7 @@ impl Render for Loom {
         self.take_voice(window, cx);
         self.tick_heard(window, cx);
         self.take_live(cx);
+        self.sample_chat();
         self.sample_keys(window, cx);
         let signed_out = self.model.conn == Some(Conn::SignedOut);
         // The opening weave plays once the app knows it's signed in. Signed out, the
@@ -32220,8 +32867,22 @@ impl Render for Loom {
             // page's or a panel's web view, which kept it after a click into it, so the
             // composer took no typing until the window was opened again (LOO-472).
             .capture_any_mouse_down(|_, window, _| {
-                crate::panel::take_keys(crate::shell::hwnd(window))
+                crate::panel::take_keys(crate::shell::hwnd(window));
+                // No view takes a paste of files until one is pressed in, after this.
+                crate::weft::draw::disarm();
             })
+            // Ctrl+V after a press in a view that takes files gives it them, wherever the
+            // keyboard is (docs/weft-spec.md, "Files").
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let paste = k.key == "v"
+                    && (k.modifiers.control || k.modifiers.platform)
+                    && !k.modifiers.alt
+                    && !k.modifiers.shift;
+                if paste && this.paste_into_view(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // While a picture is open big, ← and → go between the chat's pictures, and + −
             // and 0 zoom it, before the composer can take them.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
@@ -32916,6 +33577,11 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     if let Ok(tz) = iana_time_zone::get_timezone() {
         config["tz"] = tz.into();
     }
+    // The language the person writes in, BCP 47, which views' scripts write dates
+    // and numbers in.
+    if let Some(locale) = person_locale() {
+        config["locale"] = locale.into();
+    }
     // The newest Weft its views are drawn in (PLAN.md, "Weft"), which the core tells the
     // instance, so a view comes as itself rather than its picture.
     config["weft"] = crate::weft::VERSION.into();
@@ -32991,6 +33657,24 @@ impl raw_window_handle::HasWindowHandle for Parent {
         // the panel is made on its thread.
         Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
     }
+}
+
+/// The person's formats, BCP 47 (`nb-NO`): on Windows the region format they chose,
+/// which may not be the display language `sys_locale` gives; elsewhere the system's.
+fn person_locale() -> Option<String> {
+    #[cfg(windows)]
+    {
+        // LOCALE_NAME_MAX_LENGTH, with its terminating nul.
+        let mut name = [0u16; 85];
+        // SAFETY: the buffer holds as many UTF-16 units as the call is told.
+        let n = unsafe {
+            windows_sys::Win32::Globalization::GetUserDefaultLocaleName(name.as_mut_ptr(), 85)
+        };
+        if let Some(n) = usize::try_from(n).ok().filter(|&n| n > 1) {
+            return Some(String::from_utf16_lossy(&name[..n - 1]));
+        }
+    }
+    sys_locale::get_locale()
 }
 
 /// Where a panel goes, from [x, y, width, height] in the window's logical pixels.
@@ -33456,7 +34140,9 @@ mod row_tests {
             answer: false,
             view: None,
             picked: None,
+            invalid: None,
             app: None,
+            chat: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {
@@ -33481,6 +34167,9 @@ mod row_tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -34380,7 +35069,7 @@ fn chat_list(
         let when_at = match (&when, m) {
             (Some(w), Some(m)) => {
                 let time = text_width(w, size::CAPTION, window);
-                let person = m.role == "person";
+                let person = m.role == "person" && m.theirs().is_none();
                 // The person's bubble hugs its longest line, up to its widest.
                 let lines = || {
                     m.blocks
@@ -34605,6 +35294,13 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     } {
         return watch_view::update_line(p, line.0, line.1, joined, column, time_line, i.line_cut);
     }
+    // Someone else's ask from a chat app: its line, drawn as a watch's (chat_app_view.rs).
+    if let Some((m, line)) = match &row {
+        Row::Message(m) => model::chat::line_of(m).map(|l| (m, l)),
+        _ => None,
+    } {
+        return chat_app_view::line_row(p, m, line, joined, column, time_line, this);
+    }
     // A routine that turned off on its own: its card, to turn it on (routine_off_view.rs).
     if let Some((m, card)) = match &row {
         Row::Message(m) => model::routine_off::card_of(m).map(|c| (m, c)),
@@ -34700,7 +35396,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             .child(when)
     });
     let top = if joined.above { 0.0 } else { space::XS } + 4.0;
-    let person_row = matches!(row, Row::Message(m) if m.role == "person");
+    let person_row = matches!(row, Row::Message(m) if m.role == "person" && m.theirs().is_none());
     let (beside, when) = match when_at {
         WhenAt::BesideBubble => (
             time.map(|t| t.top(px(4.0)).right(relative(1.0)).pr(px(space::M))),
@@ -34748,7 +35444,13 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             this.clone(),
             None,
         )
-        .children(t3_view::thread_cards(p, m, show.text_scale, false, &this)),
+        .children(t3_view::thread_cards(p, m, show.text_scale, false, &this))
+        // Someone else's on a chat app: their avatar left of it, and their name over
+        // the first of their stretch (chat_app_view.rs).
+        .map(|d| match m.theirs() {
+            Some(who) => chat_app_view::theirs(p, m, who, here.named, joined, d),
+            None => d,
+        }),
         Row::Message(m) => reply(
             p,
             m,
@@ -34841,14 +35543,20 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         Row::Message(m) if !m.deleted => acta_ui::made_pills(p, m),
         _ => None,
     };
+    // Under it, where a message asked from a chat app came from, or where a reply went
+    // (chat_app_view.rs).
+    let chat_app = match &row {
+        Row::Message(m) => chat_app_view::asked_in(p, m).or_else(|| chat_app_view::sent_to(p, m)),
+        _ => None,
+    };
     // To a screen reader, a message is an item in the chat, named by who said
     // what.
     let (row_id, said) = match row {
         Row::Message(m) => {
-            let who = if m.role == "person" {
-                "You"
-            } else {
-                name.as_str()
+            let who = match m.theirs() {
+                Some(who) => who.shown(),
+                None if m.role == "person" => "You",
+                None => name.as_str(),
             };
             let words = model::spoken(&crate::emoji::as_names(&model::copy_text(m, tools)));
             (format!("msg-{}", m.id), Some(format!("{who}: {words}")))
@@ -34885,6 +35593,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                 .rounded(px(radius::BUBBLE))
                 .when(lit, |d| d.bg(tint.opacity(if p.dark { 0.16 } else { 0.1 })))
                 .child(inner)
+                .children(chat_app)
                 .children(made)
                 .child(links)
                 // Over the message, where it's in the corner.

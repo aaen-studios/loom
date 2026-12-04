@@ -62,7 +62,7 @@ fn run(i: Instance) ! Error {
     let reply = try reply_in(mut app, chat.copy())
     let text = words(reply)
     try check(text.contains("Ask @Casper about `notes/hours.md`."), "the agent reads a mention as @ and a name, or a path in code")
-    try check(text.contains("@Casper is Casper, another of your person's agents: message_agent with agent \"Casper\" reaches it"), "and is told who an agent it mentions is, and how to reach it")
+    try check(text.contains("@Casper is Casper (id {casper}), another of your person's agents: loom's message_agent tool with agent \"{casper}\" reaches it"), "and is told who an agent it mentions is, its id, and how to reach it")
     try check(text.contains("`notes/hours.md` is a file in your folder"), "and where a file it mentions is")
     let listed_messages = try app.cmd("q_5", "messages.list", Obj.new().s("conversation", chat.copy()).done())
     try check("{at(listed_messages, "value")}".contains("[@Casper](loom:agent/{casper})"), "the message keeps its mentions as links")

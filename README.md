@@ -106,4 +106,4 @@ The apps hold no logic, so the desktop and the phone can't disagree about data o
 
 ## License
 
-[MIT](LICENSE). The name and logo aren't covered by it, so forks use their own.
+The code is under the [MIT license](LICENSE). loom's name, logo, app icons and marketing material aren't: they belong to Aaen Studios, all rights reserved ([NOTICE](NOTICE)). A fork or a service built on loom uses its own name and logo, and can say it's based on loom. [TRADEMARKS.md](TRADEMARKS.md) has what's allowed.

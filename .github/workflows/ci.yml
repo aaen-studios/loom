@@ -39,6 +39,7 @@ jobs:
       docker: ${{ steps.pick.outputs.docker }}
       desktop: ${{ steps.pick.outputs.desktop }}
       computer: ${{ steps.pick.outputs.computer }}
+      notes: ${{ steps.pick.outputs.notes }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -79,6 +80,8 @@ jobs:
               - 'tests/setup/**'
               - 'scripts/mac.calx'
               - 'scripts/release.calx'
+            notes:
+              - 'release-notes/**'
             computer:
               - 'server/computer.calx'
               - 'server/computer/**'
@@ -95,11 +98,12 @@ jobs:
           DOCKER: ${{ steps.filter.outputs.docker }}
           DESKTOP: ${{ steps.filter.outputs.desktop }}
           COMPUTER: ${{ steps.filter.outputs.computer }}
+          NOTES: ${{ steps.filter.outputs.notes }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           # The nightly run checks agents' computers alone.
           if [ "$NIGHTLY" = true ]; then
-            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ncomputer=true\nnotes=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -109,6 +113,8 @@ jobs:
             pick docker "$DOCKER"
             pick desktop "$DESKTOP"
             pick computer "$COMPUTER"
+            # Credits read GitHub's API, so they're checked only when the notes change.
+            if [ "$NOTES" = true ]; then echo notes=true; else echo notes=false; fi
             # The Mac's Calx checks run on main, and on a change to CI or the pinned Calx:
             # macOS runners are the scarce ones.
             if [ "$ALL" = true ]; then
@@ -196,6 +202,32 @@ jobs:
       - uses: ./.github/actions/notes
         with:
           version: 0.0.0-dry
+
+  # The newest release's notes credit everyone outside loom whose work went into it
+  # (release-notes/README.md, "Credits"; scripts/credits.calx), checked when a pull
+  # request changes release-notes/, as the release checks its own before it publishes.
+  credits:
+    name: credits (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.notes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      # The whole history and the tags, for the pull requests merged since a release.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/calx
+
+      - name: Check the newest release's credits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: calx scripts/credits.calx --check
 
   # An agent's computer, for real, on each system (Debian, Ubuntu, Fedora), in
   # rootless Podman and in Docker, made with the options loom makes every computer
@@ -543,7 +575,7 @@ jobs:
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, computer, site, install, docker, desktop, desktop-release, desktop-macos]
+    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

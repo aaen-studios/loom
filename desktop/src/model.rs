@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub mod acta;
 pub mod attached;
+pub mod chat;
 pub mod computer;
 pub mod context;
 pub mod draft_card;
@@ -2127,6 +2128,17 @@ pub struct Conversation {
     pub title: String,
 }
 
+/// Where a `loom://chat/CONVERSATION` link opens (`Model::link_to`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTo {
+    /// The agent's chat with the person.
+    Chat(String),
+    /// A task's conversation, by the task.
+    Task(String),
+    /// Any other thread of an agent's: the agent, and the thread.
+    Thread(String, String),
+}
+
 /// Another agent's thread with an agent, or a thread an agent made beside its chat, as
 /// the sidebar lists it under that agent.
 #[derive(Clone, Debug, PartialEq)]
@@ -2323,8 +2335,13 @@ pub struct Block {
     /// What the person filtered and sorted in it here, with the tree for that, which
     /// is drawn in place of its own (`weft_picks`).
     pub picked: Option<std::sync::Arc<crate::weft::picks::Picked>>,
+    /// The fields of a form of its view the instance refused, with their words.
+    pub invalid: Option<std::sync::Arc<crate::weft::Invalid>>,
     /// The app a reply saved (`app` block, protocol.md "Apps"), which opens it.
     pub app: Option<std::sync::Arc<crate::weft::AppChip>>,
+    /// Someone else's ask from a chat app, a `loom` message's `chat` block
+    /// (`model/chat.rs`).
+    pub chat: Option<std::sync::Arc<chat::ChatLine>>,
 }
 
 /// What a view's script copied from a press on this device (protocol.md, "Views",
@@ -2381,7 +2398,9 @@ impl Block {
             answer: false,
             view: None,
             picked: None,
+            invalid: None,
             app: None,
+            chat: None,
         }
     }
 
@@ -2426,11 +2445,13 @@ impl Block {
                 None
             },
             picked: None,
+            invalid: None,
             app: if kind == "app" {
                 crate::weft::AppChip::of(b).map(std::sync::Arc::new)
             } else {
                 None
             },
+            chat: (kind == "chat").then(|| std::sync::Arc::new(chat::ChatLine::of(b))),
             kind,
         }
     }
@@ -3804,6 +3825,13 @@ pub struct Message {
     /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
     /// on its card").
     pub answers: bool,
+    /// For the person's message asked from a chat app, where (protocol.md, "Chat apps").
+    pub via: Option<chat::Via>,
+    /// For a reply that went back to the chat app it was asked from, where.
+    pub sent_to: Option<chat::Via>,
+    /// For someone else's message from a chat app, in a thread of the agent's, who wrote
+    /// it (`chat::outside_of`).
+    pub outside: Option<chat::Who>,
 }
 
 /// A note or a fix to a skill that an agent kept or proposed from a reply, as the reply
@@ -4094,6 +4122,13 @@ impl FormStands {
 }
 
 impl Message {
+    /// Who wrote it when it's someone else's from a chat app, which sits on the left with
+    /// their avatar and name, as a group chat's member's would; None for the person's own,
+    /// which sit on the right, and for an agent's.
+    pub fn theirs(&self) -> Option<&chat::Who> {
+        self.outside.as_ref().filter(|_| self.role == "person")
+    }
+
     /// Whether its questions (choices and forms) answer now, and their keys pick: it's the
     /// chat's newest message (`newest`), and it's finished, so the person has read it all
     /// before answering.
@@ -5353,6 +5388,9 @@ mod card_tests {
                 routed: None,
                 learned: Vec::new(),
                 answers: false,
+                via: None,
+                sent_to: None,
+                outside: None,
             }
         };
         m.messages.push(message("m_old", now - CARD_FRESH_MS));
@@ -6576,21 +6614,26 @@ pub fn corners(mine: bool, joined: Joined) -> Corners {
 
 /// How each of the chat's rows joins the ones beside it (`None` for a row that isn't a
 /// message): the person's messages next to each other, each with words, are one group,
-/// and so are those another agent sent with message_agent, each its own sender's. An
-/// agent's reply joins only its own bubbles (`parts`). A watch's lines one after
-/// another join too, so they stack tight.
+/// and so are those another agent sent with message_agent, each its own sender's, and
+/// those someone else wrote on a chat app, each their own. An agent's reply joins only
+/// its own bubbles (`parts`). A watch's lines one after another join too, so they stack
+/// tight.
 pub fn person_joins(rows: &[Option<&Message>]) -> Vec<Joined> {
     let sender = |m: &Message| {
         if watch::line_of(m).is_some() {
-            return Some(Some(String::from("loom:watch")));
+            return Some(String::from("loom:watch"));
         }
         (m.role == "person"
             && m.blocks
                 .iter()
                 .any(|b| b.kind == "text" && !b.text.trim().is_empty()))
-        .then(|| m.from_agent.clone())
+        .then(|| match (m.theirs(), &m.from_agent) {
+            (Some(who), _) => format!("chat:{}", who.key()),
+            (None, Some(agent)) => format!("agent:{agent}"),
+            (None, None) => String::from("person"),
+        })
     };
-    let senders: Vec<Option<Option<String>>> = rows.iter().map(|r| r.and_then(sender)).collect();
+    let senders: Vec<Option<String>> = rows.iter().map(|r| r.and_then(sender)).collect();
     (0..rows.len())
         .map(|i| {
             let Some(me) = &senders[i] else {
@@ -6654,6 +6697,10 @@ pub struct Flow {
     /// A reply that has its agent's name above it: the first reply since the last time
     /// line. The rest of a stretch go without, since the name would say nothing new.
     pub head: bool,
+    /// Someone else's message from a chat app that has their name above it: their first
+    /// since the last time line, or since someone else on the chat app wrote. The rest
+    /// of their stretch go without, as an agent's replies do.
+    pub named: bool,
     /// A reply to another agent's message just before it (message_agent): that agent's
     /// name, as its answer went back to it.
     pub sent_back: Option<String>,
@@ -6674,6 +6721,8 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
         .collect();
     let mut last: Option<i64> = None;
     let mut replied = false;
+    // Who on a chat app wrote last since the time line.
+    let mut outsider: Option<&str> = None;
     for (i, row) in rows.iter().enumerate() {
         let Some(m) = row else { continue };
         // A reply still being written has no time yet (`i64::MAX`, so it sorts last). It
@@ -6691,8 +6740,13 @@ pub fn flow(rows: &[Option<&Message>], day: impl Fn(i64) -> i64) -> Vec<Flow> {
                     out[i - 1].joined.below = false;
                 }
                 replied = false;
+                outsider = None;
             }
             last = Some(m.at);
+        }
+        if let Some(who) = m.theirs().filter(|_| !m.deleted) {
+            out[i].named = outsider != Some(who.key());
+            outsider = Some(who.key());
         }
         // A deleted reply's mark doesn't take its agent's name from the next, and a
         // line from loom across the chat is no one's reply.
@@ -6859,7 +6913,8 @@ pub struct Approval {
     /// them, as a new topic's Fresh session and Keep here.
     pub yes: Option<String>,
     pub no: Option<String>,
-    /// For a worker's call, its job and its lead's chat, where the question shows.
+    /// For a worker's call, its job and its lead's chat, where the question shows; for a
+    /// view's tool call, the view's title and its chat.
     pub worker: Option<(String, String)>,
 }
 
@@ -7244,6 +7299,120 @@ pub struct Updates {
     pub why: String,
 }
 
+/// A line of Free up space's popup: what goes, and the room it frees.
+pub type SpaceLine = (String, i64);
+
+/// What Free up space found (`core.space`, PLAN.md "Room on the disk"): how full the
+/// server's disk is, the server's container images loom no longer needs and this app's
+/// old downloaded updates, each with the room it frees, and once Remove has gone, the
+/// room that freed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Space {
+    pub disk_free: Option<i64>,
+    pub disk_total: Option<i64>,
+    pub images: Vec<(String, i64)>,
+    pub downloads: Vec<(String, i64)>,
+    /// Why the server's images couldn't be looked at, or "".
+    pub error: String,
+    pub freed: Option<i64>,
+}
+
+impl Space {
+    fn of(f: &Value) -> Space {
+        let list = |k: &str, name: &str| -> Vec<(String, i64)> {
+            f.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|i| {
+                            (
+                                s(i, name),
+                                i.get("size").and_then(Value::as_i64).unwrap_or(0),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let int = |k: &str| f.get(k).and_then(Value::as_i64);
+        let free = f.get("free").and_then(Value::as_bool) == Some(true);
+        Space {
+            disk_free: int("disk_free"),
+            disk_total: int("disk_total"),
+            images: list("images", "name"),
+            downloads: list("downloads", "version"),
+            error: s(f, "images_error"),
+            freed: free.then(|| int("freed").unwrap_or(0) + int("downloads_freed").unwrap_or(0)),
+        }
+    }
+
+    /// The room removing it all frees.
+    pub fn total(&self) -> i64 {
+        self.images
+            .iter()
+            .chain(self.downloads.iter())
+            .map(|(_, n)| n)
+            .sum()
+    }
+
+    /// What the popup lists, in its two parts: the server's, with loom's own server
+    /// images on one line and the computers' on another, and this computer's, the app's
+    /// old updates on one line. Each line with the room it frees.
+    pub fn lines(&self) -> (Vec<SpaceLine>, Vec<SpaceLine>) {
+        let mut server = Vec::new();
+        let (mut tags, mut tags_size) = (Vec::new(), 0);
+        let (mut computers, mut computers_size) = (0, 0);
+        for (name, size) in &self.images {
+            match name.strip_prefix("ghcr.io/aaen-studios/loom:") {
+                Some(tag) => {
+                    tags.push(tag.to_string());
+                    tags_size += size;
+                }
+                None => {
+                    computers += 1;
+                    computers_size += size;
+                }
+            }
+        }
+        if !tags.is_empty() {
+            server.push((format!("loom {}", tags.join(", ")), tags_size));
+        }
+        if computers > 0 {
+            server.push((plural(computers, "Old computer image"), computers_size));
+        }
+        let mut here = Vec::new();
+        if !self.downloads.is_empty() {
+            let size = self.downloads.iter().map(|(_, n)| n).sum();
+            here.push((plural(self.downloads.len(), "Old app update"), size));
+        }
+        (server, here)
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 {
+        what.to_string()
+    } else {
+        format!("{what}s ({n})")
+    }
+}
+
+/// `n` bytes, as a person reads them, as `shared/space.calx` says them: "1.6 GB",
+/// "376 MB".
+pub fn size_text(n: i64) -> String {
+    if n >= 1_000_000_000 {
+        let tenths = (n + 50_000_000) / 100_000_000;
+        return format!("{}.{} GB", tenths / 10, tenths % 10);
+    }
+    if n >= 1_000_000 {
+        return format!("{} MB", (n + 500_000) / 1_000_000);
+    }
+    if n >= 1000 {
+        return format!("{} KB", (n + 500) / 1000);
+    }
+    format!("{} bytes", n.max(0))
+}
+
 /// One of the person's devices signed in.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceRow {
@@ -7266,6 +7435,53 @@ pub struct LinkAsk {
     pub expires: i64,
 }
 
+/// Files a person picked, dropped or pasted into a view, going up as the composer's
+/// do (`file.upload`): what takes them (a `files` act's spec: the view's `key`, the
+/// `node`, and where they go, `to`), each file's path here, and each once it's up,
+/// as the core gives it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewUpload {
+    pub message: String,
+    pub view: String,
+    pub spec: Value,
+    pub paths: Vec<String>,
+    pub got: Vec<Option<Value>>,
+    pub failed: usize,
+}
+
+impl ViewUpload {
+    /// The files that went up, as a view gets them: `{file, name, mime, size, w, h}`.
+    pub fn files(&self) -> Vec<Value> {
+        self.got
+            .iter()
+            .flatten()
+            .map(|f| {
+                let mut g = json!({"file": s(f, "file"), "name": s(f, "name"), "mime": s(f, "mime"), "size": f.get("size").and_then(Value::as_i64).unwrap_or(0)});
+                if let (Some(w), Some(h)) = (f.get("width").and_then(Value::as_i64), f.get("height").and_then(Value::as_i64)) {
+                    g["w"] = json!(w);
+                    g["h"] = json!(h);
+                }
+                g
+            })
+            .collect()
+    }
+
+    /// Each picture that went up, by its SHA-256, and its file here, which the field
+    /// draws small.
+    pub fn local(&self) -> Vec<(String, String)> {
+        self.got
+            .iter()
+            .zip(&self.paths)
+            .filter_map(|(f, path)| {
+                let f = f.as_ref()?;
+                s(f, "mime")
+                    .starts_with("image/")
+                    .then(|| (s(f, "file"), path.clone()))
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct Model {
     /// The person's own emoji, the suggestion row and the picker (src/emoji.rs).
@@ -7282,6 +7498,13 @@ pub struct Model {
     /// How the instance's updates are set, once asked.
     pub updates: Option<Updates>,
     updates_stale: bool,
+    /// What Free up space last found, once asked; asked again after each welcome and
+    /// after Remove.
+    pub space: Option<Space>,
+    space_stale: bool,
+    /// Whether its popup is open, and whether a look or Remove is under way.
+    pub space_open: bool,
+    pub space_busy: bool,
     /// The newest release's version, as this server's core found it, for the app to
     /// hand to its other servers' cores.
     pub release: Option<String>,
@@ -7332,6 +7555,9 @@ pub struct Model {
     pub conn: Option<Conn>,
     /// The instance's address, as the core says it.
     pub server: Option<String>,
+    /// Which instance it is, as `loom://chat` links name it, once the core has heard
+    /// its key (core/README.md, `core.conn`).
+    pub instance: Option<String>,
     /// Servers an agent offered and the person said yes to on this device, for the
     /// app to add.
     pub offered: Vec<Offer>,
@@ -7473,6 +7699,10 @@ pub struct Model {
     getting: HashMap<String, (String, bool)>,
     /// Files fetched to be opened, for the app to open.
     pub to_open: Vec<String>,
+    /// Files going up for a view (docs/weft-spec.md, "Files"), by their batch, and
+    /// those whose files are all up, for the app to give the view and send on.
+    view_uploads: HashMap<String, ViewUpload>,
+    pub views_given: Vec<ViewUpload>,
     /// What a view's script copied, from a press on this device (`view.copy`), for the
     /// app to put on the clipboard; and the file.get requests of pictures it copied.
     pub to_copy: Vec<Copied>,
@@ -7571,6 +7801,8 @@ pub struct Model {
     pub spool_sign_ins: Vec<String>,
     /// The person's watches, and the cards their lines show (`model/watch.rs`).
     pub watch: watch::Watches,
+    /// Chat apps: the person's Discord bot and the places it answers in (`chat`).
+    pub chat: chat::ChatApps,
     /// The files sent or received lately in the person's chats, newest first, for the
     /// composer's + menu.
     pub recent_files: Vec<RecentFile>,
@@ -7775,6 +8007,9 @@ pub struct Model {
     /// typed as an answer that the instance refused go back in the composer.
     answers_going: HashMap<String, Answering>,
     pub answer_back: Option<String>,
+    /// How many forms in views the instance refused, which tells one refusal from the
+    /// next (`view.invalid`).
+    refusals: u64,
     /// Allow on a risky question, held down now (`Hold`), and the question a plain click
     /// on it said to hold for, and when.
     hold: Option<Hold>,
@@ -8006,6 +8241,9 @@ impl Model {
         }
         if std::mem::take(&mut self.updates_stale) {
             out.push(self.load_updates());
+        }
+        if std::mem::take(&mut self.space_stale) {
+            out.push(self.load_space(false));
         }
         if std::mem::take(&mut self.queue_stale) {
             if let Some(conversation) = self.conversation() {
@@ -8279,6 +8517,19 @@ impl Model {
     }
 
     /// Shows a task's conversation in the chat, or the agent's chat again.
+    /// Where a `loom://chat/CONVERSATION` link opens on this server: the agent's chat, a
+    /// task, or a thread of an agent's; none when this server hasn't that conversation.
+    pub fn link_to(&self, conversation: &str) -> Option<LinkTo> {
+        let c = self.conversations.iter().find(|c| c.id == conversation)?;
+        if let Some(task) = &c.task {
+            return Some(LinkTo::Task(task.clone()));
+        }
+        if c.main {
+            return Some(LinkTo::Chat(c.agent.clone()));
+        }
+        Some(LinkTo::Thread(c.agent.clone(), c.id.clone()))
+    }
+
     pub fn show_task(&mut self, task: Option<String>) {
         if let Some(agent) = task
             .as_ref()
@@ -8812,6 +9063,9 @@ impl Model {
                         .map(|a| a.name.clone())
                         .unwrap_or_else(|| "Another agent".into())
                 }),
+            via: chat::Via::of(m.get("via")),
+            sent_to: chat::Via::of(m.get("sent_to")),
+            outside: chat::outside_of(m),
         }
     }
 
@@ -8952,6 +9206,9 @@ impl Model {
                 if let Some(server) = f.get("server").and_then(Value::as_str) {
                     self.server = Some(server.to_string());
                 }
+                if let Some(instance) = f.get("instance").and_then(Value::as_str) {
+                    self.instance = Some(instance.to_string());
+                }
                 let state = s(f, "state");
                 self.conn = Some(match state.as_str() {
                     "connecting" => Conn::Connecting,
@@ -9032,6 +9289,7 @@ impl Model {
                 self.stale_workers();
                 self.tasks_stale = true;
                 self.updates_stale = true;
+                self.space_stale = true;
                 // The programs, for the limits of the person's plans in the context card.
                 self.programs_stale = true;
                 for l in [
@@ -9062,6 +9320,20 @@ impl Model {
                     behind: f.get("behind").and_then(Value::as_bool) == Some(true),
                 });
                 self.server_said = Some(f.clone());
+            }
+            "core.space" => {
+                let said = Space::of(f);
+                self.space_busy = false;
+                // After Remove, it's looked at again, for the disk as it is now.
+                if said.freed.is_some() {
+                    self.space_stale = true;
+                }
+                let freed = said.freed.or(self
+                    .space
+                    .as_ref()
+                    .and_then(|s| s.freed)
+                    .filter(|_| self.space_open));
+                self.space = Some(Space { freed, ..said });
             }
             "core.updates" => {
                 self.behind = f
@@ -9171,6 +9443,7 @@ impl Model {
             "view" => self.view_frame(f),
             "view.frame" => self.view_changed(f),
             "view.copy" => self.view_copy(f, false),
+            "view.invalid" => self.view_invalid(f),
             "view.open" => {
                 let url = s(f, "url");
                 if url.starts_with("https://") || url.starts_with("http://") {
@@ -9219,7 +9492,10 @@ impl Model {
                 if let Some(a) = self.answers_going.remove(&s(f, "ref")).filter(|a| a.typed) {
                     self.answer_back = Some(a.text);
                 }
-                self.notices.push(s(f, "message"));
+                // A form with fields that aren't right says so under them (`view.invalid`).
+                if s(f, "code") != "invalid" {
+                    self.notices.push(s(f, "message"));
+                }
                 self.dirty.insert(List::Messages);
             }
             "error" => {
@@ -9286,6 +9562,7 @@ impl Model {
                 "proposal" => self.proposals_stale = true,
                 "shop" => self.shop.stale = true,
                 "watch" => self.watches_changed(),
+                "chat" => self.chat_changed(),
                 "plugin" if kind != "plugin.data" => self.plugins_stale = true,
                 "user" | "people" if self.people_open => self.people_stale = true,
                 _ => {}
@@ -9500,6 +9777,7 @@ impl Model {
                 self.routines_stale = true;
             }
             "watch" => self.watch_event(&kind, f),
+            "chat" if kind == "chat.updated" => self.chat_event(f),
             "proposal" => {
                 self.proposals_stale = true;
             }
@@ -9878,6 +10156,9 @@ impl Model {
             return;
         }
         if self.take_watch_answer(&id, f) {
+            return;
+        }
+        if self.take_chat_answer(&id, f) {
             return;
         }
         // The tree for a view's filters and sorts; a refusal shows nothing new.
@@ -11097,7 +11378,10 @@ impl Model {
                     .map(str::to_string);
             }
         } else if let Some(e) = f.get("error") {
-            self.notices.push(s(e, "message"));
+            // A form with fields that aren't right says so under them (`view.invalid`).
+            if s(e, "code") != "invalid" {
+                self.notices.push(s(e, "message"));
+            }
         }
     }
 
@@ -11318,7 +11602,13 @@ impl Model {
                         worker: a
                             .get("worker")
                             .filter(|w| w.is_object())
-                            .map(|w| (s(w, "job"), s(w, "lead"))),
+                            .map(|w| (s(w, "job"), s(w, "lead")))
+                            // A view's tool call shows in the view's chat, under its title.
+                            .or_else(|| {
+                                a.get("view")
+                                    .filter(|v| v.is_object())
+                                    .map(|v| (s(v, "title"), s(v, "conversation")))
+                            }),
                     })
                     .collect();
                 // An answer given here is for a question that's still open.
@@ -11403,6 +11693,9 @@ impl Model {
                     sources: Vec::new(),
                     learned: Vec::new(),
                     answers: false,
+                    via: None,
+                    sent_to: None,
+                    outside: None,
                     links: HashMap::new(),
                     cards: Default::default(),
                     threads: Default::default(),
@@ -11472,6 +11765,9 @@ impl Model {
                 sources: Vec::new(),
                 learned: Vec::new(),
                 answers: false,
+                via: None,
+                sent_to: None,
+                outside: None,
                 links: HashMap::new(),
                 cards: Default::default(),
                 threads: Default::default(),
@@ -12204,6 +12500,14 @@ impl Model {
             "message": message, "view": view, "format": "png", "scheme": scheme}})
     }
 
+    /// Stops one of a view's reminders, from its menu (protocol.md, "Views",
+    /// `view.unremind`): the view says its reminders again once it has.
+    pub fn unremind(&mut self, message: &str, view: &str, reminder: &str) -> Value {
+        let id = self.id("app.unremind");
+        json!({"t": "cmd", "id": id, "name": "view.unremind", "args": {
+            "message": message, "view": view, "id": reminder}})
+    }
+
     /// The picture `view.export` made, or why it didn't: onto the clipboard, or
     /// fetched to be saved where the person picked.
     fn view_exported(&mut self, id: &str, f: &Value) {
@@ -12259,9 +12563,12 @@ impl Model {
         for b in &blocks {
             let picked = b.picked.as_ref().and_then(|p| p.tree.as_ref());
             for v in b.view.iter().chain(picked) {
+                // A sound or a video by its own name, which its player's decoder needs.
+                let named = v.media_names();
                 for sha in v.pictures() {
                     if !whole.iter().any(|(s, _)| *s == sha) {
-                        whole.push((sha, "picture".to_string()));
+                        let name = named.get(&sha).cloned();
+                        whole.push((sha, name.unwrap_or_else(|| "picture".to_string())));
                     }
                 }
             }
@@ -12448,6 +12755,36 @@ impl Model {
     fn file_came(&mut self, f: &Value) {
         let id = s(f, "id");
         let error = f.get("error").map(|e| s(e, "message"));
+        // One of a view's files, up: once all of its batch are, the view has them.
+        if let Some((batch, at)) = id
+            .rsplit_once(':')
+            .filter(|(b, _)| self.view_uploads.contains_key(*b))
+        {
+            let at = at.parse::<usize>().unwrap_or(usize::MAX);
+            let batch = batch.to_string();
+            if let Some(u) = self.view_uploads.get_mut(&batch) {
+                match (f.get("file"), &error) {
+                    (Some(file), None) if at < u.got.len() => u.got[at] = Some(file.clone()),
+                    _ => u.failed += 1,
+                }
+                let done = u.got.iter().filter(|g| g.is_some()).count() + u.failed >= u.paths.len();
+                if done {
+                    if let Some(u) = self.view_uploads.remove(&batch) {
+                        if u.failed > 0 {
+                            self.notices.push(if u.failed == u.paths.len() {
+                                error.unwrap_or_else(|| "The files didn't go up.".into())
+                            } else {
+                                format!("{} of the files didn't go up.", u.failed)
+                            });
+                        }
+                        if u.got.iter().any(Option::is_some) {
+                            self.views_given.push(u);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Some(a) = self
             .attachments
             .iter_mut()
@@ -13279,6 +13616,22 @@ impl Model {
         json!({"t": "cmd", "id": id, "name": "instance.updates", "args": {}})
     }
 
+    /// Asks the core what Free up space would remove, or with `free`, to remove it.
+    pub fn load_space(&mut self, free: bool) -> Value {
+        self.space_busy = true;
+        let id = self.id("app.space");
+        json!({"t": "space", "id": id, "free": free})
+    }
+
+    /// Opens Free up space's popup, looking again at what it would remove.
+    pub fn open_space(&mut self) -> Value {
+        self.space_open = true;
+        if let Some(s) = self.space.as_mut() {
+            s.freed = None;
+        }
+        self.load_space(false)
+    }
+
     /// Lets the instance update itself, or stops it: the owner's alone.
     pub fn set_auto_update(&mut self, on: bool) -> Value {
         let id = self.id("app.updates_set");
@@ -13809,6 +14162,88 @@ impl Model {
         json!({"t": "cmd", "id": cmd, "name": name, "args": args})
     }
 
+    /// Files the person picked, dropped or pasted into view `view` of `message`, for
+    /// what `spec` says takes them: each goes up as the composer's do, and once they're
+    /// all up, they're in `views_given`. The frames that send them.
+    pub fn view_upload(
+        &mut self,
+        message: &str,
+        view: &str,
+        spec: Value,
+        paths: Vec<String>,
+    ) -> Vec<Value> {
+        let batch = self.id("app.view.up");
+        let frames = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| json!({"t": "file.upload", "id": format!("{batch}:{i}"), "path": p}))
+            .collect();
+        let got = vec![None; paths.len()];
+        self.view_uploads.insert(
+            batch,
+            ViewUpload {
+                message: message.to_string(),
+                view: view.to_string(),
+                spec,
+                paths,
+                got,
+                failed: 0,
+            },
+        );
+        frames
+    }
+
+    /// What a view's files that are up are sent as (docs/weft-spec.md, "Files"), as
+    /// what takes them says: its logic's handler hears them (`view.event`), a field
+    /// the view keeps keeps them (`view.keep`), a box without a script sends its
+    /// action with them, to the agent (`view.action`) or as the person's answer
+    /// (`send`). A form's field holds them until the form is sent: nothing yet.
+    pub fn view_given(&mut self, u: &ViewUpload) -> Option<Value> {
+        let files = Value::Array(u.files());
+        let node = s(&u.spec, "node");
+        let (message, view) = (u.message.as_str(), u.view.as_str());
+        match crate::weft::FilesTo::of(u.spec.get("to").unwrap_or(&Value::Null))? {
+            crate::weft::FilesTo::Handler(h) => Some(self.view_action(
+                message,
+                view,
+                "event",
+                json!({"node": node, "handler": h, "value": files}),
+                "",
+            )),
+            crate::weft::FilesTo::Keep(k) => Some(self.view_action(
+                message,
+                view,
+                "keep",
+                json!({"name": k, "value": files}),
+                "",
+            )),
+            crate::weft::FilesTo::Form => None,
+            crate::weft::FilesTo::Action(a, value) if a == "agent" => {
+                let cmd = self.id("app.view_action");
+                Some(
+                    json!({"t": "cmd", "id": cmd, "name": "view.action", "args": {"message": message, "view": view, "action": a, "value": value, "node": node, "files": files}}),
+                )
+            }
+            crate::weft::FilesTo::Action(a, value) if a == "reply" => {
+                // Its words, or the files' names.
+                let words = match value.as_str().map(str::trim) {
+                    Some(w) if !w.is_empty() => w.to_string(),
+                    _ => u
+                        .files()
+                        .iter()
+                        .map(|f| s(f, "name"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                };
+                self.send_choice(
+                    &words,
+                    json!({"message": message, "view": view, "node": node, "files": files}),
+                )
+            }
+            crate::weft::FilesTo::Action(..) => None,
+        }
+    }
+
     /// The person's Allow, or Not now, on a view's ask to read `host` (protocol.md,
     /// "Views"): `view.allow`.
     pub fn view_allow(&mut self, message: &str, view: &str, host: &str, allow: bool) -> Value {
@@ -13849,6 +14284,38 @@ impl Model {
         self.watch_views(&BTreeSet::new())
     }
 
+    /// A form in a view the instance refused (`view.invalid`, protocol.md "Views"): the
+    /// view, wherever this app shows it, draws each field that isn't right with its
+    /// words under it, until the field changes.
+    fn view_invalid(&mut self, f: &Value) {
+        self.refusals += 1;
+        let invalid = std::sync::Arc::new(crate::weft::Invalid::of(f, self.refusals));
+        let (message, view, app) = (s(f, "message"), s(f, "view"), s(f, "app"));
+        if !app.is_empty() {
+            if let Some(o) = self.apps.open.as_mut().filter(|o| o.app.id == app) {
+                o.invalid = Some(invalid);
+            }
+            return;
+        }
+        let mark = |blocks: &mut [Block]| {
+            for b in blocks.iter_mut() {
+                if b.view.as_ref().is_some_and(|v| v.id == view) {
+                    b.invalid = Some(invalid.clone());
+                }
+            }
+        };
+        for m in self.messages.iter_mut().filter(|m| m.id == message) {
+            mark(&mut m.blocks);
+        }
+        for p in self.pins.iter_mut().filter(|p| p.message.id == message) {
+            mark(&mut p.message.blocks);
+        }
+        if let Some(blocks) = self.live.get_mut(&message) {
+            mark(blocks);
+        }
+        self.dirty.insert(List::Messages);
+    }
+
     /// A view changed by its logic or its data (`view.changed`): its new tree, state or
     /// data in the message it's in, kept as it is, open or still being written.
     fn view_changed(&mut self, f: &Value) {
@@ -13861,6 +14328,9 @@ impl Model {
                 let Some(v) = b.view.as_ref().filter(|v| v.id == view) else {
                     continue;
                 };
+                // A form refused before it changed isn't shown refused again when its
+                // view is drawn afresh: the view on screen keeps what it took.
+                b.invalid = None;
                 if let Some((_, new)) = made.iter().find(|(sum, _)| *sum == v.sum) {
                     b.view = Some(new.clone());
                     continue;
@@ -15003,6 +15473,41 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_link_opens_the_chat_task_or_thread_it_names() {
+        let mut m = Model::new();
+        let conv = |id: &str, task: Option<&str>, main: bool| Conversation {
+            id: id.into(),
+            agent: "a_1".into(),
+            task: task.map(Into::into),
+            side: false,
+            branch_of: None,
+            branch_at: None,
+            routine: None,
+            program: None,
+            asked_by: None,
+            main,
+            made_by: None,
+            model_now: None,
+            title: String::new(),
+        };
+        m.conversations = vec![
+            conv("c_1", None, true),
+            conv("c_2", Some("t_4"), false),
+            conv("c_3", None, false),
+        ];
+        assert_eq!(m.link_to("c_1"), Some(LinkTo::Chat("a_1".into())));
+        assert_eq!(m.link_to("c_2"), Some(LinkTo::Task("t_4".into())));
+        assert_eq!(
+            m.link_to("c_3"),
+            Some(LinkTo::Thread("a_1".into(), "c_3".into()))
+        );
+        assert_eq!(m.link_to("c_9"), None);
+        // The core says which instance it is.
+        m.take(&json!({"t": "core.conn", "state": "live", "instance": "66687aadf862bd77"}));
+        assert_eq!(m.instance.as_deref(), Some("66687aadf862bd77"));
+    }
+
+    #[test]
     fn a_secret_card_fills_and_keeps_what_the_person_says() {
         let mut m = Model::new();
         m.conversations = vec![Conversation {
@@ -15476,6 +15981,9 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16101,6 +16609,9 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16148,6 +16659,9 @@ mod tests {
             sources: Vec::new(),
             learned: Vec::new(),
             answers: false,
+            via: None,
+            sent_to: None,
+            outside: None,
             links: HashMap::new(),
             cards: Default::default(),
             threads: Default::default(),
@@ -16977,6 +17491,52 @@ mod tests {
             "\\# see \\<b\\> at https\\:\\/\\/x\\.no\\_y"
         );
         assert_eq!(plain_md("“quoted” æøå 🙂"), "“quoted” æøå 🙂");
+    }
+
+    #[test]
+    fn someone_elses_messages_join_as_theirs_and_are_named_once_in_their_stretch() {
+        const MIN: i64 = 60 * 1000;
+        let from = |who: Option<(&str, &str)>, text: &str, at: i64| Message {
+            role: "person".into(),
+            at,
+            outside: who.map(|(id, name)| chat::Who {
+                id: id.into(),
+                name: name.into(),
+            }),
+            ..turn(&[text], false, "")
+        };
+        let reply = |at: i64| Message {
+            at,
+            ..turn(&["text:On it."], false, "done")
+        };
+        let ola = Some(("9002", "Ola"));
+        let kari = Some(("9003", "Kari"));
+        let start = 10 * MIN;
+        let rows = [
+            from(ola, "text:Can you whitelist my cousin?", start),
+            from(ola, "text:Sondre_09", start + MIN),
+            from(None, "text:Go ahead.", start + 2 * MIN),
+            reply(start + 3 * MIN),
+            from(ola, "text:Thanks!", start + 4 * MIN),
+            from(kari, "text:Me too?", start + 5 * MIN),
+            from(ola, "text:And me again", start + 6 * MIN),
+            from(ola, "text:After a pause", start + 60 * MIN),
+        ];
+        let list: Vec<Option<&Message>> = rows.iter().map(Some).collect();
+        let f = flow(&list, |_| 0);
+        // Ola's two join, but not with the person's own, nor with Kari's.
+        assert_eq!(f[0].joined, Joined::at(0, 2));
+        assert_eq!(f[1].joined, Joined::at(1, 2));
+        assert_eq!(f[2].joined, Joined::default());
+        assert_eq!(f[5].joined, Joined::default());
+        assert_eq!(f[6].joined, Joined::default());
+        // Named over the first of their stretch, again once someone else on Discord
+        // wrote, and after a time line; never the person's own or a reply.
+        let named: Vec<usize> = (0..f.len()).filter(|&i| f[i].named).collect();
+        assert_eq!(named, vec![0, 5, 6, 7]);
+        assert!(rows[0].theirs().is_some() && rows[2].theirs().is_none());
+        // The agent's reply is still named as the first after the line.
+        assert!(f[3].head);
     }
 
     #[test]
@@ -18300,6 +18860,107 @@ mod tests {
             Some("The picture couldn't be made: the browser didn't start")
         );
         assert_eq!(m.to_copy.len(), 1);
+    }
+
+    #[test]
+    fn a_views_files_go_up_then_on_as_what_takes_them_says() {
+        let mut m = in_chat();
+        let spec = |to: Value| json!({"key": "msg_1-0", "node": "n2", "accept": "image/*", "multiple": true, "to": to});
+        // Each goes up as the composer's do.
+        let frames = m.view_upload(
+            "msg_1",
+            "split",
+            spec(json!({"handler": "h1"})),
+            vec!["C:/p/a.jpg".into(), "C:/p/b.csv".into()],
+        );
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            (&frames[0]["t"], &frames[1]["path"]),
+            (&json!("file.upload"), &json!("C:/p/b.csv"))
+        );
+        m.take(&json!({"t": "core.file", "id": frames[0]["id"], "file": {"file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "width": 4, "height": 3}}));
+        assert!(m.views_given.is_empty(), "not until they're all up");
+        m.take(&json!({"t": "core.file", "id": frames[1]["id"], "file": {"file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5}}));
+        let u = m.views_given.pop().unwrap();
+        assert!(m.attachments.is_empty(), "they aren't the composer's");
+        assert_eq!(
+            u.files(),
+            vec![
+                json!({"file": "aa", "name": "a.jpg", "mime": "image/jpeg", "size": 9, "w": 4, "h": 3}),
+                json!({"file": "bb", "name": "b.csv", "mime": "text/csv", "size": 5})
+            ]
+        );
+        assert_eq!(
+            u.local(),
+            vec![("aa".to_string(), "C:/p/a.jpg".to_string())]
+        );
+        // A handler hears them; a kept field keeps them; a form's field holds them.
+        let f = m.view_given(&u).unwrap();
+        assert_eq!(
+            (
+                f["name"].as_str(),
+                &f["args"]["handler"],
+                &f["args"]["value"][1]["file"]
+            ),
+            (Some("view.event"), &json!("h1"), &json!("bb"))
+        );
+        let kept = ViewUpload {
+            spec: spec(json!({"keep": "photos"})),
+            ..u.clone()
+        };
+        let f = m.view_given(&kept).unwrap();
+        assert_eq!(
+            (f["name"].as_str(), &f["args"]["name"]),
+            (Some("view.keep"), &json!("photos"))
+        );
+        assert_eq!(
+            m.view_given(&ViewUpload {
+                spec: spec(json!({"form": true})),
+                ..u.clone()
+            }),
+            None
+        );
+        // A box without a script sends its action with them: to the agent, or as the answer.
+        let f = m
+            .view_given(&ViewUpload {
+                spec: spec(json!({"action": "agent", "value": "the export"})),
+                ..u.clone()
+            })
+            .unwrap();
+        assert_eq!(f["name"], "view.action");
+        assert_eq!(
+            (
+                &f["args"]["node"],
+                &f["args"]["value"],
+                f["args"]["files"].as_array().map(Vec::len)
+            ),
+            (&json!("n2"), &json!("the export"), Some(2))
+        );
+        let f = m
+            .view_given(&ViewUpload {
+                spec: spec(json!({"action": "reply", "value": null})),
+                ..u.clone()
+            })
+            .unwrap();
+        assert_eq!(
+            (f["t"].as_str(), f["text"].as_str()),
+            (Some("send"), Some("a.jpg, b.csv"))
+        );
+        assert_eq!(f["answer"]["files"][0]["file"], "aa");
+        // One that didn't go up says so, and the rest still go.
+        let frames = m.view_upload(
+            "msg_1",
+            "split",
+            spec(json!({"form": true})),
+            vec!["C:/p/a.jpg".into(), "C:/p/c.jpg".into()],
+        );
+        m.take(&json!({"t": "core.file", "id": frames[0]["id"], "error": {"message": "too big"}}));
+        m.take(&json!({"t": "core.file", "id": frames[1]["id"], "file": {"file": "cc", "name": "c.jpg", "mime": "image/jpeg", "size": 9}}));
+        assert_eq!(m.views_given.pop().map(|u| u.files().len()), Some(1));
+        assert_eq!(
+            m.notices.last().map(String::as_str),
+            Some("1 of the files didn't go up.")
+        );
     }
 
     #[test]
@@ -20560,6 +21221,19 @@ mod tests {
     }
 
     #[test]
+    fn a_views_tool_call_asks_in_its_chat_under_its_title() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "approvals", "items": [
+            {"call": "tc_1", "run": "", "tool": "other", "title": "Use add on the MCP server remote",
+             "view": {"message": "msg_1", "view": "sums", "title": "Sums", "conversation": "c_1", "agent": "a_1"}}
+        ]}));
+        assert_eq!(
+            m.approvals[0].worker,
+            Some(("Sums".to_string(), "c_1".to_string()))
+        );
+    }
+
+    #[test]
     fn background_is_a_third_choice_with_its_limits() {
         let mut m = Model::new();
         m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {"busy": "background", "workers": 5, "worker_budget": 200000}}));
@@ -21237,5 +21911,48 @@ mod tests {
             Some("a_2"),
             "an agent that's gone opens nothing"
         );
+    }
+
+    #[test]
+    fn free_up_space_lists_what_goes_and_says_what_it_freed() {
+        let mut m = Model::default();
+        let ask = m.open_space();
+        assert_eq!(ask["t"], "space");
+        assert_eq!(ask["free"], false);
+        assert!(m.space_open && m.space_busy);
+        m.take(&json!({"t": "core.space", "id": ask["id"], "free": false,
+            "images": [
+                {"name": "ghcr.io/aaen-studios/loom:0.5.3", "size": 1_200_000_000i64},
+                {"name": "ghcr.io/aaen-studios/loom:latest", "size": 0},
+                {"name": "localhost/loom-computer:0123456789ab", "size": 2_400_000_000i64}
+            ],
+            "downloads": [{"version": "0.6.0", "size": 15_000_000}, {"version": "unfinished", "size": 1_000_000}],
+            "disk_free": 38_000_000_000i64, "disk_total": 150_000_000_000i64}));
+        let s = m.space.clone().unwrap();
+        assert!(!m.space_busy);
+        assert_eq!(s.total(), 3_616_000_000);
+        let (server, here) = s.lines();
+        assert_eq!(
+            server,
+            vec![
+                ("loom 0.5.3, latest".to_string(), 1_200_000_000),
+                ("Old computer image".to_string(), 2_400_000_000)
+            ]
+        );
+        assert_eq!(here, vec![("Old app updates (2)".to_string(), 16_000_000)]);
+        assert_eq!(size_text(s.total()), "3.6 GB");
+        assert_eq!(size_text(s.disk_free.unwrap()), "38.0 GB");
+        // Remove: what it freed stays in the popup while it's looked at again.
+        let remove = m.load_space(true);
+        assert_eq!(remove["free"], true);
+        m.take(&json!({"t": "core.space", "free": true, "images": [], "downloads": [], "freed": 3_600_000_000i64, "downloads_freed": 16_000_000}));
+        assert_eq!(m.space.as_ref().unwrap().freed, Some(3_616_000_000));
+        let again = m.fetches();
+        assert!(again
+            .iter()
+            .any(|f| f["t"] == "space" && f["free"] == false));
+        m.take(&json!({"t": "core.space", "free": false, "images": [], "downloads": [], "disk_free": 41_000_000_000i64, "disk_total": 150_000_000_000i64}));
+        assert_eq!(m.space.as_ref().unwrap().freed, Some(3_616_000_000));
+        assert_eq!(m.space.as_ref().unwrap().disk_free, Some(41_000_000_000));
     }
 }

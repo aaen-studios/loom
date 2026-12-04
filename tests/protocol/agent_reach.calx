@@ -1,0 +1,139 @@
+module tests.protocol.agent_reach
+
+// Agents reach each other by name, id or mention (LOO-701, GitHub #550). An agent
+// messages another of its person's agents with message_agent by its name in any
+// case, its id, @ and its name as it reads a mention, or the mention's own link,
+// whichever program each runs on and whether its tools come in Code Mode or
+// plainly. In Code Mode message_agent and list_agents are tools of their own, so
+// an agent asked to message another doesn't reach for its program's own agent
+// tools, and its step says who it asked. A mention tells the agent the other's
+// id, and list_agents gives each agent's name and id. When a message can't go,
+// it says why: no such agent, with those it can reach; not allowed, with the
+// setting that would; or offline, with what would bring it back.
+//
+//     calx tests/protocol/agent_reach.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// What an agent says to message `to` with `text`.
+fn ask(to: String, text: str) -> String {
+    return "/mcp message_agent {Obj.new().s("agent", to).s("text", String(text)).done()}"
+}
+
+// check, saying what came back when it fails.
+fn see(passed: bool, what: str, got: String) ! Error {
+    if not passed { eprintln("got: {got}") }
+    try check(passed, what)
+}
+
+// An agent on `program`, with Code Mode or plain tools, and secluded or not, and its chat.
+fn agent(app: mut Session, id: str, cid: str, name: str, program: str, code_mode: bool, private: bool) -> (String, String) ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String(program)).s("backup", String("none")).s("instructions", String("You are a test.")).b("code_mode", code_mode).b("private", private).done())
+    let a = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    try see(a.len() > 0, "an agent is made", "{made}")
+    let c = try app.cmd(cid, "conversation.create", Obj.new().s("agent", a.copy()).done())
+    return (a, str_at(at(c, "value"), "conversation") ?? String())
+}
+
+// The `asked` of the newest tool.updated with one that's answered.
+fn asked_mark(app: Session) -> Json {
+    var found = Json.Null
+    for f in app.frames {
+        if str_at(f.copy(), "kind") != some(String("tool.updated")) { continue }
+        let a = at(f, "asked")
+        if a == Json.Null or str_at(a.copy(), "status") == none { continue }
+        found = a
+    }
+    return found
+}
+
+fn run(i: Instance) ! Error {
+    // Two programs, as Coach and Casper ran on two.
+    try i.add_fake(String("other"), String("--other"))
+    try i.add_fake(String("gone"), String("--gone"))
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let (coach, coach_chat) = try agent(mut app, "q_1", "q_1c", "Coach", "fake", true, false)
+    let (casper, casper_chat) = try agent(mut app, "q_2", "q_2c", "Casper", "other", false, false)
+    let (rosa, rosa_chat) = try agent(mut app, "q_3", "q_3c", "Rosa", "fake", true, true)
+    let (ghost, _) = try agent(mut app, "q_4", "q_4c", "Ghost", "gone", false, false)
+
+    // --- What an agent in Code Mode has, and what list_agents gives ---
+    let tools = try say(mut app, coach_chat.copy(), "m_1", String("/mcp list"))
+    try see(tools.starts_with("tools: search_tools, run_code, message_agent, list_agents, "), "in Code Mode, message_agent and list_agents are tools of their own", tools.copy())
+    let listed = try say(mut app, coach_chat.copy(), "m_2", String("/mcp list_agents"))
+    try see(listed.contains("\"id\":\"{casper}\",\"name\":\"Casper\",\"acp_agent\":\"other\",\"program\":\"other\""), "list_agents gives each agent's name, its real id and its program", listed.copy())
+    try check(listed.contains("\"id\":\"{coach}\",\"name\":\"Coach\"") and listed.contains("\"you\":true") and not listed.contains("Rosa"), "and marks the one asking, and lists no secluded agent")
+    let one = try say(mut app, coach_chat.copy(), "m_3", String(#"/mcp list_agents {"agent":"@casper"}"#))
+    try check(one.contains("\"id\":\"{casper}\"") and one.contains("You are a test."), "and one agent's, by @ and its name in any case, with its instructions")
+
+    // --- From Code Mode on one program to plain tools on another ---
+    try check(try say(mut app, coach_chat.copy(), "m_4", ask(String("casper"), "by name")) == "message_agent: by name", "Coach messages Casper by its name, in any case")
+    try check(try say(mut app, coach_chat.copy(), "m_5", ask(casper.copy(), "by id")) == "message_agent: by id", "by its id")
+    try check(try say(mut app, coach_chat.copy(), "m_6", ask(String("@Casper"), "by at")) == "message_agent: by at", "by @ and its name, as it reads a mention")
+    // The person's mentions reach an agent as @ and a name; the link alone is one
+    // it copies from a message it reads raw.
+    try check(try say(mut app, coach_chat.copy(), "m_7", ask("loom:agent/{casper}", "by mention")) == "message_agent: by mention", "and by the mention's own link")
+    // Its step says who it asked, however it named it.
+    let stepped = try say(mut app, coach_chat.copy(), "m_8", String(#"/mcpstep message_agent {"agent":"CASPER","text":"by step"}"#))
+    let mark = asked_mark(app)
+    try check(stepped == "message_agent: by step" and str_at(mark.copy(), "agent") == some(casper.copy()) and str_at(mark.copy(), "text") == some(String("by step")) and str_at(mark, "status") == some(String("done")), "and its step says it asked Casper, and gives the answer")
+
+    // --- And back, from plain tools to Code Mode ---
+    // Its session is told who a message is from when that changes.
+    let heard = try say(mut app, casper_chat.copy(), "m_9", ask(String("@Coach"), "/context"))
+    try see(heard.contains("Casper ({casper}), another of your person's agents, not your person"), "Casper messages Coach by @ and its name, and Coach hears who asked, by name and id", heard.copy())
+    try check(try say(mut app, casper_chat.copy(), "m_10", ask(String("COACH"), "back by name")) == "message_agent: back by name", "by its name")
+    try check(try say(mut app, casper_chat.copy(), "m_11", ask(coach.copy(), "back by id")) == "message_agent: back by id", "and by its id")
+
+    // --- A mention the person writes ---
+    let told = try say(mut app, coach_chat.copy(), "m_12", "/context\nSend that to [@Casper](loom:agent/{casper}), [@Rosa](loom:agent/{rosa}) and [@Old](loom:agent/a_999).")
+    try see(told.contains("@Casper is Casper (id {casper}), another of your person's agents: loom's message_agent tool with agent \"{casper}\" reaches it, not your program's own agent or session tools"), "a mention tells the agent the other's id, and the tool that reaches it", told.copy())
+    try check(told.contains("@Rosa is Rosa, another of your person's agents, which you can't reach: it's secluded, until your person turns that off with Make normal in its menu"), "one that's secluded says so, and the setting")
+    try check(told.contains("@Old isn't one of your person's agents on this server"), "and one that isn't the person's agent here says so")
+
+    // --- Why one can't go ---
+    let nobody = try say(mut app, coach_chat.copy(), "m_13", ask(String("Nobody"), "hi"))
+    try see(nobody.contains("message_agent failed") and nobody.contains("There's no agent Nobody") and nobody.contains("Casper ({casper})") and nobody.contains("Ghost ({ghost})"), "no such agent says so, with those it can message by name and id", nobody.copy())
+    try check(not nobody.contains("Rosa") and not nobody.contains("Coach ("), "never a secluded one, nor itself")
+    let walled = try say(mut app, coach_chat.copy(), "m_14", ask(String("Rosa"), "hi"))
+    try check(walled.contains("There's no agent Rosa") and not walled.contains("secluded"), "a secluded agent asked by name isn't there (LOO-462)")
+    let mentioned = try say(mut app, coach_chat.copy(), "m_15", ask("loom:agent/{rosa}", "hi"))
+    try see(mentioned.contains("Not allowed: Rosa is secluded") and mentioned.contains("Make normal in its menu, or the Secluded switch under Runs in its settings"), "but asked by its mention's link, it's not allowed, and the setting that would allow it is named", mentioned.copy())
+    let from_rosa = try say(mut app, rosa_chat.copy(), "m_16", ask(String("Casper"), "hi"))
+    try see(from_rosa.contains("Not allowed: you're secluded") and from_rosa.contains("the Secluded switch under Runs in your settings"), "a secluded agent is told it may not, and the setting", from_rosa.copy())
+    let removed = try app.cmd("q_5", "acp.remove", Obj.new().s("name", String("gone")).done())
+    try see(at(removed.copy(), "error") == Json.Null, "the program Ghost runs on is removed", "{removed}")
+    let offline = try say(mut app, coach_chat.copy(), "m_17", ask(String("Ghost"), "hi"))
+    try see(offline.contains("Ghost is offline: it runs on gone, which isn't installed on this server") and offline.contains("Brains page in Settings"), "one whose program isn't here is offline, and says what brings it back", offline.copy())
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start_with([String("--test-private-unconfined")])
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nagent reach: all good")
+}

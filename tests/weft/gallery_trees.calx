@@ -16,9 +16,10 @@ import std.json.{Json}
 import std.json
 import std.process.{exit}
 import std.thread.{sleep}
-import shared.obj.{Obj, at, str_at}
+import std.image.{Color, Image, Kind}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, calx, fake_outside, loom}
+import tests.kit.{Instance, calx, fake_outside, loom, upload}
 
 // The game between Moss and Juniper, won down the left column, as the launch
 // video plays it.
@@ -29,10 +30,11 @@ const GALLERY: str = "design/weft/gallery"
 const LONG: u32 = 600000
 
 // The rows of the tables the gallery's live views bind: live's orders,
-// dashboard's sales and kanban's trip_tasks.
+// dashboard's sales, kanban's trip_tasks, and the groceries example's table.
 const TASKS: str = #"{"table":"trip_tasks","rows":[{"task":"Book the cabin","who":"Elliot","state":"done"},{"task":"Rent a car","who":"Ola","state":"doing"},{"task":"Buy firewood","who":"Ola","state":"todo"},{"task":"Plan the hike","who":"Kari","state":"todo"}]}"#
 const SALES: str = #"{"table":"sales","rows":[{"day":"2026-11-23","region":"EU","channel":"Web","total":41200,"refund":0},{"day":"2026-11-23","region":"US","channel":"Shop","total":28800,"refund":1200},{"day":"2026-11-24","region":"EU","channel":"Web","total":43900,"refund":0},{"day":"2026-11-24","region":"US","channel":"Web","total":30100,"refund":900},{"day":"2026-11-25","region":"EU","channel":"Shop","total":29800,"refund":0},{"day":"2026-11-25","region":"US","channel":"Web","total":23500,"refund":2800},{"day":"2026-11-26","region":"EU","channel":"Web","total":47100,"refund":0},{"day":"2026-11-26","region":"US","channel":"Shop","total":31900,"refund":0},{"day":"2026-11-27","region":"EU","channel":"Web","total":45600,"refund":600},{"day":"2026-11-27","region":"US","channel":"Web","total":36200,"refund":0}]}"#
 const ROWS: str = #"{"table":"orders","rows":[{"day":"2026-11-24","customer":"Fjellro","region":"EU","total":420,"status":"packed"},{"day":"2026-11-25","customer":"Acme","region":"US","total":990,"status":"packed"},{"day":"2026-11-26","customer":"Nord","region":"EU","total":120,"status":"new"},{"day":"2026-11-27","customer":"Brisk","region":"US","total":640,"status":"shipped"},{"day":"2026-11-28","customer":"Halden","region":"EU","total":310,"status":"new"},{"day":"2026-11-29","customer":"Vega","region":"US","total":780,"status":"shipped"}]}"#
+const GROCERIES: str = #"{"table":"groceries","rows":[{"item":"Apples","qty":6,"aisle":"Fruit","got":true},{"item":"Milk","qty":2,"aisle":"Dairy","got":false},{"item":"Sourdough","qty":1,"aisle":"Bakery","got":false},{"item":"Oats","qty":1,"aisle":"Dry goods","got":false}]}"#
 
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
     loop {
@@ -58,7 +60,7 @@ fn view_in(m: Json) -> Json {
 
 // The view in `message` as the instance keeps it once its tree or its state has
 // `what` in it, within a minute.
-fn kept_with(app: mut Session, chat: String, message: String, what: str) -> Json ! Error {
+fn kept_with(app: mut Session, chat: String, message: String, what: String) -> Json ! Error {
     var tries = 0
     loop {
         let r = try app.cmd("l", "messages.list", Obj.new().s("conversation", chat.copy()).done())
@@ -74,6 +76,69 @@ fn kept_with(app: mut Session, chat: String, message: String, what: str) -> Json
     }
 }
 
+// What the gallery's moving views change to, as their scripts draw them once pressed,
+// for recordings of their motion on the iPhone (`-weftThen`): each its state, which
+// update_view sets, how long after the one before, and what its tree or state has once
+// it's drawn. The wheel lands on curry; the cabin trip packs, empties and starts again;
+// the boarding pass turns over.
+const THEN: str = #"
+{"wheel": [[1200, {"turn": 1920, "picked": -1, "spins": 1, "spinning": true}, "\"spinning\":true"],
+           [3300, {"turn": 1920, "picked": 2, "spins": 1, "spinning": false}, "\"picked\":2"]],
+ "assemble": [[2200, {"left": ["wool socks", "headlamp", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"headlamp\""],
+              [1100, {"left": ["wool socks", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"chocolate\""],
+              [1100, {"left": ["chocolate"]}, "\"left\":[\"chocolate\"]"],
+              [1300, {"left": []}, "\"left\":[]"],
+              [1600, {"left": ["wool socks", "matches", "headlamp", "chocolate", "cards"]}, "\"left\":[\"wool socks\",\"matches\""]],
+ "tilt": [[2500, {"turns": 1}, "\"turns\":1"]]
+}
+"#
+
+// View `id` in `message` as its script draws `state`, once the instance keeps it.
+fn changed_to(app: mut Session, chat: String, cid: String, message: String, id: String, state: Json, what: String) -> Json ! Error {
+    _ = try say(mut app, chat.copy(), cid, "/mcp update_view {Obj.new().s("id", id).j("state", state).done()}")
+    return try kept_with(mut app, chat, message, what)
+}
+
+// The node in `tree` whose drop a script hears, and its handler.
+fn drop_in(tree: Json) -> (String, String)? {
+    if let h = str_at(at(tree.copy(), "drop"), "on") { return some((str_at(tree.copy(), "id") ?? String(), h)) }
+    if let Json.Array(kids) = at(tree, "c") {
+        for k in kids {
+            if let found = drop_in(k) { return some(found) }
+        }
+    }
+    return none
+}
+
+// The collage with six photos dropped on its grid, each named in the end as one of
+// the sample core's pictures (ios/Loom/Core/SampleCore.swift, `picture`), which the
+// iPhone draws in their place.
+fn collage(i: Instance, app: mut Session, chat: String, message: String, v: Json) -> Json ! Error {
+    let id = str_at(v.copy(), "id") ?? String()
+    let found = drop_in(at(v.copy(), "tree")) else { fail "the collage has no drop box: {v}" }
+    let (node, handler) = found
+    let samples = ["sample-tall", "sample-dusk", "sample-leaf", "sample-noon", "sample-rain", "sample-night"]
+    let colors = [Color.rgb(140, 190, 242), Color.rgb(217, 140, 115), Color.rgb(115, 166, 102), Color.rgb(102, 179, 255), Color.rgb(153, 166, 179), Color.rgb(38, 46, 89)]
+    var files = List<Json>()
+    var shas = List<String>()
+    for k in 0usize..6 {
+        let (status, up) = try upload(i.base.copy(), i.token.copy(), "photo.png", "image/png", Image.new(60, 60, Kind.Rgb, colors[k]).encode_png())
+        if status != 200 { fail "a photo didn't go up: {status} {up}" }
+        let sha = str_at(up.copy(), "file") ?? String()
+        shas.push(sha.copy())
+        files.push(Obj.new().s("file", sha).s("name", String("photo.png")).s("mime", String("image/png")).i("size", int_at(up.copy(), "size") ?? 0).done())
+    }
+    let event = Obj.new().s("message", message.copy()).s("view", id).s("node", node).s("handler", handler).j("value", Json.Array(files)).done()
+    let r = try app.cmd("e", "view.event", event)
+    if at(r.copy(), "error") != Json.Null { fail "the photos weren't taken: {r}" }
+    let kept = try kept_with(mut app, chat, message, "6 of 9")
+    var said = "{kept}"
+    for k in 0usize..6 {
+        said = said.replace(shas[k].copy(), String(samples[k]))
+    }
+    return try json.parse(said)
+}
+
 fn run(i: Instance, out: String) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Gallery")).s("acp_agent", String("fake")).s("instructions", String("You show views.")).done())
@@ -86,11 +151,14 @@ fn run(i: Instance, out: String) ! Error {
     _ = try say(mut app, chat.copy(), String("t_4"), "/mcp write_rows {SALES}")
     _ = try say(mut app, chat.copy(), String("t_5"), String(#"/mcp create_table {"table":"trip_tasks","description":"A trip's tasks: task, who, state."}"#))
     _ = try say(mut app, chat.copy(), String("t_6"), "/mcp write_rows {TASKS}")
+    _ = try say(mut app, chat.copy(), String("t_7"), String(#"/mcp create_table {"table":"groceries","description":"Groceries: item, qty, aisle, got."}"#))
+    _ = try say(mut app, chat.copy(), String("t_8"), "/mcp write_rows {GROCERIES}")
     var names = List<String>()
     for name in try fs.list(GALLERY) {
         if name.ends_with(".weft") { names.push(name.copy()) }
     }
     names.sort()
+    let thens = try json.parse(String(THEN))
     var views = List<Json>()
     var n = 0
     for name in names {
@@ -122,9 +190,26 @@ fn run(i: Instance, out: String) ! Error {
             let state = try json.parse(String(WON))
             _ = try say(mut app, chat.copy(), "u_{n}", "/mcp update_view {Obj.new().s("id", id.copy()).j("state", state).done()}")
             v = try kept_with(mut app, chat.copy(), message.copy(), "Moss wins")
+        } else if name == "collage.weft" {
+            v = try collage(i.copy(), mut app, chat.copy(), message.copy(), v.copy())
         }
         println("ok    {name}")
-        views.push(Obj.new().s("name", name[..name.len() - 5].copy()).j("view", v).done())
+        let short = name[..name.len() - 5].copy()
+        var entry = Obj.new().s("name", short.copy()).j("view", v)
+        if let Json.Array(steps) = thens.get(short.copy()) ?? Json.Null {
+            var then = List<Json>()
+            var k = 0
+            for step in steps {
+                k += 1
+                let Json.Array(parts) = step else continue
+                let what = parts[2].as_str() ?? String()
+                let changed = try changed_to(mut app, chat.copy(), "c_{n}_{k}", message.copy(), id.copy(), parts[1].copy(), what)
+                then.push(Obj.new().j("after", parts[0].copy()).j("state", at(changed.copy(), "state")).j("tree", at(changed, "tree")).done())
+            }
+            println("      {short} then: {then.len()}")
+            entry = entry.j("then", Json.Array(then))
+        }
+        views.push(entry.done())
     }
     app.close()
     try fs.write_text(out, json.pretty(Json.Array(views), 1))

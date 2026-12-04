@@ -1,0 +1,18 @@
+loom
+Copyright (c) 2026 Aaen Studios
+
+loom's code is under the MIT license in LICENSE.
+
+The MIT license doesn't cover loom's name, logo, app icons or marketing
+material. They belong to Aaen Studios (Elliot Aaen), all rights reserved:
+
+- the name "loom", and the logo (the knot and the wordmark) in any form
+- design/logo/
+- site/public/'s favicons and link preview, site/og.html, and the text of
+  loom.rip's home and download pages (site/LICENSE.md)
+- media/, and everything on the repository's media branch
+- design/explorations/logo.html
+
+TRADEMARKS.md says how they can be used.
+
+Files from other projects keep their own licenses, listed beside them.

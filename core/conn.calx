@@ -35,10 +35,11 @@ import core.login.{Kind, Outcome, Pending, address, request_body}
 import core.link
 import core.relay
 import core.pushbox
-import core.update.{Updater}
+import core.update.{Updater, downloads_json, remove_downloads}
 import core.updates.{Hub}
 import shared.release.{newer}
 import shared.stop.{Stop}
+import shared.open as opening
 import core.device.{Device}
 import core.voice.{Voice}
 import core.live.{Live}
@@ -61,6 +62,8 @@ const MAKING: str = "core.conversation:"
 // The ids of the commands the core sends about its instance's updates.
 const UPDATES: str = "core.updates:"
 const UPDATING: str = "core.update:"
+// The id of the instance.space the core sends for the app's `space`.
+const SPACING: str = "core.space:"
 // The id of the messages.list the core sends for a conversation's older messages,
 // before the conversation's id, and how many it asks for at a time.
 const FILLING: str = "core.fill:"
@@ -198,6 +201,7 @@ pub struct Conn {
     transfers: List<Transfer>
     pub updater: Updater?    // looks for new releases of the app; none in tests and dev builds
     pub tz: String?          // the system's time zone, an IANA name, as the app found it
+    pub locale: String?      // the language the person writes in, BCP 47, as the app found it
     pub weft: i64            // the newest Weft its app draws views in, which hello says; 0 for an app that draws none
     pub wakers_to: Sender<Waker>?    // where the loop's Waker goes, for the app's sends to wake it
     net: Net?             // what the loop waits on, once the app has its Waker
@@ -222,6 +226,7 @@ pub struct Conn {
     why: String           // and why not, when it can't
     update: Json          // its update under way, as instance.update last said it
     asked: bool           // instance.updates was asked on this connection
+    spacing: List<(String, Json)>    // instance.space asks sent for the app's `space`, by their id, with what the core said of this app's own downloads
     restarting: Instant?  // when the instance said it was restarting for an update
     pub hub: Hub?         // what's behind across the app, in the first core (core/updates.calx)
     emojis: emoji.Table   // the built-in emoji, for the composer's shortcodes and the picker
@@ -283,6 +288,7 @@ impl Conn {
             transfers: List<Transfer>(),
             updater: none,
             tz: none,
+            locale: none,
             weft: 0,
             wakers_to: none,
             net: none,
@@ -302,6 +308,7 @@ impl Conn {
             me: String(),
             latest: String(),
             local: false,
+            spacing: List<(String, Json)>(),
             may: false,
             can: true,
             why: String(),
@@ -465,6 +472,8 @@ impl Conn {
 
     fn tell_state(mut self, retry_ms: u64, why: String) {
         var o = Obj.new().s("t", String("core.conn")).s("state", String(self.state.name())).maybe("server", self.server.copy())
+        // Which instance it is, as links that open a chat name it (shared/open.calx).
+        if let key = self.known("instance_key") { o = o.s("instance", opening.instance_print(key)) }
         if retry_ms > 0 { o = o.i("retry_ms", i64.wrap(retry_ms)) }
         if why.len() > 0 { o = o.s("why", why) }
         self.tell(o.done())
@@ -536,7 +545,7 @@ impl Conn {
         // A connection that died without a close, as a sleeping laptop's does, ends
         // after 45 s with nothing from the instance, and the core reconnects.
         let ws = open(url, ping_interval_ms: APP_QUIET_MS, ping_timeout_ms: APP_WAIT_MS)
-        var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).done())
+        var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).maybe("locale", self.locale.copy()).done())
         // It passes view.frame on to the app, which applies it (protocol.md, "Views").
         if self.weft > 0 { said = said.i("weft", self.weft).b("view_frames", true) }
         let hello = said.done()
@@ -895,7 +904,15 @@ impl Conn {
         var body = String()
         var agent_id = String()
         var tag = String()
+        // What pressing it opens besides its chat: a view's reminder's view, in
+        // its reply, or the app it's of.
+        var opens = Obj.new()
         if kind == "notify" {
+            for k in ["message", "view", "app"] {
+                if let v = str_at(e.copy(), k) {
+                    if v.len() > 0 { opens = opens.s(k, v) }
+                }
+            }
             agent_id = str_at(e.copy(), "agent") ?? String()
             n.about = str_at(e.copy(), "about") ?? String()
             n.conversation = str_at(e.copy(), "conversation") ?? String()
@@ -956,7 +973,9 @@ impl Conn {
             self.shown.push(Shown { tag: tag.copy(), conversation: n.conversation.copy(), at: if kind == "approval.needed" { 0 } else { n.at } })
             if self.shown.len() > notices.MOST { _ = self.shown.remove(0) }
         }
-        self.tell(Obj.new().s("t", String("core.notify")).s("title", title).s("body", emoji.as_names(body)).s("agent", agent_id).s("conversation", n.conversation.copy()).s("kind", kind).s("tag", tag).s("sound", sound).j("volume", volume).done())
+        var told = Obj.new().s("t", String("core.notify")).s("title", title).s("body", emoji.as_names(body)).s("agent", agent_id).s("conversation", n.conversation.copy()).s("kind", kind).s("tag", tag).s("sound", sound).j("volume", volume)
+        for (k, v) in opens.m { told.m.insert(k.copy(), v.copy()) }
+        self.tell(told.done())
         return true
     }
 
@@ -1224,9 +1243,10 @@ impl Conn {
             if let id = str_at(f, "id") { self.forget_command(id) }
             // A send the instance can't take, ever: it leaves the outbox. So does
             // a form's answer it refused, which the card says why of, an answer to a
-            // card or a view it refused, and a reply to a message that's gone.
+            // card or a view it refused, a form with fields that aren't right, and a reply
+            // to a message that's gone.
             let code = str_at(f.copy(), "code") ?? String()
-            if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" {
+            if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" or code == "invalid" {
                 if let cid = str_at(f, "ref") {
                     match self.cache.sent(cid) {
                         ok => {},
@@ -1242,6 +1262,10 @@ impl Conn {
             }
             if id.starts_with(UPDATES) or id.starts_with(UPDATING) {
                 self.update_answer(id.starts_with(UPDATES), f)
+                return
+            }
+            if id.starts_with(SPACING) {
+                self.space_answer(id, f)
                 return
             }
             if id.starts_with(FILLING) {
@@ -1538,6 +1562,10 @@ impl Conn {
         if t == "send" {
             self.send(m)
             self.own_sound("sent", true)
+            return true
+        }
+        if t == "space" {
+            self.space(str_at(m.copy(), "id"), bool_at(m, "free") ?? false)
             return true
         }
         if t == "update.check" {
@@ -2167,6 +2195,49 @@ impl Conn {
             self.update = v
         }
         self.tell_server()
+    }
+
+    // --- Room on the disk (PLAN.md, "Room on the disk") ---
+
+    /// The app's `space`: what this app's old downloads are (the core with the updater
+    /// alone has any) and what the instance's old images are, or with `free`, their
+    /// removal. The app hears `core.space` once the instance has said.
+    fn space(mut self, id: String?, free: bool) {
+        var frame = Obj.new().s("t", String("core.space")).maybe("id", id).b("free", free)
+        var downloads = List<Json>()
+        var total: i64 = 0
+        var freed: i64 = 0
+        if let u = self.updater {
+            let gone = u.downloads()
+            downloads = downloads_json(gone.copy())
+            for d in gone.copy() { total += d.size }
+            if free {
+                let (_, f) = remove_downloads(gone)
+                freed = f
+            }
+        }
+        frame = frame.j("downloads", Json.Array(downloads)).i("downloads_total", total)
+        if free { frame = frame.i("downloads_freed", freed) }
+        let cmd_id = "{SPACING}{self.random.below(1000000000)}"
+        let cmd = Obj.new().s("t", String("cmd")).s("id", cmd_id.copy()).s("name", String("instance.space")).j("args", Obj.new().b("free", free).done()).done()
+        if self.state == State.Live and self.put("{cmd}") {
+            self.spacing.push((cmd_id, frame.done()))
+            return
+        }
+        self.tell(frame.s("images_error", String("The server isn't connected, so its images can't be looked at.")).done())
+    }
+
+    /// The instance's answer to a `space`'s instance.space: its images join what the core
+    /// said of the app's downloads. One this person may not ask has none.
+    fn space_answer(mut self, id: String, f: Json) {
+        let k = self.spacing.position(|s| s.0 == id) else return
+        let (_, said) = self.spacing.remove(k)
+        let e = at(f.copy(), "error")
+        var extra = at(f, "value")
+        if e != Json.Null {
+            extra = if str_at(e.copy(), "code") == some(String("not_allowed")) { Obj.new().done() } else { Obj.new().s("images_error", str_at(e, "message") ?? String()).done() }
+        }
+        self.tell(merge(said, extra))
     }
 
     /// Tells the app what's behind across it, when that changed: the first core alone.

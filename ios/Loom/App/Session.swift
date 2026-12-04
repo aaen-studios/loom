@@ -44,9 +44,9 @@ final class Session {
     }
 
     /// The core's config (core/README.md, "Config"): its cache in the app's own folder, and
-    /// the phone's time zone, which the core gives the instance in `hello`.
+    /// the phone's time zone and language, which the core gives the instance in `hello`.
     private static func config() -> JSON {
-        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "weft": JSON(Weft.version)]
+        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "locale": JSON(Locale.current.identifier(.bcp47)), "weft": JSON(Weft.version)]
         if let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
             config["server"] = JSON(server)
         }
@@ -118,9 +118,12 @@ final class Session {
                 if ["failed", "no_engine"].contains(f["state"].text) { endMic() }
             case "core.live":
                 model.take(f)
-                if f["stop"].bool == true { Speaker.stop() }
-                if let file = f["play"]["file"].string { Speaker.play(file) }
+                if f["stop"].bool == true {
+                    Speaker.stop()
+                    liveMicOn?.hush()
+                }
                 liveMic()
+                if let file = f["play"]["file"].string { liveSpeak(file) }
             case "welcome":
                 model.take(f)
                 registerPush()
@@ -132,6 +135,7 @@ final class Session {
             model.toSignIn = nil
             openSignIn(s.url, server: s.server)
         }
+        viewsGiven()
         #if DEBUG
         fromLaunch()
         #endif
@@ -464,7 +468,9 @@ final class Session {
         liveMic()
     }
 
-    /// The mic records while live mode is on and not muted, as the core last said.
+    /// The mic records while live mode is on and not muted, as the core last said. A
+    /// piece of speech playing goes on where it is from the speaker's player to the mic's
+    /// engine as the mic starts, and back as it stops.
     private func liveMic() {
         let live = model.liveMode
         if live.on && !live.muted {
@@ -474,17 +480,34 @@ final class Session {
             guard liveMicOn == nil, !sample, AVAudioApplication.shared.recordPermission == .granted else { return }
             let core = self.core
             let m = Mic { frame in core?.send(frame) }
-            guard m.start() else {
+            guard m.start(live: true) else {
                 model.notice = "The mic didn't start."
                 send(model.liveEnd())
                 Speaker.stop()
                 return
             }
             liveMicOn = m
+            if let p = live.playing, let at = p.offset(.now) {
+                Speaker.stop()
+                _ = m.play(p.file, from: at)
+            }
         } else {
-            liveMicOn?.stop(keep: live.on)
+            guard let m = liveMicOn else {
+                if !live.on && mic == nil { Mic.release() }
+                return
+            }
+            m.stop(keep: live.on)
             liveMicOn = nil
+            if live.on, let p = live.playing, let at = p.offset(.now) { Speaker.play(p.file, from: at) }
             if !live.on && mic == nil { Mic.release() }
         }
+    }
+
+    /// A piece of live mode's speech: through the mic's engine while it records, so its
+    /// echo is taken out of what the mic hears, and from the speaker's player while it's
+    /// muted.
+    private func liveSpeak(_ file: String) {
+        Speaker.stop()
+        if liveMicOn?.play(file) != true { Speaker.play(file) }
     }
 }

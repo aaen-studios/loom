@@ -4,7 +4,7 @@ module shared.weft.css
 // (docs/weft-spec.md, "Styles in CSS"), so pasted HTML keeps its look.
 import std.json.{Json}
 import shared.obj.{Obj}
-import shared.weft.classes.{Flat, num, css_px, css_tracks}
+import shared.weft.classes.{Flat, num, css_px, css_tracks, easing}
 import shared.weft.colors.{css_color, css_gradient}
 
 fn set(f: mut Flat, key: str, v: own Json) {
@@ -43,6 +43,98 @@ fn words(v: String) -> List<String> {
     }
     if cur.len() > 0 { out.push(cur) }
     return out
+}
+
+// A CSS time, `200ms` or `0.2s`, in milliseconds.
+fn time_ms(v: String) -> f64? {
+    let t = v.trim()
+    if t.ends_with("ms") { return f64.parse(t.trim_suffix("ms")) }
+    if t.ends_with("s") { return f64.parse(t.trim_suffix("s")).map(|n| n * 1000.0) }
+    return none
+}
+
+fn add(list: mut List<Json>, p: str) {
+    if not list.contains(Json.Str(String(p))) { list.push(Json.Str(String(p))) }
+}
+
+// `transition: transform 3s cubic-bezier(.15,.85,.25,1)`, each part's property
+// as the tree groups them, with the first's time, easing and delay.
+fn transition(f: mut Flat, v: String) -> bool {
+    var props = List<Json>()
+    var timed = false
+    for part in commas(v) {
+        var times = 0
+        for w in words(part) {
+            if let ms = time_ms(w.copy()) {
+                if not timed { set(mut f, if times == 0 { "trms" } else { "trdelay" }, num(ms)) }
+                times += 1
+            } else if let e = easing(w.copy()) {
+                if not timed { set(mut f, "trease", e) }
+            } else if w == "all" {
+                for p in ["colors", "opacity", "transform", "size"] {
+                    add(mut props, p)
+                }
+            } else if " color background background-color border-color fill stroke box-shadow outline-color ".contains(" {w} ") {
+                add(mut props, "colors")
+            } else if w == "opacity" {
+                add(mut props, "opacity")
+            } else if w == "transform" or w == "translate" or w == "rotate" or w == "scale" {
+                add(mut props, "transform")
+            } else if " width height ".contains(" {w} ") {
+                add(mut props, "size")
+            } else if w == "none" {
+                return true
+            } else {
+                return false
+            }
+        }
+        if times > 0 { timed = true }
+    }
+    if props.len() == 0 {
+        props = [Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))]
+    }
+    set(mut f, "trprops", Json.Array(props))
+    return true
+}
+
+// `animation: breathe 3s ease-in-out 200ms infinite alternate`, one of the
+// view's keyframes or loom's own, as `animate-[…]` gives it.
+fn animation(f: mut Flat, v: String) -> bool {
+    var a = Obj.new().i("ms", 1000).s("ease", String("in-out")).i("iter", 1)
+    var times = 0
+    var named = false
+    // Whether it says more than `none` and how it fills or plays, which need a name.
+    var more = false
+    for w in words(v) {
+        if let ms = time_ms(w.copy()) {
+            a = a.j(if times == 0 { "ms" } else { "delay" }, num(ms))
+            times += 1
+            more = true
+        } else if w == "infinite" {
+            a = a.s("iter", String("inf"))
+            more = true
+        } else if let n = f64.parse(w.copy()) {
+            a = a.j("iter", num(n))
+            more = true
+        } else if let e = easing(w.copy()) {
+            a = a.j("ease", e)
+            more = true
+        } else if " normal reverse alternate alternate-reverse ".contains(" {w} ") {
+            a = a.s("dir", w.copy())
+            more = true
+        } else if " none forwards backwards both running paused ".contains(" {w} ") {
+            continue
+        } else if not named {
+            a = a.s("name", w.copy())
+            named = true
+        } else {
+            return false
+        }
+    }
+    // `animation: none` is fine, and plays nothing.
+    if not named { return not more }
+    set(mut f, "anim", a.done())
+    return true
 }
 
 // Splits at commas outside brackets.
@@ -356,8 +448,16 @@ fn declaration(f: mut Flat, prop: String, v: String) -> bool {
         set(mut f, "backface", Json.Bool(value == "visible"))
         return true
     }
-    if p == "transition" {
-        set(mut f, "trprops", Json.Array([Json.Str(String("colors")), Json.Str(String("opacity")), Json.Str(String("transform"))]))
+    if p == "transition" { return transition(mut f, value) }
+    if p == "animation" { return animation(mut f, value) }
+    if p == "animation-delay" {
+        let ms = time_ms(value.copy()) else return false
+        set(mut f, "animdelay", num(ms))
+        return true
+    }
+    if p == "animation-direction" {
+        if not " normal reverse alternate alternate-reverse ".contains(" {value} ") { return false }
+        set(mut f, "animdir", Json.Str(value.copy()))
         return true
     }
     if p == "font-size" {

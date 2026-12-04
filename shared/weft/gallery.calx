@@ -2,88 +2,148 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "aurora budget calculator calendar canvas clock compare confetti countdown dashboard diagram drum-machine exchange-rates form-card form gallery game heatmap html kanban life line-chart live noughts-agents packing-list pipeline pixel-art receipt recipe report services snow stat stats-row support-dashboard theme tilt timeline weather-live weather week-report"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp services snow stat stats-row support-dashboard theme ticket tilt timeline todo-sort trip-dates video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
-    if name == "aurora" {
-        return some(##"
-<view title="Northern lights">
+    if name == "assemble" {
+        return some(#"
+<view title="Cabin trip" width="fit">
 <script>
-  const W = 640, H = 320, HORIZON = 228
-  // The same stars each time: a small hash of their number.
-  const rand = (n: number) => {
-    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
-    return x - Math.floor(x)
-  }
-  const curtains = [
-    { color: "mint", base: 150, amp: 26, len: 92, phase: 0 },
-    { color: "teal", base: 120, amp: 20, len: 70, phase: 1.7 },
-    { color: "lavender", base: 96, amp: 16, len: 54, phase: 3.1 },
-  ]
-  const ridges = [
-    "M0 228 L40 196 L82 210 L130 168 L176 200 L214 182 L250 214 L300 228 Z",
-    "M330 228 L380 206 L428 176 L470 190 L520 150 L566 188 L604 176 L640 198 L640 228 Z",
-  ]
+  const ALL = ["wool socks", "matches", "headlamp", "chocolate", "cards"]
+  export const state = { left: [...ALL] }
 
-  type Curtain = (typeof curtains)[number]
-  // A curtain's foot, its height there, and how it fades out towards the sides.
-  const foot = (c: Curtain, ci: number, x: number) => c.base + c.amp * Math.sin(x / 70 + c.phase) + 10 * Math.sin(x / 23 + ci)
-  const height = (c: Curtain, x: number) => c.len * (0.55 + 0.45 * Math.sin(x / 41 + c.phase) ** 2) * Math.min(1, Math.min(x, W - x) / 90)
-
-  // The band from a curtain's foot up `part` of its height.
-  function band(c: Curtain, ci: number, part: number) {
-    const xs: number[] = []
-    for (let x = 0; x <= W; x += 16) xs.push(x)
-    const low = xs.map((x) => `${x} ${foot(c, ci, x).toFixed(1)}`)
-    const high = xs.reverse().map((x) => `${x} ${(foot(c, ci, x) - part * height(c, x)).toFixed(1)}`)
-    return `M${low.join(" L")} L${high.join(" L")} Z`
+  export function pack(item: string) {
+    state.left = state.left.filter((t) => t !== item)
   }
 
-  // The curtains: bands that brighten towards their foot, and thin rays.
-  function lights(g, rays: boolean) {
-    curtains.forEach((c, ci) => {
-      g.fill(c.color)
-      for (const [part, a] of [[1, 0.2], [0.6, 0.25], [0.25, 0.35]]) g.alpha(a).path(band(c, ci, part))
-      if (!rays) return
-      const xywh: number[] = []
-      for (let x = 0; x <= W; x += 3) {
-        const h = height(c, x)
-        if (h > 1) xywh.push(x - 0.8, foot(c, ci, x) - h, 1.6, h)
-      }
-      g.alpha(0.4).rects(xywh)
-    })
-  }
-
-  function sky(g) {
-    g.fill({ linear: [0, 0, 0, H], stops: [[0, "#04060c"], [1, "#0c1a2a"]] }).rect(0, 0, W, H)
-    const stars: number[] = [], shine: string[] = []
-    for (let i = 0; i < 70; i++) {
-      stars.push(rand(i) * W, rand(i + 99) * (HORIZON - 40), 0.5 + rand(i + 7) * 1.1)
-      const a = Math.round(255 * (0.3 + 0.7 * Math.abs(Math.sin(i))))
-      shine.push("#e9ecff" + a.toString(16).padStart(2, "0"))
-    }
-    g.dots(stars, shine)
-    g.group({ blur: 3, blend: "screen" }, (l) => lights(l, true))
-    g.alpha(1).fill("#060a12").rect(0, HORIZON, W, H - HORIZON)
-    // The lights again in the water, faint.
-    g.save().translate(0, 2 * HORIZON).scale(1, -1)
-    g.group({ alpha: 0.22, blur: 3, blend: "screen" }, (l) => lights(l, false))
-    g.restore()
-    for (const d of ridges) g.alpha(1).fill("#02040a").path(d)
-    g.save().translate(0, 2 * HORIZON).scale(1, -1)
-    for (const d of ridges) g.alpha(0.6).fill("#03060d").path(d)
-    g.restore()
-    for (let i = 0; i < 9; i++) {
-      const x = 40 + i * 66 + 8 * Math.sin(i)
-      g.alpha(1).stroke("#1b2a3d", 1).line(x, 244 + i * 7, x + 40, 244 + i * 7)
-    }
+  export function again() {
+    state.left = [...ALL]
   }
 
   export default function View() {
-    return <canvas class="w-full rounded-card" viewBox="0 0 640 320" draw={sky} />
+    return (
+      <col class="w-[340px] min-h-[290px] p-[22px] rounded-2xl bg-raised border-[1.5px] border-line stagger-70">
+        <text class="mb-3.5 text-[20px] font-semibold animate-in fade-in slide-in-from-bottom-2 blur-in">cabin trip</text>
+        {state.left.map((t) => (
+          <row key={t} onClick={() => pack(t)} title="Packed" class="layout h-10 items-center gap-3 text-xl animate-in fade-in slide-in-from-bottom-2 blur-in animate-out fade-out zoom-out-95 slide-out-to-right-4">
+            <box class="size-5 rounded-[6px] border-2 border-line-strong" />
+            <text>{t}</text>
+          </row>
+        ))}
+        {state.left.length === 0 && (
+          <button key="again" variant="secondary" class="self-start animate-in fade-in zoom-in-95" onClick={again}>Pack again</button>
+        )}
+      </col>
+    )
   }
 </script>
+</view>
+"#)
+    }
+    if name == "aurora" {
+        return some(##"
+<view title="Northern lights" keyframes={{
+  "sway-0": {"100%": {"d": "M0 183 C5 181 21 175 32 171 C43 167 53 163 64 161 C75 160 85 163 96 163 C107 163 117 164 128 160 C139 157 149 148 160 141 C171 135 181 124 192 121 C203 117 213 117 224 119 C235 121 245 128 256 132 C267 135 277 138 288 138 C299 139 309 135 320 136 C331 136 341 137 352 141 C363 146 373 156 384 163 C395 170 405 179 416 181 C427 184 437 181 448 179 C459 176 469 169 480 166 C491 163 501 163 512 163 C523 163 533 167 544 166 C555 165 565 161 576 156 C587 150 597 139 608 133 C619 126 635 120 640 118 L640 118 C635 117 619 117 608 114 C597 112 587 109 576 102 C565 96 555 75 544 74 C533 73 523 88 512 95 C501 102 491 114 480 115 C469 117 459 109 448 104 C437 100 427 91 416 89 C405 88 395 94 384 94 C373 95 363 96 352 91 C341 85 331 69 320 62 C309 55 299 46 288 47 C277 47 267 59 256 62 C245 66 235 71 224 68 C213 66 203 51 192 48 C181 45 171 42 160 49 C149 56 139 80 128 90 C117 101 107 109 96 112 C85 116 75 106 64 110 C53 114 43 126 32 138 C21 151 5 176 0 183 Z"}},
+  "rays-0": {"100%": {"d": "M80 124 C87 125 107 129 120 126 C133 122 147 112 160 105 C173 97 187 84 200 81 C213 78 227 85 240 88 C253 91 267 99 280 101 C293 103 307 97 320 99 C333 100 347 103 360 109 C373 115 387 131 400 137 C413 143 427 146 440 144 C453 143 467 132 480 129 C493 126 507 127 520 127 C533 126 553 126 560 126"}},
+  "sway-1": {"100%": {"d": "M0 124 C5 127 21 138 32 142 C43 147 53 150 64 149 C75 148 85 141 96 137 C107 132 117 125 128 123 C139 121 149 123 160 123 C171 123 181 127 192 125 C203 124 213 118 224 113 C235 108 245 98 256 95 C267 91 277 90 288 92 C299 94 309 102 320 107 C331 111 341 116 352 117 C363 119 373 115 384 115 C395 115 405 113 416 115 C427 118 437 125 448 131 C459 136 469 145 480 148 C491 150 501 148 512 146 C523 143 533 134 544 130 C555 127 565 124 576 123 C587 122 597 127 608 127 C619 127 635 124 640 123 L640 123 C635 122 619 119 608 113 C597 107 587 97 576 88 C565 79 555 62 544 61 C533 61 523 78 512 86 C501 94 491 109 480 108 C469 107 459 93 448 82 C437 72 427 51 416 46 C405 42 395 49 384 55 C373 60 363 77 352 78 C341 78 331 68 320 59 C309 50 299 28 288 23 C277 19 267 26 256 34 C245 42 235 66 224 73 C213 80 203 81 192 78 C181 75 171 57 160 55 C149 52 139 55 128 62 C117 69 107 87 96 97 C85 106 75 112 64 116 C53 120 43 117 32 118 C21 119 5 123 0 124 Z"}},
+  "rays-1": {"100%": {"d": "M80 117 C87 114 107 101 120 97 C133 94 147 95 160 95 C173 95 187 99 200 96 C213 92 227 81 240 75 C253 70 267 62 280 63 C293 63 307 74 320 79 C333 83 347 89 360 90 C373 91 387 84 400 85 C413 87 427 92 440 98 C453 103 467 117 480 120 C493 122 507 118 520 114 C533 110 553 100 560 97"}},
+  "sway-2": {"100%": {"d": "M0 70 C5 71 21 74 32 78 C43 81 53 90 64 94 C75 97 85 98 96 98 C107 97 117 92 128 92 C139 92 149 93 160 96 C171 100 181 109 192 113 C203 117 213 122 224 122 C235 121 245 115 256 111 C267 107 277 99 288 97 C299 94 309 95 320 96 C331 97 341 102 352 101 C363 101 373 97 384 93 C395 89 405 79 416 76 C427 72 437 70 448 71 C459 73 469 80 480 85 C491 89 501 95 512 96 C523 98 533 95 544 94 C555 93 565 89 576 90 C587 92 597 98 608 102 C619 107 635 116 640 119 L640 119 C635 114 619 102 608 92 C597 82 587 69 576 60 C565 52 555 41 544 40 C533 39 523 52 512 55 C501 57 491 59 480 55 C469 51 459 35 448 29 C437 24 427 18 416 22 C405 25 395 42 384 51 C373 59 363 71 352 71 C341 72 331 60 320 55 C309 50 299 40 288 43 C277 45 267 60 256 68 C245 77 235 91 224 92 C213 93 203 81 192 72 C181 64 171 46 160 42 C149 38 139 45 128 49 C117 53 107 65 96 68 C85 70 75 66 64 65 C53 63 43 58 32 58 C21 59 5 68 0 70 Z"}},
+  "rays-2": {"100%": {"d": "M80 76 C87 75 107 72 120 72 C133 71 147 71 160 75 C173 79 187 92 200 95 C213 99 227 100 240 97 C253 94 267 81 280 78 C293 74 307 74 320 75 C333 75 347 81 360 79 C373 77 387 68 400 62 C413 57 427 48 440 49 C453 49 467 58 480 63 C493 67 507 74 520 75 C533 76 553 70 560 69"}},
+  "twinkle": {"0%": {"opacity": 1}, "50%": {"opacity": 0.3}, "100%": {"opacity": 1}}
+}}>
+  <svg viewBox="0 0 640 320" class="w-full rounded-card">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#04060c" /><stop offset="1" stop-color="#0c1a2a" /></linearGradient>
+      <linearGradient id="c0" gradientUnits="userSpaceOnUse" x1="0" y1="32" x2="0" y2="186"><stop offset="0" stop-color="#74d6a600" /><stop offset="0.75" stop-color="#74d6a6b3" /><stop offset="1" stop-color="#74d6a640" /></linearGradient>
+      <linearGradient id="c1" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="150"><stop offset="0" stop-color="#6fd4c800" /><stop offset="0.75" stop-color="#6fd4c8b3" /><stop offset="1" stop-color="#6fd4c840" /></linearGradient>
+      <linearGradient id="c2" gradientUnits="userSpaceOnUse" x1="0" y1="26" x2="0" y2="122"><stop offset="0" stop-color="#b49cff00" /><stop offset="0.75" stop-color="#b49cffb3" /><stop offset="1" stop-color="#b49cff40" /></linearGradient>
+      <filter id="glow"><feGaussianBlur stdDeviation="2.2" /></filter>
+      <g id="lights" filter="url(#glow)" class="mix-blend-screen">
+        <path class="animate-[sway-0_9s_ease-in-out_infinite_alternate]" d="M0 150 C5 154 21 167 32 171 C43 175 53 175 64 174 C75 173 85 168 96 167 C107 166 117 167 128 169 C139 170 149 176 160 176 C171 176 181 174 192 169 C203 164 213 152 224 145 C235 138 245 130 256 127 C267 124 277 127 288 128 C299 129 309 134 320 134 C331 134 341 131 352 129 C363 127 373 122 384 123 C395 124 405 128 416 134 C427 140 437 152 448 159 C459 165 469 171 480 173 C491 175 501 171 512 170 C523 168 533 165 544 166 C555 167 565 171 576 173 C587 175 597 179 608 177 C619 175 635 164 640 162 L640 162 C635 160 619 159 608 150 C597 142 587 117 576 108 C565 99 555 96 544 98 C533 100 523 119 512 119 C501 119 491 107 480 99 C469 90 459 73 448 67 C437 62 427 65 416 66 C405 67 395 74 384 72 C373 71 363 61 352 56 C341 51 331 42 320 42 C309 43 299 53 288 59 C277 64 267 74 256 77 C245 79 235 73 224 73 C213 73 203 71 192 77 C181 82 171 99 160 106 C149 112 139 120 128 118 C117 116 107 97 96 95 C85 93 75 100 64 109 C53 117 43 139 32 146 C21 153 5 149 0 150 Z" fill="url(#c0)" />
+        <path class="animate-[rays-0_9s_ease-in-out_infinite_alternate]" d="M80 134 C87 133 107 129 120 130 C133 131 147 140 160 139 C173 139 187 134 200 127 C213 120 227 104 240 97 C253 91 267 90 280 90 C293 90 307 97 320 97 C333 97 347 91 360 90 C373 89 387 85 400 89 C413 94 427 108 440 116 C453 124 467 134 480 136 C493 139 507 132 520 131 C533 130 553 132 560 132" fill="none" stroke="url(#c0)" stroke-width="74" stroke-dasharray="1 2.2" opacity="0.8" />
+        <path class="animate-[sway-1_11s_ease-in-out_infinite_alternate]" d="M0 148 C5 147 21 148 32 143 C43 139 53 129 64 124 C75 119 85 114 96 112 C107 111 117 115 128 115 C139 116 149 117 160 115 C171 113 181 106 192 101 C203 97 213 91 224 91 C235 90 245 95 256 100 C267 105 277 115 288 119 C299 124 309 126 320 127 C331 128 341 123 352 123 C363 123 373 123 384 127 C395 130 405 138 416 142 C427 146 437 150 448 149 C459 148 469 142 480 136 C491 131 501 122 512 118 C523 115 533 114 544 114 C555 114 565 119 576 118 C587 118 597 115 608 111 C619 107 635 98 640 95 L640 95 C635 94 619 92 608 91 C597 91 587 96 576 91 C565 86 555 69 544 62 C533 55 523 45 512 49 C501 52 491 70 480 80 C469 91 459 109 448 111 C437 112 427 99 416 90 C405 81 395 61 384 57 C373 53 363 61 352 66 C341 72 331 88 320 88 C309 88 299 77 288 68 C277 58 267 36 256 30 C245 24 235 28 224 33 C213 39 203 58 192 63 C181 68 171 67 160 64 C149 61 139 47 128 46 C117 44 107 46 96 55 C85 63 75 85 64 96 C53 108 43 117 32 126 C21 134 5 144 0 148 Z" fill="url(#c1)" />
+        <path class="animate-[rays-1_11s_ease-in-out_infinite_alternate]" d="M80 88 C87 88 107 86 120 86 C133 86 147 90 160 87 C173 84 187 73 200 70 C213 66 227 62 240 65 C253 68 267 81 280 87 C293 92 307 98 320 99 C333 100 347 93 360 95 C373 96 387 101 400 106 C413 110 427 121 440 121 C453 122 467 114 480 108 C493 103 507 91 520 88 C533 85 553 89 560 89" fill="none" stroke="url(#c1)" stroke-width="56" stroke-dasharray="1 2.2" opacity="0.8" />
+        <path class="animate-[sway-2_13s_ease-in-out_infinite_alternate]" d="M0 106 C5 103 21 92 32 87 C43 82 53 75 64 74 C75 72 85 77 96 79 C107 82 117 89 128 90 C139 91 149 89 160 88 C171 87 181 81 192 81 C203 81 213 84 224 89 C235 93 245 104 256 109 C267 114 277 118 288 118 C299 118 309 112 320 110 C331 107 341 102 352 101 C363 101 373 105 384 106 C395 108 405 113 416 111 C427 110 437 105 448 100 C459 94 469 84 480 80 C491 76 501 74 512 75 C523 76 533 83 544 85 C555 88 565 91 576 90 C587 90 597 85 608 83 C619 82 635 81 640 81 L640 81 C635 79 619 72 608 67 C597 62 587 56 576 52 C565 49 555 47 544 46 C533 45 523 47 512 45 C501 43 491 35 480 36 C469 36 459 40 448 46 C437 52 427 67 416 72 C405 77 395 79 384 76 C373 74 363 61 352 57 C341 54 331 52 320 56 C309 59 299 75 288 78 C277 82 267 84 256 79 C245 73 235 54 224 45 C213 37 203 27 192 27 C181 28 171 42 160 48 C149 53 139 62 128 60 C117 58 107 40 96 36 C85 32 75 29 64 35 C53 41 43 61 32 73 C21 84 5 100 0 106 Z" fill="url(#c2)" />
+        <path class="animate-[rays-2_13s_ease-in-out_infinite_alternate]" d="M80 53 C87 55 107 64 120 67 C133 69 147 68 160 66 C173 65 187 58 200 60 C213 61 227 71 240 77 C253 83 267 94 280 96 C293 98 307 91 320 88 C333 85 347 80 360 80 C373 80 387 88 400 89 C413 89 427 88 440 83 C453 78 467 63 480 59 C493 54 507 54 520 55 C533 57 553 66 560 68" fill="none" stroke="url(#c2)" stroke-width="43" stroke-dasharray="1 2.2" opacity="0.8" />
+      </g>
+    </defs>
+    <rect width="640" height="320" fill="url(#sky)" />
+    <g fill="#e9ecff" class="animate-[twinkle_2.6s_ease-in-out_infinite]">
+        <circle cx="524" cy="43" r="2" />
+        <circle cx="403" cy="139" r="1" />
+        <circle cx="628" cy="75" r="2" />
+        <circle cx="607" cy="142" r="1" />
+        <circle cx="132" cy="16" r="1" />
+        <circle cx="531" cy="28" r="1" />
+        <circle cx="605" cy="99" r="1" />
+        <circle cx="68" cy="148" r="1" />
+        <circle cx="146" cy="11" r="1" />
+        <circle cx="314" cy="71" r="1" />
+        <circle cx="186" cy="88" r="1" />
+        <circle cx="230" cy="88" r="1" />
+        <circle cx="633" cy="171" r="1" />
+        <circle cx="567" cy="39" r="1" />
+        <circle cx="186" cy="147" r="1" />
+        <circle cx="467" cy="23" r="1" />
+    </g>
+    <g fill="#e9ecff" class="animate-[twinkle_3.8s_ease-in-out_infinite]">
+        <circle cx="67" cy="170" r="1" />
+        <circle cx="498" cy="17" r="1" />
+        <circle cx="587" cy="62" r="1" />
+        <circle cx="480" cy="104" r="1" />
+        <circle cx="599" cy="20" r="1" />
+        <circle cx="111" cy="101" r="1" />
+        <circle cx="127" cy="51" r="1" />
+        <circle cx="252" cy="7" r="1" />
+        <circle cx="341" cy="70" r="1" />
+        <circle cx="35" cy="162" r="1" />
+        <circle cx="405" cy="154" r="1" />
+        <circle cx="477" cy="32" r="1" />
+        <circle cx="33" cy="58" r="1" />
+        <circle cx="83" cy="2" r="1" />
+        <circle cx="355" cy="62" r="1" />
+        <circle cx="409" cy="166" r="1" />
+    </g>
+    <g fill="#e9ecff" class="animate-[twinkle_5.2s_ease-in-out_infinite]">
+        <circle cx="512" cy="25" r="2" />
+        <circle cx="360" cy="114" r="1" />
+        <circle cx="526" cy="60" r="1" />
+        <circle cx="416" cy="55" r="2" />
+        <circle cx="77" cy="165" r="1" />
+        <circle cx="43" cy="92" r="1" />
+        <circle cx="466" cy="72" r="1" />
+        <circle cx="545" cy="157" r="1" />
+        <circle cx="373" cy="72" r="1" />
+        <circle cx="36" cy="154" r="2" />
+        <circle cx="26" cy="186" r="1" />
+        <circle cx="25" cy="151" r="1" />
+        <circle cx="196" cy="53" r="1" />
+        <circle cx="361" cy="104" r="1" />
+        <circle cx="303" cy="100" r="1" />
+        <circle cx="290" cy="3" r="2" />
+    </g>
+    <use href="#lights" />
+    <rect y="228" width="640" height="92" fill="#060a12" />
+    <g transform="translate(0 456) scale(1 -1)" opacity="0.22"><use href="#lights" /></g>
+    <path d="M0 228 L40 196 L82 210 L130 168 L176 200 L214 182 L250 214 L300 228 Z" fill="#02040a" />
+    <path d="M330 228 L380 206 L428 176 L470 190 L520 150 L566 188 L604 176 L640 198 L640 228 Z" fill="#02040a" />
+    <g transform="translate(0 456) scale(1 -1)" opacity="0.6">
+      <path d="M0 228 L40 196 L82 210 L130 168 L176 200 L214 182 L250 214 L300 228 Z" fill="#03060d" />
+      <path d="M330 228 L380 206 L428 176 L470 190 L520 150 L566 188 L604 176 L640 198 L640 228 Z" fill="#03060d" />
+    </g>
+    <g stroke="#1b2a3d" stroke-width="1">
+      <line x1="40" y1="244" x2="80" y2="244" />
+      <line x1="113" y1="251" x2="153" y2="251" />
+      <line x1="179" y1="258" x2="219" y2="258" />
+      <line x1="239" y1="265" x2="279" y2="265" />
+      <line x1="298" y1="272" x2="338" y2="272" />
+      <line x1="362" y1="279" x2="402" y2="279" />
+      <line x1="434" y1="286" x2="474" y2="286" />
+      <line x1="507" y1="293" x2="547" y2="293" />
+      <line x1="576" y1="300" x2="616" y2="300" />
+    </g>
+  </svg>
 </view>
 "##)
     }
@@ -198,6 +258,52 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "collage" {
+        return some(#"
+<view title="Collage" width="fit" actions="export">
+<script>
+  type Photo = { file: string, name: string, w?: number, h?: number }
+  export const state = { photos: [] as Photo[], saved: "" }
+
+  // Photos picked or dropped fill the grid in order, the newest nine kept.
+  function add(files: Photo[]) {
+    state.photos = [...state.photos, ...files].slice(-9)
+    state.saved = ""
+  }
+
+  async function save() {
+    const f = await act("export", { node: "grid", name: "Collage" })
+    state.saved = f.name
+  }
+
+  export default function View() {
+    const cells = Array.from({ length: 9 }, (_, i) => state.photos[i])
+    return (
+      <col class="w-[320px] gap-3 p-4 rounded-2xl border border-line bg-raised">
+        <row class="items-center gap-2">
+          <h3 class="text-[15px] font-semibold">Collage</h3>
+          <spacer />
+          <text class="text-xs text-ink-3 tabular-nums">{state.photos.length} of 9</text>
+        </row>
+        <box id="grid" drop accept="image/*" onDrop={add} class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-raised-2">
+          {cells.map((p) => p
+            ? <img src={"loom:file/" + p.file} alt={p.name} fit="cover" class="w-full aspect-square rounded-md" />
+            : <box class="w-full aspect-square rounded-md bg-bg" />)}
+        </box>
+        <input type="file" accept="image/*" multiple onPick={add} />
+        <row class="gap-2 items-center">
+          <button variant="ghost" disabled={state.photos.length === 0} onClick={() => { state.photos = []; state.saved = "" }}>Clear</button>
+          <spacer />
+          {state.saved && <text class="text-xs text-ink-3">Saved {state.saved}</text>}
+          <button disabled={state.photos.length === 0} onClick={save}>Export</button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
     if name == "compare" {
         return some(#"
 <view title="Cabins near Voss">
@@ -251,6 +357,26 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "cube" {
+        return some(#"
+<view title="Cube" width="fit" keyframes={{"tumble": {"from": {"rx": 0}, "to": {"rx": 360}}, "turn": {"from": {"ry": 0}, "to": {"ry": 360}}}}>
+  <box class="w-[280px] h-[260px] rounded-2xl border border-line bg-raised">
+    <svg viewBox="-140 -130 280 260" class="w-full h-full perspective-[240px]" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <g class="animate-[tumble_11s_linear_infinite]">
+        <g class="animate-[turn_7s_linear_infinite]">
+          <rect x="-60" y="-60" width="120" height="120" class="translate-z-[60px]" />
+          <rect x="-60" y="-60" width="120" height="120" class="-translate-z-[60px]" />
+          <g class="rotate-y-90">
+            <rect x="-60" y="-60" width="120" height="120" class="translate-z-[60px]" />
+            <rect x="-60" y="-60" width="120" height="120" class="-translate-z-[60px]" />
+          </g>
+        </g>
+      </g>
+    </svg>
+  </box>
+</view>
+"#)
+    }
     if name == "dashboard" {
         return some(#"
 <view title="Sales" actions="agent">
@@ -296,6 +422,82 @@ pub fn source(name: String) -> str? {
       <text x="442" y="58" class="fill-ink-3" font-size="11">ACP prompt</text>
     </g>
   </svg>
+</view>
+"#)
+    }
+    if name == "dictionary" {
+        return some(#"
+<view title="dictionary" actions="fetch">
+<script>
+  type Sense = { part: string; defs: string[] }
+  export const state = {
+    typed: "",
+    word: "loom",
+    said: "/luːm/",
+    senses: [
+      { part: "noun", defs: ["A frame or machine for weaving thread into cloth."] },
+      { part: "verb", defs: ["To appear as a large, unclear shape, often a threatening one.", "To seem about to happen."] },
+    ] as Sense[],
+    note: "",
+    busy: false,
+  }
+
+  // The Free Dictionary API, once the person has said yes to its host for this
+  // view's agent, on the tab under the view.
+  async function look() {
+    const word = state.typed.trim().toLowerCase()
+    if (!word || state.busy) return
+    state.busy = true
+    state.note = ""
+    try {
+      const found = await act("fetch", `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`)
+      const first = found[0]
+      state.word = first.word
+      state.said = first.phonetic ?? (first.phonetics ?? []).map((p: { text?: string }) => p.text).find(Boolean) ?? ""
+      state.senses = first.meanings.slice(0, 3).map((m: { partOfSpeech: string; definitions: { definition: string }[] }) => ({
+        part: m.partOfSpeech,
+        defs: m.definitions.slice(0, 2).map((d) => d.definition),
+      }))
+      state.typed = ""
+    } catch (e) {
+      const why = (e as Error).message
+      state.note = why.includes("404") ? `No definitions for “${word}”.` : why
+    }
+    state.busy = false
+  }
+
+  export default function View() {
+    return (
+      <col class="p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]">
+        <row class="items-center mb-3.5">
+          <text class="text-lg font-semibold tracking-tight">dictionary</text>
+          <box class="flex-1" />
+          <text class="font-mono text-[13px] text-ink-2">english</text>
+        </row>
+        <row class="gap-2 mb-4">
+          <input class="flex-1" placeholder="A word" value={state.typed} onInput={(v) => (state.typed = v)} onKeyDown={(k) => { if (k.key === "Enter") look() }} />
+          <button variant="primary" onClick={look}>{state.busy ? "Looking…" : "Look up"}</button>
+        </row>
+        {state.note ? <text class="text-sm text-ink-2 mb-3">{state.note}</text> : null}
+        <row class="items-end gap-2.5 mb-3.5">
+          <text class="text-[32px] leading-none font-semibold tracking-tight">{state.word}</text>
+          <text class="font-mono text-sm text-ink-2">{state.said}</text>
+        </row>
+        {state.senses.map((s) => (
+          <col class="gap-1 mb-3">
+            <text class="text-[13px] italic text-apricot">{s.part}</text>
+            {s.defs.map((d, i) => (
+              <row class="gap-2.5">
+                <text class="font-mono text-[13px] text-ink-3 tabular-nums">{i + 1}</text>
+                <text class="text-sm flex-1 min-w-0">{d}</text>
+              </row>
+            ))}
+          </col>
+        ))}
+      </col>
+    )
+  }
+</script>
 </view>
 "#)
     }
@@ -443,6 +645,14 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "groceries" {
+        return some(#"
+<view title="Groceries">
+  <data name="items" table="groceries" write />
+  <table data="items" columns="item qty aisle got" edit options={{"aisle": ["Fruit", "Dairy", "Bakery", "Dry goods"]}} add="Add an item" delete />
+</view>
+"#)
+    }
     if name == "heatmap" {
         return some(#"
 <view title="Commits, last 8 weeks">
@@ -581,6 +791,38 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "logo" {
+        return some(#"
+<view title="loom" width="fit" keyframes={{
+  "rise": {"0%": {"draw": 0}, "50%": {"draw": 1}},
+  "fall": {"0%": {"draw": 0}, "50%": {"draw": 0}, "100%": {"draw": 1}},
+  "gap": {"0%": {"draw": 0}, "68%": {"draw": 0}, "78%": {"draw": 1}},
+  "thread": {"0%": {"stroke": "periwinkle"}, "20%": {"stroke": "mint"}, "40%": {"stroke": "apricot"}, "60%": {"stroke": "pink"}, "80%": {"stroke": "sky"}, "100%": {"stroke": "periwinkle"}}
+}}>
+  <box class="w-[260px] h-[260px] rounded-2xl border border-line bg-raised flex items-center justify-center">
+    <svg viewBox="0 0 32 32" class="size-40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <g class="animate-[thread_6s_linear_infinite]">
+        <path class="animate-[rise_2.4s_linear]" d="M3 24.5 H12 C 19 24.5, 22 18.5, 22 14 C 22 9.5, 19 7, 16 7 C 13 7, 10 9.5, 10 14" />
+      </g>
+      <path class="animate-[gap_2.4s_linear]" stroke="var(--raised)" stroke-width="5.6" stroke-linecap="butt" d="M13.67 22.24 C 14.8 23.3, 16.3 24.1, 18.14 24.34" />
+      <g class="animate-[thread_6s_linear_infinite]">
+        <path class="animate-[fall_2.4s_linear]" d="M10 14 C 10 19, 13.5 24.5, 20 24.5 H29" />
+      </g>
+    </svg>
+  </box>
+</view>
+"#)
+    }
+    if name == "music-box" {
+        return some(#"
+<view title="Music box">
+  <card class="gap-3">
+    <text class="font-semibold">Music box</text>
+    <audio src="loom:file/03231ab305a6af1ec5c92d4675c75a8fc2b955d9f0f75879c1ad518f8ae0d469" />
+  </card>
+</view>
+"#)
+    }
     if name == "noughts-agents" {
         return some(#"
 <view title="Moss vs Juniper" agents="Juniper" actions="agent" width="fit">
@@ -613,10 +855,14 @@ pub fn source(name: String) -> str? {
   function Cell(props: { i: number }) {
     const m = state.board[props.i]
     const lit = state.line.includes(props.i)
+    // Every cell has its drawing, so each keeps its place as marks come, and a mark
+    // draws itself in once.
     return (
       <box class={`size-[92px] rounded-[10px] items-center justify-center ${lit ? "bg-active" : "bg-raised-2"}`}>
-        {m === "X" && <svg viewBox="0 0 54 54" class="size-14"><path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint" stroke-width="7" stroke-linecap="round" /></svg>}
-        {m === "O" && <svg viewBox="0 0 54 54" class="size-14"><circle cx="27" cy="27" r="17" fill="none" class="stroke-sky" stroke-width="7" /></svg>}
+        <svg viewBox="0 0 54 54" class="size-14">
+          {m === "X" && <path d="M10 10L44 44M44 10L10 44" fill="none" class="stroke-mint animate-draw" stroke-width="7" stroke-linecap="round" />}
+          {m === "O" && <circle cx="27" cy="27" r="17" fill="none" class="stroke-sky animate-draw" stroke-width="7" stroke-linecap="round" />}
+        </svg>
       </box>
     )
   }
@@ -642,6 +888,54 @@ pub fn source(name: String) -> str? {
 </script>
 </view>
 "#)
+    }
+    if name == "orbit" {
+        return some(##"
+<view title="Orbit" width="fit">
+  <box class="w-[340px] h-[300px] rounded-2xl overflow-hidden bg-[#06070c]">
+    <svg viewBox="0 0 340 300" class="w-full h-full">
+      <g fill="#e9ecff">
+        <circle cx="24" cy="31" r="1.1" opacity="0.6" />
+        <circle cx="78" cy="252" r="0.8" opacity="0.4" />
+        <circle cx="301" cy="44" r="1.4" opacity="0.7" />
+        <circle cx="318" cy="210" r="0.9" opacity="0.35" />
+        <circle cx="52" cy="141" r="0.7" opacity="0.5" />
+        <circle cx="262" cy="276" r="1.2" opacity="0.45" />
+        <circle cx="141" cy="18" r="0.9" opacity="0.55" />
+        <circle cx="210" cy="64" r="0.6" opacity="0.3" />
+        <circle cx="12" cy="214" r="1.3" opacity="0.5" />
+        <circle cx="330" cy="132" r="0.7" opacity="0.6" />
+        <circle cx="190" cy="288" r="0.8" opacity="0.35" />
+        <circle cx="98" cy="72" r="1" opacity="0.4" />
+      </g>
+      <circle cx="170" cy="150" r="24" fill="var(--gold)" opacity="0.18" />
+      <circle cx="170" cy="150" r="13" fill="var(--gold)" />
+      <g transform="translate(170 150) scale(1 0.92)" stroke-width="1.2">
+        <g class="animate-[spin_4.8s_linear_infinite]">
+          <circle r="42" fill="none" stroke="#2a2f45" />
+          <circle cx="38.7" cy="16.4" r="5" fill="var(--coral)" />
+        </g>
+        <g class="animate-[spin_9.8s_linear_infinite]">
+          <circle r="68" fill="none" stroke="#2a2f45" />
+          <circle cx="-34.4" cy="58.7" r="7" fill="var(--sky)" />
+          <g class="animate-[spin_1.6s_linear_infinite]">
+            <circle cx="-34.4" cy="58.7" r="13" fill="none" />
+            <circle cx="-21.4" cy="58.7" r="2" fill="#c9cdd8" />
+          </g>
+        </g>
+        <g class="animate-[spin_16.4s_linear_infinite]">
+          <circle r="96" fill="none" stroke="#2a2f45" />
+          <circle cx="-62.8" cy="-72.7" r="6" fill="var(--mint)" />
+        </g>
+        <g class="animate-[spin_24s_linear_infinite]">
+          <circle r="124" fill="none" stroke="#2a2f45" />
+          <circle cx="68.8" cy="-103.2" r="9" fill="var(--lavender)" />
+        </g>
+      </g>
+    </svg>
+  </box>
+</view>
+"##)
     }
     if name == "packing-list" {
         return some(#"
@@ -728,6 +1022,255 @@ pub fn source(name: String) -> str? {
 </view>
 "##)
     }
+    if name == "platformer" {
+        return some(#########"
+<view title="Lantern run">
+<script>
+  // The art, each 16 pixels a tile: the hero's frames (standing, two running, jumping),
+  // and eight tiles (ground, earth, stone, a plank, a crystal, a mushroom, grass and
+  // the lantern).
+  const HERO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAQCAYAAACm53kpAAABPklEQVR42s2WIQ7CMBSGu2ZHgAMgCY4EAYZpboBFkSDgAEgOgCFBYeEEaBQINJnEAwfAlbyFJaR53V773sJ+xbr/6/+XbO0iVUN1WonBxm/3k3jfqIoCHB7Yywq39ZeGPAc1P5IuwOGLWIk5MDaSLCDJx905yvdGa9H82GV0FVBqrSji8DYLi74eF8pH1HxNLcAJ9+VtcRdflB9XUSCUh0ezv0xMY/NG779m26CToCgf3QQbm2lwAQ7P2UOGx4PJM3zya7MJUliJOWxW+xYAD3bOcnlQenuU8i5PaL6WKiDBcxWSr1VNBI/lZN8s9YFH8pNYSxX41wK4+ehGshs/g8rbLPjta8opguWHsJR89A9I2oPs9yk9ZwA2RuEo91wLyf1UJrQ7+iEERsqYy2OHfK+N8tBvns8rg3Vw9QJ9AO1MWYjZMu/sAAAAAElFTkSuQmCC"
+  const TILES = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAC9UlEQVR42u1ZT2sTQRR/G5ZeleJB8NCIIEoU60EPlWIvepIQL0L24q1iFA9ePHgW9CYiCfYDpCDinwVBBKElGiUqVlQUUSyGigeJ6BdY83Y7y+xk3u7szDabFH+w2dk387Lze+/Nm5eMdfmN44EBpho/yL49M3Pwqb0UkX1d68GuHZPh88PeNJjgy+sVI30bP969XIX9h4qRDpksTi6DSB7Bk0c4zilSv9m8ndh/6+wkmMBGQjwx9sxkCJmcyaZgIpSL3k0CRkinuxY7ppvQj1j5/BOmd2/XGlc48SoggHcWzthmF6yHOT8OLyTPZJR3ecPIIIsQHVDkzzR6ieOshfk5j5p0Gm/q6v8tnSP7Wq1nMDt7JLb/2NaOkfFsasLi5GUJLY5wWn1dNJ5MGOmHBkjyFj95mXdN9XXx4duSVdoZRDG2VXT48QVY944Iat0C4V0T/awMoTOWzAHDgmkd8ODOdcu4DuAhC0+VgkZXn9/nVfZ9sb9vAMjUADJSKgWNrr64z3czqAvSwM8BcetVBab6ecI3AOVN1eRmqp+7ASikCf2N0B+6AdJ6R/SwqX7uBjCt5fP6LfAfBrBgk4KVuwxUpWirfEmaMnNUyL93SxHZvjJ4Mh523JecXLwfPFQr3rgZwUexGtxXF8kh0m2QkT9/YIv/jG0xpDYLBgzAk7/59k8o33ahPn5GQM/HeB/EJEiRR7SeB3+X/bpRU8oJqkloo2CUBEXyOi++Vq5H5Jfc2lATKr7HOX7Yf2fzcYd8Z0FUuletDAxS9T6SR+J4Ha3tjfQx+agto4EcIBohLXmG5frHsM0bY9SMIF0CPtH+1se2QdV13w9zeYcL4wn0lK63UO/39xf+lZfHMQewPEAh9ucwej2vAkg8szQ9w9QygC7Q40+Xr4bP2E6KAhnB8sKMx/r4o7ksjWFDxmCTO/3oYniIipOv3C1CBRzvysEmGVFI2J1vW4ww6rvQBr4tGsMUI1Hf84TFOwiHsfw9zpji2qdqgX+O0dxeX7MQiQAAAABJRU5ErkJggg=="
+  const T = 16, COLS = 20, ROWS = 12
+  // A character a tile: # ground, x earth, B stone, = a plank you jump up through,
+  // * a crystal, m a mushroom, "," grass, L the lantern.
+  const LEVEL = [
+    "....................",
+    "....................",
+    "....................",
+    "...........*........",
+    "..........===.......",
+    ".......*........*..L",
+    "......===......BBBBB",
+    "...*...........BBBBB",
+    "..===..........BBBBB",
+    ".,..m.......,..BBBBB",
+    "########..##########",
+    "xxxxxxxx..xxxxxxxxxx",
+  ]
+  const TILE: Record<string, number> = { "#": 0, x: 1, B: 2, "=": 3, m: 5, ",": 6, L: 7 }
+  const cells = LEVEL.flatMap((row) => [...row].map((c) => TILE[c] ?? -1))
+  const places = (c: string) => LEVEL.flatMap((row, y) => [...row].flatMap((k, x) => (k === c ? [[x * T, y * T]] : [])))
+  const CRYSTALS = places("*")
+  const [LX, LY] = places("L")[0]
+  const START = { x: T, y: 9 * T }
+
+  export const state = { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [] as number[], lit: false }
+  const held = { left: false, right: false, jump: false }
+
+  const solid = (cx: number, cy: number) => cx < 0 || cx >= COLS || (cy >= 0 && cy < ROWS && "#xB".includes(LEVEL[cy][cx]))
+  const plank = (cx: number, cy: number) => cy >= 0 && cy < ROWS && LEVEL[cy][cx] === "="
+  // The hero's body inside its frame.
+  const BOX = { x: 3, y: 2, w: 10, h: 14 }
+
+  function step(dt: number) {
+    const s = state
+    const dir = (held.right ? 1 : 0) - (held.left ? 1 : 0)
+    if (dir) s.facing = dir
+    s.vx = dir * 90
+    if (held.jump && s.ground) s.vy = -290
+    s.vy = Math.min(s.vy + 900 * dt, 400)
+    // Across, then down, each stopped by what's solid.
+    let nx = s.x + s.vx * dt
+    const top = Math.floor((s.y + BOX.y) / T), bottom = Math.floor((s.y + BOX.y + BOX.h - 1) / T)
+    for (let cy = top; cy <= bottom; cy++) {
+      if (s.vx > 0 && solid(Math.floor((nx + BOX.x + BOX.w) / T), cy)) nx = Math.floor((nx + BOX.x + BOX.w) / T) * T - BOX.x - BOX.w
+      if (s.vx < 0 && solid(Math.floor((nx + BOX.x) / T), cy)) nx = (Math.floor((nx + BOX.x) / T) + 1) * T - BOX.x
+    }
+    s.x = nx
+    let ny = s.y + s.vy * dt
+    const left = Math.floor((s.x + BOX.x) / T), right = Math.floor((s.x + BOX.x + BOX.w - 1) / T)
+    s.ground = false
+    if (s.vy > 0) {
+      const feet = s.y + BOX.y + BOX.h, cy = Math.floor((ny + BOX.y + BOX.h) / T)
+      for (let cx = left; cx <= right; cx++) {
+        // A plank holds only what comes down on it from above.
+        if (solid(cx, cy) || (plank(cx, cy) && feet <= cy * T + 1)) {
+          ny = cy * T - BOX.y - BOX.h
+          s.vy = 0
+          s.ground = true
+          break
+        }
+      }
+    } else if (s.vy < 0) {
+      const cy = Math.floor((ny + BOX.y) / T)
+      for (let cx = left; cx <= right; cx++) {
+        if (solid(cx, cy)) {
+          ny = (cy + 1) * T - BOX.y
+          s.vy = 0
+          break
+        }
+      }
+    }
+    s.y = ny
+    // Down the pit: back to the start.
+    if (s.y > ROWS * T) Object.assign(s, { x: START.x, y: START.y, vx: 0, vy: 0 })
+    const [hx, hy] = [s.x + 8, s.y + 9]
+    CRYSTALS.forEach(([x, y], i) => {
+      if (!s.got.includes(i) && Math.abs(x + 8 - hx) < 10 && Math.abs(y + 8 - hy) < 12) s.got = [...s.got, i]
+    })
+    if (Math.abs(LX + 8 - hx) < 10 && Math.abs(LY + 8 - hy) < 14) {
+      s.lit = true
+      s.vx = 0
+    }
+  }
+
+  // It moves only while a key is held or the hero is in the air, in steps of a 60th of
+  // a second at most, however far apart the frames come.
+  let last = 0
+  function frame(t: number) {
+    let dt = last ? Math.min((t - last) / 1000, 0.25) : 0
+    last = t
+    while (dt > 0 && !state.lit && (held.left || held.right || held.jump || !state.ground || state.vx)) {
+      step(Math.min(dt, 1 / 60))
+      dt -= 1 / 60
+    }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  const KEYS: Record<string, "left" | "right" | "jump"> = { ArrowLeft: "left", a: "left", ArrowRight: "right", d: "right", " ": "jump", ArrowUp: "jump", w: "jump" }
+  const key = (down: boolean) => (e: { key: string }) => {
+    const k = KEYS[e.key]
+    if (k) held[k] = down
+  }
+  const hold = (k: "left" | "right" | "jump", down: boolean) => () => {
+    held[k] = down
+  }
+
+  // A press that slides off its button lets go too.
+  const leave = (k: "left" | "right" | "jump") => (p: unknown) => {
+    if (!p) held[k] = false
+  }
+
+  function again() {
+    Object.assign(state, { x: START.x, y: START.y, vx: 0, vy: 0, ground: true, facing: 1, got: [], lit: false })
+  }
+
+  function draw(g: any) {
+    const s = state
+    g.fill({ linear: [0, 0, 0, 192], stops: [[0, "#232a4a"], [1, "#5d547e"]] }).rect(0, 0, 320, 192)
+    g.fill("#f4ead0").circle(262, 34, 11)
+    g.dots([24, 20, 1, 70, 42, 0.8, 120, 16, 1.2, 168, 36, 0.8, 212, 14, 1, 300, 62, 0.8, 40, 70, 0.8], { fill: "#f4ead0" })
+    g.fill("#30385c").path("M0 150 C40 110 80 112 120 140 C160 112 210 104 250 136 C280 118 300 120 320 128 L320 192 L0 192 Z")
+    g.tiles(TILES, { tw: T, th: T, w: 320, h: 192, cols: COLS, rows: ROWS, cells })
+    CRYSTALS.forEach(([x, y], i) => {
+      if (!s.got.includes(i)) g.image(TILES, x, y, T, T, { sx: 0, sy: T, sw: T, sh: T, smooth: false })
+    })
+    if (s.lit) g.group({ blend: "screen" }, (l: any) => l.fill({ radial: [LX + 8, LY + 4, 48], stops: [[0, "#ffd36b"], [1, "transparent"]] }).circle(LX + 8, LY + 4, 48))
+    const pose = !s.ground ? 3 : s.vx ? 1 + (Math.floor(s.x / 6) % 2) : 0
+    g.image(HERO, Math.round(s.x), Math.round(s.y), T, T, { sx: pose * T, sy: 0, sw: T, sh: T, flip: s.facing < 0 ? "x" : "none", smooth: false })
+  }
+
+  export default function View() {
+    return (
+      <col class="w-full max-w-[512px] gap-3 p-4 rounded-2xl bg-raised border border-line" onKeyDown={key(true)} onKeyUp={key(false)}>
+        <row class="items-center gap-2">
+          <h3 class="text-[15px] font-semibold">Lantern run</h3>
+          <spacer />
+          <text class="text-xs text-ink-3 tabular-nums">{state.got.length} of {CRYSTALS.length} crystals</text>
+        </row>
+        <canvas viewBox="0 0 320 192" class="w-full rounded-xl" draw={draw} />
+        {state.lit
+          ? <row class="items-center gap-2">
+              <text class="text-sm">The lantern is lit</text>
+              <spacer />
+              <button variant="secondary" onClick={again}>Play again</button>
+            </row>
+          : <row class="items-center gap-2">
+              <button variant="secondary" onPointerDown={hold("left", true)} onPointerUp={hold("left", false)} onHover={leave("left")}><icon name="arrow-left" /></button>
+              <button variant="secondary" onPointerDown={hold("right", true)} onPointerUp={hold("right", false)} onHover={leave("right")}><icon name="arrow-right" /></button>
+              <spacer />
+              <text class="text-xs text-ink-3">Arrows to run, Space to jump</text>
+              <button variant="secondary" onPointerDown={hold("jump", true)} onPointerUp={hold("jump", false)} onHover={leave("jump")}><icon name="arrow-up" /></button>
+            </row>}
+      </col>
+    )
+  }
+</script>
+</view>
+"#########)
+    }
+    if name == "pomodoro" {
+        return some(#"
+<view title="pomodoro" actions="remind">
+<script>
+  const FOCUS = 25 * 60000
+  const BREAK = 5 * 60000
+  const ROUNDS = 4
+  export const state = { phase: "idle", round: 1, ends: 0, now: Date.now(), plan: false }
+  setInterval(() => (state.now = Date.now()), 1000)
+  // What's still set, as the view starts: one stopped from its menu is gone.
+  act("reminders").then((all: { id: string }[]) => {
+    state.plan = all.some((r) => r.id === "plan")
+    if (state.phase === "focus" && !all.some((r) => r.id === "round")) state.phase = "idle"
+  })
+
+  const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+
+  async function focus() {
+    // A notification when the round's done, though the view isn't on screen.
+    const r = await act("remind", { in: "25m", text: "Time for a break", id: "round" })
+    Object.assign(state, { phase: "focus", ends: r.at })
+  }
+
+  async function stop() {
+    await act("unremind", "round")
+    Object.assign(state, { phase: "idle", ends: 0 })
+  }
+
+  async function plan() {
+    if (state.plan) await act("unremind", "plan")
+    else await act("remind", { every: "weekday", at: "09:00", text: "Plan the day", id: "plan" })
+    state.plan = !state.plan
+  }
+
+  // The round came to its end: a break, and the next round after it.
+  export function onReminder(r: { id: string; at: number }) {
+    if (r.id !== "round") return
+    Object.assign(state, { phase: "break", ends: r.at + BREAK, round: state.round % ROUNDS + 1 })
+  }
+
+  export default function View() {
+    const left = Math.max(0, state.ends - state.now)
+    const shown = state.phase === "idle" ? FOCUS : left
+    const mm = String(Math.floor(shown / 60000)).padStart(2, "0")
+    const ss = String(Math.floor(shown / 1000) % 60).padStart(2, "0")
+    const line = state.phase === "focus" ? `Focus. A break at ${clock(state.ends)}.` : state.phase === "break" ? (left > 0 ? `A break until ${clock(state.ends)}.` : "The break's over.") : "25 minutes of focus, then 5 off."
+    const done = state.phase === "focus" ? 1 - left / FOCUS : 0
+    return (
+      <col class="p-4 sm:p-[22px] rounded-[14px] bg-raised border border-line w-full max-w-[380px]">
+        <row class="items-center mb-3.5">
+          <text class="text-lg font-semibold tracking-tight">pomodoro</text>
+          <box class="flex-1" />
+          <text class="font-mono text-[13px] text-ink-2">round {state.round} of {ROUNDS}</text>
+        </row>
+        <text class="text-[56px] leading-none font-semibold tracking-tighter tabular-nums">{mm}:{ss}</text>
+        <text class="text-sm text-ink-2 mt-1.5 mb-3.5">{line}</text>
+        <row class="gap-1.5 mb-4">
+          {Array.from({ length: ROUNDS }, (_, i) => (
+            <box class="flex-1 h-1.5 rounded-full bg-raised-2 overflow-hidden">
+              <box class="h-full rounded-full bg-apricot" style={`width: ${i + 1 < state.round ? 100 : i + 1 === state.round ? Math.round(done * 100) : 0}%`} />
+            </box>
+          ))}
+        </row>
+        <row class="gap-2 items-center">
+          {state.phase === "focus"
+            ? <button variant="primary" onClick={stop}>Stop</button>
+            : <button variant="primary" onClick={focus}>{state.phase === "break" ? "Next round" : "Start"}</button>}
+          <box class="flex-1" />
+          <button variant="ghost" onClick={plan}>
+            <icon name={state.plan ? "bell-off" : "bell"} size="14" />
+            {state.plan ? "Weekdays 09:00" : "Plan at 09:00"}
+          </button>
+        </row>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
     if name == "receipt" {
         return some(#"
 <view title="Dinner at Bryggeloftet" width="fit">
@@ -760,6 +1303,81 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
+    if name == "recipes" {
+        return some(#"
+<view title="Recipes" width="fit">
+<script>
+  export const state = {
+    recipes: [
+      { id: 1, name: "Fiskesuppe", time: 45, pinned: true },
+      { id: 2, name: "Kjøttkaker", time: 60, pinned: false },
+      { id: 3, name: "Lapskaus", time: 90, pinned: false },
+      { id: 4, name: "Skillingsboller", time: 120, pinned: false },
+    ],
+    next: 5,
+    renaming: null,
+  }
+
+  function add(v) {
+    const name = String(v.name || "").trim()
+    if (!name) return
+    state.recipes.push({ id: state.next++, name, time: Number(v.time) || 30, pinned: false })
+  }
+
+  function renamed(v) {
+    const r = state.recipes.find((r) => r.id === state.renaming)
+    const name = String(v.name || "").trim()
+    if (r && name) r.name = name
+    state.renaming = null
+  }
+
+  export default function View() {
+    const shown = [...state.recipes].sort((a, b) => Number(b.pinned) - Number(a.pinned))
+    const editing = state.recipes.find((r) => r.id === state.renaming)
+    return (
+      <col class="w-[360px] gap-1 p-4 rounded-card bg-raised border border-line">
+        <row class="mb-2 justify-between">
+          <h3>Recipes</h3>
+          <button variant="secondary" sheet="add"><icon name="plus" />Add</button>
+        </row>
+        {shown.map((r) => (
+          <row key={r.id} class="h-11 gap-3 px-2 rounded-lg hover:bg-hover layout animate-in fade-in animate-out fade-out">
+            <icon name={r.pinned ? "pin" : "chef-hat"} class={r.pinned ? "text-accent" : "text-ink-3"} />
+            <col class="flex-1 min-w-0">
+              <text class="font-medium truncate">{r.name}</text>
+              <text class="text-xs text-ink-3">{r.time} min</text>
+            </col>
+            <button variant="ghost" class="size-8 px-0" aria-label={`More for ${r.name}`}>
+              <icon name="ellipsis" />
+              <menu>
+                <item icon="pencil" onClick={() => (state.renaming = r.id)}>Rename</item>
+                <item icon="pin" checked={r.pinned} onClick={() => (r.pinned = !r.pinned)}>Pinned</item>
+                <divider />
+                <item icon="trash-2" danger confirm={`Delete ${r.name}?`} onClick={() => (state.recipes = state.recipes.filter((x) => x.id !== r.id))}>Delete</item>
+              </menu>
+            </button>
+          </row>
+        ))}
+        <sheet name="add" title="New recipe">
+          <form class="gap-3" onSubmit={add}>
+            <label>Name<input name="name" placeholder="Raspeballer" /></label>
+            <label>Minutes<input name="time" type="number" value={30} /></label>
+            <button type="submit" variant="primary" class="self-end">Add</button>
+          </form>
+        </sheet>
+        <sheet title="Rename" open={editing !== undefined} onClose={() => (state.renaming = null)}>
+          <form class="gap-3" onSubmit={renamed}>
+            <input name="name" value={editing ? editing.name : ""} />
+            <button type="submit" variant="primary" class="self-end">Save</button>
+          </form>
+        </sheet>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
     if name == "report" {
         return some(#"
 <view title="Q4 review">
@@ -773,6 +1391,24 @@ pub fn source(name: String) -> str? {
       </ul>
     </tab>
   </tabs>
+</view>
+"#)
+    }
+    if name == "rsvp" {
+        return some(#"
+<view title="Dinner on Saturday">
+  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
+    <h3>Dinner on Saturday</h3>
+    <label>Email<input type="email" name="Email" placeholder="you@example.com" required /></label>
+    <label>Phone<input type="tel" name="Phone" placeholder="+47 912 34 567" /></label>
+    <label>Coming
+      <radio name="Coming" required error="Say if you're coming"><option>Yes</option><option>No</option><option>Not sure yet</option></radio>
+    </label>
+    <label>Food
+      <select name="Food" multiple><option>Vegetarian</option><option>Nut allergy</option><option>Gluten free</option></select>
+    </label>
+    <button type="submit" variant="primary" class="self-end">Send</button>
+  </form>
 </view>
 "#)
     }
@@ -885,33 +1521,85 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
-    if name == "tilt" {
-        return some(#"
-<view title="Boarding pass" width="fit">
-  <box class="w-fit p-6 perspective-near">
-    <col class="w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[-14deg] rotate-x-[6deg]">
+    if name == "ticket" {
+        return some(##"
+<view title="Concert ticket" width="fit">
+  <box class="w-fit p-8">
+    <col class="group w-[300px] gap-3 p-4 rounded-2xl bg-raised border border-line shadow-lg rotate-[-4deg] hover:scale-105 transition">
+      <box class="relative h-24 rounded-xl overflow-hidden bg-indigo-950">
+        <box class="absolute left-[96px] -top-[72px] size-[120px] rounded-3xl bg-gradient-to-br from-fuchsia-500 to-orange-400 rotate-12 group-hover:rotate-45 transition duration-500" />
+        <col class="absolute left-3 bottom-2.5">
+          <text class="text-[11px] font-semibold uppercase tracking-widest text-white/80">Grieghallen, Bergen</text>
+          <text class="text-lg font-bold text-white">Kings of Convenience</text>
+        </col>
+      </box>
+      <svg class="w-full h-10 rounded-lg" viewBox="0 0 268 40">
+        <defs>
+          <linearGradient id="sea" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#0ea5e9" />
+            <stop offset="1" stop-color="#8b5cf6" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="268" height="40" fill="#e0f2fe" />
+        <path d="M0 24 C45 8 90 40 134 22 C178 4 223 36 268 18 L268 40 L0 40 Z" fill="url(#sea)" />
+      </svg>
       <row class="justify-between items-center">
-        <text class="text-xs font-semibold tracking-widest uppercase opacity-80">Boarding pass</text>
-        <icon name="plane-takeoff" size="16" />
-      </row>
-      <row class="justify-between items-end">
         <col>
-          <text class="text-3xl font-bold tracking-tight">OSL</text>
-          <text class="text-xs opacity-80">Oslo</text>
+          <text class="text-xs text-ink-3">Sat 12 Dec, doors 19:00</text>
+          <text class="text-sm font-semibold">Row F, seat 14</text>
         </col>
-        <text class="text-lg opacity-80">→</text>
-        <col class="items-end">
-          <text class="text-3xl font-bold tracking-tight">BGO</text>
-          <text class="text-xs opacity-80">Bergen</text>
-        </col>
-      </row>
-      <row class="justify-between text-xs">
-        <col><text class="opacity-70">Seat</text><text class="font-semibold">14A</text></col>
-        <col><text class="opacity-70">Gate</text><text class="font-semibold">D7</text></col>
-        <col class="items-end"><text class="opacity-70">Boards</text><text class="font-semibold">07:40</text></col>
+        <canvas class="size-14 rounded-xl" viewBox="0 0 56 56" draw={[
+          {"op": "rect", "x": 0, "y": 0, "w": 56, "h": 56, "fill": "#fef3c7"},
+          {"op": "circle", "cx": 28, "cy": 28, "r": 17, "fill": "#f59e0b", "shadow": {"x": 0, "y": 0, "blur": 6, "color": "#f59e0b"}},
+          {"op": "text", "x": 28, "y": 28, "text": "F14", "size": 12, "fill": "#451a03", "anchor": "middle"}
+        ]} />
       </row>
     </col>
   </box>
+</view>
+"##)
+    }
+    if name == "tilt" {
+        return some(#"
+<view title="Boarding pass" width="fit" keyframes={{"tilt": {"0%": {"ry": -14, "rx": 6}, "50%": {"ry": 10, "rx": -4}, "100%": {"ry": -14, "rx": 6}}}}>
+<script>
+  export const state = { turns: 0 }
+
+  export function flip() {
+    state.turns += 1
+  }
+
+  export default function View() {
+    return (
+      <box class="w-fit p-6 perspective-near">
+        <box class="perspective-near animate-[tilt_6s_ease-in-out_infinite]">
+          <col onClick={flip} title="Turn" class={`w-[300px] gap-4 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-600 to-indigo-700 shadow-lg rotate-y-[${state.turns * 360}deg] transition-transform duration-1000 ease-spring`}>
+            <row class="justify-between items-center">
+              <text class="text-xs font-semibold tracking-widest uppercase opacity-80">Boarding pass</text>
+              <icon name="plane-takeoff" size="16" />
+            </row>
+            <row class="justify-between items-end">
+              <col>
+                <text class="text-3xl font-bold tracking-tight">OSL</text>
+                <text class="text-xs opacity-80">Oslo</text>
+              </col>
+              <text class="text-lg opacity-80">→</text>
+              <col class="items-end">
+                <text class="text-3xl font-bold tracking-tight">BGO</text>
+                <text class="text-xs opacity-80">Bergen</text>
+              </col>
+            </row>
+            <row class="justify-between text-xs">
+              <col><text class="opacity-70">Seat</text><text class="font-semibold">14A</text></col>
+              <col><text class="opacity-70">Gate</text><text class="font-semibold">D7</text></col>
+              <col class="items-end"><text class="opacity-70">Boards</text><text class="font-semibold">07:40</text></col>
+            </row>
+          </col>
+        </box>
+      </box>
+    )
+  }
+</script>
 </view>
 "#)
     }
@@ -928,8 +1616,84 @@ pub fn source(name: String) -> str? {
 </view>
 "#)
     }
-    if name == "weather-live" {
+    if name == "todo-sort" {
         return some(#"
+<view title="Before we go">
+<script>
+  export const state = {
+    todos: [
+      { id: "cabin", text: "Book the cabin", done: true },
+      { id: "food", text: "Buy groceries", done: false },
+      { id: "car", text: "Pack the car", done: false },
+      { id: "weather", text: "Check the weather", done: false },
+      { id: "tank", text: "Fill up the tank", done: false },
+    ],
+  }
+
+  const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1))
+
+  export default function View() {
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <h3>Before we go</h3>
+        <col sortable onSort={(s) => move(state.todos, s.from, s.to)} class="gap-1">
+          {state.todos.map((t, i) => (
+            <row key={t.id} class="layout h-10 gap-2.5 px-2.5 items-center rounded-lg bg-bg border border-line">
+              <text class="w-3.5 text-xs text-ink-3 tabular-nums">{i + 1}</text>
+              <input type="checkbox" value={t.done} onChange={(v) => (t.done = v)} aria-label={t.text} />
+              <text class={`flex-1 min-w-0 truncate ${t.done ? "text-ink-3 line-through" : ""}`}>{t.text}</text>
+              <icon name="grip-vertical" size="14" class="text-ink-3" />
+            </row>
+          ))}
+        </col>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
+    if name == "trip-dates" {
+        return some(#"
+<view title="Cabin stay">
+<script>
+  export const state = { stay: { from: "2026-12-19", to: "2026-12-22" }, arrive: "15:00" }
+
+  export default function View() {
+    const nights = Math.max(0, Math.round((Date.parse(state.stay.to) - Date.parse(state.stay.from)) / 86_400_000))
+    const nok = (x: number) => new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 }).format(x) + " kr"
+    return (
+      <col class="gap-3 p-4 rounded-card bg-raised">
+        <h3>Fjellro cabin</h3>
+        <label>Stay<input type="date" range value={state.stay} onInput={(v) => (state.stay = v)} /></label>
+        <label>Arriving<input type="time" step={900} value={state.arrive} onInput={(v) => (state.arrive = v)} /></label>
+        <row class="items-baseline justify-between">
+          <text class="text-ink-3">{nights} {nights === 1 ? "night" : "nights"} at {nok(1450)}</text>
+          <text class="text-2xl font-semibold tabular-nums">{nok(nights * 1450)}</text>
+        </row>
+        <button variant="primary" action="reply" value={`Book Fjellro from ${state.stay.from} to ${state.stay.to}, arriving at ${state.arrive}`}>Book {nights} {nights === 1 ? "night" : "nights"}</button>
+      </col>
+    )
+  }
+</script>
+</view>
+"#)
+    }
+    if name == "video-clip" {
+        return some(#"
+<view title="Voss, Saturday">
+  <card class="gap-3">
+    <row class="justify-between items-baseline">
+      <text class="font-semibold">Voss, Saturday</text>
+      <text class="text-xs text-ink-3">14 Feb, 22:40</text>
+    </row>
+    <video src="loom:file/5306de9f31c5d8b0aef15b78aebfb7c3dd3162c900567d890eec9fbf3b387f53" poster="loom:file/b350ef357bc30d328d2725308fda16ff9306567f1a3e69ed4b5a27b3c8b4d5f5" loop />
+  </card>
+</view>
+"#)
+    }
+    if name == "weather-live" {
+        return some(##"
 <view title="Voss" width="fit">
 <data name="wx" source="weather" place="Voss" />
 <script>
@@ -945,32 +1709,39 @@ pub fn source(name: String) -> str? {
     const snow = from < 0 ? undefined : rows[from]
     const cm = Math.round(rows.slice(from, from + 12).reduce((a, r) => a + r.snow, 0))
     const when = snow && now && snow.day !== now.day ? `${snow.day} ` : ""
+    // While it snows, snow falls behind the words, more of it the harder it snows.
+    const falling = now && now.snow > 0
     return (
-      <col class="gap-3 p-5 rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-80">
-        <row class="justify-between items-start">
-          <col>
-            <text class="text-sm opacity-80">{data.wx_place || "Voss"}{now ? ` · ${now.day}` : ""}</text>
-            <text class="text-6xl font-semibold tabular-nums">{now ? `${Math.round(now.temp)}°` : "–"}</text>
-          </col>
-          {now && <icon name={now.icon} size={44} />}
-        </row>
-        {now && <text class="text-sm">{snow ? `Snow from ${when}${two(snow.hour)}:00, about ${cm} cm.` : `Wind ${Math.round(now.wind)} m/s.`}</text>}
-        <row class="justify-between text-sm">
-          {[3, 6, 9, 12].map((k) => rows[k]).filter(Boolean).map((r) => (
-            <col class="items-center gap-1">
-              <text class="opacity-80 tabular-nums">{two(r.hour)}</text>
-              <icon name={r.icon} />
-              <text class="tabular-nums">{Math.round(r.temp)}°</text>
+      <box class="relative overflow-hidden rounded-2xl text-white bg-gradient-to-br from-sky-700 to-indigo-800 w-80">
+        {falling && <particles class="absolute inset-0"
+          emit={{ rate: Math.min(40, 10 + 10 * now.snow), x: [0, 1], y: -0.04, angle: [80, 100], speed: [45, 110], wobble: [3, 9],
+                  life: [6, 8], size: [3, 7], colors: ["white", "#ffffffb0", "#ffffff70"], fade: 0.15 }} />}
+        <col class="relative gap-3 p-5">
+          <row class="justify-between items-start">
+            <col>
+              <text class="text-sm opacity-80">{data.wx_place || "Voss"}{now ? ` · ${now.day}` : ""}</text>
+              <text class="text-6xl font-semibold tabular-nums">{now ? `${Math.round(now.temp)}°` : "–"}</text>
             </col>
-          ))}
-        </row>
-        <text class="text-xs opacity-60">{data.wx_credit}</text>
-      </col>
+            {now && <icon name={now.icon} size={44} />}
+          </row>
+          {now && <text class="text-sm">{snow ? `Snow from ${when}${two(snow.hour)}:00, about ${cm} cm.` : `Wind ${Math.round(now.wind)} m/s.`}</text>}
+          <row class="justify-between text-sm">
+            {[3, 6, 9, 12].map((k) => rows[k]).filter(Boolean).map((r) => (
+              <col class="items-center gap-1">
+                <text class="opacity-80 tabular-nums">{two(r.hour)}</text>
+                <icon name={r.icon} />
+                <text class="tabular-nums">{Math.round(r.temp)}°</text>
+              </col>
+            ))}
+          </row>
+          <text class="text-xs opacity-60">{data.wx_credit}</text>
+        </col>
+      </box>
     )
   }
 </script>
 </view>
-"#)
+"##)
     }
     if name == "weather" {
         return some(#"
@@ -1009,6 +1780,64 @@ pub fn source(name: String) -> str? {
   </Report>
 </view>
 "#)
+    }
+    if name == "wheel" {
+        return some(##"
+<view title="What's for dinner?" width="fit">
+<script>
+  const DINNERS = ["tacos", "pasta", "curry", "pizza", "soup", "sushi"]
+  const SLICES = ["apricot", "sky", "mint", "pink", "gold", "lavender"]
+  // The wheel turns about (150, 138); tacos start under the pointer at the top.
+  export const state = { turn: -120, picked: -1, spins: 0, spinning: false }
+
+  export function spin() {
+    if (state.spinning) return
+    const pick = Math.floor(Math.random() * DINNERS.length)
+    // Five turns and then as far as puts the one picked under the pointer.
+    const rest = (((-120 - pick * 60 - state.turn) % 360) + 360) % 360
+    state.turn += 1800 + rest
+    state.picked = -1
+    state.spinning = true
+    state.spins += 1
+    setTimeout(() => { state.picked = pick; state.spinning = false }, 3000)
+  }
+
+  const at = (deg: number, d: number) => {
+    const a = (deg * Math.PI) / 180
+    return [150 + Math.cos(a) * d, 138 + Math.sin(a) * d]
+  }
+
+  export default function View() {
+    return (
+      <box onClick={spin} title="Spin" class="relative w-[300px] h-[330px] rounded-2xl bg-raised border-[1.5px] border-line">
+        <box class={`absolute left-[22px] top-[10px] size-[256px] rotate-[${state.turn}deg] transition-transform duration-3000 ease-[cubic-bezier(.15,.85,.25,1)]`}>
+          <svg viewBox="22 10 256 256" class="size-[256px]">
+            {DINNERS.map((name, i) => {
+              const [x0, y0] = at(i * 60, 112)
+              const [x1, y1] = at(i * 60 + 60, 112)
+              const [tx, ty] = at(i * 60 + 30, 69)
+              return (
+                <g>
+                  <path d={`M150 138 L${x0} ${y0} A112 112 0 0 1 ${x1} ${y1} Z`} fill={`var(--${SLICES[i]})`} stroke="var(--raised)" stroke-width="3" />
+                  <text x={tx} y={ty} font-size="16" font-weight="600" fill="#0b0b0c" text-anchor="middle" dominant-baseline="central" transform={`rotate(${i * 60 + 30} ${tx} ${ty})`}>{name}</text>
+                </g>
+              )
+            })}
+          </svg>
+        </box>
+        <svg viewBox="0 0 300 270" class="absolute left-0 top-0 w-[300px] h-[270px]">
+          <circle cx="150" cy="138" r="13" fill="var(--raised)" />
+          <path d="M150 34 L139 12 H161 Z" fill="var(--ink)" stroke="var(--ink)" stroke-linejoin="round" />
+        </svg>
+        {state.picked >= 0
+          ? <text key={`dinner-${state.spins}`} class="absolute left-0 right-0 bottom-[20px] text-center text-[28px] font-semibold tracking-tight animate-pop">{DINNERS[state.picked]}</text>
+          : <text class="absolute left-0 right-0 bottom-[20px] text-center text-[28px] font-semibold tracking-tight opacity-25">…</text>}
+      </box>
+    )
+  }
+</script>
+</view>
+"##)
     }
     return none
 }

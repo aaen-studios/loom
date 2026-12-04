@@ -12,13 +12,15 @@ import std.json.{Json}
 import shared.obj.{Obj}
 import shared.files.{is_sha}
 import shared.weft.parse.{parse, quoted_literal}
-import shared.weft.classes.{Styles, Flat, apply, finish, num}
+import shared.weft.classes.{Styles, Flat, apply, finish, num, easing}
 import shared.weft.css
-import shared.weft.colors.{class_color, css_color}
+import shared.weft.colors.{class_color, css_color, css_gradient}
 import shared.weft.draw
 import shared.weft.chart
 import shared.weft.templates
 import shared.weft.sound
+import shared.weft.fields as wf
+import std.regex.{Regex}
 
 // The Weft a view is written in (docs/weft-ir.md, "Versions"): 1, or 2 for one
 // that draws what only Weft 2 draws.
@@ -32,8 +34,13 @@ const MOST_DEPTH: usize = 64
 const MOST_IMAGES: usize = 30
 // The most bytes an img's `data:` address may be: the instance keeps it as the
 // person's file, as it keeps a picture it fetched.
-pub const DATA_PICTURE_MOST: usize = 150000
-pub const ACTIONS: str = "reply agent open copy rows routine export"
+pub const DATA_PICTURE_MOST: usize = draw.DATA_PICTURE_MOST
+pub const ACTIONS: str = "reply agent open copy rows routine export remind"
+// What only a view's script does, declared in its actions too: fetch from the
+// hosts its person allowed, and call the tools it names of its agent's servers.
+pub const SCRIPT_ACTIONS: str = "fetch tool"
+// The most tools a view names.
+pub const TOOLS_MOST: usize = 20
 
 // What `build` gives: the view, or what's wrong with it.
 pub struct Built {
@@ -48,8 +55,8 @@ const INLINE: str = " text span strong b em i u s del ins mark small sub sup cod
 const TEXTY: str = " text span p h1 h2 h3 h4 h5 h6 small strong b em i u s del mark sub sup code kbd a label figcaption summary caption dt dd legend li "
 const BOXES: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure card form fieldset dl "
 const FLOWY: str = " p ul ol h1 h2 h3 h4 h5 h6 blockquote pre table figure dl "
-const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer "
-const REFUSED: str = "iframe video audio object embed style link meta template dialog frame frameset noscript"
+const KNOWN: str = " view box div row col grid stack spacer scroll section header footer article aside nav main figure figcaption card form fieldset legend dl dt dd divider hr text span p h1 h2 h3 h4 h5 h6 strong b em i u s del ins mark small sub sup code kbd a br abbr cite q time var pre blockquote md ul ol li img icon badge avatar progress ring skeleton table caption thead tbody tfoot tr th td colgroup col button input textarea select option radio menu item sheet toggle segmented label tabs tab details summary tooltip svg canvas chart particles data component slot script web sound sequencer audio video "
+const REFUSED: str = "iframe object embed style link meta template dialog frame frameset noscript"
 
 struct B {
     problems: List<String>
@@ -84,10 +91,30 @@ struct B {
     seqs: LinkedMap<String, Json>
     plays: List<String>
     steps: List<Json>
+    // The ids `key` gave, so a key used twice is given once.
+    keyed: LinkedMap<String, bool>
+    // How many file fields and drop boxes it has (docs/weft-spec.md, "Files"),
+    // how deep in forms the element being built is, and whether the view keeps
+    // its fields.
+    files: i64
+    in_form: i64
+    keep: bool
+    // Its sheets' names, each element that opens one by name (`sheet="…"`),
+    // whether a sheet is being built, and whether it has a menu.
+    sheets: List<String>
+    sheet_presses: List<Json>
+    in_sheet: bool
+    menus: bool
+    // How many <audio> and <video> it has.
+    media: i64
+    // How many sortables, draggables and drops it has (docs/weft-spec.md, "Dragging").
+    drags: i64
+    // The view's keyframes as the tree has them, for the drawings they morph.
+    keyframes: Json
 }
 
 fn fresh(problems: List<String>, logic: bool) -> B {
-    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>() }
+    return B { problems: problems.copy(), warnings: List<String>(), components: LinkedMap<String, Json>(), data: LinkedMap<String, Json>(), actions: List<String>(), images: List<String>(), logic: logic, depth: 0, binds: LinkedMap<String, Json>(), filters: LinkedMap<String, Json>(), searches: List<String>(), sorts: LinkedMap<String, String>(), tables: 0, owners: LinkedMap<String, String>(), packages: LinkedMap<String, Json>(), particles: 0, bursts: 0, sounds: LinkedMap<String, Json>(), seqs: LinkedMap<String, Json>(), plays: List<String>(), steps: List<Json>(), keyed: LinkedMap<String, bool>(), files: 0, in_form: 0, keep: false, sheets: List<String>(), sheet_presses: List<Json>(), in_sheet: false, menus: false, media: 0, drags: 0, keyframes: Json.Null }
 }
 
 impl B {
@@ -288,6 +315,25 @@ pub fn class_style(classes: String) -> Json {
     var o = Obj.new()
     for (k, v) in base {
         o = put(o, k.copy(), v.copy())
+    }
+    return o.done()
+}
+
+// A drawing part's classes as `class_style` gives them, with what moves it as
+// the tree has it: `anim`, `enter`, `tr` and `tf`.
+pub fn class_draw_style(classes: String) -> Json {
+    var st = Styles.new()
+    var ignore = List<String>()
+    apply(classes, mut st, 0, mut ignore)
+    let base = st.by[""].copy()
+    let done = finish(base.copy())
+    var o = Obj.new()
+    for (k, v) in base {
+        o = put(o, k.copy(), v.copy())
+    }
+    for k in ["anim", "enter", "tr", "tf"] {
+        _ = o.m.remove(String(k))
+        if let v = done.get(String(k)) { o = o.j(k, v) }
     }
     return o.done()
 }
@@ -717,6 +763,26 @@ fn any_outside(binds: LinkedMap<String, Json>) -> bool {
     return false
 }
 
+// The tools a view's script calls with act("tool"), as its <view tools="…">
+// names them, each as its agent's server and the tool's name: acta.list_tasks.
+fn tools_of(b: mut B, root: Json, declared: bool) -> List<Json> {
+    var out = List<Json>()
+    let given = a_str(root, "tools") ?? String()
+    for w in given.replace(",", " ").split_whitespace() {
+        let (server, tool) = w.split_once(".") ?? (String(), String())
+        if server.len() == 0 or tool.len() == 0 {
+            b.problems.push("line 1: tools has \"{w}\": name each as its server and the tool, acta.list_tasks")
+            continue
+        }
+        let n = Json.Str(w.copy())
+        if not out.contains(n.copy()) { out.push(n) }
+    }
+    if out.len() > TOOLS_MOST { b.problems.push("line 1: tools names {out.len()}: {TOOLS_MOST} at most") }
+    if out.len() > 0 and not declared { b.problems.push(String("line 1: tools are for act(\"tool\"): add tool to its actions=\"…\"")) }
+    if given.trim().len() == 0 and declared { b.problems.push(String("line 1: actions has tool, so name the tools its script calls: tools=\"acta.list_tasks acta.update_task\"")) }
+    return out
+}
+
 // The other agents a view names (`agents="Juniper Pip"`), who may act on it.
 fn agents_of(root: Json) -> Json {
     var out = List<Json>()
@@ -964,10 +1030,14 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
     if name == "ul" or name == "ol" or name == "dl" { return String("flex flex-col gap-1") }
     if name == "label" { return String("flex flex-col gap-1.5 text-sm text-ink-2") }
     if name == "skeleton" { return String("h-4 w-full rounded bg-raised-2 animate-shimmer") }
+    if name == "video" { return String("w-full rounded-md") }
+    if name == "audio" { return String("w-full") }
     if name == "scroll" { return String(if a_str(el, "dir") == some(String("x")) { "flex flex-row overflow-x-auto" } else { "flex flex-col overflow-y-auto" }) }
     if name == "divider" or name == "hr" { return String(if ctx.dir == "row" { "w-px self-stretch bg-line shrink-0" } else { "h-px w-full bg-line shrink-0" }) }
     if name == "summary" { return String("font-medium") }
-    if name == "input" or name == "select" or name == "textarea" { return String("h-[34px] px-3 rounded-input border border-line-strong bg-bg text-sm text-ink") }
+    // Radio and a select that picks several are columns of choices, not a field's box.
+    if name == "radio" or (name == "select" and flag(el.copy(), "multiple")) { return String("flex flex-col gap-2 text-sm text-ink") }
+    if name == "input" or name == "select" or name == "textarea" { return String("h-[34px] px-3 rounded-input border border-line-strong bg-bg text-sm text-ink invalid:border-bad") }
     if name == "button" {
         let variant = a_str(el.copy(), "variant") ?? String("secondary")
         let shape = "inline-flex items-center justify-center gap-1.5 px-3 h-[34px] rounded-button text-sm font-medium transition-colors shrink-0 disabled:opacity-50"
@@ -990,8 +1060,65 @@ fn defaults(name: String, el: Json, ctx: Ctx) -> String {
     return String()
 }
 
+// What a form checks of a field before it's sent (docs/weft-spec.md, "Forms"):
+// whether it must be filled in, its least and most characters, the pattern its
+// words match, and its own words for what's wrong. Null when it says none. Its
+// `min`, `max` and `step` are its own fields, checked too.
+fn check_of(b: mut B, el: Json) -> Json {
+    var c = Obj.new()
+    var any = false
+    if flag(el.copy(), "required") {
+        c = c.b("required", true)
+        any = true
+    }
+    let least = a_num(el.copy(), "minlength")
+    let most = a_num(el.copy(), "maxlength")
+    if least != none or most != none {
+        let l = if let x = least { Json.Int(i64.saturate(x).max(0)) } else { Json.Null }
+        let m = if let x = most { Json.Int(i64.saturate(x).max(0)) } else { Json.Null }
+        if let x = least {
+            if let y = most {
+                if x > y { b.problem(el.copy(), "minlength is {i64.saturate(x)} and maxlength {i64.saturate(y)}: the least can't be more than the most") }
+            }
+        }
+        c = c.j("len", Json.Array([l, m]))
+        any = true
+    }
+    if let p = a_str(el.copy(), "pattern") {
+        match Regex.new(p.copy()) {
+            ok(_) => {
+                c = c.s("pattern", p)
+                any = true
+            },
+            err(e) => b.problem(el.copy(), "pattern=\"{p}\" isn't a pattern: {e}"),
+        }
+    }
+    if let e = a_str(el.copy(), "error") {
+        if e.trim().len() > 0 {
+            c = c.s("error", e.trim().copy())
+            any = true
+        }
+    }
+    return if any { c.done() } else { Json.Null }
+}
+
 fn press_of(b: mut B, el: Json) -> Json? {
     if name_of(el.copy()) == "button" and a_str(el.copy(), "type") == some(String("submit")) { return some(Obj.new().b("submit", true).done()) }
+    // A press that opens one of the view's sheets by its name, in the app, with no
+    // script (docs/weft-spec.md, "Menus and sheets").
+    if let named = a_str(el.copy(), "sheet") {
+        let sheet = named.trim().copy()
+        if has(el.copy(), "action") or handler_of(el.copy(), ["onClick", "onPress"]) != none {
+            b.problem(el.copy(), String("a press opens a sheet or does something else, not both: open it from the handler with open=\{…\} on the <sheet>"))
+            return none
+        }
+        if sheet.len() == 0 {
+            b.problem(el.copy(), String("sheet names the <sheet> a press opens: sheet=\"add\""))
+            return none
+        }
+        b.sheet_presses.push(set_field(el.copy(), "_sheet", Json.Str(sheet.copy())))
+        return some(Obj.new().s("sheet", sheet).done())
+    }
     // A press a view's logic handles.
     if b.logic {
         if let h = handler_of(el.copy(), ["onClick", "onPress"]) {
@@ -1012,6 +1139,9 @@ fn press_of(b: mut B, el: Json) -> Json? {
         }
         return none
     }
+    // `action=""` on a box that takes nothing dropped (`drop=""`, from a
+    // component without a table to write) is none.
+    if action.trim().len() == 0 and has(el.copy(), "drop") { return none }
     if not ACTIONS.split(" ").contains(action.copy()) {
         b.problem(el.copy(), "action=\"{action}\" isn't one. They're {ACTIONS.split(" ").join(", ")}")
         return none
@@ -1036,6 +1166,11 @@ fn press_of(b: mut B, el: Json) -> Json? {
             b.problem(el.copy(), String("action=\"open\" takes value=\"https://…\""))
             return none
         }
+    }
+    // A reminder, checked again by the instance when it's pressed.
+    if action == "remind" and (value.get(String("text")) ?? Json.Null).as_str() == none {
+        b.problem(el.copy(), String("action=\"remind\" takes value=\{\{\"in\": \"10m\", \"text\": \"Tea's ready\"\}\}, or at (\"20:00\") or every (\"day\") with at in place of in"))
+        return none
     }
     b.uses(el.copy(), action.copy())
     var press = Obj.new().s("action", action).j("value", value)
@@ -1082,7 +1217,7 @@ fn label_row(el: Json, sty: Sty, kids: List<Json>) -> Json? {
         fields += 1
         last = i
         let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
-        if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") { grows = true }
+        if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area email tel url ".contains(" {kind} ") { grows = true }
     }
     if fields == 0 or last + 1 >= kids.len() { return none }
     let classes = "{a_str(el.copy(), "class") ?? String()} {a_str(el.copy(), "className") ?? String()}"
@@ -1095,8 +1230,9 @@ fn label_row(el: Json, sty: Sty, kids: List<Json>) -> Json? {
     for (i, k) in kids.enumerate() {
         if is_field(k.copy()) {
             let kind = (k.get(String("kind")) ?? Json.Null).as_str() ?? String()
-            let wide = if kind == "number" or kind == "time" { 96i64 } else if kind == "date" { 128i64 } else { 0i64 }
-            if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area ".contains(" {kind} ") {
+            let ranged = (k.get(String("range")) ?? Json.Null) == Json.Bool(true)
+            let wide = if kind == "number" or kind == "time" { 96i64 } else if kind == "date" and ranged { 232i64 } else if kind == "date" or kind == "month" { 150i64 } else if kind == "datetime" { 200i64 } else { 0i64 }
+            if (k.get(String("t")) ?? Json.Null).as_str() == some(String("select")) or " range text search area email tel url ".contains(" {kind} ") {
                 laid.push(with_style(k.copy(), Obj.new().i("grow", 1).i("minw", 0).done()))
             } else if wide > 0 {
                 laid.push(with_style(k.copy(), Obj.new().i("w", wide).i("shrink", 0).done()))
@@ -1212,6 +1348,16 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         }
         return List<Json>()
     }
+    if name == "menu" {
+        b.problem(el, String("a <menu> goes in the <button> that opens it, or in what it's the menu of as <menu context>"))
+        return List<Json>()
+    }
+    if name == "item" {
+        b.problem(el, String("<item> goes in a <menu>"))
+        return List<Json>()
+    }
+    if name == "sheet" { return sheet_node(mut b, el) }
+    if has_menu(el.copy()) { return with_menu(mut b, el, ctx) }
     if name == "script" {
         b.problem(el, String("a <script> goes in the <view> itself, alone, and draws everything in it from its View()"))
         return List<Json>()
@@ -1241,7 +1387,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
     if listed(BOXES, name.copy()) {
         let pre = ctx.pre
         let inner = child_ctx(sty.copy_sty(), pre)
+        if name == "form" { b.in_form += 1 }
         var kids = build_kids(mut b, kids_of(el.copy()), inner)
+        if name == "form" { b.in_form -= 1 }
         if name == "stack" {
             var placed = List<Json>()
             for k in kids {
@@ -1273,7 +1421,8 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         } else {
             // A box of text alone is that text, when the text has nothing of its own.
             if let t = as_text(kids2.copy()) {
-                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none
+                // A drop box stays a box, which the apps light under a file.
+                let its_own = t.get(String("s")) != none or t.get(String("press")) != none or t.get(String("tip")) != none or has(el.copy(), "drop")
                 if its_own { built = container(s2.copy(), kids2.copy()) }
                 if built == Json.Null and name != "view" and name != "form" and name != "scroll" and name != "stack" { built = merge_text(s2.copy(), t) }
             }
@@ -1409,9 +1558,13 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         // An icon and words in a button go side by side, as its inline-flex says.
         built = if let t = as_text(kids.copy()) { merge_text(sty, t) } else { with_style(container(sty, kids), Obj.new().s("dir", String("row")).done()) }
         if flag(el.copy(), "disabled") { built = set_field(built, "disabled", Json.Bool(true)) }
+    } else if name == "input" and a_str(el.copy(), "type") == some(String("file")) {
+        built = file_input(mut b, el.copy(), sty)
     } else if name == "input" or name == "textarea" {
-        let kind = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
-        if not " text number range checkbox date time color search email url area ".contains(" {kind} ") { b.problem(el.copy(), "input type=\"{kind}\" isn't one. It's text, number, range, checkbox, date, time, color or search") }
+        let typed = if name == "textarea" { String("area") } else { a_str(el.copy(), "type") ?? String("text") }
+        // HTML's name for a date and a time is the tree's `datetime`.
+        let kind = if typed == "datetime-local" { String("datetime") } else { typed.copy() }
+        if not wf.KINDS.contains(" {kind} ") or (kind == "datetime" and typed != "datetime-local") { b.problem(el.copy(), "input type=\"{typed}\" isn't one. It's text, number, range, checkbox, date, time, datetime-local, month, color, search, email, tel, url or file") }
         var s = sty.s.copy()
         if kind == "range" or kind == "checkbox" or kind == "color" {
             // Their look is the app's own control's.
@@ -1420,15 +1573,55 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             s = set_field(s, "h", Json.Str(String("auto")))
             s = set_field(s, "p", Json.Array([Json.Int(8), Json.Int(12), Json.Int(8), Json.Int(12)]))
         }
-        var n = Obj.new().s("t", String("input")).j("s", s).s("kind", if kind == "email" or kind == "url" { String("text") } else { kind })
+        var n = Obj.new().s("t", String("input")).j("s", s).s("kind", kind.copy())
+        // Its variants, `invalid:` among them; a slider's and a check box's look is the app's own.
+        if sty.v != Json.Null and kind != "range" and kind != "checkbox" { n = n.j("v", sty.v.copy()) }
         for k in ["name", "placeholder"] {
             if let v = a_str(el.copy(), k) { n = n.s(k, v) }
         }
-        if let v = a_json(el.copy(), "value") { n = n.j("value", v) } else if name == "textarea" { n = n.s("value", dedent(raw_text(el.copy()))) }
+        // A date, a time or a month is ISO's, whatever the app shows; a date with
+        // `range` is a stay's two days, `{from, to}`.
+        let dated = wf.DATES.contains(" {kind} ")
+        let ranged = flag(el.copy(), "range")
+        if ranged and kind != "date" { b.problem(el.copy(), String("range goes on a date: <input type=\"date\" range name=\"stay\" />, for a slider use type=\"range\"")) }
+        if let v = a_json(el.copy(), "value") {
+            if ranged and kind == "date" {
+                if v != Json.Null {
+                    match wf.range_of(v.copy()) {
+                        some((from, to)) => {
+                            for end in [from, to] {
+                                if end.len() > 0 and not wf.iso(kind.copy(), end.copy()) { b.problem(el.copy(), "\"{end}\" isn't a date: write it as 2026-12-19") }
+                            }
+                        },
+                        none => b.problem(el.copy(), String("a date range's value is its two days: value=\{\{\"from\": \"2026-12-19\", \"to\": \"2026-12-22\"\}\}")),
+                    }
+                }
+            } else if dated {
+                if let given = v.as_str() {
+                    if given.len() > 0 and not wf.iso(kind.copy(), given.copy()) { b.problem(el.copy(), "value=\"{given}\" isn't a {if kind == "datetime" { String("date and time") } else { kind.copy() }}: write it as {wf.shape(kind.copy())}") }
+                }
+            }
+            n = n.j("value", v)
+        } else if name == "textarea" {
+            n = n.s("value", dedent(raw_text(el.copy())))
+        }
+        if ranged and kind == "date" { n = n.b("range", true) }
         if has(el.copy(), "checked") { n = n.b("value", flag(el.copy(), "checked")) }
-        for k in ["min", "max", "step", "rows"] {
+        // The least and the most: numbers, or for a date or a time, ISO's.
+        for k in ["min", "max"] {
+            if dated {
+                if let v = a_str(el.copy(), k) {
+                    if wf.iso(kind.copy(), v.copy()) { n = n.s(k, v) } else { b.problem(el.copy(), "{k}=\"{v}\" isn't a {if kind == "datetime" { String("date and time") } else { kind.copy() }}: write it as {wf.shape(kind.copy())}") }
+                }
+            } else if let v = a_num(el.copy(), k) {
+                n = n.j(k, num(v))
+            }
+        }
+        for k in ["step", "rows"] {
             if let v = a_num(el.copy(), k) { n = n.j(k, num(v)) }
         }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let f = a_str(el.copy(), "filter") {
             if let v = found(b.filters.copy(), f.copy()) {
                 if v != Json.Null { n = n.j("value", v) }
@@ -1437,7 +1630,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         }
         if let h = handler_of(el.copy(), ["onInput", "onChange"]) { n = n.s("on", h) }
         built = n.done()
-    } else if name == "select" or name == "segmented" {
+    } else if name == "select" or name == "segmented" or name == "radio" {
         var options = List<Json>()
         for k in kids_of(el.copy()) {
             if k.get(String("el")) == none { continue }
@@ -1450,10 +1643,30 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
             options.push(Obj.new().j("value", value).s("label", label).done())
         }
         if options.len() == 0 { b.problem(el.copy(), "<{name}> needs <option>s") }
+        // A select that picks several is a column of check boxes, its value a list;
+        // radio is a column of choices, none picked until one is.
+        let several = name == "select" and flag(el.copy(), "multiple")
+        let style = if name == "segmented" { "segmented" } else if name == "radio" { "radio" } else if several { "checks" } else { "menu" }
         let s = if name == "segmented" { Obj.new().done() } else { sty.s.copy() }
-        var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(if name == "segmented" { "segmented" } else { "menu" })).j("options", Json.Array(options.copy()))
+        var n = Obj.new().s("t", String("select")).j("s", s).s("style", String(style)).j("options", Json.Array(options.copy()))
+        if sty.v != Json.Null and name != "segmented" { n = n.j("v", sty.v.copy()) }
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
-        n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
+        if several {
+            let v = a_json(el.copy(), "value") ?? Json.Array(List<Json>())
+            match v {
+                Json.Array(_) => n = n.j("value", v),
+                _ => {
+                    b.problem(el.copy(), String("a select that picks several has a list for its value: value=\{[\"Vegetarian\"]\}"))
+                    n = n.j("value", Json.Array(List<Json>()))
+                },
+            }
+        } else if name == "radio" {
+            n = n.j("value", a_json(el.copy(), "value") ?? Json.Null)
+        } else {
+            n = n.j("value", a_json(el.copy(), "value") ?? (if options.len() > 0 { options[0].get(String("value")) ?? Json.Null } else { Json.Null }))
+        }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let f = a_str(el.copy(), "filter") {
             // It shows what it filters by now.
             if let v = found(b.filters.copy(), f.copy()) {
@@ -1468,10 +1681,12 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         inline_runs(mut b, mut runs, Obj.new().s("el", String("span")).j("k", Json.Array(kids_of(el.copy()))).done(), Obj.new().done(), ctx.copy_ctx())
         var n = node("toggle", sty).j("value", Json.Bool(has(el.copy(), "on") and a_json(el.copy(), "on") != some(Json.Bool(false)))).j("runs", Json.Array(collapse(runs, false)))
         if let v = a_str(el.copy(), "name") { n = n.s("name", v) }
+        let check = check_of(mut b, el.copy())
+        if check != Json.Null { n = n.j("check", check) }
         if let h = handler_of(el.copy(), ["onToggle", "onChange"]) { n = n.s("on", h) }
         built = n.done()
     } else if name == "option" {
-        b.problem(el, String("<option> goes in a <select> or <segmented>"))
+        b.problem(el, String("<option> goes in a <select>, a <radio> or a <segmented>"))
         return List<Json>()
     } else if name == "tabs" {
         var titles = List<Json>()
@@ -1505,7 +1720,7 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         let kids = build_kids(mut b, rest, Ctx { dir: String("block"), pre: false })
         built = node("details", sty).j("summary", Json.Array(collapse(summary, false))).b("open", flag(el.copy(), "open")).j("c", Json.Array(kids)).done()
     } else if name == "svg" {
-        let (vb, drawn) = draw.svg(el.copy(), class_style)
+        let (vb, drawn) = draw.svg(el.copy(), class_draw_style, b.keyframes.copy())
         for p in drawn.problems {
             b.problems.push(p.copy())
         }
@@ -1525,9 +1740,21 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         built = n.done()
     } else if name == "canvas" {
         let commands = a_json(el.copy(), "draw") ?? Json.Array(List<Json>())
-        let drawn = draw.canvas(commands)
+        let drawn = draw.canvas(commands, class_draw_style, b.keyframes.copy())
         for p in drawn.problems {
             b.problem(el.copy(), p)
+        }
+        // Its pictures by path or address are a view's pictures, as an img's are.
+        for o in drawn.ops {
+            let Json.Object(m) = o else continue
+            let u = m.find(String("url")) else continue
+            let src = u.as_str() ?? String()
+            if b.images.contains(src.copy()) { continue }
+            if b.images.len() >= MOST_IMAGES {
+                b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+                break
+            }
+            b.images.push(src)
         }
         var vb = Json.Array([Json.Int(0), Json.Int(0), Json.Int(100), Json.Int(100)])
         if let v = a_str(el.copy(), "viewBox") {
@@ -1555,6 +1782,9 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if built == Json.Null { return List<Json>() }
     } else if name == "particles" {
         built = particles_node(mut b, el.copy(), sty)
+    } else if name == "audio" or name == "video" {
+        built = media_node(mut b, el.copy(), sty, name.copy())
+        if built == Json.Null { return List<Json>() }
     } else if name == "li" {
         b.problem(el, String("<li> goes in a <ul> or an <ol>"))
         return List<Json>()
@@ -1566,10 +1796,28 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         return List<Json>()
     }
     // Pressing it, and words under the pointer.
-    // A form's action is its own, sent with its fields by its submit button.
-    if name != "form" {
+    // A form's action is its own, sent with its fields by its submit button, and
+    // a drop box's without a script is what its files, or what's dragged onto
+    // it, are sent with.
+    let grouped = drop_group(el.copy())
+    // `drop=""` (from a component that takes nothing dropped) is none at all.
+    let dropping = flag(el.copy(), "drop") and grouped == none and (a_json(el.copy(), "drop") ?? Json.Null).as_str() == none
+    // A drop of a group that does an action, with or without a script, does it with
+    // what's dropped, not on a press.
+    let drop_acts = grouped != none and not has(el.copy(), "onDrop")
+    if name != "form" and not (dropping and not b.logic) and not drop_acts {
         if let press = press_of(mut b, el.copy()) { built = set_field(built, "press", press) }
     }
+    // Files dropped or pasted on it (docs/weft-spec.md, "Files").
+    if dropping {
+        if listed(BOXES, name.copy()) and name != "view" and name != "form" {
+            if let d = drop_of(mut b, el.copy()) { built = set_field(built, "drop", d) }
+        } else {
+            b.problem(el.copy(), String("drop goes on a box: <box drop onDrop=\{(files) => …\}>"))
+        }
+    }
+    // Dragging to reorder, and between places (docs/weft-spec.md, "Dragging").
+    built = with_drag(mut b, el.copy(), name.copy(), built, grouped)
     if name == "a" and has(el.copy(), "href") and built.get(String("press")) == none and boxy(el.copy()) {
         let href = a_str(el.copy(), "href") ?? String()
         b.uses(el.copy(), String("open"))
@@ -1621,6 +1869,10 @@ fn build_el(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
         if let s = (f.get(String("sound")) ?? Json.Null).as_str() { b.plays.push(s) }
         built = set_field(built, "fx", f)
     }
+    // `key`: an id of its own, kept from one drawing to the next wherever it
+    // moves, so what changes, moves or leaves is the node it was (finish_tree).
+    if let key = a_str(el.copy(), "key") { built = set_field(built, "_key", Json.Str(key)) }
+    if let row = el.get(String("_row")) { built = set_field(built, "_row", row) }
     return [built]
 }
 
@@ -1665,8 +1917,152 @@ impl Sty {
 fn refused(name: String) -> String {
     if name == "style" { return String("<style> isn't used in Weft: put classes on the elements, or style=\"…\"") }
     if name == "iframe" or name == "frame" { return String("<iframe> isn't used in Weft: show the page with html_render") }
-    if name == "video" or name == "audio" { return "<{name}> isn't drawn in a view: show a picture, or put the file in your reply with attach_files" }
+    if name == "dialog" { return String("<dialog> isn't used in Weft: a <sheet> holds part of the view over the chat") }
     return "<{name}> isn't used in Weft"
+}
+
+// --- Menus and sheets (docs/weft-spec.md, "Menus and sheets") ---
+
+// The most items a menu, or a submenu, holds.
+const MOST_ITEMS: usize = 40
+
+fn has_menu(el: Json) -> bool {
+    for k in kids_of(el) {
+        if name_of(k) == "menu" { return true }
+    }
+    return false
+}
+
+// An element with a <menu> among its children: built without it, with the menu
+// as its `menu`, `{on, items}`. A menu in a button opens from its press; one
+// with `context` from a right click on the desktop or a long press on the iPhone.
+fn with_menu(b: mut B, el: Json, ctx: Ctx) -> List<Json> {
+    let name = name_of(el.copy())
+    var menus = List<Json>()
+    var rest = List<Json>()
+    for k in kids_of(el.copy()) {
+        if name_of(k.copy()) == "menu" { menus.push(k.copy()) } else { rest.push(k.copy()) }
+    }
+    let m = menus[0].copy()
+    if menus.len() > 1 { b.problem(menus[1].copy(), "<{name}> has one <menu>: put what's in both in one") }
+    let context = flag(m.copy(), "context")
+    let bare = set_field(el.copy(), "k", Json.Array(rest))
+    if not context and name != "button" {
+        b.problem(m, String("a <menu> opens from the <button> it's in, or on a right click or a long press as <menu context>"))
+        return build_el(mut b, bare, ctx)
+    }
+    if not context and (has(el.copy(), "action") or has(el.copy(), "sheet") or handler_of(el.copy(), ["onClick", "onPress"]) != none) {
+        b.problem(el.copy(), String("a button with a <menu> opens it: what's done is its items'"))
+    }
+    let items = menu_items(mut b, m, 0)
+    b.menus = true
+    let built = build_el(mut b, bare, ctx)
+    var out = List<Json>()
+    for n in built {
+        out.push(set_field(n, "menu", Obj.new().s("on", String(if context { "context" } else { "press" })).j("items", Json.Array(items.copy())).done()))
+    }
+    return out
+}
+
+// A menu's items, each `{label, icon, ops, keys, checked, disabled, danger,
+// press, items}` as it says, or `{divider: true}`. A menu holds words and
+// icons only, and a submenu goes one level deep.
+fn menu_items(b: mut B, m: Json, depth: i64) -> List<Json> {
+    var out = List<Json>()
+    for k in kids_of(m.copy()) {
+        if k.get(String("el")) == none {
+            if ((k.get(String("text")) ?? Json.Null).as_str() ?? String()).trim().len() > 0 { b.problem(m.copy(), String("words in a <menu> go in an <item>")) }
+            continue
+        }
+        let n = name_of(k.copy())
+        if n == "divider" or n == "hr" {
+            out.push(Obj.new().b("divider", true).done())
+        } else if n == "item" {
+            out.push(menu_item(mut b, k, depth))
+        } else {
+            b.problem(k, String("a <menu> holds <item>s and <divider />s: words and icons, nothing more"))
+        }
+    }
+    if out.len() > MOST_ITEMS { b.problem(m.copy(), "the menu has {out.len()} items: {MOST_ITEMS} at most") }
+    if out.len() == 0 { b.problem(m, String("a <menu> needs its <item>s")) }
+    return out
+}
+
+fn menu_item(b: mut B, el: Json, depth: i64) -> Json {
+    var words = String()
+    var sub: Json? = none
+    for k in kids_of(el.copy()) {
+        if k.get(String("el")) == none {
+            words.push_str((k.get(String("text")) ?? Json.Null).as_str() ?? String())
+            words.push_str(" ")
+            continue
+        }
+        if name_of(k.copy()) == "menu" {
+            if depth > 0 {
+                b.problem(k, String("a submenu's items have no submenus of their own: menus go one level deep"))
+            } else {
+                sub = some(Json.Array(menu_items(mut b, k, depth + 1)))
+            }
+            continue
+        }
+        b.problem(k, String("an <item> holds its words, and a <menu> for its submenu: its icon is icon=\"pencil\""))
+    }
+    let label = words.split_whitespace().join(" ")
+    if label.len() == 0 { b.problem(el.copy(), String("an <item> needs its words: <item icon=\"pencil\">Rename</item>")) }
+    var o = Obj.new().s("label", label)
+    if let icon = a_str(el.copy(), "icon") {
+        let named = icon.trim().to_lower_root().copy()
+        if let ops = draw.icon(named.copy()) {
+            o = o.s("icon", named).j("ops", Json.Array(ops))
+        } else {
+            b.problem(el.copy(), "icon=\"{named}\" isn't one of loom's icons (Lucide's names, as pencil, trash-2, pin)")
+        }
+    }
+    if let keys = a_str(el.copy(), "keys") { o = o.s("keys", keys) }
+    if has(el.copy(), "checked") { o = o.b("checked", flag(el.copy(), "checked")) }
+    if flag(el.copy(), "disabled") { o = o.b("disabled", true) }
+    if flag(el.copy(), "danger") { o = o.b("danger", true) }
+    if let s = sub {
+        if has(el.copy(), "action") or has(el.copy(), "sheet") or handler_of(el.copy(), ["onClick", "onPress"]) != none { b.problem(el.copy(), String("an item with a submenu opens it: what's done is its items'")) }
+        o = o.j("items", s)
+    } else if let p = press_of(mut b, el) {
+        o = o.j("press", p)
+    }
+    return o.done()
+}
+
+// A <sheet>: part of the view the apps draw over the chat while it's open, from
+// a press of a node with `sheet="name"`, or `open` from logic. Its title is its
+// heading, under loom's own header with the agent and the view's title.
+fn sheet_node(b: mut B, el: Json) -> List<Json> {
+    if b.in_sheet {
+        b.problem(el, String("a <sheet> can't hold another: put it beside the first"))
+        return List<Json>()
+    }
+    let title = (a_str(el.copy(), "title") ?? String()).trim().copy()
+    if title.len() == 0 { b.problem(el.copy(), String("a <sheet> needs its title, its heading: <sheet name=\"add\" title=\"New recipe\">")) }
+    let opens = has(el.copy(), "open")
+    if opens and not b.logic { b.problem(el.copy(), String("open is for a view with logic: without one, a sheet opens from a press of a node with sheet=\"…\", by its name")) }
+    var name = String()
+    if let n = a_str(el.copy(), "name") { name = n.trim().copy() }
+    if name.len() == 0 and not opens { b.problem(el.copy(), String("a <sheet> opens from a press: give it name=\"add\" and a button sheet=\"add\", or open=\{…\} from logic")) }
+    if name.len() > 0 {
+        if b.sheets.contains(name.copy()) { b.problem(el.copy(), "two sheets are named {name}") }
+        b.sheets.push(name.copy())
+    }
+    let sty = styled(mut b, el.copy(), String("flex flex-col gap-3"))
+    b.in_sheet = true
+    let kids = build_kids(mut b, kids_of(el.copy()), child_ctx(sty.copy_sty(), false))
+    b.in_sheet = false
+    var n = node("sheet", sty).s("title", title).j("c", Json.Array(kids))
+    if name.len() > 0 { n = n.s("name", name) }
+    if opens { n = n.b("open", flag(el.copy(), "open")) }
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onClose"]) { n = n.s("close", h) }
+    }
+    var built = n.done()
+    if let key = a_str(el, "key") { built = set_field(built, "_key", Json.Str(key)) }
+    return [built]
 }
 
 // The scheme `src` starts with ("https", "data", "loom"), lower case, or ""
@@ -1819,7 +2215,337 @@ fn input_of(b: mut B, el: Json) -> (Json, Json) {
     return (if pointers > 0 { ptr.done() } else { Json.Null }, if keyed > 0 { keys.done() } else { Json.Null })
 }
 
+// --- Files (docs/weft-spec.md, "Files") ---
+
+// The most files a pick, a drop or a paste gives a view, and the most bytes of each.
+pub const FILES_MOST: i64 = 10
+pub const FILE_BYTES_MOST: i64 = 25000000
+
+// What a file field or a drop box takes, as its `accept` says, checked: types and
+// endings, as HTML's are (`image/*,.csv`), joined by commas; "" for anything.
+fn accept_of(b: mut B, el: Json) -> String {
+    let given = a_str(el.copy(), "accept") ?? String()
+    var out = List<String>()
+    for piece in given.split(",") {
+        let p = piece.trim().to_lower_root()
+        if p.len() == 0 { continue }
+        let ending = p.starts_with(".") and p.len() > 1 and not p.contains("/")
+        let kind = p.contains("/") and not p.starts_with("/") and not p.ends_with("/")
+        if not ending and not kind {
+            b.problem(el.copy(), "accept has \"{p}\", which isn't a type or an ending: accept=\"image/*,.csv\"")
+            continue
+        }
+        out.push(p.copy())
+    }
+    return out.join(",")
+}
+
+// An <input type="file">: a field the person picks files with, which its script
+// hears (onPick), its form sends, or a view that keeps its fields keeps.
+fn file_input(b: mut B, el: Json, sty: Sty) -> Json {
+    b.files += 1
+    var n = Obj.new().s("t", String("input")).j("s", sty.s.copy()).s("kind", String("file"))
+    for k in ["name", "placeholder"] {
+        if let v = a_str(el.copy(), k) { n = n.s(k, v) }
+    }
+    let accept = accept_of(mut b, el.copy())
+    if accept.len() > 0 { n = n.s("accept", accept) }
+    if flag(el.copy(), "multiple") { n = n.b("multiple", true) }
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onPick", "onChange"]) {
+            n = n.s("on", h)
+        } else if b.in_form == 0 {
+            b.problem(el.copy(), String("a file field hears what's picked with onPick=\{(files) => …\}"))
+        } else if a_str(el.copy(), "name") == none {
+            b.problem(el.copy(), String("a file field in a form needs a name, which its files are sent by: name=\"photos\""))
+        }
+    } else if has(el.copy(), "onPick") {
+        b.problem(el.copy(), String("onPick needs logic: put the view in a <script>, whose View() draws it, or the field in a <form>"))
+    } else if b.in_form == 0 and not b.keep {
+        b.problem(el.copy(), String("a file field does nothing here: put it in a <form action=\"reply\">, give the <view> keep, or hear it with onPick in a script"))
+    } else if a_str(el.copy(), "name") == none {
+        b.problem(el.copy(), String("a file field needs a name, which its files are sent or kept by: name=\"photos\""))
+    }
+    return n.done()
+}
+
+// A box's `drop`: what it takes dropped or pasted on it, and what hears it, its
+// script's onDrop, or without a script the action its files are sent with.
+fn drop_of(b: mut B, el: Json) -> Json? {
+    b.files += 1
+    var d = Obj.new()
+    let accept = accept_of(mut b, el.copy())
+    if accept.len() > 0 { d = d.s("accept", accept) }
+    // A box takes several files unless multiple={false} says otherwise.
+    d = d.b("multiple", a_json(el.copy(), "multiple") != some(Json.Bool(false)))
+    if b.logic {
+        let h = handler_of(el.copy(), ["onDrop"]) else {
+            b.problem(el.copy(), String("a drop box hears its files with onDrop=\{(files) => …\}"))
+            return none
+        }
+        return some(d.s("on", h).done())
+    }
+    if has(el.copy(), "onDrop") {
+        b.problem(el.copy(), String("onDrop needs logic: put the view in a <script>, or send the files with action=\"agent\""))
+        return none
+    }
+    let action = a_str(el.copy(), "action") ?? String()
+    if action != "reply" and action != "agent" {
+        b.problem(el.copy(), String("a drop box without a script sends its files with action=\"reply\" or action=\"agent\""))
+        return none
+    }
+    b.uses(el.copy(), action.copy())
+    var press = Obj.new().s("action", action)
+    if let v = a_json(el.copy(), "value") { press = press.j("value", v) }
+    return some(d.j("press", press.done()).done())
+}
+
+// --- Dragging (docs/weft-spec.md, "Dragging") ---
+
+// The most children a sortable box sorts.
+pub const SORTED_MOST: usize = 500
+
+// The group a box's `drop="card"` takes what's dragged from, or none for a box
+// that takes files (`drop` alone).
+fn drop_group(el: Json) -> String? {
+    let v = a_json(el, "drop") else return none
+    let s = v.as_str() else return none
+    let g = s.trim().copy()
+    return if g.len() > 0 { some(g) } else { none }
+}
+
+// Whether `g` is a group's name: letters, digits, `-` and `_`, 40 at most.
+fn group_name(g: String) -> bool {
+    if g.len() == 0 or g.len() > 40 { return false }
+    for r in g.runes() {
+        if not ((r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '-' or r == '_') { return false }
+    }
+    return true
+}
+
+// The node `given` with what dragging it, or onto it, does: a box's `sort`, whose
+// children are dragged into a new order; a node's `drag`, which can be dropped on
+// a box of its group; and a box's `drop` of a group, `grouped`.
+fn with_drag(b: mut B, el: Json, name: String, given: Json, grouped: String?) -> Json {
+    var built = given.copy()
+    let a_box = listed(BOXES, name.copy()) and name != "view" and name != "form" and (built.get(String("t")) ?? Json.Null).as_str() == some(String("box"))
+    if flag(el.copy(), "sortable") {
+        if not a_box {
+            b.problem(el.copy(), String("sortable goes on a box whose children are dragged into a new order: <col sortable onSort=\{(s) => move(state.todos, s.from, s.to)\}>"))
+        } else if let sorted = sortable_of(mut b, el.copy(), built.copy()) {
+            built = sorted
+        }
+    }
+    // `drag=""`, from a component whose cards don't move, is none.
+    if has(el.copy(), "drag") and a_json(el.copy(), "drag") != some(Json.Str(String())) {
+        let g = (a_str(el.copy(), "drag") ?? String()).trim().copy()
+        if name == "view" {
+            b.problem(el.copy(), String("drag goes on what's dragged in the view, not the <view>"))
+        } else if not group_name(g.copy()) {
+            b.problem(el.copy(), String("drag names the group it's dropped in, as drag=\"card\", with a box that takes it, <col drop=\"card\">"))
+        } else {
+            b.drags += 1
+            var v = a_json(el.copy(), "value") ?? Json.Null
+            if v.get(String("$expr")) != none { v = Json.Null }
+            built = set_field(built, "drag", Obj.new().s("group", g).j("value", v).done())
+        }
+    }
+    if let g = grouped {
+        if not a_box {
+            b.problem(el.copy(), "drop=\"{g}\" goes on a box that takes what's dragged with drag=\"{g}\": <col drop=\"{g}\">")
+        } else if not group_name(g.copy()) {
+            b.problem(el.copy(), "drop=\"{g}\" isn't a group's name: letters, digits, - and _, as drop=\"card\"")
+        } else if let d = group_drop_of(mut b, el.copy(), g) {
+            b.drags += 1
+            built = set_field(built, "drop", d)
+        }
+    }
+    return built
+}
+
+// A box's `drop` of a group: what hears what's dropped on it, its script's
+// onDrop, or the action it does, `{drag.…}` in its value put in by the instance
+// from what was dropped; a component's, as Kanban's, does its action in a view
+// with a script too.
+fn group_drop_of(b: mut B, el: Json, group: String) -> Json? {
+    let d = Obj.new().s("group", group)
+    if b.logic {
+        if let h = handler_of(el.copy(), ["onDrop"]) { return some(d.s("on", h).done()) }
+    } else if has(el.copy(), "onDrop") {
+        b.problem(el.copy(), String("onDrop needs logic: put the view in a <script>, or do an action with what's dropped, action=\"rows\" value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": \"\{drag.id\}\"\}\}\}"))
+        return none
+    }
+    let action = a_str(el.copy(), "action") ?? String()
+    if action != "rows" and action != "agent" {
+        let how = if b.logic { "hears what's dropped on it with onDrop=\{(v) => …\}, v the dragged element's value, or does" } else { "without a script does" }
+        b.problem(el.copy(), "a drop {how} action=\"rows\" or action=\"agent\" with what's dropped on it, its value's \{drag.id\} the dragged element's")
+        return none
+    }
+    let value = a_json(el.copy(), "value") ?? Json.Null
+    if action == "rows" and (value.get(String("table")) ?? Json.Null).as_str() == none {
+        b.problem(el.copy(), String("action=\"rows\" takes value=\{\{\"table\": \"tasks\", \"set\": \{\"state\": \"done\"\}, \"where\": \{\"id\": \"\{drag.id\}\"\}\}\}"))
+        return none
+    }
+    b.uses(el.copy(), action.copy())
+    return some(d.j("press", Obj.new().s("action", action).j("value", value).done()).done())
+}
+
+// A sortable box's `sort`: `{on, keys?}` with logic, its children's keys where
+// they have them, or `{write: {table, field}, rows}` without, the row each
+// child is, which then gets a key of its own so it keeps its id as it moves.
+fn sortable_of(b: mut B, el: Json, built: Json) -> Json? {
+    let kids = if let Json.Array(ks) = built.get(String("c")) ?? Json.Null { ks } else { List<Json>() }
+    if kids.len() > SORTED_MOST {
+        b.problem(el.copy(), "a sortable box sorts {SORTED_MOST} children at most")
+        return none
+    }
+    if b.logic {
+        let h = handler_of(el.copy(), ["onSort"]) else {
+            b.problem(el.copy(), String("sortable hears the new order with onSort=\{(s) => move(state.todos, s.from, s.to)\}"))
+            return none
+        }
+        b.drags += 1
+        var sort = Obj.new().s("on", h)
+        var keys = List<Json>()
+        var any = false
+        for k in kids {
+            let key = k.get(String("_key")) ?? Json.Null
+            if key != Json.Null { any = true }
+            keys.push(key)
+        }
+        if any { sort = sort.j("keys", Json.Array(keys)) }
+        return some(set_field(built, "sort", sort.done()))
+    }
+    if has(el.copy(), "onSort") {
+        b.problem(el.copy(), String("onSort needs logic: put the view in a <script>, or write the order to a table with sortable=\"tasks.order\""))
+        return none
+    }
+    let said = (a_str(el.copy(), "sortable") ?? String()).trim().copy()
+    let parts = said.split(".")
+    let shape = String("a sortable without a script writes its order to a table, as sortable=\"tasks.order\": a <data name=\"tasks\" table=\"…\" write /> and the field it's ordered by")
+    if parts.len() != 2 or parts[0].trim().len() == 0 or parts[1].trim().len() == 0 {
+        b.problem(el.copy(), shape)
+        return none
+    }
+    let data_name = parts[0].trim().copy()
+    let field = parts[1].trim().copy()
+    let bind = found(b.binds.copy(), data_name.copy()) else {
+        b.problem(el.copy(), "sortable=\"{said}\": there's no <data name=\"{data_name}\"> bound to a table. {shape}")
+        return none
+    }
+    let bound = (bind.get(String("table")) ?? Json.Null).as_str() else {
+        b.problem(el.copy(), "sortable=\"{said}\": {data_name} isn't bound to a table. {shape}")
+        return none
+    }
+    if bind.get(String("write")) != some(Json.Bool(true)) {
+        b.problem(el.copy(), "sortable=\"{said}\" writes {bound}, which its <data name=\"{data_name}\"> needs write for")
+        return none
+    }
+    if field == "id" {
+        b.problem(el.copy(), String("sortable writes the field the rows are ordered by, which can't be id"))
+        return none
+    }
+    var rows = List<Json>()
+    var placed = List<Json>()
+    for k in kids {
+        let row = k.get(String("_row")) ?? Json.Null
+        if row == Json.Null {
+            b.problem(el.copy(), "each child of a sortable that writes {bound} is one of its rows, made with each: <row each=\"{data_name}\">…</row> in a component")
+            return none
+        }
+        rows.push(row.copy())
+        let words = if let s = row.as_str() { s } else { "{row}" }
+        placed.push(if k.get(String("_key")) == none { set_field(k.copy(), "_key", Json.Str("{data_name}-{words}")) } else { k.copy() })
+    }
+    b.drags += 1
+    b.uses(el.copy(), String("rows"))
+    let sort = Obj.new().j("write", Obj.new().s("table", bound).s("field", field).done()).j("rows", Json.Array(rows)).done()
+    return some(set_field(set_field(built, "c", Json.Array(placed)), "sort", sort))
+}
+
 // --- Particles (docs/weft-spec.md, "Particles") ---
+
+// The most <audio> and <video> a view has.
+pub const MEDIA_MOST: i64 = 8
+
+// <audio> or <video>: one of the person's sound or video files, played in the
+// view with loom's own player (docs/weft-spec.md, "Audio and video"). `src` is a
+// loom file (`file`, by SHA-256) or a path in the agent's folder or the shared
+// folder (`url`), which the instance keeps as the person's file when the view is
+// shown, as a picture's. A video's `poster` is a picture given the same ways.
+fn media_node(b: mut B, el: Json, sty: Sty, name: String) -> Json {
+    b.media += 1
+    if b.media == MEDIA_MOST + 1 { b.problem(el.copy(), "a view has {MEDIA_MOST} <audio> and <video> at most") }
+    let video = name == "video"
+    let src = (a_str(el.copy(), "src") ?? String()).trim().copy()
+    var n = node("media", sty.copy_sty()).s("kind", name.copy())
+    match media_src(src.copy()) {
+        some((key, v)) => n = n.s(key, v),
+        none => {
+            let given = if src.len() == 0 { "<{name}> needs src" } else { "<{name} src=\"{src}\">" }
+            b.problem(el.copy(), "{given}: it plays one of your person's files, src=\"loom:file/<sha256>\", or a file in your folder or the shared folder by its path, src=\"clips/voss.mp4\"")
+            return Json.Null
+        },
+    }
+    if let p = a_str(el.copy(), "poster") {
+        let poster = p.trim().copy()
+        if not video {
+            b.problem(el.copy(), String("poster is a video's picture: <audio> has none"))
+        } else {
+            match media_src(poster.copy()) {
+                some((key, v)) => {
+                    if key == "url" {
+                        if b.images.len() >= MOST_IMAGES and not b.images.contains(v.copy()) {
+                            b.problem(el.copy(), "a view has {MOST_IMAGES} pictures at most")
+                        } else if not b.images.contains(v.copy()) {
+                            b.images.push(v.copy())
+                        }
+                    }
+                    n = n.s(if key == "url" { "poster_url" } else { "poster" }, v)
+                },
+                none => b.problem(el.copy(), "poster=\"{poster}\": a video's poster is a picture of your person's, poster=\"loom:file/<sha256>\", or one in your folder, poster=\"pictures/voss.jpg\""),
+            }
+        }
+    }
+    n = n.b("loop", flag(el.copy(), "loop"))
+    if video {
+        // Loom's bar is under the picture unless controls={false}: a video is there
+        // to be played. Without it, a press on the picture plays and pauses it.
+        n = n.b("controls", if has(el.copy(), "controls") { flag(el.copy(), "controls") } else { true })
+        if flag(el.copy(), "autoplay") { n = n.b("autoplay", true) }
+        let fit = a_str(el.copy(), "fit") ?? String("contain")
+        if fit != "contain" and fit != "cover" and fit != "fill" { b.problem(el.copy(), "fit=\"{fit}\" is contain, cover or fill") }
+        n = n.s("fit", fit)
+    } else if flag(el.copy(), "autoplay") {
+        b.warnings.push(String("<audio autoplay>: a sound plays once your person presses its play, so autoplay does nothing"))
+    }
+    var out = n.done()
+    // A video's picture keeps its shape: 16:9 unless its classes give another
+    // (aspect-square, aspect-[4/3]), under which the bar goes.
+    if video {
+        var s = out.get(String("s")) ?? Obj.new().done()
+        let aspect = s.get(String("aspect")) ?? Json.Float(16.0 / 9.0)
+        s = without_key(s, "aspect")
+        out = set_field(out, "aspect", aspect)
+        out = set_field(out, "s", s)
+    }
+    return out
+}
+
+// A media's `src` or `poster`: ("file", its SHA-256) for a loom file, ("url",
+// the path) for a path in the agent's folder or the shared folder, or a file a
+// reply mentions (`loom:file/AGENT/PATH`); none for what it can't be.
+fn media_src(src: String) -> (str, String)? {
+    if src.len() == 0 { return none }
+    let mentioned = src.starts_with("loom:file/") and src[10..].contains("/")
+    if src.starts_with("loom:file/") and not mentioned {
+        let sha = src[10..].to_lower_root().copy()
+        if not is_sha(sha.copy()) { return none }
+        return some(("file", sha))
+    }
+    if mentioned or scheme_of(src.copy()).len() == 0 { return some(("url", src.copy())) }
+    return none
+}
 
 // The most particles a burst throws, or a second of a stream, and alive in a
 // view; how far past its box they may fly.
@@ -2027,21 +2753,35 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
     // How it's sorted: as an app picked (view.filter), else as it says.
     var sorted = found_sort(b.sorts.copy(), tid.copy()) ?? String()
     if sorted.len() == 0 { sorted = a_str(el.copy(), "order") ?? String() }
+    var editing = Json.Null
     if let d = a_json(el.copy(), "data") {
         // Filled from data: columns="a b c" picks and orders its fields.
         var data_rows = Json.Null
-        if let name = d.as_str() { data_rows = found(b.data.copy(), name.copy()) ?? Json.Null } else { data_rows = d }
+        var bound = String()
+        if let name = d.as_str() {
+            data_rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            bound = name
+        } else {
+            data_rows = d
+        }
         let Json.Array(given) = data_rows else {
             b.problem(el.copy(), String("this table's data isn't a list of rows"))
             return out
         }
         var list = given.copy()
+        // Where each row drawn is in the data, which names a row without an `id`.
+        var places = List<usize>()
+        for (i, _) in given.enumerate() { places.push(i) }
         if sorted.len() > 0 {
             let (field, desc) = sort_of(sorted.copy())
             var keys = List<SortKey>()
             for (i, r) in given.enumerate() { keys.push(sort_key(r.get(field.copy()) ?? Json.Null, i)) }
             list = List<Json>()
-            for at_ in sorted_places(keys, desc) { list.push(given[at_].copy()) }
+            places = List<usize>()
+            for at_ in sorted_places(keys, desc) {
+                list.push(given[at_].copy())
+                places.push(at_)
+            }
         }
         var columns = (a_str(el.copy(), "columns") ?? String()).split_whitespace()
         if columns.len() == 0 and list.len() > 0 { columns = list[0].keys() }
@@ -2053,25 +2793,64 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
         }
         let th = styled(mut b, Obj.new().s("el", String("th")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("th"), Json.Null, Ctx { dir: String("block"), pre: false }))
         let td = styled(mut b, Obj.new().s("el", String("td")).j("a", Json.Object(LinkedMap<String, Json>())).j("at", el.get(String("at")) ?? Json.Null).done(), defaults(String("td"), Json.Null, Ctx { dir: String("block"), pre: false }))
+        // What the person can change in it, without a script (docs/weft-spec.md, "Tables").
+        let ed = edits_of(mut b, el.copy(), columns.copy(), bound, given.copy())
         var head = List<Json>()
         for c in columns.copy() {
             var cell = Obj.new().j("c", Json.Array([text_node(c.replace("_", " "))])).b("head", true).j("s", th.s.copy())
             if sortable.contains(c.copy()) { cell = cell.s("sort", c.copy()) }
+            if let k = ed.kinds.find(c.copy()) {
+                if k == "number" { cell = cell.j("s", set_field(th.s.copy(), "talign", Json.Str(String("right")))) }
+            }
             head.push(cell.done())
         }
+        if ed.delete { head.push(Obj.new().j("c", Json.Array(List<Json>())).b("head", true).j("s", th.s.copy()).done()) }
         rows.push(Obj.new().j("cells", Json.Array(head)).b("head", true).done())
         let most = i64.saturate(a_num(el.copy(), "limit") ?? 50.0)
         for (i, r) in list.enumerate() {
             if i64.saturate(f64.nearest(i)) >= most { break }
+            // A row is named by its `id`, as the binding gives it, or its place in the
+            // data, whatever order it's drawn in.
+            let row_id = r.get(String("id")) ?? Json.Int(i64.saturate(f64.nearest(places[i])))
+            // Its fields are named by the table, the row and the column, so a device that
+            // sorted or filtered the table changes the row it sees.
+            let row_key = if let s = row_id.as_str() { s } else { "{row_id}" }
             var cells = List<Json>()
             for c in columns.copy() {
                 let v = r.get(c.copy()) ?? Json.Null
+                if let kind = ed.kinds.find(c.copy()) {
+                    cells.push(edit_cell(ed.copy_edits(), td.s.copy(), c.copy(), kind.copy(), v, row_id.copy(), "{tid}.{row_key}.{c}"))
+                    continue
+                }
                 let words = if let s = v.as_str() { s } else if v == Json.Null { String() } else { "{v}" }
                 cells.push(Obj.new().j("c", Json.Array([text_node(words)])).j("s", td.s.copy()).done())
             }
+            if ed.delete { cells.push(delete_cell(ed.copy_edits(), td.s.copy(), row_id, "{tid}.{row_key}.x")) }
             rows.push(Obj.new().j("cells", Json.Array(cells)).done())
         }
-        cols = i64.saturate(f64.nearest(columns.len()))
+        // The empty row last, added once it's filled in.
+        if ed.add {
+            var cells = List<Json>()
+            var first = true
+            for c in columns.copy() {
+                if let kind = ed.kinds.find(c.copy()) {
+                    if kind != "checkbox" {
+                        var cell = edit_cell(ed.copy_edits(), td.s.copy(), c.copy(), kind.copy(), Json.Null, Json.Null, "{tid}.new.{c}")
+                        if first {
+                            cell = placeholder_in(cell, ed.add_words.copy())
+                            first = false
+                        }
+                        cells.push(cell)
+                        continue
+                    }
+                }
+                cells.push(Obj.new().j("c", Json.Array(List<Json>())).j("s", td.s.copy()).done())
+            }
+            if ed.delete { cells.push(Obj.new().j("c", Json.Array(List<Json>())).j("s", td.s.copy()).done()) }
+            rows.push(Obj.new().j("cells", Json.Array(cells)).b("adds", true).done())
+        }
+        cols = i64.saturate(f64.nearest(columns.len() + if ed.delete { 1usize } else { 0usize }))
+        editing = ed.node()
     } else {
         for part in kids_of(el.copy()) {
             let pn = name_of(part.copy())
@@ -2141,8 +2920,186 @@ fn table(b: mut B, el: Json, sty: Sty) -> List<Json> {
     let mins = column_mins(rows.copy(), cols, face_of(sty.s.copy(), Face { size: 14.0, weight: 400.0, mono: false }))
     var n = node("table", sty).i("cols", cols).j("rows", Json.Array(rows)).j("mins", mins).s("scroll", String("x")).s("_id", tid)
     if has(el.copy(), "sticky") { n = n.b("sticky", true) }
+    if editing != Json.Null { n = n.j("edit", editing) }
     out.push(n.done())
     return out
+}
+
+// What the person can change in a table filled from data (docs/weft-spec.md,
+// "Tables"): the columns it edits and the field each is, the shared table its
+// changes go to, or the handler its logic hears them by, and whether it adds and
+// deletes rows.
+struct Edits {
+    kinds: LinkedMap<String, String>
+    options: Json
+    table: String
+    handler: String
+    delete_handler: String
+    add: bool
+    delete: bool
+    add_words: String
+    confirm: String
+}
+
+impl Edits {
+    fn copy_edits(self) -> Edits {
+        return Edits { kinds: self.kinds.copy(), options: self.options.copy(), table: self.table.copy(), handler: self.handler.copy(), delete_handler: self.delete_handler.copy(), add: self.add, delete: self.delete, add_words: self.add_words.copy(), confirm: self.confirm.copy() }
+    }
+
+    // The table's `edit`: where its changes go, and whether it adds and deletes.
+    // Null for a table the person can't change.
+    fn node(self) -> Json {
+        if self.kinds.len() == 0 and not self.delete { return Json.Null }
+        var o = Obj.new()
+        if self.handler.len() > 0 { o = o.s("handler", self.handler.copy()) } else { o = o.s("table", self.table.copy()) }
+        return o.b("add", self.add).b("delete", self.delete).done()
+    }
+}
+
+// The field a column's values are: a check box for true and false, a number, a
+// date or a time as ISO writes them, or words.
+fn column_kind(c: String, rows: List<Json>) -> String {
+    var kind = String()
+    for r in rows {
+        let v = r.get(c.copy()) ?? Json.Null
+        var k = String("text")
+        match v.copy() {
+            Json.Null => k = String(),
+            Json.Bool(_) => k = String("checkbox"),
+            Json.Int(_) => k = String("number"),
+            Json.Float(_) => k = String("number"),
+            Json.Str(s) => {
+                if s.len() == 0 {
+                    k = String()
+                } else if wf.iso(String("date"), s.copy()) {
+                    k = String("date")
+                } else if wf.iso(String("time"), s.copy()) {
+                    k = String("time")
+                }
+            },
+            _ => {},
+        }
+        if k.len() == 0 { continue }
+        if kind.len() == 0 {
+            kind = k
+        } else if kind != k {
+            return String("text")
+        }
+    }
+    return if kind.len() == 0 { String("text") } else { kind }
+}
+
+fn edits_of(b: mut B, el: Json, columns: List<String>, bound: String, rows: List<Json>) -> Edits {
+    var e = Edits { kinds: LinkedMap<String, String>(), options: a_json(el.copy(), "options") ?? Json.Null, table: String(), handler: String(), delete_handler: String(), add: flag(el.copy(), "add"), delete: flag(el.copy(), "delete"), add_words: String("Add a row"), confirm: a_str(el.copy(), "confirm") ?? String() }
+    if let w = a_json(el.copy(), "add") {
+        if let s = w.as_str() {
+            if s.trim().len() > 0 and s != "true" { e.add_words = s.trim().copy() }
+        }
+    }
+    var named = List<String>()
+    if has(el.copy(), "edit") {
+        let said = a_str(el.copy(), "edit") ?? String()
+        named = if said.len() > 0 and said != "true" { said.split_whitespace() } else { columns.copy() }
+    }
+    if named.len() == 0 and not e.delete {
+        if e.add { b.problem(el.copy(), String("add fills in a new row's fields, so it needs edit: edit=\"item qty\" add")) }
+        e.add = false
+        return e
+    }
+    for c in named.copy() {
+        if not columns.contains(c.copy()) {
+            b.problem(el.copy(), "edit names {c}, which isn't one of its columns ({columns.join(" ")})")
+            continue
+        }
+        let picks = e.options.get(c.copy()) ?? Json.Null
+        e.kinds.insert(c.copy(), if picks != Json.Null { String("select") } else { column_kind(c.copy(), rows.copy()) })
+    }
+    if let Json.Object(m) = e.options.copy() {
+        for (k, v) in m {
+            if not named.contains(k.copy()) { b.problem(el.copy(), "options gives {k}'s, which edit doesn't name") }
+            match v {
+                Json.Array(_) => {},
+                _ => b.problem(el.copy(), "options gives each column a list of its choices: options=\{\{\"{k}\": [\"Fruit\", \"Dairy\"]\}\}"),
+            }
+        }
+    } else if e.options != Json.Null {
+        b.problem(el.copy(), String("options gives each column a list of its choices: options=\{\{\"aisle\": [\"Fruit\", \"Dairy\"]\}\}"))
+    }
+    // With logic, onEdit hears each change in place of the write.
+    if b.logic {
+        e.handler = handler_of(el.copy(), ["onEdit"]) ?? String()
+        e.delete_handler = handler_of(el.copy(), ["onDelete"]) ?? String()
+        if e.handler.len() > 0 or e.delete_handler.len() > 0 {
+            if e.delete and e.delete_handler.len() == 0 { b.problem(el.copy(), String("with onEdit, a table that deletes hears it by onDelete=\{(row) => …\}")) }
+            // Its cells' changes go to onEdit alone, never to onDelete.
+            if e.handler.len() == 0 and e.kinds.len() > 0 { b.problem(el.copy(), String("with onDelete, a table whose cells change hears them by onEdit=\{(row, field, value) => …\}")) }
+            if e.handler.len() == 0 { e.handler = e.delete_handler.copy() }
+            return e
+        }
+    }
+    // Without, each change is the view's rows action on the table its data binds.
+    let binding = found(b.binds.copy(), bound.copy()) ?? Json.Null
+    let shared = (binding.get(String("table")) ?? Json.Null).as_str() ?? String()
+    if shared.len() == 0 or binding.get(String("write")) != some(Json.Bool(true)) {
+        let name = if bound.len() > 0 { bound.copy() } else { String("items") }
+        let or_logic = if b.logic { String(", or hears each change by onEdit") } else { String() }
+        b.problem(el.copy(), "a table the person changes writes the shared table its data binds: <data name=\"{name}\" table=\"…\" write />{or_logic}")
+        return e
+    }
+    e.table = shared
+    b.uses(el, String("rows"))
+    return e
+}
+
+// A cell of column `c` holding the field it's changed by, `v` in it, for row
+// `row` (null for the empty row that adds one), named `id`. The apps draw it as
+// its words until it's pressed.
+fn edit_cell(e: Edits, td: Json, c: String, kind: String, v: Json, row: Json, id: String) -> Json {
+    let edit = Obj.new().j("row", row).s("field", c.copy()).done()
+    var f = Json.Null
+    if kind == "select" {
+        var options = List<Json>()
+        if let Json.Array(picks) = e.options.get(c.copy()) ?? Json.Null {
+            for p in picks {
+                let label = if let s = p.as_str() { s } else { "{p}" }
+                options.push(Obj.new().j("value", p.copy()).s("label", label).done())
+            }
+        }
+        f = Obj.new().s("t", String("select")).s("style", String("menu")).j("options", Json.Array(options)).j("value", v).j("edit", edit).done()
+    } else if kind == "checkbox" {
+        f = Obj.new().s("t", String("input")).s("kind", kind).j("value", Json.Bool(v == Json.Bool(true))).j("edit", edit).done()
+    } else {
+        f = Obj.new().s("t", String("input")).s("kind", kind.copy()).j("value", if v == Json.Null { Json.Str(String()) } else { v.copy() }).j("edit", edit).done()
+    }
+    var s = td.copy()
+    if kind == "number" { s = set_field(s, "talign", Json.Str(String("right"))) }
+    return Obj.new().j("c", Json.Array([set_field(f, "_id", Json.Str(id.copy()))])).j("s", s).done()
+}
+
+// `cell`'s field with `words` as its placeholder.
+fn placeholder_in(cell: Json, words: String) -> Json {
+    let Json.Array(kids) = cell.get(String("c")) ?? Json.Null else return cell.copy()
+    var out = List<Json>()
+    for k in kids { out.push(set_field(k, "placeholder", Json.Str(words.copy()))) }
+    return set_field(cell, "c", Json.Array(out))
+}
+
+// The × that deletes row `row`: the view's rows action, asking first when the
+// table says `confirm`, or its logic's onDelete; named `id`.
+fn delete_cell(e: Edits, td: Json, row: Json, id: String) -> Json {
+    var press = Obj.new()
+    if e.delete_handler.len() > 0 {
+        press = press.s("handler", e.delete_handler.copy())
+    } else {
+        press = press.s("action", String("rows")).j("value", Obj.new().s("table", e.table.copy()).j("where", Obj.new().j("id", row.copy()).done()).b("delete", true).done())
+    }
+    if e.confirm.len() > 0 { press = press.s("confirm", e.confirm.copy()) }
+    let x = Obj.new().s("t", String("icon")).s("name", String("x")).i("size", 14).j("ops", Json.Array(draw.icon(String("x")) ?? List<Json>())).done()
+    let look = Obj.new().s("display", String("flex")).s("align", String("center")).s("justify", String("center")).i("w", 24).i("h", 24).j("r", Json.Array([Json.Int(6), Json.Int(6), Json.Int(6), Json.Int(6)])).s("fg", String("@ink-3")).j("opacity", Json.Float(0.45)).done()
+    let hover = Obj.new().j("hover", Obj.new().i("opacity", 1).s("bg", String("@hover")).done()).done()
+    let button = Obj.new().s("t", String("box")).s("_id", id.copy()).j("s", look).j("v", hover).s("label", String("Delete")).j("press", press.done()).j("edit", Obj.new().j("row", row).b("delete", true).done()).j("c", Json.Array([x])).done()
+    let s = set_field(set_field(td, "w", Json.Int(40)), "p", Json.Array([Json.Int(4), Json.Int(8), Json.Int(4), Json.Int(8)]))
+    return Obj.new().j("c", Json.Array([button])).j("s", s).done()
 }
 
 fn found_sort(m: LinkedMap<String, String>, k: String) -> String? {
@@ -2216,6 +3173,23 @@ fn longest_word(n: Json, f: Face) -> f64 {
         for k in kids {
             let w = longest_word(k, Face { size: nf.size, weight: nf.weight, mono: nf.mono }) + side_room(s.copy())
             if w > most { most = w }
+        }
+    }
+    // A cell's field: its words, or its choices' longest, with room for the box it
+    // becomes when pressed and a select's chevron; a check box, its square.
+    if n.get(String("edit")) != none {
+        let t = (n.get(String("t")) ?? Json.Null).as_str() ?? String()
+        if (n.get(String("kind")) ?? Json.Null).as_str() == some(String("checkbox")) { return most.max(16.0) }
+        var said = List<String>()
+        said.push(words_of(n.get(String("value")) ?? Json.Null))
+        said.push((n.get(String("placeholder")) ?? Json.Null).as_str() ?? String())
+        if let Json.Array(options) = n.get(String("options")) ?? Json.Null {
+            for o in options { said.push((o.get(String("label")) ?? Json.Null).as_str() ?? String()) }
+        }
+        for w in said {
+            let run = Obj.new().s("text", w).done()
+            let one = longest_word(Obj.new().j("runs", Json.Array([run])).done(), Face { size: nf.size, weight: nf.weight, mono: nf.mono }) + if t == "select" { 34.0 } else { 16.0 }
+            if one > most { most = one }
         }
     }
     return most
@@ -2550,6 +3524,14 @@ fn month_name(text: String) -> String {
 }
 
 // Text with each `{…}` worked out.
+// Whether `expr` names what's dragged (`drag`, `drag.id`) where the component
+// has no prop of that name.
+fn drag_placeholder(expr: String, env: Json) -> bool {
+    let e = expr.trim().copy()
+    if e != "drag" and not e.starts_with("drag.") { return false }
+    return env.get(String("drag")) == none
+}
+
 fn interpolate(text: String, env: Json) -> String {
     var out = String()
     var rest = text.copy()
@@ -2557,7 +3539,10 @@ fn interpolate(text: String, env: Json) -> String {
         let open = rest.find("\{") else break
         let close = rest[open..].find("\}") else break
         out.push_str(rest[..open])
-        out.push_str(words_of(eval(rest[open + 1..open + close], env.copy())))
+        let expr = rest[open + 1..open + close].copy()
+        // What's dragged onto a drop is put in by the instance when it's let go
+        // there (docs/weft-spec.md, "Dragging"), so a component keeps it as it is.
+        if drag_placeholder(expr.copy(), env.copy()) { out.push_str("\{{expr}\}") } else { out.push_str(words_of(eval(expr, env.copy()))) }
         rest = rest[open + close + 1..]
     }
     out.push_str(rest)
@@ -2614,8 +3599,11 @@ fn substitute(node_: Json, env: Json, slots: Json, mark: String) -> List<Json> {
             e.insert(named.copy(), it)
             if place.len() > 0 { e.insert(place.copy(), Json.Int(i64.saturate(f64.nearest(i)))) }
             let one = set_field(node_.copy(), "a", without_key(without_key(a.copy(), "each"), "as"))
+            // A row's element knows its row, which a sortable that writes its
+            // table moves (docs/weft-spec.md, "Dragging").
+            let row = item.get(String("id")) ?? Json.Null
             for n in substitute(one, Json.Object(e), slots.copy(), mark.copy()) {
-                out.push(n.copy())
+                out.push(if row != Json.Null and n.get(String("el")) != none { set_field(n, "_row", row.copy()) } else { n.copy() })
             }
         }
         return out
@@ -2662,6 +3650,7 @@ fn filled_json(v: Json, env: Json) -> Json {
     match v {
         Json.Str(s) => {
             if s.starts_with("\{") and s.ends_with("\}") and s[1..].find("\{") == none {
+                if drag_placeholder(s[1..s.len() - 1].copy(), env.copy()) { return Json.Str(s.copy()) }
                 let got = eval(s[1..s.len() - 1], env)
                 return if got == Json.Null { Json.Str(String()) } else { got }
             }
@@ -2997,6 +3986,29 @@ fn gather_saved(b: mut B, saved: Json) {
 
 // Ids for every node, its size checked, and what's only for building taken out.
 fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
+    return finish_in(n, mut next, depth, mut b, String("n"))
+}
+
+// A node with a `key` is "k" and its key, the first time that key comes, and
+// the nodes in it are its id, a dot and their place in it, so they keep their
+// ids wherever it moves and the nodes after it keep theirs when it goes. Each
+// other node is `prefix` and its place (n0, n1, …).
+fn key_id(n: Json, b: mut B) -> String? {
+    let key = (n.get(String("_key")) ?? Json.Null).as_str() else return none
+    if n.get(String("_id")) != none { return none }
+    var clean = String()
+    for r in key.runes() {
+        if clean.len() >= 48 { break }
+        let plain = (r >= 'a' and r <= 'z') or (r >= 'A' and r <= 'Z') or (r >= '0' and r <= '9') or r == '-' or r == '_'
+        clean.push(if plain { r } else { '_' })
+    }
+    let id = "k{clean}"
+    if b.keyed.contains(id.copy()) { return none }
+    b.keyed.insert(id.copy(), true)
+    return some(id)
+}
+
+fn finish_in(n: Json, next: mut i64, depth: usize, b: mut B, prefix: String) -> Json {
     if depth > MOST_DEPTH {
         if b.problems.len() < 30 { b.problems.push("the view is more than {MOST_DEPTH} elements deep") }
         return Json.Null
@@ -3004,22 +4016,38 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
     var out = LinkedMap<String, Json>()
     out.insert(String("t"), n.get(String("t")) ?? Json.Str(String("box")))
     // A table keeps an id of its own (t0, t1, …), the same whatever its rows.
-    out.insert(String("id"), n.get(String("_id")) ?? Json.Str("n{next}"))
-    next += 1
+    let keyed = key_id(n.copy(), mut b)
+    var inside = 0i64
+    if let id = keyed.copy() {
+        out.insert(String("id"), Json.Str(id))
+    } else {
+        out.insert(String("id"), n.get(String("_id")) ?? Json.Str("{prefix}{next}"))
+        next += 1
+    }
+    let kid_prefix = if let id = keyed.copy() { "{id}." } else { prefix.copy() }
+    // `stagger-N`: each child that enters does so N ms after the one before that
+    // enters with it, which the apps count, as they know what's new.
+    let stagger = ((n.get(String("s")) ?? Json.Null).get(String("stagger")) ?? Json.Null).as_f64() ?? 0.0
     if let Json.Object(m) = n.copy() {
         for (k, v) in m {
-            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" { continue }
+            if k == "t" or k == "id" or k == "_view" or k == "_id" or k == "_lead" or k == "_key" or k == "_row" { continue }
             if k == "c" {
                 var kids = List<Json>()
                 if let Json.Array(xs) = v.copy() {
                     // The labels laid in rows here line their fields up.
                     let lead = lead_width(xs)
                     for x in xs {
-                        let f = if lead > 0 { finish_tree(lined(x.copy(), lead), mut next, depth + 1, mut b) } else { finish_tree(x, mut next, depth + 1, mut b) }
+                        var kid = if lead > 0 { lined(x.copy(), lead) } else { x.copy() }
+                        if stagger > 0.0 {
+                            if let later = staggered(kid.copy(), stagger) { kid = later }
+                        }
+                        let f = if keyed != none { finish_in(kid, mut inside, depth + 1, mut b, kid_prefix.copy()) } else { finish_in(kid, mut next, depth + 1, mut b, kid_prefix.copy()) }
                         if f != Json.Null { kids.push(f) }
                     }
                 }
                 out.insert(String("c"), Json.Array(kids))
+            } else if k == "s" and stagger > 0.0 {
+                out.insert(k.copy(), without(v.copy(), "stagger"))
             } else if k == "rows" and (n.get(String("t")) ?? Json.Null).as_str() == some(String("table")) {
                 var rows = List<Json>()
                 if let Json.Array(rs) = v.copy() {
@@ -3030,7 +4058,7 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
                                 var kids = List<Json>()
                                 if let Json.Array(xs) = c.get(String("c")) ?? Json.Null {
                                     for x in xs {
-                                        let f = finish_tree(x, mut next, depth + 2, mut b)
+                                        let f = if keyed != none { finish_in(x, mut inside, depth + 2, mut b, kid_prefix.copy()) } else { finish_in(x, mut next, depth + 2, mut b, kid_prefix.copy()) }
                                         if f != Json.Null { kids.push(f) }
                                     }
                                 }
@@ -3047,6 +4075,26 @@ fn finish_tree(n: Json, next: mut i64, depth: usize, b: mut B) -> Json {
         }
     }
     return Json.Object(out)
+}
+
+// `o` without its field `k`.
+fn without(o: Json, k: str) -> Json {
+    var kept = LinkedMap<String, Json>()
+    if let Json.Object(fields) = o {
+        for (fk, fv) in fields {
+            if fk != k { kept.insert(fk.copy(), fv.copy()) }
+        }
+    }
+    return Json.Object(kept)
+}
+
+// A node with an entrance that starts `step` ms after each sibling entering with
+// it, or none for one without.
+fn staggered(n: Json, step: f64) -> Json? {
+    let s = n.get(String("s")) ?? Json.Null
+    let e = s.get(String("enter")) ?? Json.Null
+    if e == Json.Null { return none }
+    return some(set_field(n.copy(), "s", set_field(s.copy(), "enter", set_field(e, "stagger", num(step)))))
 }
 
 fn first_heading(n: Json) -> String {
@@ -3184,11 +4232,13 @@ fn logic_view(root: Json, script: Json, problems: List<String>) -> Built {
     var actions = List<Json>()
     if let declared = a_str(root.copy(), "actions") {
         for x in declared.split_whitespace() {
-            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+            if not ACTIONS.split(" ").contains(x.copy()) and not SCRIPT_ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}, {SCRIPT_ACTIONS.split(" ").join(", ")}") }
             actions.push(Json.Str(x.copy()))
         }
     }
+    let tools = tools_of(mut b, root.copy(), actions.contains(Json.Str(String("tool"))))
     var view = Obj.new().i("v", VERSION).s("title", a_str(root.copy(), "title") ?? String("View")).j("width", Json.Str(a_str(root.copy(), "width") ?? String("fill"))).j("actions", Json.Array(actions)).b("logic", true)
+    if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
     if let id = a_str(root.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root.copy()) { view = view.s("scheme", scheme) }
     if flag(root.copy(), "keep") { b.problem(root.copy(), String("keep is for a view without a script: a script keeps its own state")) }
@@ -3208,6 +4258,7 @@ fn build_root(root_el: Json, problems: List<String>, saved: Json, data: Json, lo
 // components it can draw by name.
 fn started(root_el: Json, problems: List<String>, saved: Json, logic: bool) -> B {
     var b = fresh(problems, logic)
+    b.keep = flag(root_el.copy(), "keep") and not logic
     // Templates first, then the person's saved components, then the view's own.
     gather_components(mut b, parse(String(templates.SOURCE)).root)
     gather_saved(mut b, saved)
@@ -3233,6 +4284,8 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
             b.data.insert(k.copy(), v.copy())
         }
     }
+    // The keyframes first: a drawing's shapes are made like the paths they morph to.
+    if let k = a_json(root_el.copy(), "keyframes") { b.keyframes = keyframes(k, mut b, line(root_el.copy())) }
     // The data as its filters leave it, before anything shows it. What logic
     // draws is filtered by its own script.
     if not logic {
@@ -3262,6 +4315,11 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     weigh(tree, mut weight)
     if weight.shapes > MOST_SHAPES { b.problems.push("the view's drawings have {weight.shapes} shapes in dots and rects: {MOST_SHAPES} at most") }
     if weight.cells > MOST_CELLS { b.problems.push("the view's drawings have {weight.cells} pixel cells: {MOST_CELLS} at most") }
+    // Each press that opens a sheet by its name opens one the view has.
+    for p in b.sheet_presses.copy() {
+        let named = (p.get(String("_sheet")) ?? Json.Null).as_str() ?? String()
+        if not b.sheets.contains(named.copy()) { b.problem(p, "sheet=\"{named}\" opens a <sheet name=\"{named}\">, which the view doesn't have") }
+    }
     // Each press that bursts particles names them by their id, now each has one.
     if b.bursts > 0 {
         var named = LinkedMap<String, Json>()
@@ -3273,12 +4331,23 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     if let declared = a_str(root_el.copy(), "actions") {
         let list = declared.split_whitespace()
         for x in list.copy() {
-            if not ACTIONS.split(" ").contains(x.copy()) { b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}") }
+            if SCRIPT_ACTIONS.split(" ").contains(x.copy()) {
+                if logic { continue }
+                b.problems.push("line 1: actions has \"{x}\", which a view's <script> does with act(\"{x}\"): put the view in one")
+            } else if not ACTIONS.split(" ").contains(x.copy()) {
+                b.problems.push("line 1: actions has \"{x}\", which isn't one: {ACTIONS.split(" ").join(", ")}")
+            }
         }
         for used in b.actions.copy() {
             if not list.contains(used.copy()) { b.problems.push("line 1: the view uses {used} but its actions=\"{declared}\" doesn't say so") }
         }
         actions = list
+    }
+    var tools = List<Json>()
+    if logic {
+        tools = tools_of(mut b, root_el.copy(), actions.contains(String("tool")))
+    } else if a_str(root_el.copy(), "tools") != none {
+        b.problems.push(String("line 1: tools are for a view's <script>, which calls them with act(\"tool\")"))
     }
     var title = a_str(root_el.copy(), "title") ?? String()
     if title.len() == 0 { title = first_heading(tree.copy()) }
@@ -3300,12 +4369,14 @@ fn built_from(given: B, root_el: Json, data: Json, filters: Json, sorts: Json) -
     for p in sound.checked(Json.Object(b.sounds.copy()), Json.Object(b.seqs.copy()), b.plays.copy(), b.steps.copy()) {
         if b.problems.len() < 30 { b.problems.push(p.copy()) }
     }
-    // A view with what an older app can't draw (Weft 2's drawings, or
-    // particles) is Weft 2's, which such an app shows as its picture.
-    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    // A view with what an older app can't draw (Weft 2's drawings, particles,
+    // a file field or a drop box, audio or video, menus or sheets, dragging) is Weft 2's, which such an app
+    // shows as its picture.
+    var view = Obj.new().i("v", if weight.v2 or b.particles > 0 or b.files > 0 or b.media > 0 or b.menus or b.drags > 0 { NEWEST } else { VERSION }).s("title", title).j("width", width).j("actions", Json.Array(acts)).b("logic", b.logic)
+    if tools.len() > 0 { view = view.j("tools", Json.Array(tools)) }
     if let id = a_str(root_el.copy(), "id") { view = view.s("id", id) }
     if let scheme = theme_of(mut b, root_el.copy()) { view = view.s("scheme", scheme) }
-    if let k = a_json(root_el.copy(), "keyframes") { view = view.j("keyframes", keyframes(k)) }
+    if b.keyframes != Json.Null { view = view.j("keyframes", b.keyframes.copy()) }
     // What its fields are set to is kept as its state, without a script. What
     // logic drew keeps its state in its script.
     if flag(root_el.copy(), "keep") and not b.logic { view = view.b("keep", true) }
@@ -3330,13 +4401,33 @@ struct Weight {
 // Each node is read where it is, not copied: a drawing's ops can be thousands.
 fn weigh(n: Json, w: mut Weight) {
     let Json.Object(m) = n else return
+    // A menu and a sheet are Weft 2's.
+    if m.contains(String("menu")) { w.v2 = true }
     if let t = m.find(String("t")) {
-        if t.as_str() == some(String("draw")) {
+        let kind = t.as_str() ?? String()
+        if kind == "sheet" { w.v2 = true }
+        if kind == "draw" {
             if let ops = m.find(String("ops")) {
                 if draw.needs_v2(ops) { w.v2 = true }
                 let (shapes, cells) = draw.weight_of(ops)
                 w.shapes += shapes
                 w.cells += cells
+            }
+        }
+        // A date range, a radio or check list, and a table the person changes need
+        // Weft 2 too: an older app would draw them as fields it can't fill in.
+        if kind == "input" {
+            if let r = m.find(String("range")) {
+                if r.as_bool() == some(true) { w.v2 = true }
+            }
+        } else if kind == "select" {
+            if let s = m.find(String("style")) {
+                let style = s.as_str() ?? String()
+                if style == "radio" or style == "checks" { w.v2 = true }
+            }
+        } else if kind == "table" {
+            if let e = m.find(String("edit")) {
+                if let Json.Object(_) = e { w.v2 = true }
             }
         }
     }
@@ -3349,24 +4440,220 @@ fn weigh(n: Json, w: mut Weight) {
     }
 }
 
-// `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes.
-fn keyframes(k: Json) -> Json {
+const KEYFRAME_PROPS: str = "opacity, scale, rotate, rx, ry, tz, tx, ty (or x, y, translate), skew, w, h, bg, fg, bc, fill, stroke, blur, hue, draw, d and ease"
+
+// `{"pop": {"0%": {"scale": 1}, …}}` as the tree's keyframes: each name's
+// frames in order, each at a fraction from 0 to 1 with what it animates as the
+// tree has it (docs/weft-ir.md, "Keyframes"). What isn't one is told. A path's
+// `d` in a drawing is made the same commands as the others' in its animation
+// (`morphed`).
+fn keyframes(k: Json, b: mut B, at_line: i64) -> Json {
     var out = Obj.new()
     if let Json.Object(m) = k {
         for (name, frames) in m {
-            var list = List<Json>()
+            var ats = List<f64>()
+            var styles = List<Json>()
+            // Each frame as it was named, for what's said about it.
+            var names = List<String>()
             if let Json.Object(fs) = frames.copy() {
                 for (at, style) in fs {
-                    let t = if at == "from" { 0.0 } else if at == "to" { 1.0 } else { (f64.parse(at.trim_suffix("%")) ?? 0.0) / 100.0 }
-                    var s = style.copy()
-                    if let n = (style.get(String("scale")) ?? Json.Null).as_f64() { s = set_field(s, "scale", Json.Array([num(n), num(n)])) }
-                    list.push(Json.Array([num(t), s]))
+                    // "0%, 100%" is the same frame at each.
+                    for one in at.split(",") {
+                        let a = one.trim()
+                        let t = if a == "from" { 0.0 } else if a == "to" { 1.0 } else if a.ends_with("%") { (f64.parse(a.trim_suffix("%")) ?? -100.0) / 100.0 } else { -1.0 }
+                        if t < 0.0 or t > 1.0 {
+                            if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\": \"{a}\" isn't a frame: give from, to or a percentage, as \"50%\"") }
+                            continue
+                        }
+                        // In order, the earlier first where two are at once.
+                        var i = ats.len()
+                        while i > 0 and ats[i - 1] > t {
+                            i -= 1
+                        }
+                        ats.insert(i, t)
+                        names.insert(i, a.copy())
+                        styles.insert(i, frame(name.copy(), a.copy(), style.copy(), mut b, at_line))
+                    }
                 }
+            } else if b.problems.len() < 30 {
+                b.problems.push("line {at_line}: keyframes \"{name}\" is its frames by when, as \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}")
             }
-            out = put(out, name.copy(), Json.Array(list))
+            morphed(name.copy(), mut styles, names, mut b, at_line)
+            var frames_out = List<Json>()
+            for i in 0usize..ats.len() {
+                frames_out.push(Json.Array([num(ats[i]), styles[i].copy()]))
+            }
+            out = put(out, name.copy(), Json.Array(frames_out))
         }
+    } else if b.problems.len() < 30 {
+        b.problems.push("line {at_line}: keyframes are by name, each its frames: keyframes=\{\{\"breathe\": \{\"0%\": \{\"scale\": 1\}, \"50%\": \{\"scale\": 1.04\}\}\}\}")
     }
     return out.done()
+}
+
+// The `d` of keyframes `name`'s frames (`styles`, named as `names`), each read as
+// a path's and made the same commands as the others' (`draw.morph`), so the apps
+// blend them number by number. What can't be read or made alike is said with the
+// view's line.
+fn morphed(name: String, styles: mut List<Json>, names: List<String>, b: mut B, at_line: i64) {
+    var shapes = List<List<Json>>()
+    var shaped = List<usize>()
+    for i in 0usize..styles.len() {
+        let d = (styles[i].get(String("d")) ?? Json.Null).as_str() else continue
+        if let cmds = draw.path(d) {
+            shapes.push(cmds)
+            shaped.push(i)
+        } else {
+            kf_tell(mut b, at_line, name.copy(), names[i].copy(), String("its d can't be read"))
+        }
+    }
+    if shapes.len() == 0 { return }
+    match draw.morph(shapes) {
+        ok(made) => {
+            for (j, d) in made.enumerate() {
+                let at = shaped[j]
+                styles[at] = set_field(styles[at].copy(), "d", Json.Array(d.copy()))
+            }
+        },
+        err(u) => {
+            let (first, other) = (names[shaped[0]].copy(), names[shaped[u.other]].copy())
+            b.problems.push(if u.open > 0 { "line {at_line}: keyframes \"{name}\" can't morph: its d's subpath {u.open} is closed with Z at one of {first} and {other} and open at the other. Close it at each or at none" } else { "line {at_line}: keyframes \"{name}\" can't morph: its d at {first} has {u.first_has} subpaths and at {other} {u.other_has}. Give each the same number" })
+        },
+    }
+}
+
+// A number in a keyframe, plain or as words with `unit` after it (`"12deg"`).
+fn kf_num(v: Json, unit: str) -> f64? {
+    if let n = v.as_f64() { return some(n) }
+    let s = v.as_str() else return none
+    return f64.parse(s.trim().trim_suffix(unit))
+}
+
+// A colour in a keyframe: a token as the tree has it (`@pink`), or as CSS or a
+// class writes one.
+fn kf_color(v: Json) -> String? {
+    let s = v.as_str() else return none
+    if s.starts_with("@") {
+        let c = class_color(s[1..]) else return none
+        return if c.starts_with("@") { some(c) } else { none }
+    }
+    return css_color(s.copy()) ?? class_color(s)
+}
+
+// A paint in a keyframe: a colour, or a gradient as CSS writes it or the tree
+// has it, which eases to the next frame's stop by stop.
+fn kf_paint(v: Json) -> Json? {
+    if v.get(String("stops")) != none { return some(v.copy()) }
+    let s = v.as_str() else return none
+    if s.contains("gradient(") { return css_gradient(s) }
+    return kf_color(v).map(|c| Json.Str(c.copy()))
+}
+
+// One frame's style, as the tree has it.
+fn frame(name: String, at: String, style: Json, b: mut B, at_line: i64) -> Json {
+    var o = Obj.new()
+    if let Json.Object(m) = style {
+        for (p0, v) in m {
+            let p = kf_alias(p0.copy())
+            var fine = true
+            if p == "opacity" or p == "draw" {
+                let n = kf_num(v.copy(), "") ?? -1.0
+                fine = n >= 0.0 and n <= 1.0
+                if fine { o = put(o, p.copy(), num(n)) }
+            } else if p == "rotate" or p == "rx" or p == "ry" or p == "hue" {
+                if let n = kf_num(v.copy(), "deg") { o = put(o, p.copy(), num(n)) } else { fine = false }
+            } else if p == "tz" {
+                if let n = kf_num(v.copy(), "px") { o = put(o, p.copy(), num(n)) } else { fine = false }
+            } else if p == "blur" or p == "w" or p == "h" {
+                let n = kf_num(v.copy(), "px") ?? -1.0
+                fine = n >= 0.0
+                if fine { o = put(o, p.copy(), num(n)) }
+            } else if p == "tx" or p == "ty" {
+                let s = v.as_str() ?? String()
+                if s.trim().ends_with("%") and f64.parse(s.trim().trim_suffix("%")) != none {
+                    o = put(o, p.copy(), Json.Str(s.trim().copy()))
+                } else if let n = kf_num(v.copy(), "px") {
+                    o = put(o, p.copy(), num(n))
+                } else {
+                    fine = false
+                }
+            } else if p == "translate" {
+                if let (x, y) = kf_pair(v.copy()) { o = o.j("tx", num(x)).j("ty", num(y)) } else { fine = false }
+            } else if p == "scale" {
+                if let n = kf_num(v.copy(), "") {
+                    o = o.j("scale", Json.Array([num(n), num(n)]))
+                } else if let (x, y) = kf_pair(v.copy()) {
+                    o = o.j("scale", Json.Array([num(x), num(y)]))
+                } else {
+                    fine = false
+                }
+            } else if p == "skew" {
+                if let n = kf_num(v.copy(), "deg") {
+                    o = o.j("skew", Json.Array([num(n), Json.Int(0)]))
+                } else if let (x, y) = kf_pair(v.copy()) {
+                    o = o.j("skew", Json.Array([num(x), num(y)]))
+                } else {
+                    fine = false
+                }
+            } else if p == "bg" or p == "fill" or p == "stroke" {
+                if let paint = kf_paint(v.copy()) { o = put(o, p.copy(), paint) } else { fine = false }
+            } else if p == "fg" or p == "bc" {
+                if let c = kf_color(v.copy()) { o = put(o, p.copy(), Json.Str(c)) } else { fine = false }
+            } else if p == "d" {
+                // A path's shape, for a drawing's parts (docs/weft-ir.md, "Drawings").
+                if let s = v.as_str() { o = o.s("d", s) } else { fine = false }
+            } else if p == "ease" {
+                let e = easing(v.as_str() ?? String())
+                if let x = e { o = o.j("ease", x) } else { fine = false }
+            } else if p == "tf" {
+                // The parts of a transform, as a style's `tf` has them.
+                let inner = frame(name.copy(), at.copy(), v.copy(), mut b, at_line)
+                if let Json.Object(im) = inner {
+                    for (ik, iv) in im {
+                        o = put(o, ik.copy(), iv.copy())
+                    }
+                }
+            } else {
+                kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} isn't something keyframes animate: {KEYFRAME_PROPS}")
+                continue
+            }
+            if not fine { kf_tell(mut b, at_line, name.copy(), at.copy(), "{p0} can't be {v}") }
+        }
+    } else {
+        kf_tell(mut b, at_line, name.copy(), at.copy(), String("a frame is what it animates, as \{\"scale\": 1.04, \"opacity\": 0.8\}"))
+    }
+    return o.done()
+}
+
+// What a frame names as CSS does, as the tree names it.
+fn kf_alias(p: String) -> String {
+    let names = "x tx y ty rotateX rx rotateY ry translateZ tz background bg background-color bg color fg border-color bc width w height h".split(" ")
+    var k = 0usize
+    while k + 1 < names.len() {
+        if names[k] == p { return names[k + 1].copy() }
+        k += 2
+    }
+    return p.copy()
+}
+
+fn kf_tell(b: mut B, at_line: i64, name: String, at: String, what: String) {
+    if b.problems.len() < 30 { b.problems.push("line {at_line}: keyframes \"{name}\" at {at}: {what}") }
+}
+
+// `[x, y]`, or `"8px 4px"`.
+fn kf_pair(v: Json) -> (f64, f64)? {
+    if let Json.Array(xs) = v.copy() {
+        if xs.len() != 2 { return none }
+        let x = kf_num(xs[0].copy(), "px") else return none
+        let y = kf_num(xs[1].copy(), "px") else return none
+        return some((x, y))
+    }
+    let s = v.as_str() else return none
+    let parts = s.split_whitespace()
+    if parts.len() != 2 { return none }
+    let x = f64.parse(parts[0].trim_suffix("px").trim_suffix("deg")) else return none
+    let y = f64.parse(parts[1].trim_suffix("px").trim_suffix("deg")) else return none
+    return some((x, y))
 }
 
 fn put(o: own Obj, k: own String, v: own Json) -> Obj {
@@ -3389,6 +4676,23 @@ fn a_view_with_logic_keeps_its_script() {
     assert(b.view.get(String("script_line")) == some(Json.Int(2)))
     let beside = build(String("<view><script>export default function View() \{ return null \}</script><text>Hi</text></view>"), Json.Null, Json.Null)
     assert(beside.problems.len() == 1 and beside.problems[0].contains("View()"), "{beside.problems}")
+}
+
+@test
+fn a_script_fetches_and_calls_the_tools_its_view_names() {
+    let script = "<script>export default function View() \{ return <text>Hi</text> \}</script></view>"
+    let b = build("<view actions=\"fetch tool\" tools=\"acta.list_tasks, acta.update_task\">{script}", Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert("{b.view.get(String("actions")) ?? Json.Null}" == #"["fetch","tool"]"# and "{b.view.get(String("tools")) ?? Json.Null}" == #"["acta.list_tasks","acta.update_task"]"#)
+    let unnamed = build("<view actions=\"tool\">{script}", Json.Null, Json.Null)
+    assert(unnamed.problems.len() == 1 and unnamed.problems[0].contains("name the tools"), "{unnamed.problems}")
+    let undeclared = build("<view tools=\"acta.list_tasks\">{script}", Json.Null, Json.Null)
+    assert(undeclared.problems.len() == 1 and undeclared.problems[0].contains("add tool"), "{undeclared.problems}")
+    let bare = build("<view actions=\"tool\" tools=\"list_tasks\">{script}", Json.Null, Json.Null)
+    assert(bare.problems.len() == 1 and bare.problems[0].contains("acta.list_tasks"), "{bare.problems}")
+    // Without a script there's nothing to call them.
+    let plain = build(String("<view actions=\"fetch\" tools=\"acta.list_tasks\"><text>Hi</text></view>"), Json.Null, Json.Null)
+    assert(plain.problems.len() == 2 and plain.problems[0].contains("act(\"fetch\")") and plain.problems[1].contains("tools are for"), "{plain.problems}")
 }
 
 @test
@@ -3480,6 +4784,53 @@ fn a_view_keeps_its_fields_and_names_its_agents() {
     assert(b.view.get(String("keep")) == some(Json.Bool(true)) and "{b.view.get(String("agents")) ?? Json.Null}" == #"["Juniper","Pip"]"#)
     let logic = build(String("<view keep><script>export default function View() \{ return <text>x</text> \}</script></view>"), Json.Null, Json.Null)
     assert(logic.problems.len() == 1 and logic.problems[0].contains("keep is for a view without a script"), "{logic.problems}")
+}
+
+@test
+fn a_file_field_and_a_drop_box_take_files() {
+    // In a form, sent with it: Weft 2, with what it takes.
+    let form = build(String(#"<view><form action="reply"><label>Receipt <input type="file" name="receipt" accept="image/*, .HEIC" /></label><button type="submit">Send</button></form></view>"#), Json.Null, Json.Null)
+    assert(form.problems.len() == 0, "{form.problems}")
+    let said = "{form.view}"
+    assert(form.view.get(String("v")) == some(Json.Int(2)), said)
+    assert(said.contains(#""t":"input""#) and said.contains(#""kind":"file""#) and said.contains(#""accept":"image/*,.heic""#) and said.contains(#""name":"receipt""#), said)
+    // Kept by a view that keeps its fields.
+    let kept = build(String(#"<view keep><input type="file" name="photos" multiple /></view>"#), Json.Null, Json.Null)
+    assert(kept.problems.len() == 0 and "{kept.view}".contains(#""multiple":true"#), "{kept.problems}")
+    // Alone, without a script, it does nothing, so it's a mistake; as is an accept that isn't one.
+    let alone = build(String(#"<view><input type="file" /></view>"#), Json.Null, Json.Null)
+    assert(alone.problems.len() == 1 and alone.problems[0].contains("does nothing here"), "{alone.problems}")
+    let odd = build(String(#"<view keep><input type="file" name="f" accept="pictures" /></view>"#), Json.Null, Json.Null)
+    assert(odd.problems.len() == 1 and odd.problems[0].contains("isn't a type or an ending"), "{odd.problems}")
+    // A drop box without a script sends its files with an action it declares.
+    let drop = build(String(#"<view actions="agent"><box drop accept=".csv" action="agent" value="the bank export" class="p-6 border border-dashed">Drop a CSV</box></view>"#), Json.Null, Json.Null)
+    assert(drop.problems.len() == 0, "{drop.problems}")
+    let d = "{drop.view}"
+    assert(d.contains(#""drop":{"accept":".csv","multiple":true,"press":{"action":"agent","value":"the bank export"}}"#) and not d.contains(#""press":{"action":"agent","value":"the bank export"},"#), d)
+    assert(drop.view.get(String("v")) == some(Json.Int(2)))
+    // A box of words alone stays a box when it takes drops.
+    assert(d.contains(#""t":"box""#), d)
+    let silent = build(String(#"<view><box drop>Drop here</box></view>"#), Json.Null, Json.Null)
+    assert(silent.problems.len() == 1 and silent.problems[0].contains("reply\" or action=\"agent\""), "{silent.problems}")
+    let on_text = build(String(#"<view actions="agent"><text drop action="agent">x</text></view>"#), Json.Null, Json.Null)
+    assert(on_text.problems.any(|p| p.contains("drop goes on a box")), "{on_text.problems}")
+}
+
+@test
+fn what_logic_draws_hears_files() {
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    let pick = Obj.new().s("el", String("input")).j("a", Obj.new().s("type", String("file")).s("accept", String("image/*")).b("multiple", true).j("onPick", Obj.new().s("$h", String("h0")).done()).done()).j("k", Json.Array(List<Json>())).done()
+    let drop = Obj.new().s("el", String("box")).j("a", Obj.new().b("drop", true).b("multiple", false).j("onDrop", Obj.new().s("$h", String("h1")).done()).j("onClick", Obj.new().s("$h", String("h2")).done()).done()).j("k", Json.Array([Obj.new().s("text", String("Drop a photo")).done()])).done()
+    let col = Obj.new().s("el", String("col")).j("a", Obj.new().done()).j("k", Json.Array([pick, drop])).done()
+    let b = build_drawn(source.copy(), col, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"file""#) and text.contains(#""on":"h0""#) and text.contains(#""drop":{"multiple":false,"on":"h1"}"#) and text.contains(#""press":{"handler":"h2"}"#), text)
+    // A drop box needs its onDrop, and a file field its onPick.
+    let deaf = Obj.new().s("el", String("box")).j("a", Obj.new().b("drop", true).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), deaf, Json.Null, Json.Null).problems.any(|p| p.contains("onDrop")))
+    let field = Obj.new().s("el", String("input")).j("a", Obj.new().s("type", String("file")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source, field, Json.Null, Json.Null).problems.any(|p| p.contains("onPick")))
 }
 
 @test
@@ -3592,7 +4943,89 @@ fn a_kanban_moves_its_cards_through_its_table() {
     let t = "{b.view}"
     assert(t.contains("Buy wood") and t.contains("Ola"), t)
     // Its card moves to the column it isn't in, by its id, a number still.
-    assert(t.contains(#""value":{"table":"tasks","set":{"state":"done"},"where":{"id":4}}"#) and not t.contains(#""set":{"state":"todo"}"#), t)
+    assert(t.contains(#""value":{"table":"tasks","set":{"state":"done"},"where":{"id":4}}"#) and not t.contains(#""set":{"state":"todo"},"where":{"id":4}"#), t)
+    // Its cards drag between its columns, each keeping its id, and each column
+    // writes the card dropped on it, which the instance names.
+    assert(t.contains(#""id":"kcard-4""#) and t.contains(#""drag":{"group":"card","value":{"id":4}}"#), t)
+    assert(t.contains(#""drop":{"group":"card","press":{"action":"rows","value":{"table":"tasks","set":{"state":"done"},"where":{"id":"{drag.id}"}}}}"#), t)
+    assert(at_path(b.view.copy(), "/v") == Json.Int(2), t)
+    // Without a table to write, nothing drags.
+    let still = build(String(#"<view><Kanban data="t" status="state" columns="todo done" title="task" /></view>"#), Json.Null, rows)
+    assert(still.problems.len() == 0, "{still.problems}")
+    assert(not "{still.view}".contains("\"drag\"") and not "{still.view}".contains("\"drop\""), "{still.view}")
+}
+
+@test
+fn a_sortable_hears_its_new_order_in_its_script() {
+    let source = String("<view><script>export default function View() \{\}</script></view>")
+    var kids = List<Json>()
+    for k in ["wool", "boots"] {
+        kids.push(Obj.new().s("el", String("row")).j("a", Obj.new().s("key", String(k)).done()).j("k", Json.Array([Obj.new().s("text", String(k)).done()])).done())
+    }
+    let list = Obj.new().s("el", String("col")).j("a", Obj.new().b("sortable", true).j("onSort", Obj.new().s("$h", String("h0")).done()).done()).j("k", Json.Array(kids)).done()
+    let card = Obj.new().s("el", String("box")).j("a", Obj.new().s("drag", String("card")).j("value", Obj.new().i("id", 7).done()).done()).j("k", Json.Array([Obj.new().s("text", String("Boat")).done()])).done()
+    let column = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).j("onDrop", Obj.new().s("$h", String("h1")).done()).done()).j("k", Json.Array([card])).done()
+    let b = build_drawn(source.copy(), Json.Array([list, column]), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""sort":{"on":"h0","keys":["wool","boots"]}"#) and t.contains(#""id":"kwool""#), t)
+    assert(t.contains(#""drag":{"group":"card","value":{"id":7}}"#) and t.contains(#""drop":{"group":"card","on":"h1"}"#), t)
+    assert(at_path(b.view.copy(), "/v") == Json.Int(2), t)
+    // Each needs what hears it, and a group's name.
+    let deaf = Obj.new().s("el", String("col")).j("a", Obj.new().b("sortable", true).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), deaf, Json.Null, Json.Null).problems.any(|p| p.contains("onSort")))
+    let unheard = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source.copy(), unheard, Json.Null, Json.Null).problems.any(|p| p.contains("onDrop")))
+    let odd = Obj.new().s("el", String("box")).j("a", Obj.new().s("drag", String("a card")).done()).j("k", Json.Array(List<Json>())).done()
+    assert(build_drawn(source, odd, Json.Null, Json.Null).problems.any(|p| p.contains("drag names the group")))
+    // A drop that does an action, as Kanban's does, does it in a view with a script
+    // too, and isn't a press as well.
+    let value = Obj.new().s("table", String("todo")).j("where", Obj.new().s("id", String(#"{drag.id}"#)).done()).done()
+    let acting = Obj.new().s("el", String("col")).j("a", Obj.new().s("drop", String("card")).s("action", String("rows")).j("value", value).done()).j("k", Json.Array(List<Json>())).done()
+    let scripted = String("<view actions=\"rows\"><data name=\"tasks\" table=\"todo\" write /><script>export default function View() \{\}</script></view>")
+    let k = build_drawn(scripted, acting, Json.Null, Json.Null)
+    let kt = "{k.view}"
+    assert(k.problems.len() == 0, "{k.problems}")
+    assert(kt.contains(#""drop":{"group":"card","press":{"action":"rows""#) and kt.split("\"press\"").len() == 2, kt)
+}
+
+@test
+fn a_sortable_without_a_script_writes_its_table() {
+    let src = String(#"
+<view actions="rows"><data name="tasks" table="todo" order="order" write />
+<component name="Todos" props="data"><col sortable="tasks.order" class="gap-1"><row each="data" class="p-2">{item.task}</row></col></component>
+<Todos data="tasks" /></view>
+"#)
+    let rows = Obj.new().j("tasks", Json.Array([Obj.new().i("id", 3).s("task", String("Wool")).i("order", 0).done(), Obj.new().i("id", 5).s("task", String("Boots")).i("order", 1).done()])).done()
+    let b = build(src.copy(), Json.Null, rows.copy())
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""sort":{"write":{"table":"todo","field":"order"},"rows":[3,5]}"#), t)
+    // Each row keeps its id however it's moved.
+    assert(t.contains(#""id":"ktasks-3""#) and t.contains(#""id":"ktasks-5""#), t)
+    // It needs write, a table, the rows action, and a row in each child.
+    let read_only = build(src.replace(" write />", " />"), Json.Null, rows.copy())
+    assert(read_only.problems.any(|p| p.contains("needs write")), "{read_only.problems}")
+    let undeclared = build(src.replace(#" actions="rows""#, #" actions="reply""#), Json.Null, rows.copy())
+    assert(undeclared.problems.any(|p| p.contains("uses rows")), "{undeclared.problems}")
+    let unnamed = build(String(#"<view actions="rows"><col sortable="nope.order"><row>a</row></col></view>"#), Json.Null, Json.Null)
+    assert(unnamed.problems.any(|p| p.contains("no <data name=\"nope\">")), "{unnamed.problems}")
+    let plain = build(String(#"<view actions="rows"><data name="tasks" table="todo" write /><col sortable="tasks.order"><row>a</row></col></view>"#), Json.Null, rows)
+    assert(plain.problems.any(|p| p.contains("each child of a sortable")), "{plain.problems}")
+}
+
+@test
+fn a_drop_without_a_script_does_its_action() {
+    let src = String(#"<view actions="rows"><data name="tasks" table="todo" write /><col drop="card" action="rows" value={{"table": "todo", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}><text>Done</text></col><box drag="card" value={{"id": 4}}>Boat</box></view>"#)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains(#""drop":{"group":"card","press":{"action":"rows","value":{"table":"todo","set":{"state":"done"},"where":{"id":"{drag.id}"}}}}"#) and not t.contains(#""press":{"action":"rows","value":{"table":"todo","set":{"state":"done"},"where":{"id":"{drag.id}"}}},"#), t)
+    let mute = build(String(#"<view><col drop="card"><text>Done</text></col></view>"#), Json.Null, Json.Null)
+    assert(mute.problems.any(|p| p.contains("action=\"rows\" or action=\"agent\"")), "{mute.problems}")
+    // A box that takes files still does.
+    let files = build(String(#"<view actions="agent"><box drop accept=".csv" action="agent" value="the export">Drop</box></view>"#), Json.Null, Json.Null)
+    assert(files.problems.len() == 0 and "{files.view}".contains(#""drop":{"accept":".csv""#), "{files.problems}")
 }
 
 @test
@@ -3780,6 +5213,66 @@ fn turns_in_3d_build_into_the_tree() {
 }
 
 @test
+fn motion_classes_build_into_the_tree() {
+    let b = build(String("<view><box class=\"stagger-80\"><text class=\"animate-in fade-in spin-in-12 blur-in delay-100\">A</text><text class=\"animate-in zoom-in-95\">B</text><box>C</box><box class=\"animate-in slide-in-from-bottom-2 animate-out fade-out slide-out-to-right-4 layout\">D</box></box><box class=\"rotate-[1980deg] transition-transform duration-3000 ease-[cubic-bezier(.15,.85,.25,1)]\" /><box class=\"transition-all ease-[spring(170,26)] hue-rotate-90\" /><box class=\"animate-pop\" /><box class=\"animate-float\" /><box class=\"animate-[sway_2s_cubic-bezier(.2,.8,.2,1)_infinite]\" style=\"animation-delay: 300ms; animation-direction: alternate\" /><box class=\"animate-out spin-out-45 blur-out-sm duration-300\" /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    // Each child with an entrance N ms after the one before that enters with it, which
+    // the apps count; the box's stagger gone.
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":0,\"rotate\":12,\"blur\":8,\"delay\":100,\"stagger\":80\}"), t)
+    assert(t.contains("\"enter\":\{\"ms\":200,\"ease\":\"out\",\"fade\":1,\"scale\":0.95,\"stagger\":80\}"), t)
+    assert(t.contains("\"y\":8,\"stagger\":80\}") and not t.contains("\"s\":\{\"stagger"), t)
+    assert(t.contains("\"id\":\"n4\",\"runs\""), t)
+    assert(t.contains("\"exit\":\{\"ms\":150,\"ease\":\"in\",\"fade\":0,\"x\":16\}"), t)
+    assert(t.contains("\"tr\":\{\"props\":[\"layout\"],\"ms\":300,\"ease\":\"spring\",\"delay\":0\}"), t)
+    assert(t.contains("\"tf\":\{\"rotate\":1980\},\"tr\":\{\"props\":[\"transform\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":0\}"), t)
+    assert(t.contains("\"hue\":90") and t.contains("\"props\":[\"colors\",\"opacity\",\"transform\",\"size\"],\"ms\":150,\"ease\":\{\"spring\":[170,26]\}"), t)
+    assert(t.contains("\"anim\":\{\"name\":\"pop\",\"ms\":400,\"ease\":\"spring\",\"iter\":1\}"), t)
+    assert(t.contains("\"anim\":\{\"name\":\"float\",\"ms\":3000,\"ease\":\"in-out\",\"iter\":\"inf\"\}"), t)
+    assert(t.contains("\"ease\":\{\"bezier\":[0.2,0.8,0.2,1]\}") and t.contains("\"delay\":300,\"dir\":\"alternate\""), t)
+    assert(t.contains("\"exit\":\{\"ms\":300,\"ease\":\"in\",\"fade\":1,\"rotate\":45,\"blur\":4\}"), t)
+    let bad = build(String("<view><box class=\"ease-[spring(0,1)] ease-[cubic-bezier(2,0,1,1)] stagger-x animate-wobble\" /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 4, "{bad.problems}")
+}
+
+@test
+fn css_transitions_and_animations_build_into_the_tree() {
+    let b = build(String("<view><box style=\"transition: transform 3s cubic-bezier(.15,.85,.25,1) 100ms, opacity 1s\" /><box style=\"animation: breathe 2s ease-in-out 500ms infinite alternate-reverse\" /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"tr\":\{\"props\":[\"transform\",\"opacity\"],\"ms\":3000,\"ease\":\{\"bezier\":[0.15,0.85,0.25,1]\},\"delay\":100\}"), t)
+    assert(t.contains("\"anim\":\{\"ms\":2000,\"ease\":\"in-out\",\"iter\":\"inf\",\"name\":\"breathe\",\"delay\":500,\"dir\":\"alternate-reverse\"\}"), t)
+    // `none` plays nothing and is fine; a time with no name isn't.
+    let still = build(String("<view><box style=\"animation: none\" /><box style=\"animation: 2s infinite\" /></view>"), Json.Null, Json.Null)
+    assert(still.problems.len() == 1 and not "{still.view}".contains("\"anim\""), "{still.problems}")
+}
+
+@test
+fn a_key_gives_a_node_and_whats_in_it_their_own_ids() {
+    let b = build(String("<view><row key=\"milk\"><icon name=\"check\" /><text>Milk</text></row><box key=\"eggs and ham\">Eggs</box><box key=\"milk\">Again</box><box>Bread</box></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    assert(t.contains("\"id\":\"kmilk\"") and t.contains("\"id\":\"kmilk.0\"") and t.contains("\"id\":\"kmilk.1\"") and t.contains("\"id\":\"keggs_and_ham\""), t)
+    // A key used twice is the second's place; the nodes after a keyed one keep theirs.
+    assert(t.contains("\"id\":\"n1\",\"runs\":[\{\"text\":\"Again\"") and t.contains("\"id\":\"n2\",\"runs\":[\{\"text\":\"Bread\"") and not t.contains("_key"), t)
+    let fewer = build(String("<view><box key=\"eggs and ham\">Eggs</box><box key=\"milk\">Again</box><box>Bread</box></view>"), Json.Null, Json.Null)
+    let f = "{fewer.view}"
+    assert(f.contains("\"id\":\"kmilk\"") and f.contains("\"id\":\"n1\",\"runs\":[\{\"text\":\"Bread\""), f)
+}
+
+@test
+fn keyframes_are_read_frame_by_frame() {
+    let b = build(String("<view keyframes=\{\{\"tilt\": \{\"0%, 100%\": \{\"ry\": -14, \"rx\": \"5deg\"\}, \"50%\": \{\"ry\": 14, \"rx\": -5, \"ease\": \"ease-in-out\"\}\}, \"glow\": \{\"from\": \{\"bg\": \"linear-gradient(90deg, var(--pink), var(--sky))\", \"hue\": 0, \"blur\": 2\}, \"to\": \{\"background\": \"linear-gradient(90deg, var(--sky), var(--mint))\", \"hue\": 120, \"color\": \"var(--ink)\", \"x\": \"50%\", \"scale\": 1.1\}\}\}\}><box /></view>"), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let k = "{b.view.get(String("keyframes")) ?? Json.Null}"
+    assert(k.contains("\"tilt\":[[0,\{\"ry\":-14,\"rx\":5\}],[0.5,\{\"ry\":14,\"rx\":-5,\"ease\":\"in-out\"\}],[1,\{\"ry\":-14,\"rx\":5\}]]"), k)
+    assert(k.contains("[0,\{\"bg\":\{\"linear\":90,\"stops\":[[0,\"@pink\"],[1,\"@sky\"]]\},\"hue\":0,\"blur\":2\}]"), k)
+    assert(k.contains("\"hue\":120,\"fg\":\"@ink\",\"tx\":\"50%\",\"scale\":[1.1,1.1]"), k)
+    let bad = build(String("<view keyframes=\{\{\"x\": \{\"half\": \{\"scale\": 1\}, \"50%\": \{\"wobble\": 1, \"opacity\": 2, \"tz\": \"high\"\}\}\}\}><box /></view>"), Json.Null, Json.Null)
+    assert(bad.problems.len() == 4 and bad.problems.any(|p| p.contains("tz")), "{bad.problems}")
+}
+
+@test
 fn an_installed_packages_components_do_only_what_it_says() {
     // Pill, from a package that can only draw; Ask, from one that can reply.
     let pill = Obj.new().s("source", String(#"<component name="Pill" props="x"><button action="reply" value="{x}">{x}</button></component>"#)).s("package", String("acme/pills")).j("actions", Json.Array(List<Json>())).s("data", String("none")).done()
@@ -3875,4 +5368,193 @@ fn a_sound_a_view_doesnt_have_is_a_mistake() {
     assert(lonely.problems.len() == 1 and lonely.problems[0].contains("give it step="), "{lonely.problems}")
     let range = build(String("<view><input type=\"range\" step=\"0.01\" /></view>"), Json.Null, Json.Null)
     assert(range.problems.len() == 0, "{range.problems}")
+}
+
+@test
+fn audio_and_video_play_a_persons_files_in_weft_2() {
+    let sha = String("ab").repeat(32)
+    let poster = String("cd").repeat(32)
+    let source = "<view><video src=\"loom:file/{sha.to_upper_root()}\" poster=\"loom:file/{poster}\" loop autoplay class=\"aspect-square\" fit=\"cover\" /><audio src=\"loom:file/{sha}\" /><audio src=\"clips/song.mp3\" /><video src=\"loom:file/a_1/clips%2Fvoss.mp4\" poster=\"pictures/voss.jpg\" controls=\{false\} /></view>"
+    let b = build(source, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let text = "{b.view}"
+    assert(text.contains("\"t\":\"media\",\"id\":\"n1\",\"s\":\{\"w\":\"full\",\"r\":[8,8,8,8]\},\"kind\":\"video\""), text)
+    assert(text.contains("\"kind\":\"video\",\"file\":\"{sha}\",\"poster\":\"{poster}\",\"loop\":true,\"controls\":true,\"autoplay\":true,\"fit\":\"cover\",\"aspect\":1\}"), text)
+    assert(text.contains("\"kind\":\"audio\",\"file\":\"{sha}\",\"loop\":false"), text)
+    assert(text.contains("\"kind\":\"audio\",\"url\":\"clips/song.mp3\""), text)
+    assert(text.contains("\"kind\":\"video\",\"url\":\"loom:file/a_1/clips%2Fvoss.mp4\",\"poster_url\":\"pictures/voss.jpg\",\"loop\":false,\"controls\":false,\"fit\":\"contain\",\"aspect\":1.7"), text)
+    // A poster from a path is a picture the instance reads.
+    assert(b.images.contains(String("pictures/voss.jpg")), "{b.images}")
+    // A view with neither is Weft 1.
+    assert(build("<view><img src=\"loom:file/{sha}\" /></view>", Json.Null, Json.Null).view.get(String("v")) == some(Json.Int(1)))
+}
+
+@test
+fn media_from_anywhere_else_is_a_mistake() {
+    let web = build(String("<view><video src=\"https://example.com/a.mp4\" /></view>"), Json.Null, Json.Null)
+    assert(web.problems.len() == 1 and web.problems[0].contains("src=\"loom:file/<sha256>\"") and web.problems[0].contains("clips/voss.mp4"), "{web.problems}")
+    let short = build(String("<view><audio src=\"loom:file/abc\" /></view>"), Json.Null, Json.Null)
+    assert(short.problems.len() == 1, "{short.problems}")
+    let none_given = build(String("<view><audio /></view>"), Json.Null, Json.Null)
+    assert(none_given.problems.len() == 1 and none_given.problems[0].contains("<audio> needs src"), "{none_given.problems}")
+    let sha = String("ab").repeat(32)
+    let posted = build("<view><audio src=\"loom:file/{sha}\" poster=\"loom:file/{sha}\" /></view>", Json.Null, Json.Null)
+    assert(posted.problems.len() == 1 and posted.problems[0].contains("<audio> has none"), "{posted.problems}")
+    let auto = build("<view><audio src=\"loom:file/{sha}\" autoplay /></view>", Json.Null, Json.Null)
+    assert(auto.problems.len() == 0 and auto.warnings.any(|w| w.contains("autoplay does nothing")), "{auto.warnings}")
+    var many = String("<view>")
+    for _ in 0..9 { many = "{many}<audio src=\"loom:file/{sha}\" />" }
+    let lots = build("{many}</view>", Json.Null, Json.Null)
+    assert(lots.problems.len() == 1 and lots.problems[0].contains("8 <audio> and <video> at most"), "{lots.problems}")
+}
+
+@test
+fn dates_times_and_ranges_are_iso() {
+    let b = build(String(#"<view><input type="date" name="from" min="2026-12-01" /><input type="time" name="at" step="900" /><input type="datetime-local" name="when" /><input type="month" name="m" value="2026-12" /><input type="date" range name="stay" value={{"from": "2026-12-19", "to": "2026-12-22"}} /></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"datetime""#) and text.contains(#""kind":"month""#) and text.contains(#""min":"2026-12-01""#) and text.contains(#""range":true"#) and text.contains(#""step":900"#), text)
+    // A date range needs Weft 2; a single date doesn't.
+    assert(b.view.get(String("v")) == some(Json.Int(2)) and build(String(#"<view><input type="date" name="d" /></view>"#), Json.Null, Json.Null).view.get(String("v")) == some(Json.Int(1)), "{b.view.get(String("v"))}")
+    let bad = build(String(#"<view><input type="date" value="19.12.2026" /><input type="date" range value="2026-12-19" /><input type="number" range /><input type="week" /><input type="time" max="25:00" /></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.len() == 5, "{bad.problems}")
+    assert(bad.problems[0].contains("write it as 2026-12-19") and bad.problems[1].contains("from") and bad.problems[2].contains("range goes on a date"), "{bad.problems}")
+}
+
+@test
+fn fields_carry_what_a_form_checks() {
+    let b = build(String(#"<view><form action="agent"><input type="email" name="email" required /><input type="tel" name="phone" /><input name="code" pattern="[A-Z]{3}-\d{3}" error="Three letters, a dash and three digits" minlength="7" maxlength="7" /><radio name="room" required><option>Single</option><option>Double</option></radio><select name="diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><toggle name="terms" required>I agree</toggle><button type="submit">Book</button></form></view>"#), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    assert(text.contains(#""kind":"email""#) and text.contains(#""kind":"tel""#) and text.contains(#""check":{"required":true}"#), text)
+    assert(text.contains(#""style":"radio""#) and text.contains(#""style":"checks""#) and text.contains(#""value":[]"#), text)
+    assert(text.contains(#""len":[7,7]"#) and text.contains(#""error":"Three letters, a dash and three digits""#), text)
+    let bad = build(String(#"<view><input pattern="(a" /><input minlength="5" maxlength="2" /><select multiple value="x"><option>x</option></select><text class="invalid:text-bad">x</text></view>"#), Json.Null, Json.Null)
+    assert(bad.problems.len() == 3, "{bad.problems}")
+}
+
+@test
+fn a_tables_cells_change_its_shared_table() {
+    let rows = Obj.new().j("items", Json.Array([Obj.new().i("id", 1).s("item", String("Milk")).i("qty", 2).s("aisle", String("Dairy")).b("done", true).done(), Obj.new().i("id", 2).s("item", String("Bread")).i("qty", 1).s("aisle", String("Bakery")).b("done", false).done()])).done()
+    let src = String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item qty aisle done" edit="item qty aisle done" options={{"aisle": ["Fruit", "Dairy", "Bakery"]}} add="Add an item" delete confirm="Delete it?" /></view>"#)
+    let b = build(src, Json.Null, rows.copy())
+    assert(b.problems.len() == 0, "{b.problems}")
+    let text = "{b.view}"
+    // It writes through the rows action, which the view now has.
+    assert("{b.view.get(String("actions")) ?? Json.Null}".contains("rows"), text)
+    assert(text.contains(#""edit":{"table":"groceries","add":true,"delete":true}"#), text)
+    assert(text.contains(#""kind":"number","value":2,"edit":{"row":1,"field":"qty"}"#), text)
+    assert(text.contains(#""kind":"checkbox","value":true,"edit":{"row":1,"field":"done"}"#), text)
+    assert(text.contains(#""style":"menu""#) and text.contains(#""edit":{"row":2,"field":"aisle"}"#), text)
+    // The empty row adds one; each row's × deletes it, asking first.
+    assert(text.contains(#""edit":{"row":null,"field":"item"},"placeholder":"Add an item""#), text)
+    assert(text.contains(#""value":{"table":"groceries","where":{"id":2},"delete":true},"confirm":"Delete it?""#), text)
+    // Its fields are named by the row and the column, whatever order they're drawn in.
+    assert(text.contains(#""id":"t0.1.qty""#) and text.contains(#""id":"t0.2.x""#) and text.contains(#""id":"t0.new.item""#), text)
+    // Without write, or naming a column it hasn't, it's refused.
+    let reading = build(String(#"<view><data name="items" table="groceries" /><table data="items" columns="item" edit="item" /></view>"#), Json.Null, rows.copy())
+    assert(reading.problems.len() == 1 and reading.problems[0].contains("write"), "{reading.problems}")
+    let unknown = build(String(#"<view><data name="items" table="groceries" write /><table data="items" columns="item" edit="price" /></view>"#), Json.Null, rows)
+    assert(unknown.problems.len() == 1 and unknown.problems[0].contains("price"), "{unknown.problems}")
+}
+
+@test
+fn a_buttons_menu_holds_words_and_icons_and_makes_it_weft_2() {
+    let src = String(##"<view><row><text>Fiskesuppe</text><button variant="ghost" aria-label="More"><icon name="ellipsis" /><menu><item icon="pencil" keys="F2" action="reply" value="rename">Rename</item><item icon="pin" checked>Pinned</item><item icon="folder">Move to<menu><item action="reply" value="dinner">Dinner</item></menu></item><divider /><item icon="trash-2" danger disabled confirm="Delete it?" action="reply" value="delete">Delete</item></menu></button></row><box><menu context><item action="copy" value="Fiskesuppe">Copy name</item></menu><text>Row</text></box></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    let menu = at_path(tree.copy(), "/c/0/c/1/menu")
+    assert(at_path(menu.copy(), "/on") == Json.Str(String("press")), "{menu}")
+    assert(at_path(menu.copy(), "/items/0/label") == Json.Str(String("Rename")) and at_path(menu.copy(), "/items/0/keys") == Json.Str(String("F2")) and at_path(menu.copy(), "/items/0/press/action") == Json.Str(String("reply")), "{menu}")
+    assert(at_path(menu.copy(), "/items/0/icon") == Json.Str(String("pencil")) and at_path(menu.copy(), "/items/0/ops/0") != Json.Null, "{menu}")
+    assert(at_path(menu.copy(), "/items/1/checked") == Json.Bool(true) and at_path(menu.copy(), "/items/1/press") == Json.Null, "{menu}")
+    assert(at_path(menu.copy(), "/items/2/items/0/label") == Json.Str(String("Dinner")), "{menu}")
+    assert(at_path(menu.copy(), "/items/3/divider") == Json.Bool(true), "{menu}")
+    assert(at_path(menu.copy(), "/items/4/danger") == Json.Bool(true) and at_path(menu.copy(), "/items/4/disabled") == Json.Bool(true) and at_path(menu.copy(), "/items/4/press/confirm") == Json.Str(String("Delete it?")), "{menu}")
+    // The button opens it: it has no press of its own, and its icon stays in it.
+    assert(at_path(tree.copy(), "/c/0/c/1/press") == Json.Null and at_path(tree.copy(), "/c/0/c/1/c/0/t") == Json.Str(String("icon")), "{tree}")
+    // A box's context menu opens on its right click or long press.
+    assert(at_path(tree.copy(), "/c/1/menu/on") == Json.Str(String("context")) and at_path(tree.copy(), "/c/1/menu/items/0/press/action") == Json.Str(String("copy")), "{tree}")
+    assert(b.view.get(String("actions")) == some(Json.Array([Json.Str(String("reply")), Json.Str(String("copy"))])), "{b.view}")
+    // Anything but words, icons and dividers is told, and so is a menu with nowhere to open.
+    let bad = build(String(##"<view><button>Go<menu><item>One<menu><item>Two<menu><item>Three</item></menu></item></menu></item><item><b>Bold</b></item><text>Loose</text></menu></button><box><menu><item>Nowhere</item></menu></box><item>Out</item><button action="reply"><menu><item>A</item></menu></button></view>"##), Json.Null, Json.Null)
+    for want in ["one level deep", "holds its words", "<item>s and <divider />s", "opens from the <button>", "goes in a <menu>", "a button with a <menu>"] {
+        assert(bad.problems.any(|x| x.contains(want)), "{want}: {bad.problems}")
+    }
+}
+
+@test
+fn a_sheet_opens_from_a_press_by_its_name() {
+    let src = String(##"<view title="Recipes"><button sheet="add">Add</button><sheet name="add" title="New recipe"><form><input name="name" /><button type="submit">Add</button></form></sheet></view>"##)
+    let b = build(src, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    assert(b.view.get(String("v")) == some(Json.Int(2)), "{b.view}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/press") == Obj.new().s("sheet", String("add")).done(), "{tree}")
+    let sheet = at_path(tree.copy(), "/c/1")
+    assert(at_path(sheet.copy(), "/t") == Json.Str(String("sheet")) and at_path(sheet.copy(), "/name") == Json.Str(String("add")) and at_path(sheet.copy(), "/title") == Json.Str(String("New recipe")), "{sheet}")
+    assert(at_path(sheet.copy(), "/open") == Json.Null and at_path(sheet.copy(), "/c/0/form/action") == Json.Str(String("reply")), "{sheet}")
+    assert(not "{tree}".contains("_sheet"))
+    // A press of a sheet the view doesn't have, a sheet with no way to open, one opened
+    // without logic, one in another, and a press that also acts are told.
+    let bad = build(String(##"<view><button sheet="nope">Go</button><sheet title="Lost"><text>x</text></sheet><sheet name="a" title="A" open><sheet name="b" title="B"><text>y</text></sheet></sheet><button sheet="a" action="reply">Both</button><sheet name="c"><text>z</text></sheet></view>"##), Json.Null, Json.Null)
+    for want in ["sheet=\"nope\"", "opens from a press", "open is for a view with logic", "can't hold another", "or does something else", "needs its title"] {
+        assert(bad.problems.any(|x| x.contains(want)), "{want}: {bad.problems}")
+    }
+    // A <dialog> points to a sheet.
+    assert(build(String("<view><dialog>Hi</dialog></view>"), Json.Null, Json.Null).problems.any(|x| x.contains("<sheet>")))
+}
+
+@test
+fn logic_opens_and_closes_a_sheet_and_handles_its_items() {
+    let source = String("<view title=\"Recipes\"><script>export default function View() \{\}</script></view>")
+    let item = Obj.new().s("el", String("item")).j("a", Obj.new().s("icon", String("pencil")).j("onClick", handler("h0")).done()).j("k", Json.Array([Obj.new().s("text", String("Rename")).done()])).done()
+    let menu = Obj.new().s("el", String("menu")).j("a", Obj.new().done()).j("k", Json.Array([item])).done()
+    let button = Obj.new().s("el", String("button")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("More")).done(), menu])).done()
+    let sheet = Obj.new().s("el", String("sheet")).j("a", Obj.new().s("title", String("Rename")).b("open", true).j("onClose", handler("h1")).done()).j("k", Json.Array([Obj.new().s("el", String("text")).j("a", Obj.new().done()).j("k", Json.Array([Obj.new().s("text", String("x")).done()])).done()])).done()
+    let col = Obj.new().s("el", String("col")).j("a", Obj.new().done()).j("k", Json.Array([button, sheet])).done()
+    let b = build_drawn(source, col, Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let tree = b.view.get(String("tree")) ?? Json.Null
+    assert(at_path(tree.copy(), "/c/0/c/0/menu/items/0/press/handler") == Json.Str(String("h0")), "{tree}")
+    assert(at_path(tree.copy(), "/c/0/c/1/open") == Json.Bool(true) and at_path(tree.copy(), "/c/0/c/1/close") == Json.Str(String("h1")), "{tree}")
+}
+
+@test
+fn drawings_move_morph_and_draw_in() {
+    let b = build(String(##"
+<view keyframes={{"sway": {"0%": {"d": "M0 50 L100 50"}, "100%": {"d": "M0 40 C30 20 70 60 100 40"}},
+  "glow": {"0%": {"stroke": "mint", "draw": 0}, "100%": {"stroke": "#ff0000", "draw": 1}}}}>
+  <svg viewBox="0 0 100 100" class="perspective-near">
+    <path d="M0 50 L100 50" stroke="currentColor" class="animate-[sway_4s_ease-in-out_infinite_alternate]" />
+    <g class="animate-[glow_2s] rotate-x-30 origin-top-left"><circle cx="20" cy="20" r="10" /></g>
+  </svg>
+  <canvas viewBox="0 0 10 10" draw={[{"op": "group", "class": "animate-spin", "ops": [{"op": "line", "x1": 0, "y1": 5, "x2": 10, "y2": 5, "stroke": "ink", "draw": 0.5}]}]} />
+</view>
+"##), Json.Null, Json.Null)
+    assert(b.problems.len() == 0, "{b.problems}")
+    let t = "{b.view}"
+    // Each keyframe's d is made of the same commands: a line becomes a cubic.
+    assert(t.contains(##""sway":[[0,{"d":[["M",0,50],["C",33.333,50,66.667,50,100,50]]}],[1,{"d":[["M",0,40],["C",30,20,70,60,100,40]]}]]"##), t)
+    // Paints are colours, and draw is how much of the stroke there is.
+    assert(t.contains(##"[0,{"stroke":"@mint","draw":0}]"##) and t.contains(##"[1,{"stroke":"#ff0000","draw":1}]"##), t)
+    // A part that moves is a group, turned about its origin; the drawing keeps
+    // its perspective for the groups in it.
+    assert(t.contains(##""tf":{"persp":300}"##), t)
+    assert(t.contains(##""id":"g1","anim":{"name":"glow","ms":2000,"ease":"in-out","iter":1},"tf":{"rx":30},"origin":[10,10]"##), t)
+    assert(t.contains(##""anim":{"name":"spin","ms":1000,"ease":"linear","iter":"inf"},"id":"g0","origin":[5,5]"##) and t.contains(##""draw":0.5"##), t)
+    // Shapes with different numbers of subpaths can't morph: the view's line says so.
+    let wrong = build(String(##"
+<view keyframes={{"split": {"0%": {"d": "M0 0 L1 1"}, "50%": {"d": "M0 0 L1 1 M2 2 L3 3"}}, "odd": {"to": {"fill": "nope"}}, "shut": {"from": {"d": "M0 0 L1 1"}, "to": {"d": "M0 0 L1 1 L0 1 Z"}}}}>
+  <text>Hi</text>
+</view>
+"##), Json.Null, Json.Null)
+    assert(wrong.problems.len() == 3, "{wrong.problems}")
+    assert(wrong.problems[0].contains("line 1: keyframes \"split\" can't morph: its d at 0% has 1 subpaths and at 50% 2"), "{wrong.problems}")
+    assert(wrong.problems[1].contains("fill can't be \"nope\""), "{wrong.problems}")
+    // Nor can a subpath one closes and another leaves open.
+    assert(wrong.problems[2].contains("keyframes \"shut\" can't morph: its d's subpath 1 is closed with Z at one of from and to and open at the other"), "{wrong.problems}")
 }

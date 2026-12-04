@@ -1,0 +1,455 @@
+module server.discord
+
+// A person's own Discord bot (PLAN.md, "Chat apps"; protocol.md, "Chat apps"):
+// the Gateway, where Discord says what happens, on one thread, and its HTTP
+// API, where loom posts and changes things, on another, so the instance's
+// loop never waits on Discord. Both only reach out, so an instance with no
+// address of its own runs a bot as well as one on a server does. What the
+// events mean and what's posted is server/chats.calx's and the instance's.
+import std.http.{Header, request}
+import std.http.websocket.{Error as WsError, Message, WebSocket, open}
+import std.json.{Json, parse}
+import std.thread.{Task, sleep}
+import std.time.{Timestamp}
+import shared.obj.{Obj, at, int_at, str_at}
+import server.chats
+
+/// What the bot tells the instance, for person `user`: `kind` is `state`
+/// (data: {state, error}: connecting, or failing and why, with `bad_token` or
+/// `intents` as `code` where the person has something to fix), `ready` (data:
+/// READY's `d`), `dispatch` (data: {t, d}, any other event), `done` (an order's
+/// answer, data: {status, body}) or `posted` (a post's: {thread, message, hook,
+/// error}). `key` is the order's.
+pub struct Ev {
+    pub user: String
+    pub kind: String
+    pub key: i64
+    pub data: Json
+}
+
+/// A post as one of the person's agents: through its webhook in `channel`,
+/// made as it's needed, in `thread`, or in a thread started from the message
+/// `start`; or in a direct message (`dm`), as the bot.
+pub struct Post {
+    pub channel: String
+    pub dm: bool
+    pub start: String    // the message to start its thread from, or ""
+    pub thread: String    // the thread it goes in, or ""
+    pub thread_name: String
+    pub agent: String    // the agent it posts as
+    pub name: String    // its name, its webhook's
+    pub picture: String    // its picture, as a data: address
+    pub hook: Json    // its webhook in `channel`, {id, token}, or null to make one
+    pub refresh: bool    // its name or its picture changed: the webhook takes them again
+    pub edit: String    // the message it changes, or "" for a new one
+    pub body: Json
+}
+
+pub enum Job {
+    Call(i64, String, String, Json)    // a call of the HTTP API: its key, method, path and body (null for none)
+    Posting(i64, Post)
+}
+
+/// A running bot: what it's told to do, and how it's stopped.
+pub struct Bot {
+    pub to: Sender<Job>
+    stop: Sender<bool>
+}
+
+impl Bot {
+    /// Stops the bot: its Gateway closes, and its HTTP thread ends once what it
+    /// was told is done.
+    pub fn end(own self) {
+        var s = self.stop.copy()
+        s.send(true)
+    }
+}
+
+/// Starts `user`'s bot, with `token`, against Discord's API at `api`, telling
+/// the instance what happens on `back`.
+pub fn start(user: String, api: String, token: String, back: Sender<Ev>) -> Bot {
+    let orders = Receiver<Job>()
+    let to = orders.sender()
+    let stop = Receiver<bool>()
+    let stop_to = stop.sender()
+    _ = unsafe { Thread.spawn(Gateway { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), stop: stop }) }
+    _ = unsafe { Thread.spawn(Rest { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), orders: orders }) }
+    return Bot { to: to, stop: stop_to }
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn nap(ms: i64) {
+    if ms > 0 { unsafe { sleep(u64.wrap(ms) * 1000000) } }
+}
+
+fn state(user: String, s: str, error: String, code: String) -> Ev {
+    return Ev { user: user.copy(), kind: String("state"), key: 0, data: Obj.new().s("state", String(s)).s("error", error.copy()).s("code", code.copy()).done() }
+}
+
+// --- The Gateway ---
+
+struct Gateway {
+    user: String
+    api: String
+    token: String
+    back: Sender<Ev>
+    stop: Receiver<bool>
+}
+
+// How a connection to the Gateway ended.
+enum Ended {
+    Stopped    // the instance stopped it
+    Again    // it's opened again, resuming where it can
+    Fresh    // it's opened again with a new session
+    Fatal(String, String)    // it can't work until the person fixes something: why, and its code
+}
+
+/// What a close code from the Gateway means: none to open it again.
+pub fn fatal_close(code: u16) -> (String, String)? {
+    if code == 4004 { return some((String("Discord turned the bot's token away. Copy it again from the Developer Portal, under Bot."), String("bad_token"))) }
+    if code == 4014 { return some((String("Discord won't give the bot what messages say. Turn on Message Content Intent for it in the Developer Portal, under Bot, then connect again."), String("intents"))) }
+    if code == 4010 or code == 4011 or code == 4012 or code == 4013 { return some(("Discord closed the bot's connection ({code}).", String("closed"))) }
+    return none
+}
+
+/// What's sent to the Gateway to begin: identify, or resume `session` at `seq`.
+pub fn hello_answer(token: String, session: String, seq: i64) -> Json {
+    if session.len() > 0 and seq >= 0 {
+        return Obj.new().i("op", 6).j("d", Obj.new().s("token", token).s("session_id", session).i("seq", seq).done()).done()
+    }
+    let props = Obj.new().s("os", String("linux")).s("browser", String("loom")).s("device", String("loom")).done()
+    return Obj.new().i("op", 2).j("d", Obj.new().s("token", token).i("intents", chats.INTENTS).j("properties", props).done()).done()
+}
+
+/// A heartbeat, with the last sequence number Discord gave, if any.
+pub fn beat(seq: i64) -> Json {
+    return Obj.new().i("op", 1).j("d", if seq >= 0 { Json.Int(seq) } else { Json.Null }).done()
+}
+
+impl Task for Gateway {
+    fn run(own self) {
+        var session = String()
+        var resume_url = String()
+        var seq: i64 = -1
+        var failures: i64 = 0
+        loop {
+            if self.stop.next() != none { return }
+            var url = resume_url.copy()
+            if session.len() == 0 or url.len() == 0 {
+                var buckets = Map<String, i64>()
+                let (status, j) = call(self.api.copy(), self.token.copy(), String("GET"), String("/gateway/bot"), Json.Null, mut buckets)
+                if status == 401 {
+                    self.back.send(state(self.user.copy(), "failing", String("Discord turned the bot's token away. Copy it again from the Developer Portal, under Bot."), String("bad_token")))
+                    return
+                }
+                if status != 200 {
+                    failures += 1
+                    let why = str_at(j, "message") ?? if status == 0 { String("Discord can't be reached") } else { "Discord answered {status}" }
+                    self.back.send(state(self.user.copy(), "failing", "{why}. loom tries again.", String("unreachable")))
+                    if self.rest(failures) { return }
+                    continue
+                }
+                url = str_at(j, "url") ?? String("wss://gateway.discord.gg")
+                session = String()
+                seq = -1
+            }
+            self.back.send(state(self.user.copy(), "connecting", String(), String()))
+            let (ended, s2, r2, q2) = self.connect(url, session.copy(), resume_url.copy(), seq)
+            session = s2
+            resume_url = r2
+            seq = q2
+            match ended {
+                Ended.Stopped => return,
+                Ended.Fatal(why, code) => {
+                    self.back.send(state(self.user.copy(), "failing", why, code))
+                    return
+                },
+                Ended.Fresh => {
+                    session = String()
+                    resume_url = String()
+                    seq = -1
+                    failures += 1
+                },
+                Ended.Again => failures += 1,
+            }
+            if self.rest(failures) { return }
+        }
+    }
+}
+
+impl Gateway {
+    // Waits before trying again, longer each time, up to a minute. Gives
+    // whether the bot was stopped meanwhile.
+    fn rest(self: mut Gateway, failures: i64) -> bool {
+        var wait: i64 = 1000
+        var k: i64 = 1
+        while k < failures and wait < 60000 {
+            wait *= 2
+            k += 1
+        }
+        let until = now_ms() + wait
+        while now_ms() < until {
+            if self.stop.next() != none { return true }
+            nap(200)
+        }
+        return false
+    }
+
+    // One connection to the Gateway, until it ends: how, and the session,
+    // where to resume it and the sequence number, as they are then.
+    fn connect(self: mut Gateway, url: String, session_in: String, resume_in: String, seq_in: i64) -> (Ended, String, String, i64) {
+        var session = session_in.copy()
+        var resume_url = resume_in.copy()
+        var seq = seq_in
+        let address = "{url.trim_suffix("/")}/?v=10&encoding=json"
+        let ws = open(address, List<Header>(), 30000, 16777216, 0, 20000)
+        var interval: i64 = 0
+        var next_beat: i64 = 0
+        var acked = true
+        loop {
+            if self.stop.next() != none {
+                ws.close(1000, String())
+                return (Ended.Stopped, session, resume_url, seq)
+            }
+            if interval > 0 and now_ms() >= next_beat {
+                // No answer to the last heartbeat: the connection is dead.
+                if not acked {
+                    ws.close(4000, String("no heartbeat ack"))
+                    return (Ended.Again, session, resume_url, seq)
+                }
+                _ = say_to(ws, beat(seq))
+                acked = false
+                next_beat = now_ms() + interval
+            }
+            let got = match ws.receive(250) {
+                ok(m) => m,
+                err(e) => {
+                    ws.close(1000, String())
+                    if let WsError.Closed(code, _) = e {
+                        if let (why, c) = fatal_close(code) { return (Ended.Fatal(why, c), session, resume_url, seq) }
+                        if code == 4007 or code == 4009 { return (Ended.Fresh, session, resume_url, seq) }
+                    }
+                    return (Ended.Again, session, resume_url, seq)
+                },
+            }
+            let Message.Text(text) = got ?? Message.Text(String()) else continue
+            if text.len() == 0 { continue }
+            let j = match parse(text) {
+                ok(j) => j,
+                err(_) => continue,
+            }
+            if let s = int_at(j.copy(), "s") { seq = s }
+            let op = int_at(j.copy(), "op") ?? -1
+            if op == 10 {
+                interval = int_at(at(j.copy(), "d"), "heartbeat_interval") ?? 41250
+                // The first heartbeat comes part way into the interval, as Discord asks.
+                next_beat = now_ms() + interval / 3
+                acked = true
+                _ = say_to(ws, hello_answer(self.token.copy(), session.copy(), seq))
+            } else if op == 11 {
+                acked = true
+            } else if op == 1 {
+                _ = say_to(ws, beat(seq))
+            } else if op == 7 {
+                ws.close(4000, String("reconnect"))
+                return (Ended.Again, session, resume_url, seq)
+            } else if op == 9 {
+                // An invalid session: resumable or not, as `d` says.
+                ws.close(4000, String("invalid session"))
+                nap(1500)
+                if at(j, "d") == Json.Bool(true) { return (Ended.Again, session, resume_url, seq) }
+                return (Ended.Fresh, session, resume_url, seq)
+            } else if op == 0 {
+                let t = str_at(j.copy(), "t") ?? String()
+                let d = at(j, "d")
+                if t == "READY" {
+                    session = str_at(d.copy(), "session_id") ?? String()
+                    resume_url = str_at(d.copy(), "resume_gateway_url") ?? String()
+                    self.back.send(Ev { user: self.user.copy(), kind: String("ready"), key: 0, data: d })
+                } else if t == "RESUMED" {
+                    self.back.send(Ev { user: self.user.copy(), kind: String("ready"), key: 0, data: Obj.new().b("resumed", true).done() })
+                } else {
+                    self.back.send(Ev { user: self.user.copy(), kind: String("dispatch"), key: 0, data: Obj.new().s("t", t).j("d", d).done() })
+                }
+            }
+        }
+    }
+}
+
+// Sends on the Gateway. One that fails shows in the next receive, which ends the
+// connection.
+fn say_to(ws: WebSocket, j: Json) -> bool {
+    return match ws.send_text("{j}") {
+        ok => true,
+        err(_) => false,
+    }
+}
+
+// --- The HTTP API ---
+
+struct Rest {
+    user: String
+    api: String
+    token: String
+    back: Sender<Ev>
+    orders: Receiver<Job>
+}
+
+impl Task for Rest {
+    fn run(own self) {
+        var buckets = Map<String, i64>()
+        // The webhooks made or used since it started, by channel and agent, so a
+        // post that comes before the instance has heard of one uses it too.
+        var hooks = Map<String, Json>()
+        loop {
+            let order = self.orders.wait() else break
+            match order {
+                Job.Call(key, method, path, body) => {
+                    let (status, j) = call(self.api.copy(), self.token.copy(), method, path, body, mut buckets)
+                    self.back.send(Ev { user: self.user.copy(), kind: String("done"), key: key, data: Obj.new().i("status", i64(status)).j("body", j).done() })
+                },
+                Job.Posting(key, p) => {
+                    let data = posted(self.api.copy(), self.token.copy(), p, mut buckets, mut hooks)
+                    self.back.send(Ev { user: self.user.copy(), kind: String("posted"), key: key, data: data })
+                },
+            }
+        }
+    }
+}
+
+// The route a call's rate limit is counted on: its method and its path, with
+// what follows a message's or a webhook message's id left out.
+fn route_of(method: String, path: String) -> String {
+    let p = path.split("?")[0].copy()
+    return "{method} {p}"
+}
+
+/// A call of Discord's HTTP API: its status (0 when Discord couldn't be
+/// reached) and its body as JSON, or null. A route that has used its requests
+/// waits until Discord says they're back, and a 429 is tried again after as
+/// long as it says, up to three times.
+fn call(api: String, token: String, method: String, path: String, body: Json, buckets: mut Map<String, i64>) -> (u32, Json) {
+    let route = route_of(method.copy(), path.copy())
+    var tries = 0
+    loop {
+        if let until = buckets.get(route.copy()) { nap(until - now_ms()) }
+        var headers = List<Header>()
+        headers.push(Header { name: String("Authorization"), value: "Bot {token}" })
+        headers.push(Header { name: String("User-Agent"), value: String("DiscordBot (https://loom.rip, 1)") })
+        var data = List<u8>()
+        if body != Json.Null {
+            headers.push(Header { name: String("Content-Type"), value: String("application/json") })
+            data = "{body}".to_bytes()
+        }
+        var req = request(method.copy(), "{api}{path}", headers, data, 20000, 8388608)
+        let r = match req.wait() {
+            ok(r) => r,
+            err(e) => return (0, Obj.new().s("message", "{e}").done()),
+        }
+        let text = String.from_utf8(r.body.copy()) ?? String()
+        let j = match parse(text) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        if r.header(String("X-RateLimit-Remaining")) == some(String("0")) {
+            if let after = r.header(String("X-RateLimit-Reset-After")) {
+                let secs = f64.parse(after) ?? 1.0
+                buckets.insert(route.copy(), now_ms() + i64.round(secs * 1000.0))
+            }
+        } else {
+            _ = buckets.remove(route.copy())
+        }
+        if r.status == 429 and tries < 3 {
+            tries += 1
+            let secs = at(j.copy(), "retry_after").as_f64() ?? 1.0
+            nap(i64.round(secs * 1000.0) + 50)
+            continue
+        }
+        return (r.status, j)
+    }
+}
+
+fn failed(status: u32, j: Json) -> Json {
+    let why = str_at(j.copy(), "message") ?? if status == 0 { String("Discord can't be reached") } else { "Discord answered {status}" }
+    return Obj.new().s("error", why).i("status", i64(status)).i("code", int_at(j, "code") ?? 0).done()
+}
+
+/// The name a webhook takes for an agent: Discord refuses one with "discord"
+/// or "clyde" in it, or longer than 80 characters.
+pub fn hook_name(name: String) -> String {
+    let l = name.to_lower_root()
+    if l.contains("discord") or l.contains("clyde") or name.trim().len() == 0 { return String("Agent") }
+    return chats.cut(name.trim().copy(), 80)
+}
+
+// A post: its thread made first where it needs one, and its webhook, then the
+// message or the change to it. {thread, message, hook (made or set again, or
+// null), error ("" when it went)}.
+fn posted(api: String, token: String, p: Post, buckets: mut Map<String, i64>, hooks: mut Map<String, Json>) -> Json {
+    if p.dm {
+        let (status, j) = if p.edit.len() > 0 { call(api.copy(), token.copy(), String("PATCH"), "/channels/{p.channel}/messages/{p.edit}", p.body.copy(), mut buckets) } else { call(api.copy(), token.copy(), String("POST"), "/channels/{p.channel}/messages", p.body.copy(), mut buckets) }
+        if status != 200 { return failed(status, j) }
+        return Obj.new().s("thread", String()).s("message", str_at(j, "id") ?? String()).j("hook", Json.Null).s("error", String()).done()
+    }
+    var thread = p.thread.copy()
+    if thread.len() == 0 and p.start.len() > 0 {
+        let (status, j) = call(api.copy(), token.copy(), String("POST"), "/channels/{p.channel}/messages/{p.start}/threads", Obj.new().s("name", p.thread_name.copy()).i("auto_archive_duration", 1440).done(), mut buckets)
+        if status == 200 or status == 201 {
+            thread = str_at(j, "id") ?? String()
+        } else if int_at(j, "code") == some(160004) {
+            // Made already, as when another agent answers the same message: a
+            // thread started from a message has the message's id.
+            thread = p.start.copy()
+        }
+    }
+    // The webhook this bot last posted through there is newer than what loom
+    // kept, as when it made it again.
+    let hook_key = "{p.channel}/{p.agent}"
+    let known = if let h = hooks.find(hook_key.copy()) { h.copy() } else { p.hook.copy() }
+    var hook_id = str_at(known.copy(), "id") ?? String()
+    var hook_token = str_at(known, "token") ?? String()
+    var made = Json.Null
+    if hook_id.len() > 0 and p.refresh {
+        let (status, _) = call(api.copy(), token.copy(), String("PATCH"), "/webhooks/{hook_id}/{hook_token}", Obj.new().s("name", hook_name(p.name.copy())).s("avatar", p.picture.copy()).done(), mut buckets)
+        if status == 200 { made = Obj.new().s("id", hook_id.copy()).s("token", hook_token.copy()).done() }
+    }
+    var tries = 0
+    loop {
+        if hook_id.len() == 0 {
+            let (status, j) = call(api.copy(), token.copy(), String("POST"), "/channels/{p.channel}/webhooks", Obj.new().s("name", hook_name(p.name.copy())).s("avatar", p.picture.copy()).done(), mut buckets)
+            if status != 200 { return merge_thread(failed(status, j), thread) }
+            hook_id = str_at(j.copy(), "id") ?? String()
+            hook_token = str_at(j, "token") ?? String()
+            made = Obj.new().s("id", hook_id.copy()).s("token", hook_token.copy()).done()
+            hooks.insert(hook_key.copy(), made.copy())
+        }
+        let q = if thread.len() > 0 { "&thread_id={thread}" } else { String() }
+        let (status, j) = if p.edit.len() > 0 { call(api.copy(), token.copy(), String("PATCH"), "/webhooks/{hook_id}/{hook_token}/messages/{p.edit}?with_components=true{q}", p.body.copy(), mut buckets) } else { call(api.copy(), token.copy(), String("POST"), "/webhooks/{hook_id}/{hook_token}?wait=true&with_components=true{q}", p.body.copy(), mut buckets) }
+        // A webhook someone deleted is made again, once.
+        if (status == 404 or status == 401) and tries == 0 and p.edit.len() == 0 {
+            hook_id = String()
+            tries += 1
+            continue
+        }
+        if status != 200 { return merge_thread(failed(status, j), thread) }
+        hooks.insert(hook_key.copy(), Obj.new().s("id", hook_id.copy()).s("token", hook_token.copy()).done())
+        return Obj.new().s("thread", thread).s("message", str_at(j, "id") ?? String()).j("hook", made).s("error", String()).done()
+    }
+}
+
+fn merge_thread(j: Json, thread: String) -> Json {
+    return Obj.new().s("thread", thread).s("message", String()).j("hook", Json.Null).s("error", str_at(j.copy(), "error") ?? String()).i("status", int_at(j.copy(), "status") ?? 0).i("code", int_at(j, "code") ?? 0).done()
+}
+
+@test
+fn speaks_the_gateway() {
+    assert("{hello_answer(String("tk"), String(), -1)}" == #"{"op":2,"d":{"token":"tk","intents":37377,"properties":{"os":"linux","browser":"loom","device":"loom"}}}"#)
+    assert("{hello_answer(String("tk"), String("s1"), 42)}" == #"{"op":6,"d":{"token":"tk","session_id":"s1","seq":42}}"#)
+    assert("{beat(-1)}" == #"{"op":1,"d":null}"# and "{beat(7)}" == #"{"op":1,"d":7}"#)
+    assert(fatal_close(4004) != none and fatal_close(4014) != none and fatal_close(4000) == none and fatal_close(1000) == none)
+    assert(hook_name(String("Minecraft")) == "Minecraft" and hook_name(String("My Discord helper")) == "Agent")
+    assert(route_of(String("POST"), String("/webhooks/1/t?wait=true")) == "POST /webhooks/1/t")
+}

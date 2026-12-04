@@ -1,0 +1,151 @@
+module tests.protocol.rooms_old
+
+// A group chat from before 0.6.0 (#533): made when the router picked one member
+// for each message, so every reply in it is one member's, with a correction kept
+// then, and its room as that release kept it. Started again on this release, it
+// keeps its history and its room, the router is asked with that history, and a
+// message for the whole group goes to every member at once, as in a group chat
+// made now. The fake agent plays the router (tests/fake_agent): "ROUTE:everyone"
+// is its answer that a message is for the whole group.
+//
+//     calx tests/protocol/rooms_old.calx
+import std.json.{Json}
+import std.process.{exit}
+import std.sqlite.{Database, Value}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, Stopped, check}
+
+fn agent(app: mut Session, id: str, name: str, instructions: str) -> String ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String(instructions)).done())
+    return str_at(at(at(made, "value"), "agent"), "id") ?? String()
+}
+
+// Sends `text` in `conversation` and waits for `n` replies to it there. Gives
+// the replies, and how many of their runs had started before the first reply came.
+fn said_to(app: mut Session, conversation: String, cid: String, text: String, n: usize) -> (List<Json>, usize) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    var started: usize = 0
+    var before_first: usize = 0
+    var replies = List<Json>()
+    while replies.len() < n {
+        let e = try app.until("event", "")
+        let kind = str_at(e.copy(), "kind") ?? String()
+        if kind == "run.started" and str_at(e.copy(), "conversation") == some(conversation.copy()) { started += 1 }
+        if kind == "message.created" {
+            let m = at(e, "message")
+            if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) {
+                if replies.len() == 0 { before_first = started }
+                replies.push(m)
+            }
+        }
+    }
+    return (replies, before_first)
+}
+
+// The messages kept in `conversation`, oldest first.
+fn kept(app: mut Session, id: str, conversation: String) -> List<Json> ! Error {
+    if let Json.Array(items) = at(at(try app.cmd(id, "messages.list", Obj.new().s("conversation", conversation).done()), "value"), "messages") { return items }
+    return List<Json>()
+}
+
+fn text_of(i: Instance, sql: str, value: String) -> String ! Error {
+    let db = try Database.open("{i.data}/loom.db")
+    let row = try db.query_one(String(sql), [Value.Text(value.copy())]) else return String()
+    return match row[0].copy() {
+        Value.Text(t) => t,
+        _ => String(),
+    }
+}
+
+// The chat as 0.5.x left it: three members, and a few messages each answered by
+// Ledger alone. Gives the chat and the members' ids.
+fn before(i: Instance) -> (String, List<String>) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_0", "defaults.put", Obj.new().s("router_brain", String("fake")).done())
+    let ledger = try agent(mut app, "q_1", "Ledger", "Keeps money and bills.")
+    let hermes = try agent(mut app, "q_2", "Hermes", "Reads and writes mail.")
+    let forge = try agent(mut app, "q_3", "Forge", "Writes code and deploys.")
+    let made = try app.cmd("q_4", "room.create", Obj.new().s("name", String("Home")).j("members", Json.Array([Json.Str(hermes.copy()), Json.Str(ledger.copy()), Json.Str(forge.copy())])).done())
+    let home = str_at(at(at(made, "value"), "conversation"), "id") ?? String()
+    try check(home.len() > 0, "a group chat is made with three members")
+    for (k, words) in ["what did the vps cost in September?", "and the domain renewals?", "ok, put both in the budget sheet"].enumerate() {
+        let (replies, _) = try said_to(mut app, home.copy(), "m_{k}", "ROUTE:Ledger {words}", 1)
+        if str_at(replies[0].copy(), "agent") != some(ledger.copy()) { fail "Ledger didn't answer \"{words}\" alone" }
+    }
+    app.close()
+    return (home, [ledger, hermes, forge])
+}
+
+fn after(i: Instance, home: String, members: List<String>, had: usize) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    // Its history and its room are as they were.
+    let history = try kept(mut app, "q_10", home.copy())
+    if history.len() != had { fail "the old group chat has {history.len()} messages, not its {had}" }
+    try check(true, "the old group chat keeps its messages")
+    let room = try text_of(i.copy(), "SELECT json FROM rooms WHERE conversation = ?", home.copy())
+    try check(room.contains("\"corrections\"") and room.contains("deploy the site") and not room.contains("at_once"), "and its room as 0.5.x kept it, its correction too")
+
+    // With nothing to go on, the fake router keeps to the one that answered last
+    // it reads the old chat's history.
+    let (last, _) = try said_to(mut app, home.copy(), String("m_10"), String("and in October?"), 1)
+    try check(str_at(last[0].copy(), "agent") == some(members[0].copy()), "the router is asked with the old chat's history, and keeps a follow-up with Ledger")
+
+    // A message for the whole group: every member answers, all at once.
+    let (replies, before_first) = try said_to(mut app, home.copy(), String("m_11"), String("ROUTE:everyone Report status\n/sleep 400"), 3)
+    var to = List<String>()
+    var right = true
+    for m in replies.copy() {
+        to.push(str_at(m.copy(), "agent") ?? String())
+        let routed = at(m, "routed")
+        if str_at(routed.copy(), "by") != some(String("router")) or str_at(routed.copy(), "said") != some(String("fake pick")) { right = false }
+        if not "{at(routed, "with")}".contains("a_") { right = false }
+    }
+    var everyone = true
+    for id in members.copy() {
+        if not to.contains(id) { everyone = false }
+    }
+    try check(everyone and right, "each member answers a message for the whole group, picked by the router, each told who else does")
+    try check(before_first == 3, "they start at once, not one after another")
+    let now = try kept(mut app, "q_11", home.copy())
+    if now.len() != had + 2 + 4 { fail "the chat has {now.len()} messages, not {had + 6}" }
+    try check(true, "and the chat goes on after its history")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let (home, members) = match before(inst.copy()) {
+        ok(got) => got,
+        err(e) => {
+            inst.copy().stop()
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+    let stopped = match inst.halt() {
+        ok(s) => s,
+        err(e) => {
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+    // As 0.5.x kept it: its room without what later releases add (at_once,
+    // group), with a correction made then, and its replies' `routed` without
+    // the message each answers or who else answered it.
+    let db = try Database.open("{stopped.data}/loom.db")
+    let correction = "\{\"id\":\"k_1\",\"text\":\"deploy the site\",\"to\":\"{members[2]}\",\"at\":1764000000000\}"
+    try db.execute_script("UPDATE rooms SET json = json_set(json_remove(json, '$.at_once', '$.group'), '$.corrections', json('[{correction}]')) WHERE conversation = '{home}'; UPDATE messages SET json = json_remove(json, '$.routed.answers', '$.routed.with') WHERE conversation = '{home}';")
+    let had: usize = 6
+    let back = try Stopped { data: stopped.data, token: stopped.token }.start_with(List<String>())
+    let failure: String? = match after(back.copy(), home, members, had) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    back.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nrooms_old: all good")
+}

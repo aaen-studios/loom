@@ -19,8 +19,10 @@ import std.http.{Header, get}
 import std.json.{Json}
 import std.process.{Command, current_exe, exit}
 import std.thread.{Task}
-import shared.obj.{at, str_at}
+import shared.obj.{at, int_at, str_at}
 import shared.release.{MANIFEST, RELEASE_KEY, check_manifest, newer, signature_url}
+import shared.space.{size_text}
+import server.space
 
 const DOWNLOAD_MOST: usize = 400000000
 const DOWNLOAD_MS: u32 = 600000
@@ -222,6 +224,54 @@ pub struct Job {
     pub current: String
     pub exe: String
     pub auto: bool    // the instance looks by itself, not for a person
+    pub images: space.Job?    // where the instance's container images are, to make room in before it downloads; none for no runtime
+    pub sandboxes: bool    // whether the new loom pulls a sandbox image of its own as it starts
+}
+
+/// What the program needs beyond its own size: room for the old one to stay as `.old`
+/// while the new one is written, and a little over.
+const PROGRAM_SLACK: i64 = 100000000
+
+/// What's short, when `need_here` beside the program and `need_store` where the images
+/// go don't fit in what's free there (-1 where it can't be told, which is taken to fit):
+/// how much is needed in all and how much is free. Where both are the same disk, as
+/// the same room free says, they're needed together.
+pub fn short(free_here: i64, need_here: i64, free_store: i64, need_store: i64) -> (i64, i64)? {
+    if free_here >= 0 and free_store >= 0 and free_here == free_store and need_store > 0 {
+        if free_here < need_here + need_store { return some((need_here + need_store, free_here)) }
+        return none
+    }
+    if free_here >= 0 and free_here < need_here { return some((need_here, free_here)) }
+    if free_store >= 0 and need_store > 0 and free_store < need_store { return some((need_store, free_store)) }
+    return none
+}
+
+// The room left where the images go, or -1 with none or where it can't be told.
+fn store_free(j: space.Job?) -> i64 {
+    let r = j else return -1
+    return space.free_in_store(r.rt.copy())
+}
+
+/// Why release `version`, whose program is `size` bytes, won't fit, after removing the
+/// images loom no longer needs if it had to; none when it fits.
+fn room_for(job: Job, version: String, size: i64) -> String? {
+    let here = job.exe[..job.exe.replace("\\", "/").find_last("/") ?? 0].copy()
+    let need_here = size + PROGRAM_SLACK
+    let need_store = if job.sandboxes { space.IMAGE_ROOM } else { 0 }
+    if short(space.free_at(here.copy()), need_here, store_free(job.images.copy()), need_store) == none { return none }
+    // Too little: the images loom doesn't need go first.
+    var freed = String()
+    if let r = job.images.copy() {
+        var cleaning = r.copy()
+        cleaning.free = true
+        let b = space.work(cleaning)
+        if let c = b.cleaned {
+            space.log(space.told(c.copy()))
+            if c.removed.len() > 0 { freed = " loom removed the old images it could, which freed {size_text(c.freed)}." }
+        }
+    }
+    let (need, free) = short(space.free_at(here), need_here, store_free(job.images.copy()), need_store) else return none
+    return some("There isn't room on the server's disk for loom {version}: it needs about {size_text(need)}, and {size_text(free)} is free.{freed} Free up some space on it, then update again.")
 }
 
 /// What it found.
@@ -253,6 +303,8 @@ fn work(job: Job) -> Back {
     let version = version_of(m.copy())
     if not newer(version.copy(), job.current.copy()) { return Back.Latest(version, job.auto) }
     if let err(e) = writable(job.exe.copy()) { return Back.Failed(version, "{e}", job.auto) }
+    let size = int_at(at(m.copy(), "files").get(kind()) ?? Json.Null, "size") ?? 0
+    if let why = room_for(job.copy(), version.copy(), size) { return Back.Failed(version, why, job.auto) }
     let data = match download(m) {
         ok(d) => d,
         err(e) => return Back.Failed(version, "{e}", job.auto),
@@ -306,6 +358,19 @@ fn a_staged_program_takes_the_old_ones_place() {
     })
     assert(fs.read_text(exe.copy())! == some(String("new")))
     fs.remove_dir_all(dir)!
+}
+
+@test
+fn an_update_that_wont_fit_says_how_much_it_needs() {
+    // 1.6 GB free for a 90 MB program and a 2 GB image on the same disk: short.
+    assert(short(1600000000, 190000000, 1600000000, 2000000000) == some((2190000000, 1600000000)))
+    // On disks of their own, each fits.
+    assert(short(1600000000, 190000000, 2500000000, 2000000000) == none)
+    // With no sandboxes, only the program's room counts.
+    assert(short(1600000000, 190000000, 1600000000, 0) == none)
+    assert(short(100000000, 190000000, -1, 0) == some((190000000, 100000000)))
+    // Where it can't be told, it's taken to fit.
+    assert(short(-1, 190000000, -1, 2000000000) == none)
 }
 
 @test

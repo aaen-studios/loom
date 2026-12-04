@@ -15,6 +15,19 @@ import std.io
 import std.process.{exit}
 import std.thread.{sleep}
 
+// The lines of the file at `path` that aren't empty, or none where it isn't there.
+fn lines_of(path: String) -> List<String> {
+    let text = match fs.read_text(path) {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+    var out = List<String>()
+    for l in text.lines() {
+        if l.trim().len() > 0 { out.push(l.trim().copy()) }
+    }
+    return out
+}
+
 fn main() ! Error {
     let args = env.args()
     let dir = env.variable(String("FAKE_COMPUTERS")) ?? String(".")
@@ -38,8 +51,69 @@ fn main() ! Error {
     let verb = args[0].copy()
     let last = args[args.len() - 1].copy()
     if verb == "info" {
+        // Where it keeps its images, for the room left there (server/space.calx).
+        if line.contains("GraphRoot") or line.contains("DockerRootDir") {
+            println(dir)
+            return
+        }
         println("amd64")
         return
+    }
+    // Images and containers, for the clean-up (server/space.calx), from `images`
+    // (a line each: name, id, size) and `containers` (id, image id), when the test
+    // writes them.
+    let images_at = "{dir}/images"
+    let containers_at = "{dir}/containers"
+    if fs.exists(images_at.copy()) {
+        let images = lines_of(images_at.copy())
+        if verb == "image" and args.len() > 1 and args[1] == "ls" {
+            for l in images {
+                println(l.split(" ")[0])
+            }
+            return
+        }
+        if verb == "image" and args.len() > 1 and args[1] == "inspect" and line.contains(".Size") {
+            for name in args[4..].copy() {
+                let found = images.find(|l| l.split(" ")[0] == name) else {
+                    eprintln("no such image: {name}")
+                    exit(1)
+                }
+                let parts = found.split(" ")
+                println("sha256:{parts[1]} {parts[2]}")
+            }
+            return
+        }
+        if verb == "rmi" {
+            for c in lines_of(containers_at.copy()) {
+                let id = images.find(|l| l.split(" ")[0] == last) ?? String()
+                if id.len() > 0 and c.split(" ")[1] == id.split(" ")[1] {
+                    eprintln("image is in use by a container: {c.split(" ")[0]}")
+                    exit(2)
+                }
+            }
+            let left = images.filter(|l| l.split(" ")[0] != last)
+            if left.len() == images.len() {
+                eprintln("no such image: {last}")
+                exit(1)
+            }
+            try fs.write_text(images_at, if left.len() > 0 { "{left.join("\n")}\n" } else { String() })
+            return
+        }
+    }
+    if fs.exists(containers_at.copy()) {
+        let containers = lines_of(containers_at.copy())
+        if verb == "ps" and line == "ps -a -q" {
+            for c in containers {
+                println(c.split(" ")[0])
+            }
+            return
+        }
+        if verb == "container" and line.contains(#"{{.Image}}"#) {
+            for id in args[4..].copy() {
+                if let c = containers.find(|l| l.split(" ")[0] == id) { println(c.split(" ")[1]) }
+            }
+            return
+        }
     }
     if verb == "container" and args.len() > 1 and args[1] == "inspect" {
         if line.contains("SizeRw") {

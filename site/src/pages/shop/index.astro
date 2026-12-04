@@ -7,7 +7,7 @@
 import Base from '../../layouts/Base.astro';
 ---
 
-<Base title="Shop" description="Weft components for loom: browse them, sign in, and link your loom to publish your own." crumb="Shop" hidden>
+<Base title="Shop" description="Weft components for loom: browse them, sign in, and link your loom to publish your own." crumb="Shop">
 	<div class="wrap shop">
 		<section class="center" data-view="sign-in" hidden>
 			<div class="card col">
@@ -186,7 +186,8 @@ import Base from '../../layouts/Base.astro';
 		gap: 8px;
 	}
 	.row[hidden],
-	[data-email][hidden] {
+	[data-email][hidden],
+	[data-github][hidden] {
 		display: none;
 	}
 	.card {

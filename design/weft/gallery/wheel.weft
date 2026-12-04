@@ -1,0 +1,54 @@
+<view title="What's for dinner?" width="fit">
+<script>
+  const DINNERS = ["tacos", "pasta", "curry", "pizza", "soup", "sushi"]
+  const SLICES = ["apricot", "sky", "mint", "pink", "gold", "lavender"]
+  // The wheel turns about (150, 138); tacos start under the pointer at the top.
+  export const state = { turn: -120, picked: -1, spins: 0, spinning: false }
+
+  export function spin() {
+    if (state.spinning) return
+    const pick = Math.floor(Math.random() * DINNERS.length)
+    // Five turns and then as far as puts the one picked under the pointer.
+    const rest = (((-120 - pick * 60 - state.turn) % 360) + 360) % 360
+    state.turn += 1800 + rest
+    state.picked = -1
+    state.spinning = true
+    state.spins += 1
+    setTimeout(() => { state.picked = pick; state.spinning = false }, 3000)
+  }
+
+  const at = (deg: number, d: number) => {
+    const a = (deg * Math.PI) / 180
+    return [150 + Math.cos(a) * d, 138 + Math.sin(a) * d]
+  }
+
+  export default function View() {
+    return (
+      <box onClick={spin} title="Spin" class="relative w-[300px] h-[330px] rounded-2xl bg-raised border-[1.5px] border-line">
+        <box class={`absolute left-[22px] top-[10px] size-[256px] rotate-[${state.turn}deg] transition-transform duration-3000 ease-[cubic-bezier(.15,.85,.25,1)]`}>
+          <svg viewBox="22 10 256 256" class="size-[256px]">
+            {DINNERS.map((name, i) => {
+              const [x0, y0] = at(i * 60, 112)
+              const [x1, y1] = at(i * 60 + 60, 112)
+              const [tx, ty] = at(i * 60 + 30, 69)
+              return (
+                <g>
+                  <path d={`M150 138 L${x0} ${y0} A112 112 0 0 1 ${x1} ${y1} Z`} fill={`var(--${SLICES[i]})`} stroke="var(--raised)" stroke-width="3" />
+                  <text x={tx} y={ty} font-size="16" font-weight="600" fill="#0b0b0c" text-anchor="middle" dominant-baseline="central" transform={`rotate(${i * 60 + 30} ${tx} ${ty})`}>{name}</text>
+                </g>
+              )
+            })}
+          </svg>
+        </box>
+        <svg viewBox="0 0 300 270" class="absolute left-0 top-0 w-[300px] h-[270px]">
+          <circle cx="150" cy="138" r="13" fill="var(--raised)" />
+          <path d="M150 34 L139 12 H161 Z" fill="var(--ink)" stroke="var(--ink)" stroke-linejoin="round" />
+        </svg>
+        {state.picked >= 0
+          ? <text key={`dinner-${state.spins}`} class="absolute left-0 right-0 bottom-[20px] text-center text-[28px] font-semibold tracking-tight animate-pop">{DINNERS[state.picked]}</text>
+          : <text class="absolute left-0 right-0 bottom-[20px] text-center text-[28px] font-semibold tracking-tight opacity-25">…</text>}
+      </box>
+    )
+  }
+</script>
+</view>

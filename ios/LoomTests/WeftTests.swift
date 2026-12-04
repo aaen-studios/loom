@@ -31,7 +31,7 @@ private func said(_ n: WNode) -> String { n.words }
 struct WeftTreeTests {
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 41)
+        #expect(all.count == 58)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }
@@ -78,6 +78,14 @@ struct WeftTreeTests {
         // A pressed state's transform keeps the box's perspective and back.
         let pressed = WStyle(["tf": ["persp": 300, "backface": false]]).with(WStyle(["tf": ["scale": .number(1.05)]])).tf
         #expect(pressed?.persp == 300 && pressed?.backface == false && pressed?.scale == [1.05, 1.05])
+        // `rotate-12 hover:scale-110`: a state changes only the parts it gives.
+        let own = WStyle(["tf": ["rotate": 12]])
+        let hover = own.with(WStyle(["tf": ["scale": .number(1.1)]])).tf
+        #expect(hover?.rotate == 12 && hover?.scale == [1.1, 1.1])
+        let held = own.with(WStyle(["tf": ["scale": .number(1.1)]])).with(WStyle(["tf": ["ty": -2]])).tf
+        #expect(held?.rotate == 12 && held?.scale == [1.1, 1.1] && held?.ty == [-2, 0])
+        let back = own.with(WStyle(["tf": ["rotate": 0, "backface": true]])).tf
+        #expect(back?.rotate == 0 && back?.backface == true)
         let flip = WKey.all(["flip": [[0, ["ry": 0]], [1, ["ry": 180, "rx": 20]]]])["flip"] ?? []
         #expect(keyTrack(flip, { $0.ry }, own: 0, 0.5, .linear, lerp) == 90)
         #expect(keyTrack(flip, { $0.rx }, own: 0, 0.5, .linear, lerp) == 10)
@@ -110,6 +118,297 @@ struct WeftTreeTests {
         // A chart of columns still goes by how far across.
         let cols = try #require(WChart(["kind": "bar", "tips": [["at": .number(0.25), "title": "a", "values": []], ["at": .number(0.75), "title": "b", "values": []]]]))
         #expect(WPlot.tip(cols, 0.1, 0.8) == 0)
+    }
+
+    @Test func aDrawingsGroupsMoveDrawInAndMorph() throws {
+        // A group that spins about its origin, a path drawn in by the group it's in, and
+        // a shape that morphs (docs/weft-ir.md, "Drawings").
+        let flat: JSON = [1, 0, 0, 1, 0, 0]
+        let middle: JSON = [50, 50]
+        let straight: JSON = [["M", 0, 50], ["C", 30, 50, 70, 50, 100, 50]]
+        let line: JSON = ["op": "path", "d": straight, "stroke": "#ff0000", "sw": 2]
+        let spin: JSON = ["name": "spin", "ms": 1000, "iter": "inf", "ease": "linear"]
+        let sway: JSON = ["name": "sway", "ms": 1000, "ease": "linear"]
+        let outer: JSON = ["op": "push", "m": flat, "id": "g0", "anim": spin, "origin": middle]
+        let inner: JSON = ["op": "push", "m": flat, "id": "g1", "anim": sway, "origin": middle]
+        let pop: JSON = ["op": "pop"]
+        let ops = try #require(WOp.all(.array([outer, inner, line, pop, pop])))
+        let curved: JSON = [["M", 0, 40], ["C", 30, 20, 70, 60, 100, 40]]
+        let first: JSON = [0, ["draw": 0, "stroke": "#0000ff"]]
+        let last: JSON = [1, ["draw": 1, "d": curved]]
+        let keys = WKey.all(["sway": .array([first, last])])
+        let shade = { (c: WColor) -> [Double] in rgba(WTheme(dark: false, tint: .blue).color(c, .black), dark: false) }
+        let f = weftFrame(ops, keyframes: keys, persp: 0, eye: [50, 50], still: false, shade: shade) { _ in WGroupClock(anim: 250) }
+        #expect(f.moving)
+        // A quarter turn about (50, 50).
+        guard case .push(let m, _, _, _, _) = f.ops[0] else { Issue.record("not a push"); return }
+        #expect(abs(m[0]) < 1e-6 && abs(m[1] - 1) < 1e-6 && abs(m[4] - 100) < 1e-6 && abs(m[5]) < 1e-6)
+        guard case .path(let d, let look) = f.ops[2] else { Issue.record("not a path"); return }
+        // A quarter drawn in, its shape a quarter of the way to the keyframe's.
+        #expect(abs(look.draw - 0.25) < 1e-6)
+        #expect(d[0] == .m(0, 47.5))
+        // A quarter of the way from the keyframe's blue to its own red.
+        if case .color(.rgba(let c))? = look.stroke { #expect(c & 0xff == 0xff && (c >> 8) & 0xff > 0x80 && c >> 24 < 0x80) } else { Issue.record("no stroke") }
+        // Still, every group is as its own style says.
+        let still = weftFrame(ops, keyframes: keys, persp: 0, eye: [50, 50], still: true, shade: shade) { _ in WGroupClock(anim: 250) }
+        #expect(!still.moving && still.ops[0] == .push(m: [1, 0, 0, 1, 0, 0], clip: nil, alpha: 1, fx: WFx()))
+    }
+
+    @Test func aCanvasDrawsSpritesAndTiles() throws {
+        let part: JSON = [16, 0, 16, 16]
+        let sprite: JSON = ["op": "image", "file": "ab", "x": 10, "y": 20, "w": 32, "h": 32, "src": part, "flip": "x", "smooth": false, "alpha": .number(0.5)]
+        let cells: JSON = [0, 1, -1, 2]
+        let map: JSON = ["op": "tiles", "file": "cd", "tw": 16, "th": 8, "cols": 2, "rows": 2, "cells": cells]
+        let short: JSON = ["op": "tiles", "file": "cd", "tw": 16, "th": 8, "cols": 3, "rows": 2, "cells": cells]
+        let ops = try #require(WOp.all(.array([sprite, map, short])))
+        #expect(ops.count == 2)
+        guard case .image(let i) = ops[0], case .tiles(let t) = ops[1] else { Issue.record("not an image and tiles"); return }
+        #expect(i.src == [16, 0, 16, 16] && i.flipX && !i.flipY && !i.smooth && i.alpha == 0.5)
+        // Tiles at their own size where the box isn't given, sharp.
+        #expect(t.at == [0, 0, 32, 16] && t.cells == [0, 1, -1, 2] && !t.smooth)
+    }
+
+    @Test func aDrawingTurnedIn3DIsProjectedAndHidesItsBack() throws {
+        let corners: JSON = [["M", 0, 0], ["L", 100, 0], ["L", 100, 100], ["L", 0, 100], ["Z"]]
+        let square: JSON = ["op": "path", "d": corners, "stroke": "ink", "sw": 2]
+        let flat: JSON = [1, 0, 0, 1, 0, 0]
+        let middle: JSON = [50, 50]
+        let pop: JSON = ["op": "pop"]
+        let turned = { (ry: Double, backface: Bool) throws -> [WOp] in
+            let tf: JSON = ["ry": .number(ry), "backface": .bool(backface)]
+            let face: JSON = ["op": "push", "m": flat, "id": "face", "tf": tf, "origin": middle]
+            let ops = try #require(WOp.all(.array([face, square, pop])))
+            return weftFrame(ops, keyframes: [:], persp: 200, eye: [50, 50], still: false, shade: { _ in [0, 0, 0, 1] }) { _ in WGroupClock() }.ops
+        }
+        // Turned 60° about y, its sides come in, the near one longer than the far.
+        let ops = try turned(60, true)
+        guard case .path(let d, let look) = ops[1] else { Issue.record("not a path"); return }
+        guard case .m(let x0, let y0) = d[0], case .l(let x1, let y1) = d[1] else { Issue.record("not a square"); return }
+        #expect(x0 > 0 && x1 < 100 && x1 - x0 < 60)
+        #expect(y0 != 0 && y1 != 0)
+        #expect(look.sw >= 2)
+        // Turned past a quarter with its back hidden, nothing of it is drawn.
+        #expect(try turned(120, false).isEmpty)
+        #expect(try turned(120, true).count == 3)
+        // A group's clip, in its plane, is projected as what's in it is.
+        let tf60: JSON = ["ry": 60]
+        let clipped: JSON = ["op": "push", "m": flat, "id": "face", "tf": tf60, "origin": middle, "clip": corners]
+        let clippedOps = try #require(WOp.all(.array([clipped, square, pop])))
+        let shown = weftFrame(clippedOps, keyframes: [:], persp: 200, eye: [50, 50], still: false, shade: { _ in [0, 0, 0, 1] }) { _ in WGroupClock() }.ops
+        guard case .push(_, let clip, _, _, _) = shown[0], case .path(let inside, _) = shown[1] else { Issue.record("not a clipped group"); return }
+        #expect(clip == inside)
+    }
+
+    @Test func aDrawingsGroupsThatWentLoseTheirClocks() {
+        let ui = WeftUi()
+        for k in ["n1#g0/draw", "n1#g1/spin", "n1/spin", "n2#g0/draw"] { _ = ui.firstSeen(k, entrance: false) }
+        for k in ["n1#g0", "n1#g1", "n1"] { _ = ui.firstSeen(k, entrance: true) }
+        ui.eased["n1#g1"] = (WTf(), WTf(), nil)
+        ui.forgetGroups("n1", keeping: ["n1#g0/draw", "n1#g0"])
+        // The group still drawn keeps its clocks; the one that went loses them, and the
+        // node's own and other drawings' are left alone.
+        #expect(Set(ui.started.keys) == ["n1#g0/draw", "n1/spin", "n2#g0/draw"])
+        #expect(Set(ui.entered.keys) == ["n1", "n1#g0"])
+        #expect(ui.eased.isEmpty && ui.clocked == ["n1"])
+        // A drawing with nothing moving left forgets them all.
+        ui.forgetGroups("n1", keeping: [])
+        #expect(ui.started["n1#g0/draw"] == nil && ui.started["n1/spin"] != nil && ui.clocked.isEmpty)
+    }
+}
+
+@MainActor
+struct WeftMotionTests {
+    @Test func aSpringTakesItsOwnTime() {
+        // As design/weft.js and the desktop work it out.
+        let s = WEase.spring(170, 26)
+        #expect(s.lasting(150) == 702)
+        #expect(WEase.ease.lasting(150) == 150)
+        #expect(s.at(0) == 0 && s.at(1) == 1)
+        #expect(abs(s.at(0.99) - 1) < 0.01)
+        // A loose one overshoots and comes back; a critically damped one doesn't.
+        let loose = WEase.spring(300, 8)
+        #expect((1..<100).contains { loose.at(Double($0) / 100) > 1.05 })
+        let calm = WEase.spring(100, 20)
+        #expect((1..<100).allSatisfy { calm.at(Double($0) / 100) <= 1 })
+        #expect(WEase.spring(1, 0).lasting(0) == 2000)
+    }
+
+    @Test func readsTheRestOfMotion() throws {
+        let s = WStyle([
+            "tr": ["props": ["size", "layout"], "ms": 999, "ease": ["spring": [170, 26]]],
+            "enter": ["fade": 0, "rotate": -90, "blur": 4, "delay": 120, "ease": ["bezier": [.number(0.2), 0, 0, 1]]],
+            "exit": ["fade": 0, "scale": .number(0.95), "y": 8],
+            "hue": 45,
+        ])
+        let tr = try #require(s.tr)
+        #expect(tr.size && tr.layout && !tr.colors && tr.changes)
+        #expect(tr.ms == 702)
+        #expect(WStyle(["tr": ["props": ["layout"]]]).tr?.changes == false)
+        let e = try #require(s.enter)
+        #expect(e.rotate == -90 && e.blur == 4 && e.delay == 120 && e.ms == 200)
+        #expect(e.ease == WEase(x1: 0.2, y1: 0, x2: 0, y2: 1))
+        #expect(e.raw(60) < 0 && e.raw(220) == 0.5)
+        let x = try #require(s.exit)
+        #expect(x.fade == 0 && x.scale == 0.95 && x.y == 8 && x.ms == 150 && x.ease == .easeIn)
+        #expect(s.hue == 45)
+        // A curve that isn't one, and a name that isn't, are as it'd be without them.
+        for bad: JSON in [["bezier": [2, 0, 0, 1]], "wobbly", ["spring": [1]]] {
+            #expect(WStyle(["tr": ["ease": bad]]).tr?.ease == .ease)
+        }
+        // A press over a style keeps its exit and hue where it says none.
+        #expect(s.with(WStyle(["opacity": .number(0.5)])).exit == s.exit)
+    }
+
+    @Test func keyframesTurnPaintAndDraw() {
+        let k = WKey.all(["glow": [
+            [0, ["hue": 0, "bg": ["linear": 90, "stops": [[0, "#ff0000"], [1, "#0000ff"]]]]],
+            [1, ["hue": 180, "blur": 2, "draw": .number(1.5), "ease": "out", "bg": ["linear": 180, "stops": [[0, "#00ff00"], [1, "#0000ff"]]]]],
+        ]])["glow"] ?? []
+        #expect(k.count == 2)
+        #expect(keyTrack(k, { $0.hue }, own: 0, 0.5, .linear, lerp) == 90)
+        #expect(k[1].blur == 2 && k[1].draw == 1 && k[1].ease == .easeOut)
+        let ink = { (c: WColor?) -> [Double]? in
+            guard case .rgba(let n)? = c else { return nil }
+            return [Double((n >> 24) & 0xff) / 255, Double((n >> 16) & 0xff) / 255, Double((n >> 8) & 0xff) / 255, Double(n & 0xff) / 255]
+        }
+        // A gradient eases to the next one stop by stop.
+        guard let a = k[0].bg, let b = k[1].bg, case .linear(let angle, let stops) = mixPaint(a, b, 0.5, ink) else {
+            Issue.record("not a gradient")
+            return
+        }
+        #expect(angle == 135 && stops.count == 2)
+        #expect(ink(stops[0].color) == [128.0 / 255, 128.0 / 255, 0, 1])
+        // A colour and a gradient change halfway.
+        #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.4, ink) == .color(.rgba(0xff00_00ff)))
+        #expect(mixPaint(.color(.rgba(0xff00_00ff)), a, 0.6, ink) == a)
+    }
+
+    @Test func playsLoomsOwnAnimations() {
+        for name in ["spin", "spin-slow", "pulse", "bounce", "ping", "shimmer", "pop", "float", "wiggle", "shake", "twinkle", "draw"] {
+            #expect(WKey.own(name) != nil, "\(name)")
+        }
+        #expect(WKey.own("jiggle") == nil)
+        func at(_ name: String, _ get: (WKey) -> Double?, _ own: Double, _ p: Double) -> Double? {
+            keyTrack(WKey.own(name) ?? [], get, own: own, p, .linear, lerp)
+        }
+        #expect(at("pop", { $0.opacity }, 1, 0) == 0)
+        #expect(at("pop", { $0.scale?[0] }, 1, 0.5) == 0.75)
+        #expect(at("float", { $0.ty?[0] }, 0, 0.5) == -6)
+        #expect(at("wiggle", { $0.rotate }, 0, 0.5) == 3)
+        #expect(at("shake", { $0.tx?[0] }, 0, 0.2) == -4)
+        #expect(at("shake", { $0.tx?[0] }, 0, 1) == 0)
+        #expect(abs((at("twinkle", { $0.opacity }, 1, 0.5) ?? 0) - 0.35) < 1e-9)
+        #expect(at("draw", { $0.draw }, 1, 0.25) == 0.25)
+        // Through its delay it shows its first frame, or its last when it plays backwards.
+        let a = WAnim(["name": "pop", "ms": 400, "delay": 300])
+        #expect(a?.phase(100) == 0)
+        let back = WAnim(["name": "pop", "ms": 400, "delay": 300, "dir": "reverse"])
+        #expect(back?.phase(100) == 1 && back?.phase(400) == 0.75)
+    }
+
+    @Test func aChangeEasesFromWhereItWas() throws {
+        let tr = try #require(WTr(["props": ["opacity", "transform"], "ms": 100, "ease": "linear", "delay": 20]))
+        var from = WStyle(["opacity": 0]), to = WStyle(["opacity": 1])
+        from.tf = WTf()
+        to.tf = { var t = WTf(); t.rotate = 1980; return t }()
+        let ctx = WCtx(theme: WTheme(dark: false, tint: .blue), width: 300, text: WText(fg: .black), ui: WeftUi(), keyframes: [:], files: [:], still: false)
+        let t0 = Date.now
+        let tw = WTween(from: WSnap(from, ctx), to: WSnap(to, ctx), start: t0, tr: tr)
+        #expect(tw.at(t0.addingTimeInterval(0.01), still: false).0 == tw.from)
+        let (half, going) = tw.at(t0.addingTimeInterval(0.07), still: false)
+        #expect(going && abs(half.opacity - 0.5) < 0.02)
+        // A turn of many turns goes all the way round.
+        #expect(abs(half.tf.rotate - 990) < 40)
+        // With less motion, its transform is where it ends at once, its opacity eases.
+        let still = tw.at(t0.addingTimeInterval(0.07), still: true).0
+        #expect(still.tf.rotate == 1980 && abs(still.opacity - 0.5) < 0.02)
+        #expect(tw.at(t0.addingTimeInterval(0.2), still: false) == (tw.to, false))
+        // The view keeps one change for each node, started again when it changes.
+        let ui = ctx.ui
+        let first = ui.tween("n1", WSnap(from, ctx), tr, still: false)
+        #expect(first.start == nil)
+        let next = ui.tween("n1", WSnap(to, ctx), tr, still: false)
+        #expect(next.start != nil && next.from == WSnap(from, ctx))
+        // Widths ease, pixels to pixels.
+        let size = WResize(from: [.px(100), .full], to: [.px(200), .px(10)], start: t0, tr: tr)
+        let (wh, _) = size.at(t0.addingTimeInterval(0.07), still: false)
+        guard case .px(let w)? = wh[0] else {
+            Issue.record("not pixels")
+            return
+        }
+        #expect(abs(w - 150) < 0.01 && wh[1] == .px(10))
+    }
+
+    @Test func aNodeWithLayoutEasesToItsNewPlace() throws {
+        let tr = try #require(WTr(["props": ["layout"], "ms": 100, "ease": "linear"]))
+        let t0 = Date.now
+        let at = { (ms: Double) in t0.addingTimeInterval(ms / 1000) }
+        let f = WFlip()
+        // Where it's first laid out, it stays; moved without the tree changing, it jumps.
+        #expect(!f.place(CGPoint(x: 0, y: 0), turn: 1, now: at(0), tr: tr, still: false))
+        #expect(!f.place(CGPoint(x: 0, y: 10), turn: 1, now: at(5), tr: tr, still: false))
+        // Moved 40 down by a change, it shows where it was, then eases there.
+        #expect(f.place(CGPoint(x: 0, y: 50), turn: 2, now: at(10), tr: tr, still: false))
+        #expect(f.offset(at(10), tr).0.height == -40)
+        #expect(abs(f.offset(at(60), tr).0.height + 20) < 0.5)
+        // Moved again halfway, it carries on from where it shows.
+        #expect(f.place(CGPoint(x: 0, y: 70), turn: 3, now: at(60), tr: tr, still: false))
+        #expect(abs(f.offset(at(60), tr).0.height + 40) < 0.5)
+        #expect(!f.offset(at(200), tr).1)
+        // With less motion, it jumps.
+        #expect(!f.place(CGPoint(x: 0, y: 0), turn: 4, now: at(300), tr: tr, still: true))
+    }
+
+    @Test func whatLeavesWithAnExitIsDrawnWhereItWas() throws {
+        let exit: JSON = ["exit": ["fade": 0]]
+        let old = try #require(WNode.read(box("n0", [
+            box("kgone", [box("kgone.0", [], s: exit)], s: ["exit": ["fade": 0, "x": 16], "anim": ["name": "spin"], "enter": ["fade": 0]]),
+            box("kstays", [], s: exit),
+            box("n1", [box("kplain", [])]),
+        ])))
+        let gone = goneWithExits(old, ["n0", "kstays", "n1"])
+        // Only the outermost that leaves with an exit; what's in it goes with it, and one
+        // without an exit just goes.
+        #expect(gone.map(\.id) == ["kgone"])
+        let g = ghostly(gone[0])
+        #expect(g.s.exit == nil && g.s.enter == nil && g.s.anim == nil && g.c[0].s.exit == nil)
+        // The view starts it leaving where it was last drawn, and drops it once its exit
+        // has played, or when it comes back.
+        let ui = WeftUi()
+        #expect(ui.changed(old, rev: 0) == 1)
+        ui.exits["kgone"] = WWas(at: CGRect(x: 4, y: 8, width: 100, height: 20), text: WText(fg: .black), persp: 0)
+        let now = try #require(WNode.read(box("n0", [box("kstays", [], s: exit), box("n1", [box("kplain", [])])])))
+        #expect(ui.changed(now, rev: 1) == 2)
+        #expect(ui.changed(now, rev: 1) == 2)
+        let ghost = try #require(ui.leaving.first)
+        #expect(ghost.id == "kgone" && ghost.at.minY == 8 && ghost.exit.x == 16)
+        #expect(ghost.k(ghost.start.addingTimeInterval(0.075)) != nil)
+        #expect(ghost.k(ghost.start.addingTimeInterval(0.2)) == nil)
+        #expect(ui.exits["kgone"] == nil)
+        _ = ui.changed(old, rev: 2)
+        #expect(ui.leaving.isEmpty)
+        // As it leaves, it moves as far as its exit says.
+        var s = WStyle()
+        enteredBy(&s, try #require(WEnter(["x": 10, "y": -8, "rotate": 90, "scale": .number(0.5), "blur": 4])), 0.5)
+        #expect(s.tf?.tx[0] == 5 && s.tf?.ty[0] == -4 && s.tf?.rotate == 45 && s.tf?.scale == [0.75, 0.75] && s.blur == 2)
+        // One whose exit has played is done with at the next change.
+        ui.leaving = [WGhost(node: ghostly(gone[0]), exit: ghost.exit, at: ghost.at, text: ghost.text, persp: 0, start: .now.addingTimeInterval(-1))]
+        _ = ui.changed(now, rev: 3)
+        #expect(ui.leaving.isEmpty)
+    }
+
+    @Test func aStaggerCountsOnlyWhatComesWithIt() throws {
+        let enter: JSON = ["enter": ["fade": 0, "stagger": 70]]
+        let three = try #require(WNode.read(box("n0", ["ka", "kb", "kc"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        let four = try #require(WNode.read(box("n0", ["ka", "kb", "kc", "kd"].map { box($0, [], s: enter) } + [box("n1", [])])))
+        // All of it at first: one after another, what doesn't enter not counted.
+        let ui = WeftUi()
+        _ = ui.changed(three, rev: 0)
+        #expect(ui.ranks == ["ka": 0, "kb": 70, "kc": 140])
+        // One added after the rest came in comes at once.
+        for id in ["ka", "kb", "kc"] { _ = ui.firstSeen(id, entrance: true) }
+        _ = ui.changed(four, rev: 1)
+        #expect(ui.ranks == ["kd": 0])
     }
 }
 
@@ -180,6 +479,22 @@ struct WeftLayoutTests {
         #expect(out.frames[2] == CGRect(x: 0, y: 26, width: 100, height: 20))
     }
 
+    @Test func aGridsItemsAsWideAsTheirCellsShareItsColumns() {
+        // The collage's grid: three columns of square pictures, each `w-full`.
+        var b = WBox()
+        b.mode = .grid
+        b.cols = [.fr(1), .fr(1), .fr(1)]
+        b.gap = [4, 4]
+        var cell = WItem()
+        cell.w = .full
+        cell.aspect = 1
+        let out = WeftFlow.layout(b, Array(repeating: cell, count: 4), width: .exactly(308), height: nil, measure: fixed(.zero))
+        #expect(out.frames.map(\.width) == [100, 100, 100, 100])
+        #expect(out.frames.map(\.minX) == [0, 104, 208, 0])
+        #expect(out.frames[3].minY == 104)
+        #expect(out.size == CGSize(width: 308, height: 204))
+    }
+
     @Test func aGridItemSpansColumns() {
         var b = WBox()
         b.mode = .grid
@@ -194,10 +509,10 @@ struct WeftLayoutTests {
     @Test func aTableThatScrollsKeepsItsColumnsLeastWidths() throws {
         let rows: JSON = [["cells": [["c": []], ["c": []]]]]
         let wide = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88], "scroll": "x"]]))))
-        if case .table(_, _, _, let mins) = wide.tree.c[0].kind { #expect(mins == [110, 88]) } else { Issue.record("not a table") }
+        if case .table(_, _, _, let mins, _) = wide.tree.c[0].kind { #expect(mins == [110, 88]) } else { Issue.record("not a table") }
         // Without `scroll`, as an older instance sends it, its columns are even.
         let even = try #require(WeftView(view(box("n0", [["t": "table", "id": "t0", "cols": 2, "rows": rows, "mins": [110, 88]]]))))
-        if case .table(_, _, _, let mins) = even.tree.c[0].kind { #expect(mins.isEmpty) } else { Issue.record("not a table") }
+        if case .table(_, _, _, let mins, _) = even.tree.c[0].kind { #expect(mins.isEmpty) } else { Issue.record("not a table") }
         // Given less than they add up to, the columns keep their least widths.
         var b = WBox()
         b.mode = .grid
@@ -279,6 +594,69 @@ struct WeftModelTests {
         let allowed = m.viewAllow(message: "m_1", view: "view_1", host: "api.example.com", allow: false)
         #expect(allowed["name"] == "view.allow")
         #expect(allowed["args"] == ["message": "m_1", "view": "view_1", "host": "api.example.com", "allow": false])
+    }
+
+    @Test func datesChoicesAndATablesCellsRead() throws {
+        let stay: JSON = ["t": "input", "id": "n2", "kind": "date", "range": true, "name": "Stay", "min": "2026-12-03", "value": ["from": "2026-12-19", "to": "2026-12-22"]]
+        let options: JSON = [["value": "Yes", "label": "Yes"], ["value": "No", "label": "No"]]
+        let coming: JSON = ["t": "select", "id": "n3", "style": "radio", "name": "Coming", "value": "No", "options": options]
+        let food: JSON = ["t": "select", "id": "n4", "style": "checks", "name": "Food", "value": ["Yes"], "options": options]
+        let form: JSON = ["t": "box", "id": "n1", "form": ["action": "reply"], "c": [stay, coming, food]]
+        let qty: JSON = ["t": "input", "id": "n9", "kind": "number", "value": 2, "edit": ["row": 4, "field": "qty"]]
+        let gone: JSON = ["t": "box", "id": "n10", "press": ["action": "rows", "value": ["table": "groceries", "where": ["id": 4], "delete": true]], "edit": ["row": 4, "delete": true]]
+        let table: JSON = ["t": "table", "id": "t0", "cols": 2, "edit": ["table": "groceries", "add": true, "delete": true], "rows": [["cells": [["c": [qty]], ["c": [gone]]]]]]
+        let v = try #require(WeftView(view(box("n0", [form, table]))))
+        guard case .box(_, _, let f?) = v.tree.c[0].kind else { Issue.record("not a form"); return }
+        #expect(f.fields.map(\.start) == [["from": "2026-12-19", "to": "2026-12-22"], "No", ["Yes"]])
+        guard case .input(let i) = v.tree.c[0].c[0].kind else { Issue.record("not an input"); return }
+        #expect(i.span && i.least == "2026-12-03" && i.from == "2026-12-19" && i.to == "2026-12-22")
+        guard case .table(_, let rows, _, _, let edit) = v.tree.c[1].kind else { Issue.record("not a table"); return }
+        #expect(edit == WTableEdit(handler: nil))
+        let cell = try #require(rows.first?.cells.first?.c.first)
+        #expect(cell.edit?.row == 4 && cell.edit?.field == "qty" && cell.edit?.delete == false)
+        #expect(rows.first?.cells.last?.c.first?.edit?.delete == true)
+    }
+
+    @Test func aFormThatRepliesSaysListsAndRanges() {
+        #expect(replyLines([("Food", ["Vegetarian", "Nut allergy"]), ("Stay", ["from": "2026-12-19", "to": "2026-12-22"])]) == "Food: Vegetarian, Nut allergy\nStay: 2026-12-19 – 2026-12-22")
+    }
+
+    @Test func aRefusedFormSaysWhichFieldsUntilTheyChange() throws {
+        let m = opened()
+        m.viewInvalid(["t": "view.invalid", "message": "m_1", "view": "view_1", "node": "n1", "errors": ["n5": "Fill this in"]])
+        let r = try #require(m.weft.invalid[WeftState.key("m_1", "view_1")])
+        #expect(r.errors == ["n5": "Fill this in"])
+        let ui = WeftUi()
+        ui.refusal(r)
+        #expect(ui.errors["n5"] == "Fill this in")
+        ui.typed("n5", text: "Ingrid", kind: "text", handler: nil, filter: nil)
+        #expect(ui.errors["n5"] == nil)
+        // The same refusal again changes nothing; a new one shows.
+        ui.refusal(r)
+        #expect(ui.errors.isEmpty)
+        m.viewInvalid(["t": "view.invalid", "app": "app_1", "node": "n1", "errors": ["n8": "Not a phone number"]])
+        #expect(m.weft.invalid["app app_1"]?.errors == ["n8": "Not a phone number"])
+    }
+
+    @Test func aCellsChangeGoesAsTheTablesRows() throws {
+        let m = opened()
+        let rows = try #require(m.viewAct(message: "m_1", view: "view_1", WAct(action: "rows", value: 3, node: "n9")))
+        #expect(rows["name"] == "view.action")
+        #expect(rows["args"] == ["message": "m_1", "view": "view_1", "action": "rows", "value": 3, "node": "n9"])
+    }
+
+    @Test func datesAreWrittenAsISOAndKeepTheirSteps() throws {
+        let day = try #require(WeftDates.date("date", "2026-12-19"))
+        #expect(WeftDates.iso("date", day) == "2026-12-19")
+        #expect(WeftDates.date("date", "2026-02-30") == nil)
+        #expect(WeftDates.date("time", "24:00") == nil)
+        #expect(WeftDates.iso("month", try #require(WeftDates.date("month", "2026-12"))) == "2026-12")
+        let at = try #require(WeftDates.date("datetime", "2026-12-19T15:31"))
+        #expect(WeftDates.iso("datetime", WeftDates.snapped("datetime", at, step: 900, least: "")) == "2026-12-19T15:30")
+        let fourth = try #require(WeftDates.date("date", "2026-12-06"))
+        #expect(WeftDates.iso("date", WeftDates.snapped("date", fourth, step: 7, least: "2026-12-01")) == "2026-12-08")
+        let bounds = WeftDates.bounds("month", "2026-11", "2026-12")
+        #expect(WeftDates.iso("date", bounds.upperBound) == "2026-12-31")
     }
 
     @Test func aScriptsCopyAndOpenComeHere() {
@@ -612,5 +990,68 @@ struct WeftInputTests {
         #expect(!still.frame(.now, snow, 380, 240, spill: 0, others: 0, still: true))
         #expect(!still.parts.isEmpty)
         #expect(!still.due)
+    }
+}
+
+@MainActor
+struct WeftDragTests {
+    private func ctx() -> WCtx {
+        WCtx(theme: WTheme(dark: false, tint: .blue), width: 300, text: WText(fg: .black), ui: WeftUi(), keyframes: [:], files: [:], picked: nil, still: true)
+    }
+
+    @Test func readsWhatDraggingDoes() throws {
+        let row: JSON = ["t": "box", "id": "k1", "drag": ["group": "card", "value": ["id": 4]]]
+        let tree = box("n0", [
+            ["t": "box", "id": "n1", "sort": ["on": "h0", "keys": ["a", "b"]], "c": [row]],
+            ["t": "box", "id": "n2", "sort": ["write": ["table": "tasks", "field": "order"], "rows": [1, 2]]],
+            ["t": "box", "id": "n3", "drop": ["group": "card", "press": ["action": "rows", "value": ["where": ["id": "{drag.id}"]]]]],
+            ["t": "box", "id": "n4", "drop": ["group": "card", "on": "h1"]],
+        ])
+        let v = try #require(WeftView(view(tree)))
+        let c = v.tree.c
+        #expect(c[0].sort == .handler("h0"))
+        #expect(c[0].c[0].drag == "card")
+        #expect(c[1].sort == .rows)
+        // A drop of a group takes what's dragged, not files.
+        #expect(c[2].drop == nil)
+        #expect(c[2].takes?.act("n3", dragged: "k1") == WAct(action: "rows", value: ["drag": "k1"], node: "n3"))
+        #expect(c[3].takes?.act("n4", dragged: "k1") == .event("n4", "h1", ["drag": "k1"]))
+        #expect(c[0].sort?.act("n1", from: 0, to: 2) == .event("n1", "h0", ["from": 0, "to": 2]))
+        #expect(c[1].sort?.act("n2", from: 2, to: 0) == WAct(action: "rows", value: ["from": 2, "to": 0], node: "n2"))
+    }
+
+    @Test func aLiftedRowLeavesAGapWhereItWouldGo() {
+        // Four rows 40 high with 4 between them; the first lifted and moved down past two.
+        let rects = (0..<4).map { CGRect(x: 0, y: Double($0) * 44, width: 200, height: 40) }
+        var l = WLift(id: "r0", copy: WNode.read(box("r0", []))!, ctx: ctx(), frame: rects[0])
+        l.box = "list"
+        l.sort = .handler("h0")
+        l.kids = ["r0", "r1", "r2", "r3"]
+        l.rects = rects
+        l.step = 44
+        #expect(l.place(CGSize(width: 0, height: 10)) == 0)
+        l.to = l.place(CGSize(width: 0, height: 95))
+        #expect(l.to == 2)
+        #expect(l.shift(1) == CGSize(width: 0, height: -44))
+        #expect(l.shift(2) == CGSize(width: 0, height: -44))
+        #expect(l.shift(3) == .zero)
+        #expect(l.slot == CGSize(width: 0, height: 88))
+        // Back up from the last.
+        l.from = 3
+        l.frame = rects[3]
+        l.to = l.place(CGSize(width: 0, height: -100))
+        #expect(l.to == 1)
+        #expect(l.shift(1) == CGSize(width: 0, height: 44))
+        #expect(l.shift(0) == .zero)
+        #expect(l.slot == CGSize(width: 0, height: -88))
+    }
+
+    @Test func aLetGoShowsItsNewOrderUntilATreeComes() throws {
+        let ui = WeftUi()
+        let list = try #require(WNode.read(["t": "box", "id": "list", "sort": ["on": "h0"], "c": [box("a", []), box("b", []), box("c", [])]]))
+        ui.held = ("list", ["c", "a", "b"], ui.turn, .now)
+        #expect(ui.order(list, list.c).map(\.id) == ["c", "a", "b"])
+        ui.turn += 1
+        #expect(ui.order(list, list.c).map(\.id) == ["a", "b", "c"])
     }
 }

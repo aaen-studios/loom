@@ -53,6 +53,8 @@ struct WeftView: Equatable, Sendable {
     /// Its live badge, for a live view (protocol.md, "Live views"): how it updates, until
     /// when, and how it stands. The model keeps the newest (`Model.liveBadge`).
     var live: LiveBadge?
+    /// Its reminders, soonest first, which its menu lists (docs/weft-spec.md, "Reminders").
+    var reminders: [WReminder] = []
 
     enum Width: Equatable, Sendable {
         case fill, fit
@@ -87,6 +89,7 @@ struct WeftView: Equatable, Sendable {
         sounds = WSound.all(v["sounds"])
         seqs = WSeq.all(v["seqs"])
         live = LiveBadge(v["live"])
+        reminders = WReminder.all(v["reminders"])
     }
 
     private static func stopped(_ v: JSON) -> String? {
@@ -132,6 +135,8 @@ struct WeftView: Equatable, Sendable {
             out.seqs = WSeq.all(f["seqs"])
         }
         if case .object = f["live"] { out.live = LiveBadge(f["live"]) }
+        // A change of its reminders says all of them.
+        if !f["reminders"].isNull { out.reminders = WReminder.all(f["reminders"]) }
         return out
     }
 
@@ -151,11 +156,39 @@ struct WeftView: Equatable, Sendable {
         tree.walk { n in
             if case .img(let i) = n.kind, !i.file.isEmpty { out.append(i.file) }
             if case .draw(let d) = n.kind {
-                for op in d.ops { if case .image(let file, _) = op { out.append(file) } }
+                for op in d.ops {
+                    if case .image(let i) = op { out.append(i.file) }
+                    if case .tiles(let t) = op { out.append(t.file) }
+                }
+            }
+            // A file field's pictures, drawn small in it.
+            if case .input(let i) = n.kind {
+                for f in i.files where f["mime"].text.hasPrefix("image/") { out.append(f["file"].text) }
+            }
+            // A sound's or a video's file, and a video's poster.
+            if case .media(let m) = n.kind {
+                out += [m.file, m.poster].filter { !$0.isEmpty }
             }
         }
         for s in sounds.values { if case .file(let sha) = s.src { out.append(sha) } }
         return out
+    }
+
+    /// The names of the files its sounds and videos play, by SHA-256: the app keeps
+    /// each by its name, so the player knows its kind.
+    var mediaNames: [String: String] {
+        var out: [String: String] = [:]
+        tree.walk { n in
+            if case .media(let m) = n.kind, !m.file.isEmpty, !m.name.isEmpty { out[m.file] = m.name }
+        }
+        return out
+    }
+
+    /// Whether it has a sound's or a video's player in it.
+    var hasMedia: Bool {
+        var any = false
+        tree.walk { n in if case .media = n.kind { any = true } }
+        return any
     }
 }
 
@@ -233,6 +266,52 @@ struct LiveBadge: Equatable, Sendable {
     var isLive: Bool { state == "live" }
     var isPaused: Bool { state == "paused" }
     var isEnded: Bool { state == "ended" }
+}
+
+/// One of a view's reminders (docs/weft-ir.md, "The view"): its id, when it comes next
+/// (Unix ms), how often it comes again ("day", "weekday", "week", or "" for once), and
+/// its words.
+struct WReminder: Equatable, Sendable, Identifiable {
+    var id: String
+    var at: Int
+    var every: String
+    var text: String
+
+    static func all(_ v: JSON) -> [WReminder] {
+        v.array.map { WReminder(id: $0["id"].text, at: $0["at"].int ?? 0, every: $0["every"].text, text: $0["text"].text) }
+            .filter { !$0.id.isEmpty }
+    }
+
+    /// When it comes, on this phone's clock, under its words in the menu: "Every day
+    /// 20:00", "Every weekday 09:00", "Every Monday 09:00" for one that comes again, and
+    /// "Today 14:35", "Tomorrow 09:00", "Fri 09:00" within the week or "3 Dec 09:00"
+    /// after for one that comes once, and "Now" for one whose time has come.
+    func when(now: Date = .now, calendar: Calendar = .current) -> String {
+        let t = Date(timeIntervalSince1970: Double(at) / 1000)
+        if every.isEmpty, t <= now { return "Now" }
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "HH:mm"
+        let clock = f.string(from: t)
+        switch every {
+        case "day": return "Every day \(clock)"
+        case "weekday": return "Every weekday \(clock)"
+        case "week":
+            f.dateFormat = "EEEE"
+            return "Every \(f.string(from: t)) \(clock)"
+        default:
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: t)).day ?? 0
+            switch days {
+            case 0: return "Today \(clock)"
+            case 1: return "Tomorrow \(clock)"
+            case 2...6: f.dateFormat = "EEE HH:mm"
+            default: f.dateFormat = "d MMM HH:mm"
+            }
+            return f.string(from: t)
+        }
+    }
 }
 
 // MARK: Values
@@ -465,33 +544,82 @@ indirect enum WTrack: Equatable, Sendable {
     }
 }
 
-/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`.
+/// An easing, as CSS's `cubic-bezier(x1, y1, x2, y2)`; or a spring, `[k, c, ms]`: its
+/// stiffness and damping (mass 1) and how long it takes to settle.
 struct WEase: Equatable, Sendable {
     var x1, y1, x2, y2: Double
+    var spring: [Double]? = nil
 
     static let linear = WEase(x1: 0, y1: 0, x2: 1, y2: 1)
     /// CSS's `ease`, what a transition or an animation without one has.
     static let ease = WEase(x1: 0.25, y1: 0.1, x2: 0.25, y2: 1)
     static let easeOut = WEase(x1: 0, y1: 0, x2: 0.58, y2: 1)
+    static let easeIn = WEase(x1: 0.42, y1: 0, x2: 1, y2: 1)
+    static let easeInOut = WEase(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
 
-    /// An easing by its name in the tree (docs/weft-ir.md, "Style"), or `or`.
-    static func of(_ v: JSON, or: WEase) -> WEase {
-        switch v["ease"].string {
+    /// A node's easing (docs/weft-ir.md, "Style"), or `or`.
+    static func of(_ v: JSON, or: WEase) -> WEase { named(v["ease"], or: or) }
+
+    /// An easing in the tree: a name, `{"bezier": [x1, y1, x2, y2]}` or `{"spring": [k,
+    /// c]}`; or `or`.
+    static func named(_ e: JSON, or: WEase) -> WEase {
+        if case .object = e {
+            let b = e["bezier"].array.compactMap(\.double)
+            let s = e["spring"].array.compactMap(\.double)
+            if b.count == 4 && (0...1).contains(b[0]) && (0...1).contains(b[2]) {
+                return WEase(x1: b[0], y1: b[1], x2: b[2], y2: b[3])
+            }
+            return s.count == 2 ? .spring(s[0], s[1]) : or
+        }
+        switch e.string {
         case "linear": return .linear
-        case "in", "ease-in": return WEase(x1: 0.42, y1: 0, x2: 1, y2: 1)
+        case "in", "ease-in": return .easeIn
         case "out", "ease-out": return .easeOut
-        case "in-out", "ease-in-out": return WEase(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
+        case "in-out", "ease-in-out": return .easeInOut
         case "spring": return WEase(x1: 0.34, y1: 1.56, x2: 0.64, y2: 1)
         case "ease": return .ease
         default: return or
         }
     }
 
+    /// A spring of stiffness `k` and damping `c`, mass 1.
+    static func spring(_ k: Double, _ c: Double) -> WEase {
+        let (k, c) = (min(max(k, 0.001), 2000), min(max(c, 0), 200))
+        return WEase(x1: 0, y1: 0, x2: 1, y2: 1, spring: [k, c, settles(k, c)])
+    }
+
+    /// Where a spring of stiffness `k` and damping `c`, let go from 0 towards 1, is `t`
+    /// seconds on.
+    static func springAt(_ k: Double, _ c: Double, _ t: Double) -> Double {
+        let w = max(k, 1e-6).squareRoot()
+        let z = max(c, 0) / (2 * w)
+        if z < 1 {
+            let wd = w * (1 - z * z).squareRoot()
+            return 1 - exp(-z * w * t) * (cos(wd * t) + (z * w / wd) * sin(wd * t))
+        }
+        if z == 1 { return 1 - exp(-w * t) * (1 + w * t) }
+        let s = (z * z - 1).squareRoot()
+        let (r1, r2) = (-w * (z - s), -w * (z + s))
+        return 1 - (r2 * exp(r1 * t) - r1 * exp(r2 * t)) / (r2 - r1)
+    }
+
+    /// How long a spring takes to settle within a thousandth of where it ends, in ms, 2 s
+    /// at most, as design/weft.js and the desktop work it out.
+    static func settles(_ k: Double, _ c: Double) -> Double {
+        var ms = 1
+        for t in 1...2000 where abs(1 - springAt(k, c, Double(t) / 1000)) >= 0.001 { ms = t + 1 }
+        return Double(min(ms, 2000))
+    }
+
+    /// How long something easing by it takes, given `ms`: a spring takes its own time.
+    func lasting(_ ms: Double) -> Double { spring?[2] ?? ms }
+
     /// How far it has got at `t`, from 0 to 1 (more or less, for a spring), as
     /// desktop/src/weft/mod.rs's `eased`.
     func at(_ t: Double) -> Double {
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
+        if let s = spring { return WEase.springAt(s[0], s[1], t * s[2] / 1000) }
         if self == .linear { return t }
         func curve(_ a: Double, _ b: Double, _ s: Double) -> Double {
             let r = 1 - s
@@ -559,37 +687,58 @@ struct WTf: Equatable, Sendable {
     var tz: Double = 0
     var persp: Double = 0
     var backface = true
-    /// Whether the tree said its perspective and its back, which a state's transform
-    /// keeps from the node's own when it doesn't.
-    var saysPersp = false
-    var saysBackface = false
+    /// Which of its parts the tree gave it, so a state's transform changes only those,
+    /// as Tailwind keeps a box's rotate, scale and translate apart: `rotate-12
+    /// hover:scale-110` keeps the turn on hover.
+    var says: Set<String> = []
 
     init() {}
 
     init?(_ v: JSON) {
         guard case .object = v else { return nil }
         read(v)
-        if let o = pairOrOne(v["origin"]) { origin = o }
+        if let o = pairOrOne(v["origin"]) {
+            origin = o
+            says.insert("origin")
+        }
         if let p = v["persp"].double {
             persp = max(p, 0)
-            saysPersp = true
+            says.insert("persp")
         }
         if case .bool(let b) = v["backface"] {
             backface = b
-            saysBackface = true
+            says.insert("backface")
         }
     }
 
     /// What `v` says of a transform over this one: a style's `tf`, or a keyframe.
     mutating func read(_ v: JSON) {
-        if let x = shift(v["tx"]) { tx = x }
-        if let y = shift(v["ty"]) { ty = y }
-        if let r = v["rotate"].double { rotate = r }
-        if let s = pairOrOne(v["scale"]) { scale = s }
-        if let s = pairOrOne(v["skew"]) { skew = s }
-        if let r = v["rx"].double { rx = r }
-        if let r = v["ry"].double { ry = r }
-        if let z = v["tz"].double { tz = z }
+        if let x = shift(v["tx"]) { tx = x; says.insert("tx") }
+        if let y = shift(v["ty"]) { ty = y; says.insert("ty") }
+        if let r = v["rotate"].double { rotate = r; says.insert("rotate") }
+        if let s = pairOrOne(v["scale"]) { scale = s; says.insert("scale") }
+        if let s = pairOrOne(v["skew"]) { skew = s; says.insert("skew") }
+        if let r = v["rx"].double { rx = r; says.insert("rx") }
+        if let r = v["ry"].double { ry = r; says.insert("ry") }
+        if let z = v["tz"].double { tz = z; says.insert("tz") }
+    }
+
+    /// This transform with the parts `b` was given over it, the rest kept.
+    func over(_ b: WTf) -> WTf {
+        var t = self
+        if b.says.contains("tx") { t.tx = b.tx }
+        if b.says.contains("ty") { t.ty = b.ty }
+        if b.says.contains("rotate") { t.rotate = b.rotate }
+        if b.says.contains("scale") { t.scale = b.scale }
+        if b.says.contains("skew") { t.skew = b.skew }
+        if b.says.contains("origin") { t.origin = b.origin }
+        if b.says.contains("rx") { t.rx = b.rx }
+        if b.says.contains("ry") { t.ry = b.ry }
+        if b.says.contains("tz") { t.tz = b.tz }
+        if b.says.contains("persp") { t.persp = b.persp }
+        if b.says.contains("backface") { t.backface = b.backface }
+        t.says.formUnion(b.says)
+        return t
     }
 
     /// Whether it turns in 3D.
@@ -635,6 +784,7 @@ struct WTf: Equatable, Sendable {
         o.tz = lerp(tz, b.tz, k)
         o.persp = b.persp
         o.backface = b.backface
+        o.says = says.union(b.says)
         return o
     }
 }
@@ -644,6 +794,10 @@ struct WTr: Equatable, Sendable {
     var colors: Bool
     var opacity: Bool
     var transform: Bool
+    /// Its width and height, where both are pixels, or both fractions.
+    var size = false
+    /// Its place, when what's around it moves it (`layout`).
+    var layout = false
     var ms: Double
     var ease: WEase
     var delay: Double
@@ -654,9 +808,20 @@ struct WTr: Equatable, Sendable {
         colors = props.contains("colors")
         opacity = props.contains("opacity")
         transform = props.contains("transform")
-        ms = max(v["ms"].double ?? 150, 0)
+        size = props.contains("size")
+        layout = props.contains("layout")
         ease = WEase.of(v, or: .ease)
+        ms = ease.lasting(max(v["ms"].double ?? 150, 0))
         delay = max(v["delay"].double ?? 0, 0)
+    }
+
+    /// Whether it eases anything a change to the style moves.
+    var changes: Bool { colors || opacity || transform || size }
+
+    /// How far through it is `ms` after it started, eased, and whether it's still going.
+    func k(_ ms: Double) -> (Double, Bool) {
+        let raw = self.ms > 0 ? (ms - delay) / self.ms : 1
+        return raw >= 1 ? (1, false) : (ease.at(max(raw, 0)), true)
     }
 }
 
@@ -673,8 +838,8 @@ struct WAnim: Equatable, Sendable {
     init?(_ v: JSON) {
         guard let n = v["name"].string else { return nil }
         name = n
-        ms = max(v["ms"].double ?? 1000, 0)
         ease = WEase.of(v, or: .ease)
+        ms = ease.lasting(max(v["ms"].double ?? 1000, 0))
         delay = v["delay"].double ?? 0
         switch v["iter"] {
         case .string("inf"): iter = .infinity
@@ -684,11 +849,13 @@ struct WAnim: Equatable, Sendable {
         dir = v["dir"].text
     }
 
-    /// Where it is `at` ms after it started, as a fraction of its keyframes, or none
-    /// while it waits out its delay and once it's done.
+    /// Where it is `at` ms after it started, as a fraction of its keyframes: at its first
+    /// frame while it waits out its delay, as CSS's `backwards` holds it, and none once
+    /// it's done, when the node is as its style says.
     func phase(_ at: Double) -> Double? {
         let t = at - delay
-        if t < 0 || ms <= 0 { return nil }
+        if ms <= 0 { return nil }
+        if t < 0 { return dir == "reverse" || dir == "alternate-reverse" ? 1 : 0 }
         let n = t / ms
         if n >= iter { return nil }
         let k = n.rounded(.down), f = n - k
@@ -707,23 +874,45 @@ struct WAnim: Equatable, Sendable {
     }
 }
 
-/// An entrance, played once when the node first shows: from these to its own style.
+/// An entrance, played each time the node comes into the tree, from these to its own
+/// style, after `delay`; or an exit, played as it leaves, from its own to these.
 struct WEnter: Equatable, Sendable {
     var fade: Double
     var x: Double
     var y: Double
     var scale: Double
+    /// A turn, in degrees, and a blur, in pixels.
+    var rotate: Double
+    var blur: Double
     var ms: Double
     var ease: WEase
+    var delay: Double
+    /// How long after each sibling that enters with it it starts, in ms (`stagger`).
+    var stagger: Double = 0
 
-    init?(_ v: JSON) {
+    init?(_ v: JSON) { self.init(v, ms: 200, or: .easeOut) }
+
+    static func exit(_ v: JSON) -> WEnter? { WEnter(v, ms: 150, or: .easeIn) }
+
+    init?(_ v: JSON, ms: Double, or: WEase) {
         guard case .object = v else { return nil }
         fade = min(max(v["fade"].double ?? 1, 0), 1)
         x = v["x"].double ?? 0
         y = v["y"].double ?? 0
         scale = v["scale"].double ?? 1
-        ms = max(v["ms"].double ?? 200, 0)
-        ease = WEase.of(v, or: .easeOut)
+        rotate = v["rotate"].double ?? 0
+        blur = max(v["blur"].double ?? 0, 0)
+        ease = WEase.of(v, or: or)
+        self.ms = ease.lasting(max(v["ms"].double ?? ms, 0))
+        delay = max(v["delay"].double ?? 0, 0)
+        stagger = max(v["stagger"].double ?? 0, 0)
+    }
+
+    /// How far through it is `ms` after it started, before its easing: below 0 while it
+    /// waits out its delay.
+    func raw(_ ms: Double) -> Double {
+        if self.ms <= 0 { return ms < delay ? -1 : 1 }
+        return (ms - delay) / self.ms
     }
 }
 
@@ -740,17 +929,30 @@ struct WKey: Equatable, Sendable {
     var rx: Double?
     var ry: Double?
     var tz: Double?
-    var bg: WColor?
+    /// A paint: a colour, or a gradient that eases to the next frame's stop by stop.
+    var bg: WPaint?
     var fg: WColor?
     var bc: WColor?
     var ease: WEase?
+    /// Every colour the node paints turned round the colour wheel, in degrees; a blur, in
+    /// pixels; and in a drawing, how much of a stroke is drawn, 0 to 1, a path's shape,
+    /// made of the same commands as the animation's others by the instance, and its fill
+    /// and stroke.
+    var hue: Double?
+    var blur: Double?
+    var draw: Double?
+    var d: [WSeg]?
+    var fill: WColor?
+    var stroke: WColor?
 
-    init(at: Double, opacity: Double? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, ease: WEase? = nil) {
+    init(at: Double, opacity: Double? = nil, tx: [Double]? = nil, ty: [Double]? = nil, rotate: Double? = nil, scale: [Double]? = nil, draw: Double? = nil, ease: WEase? = nil) {
         self.at = at
         self.opacity = opacity
+        self.tx = tx
         self.ty = ty
         self.rotate = rotate
         self.scale = scale
+        self.draw = draw
         self.ease = ease
     }
 
@@ -773,10 +975,16 @@ struct WKey: Equatable, Sendable {
         rx = has("rx") ? tf.rx : nil
         ry = has("ry") ? tf.ry : nil
         tz = has("tz") ? tf.tz : nil
-        bg = WColor(s["bg"])
+        bg = WPaint(s["bg"])
         fg = WColor(s["fg"])
         bc = WColor(s["bc"])
-        ease = nil
+        ease = s["ease"].isNull ? nil : WEase.named(s["ease"], or: .ease)
+        hue = s["hue"].double
+        blur = s["blur"].double
+        draw = s["draw"].double.map { min(max($0, 0), 1) }
+        if case .array = s["d"] { d = WSeg.all(s["d"]) }
+        fill = WColor(s["fill"])
+        stroke = WColor(s["stroke"])
     }
 
     /// The view's own keyframes, by name, each in order.
@@ -792,8 +1000,15 @@ struct WKey: Equatable, Sendable {
     /// loom's own animations, as Weft's web renderer has them (design/weft.js).
     static func own(_ name: String) -> [WKey]? {
         switch name {
-        case "spin": return [WKey(at: 1, rotate: 360)]
+        case "spin", "spin-slow": return [WKey(at: 1, rotate: 360)]
         case "pulse": return [WKey(at: 0.5, opacity: 0.5)]
+        case "pop": return [WKey(at: 0, opacity: 0, scale: [0.5, 0.5]), WKey(at: 1, opacity: 1, scale: [1, 1])]
+        case "float": return [WKey(at: 0, ty: [0, 0]), WKey(at: 0.5, ty: [-6, 0]), WKey(at: 1, ty: [0, 0])]
+        case "wiggle": return [WKey(at: 0, rotate: -3), WKey(at: 0.5, rotate: 3), WKey(at: 1, rotate: -3)]
+        case "shake": return [0, -4, 4, -4, 4, 0].enumerated().map { WKey(at: Double($0.offset) / 5, tx: [$0.element, 0]) }
+        case "twinkle":
+            return [WKey(at: 0, opacity: 1, scale: [1, 1]), WKey(at: 0.5, opacity: 0.35, scale: [0.85, 0.85]), WKey(at: 1, opacity: 1, scale: [1, 1])]
+        case "draw": return [WKey(at: 0, draw: 0), WKey(at: 1, draw: 1)]
         case "bounce":
             return [WKey(at: 0, ty: [0, -0.25], ease: WEase(x1: 0.8, y1: 0, x2: 1, y2: 1)),
                     WKey(at: 0.5, ty: [0, 0], ease: WEase(x1: 0, y1: 0, x2: 0.2, y2: 1)),
@@ -879,6 +1094,10 @@ struct WStyle: Equatable, Sendable {
     var tr: WTr?
     var anim: WAnim?
     var enter: WEnter?
+    /// What it eases to as it leaves the tree.
+    var exit: WEnter?
+    /// Every colour it and what's in it paint turned round the colour wheel, in degrees.
+    var hue: Double?
     var size: Double?
     var weight: Double?
     var mono: Bool?
@@ -963,6 +1182,8 @@ struct WStyle: Equatable, Sendable {
         tr = WTr(v["tr"])
         anim = WAnim(v["anim"])
         enter = WEnter(v["enter"])
+        exit = WEnter.exit(v["exit"])
+        hue = v["hue"].double
         size = v["size"].double
         weight = v["weight"].double
         mono = s("font").map { $0 == "mono" }
@@ -994,16 +1215,13 @@ struct WStyle: Equatable, Sendable {
         over(\.p); over(\.m); over(\.overflow); over(\.bg); over(\.fg); over(\.bw); over(\.bc)
         over(\.bs); over(\.r); over(\.ring); over(\.shadow); over(\.opacity); over(\.blur)
         over(\.bblur); over(\.filter); over(\.tf); over(\.tr); over(\.anim); over(\.enter)
+        over(\.exit); over(\.hue)
         over(\.size); over(\.weight); over(\.mono); over(\.italic); over(\.lh); over(\.lhpx)
         over(\.track); over(\.talign); over(\.textCase); over(\.deco); over(\.tabular)
         over(\.clamp); over(\.ws); over(\.wbreak); over(\.select); over(\.group)
-        // A state's transform keeps the perspective and back it doesn't set, as CSS's
-        // separate properties do.
-        if var t = b.tf, let base = tf {
-            if !t.saysPersp { t.persp = base.persp }
-            if !t.saysBackface { t.backface = base.backface }
-            a.tf = t
-        }
+        // A state's transform changes only the parts it gives, as Tailwind's rotate,
+        // scale and translate are apart, and CSS's perspective and back are.
+        if let t = b.tf, let base = tf { a.tf = base.over(t) }
         return a
     }
 }
@@ -1073,14 +1291,70 @@ enum WPress: Equatable, Sendable {
     case handler(String)
     /// Sends the form it's in.
     case submit
+    /// Opens the view's sheet of that name, here (docs/weft-ir.md, "Menus and sheets").
+    case sheet(String)
 
     init?(_ v: JSON) {
         guard case .object = v else { return nil }
         if v["submit"].bool == true { self = .submit; return }
+        if let s = v["sheet"].string { self = .sheet(s); return }
         if let h = v["handler"].string { self = .handler(h); return }
         guard let a = v["action"].string else { return nil }
         self = .action(a, v["value"], confirm: v["confirm"].string)
     }
+}
+
+/// A node's menu (docs/weft-ir.md, "Menus and sheets"): opened by a press of the node,
+/// or with `context` by a long press on it, its items before the view's own.
+struct WMenu: Equatable, Sendable {
+    var context: Bool
+    var items: [WMenuItem]
+
+    init?(_ v: JSON) {
+        let items = WMenuItem.all(v["items"], depth: 0)
+        guard !items.isEmpty else { return nil }
+        context = v["on"].string == "context"
+        self.items = items
+    }
+}
+
+/// One of a menu's items, or a line between two groups of them.
+enum WMenuItem: Equatable, Sendable {
+    case divider
+    case item(WEntry)
+
+    static func all(_ v: JSON, depth: Int) -> [WMenuItem] {
+        v.array.compactMap { i in
+            if i["divider"].bool == true { return .divider }
+            guard let label = i["label"].string, !label.isEmpty else { return nil }
+            return .item(WEntry(
+                label: label,
+                icon: i["icon"].string,
+                ops: WOp.all(i["ops"]) ?? [],
+                checked: i["checked"].bool,
+                disabled: i["disabled"].bool == true,
+                danger: i["danger"].bool == true,
+                press: WPress(i["press"]),
+                confirm: i["press"]["confirm"].string.flatMap { $0.isEmpty ? nil : $0 },
+                // One level deep, as the instance has them.
+                items: depth == 0 ? all(i["items"], depth: 1) : []))
+        }
+    }
+}
+
+/// A menu item: its words and icon, whether it's ticked, locked or in red, what pressing
+/// it does (asked first with `confirm`), and its submenu. Its keys show on the desktop
+/// and the web only.
+struct WEntry: Equatable, Sendable {
+    var label: String
+    var icon: String?
+    var ops: [WOp]
+    var checked: Bool?
+    var disabled: Bool
+    var danger: Bool
+    var press: WPress?
+    var confirm: String?
+    var items: [WMenuItem]
 }
 
 /// A field of a form: its node, the name its value goes back by, and what it starts as.
@@ -1135,6 +1409,8 @@ struct WPathLook: Equatable, Sendable {
     var evenOdd: Bool
     var alpha: Double
     var fx = WFx()
+    /// How much of its stroke is drawn, from its start, 0 to 1.
+    var draw: Double = 1
 }
 
 /// A text op's look.
@@ -1191,16 +1467,75 @@ struct WPixels: Equatable, Sendable {
     }
 }
 
+/// A canvas's picture: one of the person's files in `r` (x, y, w, h), the part `src`
+/// (x, y, w, h in its pixels) stretched over it, or with none the whole covering it.
+/// Mirrored by `flipX` and `flipY`, sharp unless `smooth`.
+struct WImage: Equatable, Sendable {
+    var file: String
+    var r: [Double]
+    var src: [Double]? = nil
+    var flipX = false
+    var flipY = false
+    var smooth = true
+    var alpha: Double = 1
+
+    init?(_ o: JSON) {
+        guard let f = o["file"].string, !f.isEmpty else { return nil }
+        file = f
+        r = [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0]
+        let s = o["src"].array.compactMap(\.double)
+        src = s.count == 4 && s[2] > 0 && s[3] > 0 ? s : nil
+        let flip = o["flip"].text
+        flipX = flip.contains("x")
+        flipY = flip.contains("y")
+        smooth = o["smooth"].bool != false
+        alpha = o["alpha"].double ?? 1
+    }
+}
+
+/// A tile map: `cols` × `rows` tiles over `at` (x, y, w, h), each cell a tile of the
+/// picture `file`, `tw` by `th` of its pixels, numbered row by row from its top left;
+/// below 0 is none. Sharp unless `smooth`.
+struct WTiles: Equatable, Sendable {
+    var file: String
+    var tw: Double
+    var th: Double
+    var at: [Double]
+    var cols: Int
+    var rows: Int
+    var cells: [Int]
+    var smooth: Bool
+    var alpha: Double
+
+    init?(_ o: JSON) {
+        guard let f = o["file"].string, !f.isEmpty, let c = o["cols"].int, let r = o["rows"].int, (1...256).contains(c), (1...256).contains(r),
+              let w = o["tw"].double, let h = o["th"].double, w > 0, h > 0 else { return nil }
+        let list = o["cells"].array.map { $0.int ?? -1 }
+        guard list.count == c * r else { return nil }
+        file = f
+        tw = w
+        th = h
+        cols = c
+        rows = r
+        cells = list
+        at = [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? w * Double(c), o["h"].double ?? h * Double(r)]
+        smooth = o["smooth"].bool == true
+        alpha = o["alpha"].double ?? 1
+    }
+}
+
 /// A drawing's op, in the drawing's space.
 enum WOp: Equatable, Sendable {
     case path([WSeg], WPathLook)
     case text(String, WTextLook)
-    case image(String, [Double])
+    case image(WImage)
+    case tiles(WTiles)
     case dots(WBatch)
     case rects(WBatch)
     case pixels(WPixels)
     /// A group: what's in it moved by `m`, cut by `clip`; with effects, drawn as one layer.
-    case push(m: [Double], clip: [WSeg]?, alpha: Double, fx: WFx)
+    /// One that moves has its `motion`, played each frame (WeftMotion.swift).
+    case push(m: [Double], clip: [WSeg]?, alpha: Double, fx: WFx, motion: WMotion? = nil)
     case pop
 
     /// A drawing's ops, or none past the limit.
@@ -1211,12 +1546,13 @@ enum WOp: Equatable, Sendable {
             let alpha = o["alpha"].double ?? 1
             switch o["op"].string {
             case "path":
-                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha, fx: WFx(o)))
+                return .path(WSeg.all(o["d"]), WPathLook(fill: WInk(o["fill"]), stroke: WInk(o["stroke"]), sw: o["sw"].double ?? 1, dash: o["dash"].array.compactMap(\.double), cap: o["cap"].text, join: o["join"].text, evenOdd: o["even"].bool == true, alpha: alpha, fx: WFx(o), draw: min(max(o["draw"].double ?? 1, 0), 1)))
             case "text":
                 return .text(o["text"].text, WTextLook(x: o["x"].double ?? 0, y: o["y"].double ?? 0, size: o["size"].double ?? 12, weight: o["weight"].double ?? 400, mono: o["font"].string == "mono", fill: WInk(o["fill"]), anchor: o["anchor"].text, base: o["base"].text, alpha: alpha, fx: WFx(o)))
             case "image":
-                guard let f = o["file"].string else { return nil }
-                return .image(f, [o["x"].double ?? 0, o["y"].double ?? 0, o["w"].double ?? 0, o["h"].double ?? 0])
+                return WImage(o).map(WOp.image)
+            case "tiles":
+                return WTiles(o).map(WOp.tiles)
             case "dots", "rects":
                 let dots = o["op"].string == "dots"
                 var list = o[dots ? "xyr" : "xywh"].array.compactMap(\.double)
@@ -1227,11 +1563,38 @@ enum WOp: Equatable, Sendable {
                 return WPixels(o).map(WOp.pixels)
             case "push":
                 let m = o["m"].array.compactMap(\.double)
-                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha, fx: WFx(o))
+                return .push(m: m.count == 6 ? m : [1, 0, 0, 1, 0, 0], clip: o["clip"].isNull ? nil : WSeg.all(o["clip"]), alpha: alpha, fx: WFx(o), motion: WMotion(o))
             case "pop": return .pop
             default: return nil
             }
         }
+    }
+}
+
+/// What moves a drawing's group (docs/weft-ir.md, "Drawings"): `id`, which names it for
+/// when it first showed and what it eased from; its animation, entrance and transition;
+/// and its transform, about `origin`, in the space its ops are in, its moves in that
+/// space's units.
+struct WMotion: Equatable, Sendable {
+    var id: String
+    var anim: WAnim?
+    var enter: WEnter?
+    var tr: WTr?
+    var tf: WTf
+    var origin: [Double]
+
+    init?(_ o: JSON) {
+        anim = WAnim(o["anim"])
+        enter = WEnter(o["enter"])
+        tr = WTr(o["tr"])
+        let t = WTf(o["tf"])
+        if anim == nil && enter == nil && tr == nil && t == nil { return nil }
+        tf = t ?? WTf()
+        // A drawing's moves are numbers in its own units.
+        tf.tx = [o["tf"]["tx"].double ?? 0, 0]
+        tf.ty = [o["tf"]["ty"].double ?? 0, 0]
+        id = o["id"].text
+        origin = pairOrOne(o["origin"]) ?? [0, 0]
     }
 }
 
@@ -1244,6 +1607,11 @@ struct WDraw: Equatable, Sendable {
     /// An icon's Lucide name, which the iPhone draws as the system's symbol for it where
     /// it has one.
     var name = ""
+
+    /// Whether a group in it moves, so it's drawn as it is each frame.
+    var moves: Bool {
+        ops.contains { if case .push(_, _, _, _, let m) = $0 { return m != nil } else { return false } }
+    }
 }
 
 // MARK: Charts
@@ -1368,6 +1736,38 @@ struct WImg: Equatable, Sendable {
     var fit: String
 }
 
+/// A sound or a video, the person's file, played with loom's own player (docs/weft-ir.md,
+/// "Audio and video"): `file` and a video's `poster` by SHA-256, empty where the instance
+/// couldn't keep it, and the file's own name, which the app keeps it by.
+struct WMedia: Equatable, Sendable {
+    var video: Bool
+    var file: String
+    var name: String
+    var poster: String
+    var looped: Bool
+    /// A video's bar under its picture.
+    var controls: Bool
+    /// A video that plays muted by itself while it's on screen.
+    var autoplay: Bool
+    /// How the picture fills its box: `contain`, `cover` or `fill`.
+    var fit: String
+    /// A video's picture's width over its height.
+    var aspect: Double
+
+    init(_ v: JSON) {
+        video = v["kind"].string == "video"
+        file = v["file"].text
+        name = v["name"].text
+        poster = v["poster"].text
+        looped = v["loop"].bool == true
+        controls = v["controls"].bool != false
+        autoplay = v["autoplay"].bool == true
+        fit = ["cover", "fill"].contains(v["fit"].text) ? v["fit"].text : "contain"
+        let a = v["aspect"].double ?? 16.0 / 9.0
+        aspect = a.isFinite && a > 0.05 && a < 20 ? a : 16.0 / 9.0
+    }
+}
+
 struct WInput: Equatable, Sendable {
     var kind: String
     var name: String
@@ -1377,6 +1777,152 @@ struct WInput: Equatable, Sendable {
     var max: Double?
     var step: Double?
     var rows: Int
+    /// A file field's (docs/weft-ir.md, "Files"): the kinds it takes (`image/*,.csv`),
+    /// whether more than one, and the files it holds, `{file, name, mime, size, w, h}`.
+    var accept = ""
+    var multiple = false
+    var files: [JSON] = []
+    /// A date's `min` and `max` as ISO writes them, and whether it picks two days, the
+    /// range's `from` and `to` (docs/weft-ir.md, "Pressing").
+    var least = ""
+    var most = ""
+    var span = false
+    var from = ""
+    var to = ""
+}
+
+/// What a table the person changes does with a change (docs/weft-ir.md, "Tables"): its
+/// logic's handler hears it, or else the view's `rows` action writes it.
+struct WTableEdit: Equatable, Sendable {
+    var handler: String?
+}
+
+/// A cell's field: the row it changes, by its `id` (null in the row that adds one), and
+/// the column; or the × that deletes the row.
+struct WEdit: Equatable, Sendable {
+    var row: JSON
+    var field: String
+    var delete: Bool
+
+    init?(_ v: JSON) {
+        guard case .object = v else { return nil }
+        row = v["row"]
+        field = v["field"].text
+        delete = v["delete"].bool == true
+        if field.isEmpty && !delete { return nil }
+    }
+}
+
+/// What a box takes dropped on it, or picked with a tap of it (docs/weft-ir.md,
+/// "Files"): the kinds, whether more than one, and where they go.
+struct WDrop: Equatable, Sendable {
+    var accept: String
+    var multiple: Bool
+    var to: WFilesTo
+
+    init?(_ v: JSON) {
+        // A drop of a group takes what's dragged in the view, not files.
+        guard case .object = v, v["group"].isNull else { return nil }
+        if let h = v["on"].string, !h.isEmpty {
+            to = .handler(h)
+        } else if let a = v["press"]["action"].string, !a.isEmpty {
+            to = .action(a, v["press"]["value"])
+        } else {
+            return nil
+        }
+        accept = v["accept"].text
+        multiple = v["multiple"].bool != false
+    }
+}
+
+/// Where a sortable box's new order goes once it's let go (docs/weft-ir.md,
+/// "Dragging"): its logic's handler, or the instance, which writes its table's rows.
+enum WSortTo: Equatable, Sendable {
+    case handler(String)
+    case rows
+
+    init?(_ v: JSON) {
+        if let h = v["on"].string, !h.isEmpty {
+            self = .handler(h)
+        } else if case .object = v["write"] {
+            self = .rows
+        } else {
+            return nil
+        }
+    }
+
+    /// The act for its children's new order, from place `from` to place `to`.
+    func act(_ box: String, from: Int, to: Int) -> WAct {
+        let value: JSON = ["from": JSON(from), "to": JSON(to)]
+        switch self {
+        case .handler(let h): return .event(box, h, value)
+        case .rows: return WAct(action: "rows", value: value, node: box)
+        }
+    }
+}
+
+/// A box that takes what's dragged of its group: its logic's handler hears it, or the
+/// instance does the box's action with it.
+struct WTakes: Equatable, Sendable {
+    var group: String
+    var handler: String?
+    var action: String?
+
+    init?(_ v: JSON) {
+        guard let g = v["group"].string, !g.isEmpty else { return nil }
+        group = g
+        if let h = v["on"].string, !h.isEmpty {
+            handler = h
+        } else if let a = v["press"]["action"].string, !a.isEmpty {
+            action = a
+        } else {
+            return nil
+        }
+    }
+
+    /// The act for node `dragged` let go on box `box`.
+    func act(_ box: String, dragged: String) -> WAct? {
+        let value: JSON = ["drag": JSON(dragged)]
+        if let handler { return .event(box, handler, value) }
+        if let action { return WAct(action: action, value: value, node: box) }
+        return nil
+    }
+}
+
+/// Where a view's files go once they're up (docs/weft-spec.md, "Files"), as
+/// desktop/src/weft/mod.rs's `FilesTo`: its logic's handler, a field the view keeps,
+/// the form the field's in, which sends them with it, or, for a box without a script,
+/// one of the view's actions with its value.
+enum WFilesTo: Equatable, Sendable {
+    case handler(String)
+    case keep(String)
+    case form
+    case action(String, JSON)
+
+    /// As the app is told it, with a pick: `{handler}`, `{keep}`, `{form}` or
+    /// `{action, value}`.
+    var json: JSON {
+        switch self {
+        case .handler(let h): return ["handler": JSON(h)]
+        case .keep(let k): return ["keep": JSON(k)]
+        case .form: return ["form": .bool(true)]
+        case .action(let a, let v): return ["action": JSON(a), "value": v]
+        }
+    }
+
+    init?(_ v: JSON) {
+        if let h = v["handler"].string, !h.isEmpty {
+            self = .handler(h)
+        } else if let k = v["keep"].string, !k.isEmpty {
+            self = .keep(k)
+        } else if v["form"].bool == true {
+            self = .form
+        } else if let a = v["action"].string, !a.isEmpty {
+            self = .action(a, v["value"])
+        } else {
+            return nil
+        }
+    }
 }
 
 struct WOption: Equatable, Sendable {
@@ -1392,6 +1938,11 @@ struct WSelect: Equatable, Sendable {
     var value: String
     var options: [WOption]
     var segmented: Bool
+    /// Round marks, one under the other; or check boxes, whose value is a list.
+    var radio = false
+    var checks = false
+    /// The options ticked, for check boxes.
+    var many: [String] = []
 }
 
 /// What a node is, with what's its own.
@@ -1401,7 +1952,7 @@ enum WKind: Equatable, Sendable {
     case img(WImg)
     case draw(WDraw)
     case chart(WChart)
-    case table(cols: Int, rows: [WRow], sticky: Bool, mins: [Double])
+    case table(cols: Int, rows: [WRow], sticky: Bool, mins: [Double], edit: WTableEdit? = nil)
     case input(WInput)
     case select(WSelect)
     case toggle(name: String, value: Bool, runs: [WRun])
@@ -1414,8 +1965,13 @@ enum WKind: Equatable, Sendable {
     /// A box of particles the app moves itself: its `burst` as words, a burst coming
     /// when it changes, and how far past its box they may fly.
     case particles(WEmit, burst: String?, spill: Double)
+    /// An `<audio>` or a `<video>`, with its player.
+    case media(WMedia)
     /// A web page in a view, which isn't on yet: drawn as its box.
     case web
+    /// Part of the view in the system's sheet while it's open: by a press naming it, or
+    /// `open` from logic, with the handler its closing goes to.
+    case sheet(name: String?, title: String, open: Bool?, close: String?)
     /// What this app doesn't know.
     case other
 }
@@ -1455,6 +2011,17 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// The sequencer and step it lights, with `current`, and a press's own sound and haptic.
     var step: WStep?
     var fx: WPressFx?
+    /// What it takes dropped on it, or picked with a tap of it, a box's.
+    var drop: WDrop?
+    /// What it changes in a table's cell, or the row it deletes.
+    var edit: WEdit?
+    /// Its menu, by its press or a long press on it.
+    var menu: WMenu?
+    /// What dragging does (docs/weft-ir.md, "Dragging"): a box's children dragged into a
+    /// new order, the group it's dragged to a box of, and the group a box takes.
+    var sort: WSortTo?
+    var drag: String?
+    var takes: WTakes?
 
     /// A tree as the instance sent it, or none past the limits (docs/weft-ir.md,
     /// "Limits"), when the app says "This view couldn't be drawn".
@@ -1514,12 +2081,22 @@ struct WNode: Equatable, Sendable, Identifiable {
             }
             // Each column's least width, when it scrolls sideways once they don't fit.
             let mins = v["scroll"].string == "x" ? v["mins"].array.map { max($0.double ?? 0, 0) } : []
-            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins)
+            var edit: WTableEdit?
+            if case .object = v["edit"] { edit = WTableEdit(handler: v["edit"]["handler"].string) }
+            kind = .table(cols: max(v["cols"].int ?? 1, 1), rows: rows, sticky: v["sticky"].bool == true, mins: mins, edit: edit)
         case "input":
-            kind = .input(WInput(kind: v["kind"].string ?? "text", name: v["name"].text, value: plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1)))
+            let k = v["kind"].string ?? "text"
+            let span = v["range"].bool == true
+            // A file field's value is its files, not words, and a date range's its two ends.
+            let files = k == "file" ? v["value"].array.filter { !$0["file"].text.isEmpty } : []
+            kind = .input(WInput(kind: k, name: v["name"].text, value: k == "file" || span ? "" : plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1),
+                                 accept: v["accept"].text, multiple: v["multiple"].bool == true, files: files,
+                                 least: v["min"].string ?? "", most: v["max"].string ?? "", span: span, from: v["value"]["from"].text, to: v["value"]["to"].text))
         case "select":
             let options = v["options"].array.map { WOption(value: plain($0["value"]), label: $0["label"].string ?? plain($0["value"]), raw: $0["value"]) }
-            kind = .select(WSelect(name: v["name"].text, value: plain(v["value"]), options: options, segmented: v["style"].string == "segmented"))
+            let style = v["style"].string
+            kind = .select(WSelect(name: v["name"].text, value: style == "checks" ? "" : plain(v["value"]), options: options, segmented: style == "segmented",
+                                   radio: style == "radio", checks: style == "checks", many: v["value"].array.map(plain)))
         case "toggle":
             kind = .toggle(name: v["name"].text, value: v["value"].bool == true, runs: WRun.all(v["runs"]))
         case "tabs":
@@ -1536,8 +2113,12 @@ struct WNode: Equatable, Sendable, Identifiable {
             kind = .code(v["text"].text, lang: v["lang"].text)
         case "particles":
             kind = .particles(WEmit(v["emit"]), burst: v["burst"].isNull ? nil : plain(v["burst"]), spill: min(max(v["spill"].double ?? 0, 0), WEmit.spillMost))
+        case "media":
+            kind = .media(WMedia(v))
         case "web":
             kind = .web
+        case "sheet":
+            kind = .sheet(name: v["name"].string.flatMap { $0.isEmpty ? nil : $0 }, title: v["title"].text, open: v["open"].bool, close: v["close"].string.flatMap { $0.isEmpty ? nil : $0 })
         default:
             kind = .other
         }
@@ -1549,17 +2130,26 @@ struct WNode: Equatable, Sendable, Identifiable {
                      on: v["on"].string.flatMap { $0.isEmpty ? nil : $0 }, filter: v["filter"].string.flatMap { $0.isEmpty ? nil : $0 },
                      keep: v["keep"].string.flatMap { $0.isEmpty ? nil : $0 }, label: v["label"].string,
                      disabled: v["disabled"].bool == true, ptr: WPtr(v["ptr"]), keys: WKeys(v["keys"]),
-                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]))
+                     burst: v["fx"]["burst"].string.flatMap { $0.isEmpty ? nil : $0 }, step: WStep(v["step"]), fx: WPressFx(v["fx"]), drop: WDrop(v["drop"]),
+                     edit: WEdit(v["edit"]), menu: WMenu(v["menu"]), sort: WSortTo(v["sort"]),
+                     drag: v["drag"]["group"].string.flatMap { $0.isEmpty ? nil : $0 }, takes: WTakes(v["drop"]))
     }
 
     /// The fields in this node and inside it, in order, for the form it's in.
     func fields(_ out: inout [WField]) {
         switch kind {
         case .input(let i) where !i.name.isEmpty && i.kind == "checkbox": out.append(WField(node: id, name: i.name, start: .bool(i.value == "true")))
+        case .input(let i) where !i.name.isEmpty && i.kind == "file": out.append(WField(node: id, name: i.name, start: .array(i.files)))
+        case .input(let i) where !i.name.isEmpty && i.span:
+            out.append(WField(node: id, name: i.name, start: i.from.isEmpty && i.to.isEmpty ? .null : ["from": JSON(i.from), "to": JSON(i.to)]))
         case .input(let i) where !i.name.isEmpty: out.append(WField(node: id, name: i.name, start: .string(i.value)))
+        case .select(let s) where !s.name.isEmpty && s.checks:
+            out.append(WField(node: id, name: s.name, start: .array(s.options.filter { s.many.contains($0.value) }.map(\.raw))))
+        case .select(let s) where !s.name.isEmpty && s.radio:
+            out.append(WField(node: id, name: s.name, start: s.options.first { $0.value == s.value }?.raw ?? .null))
         case .select(let s) where !s.name.isEmpty: out.append(WField(node: id, name: s.name, start: .string(s.value)))
         case .toggle(let name, let value, _) where !name.isEmpty: out.append(WField(node: id, name: name, start: .bool(value)))
-        case .table(_, let rows, _, _):
+        case .table(_, let rows, _, _, _):
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.fields(&out) }
         default: break
         }
@@ -1569,7 +2159,7 @@ struct WNode: Equatable, Sendable, Identifiable {
     /// Calls `see` with this node and each inside it, cells' too.
     func walk(_ see: (WNode) -> Void) {
         see(self)
-        if case .table(_, let rows, _, _) = kind {
+        if case .table(_, let rows, _, _, _) = kind {
             for k in rows.flatMap(\.cells).flatMap(\.c) { k.walk(see) }
         }
         for k in c { k.walk(see) }
@@ -1660,6 +2250,13 @@ func replyLines(_ fields: [(String, JSON)]) -> String {
         case .bool(true): said = "yes"
         case .bool(false): said = "no"
         case .null: said = ""
+        // A list's picks, "Vegetarian, Nut allergy", a file field's files by name, and a
+        // range's two days.
+        case .array(let list): said = list.map { item -> String in
+            if case .object = item { return item["name"].string ?? "file" }
+            return plain(item)
+        }.joined(separator: ", ")
+        case .object where !v["from"].isNull || !v["to"].isNull: said = "\(v["from"].text) – \(v["to"].text)"
         default: said = plain(v)
         }
         return "\(name): \(said)"

@@ -216,6 +216,14 @@ struct WeftState: Sendable {
     var screenChanges = 0
     /// The view as its newest change left it, by "message view".
     var changed: [String: WeftView] = [:]
+    /// Files going up for a view (docs/weft-spec.md, "Files"), by their batch, and those
+    /// whose files are all up, for the session to give the view and send on.
+    var uploads: [String: WeftUpload] = [:]
+    var given: [WeftUpload] = []
+    /// What the instance said was wrong with a form sent from here, by "message view",
+    /// or "app ID" for an app open on its own.
+    var invalid: [String: WeftInvalid] = [:]
+    var refusals = 0
 
     static func key(_ message: String, _ view: String) -> String { "\(message) \(view)" }
 }
@@ -232,6 +240,11 @@ final class WeftUi {
     var open: [String: Bool] = [:]
     /// What the person set each field to.
     var values: [String: JSON] = [:]
+    /// Each picture picked into a file field here, by its SHA-256, and its file here,
+    /// drawn small in it until the view's own pictures have it.
+    var local: [String: String] = [:]
+    /// Its own id, which the files picked in it come back to once they're up.
+    @ObservationIgnored let id = UUID().uuidString
     /// A press that asks first: the node pressed and the words it asks, drawn in place of
     /// its row until it's answered.
     var asking: (id: String, words: String)?
@@ -239,6 +252,29 @@ final class WeftUi {
     var tips: [String: Int] = [:]
     /// Which node's words show over it, after a long press.
     var tip: String?
+    /// What's wrong with each field the instance refused a form for (`view.invalid`), by
+    /// its node, until it changes; and which refusal that was, so it's taken once.
+    var errors: [String: String] = [:]
+    @ObservationIgnored var refused = 0
+    /// The table cell's field open for typing, by its node.
+    var cell: String?
+    /// The sheets open by their names, and those from logic the person closed while
+    /// their `open` stays true (docs/weft-spec.md, "Menus and sheets").
+    var sheets: Set<String> = []
+    var shutSheets: Set<String> = []
+    /// A menu item asking first: the node its menu is on, and the item.
+    var confirming: (node: String, entry: WEntry)?
+    /// What's lifted now and how far the finger moved it (WeftDrag.swift); a let-go's new
+    /// order of a sortable box's children and a node dropped on a box, each with the turn
+    /// of the tree and when, until a tree comes.
+    var lift: WLift?
+    var liftMove: CGSize = .zero
+    var held: (box: String, order: [String], turn: Int, at: Date)?
+    var faded: (id: String, turn: Int, at: Date)?
+    /// Where each node that can be lifted, and each box that takes what's dragged, is in
+    /// the view; and what each such box takes, by its id.
+    @ObservationIgnored var spots: [String: CGRect] = [:]
+    @ObservationIgnored var drops: [String: WTakes] = [:]
 
     /// What each field's tree said last, as words, so a change from the instance shows.
     @ObservationIgnored var seen: [String: String] = [:]
@@ -248,6 +284,11 @@ final class WeftUi {
     /// When each node with an entrance first showed, and when each animation started.
     @ObservationIgnored var entered: [String: Date] = [:]
     @ObservationIgnored var started: [String: Date] = [:]
+    /// Each drawing group's transform with a transition: where it's going, where it eased
+    /// from, and since when.
+    @ObservationIgnored var eased: [String: (WTf, WTf, Date?)] = [:]
+    /// The drawings whose groups have clocks here, by node.
+    @ObservationIgnored var clocked: Set<String> = []
     /// Where what's pressed goes, as the view drawn last says.
     @ObservationIgnored var act: (WAct) -> Void = { _ in }
     /// The pointer's moves and hovers, paced by handler and finger, with the node each
@@ -265,6 +306,22 @@ final class WeftUi {
     @ObservationIgnored var fx: [String: WParticles] = [:]
     /// Goes on when a press bursts particles or they stop, so they're drawn again.
     var fxTurn = 0
+    /// What moves its nodes when its tree changes (WeftTween.swift): each node's change
+    /// easing, each width and height easing, where each node with `layout` was, where
+    /// each that leaves with an exit was drawn last, what's leaving, the tree drawn last
+    /// and how many times it has changed, and how long each node that came with that
+    /// change waits after its siblings that came with it, in ms (`stagger`).
+    @ObservationIgnored var tweens: [String: WTween] = [:]
+    @ObservationIgnored var sizings: [String: WResize] = [:]
+    @ObservationIgnored var flips: [String: WFlip] = [:]
+    @ObservationIgnored var exits: [String: WWas] = [:]
+    @ObservationIgnored var leaving: [WGhost] = []
+    @ObservationIgnored var last: (rev: Int, tree: WNode)?
+    @ObservationIgnored var turn = 0
+    @ObservationIgnored var ranks: [String: Double] = [:]
+    /// Goes on when something that moved stops, so it's drawn again and stops being drawn
+    /// each frame.
+    var settled = 0
 
     func firstSeen(_ key: String, entrance: Bool) -> Date {
         if entrance {
@@ -275,6 +332,18 @@ final class WeftUi {
         if let t = started[key] { return t }
         started[key] = .now
         return started[key]!
+    }
+
+    /// Forgets the clocks of drawing `node`'s groups (`{node}#{group}`, and
+    /// `{node}#{group}/{animation}`) but those in `seen`, so one that went and comes back
+    /// starts again.
+    func forgetGroups(_ node: String, keeping seen: Set<String>) {
+        let at = "\(node)#"
+        let gone = { (k: String) -> Bool in k.hasPrefix(at) && !seen.contains(k) }
+        for k in Array(started.keys) where gone(k) { started[k] = nil }
+        for k in Array(entered.keys) where gone(k) { entered[k] = nil }
+        for k in Array(eased.keys) where gone(k) { eased[k] = nil }
+        if seen.isEmpty { clocked.remove(node) } else { clocked.insert(node) }
     }
 
     /// A field's value as the person set it, or as its tree says.
@@ -298,6 +367,7 @@ final class WeftUi {
     /// every 150 ms, the last always.
     func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = .string(text)
+        cleared(id)
         let every: TimeInterval
         let send: (JSON) -> Void
         let value: JSON
@@ -411,6 +481,7 @@ final class WeftUi {
     /// `raw`, the option's own value, a number where it's one, or the instance keeps it.
     func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = value
+        cleared(id)
         if let handler {
             sent[id] = (plain(value), .now)
             act(.event(id, handler, raw))
@@ -419,5 +490,38 @@ final class WeftUi {
             act(.keep(keep, raw))
         }
         if let filter { act(.filter(filter, raw)) }
+    }
+
+    /// A field changed: what was wrong with it goes.
+    func cleared(_ id: String) {
+        if errors[id] != nil { errors[id] = nil }
+    }
+
+    /// A refusal the instance sent (`view.invalid`), taken once: its fields' words. A
+    /// view drawn afresh, as the chat scrolls back to it, doesn't take one again.
+    func refusal(_ r: WeftInvalid?) {
+        guard let r, r.seq != refused, !Self.taken.contains(r.seq) else { return }
+        refused = r.seq
+        Self.taken.insert(r.seq)
+        errors = r.errors
+    }
+
+    /// The refusals a view has taken, while the app runs.
+    static var taken: Set<Int> = []
+}
+
+/// What the instance said was wrong with a form sent from here (`view.invalid`): each
+/// field's words by its node, and which refusal it was.
+struct WeftInvalid: Equatable, Sendable {
+    var seq: Int
+    var errors: [String: String]
+
+    init(seq: Int, _ f: JSON) {
+        self.seq = seq
+        var out: [String: String] = [:]
+        if case .object(let o) = f["errors"] {
+            for (k, v) in o { if let s = v.string { out[k] = s } }
+        }
+        errors = out
     }
 }

@@ -23,6 +23,7 @@ loom is made by [Aaen Studios](https://aaenz.no/), which also makes [Calx](https
 
 - [Download](${ORIGIN}/download/): ${mac ? 'the Windows and Mac apps' : 'the Windows app'}, and the server for Linux, Docker, macOS and Windows
 - [Changelog](${ORIGIN}/changelog/): every release, newest first
+- [Shop](${ORIGIN}/shop/): Weft components for loom, to browse and install, and to publish your own
 - [Guides](${GUIDES}): how to use and run loom
 - [Source](${GITHUB}): the code, the plan and the wire protocol
 `;

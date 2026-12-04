@@ -196,8 +196,16 @@ jobs:
     needs: [desktop, desktop-macos, server]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    # Reading the release's pull requests and issues, for its credits.
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
     steps:
+      # The whole history, for the pull requests merged since the release before.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: ./.github/actions/calx
 
@@ -207,10 +215,16 @@ jobs:
           merge-multiple: true
 
       # The release's notes: release-notes/X.Y.Z.md where there is one, and the tag's
-      # message otherwise, as scripts/notes.calx reads them for What's new.
+      # message otherwise, as scripts/notes.calx reads them for What's new. The manifest
+      # takes them as written; the page on GitHub, notes-github.md, with their credits
+      # as GitHub draws them (shared/credits.calx). First, everyone outside loom whose
+      # work went into the release has to be credited in them (scripts/credits.calx).
       - name: Notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git fetch --force --tags origin
+          calx scripts/credits.calx --check "${GITHUB_REF_NAME#v}"
           file="release-notes/${GITHUB_REF_NAME#v}.md"
           if [ -s "$file" ]; then
             notes="$(cat "$file")"
@@ -219,6 +233,7 @@ jobs:
           fi
           if [ -z "$notes" ]; then notes="loom ${GITHUB_REF_NAME#v}"; fi
           printf '%s\n' "$notes" > notes.md
+          calx scripts/notes.calx --github "${GITHUB_REF_NAME#v}" > notes-github.md
 
       # The installer: loom.exe packed into loom-setup's program, under a header the
       # release key signs, which the setup checks before it installs anything.
@@ -266,7 +281,7 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           # The script a server runs to install loom: `curl -fsSL …/latest/download/install.sh | sudo sh`.
           cp server/install.sh dist/install.sh
-          gh release create "$GITHUB_REF_NAME" dist/* --title "loom ${GITHUB_REF_NAME#v}" --notes-file notes.md $prerelease
+          gh release create "$GITHUB_REF_NAME" dist/* --title "loom ${GITHUB_REF_NAME#v}" --notes-file notes-github.md $prerelease
 
   # The Docker image, on GitHub's registry: ghcr.io/<owner>/loom, tagged with the
   # version, and latest for a release that isn't a pre-release.
