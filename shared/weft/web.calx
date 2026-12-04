@@ -986,6 +986,11 @@ pub const SCRIPT: str = ###"
     const drags = !!(n.ptr && (n.ptr.down || n.ptr.move || n.ptr.up));
     // Zoomed in, a finger's drag pans it, not the page.
     const touch = () => (el.style.touchAction = drags || z.s > 1.001 ? "none" : "pan-y");
+    // Zoomed in, a mouse's drag pans a picture, not the browser's own drag of it, which
+    // would take the pointer away after its first move.
+    el.addEventListener("dragstart", (e) => {
+      if (z.s > 1.001 && !drags) e.preventDefault();
+    });
     el.addEventListener("wheel", (e) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -3817,8 +3822,8 @@ pub const SCRIPT: str = ###"
         if (ch.goal.label) words(String(ch.goal.label), P.x + P.w - 2, y - 8, "end", "var(--ink-2)", 500);
       }
     }
-    // What's under the pointer.
-    const tip = hover !== null && Array.isArray(ch.tips) ? ch.tips[hover] : null;
+    // What's under the pointer, unless a brush is being dragged.
+    const tip = hover !== null && !band && Array.isArray(ch.tips) ? ch.tips[hover] : null;
     if (!tip) return;
     let anchor = P.x + P.w / 2;
     let tipTop = 2;
