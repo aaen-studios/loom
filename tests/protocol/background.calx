@@ -238,8 +238,9 @@ fn run(i: Instance) ! Error {
 }
 
 fn main() ! Error {
-    // A minute of twelve seconds: a lead's turn moves to a worker after six, which
-    // leaves a slow machine time to start the agent and loom mcp for a quick turn.
+    // A minute of twelve seconds: a lead's turn moves to a worker six after its
+    // program has the prompt, which leaves a slow machine time to start loom mcp
+    // for a quick turn. Starting the agent and its session doesn't count.
     let inst = try Instance.start_with([String("--test-minute-ms"), String("12000")])
     var failure: String? = none
     match run(inst.copy()) {

@@ -47,8 +47,11 @@ fn run(i: Instance) ! Error {
     try check(after.starts_with(fresh[..first.len()].copy()) and not after.contains("earlier session"), "and the next message stays in it, without being told again")
 
     // A session compacted once its turn has ended, as Claude's adapter compacts
-    // an idle one, has room again: what it says with no run going is kept.
+    // an idle one, has room again: what it says with no run going is kept. The
+    // compaction comes after the reply, so the next message waits for the apps
+    // to hear of it, as a person would see it before writing.
     _ = try say(mut app, chat.copy(), "m_8", String("/usage 900 1000\n/compacted 100 1000\nfull, then compacted"))
+    try context_said(mut app, chat.copy(), 100)
     let compacted = try say(mut app, chat.copy(), "m_9", String("/session"))
     try check(compacted.starts_with(fresh[..first.len()].copy()), "a session compacted after its turn keeps going")
     // A compaction during a turn is a line in the chat, not a step of the reply.
@@ -146,6 +149,17 @@ fn run(i: Instance) ! Error {
     }
     try check(seen.contains(#""used":0"#) and seen.contains(#""compacts":true"#), "a device that connects later has it")
     later.close()
+}
+
+// Waits until the apps are told `conversation`'s context holds `used` tokens,
+// unless the last context they were told says so already.
+fn context_said(app: mut Session, conversation: String, used: i64) ! Error {
+    if int_at(try newest_context(app, conversation.copy()), "used") == some(used) { return }
+    loop {
+        let f = try app.until("event", "conversation.updated")
+        let changed = at(f, "conversation")
+        if str_at(changed.copy(), "id") == some(conversation.copy()) and int_at(at(changed, "context"), "used") == some(used) { return }
+    }
 }
 
 // The context the apps were last told for `conversation`.

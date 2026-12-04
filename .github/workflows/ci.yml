@@ -11,8 +11,9 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
-# A pull request's newer push stops its older run. On main, each push waits for the
-# one before, and only the newest waiting one runs.
+# A pull request's newer push stops its older run. On main, a run that has started is
+# never stopped: a push waits for it, and a newer push takes the place of the one
+# waiting, which is cancelled before it starts.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'schedule' && 'nightly' || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -533,8 +534,11 @@ jobs:
         working-directory: desktop/setup
         run: cargo build --locked --release
 
-  # The Mac app: its checks, loom.app and its disk image made as a release's are, and
-  # its updates from end to end (tests/setup/mac.calx).
+  # The Mac app: its checks, loom.app, and its updates from end to end
+  # (tests/setup/mac.calx). On main, loom.app is a release build, made with its disk
+  # image as a release's are, and saved in the cache a release reads (release.yml). A
+  # pull request's is a debug build: the release build and its disk image take a Mac
+  # over six minutes.
   desktop-macos:
     name: desktop (macos-latest)
     needs: changes
@@ -566,6 +570,7 @@ jobs:
         run: cargo test --locked
 
       - name: loom.app and loom-mac.dmg
+        if: github.event_name != 'pull_request'
         env:
           LOOM_VERSION: 0.0.1-dev
         run: |
@@ -574,12 +579,23 @@ jobs:
           calx scripts/mac.calx dmg build/mac/loom.app build/mac/loom-mac.dmg
           ls -l build/mac
 
+      - name: loom.app
+        if: github.event_name == 'pull_request'
+        env:
+          LOOM_VERSION: 0.0.1-dev
+        run: |
+          (cd desktop && cargo build --locked)
+          calx scripts/mac.calx app desktop/target/debug/loom "$LOOM_VERSION" build/mac
+          ls -l build/mac
+
       # The same break-out test as on Windows, with WKWebView (PLAN.md, "The panel
       # sandbox"). macOS has no timeout command, so perl's alarm stands in.
       - name: Panel break-out test
+        env:
+          PROFILE: ${{ github.event_name == 'pull_request' && 'debug' || 'release' }}
         run: |
           status=0
-          perl -e 'alarm 180; exec @ARGV' desktop/target/release/loom --panel-test panel-test.json || status=$?
+          perl -e 'alarm 180; exec @ARGV' "desktop/target/$PROFILE/loom" --panel-test panel-test.json || status=$?
           cat panel-test.json || true
           exit $status
 

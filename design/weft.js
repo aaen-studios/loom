@@ -981,6 +981,11 @@
     const drags = !!(n.ptr && (n.ptr.down || n.ptr.move || n.ptr.up));
     // Zoomed in, a finger's drag pans it, not the page.
     const touch = () => (el.style.touchAction = drags || z.s > 1.001 ? "none" : "pan-y");
+    // Zoomed in, a mouse's drag pans a picture, not the browser's own drag of it, which
+    // would take the pointer away after its first move.
+    el.addEventListener("dragstart", (e) => {
+      if (z.s > 1.001 && !drags) e.preventDefault();
+    });
     el.addEventListener("wheel", (e) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -1883,7 +1888,7 @@
   // The pictures drawings draw from, by where they're drawn from, once loaded: a
   // sprite sheet or a tile set is read once however often a script draws it.
   const sheets = new Map();
-  function sheet(href, then) {
+  function loadSheet(href, then) {
     let s = sheets.get(href);
     if (!s) {
       if (sheets.size > 64) sheets.clear();
@@ -1929,7 +1934,7 @@
         e.setAttribute("href", had);
         return e;
       }
-      sheet(href, (im) => {
+      loadSheet(href, (im) => {
         const across = Math.floor(im.naturalWidth / tw), down = Math.floor(im.naturalHeight / th);
         // At the tiles' own pixels, no more than 4,096 a side.
         const k = Math.min(1, 4096 / (cols * tw), 4096 / (rows * th));
@@ -1969,7 +1974,7 @@
         im.setAttribute("width", o.iw);
         im.setAttribute("height", o.ih);
       } else {
-        sheet(href, (p) => {
+        loadSheet(href, (p) => {
           im.setAttribute("width", p.naturalWidth);
           im.setAttribute("height", p.naturalHeight);
         });
@@ -3053,11 +3058,15 @@
     canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
     el.appendChild(canvas);
+    // Its markers' labels and its credit are loom's, drawn as design C has them, so
+    // the lint leaves them out (data-weft-chrome).
     const pins = div();
     pins.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    pins.setAttribute("data-weft-chrome", "");
     el.appendChild(pins);
     // Its credit: plain words over a fade from the view's background, each linked.
     const credit = div();
+    credit.setAttribute("data-weft-chrome", "");
     credit.style.cssText = "position:absolute;left:0;right:0;bottom:0;height:30px;display:flex;align-items:flex-end;gap:3px;padding:0 0 5px 8px;font-size:10.5px;line-height:13px;color:var(--ink-3);background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--bg) 78%,transparent));pointer-events:none";
     for (const [words, href] of [["Protomaps", "https://github.com/protomaps/basemaps"], ["© OpenStreetMap", "https://www.openstreetmap.org/copyright"]]) {
       const a = document.createElement("a");
@@ -3808,8 +3817,8 @@
         if (ch.goal.label) words(String(ch.goal.label), P.x + P.w - 2, y - 8, "end", "var(--ink-2)", 500);
       }
     }
-    // What's under the pointer.
-    const tip = hover !== null && Array.isArray(ch.tips) ? ch.tips[hover] : null;
+    // What's under the pointer, unless a brush is being dragged.
+    const tip = hover !== null && !band && Array.isArray(ch.tips) ? ch.tips[hover] : null;
     if (!tip) return;
     let anchor = P.x + P.w / 2;
     let tipTop = 2;
@@ -6646,7 +6655,7 @@
     return out;
   }
 
-  const OPAQUE = new Set(["chart", "draw", "icon", "input", "select", "web", "img", "ring", "progress", "code"]);
+  const OPAQUE = new Set(["chart", "draw", "icon", "input", "select", "web", "img", "ring", "progress", "code", "map"]);
 
   // What doesn't fit its box: a text wider or taller than its own box, and a node that
   // reaches past the room the box it's in gives it, up to the first box that scrolls or
@@ -6805,9 +6814,11 @@
     return true;
   }
 
+  // Text in loom's own chrome (data-weft-chrome: a map's labels and credit) isn't the
+  // agent's, so it isn't checked.
   function textChecks(view, els, add, resolveColor) {
     const walk = document.createTreeWalker(view, NodeFilter.SHOW_TEXT, {
-      acceptNode: (t) => (!t.data.trim() || t.parentElement.closest("svg, style, script, select, textarea, iframe, .weft-tip") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      acceptNode: (t) => (!t.data.trim() || t.parentElement.closest("svg, style, script, select, textarea, iframe, .weft-tip, [data-weft-chrome]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
     const range = document.createRange();
     for (let t = walk.nextNode(); t; t = walk.nextNode()) {

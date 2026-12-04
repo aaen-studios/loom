@@ -5,7 +5,8 @@ module server.workers
 // anything longer: a hidden task, in a conversation and a session of its own,
 // in a place of its own. A worker reports to the lead's inbox only when it's
 // done, stuck or needs a decision, and the lead gets its inbox as one prompt.
-// A lead's turn still running after HAND_ON_MS is moved to a worker by loom.
+// A lead's turn still running HAND_ON_MS after its program had the prompt is moved
+// to a worker by loom.
 //
 // The instance does the work, with the store. What's here only reads and
 // words JSON: where a worker works, what it and its lead are told, and what
