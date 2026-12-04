@@ -5798,13 +5798,13 @@ impl Instance {
                 let (user, conversation, message, from) = i.topic_resends.remove(0)
                 if let err(e) = i.resend_topic(user, conversation, message, from) { eprintln("loom: carrying a new topic on in a fresh session: {e}") }
             }
-            // A routine's run that would have waited for its person's yes stops,
-            // failed (#532): its program may have been in the middle of being
-            // handled when it asked.
+            // A routine's run loom stops: one that would have waited for its
+            // person's yes (#532), said it was quiet, or went past its cap (#586).
+            // Its program may have been in the middle of being handled when it asked.
             while i.routine_stops.len() > 0 {
                 let run = i.routine_stops.remove(0)
                 if let _ = i.runs.find(run.copy()) {
-                    if let err(e) = i.stop_run(run) { eprintln("loom: stopping a routine's run that needed a yes: {e}") }
+                    if let err(e) = i.stop_run(run) { eprintln("loom: stopping a routine's run: {e}") }
                 }
             }
             // What routines posted during the turn goes in after it, before
@@ -11147,9 +11147,16 @@ impl Instance {
             let run_id = i.calling_run(g.copy())
             if not i.routine_runs.contains(run_id.copy()) { return some(tool_error(String("You aren't answering for a routine now."))) }
             let why = (str_at(args, "why") ?? String()).trim().copy()
+            // The run ends here, stopped by loom (#586): left open, models answered
+            // "say nothing more" with another routine_quiet, thousands of times,
+            // until their provider's rate limit stopped them. A call after the
+            // first changes nothing.
             if name == "routine_quiet" {
-                i.routine_marks.insert(run_id, (String("quiet"), String()))
-                return some(tool_text(String("This run ends quietly: nothing more of it reaches the chat, and no one is notified. Say nothing more.")))
+                let mark = if let m = i.routine_marks.find(run_id.copy()) { m.0.copy() } else { String() }
+                if mark.len() > 0 and mark != "quiet" { return some(tool_text("This run already ended as {mark}. Call nothing more.")) }
+                if mark.len() == 0 { i.routine_marks.insert(run_id.copy(), (String("quiet"), String())) }
+                if not i.routine_stops.contains(run_id.copy()) { i.routine_stops.push(run_id.copy()) }
+                return some(tool_text(String("This run has ended quietly: nothing of it reaches the chat, and no one is notified. Loom ends your turn now, so call nothing more.")))
             }
             if why.len() == 0 or why.len() > 500 { return some(tool_error(String("Say why, in a sentence of up to 500 bytes."))) }
             if name == "routine_failed" {
@@ -13930,6 +13937,30 @@ impl Instance {
 
     // --- Routines (PLAN.md, "Routines") ---
 
+    // Stops each routine's run gone past its cap of tool calls or time (#586),
+    // failed with why, in its runs and the activity log: in a quiet run no one
+    // sees a loop, which otherwise goes on until its provider's rate limit.
+    fn routine_caps(i: mut Instance, t: i64) {
+        var over = List<(String, String)>()
+        for (run_id, _) in i.routine_runs {
+            if i.routine_stops.contains(run_id.copy()) { continue }
+            let r = i.runs.find(run_id.copy()) else continue
+            if let why = routines.over_cap(r.tools.len(), (t - r.started) / i.minute_ms) { over.push((run_id.copy(), why)) }
+        }
+        for (run_id, why) in over {
+            let rr = i.routine_runs[run_id.copy()].copy()
+            let (user, routine) = (rr.user.copy(), rr.routine.copy())
+            let agent = if let r = i.runs.find(run_id.copy()) { r.agent.copy() } else { String() }
+            let rname = match i.store.routine(user.copy(), routine) {
+                ok(some(r)) => str_at(r, "name") ?? String("A routine"),
+                _ => String("A routine"),
+            }
+            i.routine_marks.insert(run_id.copy(), (String(routines.CAPPED), why.copy()))
+            i.routine_stops.push(run_id.copy())
+            i.log(user, agent.copy(), "routine", "Stopped a run of the routine {rname}: {why}", agent)
+        }
+    }
+
     // Runs the routines that are due, and sets when each runs next.
     fn due(i: mut Instance) {
         let t = now()
@@ -13941,6 +13972,8 @@ impl Instance {
         i.paused_now(t)
         // Drafts whose time has come.
         i.drafts_now(t)
+        // Routines' runs past their cap stop (#586).
+        i.routine_caps(t)
         // Views' reminders whose time has come.
         if let err(e) = i.reminders_due(t) { eprintln("loom: views' reminders: {e}") }
         let due = match i.store.due_routines(t) {
@@ -14767,6 +14800,11 @@ impl Instance {
         var ran = Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts))
         if status == "quiet" and routines.reads_like_report(said.copy()) { ran = ran.b("unposted", true) }
         try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, ran.done()))
+        // A run that failed or hit its provider's limit is in the activity log
+        // too, quiet or not (#586); one loom stopped was logged as it stopped it.
+        if (status == "failed" or status == "limit") and not needed_yes and mark != routines.CAPPED {
+            i.log(rr.user.copy(), agent.copy(), "routine", "A run of the routine {name} ended {status}: {error.copy() ?? String("it stopped")}", agent.copy())
+        }
         // A live view's turn: counted against its turns, and it goes on.
         if at(r.copy(), "live") != Json.Null {
             try i.live_turn_done(rr.user.copy(), r, status, error.copy() ?? String(), spent)
