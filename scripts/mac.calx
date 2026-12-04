@@ -463,6 +463,33 @@ fn shape(given: String) -> String {
     return "{given.len()} characters on {lines} lines, {begins} the BEGIN line, {ends} the END line"
 }
 
+// How many half hours `submit` waits for the notary service's answer, for each file.
+const NOTARY_WAITS: i64 = 5
+
+/// The text of `key` in the JSON object notarytool wrote, or "" when there's none: it
+/// writes one object, sometimes after a line of its own.
+fn str_in(text: String, key: str) -> String {
+    let start = text.find("\{") else return String()
+    let end = text.find_last("\}") else return String()
+    if end < start { return String() }
+    let answer = match json.parse(text[start..end + 1].copy()) {
+        ok(j) => j,
+        err(_) => return String(),
+    }
+    return (answer.get(String(key)) ?? json.Json.Null).as_str() ?? String()
+}
+
+@test
+fn reads_what_notarytool_answers() {
+    let accepted = String(#"{"id":"8463d89c","status":"Accepted","message":"Processing complete"}"#)
+    assert(str_in(accepted.copy(), "status") == "Accepted")
+    assert(str_in(accepted, "id") == "8463d89c")
+    let waited = "Current status: In Progress...\n{#"{"message":"Timeout of 1800 second(s) was reached before processing completed.","id":"8463d89c"}"#}\n"
+    assert(str_in(waited.copy(), "status") == "")
+    assert(str_in(waited, "id") == "8463d89c")
+    assert(str_in(String("Error: HTTP status code: 401. Unable to authenticate."), "id") == "")
+}
+
 /// Sends `target` to the notary service with the key, in a file in `dir`, and waits for
 /// its answer: fails with Apple's log unless it's Accepted.
 fn submit(target: String, dir: String, key: String, key_id: String, issuer: String) ! Error {
@@ -481,19 +508,29 @@ fn submit(target: String, dir: String, key: String, key_id: String, issuer: Stri
         auth.push(issuer.copy())
     }
     println("sending {target} to Apple's notary service")
-    var submit_args = [String("notarytool"), String("submit"), upload, String("--wait"), String("--timeout"), String("1h"), String("--output-format"), String("json")].to_list()
+    var submit_args = [String("notarytool"), String("submit"), upload, String("--output-format"), String("json")].to_list()
     for a in auth { submit_args.push(a.copy()) }
-    let o = try Command.new(String("xcrun")).args(submit_args).output()
-    // {"id":"…","status":"Accepted","message":"Processing complete"}, whether or not it
-    // was accepted; anything else is notarytool saying what went wrong.
-    let answer = match json.parse(o.text().trim().copy()) {
-        ok(j) => j,
-        err(_) => fail "notarytool: {told(o)}",
+    let sent = try Command.new(String("xcrun")).args(submit_args).output()
+    // {"id":"…","message":"Successfully uploaded file", …}; anything else is notarytool
+    // saying what went wrong.
+    let id = str_in(sent.text(), "id")
+    if id.is_empty() { fail "notarytool: {told(sent)}" }
+    println("notary service: submission {id}")
+    // Apple answers most in minutes, but a team's first ones can take hours. Each wait is
+    // half an hour; one that runs out says only that it did, and the next goes on.
+    var status = String()
+    var o = sent
+    for round in 1..(NOTARY_WAITS + 1) {
+        var wait_args = [String("notarytool"), String("wait"), id.copy(), String("--timeout"), String("30m"), String("--output-format"), String("json")].to_list()
+        for a in auth { wait_args.push(a.copy()) }
+        o = try Command.new(String("xcrun")).args(wait_args).output()
+        status = str_in(o.text(), "status")
+        if not status.is_empty() { break }
+        println("notary service: still in progress after {round * 30} minutes ({told(o.copy())})")
     }
-    let id = (answer.get(String("id")) ?? json.Json.Null).as_str() ?? String()
-    let status = (answer.get(String("status")) ?? json.Json.Null).as_str() ?? String()
-    println("notary service: {status} ({id})")
+    println("notary service: {if status.is_empty() { String("no answer") } else { status.copy() }} ({id})")
     if status == "Accepted" { return }
+    if status.is_empty() { fail "Apple's notary service hadn't answered for {target} after {NOTARY_WAITS * 30} minutes: submission {id}" }
     if not id.is_empty() {
         var log_args = [String("notarytool"), String("log"), id.copy()].to_list()
         for a in auth { log_args.push(a.copy()) }

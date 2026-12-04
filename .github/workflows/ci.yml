@@ -94,6 +94,7 @@ jobs:
               - 'desktop/**'
               - 'scripts/mac.calx'
               - 'tests/setup/mac.calx'
+              - 'tests/setup/mac_signature.calx'
               - 'design/logo/loom.icon/**'
               - 'design/logo/*.icns'
               - 'design/sounds/**'
@@ -102,6 +103,7 @@ jobs:
             calx_mac:
               - 'scripts/mac.calx'
               - 'tests/setup/mac.calx'
+              - 'tests/setup/mac_signature.calx'
             notes:
               - 'release-notes/**'
             computer:
