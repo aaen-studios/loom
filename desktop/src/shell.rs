@@ -1463,6 +1463,79 @@ pub fn to_png(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Words on their way to the Wayland clipboard through `wl-copy` (`wayland_copy`).
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub struct Copying(std::process::Child);
+
+/// How long `wl-copy` may take to take the clipboard before it's given up on.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+const COPY_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Puts `text` on the Wayland clipboard as plain words (`text/plain`), for an agent's
+/// `write_clipboard` device tool. GPUI takes the clipboard only while one of loom's
+/// windows has the pointer or the keys, and an agent's call comes while the person is
+/// in another app, so it goes through `wl-copy` (wl-clipboard), which uses the
+/// compositor's data-control protocol. None off Wayland, or without `wl-copy`: the app
+/// puts it there itself then.
+#[cfg(target_os = "linux")]
+pub fn wayland_copy(text: &str) -> Option<Copying> {
+    std::env::var_os("WAYLAND_DISPLAY").filter(|d| !d.is_empty())?;
+    copy_with(std::process::Command::new("wl-copy"), text)
+}
+
+/// `text` given to `program` (`wl-copy` or a stand-in for it), told it's plain words.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn copy_with(mut program: std::process::Command, text: &str) -> Option<Copying> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    // What stays to serve the clipboard holds nothing of ours open: only its start is
+    // waited for.
+    let mut child = program
+        .args(["--type", "text/plain"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
+    if !wrote {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    Some(Copying(child))
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+impl Copying {
+    /// Waits, off the main thread, for the words to be on the clipboard.
+    pub fn done(self) -> Result<(), String> {
+        self.done_within(COPY_LIMIT)
+    }
+
+    fn done_within(mut self, limit: std::time::Duration) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        loop {
+            match self.0.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(format!("wl-copy failed ({status})")),
+                Ok(None) if start.elapsed() < limit => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                Ok(None) => {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                    return Err("wl-copy didn't take the clipboard in time".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+}
+
 /// The longest side a screenshot is sent at: what models read a picture at best.
 const SHOT_SIDE: u32 = 1568;
 
@@ -1865,5 +1938,57 @@ mod tests {
         super::MAXIMIZE_WHEN_SHOWN.store(false, std::sync::atomic::Ordering::Relaxed);
         // SAFETY: the window made above.
         unsafe { DestroyWindow(hwnd as _) };
+    }
+
+    /// `write_clipboard` on Wayland gives `wl-copy` the words on its input, told they're
+    /// plain words, and is done once it has them, though what serves the clipboard
+    /// stays behind; one that fails or hangs is said to, and one that isn't there is
+    /// left to the app (LOO-768).
+    #[cfg(unix)]
+    #[test]
+    fn wl_copy_is_given_the_words_as_plain_text() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("loom-wl-copy-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A stand-in for wl-copy: what it's told, what it's given, and a server left
+        // running, as wl-copy leaves one.
+        let script = dir.join("wl-copy");
+        std::fs::write(
+            &script,
+            "printf '%s\\n' \"$@\" > \"$OUT/args\"\ncat > \"$OUT/words\"\n(sleep 30) &\nexit 0\n",
+        )
+        .unwrap();
+        let stand_in = |body: Option<&str>| {
+            let mut c = std::process::Command::new("sh");
+            match body {
+                Some(b) => c.arg("-c").arg(b),
+                None => c.arg(&script),
+            };
+            c.env("OUT", &dir);
+            c
+        };
+        let words = "com.example.loom.widget\n  npm run build";
+        let started = Instant::now();
+        let copying = super::copy_with(stand_in(None), words).expect("it starts");
+        assert_eq!(copying.done(), Ok(()));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("args")).unwrap(),
+            "--type\ntext/plain\n"
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("words")).unwrap(), words);
+        // One that fails, and one that never finishes.
+        let failed = super::copy_with(stand_in(Some("cat > /dev/null; exit 1")), "x").unwrap();
+        assert!(failed.done().is_err());
+        let hung = super::copy_with(stand_in(Some("cat > /dev/null; sleep 30")), "x").unwrap();
+        assert!(hung.done_within(Duration::from_millis(100)).is_err());
+        // Not there at all.
+        let missing = std::process::Command::new(dir.join("no-such-wl-copy"));
+        assert!(super::copy_with(missing, "x").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

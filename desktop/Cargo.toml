@@ -109,6 +109,8 @@ gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 # highlighted as the words beside it, and copies as its alt text; a picture in a line of
 # text shows its link's tooltip, for the emoji card; and an input tells a token's renderer
 # its selection's colour while that selection shows over it, for the composer's pieces.
+# And a text of loom's own takes its place in the window's selection in paint order, for
+# a view's words. vendor/README.md has them all.
 gpui-base = { path = "vendor/gpui-base" }
 # GPUI, as 0.3.12 with three changes (marked "loom:"): an image can be drawn rotated, as an
 # SVG icon can, through Window::paint_image_transformed, for the tilted cards of a message's
@@ -118,7 +120,8 @@ gpui-base = { path = "vendor/gpui-base" }
 # the chat's width. Its Metal and wgpu renderers below draw the rotated image on the Mac
 # and on Linux. And everything painted inside Window::with_transform is drawn through its
 # 3 × 3 matrix, turned, scaled, skewed or in perspective, with presses mapped back through
-# it, for Weft's transforms.
+# it, for Weft's transforms. And a text can give its widest word as its least width, as
+# CSS does, so a view's words in a row shrink and wrap.
 gpui-pre = { path = "vendor/gpui-pre" }
 # GPUI's Metal renderer, as 0.3.12 with the same changes (marked "loom:") in its shaders.
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
