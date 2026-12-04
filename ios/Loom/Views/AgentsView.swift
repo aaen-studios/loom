@@ -119,6 +119,14 @@ struct AgentsView: View {
                     }
                 }
             }
+            // The update bar, floating over the list near the bottom (StoreBarView).
+            .overlay(alignment: .bottom) {
+                if model.storeBar.shown {
+                    StoreBarView(bar: model.storeBar)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: model.storeBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     ConnLine(conn: model.conn)

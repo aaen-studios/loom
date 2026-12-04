@@ -4,8 +4,9 @@ CI builds, signs and uploads the iPhone app ([`.github/workflows/iphone.yml`](..
 
 ## What CI does
 
-- **A push to main** that changes the app (its code, the core, the server or the design) uploads a build for TestFlight's internal testers, who get it without a review. Its version is the next patch after the newest release: 0.7.1 while v0.7.0 is the newest tag, so TestFlight is always ahead of the App Store. These builds can't be sent to the App Store.
-- **A tag `vX.Y.Z`** uploads that release's build, which goes to the internal testers too, and once App Store Connect has processed it, sends it to App Review with What's New from `release-notes/X.Y.Z.md` and the page's words from [`store/`](store/README.md). An approved release goes out on its own.
+- **A push to main** that changes the app (its code, the core, the server or the design) uploads a build for TestFlight's internal testers, who get it without a review. Its version is the next patch after the newest release: 0.7.1 while v0.7.0 is the newest tag, so TestFlight is always ahead of the App Store.
+- **A tag `vX.Y.Z`** uploads that release's build, which goes to the internal testers and to TestFlight's public group, Friends ([below](#testflights-public-link)). Once App Store Connect has processed it, CI sends that build to App Review with What's New from `release-notes/X.Y.Z.md` and the page's words from [`store/`](store/README.md). An approved release goes out on its own.
+- **Run by hand with `friends`** (`gh workflow run iphone.yml -f what=friends`), main is built and sent to Friends too.
 - **One review at a time.** A newer tag takes the place of a release that's waiting for review or in review, which is cancelled. While a release is approved and on its way out, the next waits.
 - **Every six hours** CI looks at App Review again, and sends the newest release once nothing is ahead of it. `gh workflow run iphone.yml -f what=review` looks now.
 - **A pull request** that changes how the app is signed archives and signs it, and uploads nothing.
@@ -31,6 +32,7 @@ The certificate lasts a year. CI warns 30 days before it ends: run the setup (st
 | `LOOM_IOS_CERT` | The Apple Distribution certificate and its key, a `.p12`, in base64 | setup |
 | `LOOM_IOS_CERT_PASSWORD` | The `.p12`'s password | setup |
 | `LOOM_IOS_CERT_ID` | The certificate's ID on App Store Connect | setup |
+| `LOOM_BETA_REVIEW` | What Beta App Review needs for the public group: a contact and a demo account, as JSON | Elliot, from a file ([below](#testflights-public-link)) |
 
 The Mac app's notarizing uses the same API key ([release.yml](../.github/workflows/release.yml)). Without these secrets, iphone.yml says so and builds nothing.
 
@@ -68,6 +70,31 @@ Once, by Elliot. Steps 1 to 4 take about ten minutes.
    ```
 
    The running instance uses it from its next notification, and `sudo loom status --data /var/lib/loom` says push is on. TestFlight's and the App Store's builds take production push. Other people's instances reach their phones through the push relay instead (PLAN.md, "The push relay"), once it runs at push.loom.rip.
+
+## TestFlight's public link
+
+`calx scripts/appstore.calx beta` keeps an external TestFlight group, **Friends**, whose public link (`https://testflight.apple.com/join/…`) takes up to 100 people. It sets the test information from [`store/`](store/README.md) (`beta-description.txt`, `what-to-test.txt`, the marketing address, and the privacy policy), puts a build in the group, and sends it to Beta App Review. Apple reviews the first build of each version, usually within a day; the link takes people once a build is approved. CI runs it for each tag and for `gh workflow run iphone.yml -f what=friends`, and `calx scripts/appstore.calx status` says the link and how each build stands. The internal group gets every build as before.
+
+Beta App Review needs a person to contact and an account to sign in with, which only Elliot has. They're kept in the secret `LOOM_BETA_REVIEW`, never in the repository. Once:
+
+1. An account for the reviewer on an instance that's up, which signs in with a password and has an agent that answers, such as one made with `sudo loom user add appreview --data /var/lib/loom` on your server.
+2. Fill in the file, which stays on your computer:
+
+   ```json
+   {
+     "first_name": "",
+     "last_name": "",
+     "email": "",
+     "phone": "+47 …",
+     "feedback_email": "",
+     "demo_server": "https://…",
+     "demo_user": "appreview",
+     "demo_password": ""
+   }
+   ```
+
+   `email` and `phone` are for Apple to reach you; `feedback_email` is shown to testers.
+3. `gh secret set LOOM_BETA_REVIEW --repo aaen-studios/loom < beta-review.json`
 
 ## Before the first review
 

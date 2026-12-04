@@ -1,0 +1,3 @@
+loom is the iPhone app for your own AI agents. It connects to a loom instance: one you run on a server or in the loom desktop app (free from loom.rip), or one someone invited you to.
+
+To sign in, scan the code under Add a device on a device that's already signed in, or open the invite link you were sent, or choose Sign in with a password.
