@@ -468,6 +468,8 @@ fn run(tab: mut Tab) ! Error {
     try brushes(mut tab)
     try zooms(mut tab)
     try zooms_a_picture(mut tab)
+    try selects_and_copies(mut tab)
+    try wraps_in_a_row(mut tab)
 }
 
 // Sales by region, stacked by channel, that picks; and by day, that brushes.
@@ -732,6 +734,112 @@ const MAP: str = ##"<view id="trip"><map markers={[{"lat": 59.91, "lon": 10.75, 
 const DRAW_IN: str = ##"<view id="drawn"><svg viewBox="0 0 100 20"><path d="M0 10 L100 10" stroke="red" stroke-width="2" fill="none" class="animate-draw" /></svg></view>"##
 const GONE: str = ##"<view id="drawn"><svg viewBox="0 0 100 20"><circle cx="5" cy="5" r="2" /></svg></view>"##
 const FLASH: str = ##"<view id="drawn" keyframes={{"flash": {"50%": {"stroke": "#00ff00"}}}}><svg viewBox="0 0 100 20"><path d="M0 10 L100 10" stroke="red" class="animate-[flash_300ms]" /></svg></view>"##
+
+// A bundle id under its label, words only a screen reader has, a button to copy it, and
+// a command.
+const WORDS: str = ##"<view id="bundle"><col class="gap-2"><row class="gap-2 items-center"><icon name="package" /><text>Bundle ID</text></row><text class="sr-only">Only for a screen reader</text><text id="value">com.example.loom.widget</text><button action="copy" value="com.example.loom.widget"><icon name="copy" />Copy</button><code>xcrun simctl boot 'iPhone 17'</code></col></view>"##
+
+// A check box and a long text in a row, as LOO-768 found it, the same with the words in
+// a box, and a label beside long words, in a 380px card.
+const ROWS: str = ##"<view id="todo"><col class="gap-3 p-4 border border-line rounded-card"><row class="gap-2 items-start"><input type="checkbox" name="a" /><text>Write the release notes for 0.7.1 and say which of the fixes people asked for, with a line for each</text></row><row class="gap-2 items-start"><input type="checkbox" name="b" /><col><text>Write the release notes for 0.7.1 and say which of the fixes people asked for, with a line for each</text><text class="text-xs">Due Friday</text></col></row><row class="gap-2 items-start"><text>Label</text><text>Write the release notes for 0.7.1 and say which of the fixes people asked for</text></row></col></view>"##
+
+// The page's box for the words, at the window's top left: `view` drawn in it, `wide`
+// across, with nothing selected.
+const BOX_JS: str = ##"
+window.wordsBox = (view, wide) => {
+  window.scrollTo(0, 0);
+  let w = document.getElementById("w");
+  if (!w) {
+    w = document.createElement("div");
+    w.id = "w";
+    w.style.cssText = "position:fixed;left:0;top:0;z-index:9;background:#fff;padding:16px";
+    document.body.prepend(w);
+  }
+  w.style.width = wide + "px";
+  document.getSelection().removeAllRanges();
+  weft.render(view, w, { onPress: () => true });
+  return true;
+};
+"##
+
+fn words_box(tab: mut Tab, source: str, wide: i64) ! Error {
+    let b = build(String(source), Json.Null, Json.Null)
+    if b.problems.len() > 0 { eprintln("problems: {b.problems}") }
+    try check(b.problems.len() == 0, "the view builds")
+    _ = try tab.eval(String(BOX_JS))
+    _ = try tab.eval("wordsBox({b.view}, {wide})")
+    wait_ms(100)
+}
+
+// What the words' checks read of the page.
+const WORDS_JS: str = ##"
+(() => {
+      const w = document.getElementById("w");
+      // The innermost node with `words` in it: the last of those, in the page's order.
+      window.textOf = (words) => [...w.querySelectorAll("[data-weft]")].filter((e) => e.textContent.includes(words)).pop();
+      window.edgeOf = (words, fx) => { const r = window.textOf(words).getBoundingClientRect(); return [Math.round(r.left + (fx ? r.width - 1 : 1)), Math.round(r.top + r.height / 2)]; };
+      window.buttonAt = () => { const r = w.querySelector("[role=button],button[data-weft]").getBoundingClientRect(); return [Math.round(r.left + 8), Math.round(r.top + r.height / 2)]; };
+      window.selected = () => document.getSelection().toString();
+      window.clear = () => (document.getSelection().removeAllRanges(), true);
+      // A copy as the browser makes one, from a selection: what it puts on the clipboard.
+      window.copied = () => { const dt = new DataTransfer(); const e = new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true }); document.dispatchEvent(e); return JSON.stringify({ types: [...dt.types], text: dt.getData("text/plain"), html: dt.getData("text/html"), kept: e.defaultPrevented }); };
+      // From the start of the label to the end of the command, as a drag would select.
+      window.selectAll = () => { const r = document.createRange(); r.setStart(window.textOf("Bundle ID").firstChild, 0); const c = window.textOf("xcrun"); r.setEndAfter(c.lastChild); const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); return true; };
+      // The value's words, the button's, and a sortable's row's (the page's, in #s).
+      window.selectness = () => (window.sorted(), JSON.stringify([window.textOf("com.example.loom.widget"), w.querySelector("button[data-weft],[role=button]"), document.querySelector('#s [data-weft="kb"]')].map((e) => getComputedStyle(e).userSelect)));
+      return true;
+})()
+"##
+
+// Words in a view select and copy as plain text, and a control's don't select (LOO-768).
+fn selects_and_copies(tab: mut Tab) ! Error {
+    try words_box(mut tab, WORDS, 380)
+    _ = try tab.eval(String(WORDS_JS))
+    let how = try tab.words(String("selectness()"))
+    try see(how == #"["text","none","none"]"#, "a view's words select, a button's and a sorting row's don't: {how}")
+    // A drag over the value selects it.
+    try tab.mouse("pressed", String("edgeOf('com.example.loom.widget', false)"))
+    try tab.mouse("moved", String("edgeOf('com.example.loom.widget', true)"))
+    try tab.mouse("released", String("edgeOf('com.example.loom.widget', true)"))
+    let one = try tab.words(String("selected()"))
+    try see(one == "com.example.loom.widget", "a drag selects a view's words: {one}")
+    let copied = try tab.words(String("copied()"))
+    try see(copied == #"{"types":["text/plain"],"text":"com.example.loom.widget","html":"","kept":true}"#, "a copy of them is plain text alone: {copied}")
+    // A drag that starts on the button selects nothing.
+    _ = try tab.eval(String("clear()"))
+    try tab.mouse("pressed", String("buttonAt()"))
+    try tab.mouse("moved", String("edgeOf('com.example.loom.widget', true)"))
+    try tab.mouse("released", String("edgeOf('com.example.loom.widget', true)"))
+    let nothing = try tab.words(String("selected()"))
+    try see(nothing == "", "a drag from a button selects nothing: \"{nothing}\"")
+    // All of it: each text on its line, without the button's words, the icons or the
+    // words only a screen reader has, and nothing at the ends.
+    _ = try tab.eval(String("selectAll()"))
+    let all = try parse(try tab.words(String("copied()")))
+    let text = (all.get(String("text")) ?? Json.Null).as_str() ?? String()
+    let want = "Bundle ID\ncom.example.loom.widget\nxcrun simctl boot 'iPhone 17'"
+    if text != want { eprintln("copied: {all}") }
+    try see(text == want and (all.get(String("html")) ?? Json.Null).as_str() == some(String()), "a copy across the view is its words, plain, in order")
+    _ = try tab.eval(String("clear()"))
+}
+
+// How the rows' texts are laid out: whether all are inside the card's padding, whether
+// the long ones wrap, and how many lines the label takes.
+const ROWS_JS: str = ##"
+(() => {
+      const w = document.getElementById("w"), card = w.querySelector(".weft-view > [data-weft]").getBoundingClientRect();
+      const texts = [...w.querySelectorAll("[data-weft-kind=text]")].map((e) => e.getBoundingClientRect());
+      const lines = texts.map((r) => Math.round(r.height / 20));
+      return JSON.stringify({ inside: texts.every((r) => r.right <= card.right - 16 + 0.5), wrapped: lines[0] > 1 && lines[1] > 1 && lines[4] > 1, label: lines[3] });
+})()
+"##
+
+// A long text in a row wraps inside its card (LOO-768).
+fn wraps_in_a_row(tab: mut Tab) ! Error {
+    try words_box(mut tab, ROWS, 380)
+    let laid = try tab.words(String(ROWS_JS))
+    try see(laid == #"{"inside":true,"wrapped":true,"label":1}"#, "a long text beside a check box, alone or in a box, wraps inside its card, and a label beside long words keeps to one line: {laid}")
+}
 
 // Draws `source` in the page's drawing box, as the same view each time.
 fn show(tab: mut Tab, source: str) ! Error {

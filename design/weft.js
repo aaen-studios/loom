@@ -89,7 +89,9 @@
 :root{${vars("light")}}
 @media (prefers-color-scheme: dark){:root:not([data-loom-theme="light"]){${vars("dark")}}}
 :root[data-loom-theme="dark"]{${vars("dark")}}
-.weft-view{--weft-accent:var(--weft-periwinkle);position:relative;font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55;color:var(--ink);text-align:left;min-width:0;overflow-wrap:break-word}
+.weft-view{--weft-accent:var(--weft-periwinkle);position:relative;font-family:var(--font,system-ui,sans-serif);font-size:14px;line-height:1.55;color:var(--ink);text-align:left;min-width:0;overflow-wrap:break-word;-webkit-user-select:text;user-select:text}
+.weft-view [data-weft-control],.weft-view .weft-b{-webkit-user-select:none;user-select:none}
+.weft-view input,.weft-view textarea{-webkit-user-select:text;user-select:text}
 .weft-view,.weft-view *,.weft-view *::before,.weft-view *::after{box-sizing:border-box}
 .weft-view ::placeholder{color:var(--ink-3);opacity:1}
 .weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
@@ -621,6 +623,9 @@
       el.setAttribute("aria-invalid", "true");
     }
     stateRules(n, states, cx);
+    // Words a press on is the control's aren't words to select, as a button's aren't
+    // (docs/weft-spec.md, "Selecting and copying").
+    if (presses(n)) el.setAttribute("data-weft-control", "");
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
     if (n.drop && typeof n.drop === "object") {
@@ -677,6 +682,43 @@
       cx.after.push(() => el.querySelectorAll("path").forEach((p) => p.setAttribute("pathLength", "1")));
     }
     return el;
+  }
+
+  // Whether a press on `n` does something, or a drag from it lifts it: a button, a box
+  // with an action, a sound or particles, pointer handlers, a menu it opens, files it
+  // picks, a cell it changes, something that drags, or a switch. A field selects its own
+  // words as a browser has it, which the CSS keeps so. A sortable's children lift too
+  // (`sortable`).
+  function presses(n) {
+    const obj = (v) => !!v && typeof v === "object";
+    return obj(n.press) || obj(n.fx) || obj(n.ptr) || obj(n.drop) || obj(n.edit) || obj(n.drag) || (obj(n.menu) && n.menu.on !== "context") || n.t === "toggle";
+  }
+
+  // What a copy of a selection in a view puts on the clipboard: the words alone, as
+  // plain text, with no markup, no spaces left at the ends of its lines and no empty
+  // lines before or after it (docs/weft-spec.md, "Selecting and copying").
+  function plainWords(s) {
+    const lines = String(s).replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
+    const out = [];
+    for (const l of lines) if (l || (out.length && out[out.length - 1])) out.push(l);
+    while (out.length && !out[out.length - 1]) out.pop();
+    return out.join("\n");
+  }
+
+  // A copy of words selected in a view: plain text only, never the page's markup, so it
+  // pastes as words wherever it goes. A copy from a field, or of a selection that isn't
+  // all in one view, is the browser's.
+  function copyPlain(e) {
+    const sel = document.getSelection ? document.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+    const at = e.target && e.target.nodeType === 1 ? e.target : null;
+    if (at && (at.closest("input,textarea,select,[contenteditable]") || at.isContentEditable)) return;
+    const common = sel.getRangeAt(0).commonAncestorContainer;
+    const host = common && (common.nodeType === 1 ? common : common.parentElement);
+    if (!host || !host.closest(".weft-view")) return;
+    e.clipboardData.clearData();
+    e.clipboardData.setData("text/plain", plainWords(sel.toString()));
+    e.preventDefault();
   }
 
   // Whether the keyframes `name` (the view's, or loom's own) animate `prop`.
@@ -4262,9 +4304,10 @@
   // it'd land.
   function sortable(el, n, cx) {
     const items = () => [...el.children].filter((c) => c.hasAttribute("data-weft"));
-    // Its children lift to sort, not to drag elsewhere.
+    // Its children lift to sort, not to drag elsewhere, and their words don't select.
     el.__weftSorts = true;
     for (const child of items()) {
+      child.setAttribute("data-weft-control", "");
       liftable(child, cx, (e) => {
         // A new order that shows before the view is drawn again waits for it: its places
         // now aren't the instance's.
@@ -6433,6 +6476,11 @@
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
+    // Once a page: a copy of words selected in a view is plain text.
+    if (!document.__weftCopy) {
+      document.__weftCopy = true;
+      document.addEventListener("copy", copyPlain);
+    }
     opts = opts || {};
     const prev = root.__weft;
     if (prev && prev.watch) prev.watch.disconnect();
