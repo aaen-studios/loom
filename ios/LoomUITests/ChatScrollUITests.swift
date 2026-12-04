@@ -9,16 +9,23 @@ import XCTest
 /// measured as a `SAMPLE` line.
 @MainActor
 final class ChatScrollUITests: XCTestCase {
-    /// The Gardener's chat, long, with its pictures and its form at its end, and a long
-    /// reply streaming in `stream` seconds after it opens, when given.
-    private func gardener(stream: Double? = nil) -> XCUIApplication {
+    /// The Gardener's chat, long, with its pictures and its form at its end. With
+    /// `stream`, a long reply streams into it once the test says so with `startStream()`.
+    private func gardener(stream: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-longChats", "-open", "a_4"] + (stream.map { ["-stream", String($0)] } ?? [])
+        app.launchArguments = ["-sample", "-longChats", "-open", "a_4"] + (stream ? ["-stream", "go"] : [])
         if let dir = meterDir { app.launchEnvironment["LOOM_METER"] = dir }
         app.launch()
         XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 20), "the chat's composer")
         return app
+    }
+
+    /// Has the reply start streaming, 0.3 seconds from now: a Darwin notification the
+    /// app's `-stream go` waits for. A launch on a slow simulator can take longer than any
+    /// delay from it.
+    private func startStream() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("no.aaenz.loom.stream" as CFString), nil, nil, true)
     }
 
     private var meterDir: String? { ProcessInfo.processInfo.environment["LOOM_METER"].flatMap { $0.isEmpty ? nil : $0 } }
@@ -51,8 +58,9 @@ final class ChatScrollUITests: XCTestCase {
     // MARK: Following a reply as it streams
 
     func testAStreamingReplyKeepsItsEndInSight() {
-        let app = gardener(stream: 3)
-        let from = Date().addingTimeInterval(3).timeIntervalSince1970
+        let app = gardener(stream: true)
+        startStream()
+        let from = Date().timeIntervalSince1970
         // What it measured is printed first, as it is too when the chat doesn't keep up.
         let last = words(app, "whether the basil is ready for a bigger pot")
         let ended = onScreen(last, timeout: 40)
@@ -70,7 +78,7 @@ final class ChatScrollUITests: XCTestCase {
     // MARK: Reading further up while it streams
 
     func testNothingMovesUnderAPersonReadingFurtherUp() {
-        let app = gardener(stream: 8)
+        let app = gardener(stream: true)
         Thread.sleep(forTimeInterval: 1.5)
         for _ in 0..<3 {
             dragDown(app, from: 0.25, to: 0.75)
@@ -90,6 +98,7 @@ final class ChatScrollUITests: XCTestCase {
         let label = anchor.label
         let watched = app.staticTexts[label].firstMatch
         let rest = watched.frame.minY
+        startStream()
         let from = Date().timeIntervalSince1970
         shot(app, "reading further up")
         var drift: CGFloat = 0
@@ -116,7 +125,7 @@ final class ChatScrollUITests: XCTestCase {
     }
 
     func testJumpToLatestGoesToTheEnd() {
-        let app = gardener(stream: 8)
+        let app = gardener(stream: true)
         Thread.sleep(forTimeInterval: 1.5)
         dragDown(app, from: 0.25, to: 0.75)
         Thread.sleep(forTimeInterval: 1)
@@ -124,6 +133,7 @@ final class ChatScrollUITests: XCTestCase {
         XCTAssertTrue(jump.waitForExistence(timeout: 5), "Jump to latest, once scrolled up")
         shot(app, "jump to latest")
         // While the reply streams in, it says so.
+        startStream()
         let writing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Gardener is writing"), object: jump)
         XCTAssertEqual(XCTWaiter().wait(for: [writing], timeout: 15), .completed, "Gardener is writing, while the reply streams in below")
         shot(app, "jump to latest while writing")

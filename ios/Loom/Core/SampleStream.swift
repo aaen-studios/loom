@@ -5,14 +5,25 @@ import Foundation
 /// about the pace a model writes, and once it's stored two short messages come after it,
 /// a second and a half apart, as a routine's would. For ChatScrollUITests, which measure
 /// how the chat follows them, and that nothing moves under a person reading further up.
+/// With `-stream go` it waits for the test to say when, by the Darwin notification
+/// `StreamSignal.name`, as a slow simulator can take longer to launch than a delay allows.
 extension SampleCore {
     func stream(_ args: [String], conversations: [JSON]) {
         guard let i = args.firstIndex(of: "-stream") else { return }
-        let delay = i + 1 < args.count ? Double(args[i + 1]) ?? 2 : 2
+        let given = i + 1 < args.count ? args[i + 1] : ""
         let agent = args.firstIndex(of: "-open").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "a_1"
         // The agent's own chat with the person, not a thread another agent asked in.
         let chats = conversations.filter { $0["agent"].text == agent && $0["asked_by"].isNull && $0["made_by"].isNull }
         guard let conversation = (chats.first { $0["main"].bool == true } ?? chats.first)?["id"].text else { return }
+        if given == "go" {
+            StreamSignal.wait { [self] in play(conversation, agent: agent, after: 0.3) }
+        } else {
+            play(conversation, agent: agent, after: Double(given) ?? 2)
+        }
+    }
+
+    /// The reply, then the messages after it, from `delay` seconds on.
+    private func play(_ conversation: String, agent: String, after delay: Double) {
         let run = "run_stream", message = "msg_stream"
         later(delay) { [self] in
             event("run.started", ["run": JSON(run), "conversation": JSON(conversation), "agent": JSON(agent), "revision": 1, "message": JSON(message)])
@@ -50,6 +61,29 @@ extension SampleCore {
                 event("message.created", ["conversation": JSON(conversation), "message": ["id": JSON("msg_after_\(n)"), "conversation": JSON(conversation), "role": "agent", "agent": JSON(agent), "at": JSON(Sample.now()), "blocks": [["kind": "text", "text": JSON(words)]]]])
             }
         }
+    }
+}
+
+/// The word from a UI test that `-stream go` waits for: a Darwin notification, which
+/// reaches the app from the test's runner on the same simulator. Once, at the first.
+enum StreamSignal {
+    static let name = "no.aaenz.loom.stream"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var go: (@Sendable () -> Void)?
+
+    static func wait(_ go: @escaping @Sendable () -> Void) {
+        lock.withLock { self.go = go }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            StreamSignal.fire()
+        }, name as CFString, nil, .deliverImmediately)
+    }
+
+    private static func fire() {
+        let go = lock.withLock {
+            defer { self.go = nil }
+            return self.go
+        }
+        go?()
     }
 }
 
