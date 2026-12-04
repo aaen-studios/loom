@@ -897,6 +897,9 @@ struct Ctx {
     anchor: Rc<Cell<Option<Point<Pixels>>>>,
     /// The table it's in, when the person changes its cells: its id, and how a change goes.
     edits: Option<(String, Arc<super::TableEdit>)>,
+    /// Whether a press on it is something's around it, a button's or a row's that drags
+    /// (`Draw::presses`): its words don't start a selection then.
+    pressed: bool,
 }
 
 /// The perspective a box gives what turns inside it: how far the eye is, in pixels,
@@ -1101,6 +1104,7 @@ impl RenderOnce for WeftView {
             persp: None,
             anchor: origin.clone(),
             edits: None,
+            pressed: false,
         };
         let ui = d.ui.clone();
         ui.update(cx, |u, _| u.pics_drawn.clear());
@@ -1911,6 +1915,7 @@ impl Draw {
                 ctx.anchor.clone()
             },
             edits: ctx.edits.clone(),
+            pressed: ctx.pressed || self.presses(n),
         };
         // A node that leaves with an exit is drawn as it was, in what it took from
         // the boxes around it.
@@ -1937,6 +1942,25 @@ impl Draw {
             inner,
             follow,
         })
+    }
+
+    /// Whether a press on `n` does something, or a drag from it lifts it: a button, a
+    /// box with an action, a handler, a sound or particles, pointer handlers, a menu it
+    /// opens, files it picks, a cell it changes, or a row that drags. The words in it
+    /// are then the control's, not words to select, as a browser has a button's.
+    fn presses(&self, n: &Node) -> bool {
+        n.press.is_some()
+            || n.fx.is_some()
+            || n.burst.is_some()
+            || n.ptr.is_some()
+            || n.drop.is_some()
+            || n.edit.is_some()
+            || n.menu.as_ref().is_some_and(|m| !m.context)
+            || self.grabs.contains_key(&n.id)
+            || matches!(
+                n.kind,
+                Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+            )
     }
 
     /// What moves a node now, worked into its style as it shows this frame: its
@@ -2572,8 +2596,13 @@ impl Draw {
         let Kind::Text { runs } = &n.kind else {
             return div().into_any_element();
         };
-        let words = self.text(n, runs, &l.base, &l.inner);
-        let d = self.start(&l).child(words);
+        // Its words select as a message's, unless a press on them is a control's.
+        let words = self.text(n, runs, &l.base, &l.inner, !l.inner.pressed);
+        let id = n.id.clone();
+        let d = self
+            .start(&l)
+            .child(words)
+            .debug_selector(move || format!("weft-text-{id}"));
         self.done(d, n, l)
     }
 
@@ -2998,6 +3027,8 @@ impl Draw {
             size: cell.s.size.map(|s| s * self.scale).unwrap_or(inner.size),
             // A table's perspective is its cells', not what's inside them.
             persp: None,
+            // A head cell that sorts takes the press.
+            pressed: inner.pressed || cell.sort.is_some(),
             ..inner.clone()
         };
         let kids = self.children(&cell.c, &ctx, window, cx);
@@ -5106,6 +5137,19 @@ impl Draw {
             return div().into_any_element();
         };
         let base = &l.base;
+        // A command or a key to copy: selectable, as a text's words are.
+        let words = if l.inner.pressed {
+            text.clone().into_any_element()
+        } else {
+            super::words::Words::new(
+                ElementId::Name(format!("{}-w-{}", self.key, n.id).into()),
+                text.clone(),
+                Vec::new(),
+                Vec::new(),
+                self.selection(),
+            )
+            .into_any_element()
+        };
         let d = self
             .start(&l)
             .font_family(crate::prefs::mono_font())
@@ -5113,13 +5157,26 @@ impl Draw {
             .when(base.bg.is_none(), |d| d.bg(self.t.p.raised))
             .when(base.p.is_none(), |d| d.p(px(12.0)))
             .when(base.r.is_none(), |d| d.rounded(px(8.0)))
-            .child(text.clone());
+            .child(words);
+        let id = n.id.clone();
+        let d = d.debug_selector(move || format!("weft-text-{id}"));
         self.done(d, n, l)
     }
 
-    /// A text node's runs, as one paragraph, its links opening.
+    /// The colour a selection of a view's words is painted in, as the app paints a
+    /// message's, in the view's theme.
+    fn selection(&self) -> Hsla {
+        Hsla {
+            a: 0.18,
+            ..self.t.p.ink
+        }
+    }
+
+    /// A text node's runs, as one paragraph, its links opening, selectable when `select`
+    /// says (`words::Words`). As CSS has it, it's never narrower than its widest word,
+    /// and in a row it shrinks to that and wraps.
     #[inline(never)]
-    fn text(&self, n: &Node, runs: &[Run], base: &Style, ctx: &Ctx) -> AnyElement {
+    fn text(&self, n: &Node, runs: &[Run], base: &Style, ctx: &Ctx, select: bool) -> AnyElement {
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         let mut links: Vec<(Range<usize>, String)> = Vec::new();
@@ -5179,7 +5236,19 @@ impl Draw {
                 links.push((range, href.clone()));
             }
         }
-        let styled = StyledText::new(text).with_highlights(highlights);
+        if select {
+            return super::words::Words::new(
+                ElementId::Name(format!("{}-w-{}", self.key, n.id).into()),
+                text,
+                highlights,
+                links,
+                self.selection(),
+            )
+            .into_any_element();
+        }
+        let styled = StyledText::new(text)
+            .with_highlights(highlights)
+            .least_a_word();
         if links.is_empty() {
             return styled.into_any_element();
         }
@@ -6597,7 +6666,9 @@ impl Draw {
             .items_center()
             .gap(px(10.0))
             .child(knob)
-            .when(!runs.is_empty(), |d| d.child(self.text(n, runs, base, ctx)))
+            .when(!runs.is_empty(), |d| {
+                d.child(self.text(n, runs, base, ctx, false))
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6685,7 +6756,7 @@ impl Draw {
                             .small(),
                         ),
                     )
-                    .child(self.text(n, summary, base, inner))
+                    .child(self.text(n, summary, base, inner, false))
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         ui.update(cx, |u, cx| {

@@ -423,7 +423,7 @@ extension Session {
             }
             return true
         case "copy":
-            UIPasteboard.general.string = plain(a.value)
+            weftCopy(plain(a.value))
             return true
         case "notice":
             // Why files picked in it didn't go.
@@ -495,7 +495,7 @@ extension Session {
         for c in model.toCopy {
             switch c {
             case .text(let words):
-                UIPasteboard.general.string = words
+                weftCopy(words)
             case .picture(let path):
                 if let png = FileManager.default.contents(atPath: path) {
                     UIPasteboard.general.setData(png, forPasteboardType: UTType.png.identifier)

@@ -18,6 +18,9 @@ mod raster;
 mod select_tests;
 pub mod sound;
 mod video;
+mod words;
+#[cfg(test)]
+mod words_tests;
 pub mod zoom;
 
 use std::collections::hash_map::DefaultHasher;

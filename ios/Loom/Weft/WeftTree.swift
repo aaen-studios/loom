@@ -2227,6 +2227,19 @@ struct WNode: Equatable, Sendable, Identifiable {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether a press on it does something, or a drag from it lifts it: a button, a box
+    /// with an action, a sound or particles, pointer handlers, a menu it opens, files it
+    /// picks, a cell it changes, something that drags, or a field. The words in it are
+    /// then the control's, not words to copy (docs/weft-spec.md, "Selecting and copying").
+    var presses: Bool {
+        if press != nil || burst != nil || fx != nil || ptr != nil || drop != nil || edit != nil || drag != nil { return true }
+        if let m = menu, !m.context { return true }
+        switch kind {
+        case .input, .select, .toggle: return true
+        default: return false
+        }
+    }
+
     /// A frame's `ops` (docs/weft-ir.md, "Changes"), applied in order to a tree as it came:
     /// `set` replaces the node with that id and all inside it, `style` its style and
     /// variants, `runs` a text's words, `draw` a drawing's ops.

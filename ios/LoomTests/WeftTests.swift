@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
+import UniformTypeIdentifiers
 @testable import Loom
 
 // Views (Weft/): their trees read as docs/weft-ir.md has them, their boxes laid out, what
@@ -1091,5 +1093,98 @@ struct WeftDragTests {
         #expect(ui.order(list, list.c).map(\.id) == ["c", "a", "b"])
         ui.turn += 1
         #expect(ui.order(list, list.c).map(\.id) == ["a", "b", "c"])
+    }
+}
+
+/// Item 1 a text `most` wide on one line, `least` at its widest word, `line` a line tall
+/// at any width it's given; item 0 18 square, as a check box.
+private func rowMeasure(most: Double, least: Double, line: Double = 22) -> WMeasure {
+    { i, w, _ in
+        guard i == 1 else { return CGSize(width: 18, height: 18) }
+        guard let w else { return CGSize(width: most, height: line) }
+        let wide = max(w, least)
+        return CGSize(width: w == 0 ? least : min(w, most), height: line * (most / wide).rounded(.up))
+    }
+}
+
+// A text in a row shrinks to what the row leaves it and wraps, never narrower than its
+// widest word, as CSS has it (LOO-768).
+@MainActor
+struct WeftRowWrapTests {
+    @Test func aLongTextBesideACheckBoxWrapsInsideTheRow() {
+        // <row class="gap-2 items-start"><input type="checkbox" /><text>…</text></row>, 380 wide.
+        var b = WBox()
+        b.row = true
+        b.gap = [0, 8]
+        b.align = "start"
+        var check = WItem()
+        check.w = .px(18)
+        check.h = .px(18)
+        check.shrink = 0
+        let out = WeftFlow.layout(b, [check, WItem()], width: .exactly(380), height: nil, measure: rowMeasure(most: 900, least: 120))
+        #expect(out.frames[1].minX == 26)
+        #expect(out.frames[1].maxX == 380)
+        #expect(out.frames[1].height == 66)
+    }
+
+    @Test func aLabelBesideLongWordsKeepsItsWord() {
+        // Its share of what doesn't fit would cut into "Label": it keeps its widest word,
+        // and the long words take the rest.
+        var b = WBox()
+        b.row = true
+        b.gap = [0, 8]
+        b.align = "start"
+        let text = rowMeasure(most: 260, least: 126)
+        let label: WMeasure = { i, w, h in
+            i == 0 ? CGSize(width: 42, height: 22) : text(i, w, h)
+        }
+        let out = WeftFlow.layout(b, [WItem(), WItem()], width: .exactly(300), height: nil, measure: label)
+        #expect(out.frames[0].width == 42)
+        #expect(out.frames[1].width == 250)
+        #expect(out.frames[1].height == 44)
+    }
+}
+
+// A view's words copy with a long press, as plain text, and a control's don't (LOO-768).
+@MainActor
+struct WeftCopyTests {
+    private func ctx() -> WCtx {
+        WCtx(theme: WTheme(dark: false, tint: .blue), width: 300, text: WText(fg: .black), ui: WeftUi(), keyframes: [:], files: [:], still: false)
+    }
+
+    @Test func whatsInAControlIsTheControls() throws {
+        let plain = try #require(WNode.read(box("n0", [words("n1", "Fjellro")])))
+        let button = try #require(WNode.read(["t": "text", "id": "n2", "runs": [["text": "Book"]], "press": ["action": "reply", "value": "Book"]]))
+        let card = try #require(WNode.read(["t": "box", "id": "n3", "press": ["action": "reply", "value": "Card"], "c": [words("n4", "Two nights")]]))
+        let list = try #require(WNode.read(["t": "box", "id": "n5", "sort": ["on": "moved"], "c": [box("ka", [words("n6", "First")])]]))
+        let check = try #require(WNode.read(["t": "input", "id": "n7", "kind": "checkbox", "name": "done"]))
+        let c = ctx()
+        #expect(!c.inner(plain, plain.s).pressed)
+        #expect(!plain.c[0].presses)
+        #expect(button.presses && check.presses && card.presses && !list.presses)
+        #expect(c.inner(button, button.s).pressed)
+        // Inside a card that presses, and inside a sortable's rows, all the way down.
+        let inCard = c.inner(card, card.s)
+        #expect(inCard.pressed && inCard.inner(card.c[0], card.c[0].s).pressed)
+        let row = c.inner(list, list.s).inner(list.c[0], list.c[0].s)
+        #expect(row.pressed)
+        // A long press in a node with a context menu of its own opens that menu.
+        let menu: JSON = ["on": "context", "items": [["label": "Copy name", "press": ["action": "copy", "value": "Fjellro"]]]]
+        let named = try #require(WNode.read(["t": "box", "id": "n8", "menu": menu, "c": [words("n9", "Fjellro")]]))
+        #expect(!named.presses && c.inner(named, named.s).pressed)
+    }
+
+    @Test func aCopyIsTheWordsAsPlainTextAlone() {
+        // As they show (upper case here), with nothing at the ends, whatever their style.
+        var t = WText(fg: .black)
+        t.textCase = "upper"
+        var bold = WRun(text: "loom.")
+        bold.bold = 600
+        let runs = [WRun(text: "  com.example."), bold, WRun(text: "widget\n")]
+        let shown = WWords.plain(runs, t: t)
+        #expect(shown == "COM.EXAMPLE.LOOM.WIDGET")
+        weftCopy(shown)
+        #expect(UIPasteboard.general.types == [UTType.utf8PlainText.identifier])
+        #expect(UIPasteboard.general.string == shown)
     }
 }
