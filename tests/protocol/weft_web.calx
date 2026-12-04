@@ -842,8 +842,9 @@ fn wraps_in_a_row(tab: mut Tab) ! Error {
     try see(laid == #"{"inside":true,"wrapped":true,"label":1}"#, "a long text beside a check box, alone or in a box, wraps inside its card, and a label beside long words keeps to one line: {laid}")
 }
 
-// A score in a ring, as the ring's own size draws it (64 px) and as w-28 h-28 asks.
-const SMALL_RING: str = ##"<view id="score"><ring value="0.916"><text class="text-2xl font-semibold">91.6%</text></ring></view>"##
+// A score in a ring too small for it (40 px, 28 inside its stroke, narrower than
+// "91.6%" at 24 px in any font), and in one as big as w-28 h-28 asks.
+const SMALL_RING: str = ##"<view id="score"><ring value="0.916" size="40"><text class="text-2xl font-semibold">91.6%</text></ring></view>"##
 const BIG_RING: str = ##"<view id="score"><ring value="0.916" class="w-28 h-28"><text class="text-2xl font-semibold">91.6%</text></ring></view>"##
 
 // The ring's width and height, and what the lint says of its middle.
@@ -860,7 +861,7 @@ fn rings_fit(tab: mut Tab) ! Error {
     try words_box(mut tab, SMALL_RING, 380)
     let small = try parse(try tab.words(String(RING_JS)))
     let said = "{small}"
-    try see(said.contains(#""side":[64,64]"#) and said.contains("runs into the ring"), "the lint finds a ring's words wider than its inside: {said}")
+    try see(said.contains(#""side":[40,40]"#) and said.contains("runs into the ring"), "the lint finds a ring's words wider than its inside: {said}")
     try words_box(mut tab, BIG_RING, 380)
     let big = try tab.words(String(RING_JS))
     try see(big == #"{"side":[112,112],"found":[]}"#, "a ring with w-28 h-28 is 112 px, and its words fit: {big}")

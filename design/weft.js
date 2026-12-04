@@ -6696,8 +6696,9 @@
         const past = most > edge + 1 && far !== top ? `; ${named(far)} reaches ${Math.round(most - edge)}px past its edge` : "";
         add("overflow", far.getAttribute("data-weft"), `The view is ${Math.round(wide)}px wide but has ${Math.round(room)}px${past}. Make it narrower, or let it wrap or shrink.`);
       }
-      overflow(els, add);
+      // Before the overflow check, whose finding for the same words says less.
       rings(view, add);
+      overflow(els, add);
       textChecks(view, els, add, resolveColor);
       crowding(els, add);
     } finally {
