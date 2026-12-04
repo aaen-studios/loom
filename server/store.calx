@@ -366,6 +366,10 @@ CREATE TABLE IF NOT EXISTS view_reminders (
 CREATE INDEX IF NOT EXISTS view_reminders_due ON view_reminders (due);
 "#
 
+/// The meta key for the version of loom that last served the data, which the instance
+/// writes as it opens: the command line won't change data a newer loom served.
+pub const SERVED_VERSION: str = "served_version"
+
 /// What search marks a matched word with, before and after.
 pub const MARK_START: str = "\u{2}"
 pub const MARK_END: str = "\u{3}"

@@ -29,6 +29,11 @@ pub const BIN: str = "/usr/local/bin/loom"
 // service, and BIN stays root's, for the command line.
 pub const SERVICE_BIN: str = "/var/lib/loom/bin/loom"
 pub const UNIT: str = "/etc/systemd/system/loom.service"
+// What the unit runs as root before each start of the service: BIN takes the release the
+// service updated itself to, once it has checked it (`loom update --follow-service`,
+// server/update.calx's `follow`). `+` runs it as root, outside the service's walls, and
+// `-` lets the service start even when it fails.
+pub const FOLLOW: str = "ExecStartPre=-+/usr/local/bin/loom update --follow-service"
 pub const CADDYFILE: str = "/etc/caddy/Caddyfile"
 // Marks the files loom wrote, so a second install may write them again.
 const MARK: str = "# Written by loom install."
@@ -43,6 +48,7 @@ pub struct Plan {
     pub tailscale: bool
     pub https_port: i64
     pub version: String
+    pub test: String    // for loom's own tests: " --test-fast-hashes --test-release URL KEY", for both of the unit's commands, or ""
 }
 
 /// What an install did, for `loom install` to say, in words or as JSON.
@@ -149,8 +155,9 @@ pub fn tailnet_address(name: String, port: i64) -> String {
 /// The systemd unit that runs the instance as `loom`, with as little else as it needs.
 /// With `boxes`, the `loom` user's id, it runs sandboxes with rootless Podman, which
 /// needs the user's own session (lingering) and newuidmap, a setuid program, so
-/// the unit can't forbid new privileges.
-pub fn unit(port: u16, boxes: String?) -> String {
+/// the unit can't forbid new privileges. `test` goes after both commands, for loom's
+/// own tests (`Plan`).
+pub fn unit(port: u16, boxes: String?, test: String) -> String {
     var lines: List<String> = [
         String(MARK),
         String("[Unit]"),
@@ -168,14 +175,16 @@ pub fn unit(port: u16, boxes: String?) -> String {
     lines.push("Group={USER}")
     // So an update knows systemd starts it again (server/update.calx).
     lines.push(String("Environment=LOOM_SERVICE=systemd"))
+    // And the command line follows each update, from the next start on.
+    lines.push("{FOLLOW}{test}")
     if let uid = boxes.copy() {
-        lines.push("ExecStart={SERVICE_BIN} serve --data {HOME} --port {port} --sandboxes podman")
+        lines.push("ExecStart={SERVICE_BIN} serve --data {HOME} --port {port} --sandboxes podman{test}")
         lines.push("Environment=XDG_RUNTIME_DIR=/run/user/{uid}")
         lines.push("Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus")
         // ProtectHome covers /run/user too, where rootless Podman keeps its state.
         lines.push("ReadWritePaths=/run/user/{uid}")
     } else {
-        lines.push("ExecStart={SERVICE_BIN} serve --data {HOME} --port {port}")
+        lines.push("ExecStart={SERVICE_BIN} serve --data {HOME} --port {port}{test}")
         lines.push(String("NoNewPrivileges=yes"))
     }
     let rest: List<String> = [
@@ -200,9 +209,10 @@ pub fn unit(port: u16, boxes: String?) -> String {
 /// user's, for `loom install` and for `loom update` run as root. BIN is never a link
 /// to it: /var/lib/loom is the loom user's alone, so no one else could run it, and
 /// root would run a program the service, and so any agent of the owner's, can
-/// write. It goes beside it first, under a name of its own, since the instance
-/// stages its own updates there as `.new`, and is renamed over it, since the
-/// service may be running it.
+/// write. BIN follows the service's updates instead (FOLLOW). It goes beside it first,
+/// under a name of its own, since the instance stages its own updates there as `.new`,
+/// and is renamed over it, since the service may be running it. The release kept for
+/// the program before goes, as it isn't this one's.
 pub fn give_service(from: String) ! Error {
     let folder = String(SERVICE_BIN[..SERVICE_BIN.find_last("/") ?? 0])
     try fs.make_dir_all(folder.copy())
@@ -211,7 +221,65 @@ pub fn give_service(from: String) ! Error {
     try fs.set_mode(next.copy(), 0o755)
     _ = try sh("chown", [String("loom:loom"), next.copy()])
     try fs.rename_synced(next, String(SERVICE_BIN))
+    let kept = "{SERVICE_BIN}.release"
+    if fs.exists(kept.copy()) { try fs.remove_file(kept) }
     _ = try sh("chown", [String("-R"), String("loom:loom"), folder])
+}
+
+/// Restarts the service, for `loom update` once it has put a new program in SERVICE_BIN:
+/// the one running goes on running the file it replaced, which is gone, and the agents'
+/// `loom mcp` with it. Gives whether it was running, and so restarted; one that isn't
+/// runs the new program when it starts.
+pub fn restart_service() -> bool ! Error {
+    let active = try Command.new(String("systemctl")).args(words(["is-active", "--quiet", "loom"])).output()
+    if not active.status.success() { return false }
+    _ = try sh("systemctl", words(["restart", "loom"]))
+    return true
+}
+
+/// A unit loom wrote, `text`, with FOLLOW before its ExecStart, or none when it has it
+/// already or isn't loom's. Only that line is added, so the rest stays as it was.
+pub fn with_follow(text: String) -> String? {
+    if not text.contains(MARK) { return none }
+    var lines = List<String>()
+    var added = false
+    for line in text.split("\n") {
+        if line.starts_with("ExecStartPre=") and line.contains(" update --follow-service") { return none }
+        if not added and line.starts_with("ExecStart=") {
+            lines.push(String(FOLLOW))
+            added = true
+        }
+        lines.push(line.copy())
+    }
+    return if added { some(lines.join("\n")) } else { none }
+}
+
+/// Whether the service's unit has the command line follow its updates: none where loom
+/// install didn't write one, or it can't be read.
+pub fn unit_follows() -> bool? {
+    let text = match fs.read_text(String(UNIT)) {
+        ok(some(t)) => t,
+        _ => return none,
+    }
+    if not text.contains(MARK) { return none }
+    return some(with_follow(text) == none)
+}
+
+/// Adds FOLLOW to a unit an install from before it wrote, as root, and has systemd read it
+/// again. The service goes on running as it was, and runs the line from its next start.
+/// Gives whether it changed the unit.
+pub fn follow_from_now() -> bool ! Error {
+    let text = match fs.read_text(String(UNIT)) {
+        ok(some(t)) => t,
+        _ => return false,
+    }
+    let changed = with_follow(text) else return false
+    let next = "{UNIT}.new"
+    try fs.write_text(next.copy(), changed)
+    try fs.set_mode(next.copy(), 0o644)
+    try fs.rename_synced(next, String(UNIT))
+    _ = try sh("systemctl", words(["daemon-reload"]))
+    return true
 }
 
 /// The port a unit loom wrote has the service listen on.
@@ -510,7 +578,7 @@ pub fn install(plan: Plan) -> Done ! Error {
     // The service.
     let existing = if fs.exists(String(UNIT)) { try fs.read_text(String(UNIT)) ?? String() } else { String() }
     if existing.len() > 0 and not existing.contains(MARK) { fail "{UNIT} is there already, and loom didn't write it, so it's left as it is" }
-    try fs.write_text(String(UNIT), unit(plan.port, boxes))
+    try fs.write_text(String(UNIT), unit(plan.port, boxes, plan.test.copy()))
     _ = try sh("systemctl", words(["daemon-reload"]))
     _ = try sh("systemctl", words(["enable", "--now", "loom"]))
     _ = try sh("systemctl", words(["restart", "loom"]))
@@ -632,14 +700,31 @@ pub fn done_text(d: Done) -> String {
 
 @test
 fn the_unit_runs_it_as_loom() {
-    let u = unit(8790, none)
+    let u = unit(8790, none, String())
     assert(u.contains("User=loom") and u.contains("ExecStart=/var/lib/loom/bin/loom serve --data /var/lib/loom --port 8790\n") and u.contains("NoNewPrivileges=yes"))
     assert(u.contains("Environment=LOOM_SERVICE=systemd\n"))
-    let boxed = unit(8790, some(String("998")))
-    assert(boxed.contains("--port 8790 --sandboxes podman") and boxed.contains("XDG_RUNTIME_DIR=/run/user/998") and boxed.contains("After=user@998.service") and boxed.contains("ReadWritePaths=/run/user/998"))
+    assert(u.contains("\nExecStartPre=-+/usr/local/bin/loom update --follow-service\nExecStart="))
+    let boxed = unit(8790, some(String("998")), String())
+    assert(boxed.contains("--port 8790 --sandboxes podman\n") and boxed.contains("XDG_RUNTIME_DIR=/run/user/998") and boxed.contains("After=user@998.service") and boxed.contains("ReadWritePaths=/run/user/998"))
     assert(not boxed.contains("NoNewPrivileges"))
     assert(port_of_unit(u) == some(8790u16) and port_of_unit(boxed) == some(8790u16))
-    assert(port_of_unit(unit(9001, none)) == some(9001u16) and port_of_unit(String("[Service]\nExecStart=/x serve\n")) == none)
+    assert(port_of_unit(unit(9001, none, String())) == some(9001u16) and port_of_unit(String("[Service]\nExecStart=/x serve\n")) == none)
+    // A test's release, on both commands.
+    let tested = unit(8790, none, String(" --test-fast-hashes --test-release http://127.0.0.1:9/manifest.json ab12"))
+    assert(tested.contains("--follow-service --test-fast-hashes --test-release http://127.0.0.1:9/manifest.json ab12\n") and tested.contains("--port 8790 --test-fast-hashes --test-release http://127.0.0.1:9/manifest.json ab12\n"))
+}
+
+@test
+fn an_older_unit_gets_the_command_line_following() {
+    let new = unit(8790, some(String("998")), String())
+    // As loom install wrote it before the command line followed the service.
+    let old = new.replace("{FOLLOW}\n", "")
+    assert(not old.contains("follow-service"))
+    let moved = with_follow(old.copy()) ?? String()
+    assert(moved == new)
+    // Once it has the line, or for a unit loom didn't write, nothing changes.
+    assert(with_follow(moved) == none)
+    assert(with_follow(old.replace("# Written by loom install.", "")) == none)
 }
 
 @test

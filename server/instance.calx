@@ -135,7 +135,7 @@ import shared.checkpoint
 import shared.emoji
 import shared.addcode
 import server.searcher
-import server.store.{AcpAgent, Device, SecretRow, Store, User, now, secret_key, site_of}
+import server.store.{AcpAgent, Device, SERVED_VERSION, SecretRow, Store, User, now, secret_key, site_of}
 import shared.tools
 import shared.voice as voice_engines
 
@@ -185,6 +185,17 @@ fn no_update() -> Updating {
 // How long an update stopping runs for `now` waits for them to end, before
 // the restart cuts them short.
 const UPDATE_STOP_MS: i64 = 15000
+// How often the instance looks whether its program's file was replaced (`program_tick`).
+const PROGRAM_CHECK_MS: i64 = 5000
+
+// The size and time of the file at `path`, which a program put in its place changes;
+// "" where it can't be read.
+fn program_stamp(path: String) -> String {
+    return match fs.metadata(path) {
+        ok(m) => "{m.size}:{m.modified.unix_ms}",
+        err(_) => String(),
+    }
+}
 // How long after the owner's instance starts it waits to tell them of an update
 // it made by itself, when none of their devices connects before.
 const UPDATE_TELL_MS: i64 = 120000
@@ -1117,6 +1128,9 @@ pub struct Instance {
     host: update.Host    // how it runs, which says whether and how it updates itself
     exe: String    // the program's path, taken at start: on Linux the running program follows its file when an update renames it to .old
     mcp_exe: String    // the program each session's `loom mcp` runs (Config.mcp), or "" for this one
+    program_stamp: String    // the size and time of the program at `exe` as it started, to tell it was replaced (`program_tick`)
+    program_replaced: bool
+    next_program_check: i64
     update_to: Sender<update.Job>    // the thread that downloads and checks updates
     update_back: Receiver<update.Back>
     space_back: Receiver<space.Back>    // what a look or a clean-up of the container images found (server/space.calx)
@@ -4117,6 +4131,8 @@ impl Instance {
             try store.set_meta("instance", "i_{bytes.hex(random_bytes(4))}")
             try store.set_meta("key", bytes.hex(random_bytes(32)))
         }
+        // So an older command line leaves what this loom serves alone (server/main.calx, `behind`).
+        try store.set_meta(String(SERVED_VERSION), config.version.copy())
         try every_agent_every_server(store)
         // Runs a crash or a restart cut short.
         var restarted = List<(String, String, String)>()
@@ -4203,7 +4219,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4582,7 +4598,7 @@ impl Instance {
         // Windows lets the container into a folder only for the folder's owner, and a
         // link such as nvm's C:\nvm4w\nodejs is the administrators'.
         let windows = os() == "windows"
-        let mcp = if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { i.mcp_exe.copy() } else { current_exe() }
+        let mcp = i.own_exe()
         var dirs = List<String>()
         for p in [mcp, process.which(String("node")) ?? String(), process.which(String("git")) ?? String()] {
             if p.len() == 0 { continue }
@@ -5781,6 +5797,7 @@ impl Instance {
             while let back = i.space_back.next() { i.space_came(back) }
             i.space_tick()
             i.update_tick()
+            i.program_tick()
             // Background mode: long lead turns move to workers, and workers' notes go
             // to their leads (PLAN.md, "Background mode").
             if not holding { i.workers_tick() }
@@ -5798,13 +5815,13 @@ impl Instance {
                 let (user, conversation, message, from) = i.topic_resends.remove(0)
                 if let err(e) = i.resend_topic(user, conversation, message, from) { eprintln("loom: carrying a new topic on in a fresh session: {e}") }
             }
-            // A routine's run that would have waited for its person's yes stops,
-            // failed (#532): its program may have been in the middle of being
-            // handled when it asked.
+            // A routine's run loom stops: one that would have waited for its
+            // person's yes (#532), said it was quiet, or went past its cap (#586).
+            // Its program may have been in the middle of being handled when it asked.
             while i.routine_stops.len() > 0 {
                 let run = i.routine_stops.remove(0)
                 if let _ = i.runs.find(run.copy()) {
-                    if let err(e) = i.stop_run(run) { eprintln("loom: stopping a routine's run that needed a yes: {e}") }
+                    if let err(e) = i.stop_run(run) { eprintln("loom: stopping a routine's run: {e}") }
                 }
             }
             // What routines posted during the turn goes in after it, before
@@ -7488,8 +7505,43 @@ impl Instance {
     // The program loom fetches with, where it isn't in a sandbox: the desktop
     // app's loom-mcp, or this one.
     fn fetch_exe(i: Instance) -> String {
+        return i.own_exe()
+    }
+
+    // The program the instance gives its agents as `loom` (`loom mcp`, the hook, fetch,
+    // gates): the desktop app's loom-mcp where it has written it, else this one. Once this
+    // one's file is replaced under it, as `loom update` does, the running program is gone
+    // from its path (on Linux it reads "… (deleted)"), so it's the program now there,
+    // which this instance restarts as once nothing runs (`program_tick`).
+    fn own_exe(i: Instance) -> String {
         if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { return i.mcp_exe.copy() }
-        return current_exe()
+        let running = current_exe()
+        if fs.is_file(running.copy()) { return running }
+        return i.exe.copy()
+    }
+
+    // Once every few seconds: whether this program's file was replaced while it ran, by
+    // anything but its own update, which restarts at once. It says so in its log, and
+    // restarts as the new program after a quiet minute, as a self-update does: systemd
+    // starts it again, and by hand it starts the new one itself. In the desktop app or in
+    // Docker, which replace it themselves, it only says so.
+    fn program_tick(i: mut Instance) {
+        let t = now()
+        if i.restart or t < i.next_program_check { return }
+        i.next_program_check = t + PROGRAM_CHECK_MS
+        if not i.program_replaced {
+            if program_stamp(i.exe.copy()) == i.program_stamp and not current_exe().ends_with(" (deleted)") { return }
+            i.program_replaced = true
+            if i.host == update.Host.App or i.host == update.Host.Docker {
+                eprintln("loom: {i.exe} was replaced while this instance ran: it runs the new program once it's started again")
+                return
+            }
+            eprintln("loom: {i.exe} was replaced while this instance ran, so its agents get loom's tools from the new program, and it restarts as that once nothing runs")
+        }
+        if i.host == update.Host.App or i.host == update.Host.Docker { return }
+        if i.update_busy() or t - i.last_busy < i.minute_ms { return }
+        println("loom: restarting to run the program that replaced {i.exe}")
+        i.restart = true
     }
 
     // Starts what run_with_secrets or fetch_with_secrets asked for (`given`: the
@@ -9002,7 +9054,7 @@ impl Instance {
     // it has written it, else this one.
     fn hook_for(i: Instance, boxed: bool) -> String {
         if boxed and i.boxes != none { return acp.hook_command(String("loom")) }
-        let exe = if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { i.mcp_exe.copy() } else { current_exe() }
+        let exe = i.own_exe()
         return acp.hook_command(exe)
     }
 
@@ -9023,7 +9075,7 @@ impl Instance {
         var base = if address.ends_with("/") { address[..address.len() - 1].copy() } else { address }
         // The desktop app's small loom mcp, which starts in half the time the
         // app does (LOO-222), where it has written it; else this program.
-        var exe = if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { i.mcp_exe.copy() } else { current_exe() }
+        var exe = i.own_exe()
         let wanted = match i.store.agent(user.copy(), agent.copy()) {
             ok(some(a)) => a,
             _ => Json.Null,
@@ -11147,9 +11199,16 @@ impl Instance {
             let run_id = i.calling_run(g.copy())
             if not i.routine_runs.contains(run_id.copy()) { return some(tool_error(String("You aren't answering for a routine now."))) }
             let why = (str_at(args, "why") ?? String()).trim().copy()
+            // The run ends here, stopped by loom (#586): left open, models answered
+            // "say nothing more" with another routine_quiet, thousands of times,
+            // until their provider's rate limit stopped them. A call after the
+            // first changes nothing.
             if name == "routine_quiet" {
-                i.routine_marks.insert(run_id, (String("quiet"), String()))
-                return some(tool_text(String("This run ends quietly: nothing more of it reaches the chat, and no one is notified. Say nothing more.")))
+                let mark = if let m = i.routine_marks.find(run_id.copy()) { m.0.copy() } else { String() }
+                if mark.len() > 0 and mark != "quiet" { return some(tool_text("This run already ended as {mark}. Call nothing more.")) }
+                if mark.len() == 0 { i.routine_marks.insert(run_id.copy(), (String("quiet"), String())) }
+                if not i.routine_stops.contains(run_id.copy()) { i.routine_stops.push(run_id.copy()) }
+                return some(tool_text(String("This run has ended quietly: nothing of it reaches the chat, and no one is notified. Loom ends your turn now, so call nothing more.")))
             }
             if why.len() == 0 or why.len() > 500 { return some(tool_error(String("Say why, in a sentence of up to 500 bytes."))) }
             if name == "routine_failed" {
@@ -13930,6 +13989,30 @@ impl Instance {
 
     // --- Routines (PLAN.md, "Routines") ---
 
+    // Stops each routine's run gone past its cap of tool calls or time (#586),
+    // failed with why, in its runs and the activity log: in a quiet run no one
+    // sees a loop, which otherwise goes on until its provider's rate limit.
+    fn routine_caps(i: mut Instance, t: i64) {
+        var over = List<(String, String)>()
+        for (run_id, _) in i.routine_runs {
+            if i.routine_stops.contains(run_id.copy()) { continue }
+            let r = i.runs.find(run_id.copy()) else continue
+            if let why = routines.over_cap(r.tools.len(), (t - r.started) / i.minute_ms) { over.push((run_id.copy(), why)) }
+        }
+        for (run_id, why) in over {
+            let rr = i.routine_runs[run_id.copy()].copy()
+            let (user, routine) = (rr.user.copy(), rr.routine.copy())
+            let agent = if let r = i.runs.find(run_id.copy()) { r.agent.copy() } else { String() }
+            let rname = match i.store.routine(user.copy(), routine) {
+                ok(some(r)) => str_at(r, "name") ?? String("A routine"),
+                _ => String("A routine"),
+            }
+            i.routine_marks.insert(run_id.copy(), (String(routines.CAPPED), why.copy()))
+            i.routine_stops.push(run_id.copy())
+            i.log(user, agent.copy(), "routine", "Stopped a run of the routine {rname}: {why}", agent)
+        }
+    }
+
     // Runs the routines that are due, and sets when each runs next.
     fn due(i: mut Instance) {
         let t = now()
@@ -13941,6 +14024,8 @@ impl Instance {
         i.paused_now(t)
         // Drafts whose time has come.
         i.drafts_now(t)
+        // Routines' runs past their cap stop (#586).
+        i.routine_caps(t)
         // Views' reminders whose time has come.
         if let err(e) = i.reminders_due(t) { eprintln("loom: views' reminders: {e}") }
         let due = match i.store.due_routines(t) {
@@ -14121,8 +14206,7 @@ impl Instance {
     // The program a gate on the instance's own computer runs as `loom`: this
     // one, or in the desktop app its loom-mcp.
     fn loom_exe(i: Instance) -> String {
-        if i.mcp_exe.len() > 0 and fs.exists(i.mcp_exe.copy()) { return i.mcp_exe.copy() }
-        return current_exe()
+        return i.own_exe()
     }
 
     // Where `loom` is for a gate on the instance's own computer: a folder with a
@@ -14767,6 +14851,11 @@ impl Instance {
         var ran = Obj.new().s("status", status.copy()).maybe("error", error.copy()).i("ended", now()).s("said", routines.cut(said.copy(), routines.SAID_MOST)).j("posted", Json.Array(posts))
         if status == "quiet" and routines.reads_like_report(said.copy()) { ran = ran.b("unposted", true) }
         try i.store.put_routine_run(rr.user.copy(), rr.routine.copy(), merge(kept, ran.done()))
+        // A run that failed or hit its provider's limit is in the activity log
+        // too, quiet or not (#586); one loom stopped was logged as it stopped it.
+        if (status == "failed" or status == "limit") and not needed_yes and mark != routines.CAPPED {
+            i.log(rr.user.copy(), agent.copy(), "routine", "A run of the routine {name} ended {status}: {error.copy() ?? String("it stopped")}", agent.copy())
+        }
         // A live view's turn: counted against its turns, and it goes on.
         if at(r.copy(), "live") != Json.Null {
             try i.live_turn_done(rr.user.copy(), r, status, error.copy() ?? String(), spent)

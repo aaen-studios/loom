@@ -29808,8 +29808,9 @@ impl ReplyDraw<'_> {
                 words,
                 icon,
                 working,
+                nth,
                 parts,
-            } => self.fold(words, icon, *working, parts),
+            } => self.fold(words, icon, *working, *nth, parts),
             Part::Quiet(words) => div()
                 .h(px(STEP_ROW))
                 .flex()
@@ -30357,19 +30358,30 @@ impl ReplyDraw<'_> {
         out.into_any_element()
     }
 
-    /// The turn's steps under one quiet line, which opens to show them: while it runs,
-    /// the step it's on in plain words, shimmering, after its kind's icon when it's a
-    /// call, with its number; and once it's done, how many it took. Opened, each call is
-    /// a line of what it did.
-    fn fold(&self, words: &str, icon: &str, working: bool, parts: &[model::Part]) -> AnyElement {
+    /// Steps under one quiet line, which opens to show them: while the turn runs, the
+    /// step it's on in plain words, shimmering, after its kind's icon when it's a call,
+    /// with its number; and once it's done, how many the run took. Opened, each call is
+    /// a line of what it did. The reply's first fold opens and shuts as `steps/ID`, as a
+    /// reply's one fold did before, and the others as `steps/ID/N`.
+    fn fold(
+        &self,
+        words: &str,
+        icon: &str,
+        working: bool,
+        nth: usize,
+        parts: &[model::Part],
+    ) -> AnyElement {
         let p = self.p;
-        let key = format!("steps/{}", self.m.id);
+        let key = match nth {
+            0 => format!("steps/{}", self.m.id),
+            n => format!("steps/{}/{n}", self.m.id),
+        };
         let can_open = !parts.is_empty();
         let opened = can_open && self.open.contains(&key);
         let this = self.this.clone();
         let k = key.clone();
         let mut line = div()
-            .id(SharedString::from(format!("s-{}", self.m.id)))
+            .id(SharedString::from(format!("s-{key}")))
             .h(px(STEP_ROW))
             .flex()
             .items_center()
@@ -31038,8 +31050,8 @@ fn reply(
                 .child(from),
         );
     }
-    // What shows in the reply, and how it reads: its answer, and its steps folded
-    // under one line (`model::parts`), which a pin leaves out (`model::pin_parts`).
+    // What shows in the reply, and how it reads: its words, and each run of steps between
+    // them folded under a line (`model::parts`), which a pin leaves out (`model::pin_parts`).
     let shows = model::Shows {
         tools: show.tools != Tools::Hidden,
         thoughts: show.thoughts != Thoughts::Hidden,

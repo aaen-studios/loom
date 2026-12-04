@@ -1,6 +1,6 @@
 module server.steps
 
-// A tool call in plain words (PLAN.md, "One answer at the end"): what it's
+// A tool call in plain words (PLAN.md, "Words in order, steps folded"): what it's
 // doing, for the line a turn shows while it works ("Checking the VPS's
 // Tailscale setup"), and what it did, for the list its steps fold to once it's
 // done ("Checked the VPS's Tailscale setup"), with the kind of step it is, for

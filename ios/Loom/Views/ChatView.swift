@@ -1436,10 +1436,11 @@ struct Reply: View {
             block(message.blocks[i], key: "\(message.id)/\(i)")
         case .pictures(let run):
             PictureFan(files: run.compactMap { message.blocks[$0].file })
-        case .fold(let words, let icon, let working, let steps):
+        case .fold(let words, let icon, let working, let nth, let steps):
+            let key = foldKey(nth)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(foldKey), canOpen: !steps.isEmpty) {
-                    if openThoughts.contains(foldKey) { openThoughts.remove(foldKey) } else { openThoughts.insert(foldKey) }
+                Steps(words: words, icon: icon, working: working, count: stepCount(steps), open: openThoughts.contains(key), canOpen: !steps.isEmpty) {
+                    if openThoughts.contains(key) { openThoughts.remove(key) } else { openThoughts.insert(key) }
                 } steps: {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         AnyView(self.part(step, onTheWay: true))
@@ -1562,7 +1563,9 @@ struct Reply: View {
         }
     }
 
-    private var foldKey: String { "steps/\(message.id)" }
+    /// What keeps a reply's fold open or shut: its first as `steps/ID`, as a reply's one
+    /// fold did before, and the others as `steps/ID/N`.
+    private func foldKey(_ nth: Int) -> String { nth == 0 ? "steps/\(message.id)" : "steps/\(message.id)/\(nth)" }
 
     @ViewBuilder
     private func block(_ b: Block, key: String) -> some View {
