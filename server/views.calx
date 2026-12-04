@@ -17,6 +17,7 @@ import shared.weft.web
 import shared.weft.draw
 import shared.weft.sound
 import shared.weft.fields as wf
+import shared.weft.map as wmap
 import server.view_host
 import server.pages.{themed}
 import shared.protocol
@@ -795,9 +796,46 @@ fn waiting_media(x: Json, kept: Map<String, Json>) -> bool {
 fn waits_for_pictures(tree: Json, kept: Map<String, Json>) -> bool {
     var any = false
     tree.walk(|_, x| {
-        if not any and (waiting_url(x) != none or waiting_media(x, kept)) { any = true }
+        if not any and (waiting_url(x) != none or waiting_media(x, kept) or map_found(x, kept)) { any = true }
     })
     return any
+}
+
+// --- Maps' places (docs/weft-spec.md, "Maps") ---
+
+// The places the maps in `view` wait on, by name, each once: the instance finds
+// each with Open-Meteo's geocoding (server/outside.calx), keeps it by
+// wmap.place_key, and puts it in as it puts a fetched picture in.
+pub fn place_names(view: Json) -> List<String> {
+    var out = List<String>()
+    at(view, "tree").walk(|_, x| {
+        if str_at(x.copy(), "t") == some(String("map")) {
+            for p in wmap.waiting(x) {
+                if not out.contains(p.copy()) and out.len() < wmap.PLACES_MOST { out.push(p.copy()) }
+            }
+        }
+    })
+    return out
+}
+
+// Whether `x` is a map waiting on a place `kept` has.
+fn map_found(x: Json, kept: Map<String, Json>) -> bool {
+    let Json.Object(m) = x else return false
+    let t = m.find(String("t")) else return false
+    if t.as_str() != some(String("map")) { return false }
+    let places = m.find(String("places")) else return false
+    let Json.Array(names) = places else return false
+    for n in names {
+        if let s = n.as_str() {
+            if kept.contains(wmap.place_key(s)) { return true }
+        }
+    }
+    return false
+}
+
+// A map node's height in pixels, which it's framed for: its own, or a map's.
+fn map_height(n: Json) -> f64 {
+    return (n.pointer(String("/s/h")) ?? Json.Null).as_f64() ?? wmap.HEIGHT
 }
 
 // A picture's source as the agent is told it: a data: address cut short.
@@ -837,6 +875,11 @@ pub fn picture_key(url: String) -> String {
 fn with_kept(j: Json, kept: Map<String, Json>, swapped: mut bool) -> Json {
     match j {
         Json.Object(m) => {
+            // A map's places, once they're found.
+            if map_found(j, kept) {
+                swapped = true
+                return wmap.with_places(j.copy(), kept, map_height(j.copy()))
+            }
             if draws_picture(j.copy()) and str_at(j.copy(), "file") == none {
                 if let u = str_at(j.copy(), "url") {
                     if let k = kept.find(picture_key(u)) {
@@ -2342,6 +2385,21 @@ fn an_answered_views_menu_replies_no_more() {
     // marked as a button pressed.
     let by_menu = locked(parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","menu":{"on":"press","items":[{"label":"Book","press":{"action":"reply","value":"Book"}}]}}]}"#))!, Obj.new().s("node", String("n1")).s("time", String("14:02")).done())
     assert(by_menu.pointer(String("/c/0/menu/items/0/press")) == none and by_menu.pointer(String("/c/1")) == none, "{by_menu}")
+}
+
+@test
+fn a_maps_places_go_in_as_they_are_found() {
+    let m = made(Obj.new().s("source", String(##"<view><map place="Voss" markers={[{"place": "Voss", "title": "Voss"}, {"lat": 60.39, "lon": 5.32, "title": "Bergen"}]} /></view>"##)).done(), String("v1"), 0, Json.Null)
+    assert(m.problems.len() == 0, "{m.problems}")
+    assert(place_names(m.view.copy()) == [String("Voss")], "{m.view}")
+    // Nothing kept for it: as it was.
+    assert(pictured(m.view.copy(), Map<String, Json>()).view == m.view)
+    var kept = Map<String, Json>()
+    kept.insert(wmap.place_key(String("voss")), Obj.new().j("lat", Json.Float(60.62906)).j("lon", Json.Float(6.41092)).done())
+    let p = pictured(m.view.copy(), kept)
+    let node = at(at(p.view.copy(), "tree"), "c").at(0) ?? Json.Null
+    assert(at(p.view.copy(), "rev") == Json.Int(1) and place_names(p.view.copy()).len() == 0, "{p.view}")
+    assert("{at(node.copy(), "center")}" == "[60.62906,6.41092]" and "{at(node.copy(), "markers")}".contains(#""title":"Voss","color":"@accent","lat":60.62906,"lon":6.41092"#), "{node}")
 }
 
 @test

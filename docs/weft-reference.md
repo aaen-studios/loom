@@ -117,6 +117,17 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - `pick="sales.region"` (a `<data>`'s name and the field along x): pressing a bar, a slice or a point filters that data by its x for every chart, table and figure that shows it, as a `segmented` filter does, for that device alone. The chart itself keeps every bar, the picked one marked and the rest faded; pressing it again lets go. With logic, `onPick={(p) => …}` hears `{x, series, value, row}`, and `picked={state.region}` marks one.
 - `brush` on a `line`, `area`, `bar` or `scatter` chart with numbers or dates along x: dragging across it (pinching on the iPhone) picks a range, and the chart zooms to it, its ticks worked out again, with a Reset. `brush="visits.day"` also filters the rest of the view to the range. With logic, `onBrush={(r) => …}` hears `{from, to}`, or null for Reset, and `range={state.range}` shows the Reset. See `gallery sales-explorer`.
 
+## Maps
+
+`<map markers={[{"lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed"}, {"place": "Nusfjord", "title": "Lunch", "icon": "utensils", "tone": "apricot"}]} route={[[67.9326, 13.0885], [68.0364, 13.3483]]} />`: give where things are, and loom draws the map, its labels and the route, light and dark.
+
+- `markers`: each `{lat, lon}` or `{place: "Nusfjord"}` (found by name, 20 places a view at most), with `title`, `icon` (Lucide's names), `tone` (a colour), and without logic `action` (`reply`, `agent`, `open`, `copy`) and `value`. Or `data="stops"`, a `<data>`'s rows with the same fields.
+- `route`: a line through `[lat, lon]` points; `area`: a faint shape through them. Both in your colour.
+- `place`, or `lat`, `lon` and `zoom` (0 to 18), centre it; without them it fits everything on it.
+- `onPick={(m) => …}` in a view with logic hears a marker pressed, as you gave it.
+- Each label shows with up to 12 markers; with more, a press shows one. The person drags it, zooms it with Ctrl or ⌘ and the wheel or a pinch, and double presses to zoom in.
+- As wide as its place and 288 px tall, or as its class says. Up to 500 markers and 2,000 points in a route or an area.
+
 ## Drawings
 
 ### svg
@@ -444,4 +455,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each; 20 reminders a view; 30 fetches a minute a view; 20 tools named a view, called 30 times a minute.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a map 500 markers, 2,000 points in a route or an area, and 20 places found by name a view; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each; 20 reminders a view; 30 fetches a minute a view; 20 tools named a view, called 30 times a minute.

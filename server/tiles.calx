@@ -1,0 +1,108 @@
+module server.tiles
+
+// The basemap's tiles, which the apps draw maps in views from (docs/weft-spec.md,
+// "Maps"; protocol.md, "GET /tiles/<z>/<x>/<y>"). The instance asks for each at
+// its tile address, LOOM_TILES or loom.rip's, once, and keeps it in its data
+// folder's tiles/, so every device of every person on it is one reader of the
+// tile server, which limits each address it's read from. A tile comes as
+// Protomaps' v4 vector tiles (MVT), gzipped; it's kept and given inflated.
+import std.zlib.{Format, compress, decompress}
+
+// Where the tiles are unless LOOM_TILES says: Protomaps' planet, on loom.rip.
+pub const TILES: str = #"https://tiles.loom.rip/v4/{z}/{x}/{y}.mvt"#
+// The deepest zoom there are tiles for.
+pub const ZOOM_MOST: i64 = 15
+// The most bytes of a tile, gzipped and inflated, and how long one is waited for.
+pub const MOST: usize = 4194304
+pub const WAIT_MS: u32 = 10000
+// The most tiles asked for at once; a request past them is answered busy.
+pub const ASKED_MOST: usize = 64
+// How long a kept tile is kept before it's asked for again, in ms: the basemap
+// is built again now and then, and places change slowly.
+pub const KEPT_MS: i64 = 2592000000
+
+// A tile by its zoom and place, checked: none for one that isn't on the map.
+pub struct Tile {
+    pub z: i64
+    pub x: i64
+    pub y: i64
+}
+
+// The tile a path names, `/tiles/<z>/<x>/<y>`, with `.mvt` or without.
+pub fn of_path(path: String) -> Tile? {
+    let rest = path.trim_prefix("/tiles/").trim_suffix(".mvt")
+    let parts = rest.split("/")
+    if parts.len() != 3 { return none }
+    let z = i64.parse(parts[0].copy()) else return none
+    let x = i64.parse(parts[1].copy()) else return none
+    let y = i64.parse(parts[2].copy()) else return none
+    if z < 0 or z > ZOOM_MOST { return none }
+    let side = 1i64 << z
+    if x < 0 or y < 0 or x >= side or y >= side { return none }
+    return some(Tile { z: z, x: x, y: y })
+}
+
+impl Tile {
+    // What it's kept and asked for by: "z/x/y".
+    pub fn key(self) -> String {
+        return "{self.z}/{self.x}/{self.y}"
+    }
+
+    // Its address at the tile address `at`, whose {z}, {x} and {y} it fills in.
+    pub fn url(self, at: String) -> String {
+        return at.replace(#"{z}"#, "{self.z}").replace(#"{x}"#, "{self.x}").replace(#"{y}"#, "{self.y}")
+    }
+
+    // Where it's kept in the data folder `data`.
+    pub fn kept_at(self, data: String) -> String {
+        return "{data}/tiles/{self.z}/{self.x}/{self.y}.mvt"
+    }
+}
+
+// The tile address the instance reads: `given` (LOOM_TILES) when it's an https
+// or http address with {z}, {x} and {y} in it, and loom.rip's otherwise.
+pub fn address(given: String?) -> String {
+    let a = (given.copy() ?? String()).trim().copy()
+    let fits = (a.starts_with("https://") or a.starts_with("http://")) and a.contains(#"{z}"#) and a.contains(#"{x}"#) and a.contains(#"{y}"#)
+    return if fits { a } else { String(TILES) }
+}
+
+// A tile as the tile server sent it, as it's kept: inflated when it's gzipped,
+// as Protomaps' tiles are. Or why not.
+pub fn inflated(body: List<u8>) -> List<u8> ! Error {
+    if body.len() >= 2 and body[0] == 0x1f and body[1] == 0x8b {
+        return match decompress(body.copy(), Format.Gzip, MOST) {
+            ok(b) => b,
+            err(e) => fail "the tile isn't gzip: {e}",
+        }
+    }
+    return body.copy()
+}
+
+@test
+fn a_tile_is_named_by_its_path() {
+    let t = of_path(String("/tiles/15/17504/7703.mvt")) ?? Tile { z: -1, x: 0, y: 0 }
+    assert(t.z == 15 and t.x == 17504 and t.y == 7703 and t.key() == "15/17504/7703")
+    assert(t.url(String(TILES)) == "https://tiles.loom.rip/v4/15/17504/7703.mvt")
+    assert(t.kept_at(String("/data")) == "/data/tiles/15/17504/7703.mvt")
+    assert(of_path(String("/tiles/0/0/0")) != none)
+    for bad in ["/tiles/16/0/0", "/tiles/1/2/0", "/tiles/2/-1/0", "/tiles/a/b/c", "/tiles/1/1", "/tiles/1/0/0/0"] {
+        assert(of_path(String(bad)) == none, bad)
+    }
+}
+
+@test
+fn the_tile_address_is_loom_rips_unless_it_says() {
+    assert(address(none) == TILES)
+    assert(address(some(String("  "))) == TILES)
+    assert(address(some(String(#"https://tiles.example.com/{z}/{x}/{y}.mvt"#))) == #"https://tiles.example.com/{z}/{x}/{y}.mvt"#)
+    assert(address(some(String("https://tiles.example.com/planet.pmtiles"))) == TILES)
+}
+
+@test
+fn a_gzipped_tile_is_kept_inflated() {
+    let raw = "\u{1a}\u{2}x".to_bytes()
+    let packed = compress(raw.copy(), Format.Gzip, 6)
+    assert(inflated(packed)! == raw)
+    assert(inflated(raw.copy())! == raw)
+}

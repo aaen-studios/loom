@@ -1,0 +1,493 @@
+module shared.weft.map
+
+// Maps in views (docs/weft-spec.md, "Maps"; docs/weft-ir.md, "Maps"): what a
+// <map> says, as the `map` node the apps draw. The builder (tree.calx) reads its
+// markers, route and area; the instance finds the places they name (server/
+// views.calx) and fills them in with `with_places`; and both work out where the
+// map starts with `framed`. The apps draw the tiles and move the map.
+//
+// Zoom is as MapLibre's and Protomaps' styles have it: the world is 512 pixels
+// wide at zoom 0, and twice as wide at each zoom after it.
+import std.json.{Json, parse}
+import std.math.{atan, cos, exp, log, sinh, tan, PI}
+import shared.obj.{Obj, at, str_at}
+import shared.weft.classes.{num}
+import shared.weft.colors.{class_color}
+import shared.weft.draw
+
+// The most markers a map has, and points in its route and its area.
+pub const MARKERS_MOST: usize = 500
+pub const POINTS_MOST: usize = 2000
+// The most places a view's maps find by name.
+pub const PLACES_MOST: usize = 20
+// Markers have their labels shown when a map has this many at most; with more,
+// a press shows one's.
+pub const LABELS_MOST: usize = 12
+// The deepest the tiles go, and the deepest a map is drawn, overzoomed past it.
+pub const TILE_ZOOM_MOST: i64 = 15
+pub const ZOOM_MOST: f64 = 18.0
+// The zoom a map is at around one spot, or a place it's centred on.
+pub const SPOT_ZOOM: f64 = 12.0
+pub const PLACE_ZOOM: f64 = 10.0
+// A map's height when its classes don't give one, and the width the instance
+// frames it for, which an app fits to its own (`fit`).
+pub const HEIGHT: f64 = 288.0
+pub const FRAME_WIDTH: f64 = 480.0
+// The room kept round the markers when a map fits them: its labels stand over
+// their spots. Top, right, bottom, left.
+pub const PAD_TOP: f64 = 48.0
+pub const PAD_SIDE: f64 = 60.0
+pub const PAD_BOTTOM: f64 = 24.0
+// The farthest north and south Web Mercator goes.
+const LAT_MOST: f64 = 85.05112878
+
+// Where a spot is on the world, from 0 to 1 across and down.
+pub fn world(lat: f64, lon: f64) -> (f64, f64) {
+    let la = lat.max(-LAT_MOST).min(LAT_MOST) * PI / 180.0
+    let x = (lon + 180.0) / 360.0
+    let y = (1.0 - log(tan(la) + 1.0 / cos(la)) / PI) / 2.0
+    return (x, y)
+}
+
+// The spot at `y` down the world (0 to 1), and `x` across.
+pub fn spot(x: f64, y: f64) -> (f64, f64) {
+    let lat = atan(sinh(PI * (1.0 - 2.0 * y))) * 180.0 / PI
+    return (lat, x * 360.0 - 180.0)
+}
+
+// The centre and zoom that show `points` ([lat, lon] each) in a box `w` by `h`
+// pixels, with PAD_* round them: one point at SPOT_ZOOM, none at the world.
+pub fn framed(points: List<(f64, f64)>, w: f64, h: f64) -> (f64, f64, f64) {
+    if points.len() == 0 { return (20.0, 0.0, 1.0) }
+    var x0 = 2.0
+    var x1 = -1.0
+    var y0 = 2.0
+    var y1 = -1.0
+    for (lat, lon) in points {
+        let (x, y) = world(lat, lon)
+        x0 = x0.min(x)
+        x1 = x1.max(x)
+        y0 = y0.min(y)
+        y1 = y1.max(y)
+    }
+    let room_w = (w - 2.0 * PAD_SIDE).max(32.0)
+    let room_h = (h - PAD_TOP - PAD_BOTTOM).max(32.0)
+    var zoom = SPOT_ZOOM
+    if x1 - x0 > 1e-9 or y1 - y0 > 1e-9 {
+        let across = log(room_w / (512.0 * (x1 - x0).max(1e-9))) / log(2.0)
+        let down = log(room_h / (512.0 * (y1 - y0).max(1e-9))) / log(2.0)
+        zoom = across.min(down).min(SPOT_ZOOM).max(0.0)
+    }
+    // The points' box sits between the top's room and the bottom's, so the
+    // middle of the map is a little over its middle.
+    let world_px = 512.0 * exp(zoom * log(2.0))
+    let cy = (y0 + y1) / 2.0 - (PAD_TOP - PAD_BOTTOM) / 2.0 / world_px
+    let (lat, lon) = spot((x0 + x1) / 2.0, cy.max(0.0).min(1.0))
+    return (lat, lon, rounded(zoom, 100.0))
+}
+
+fn rounded(x: f64, by: f64) -> f64 {
+    return f64.nearest(i64.round(x * by)) / by
+}
+
+// A latitude and longitude as the tree has them, to six places (about 10 cm).
+fn ll(lat: f64, lon: f64) -> Json {
+    return Json.Array([num(rounded(lat, 1000000.0)), num(rounded(lon, 1000000.0))])
+}
+
+// A place's name as the instance keeps what it found: in small letters.
+pub fn place_key(name: String) -> String {
+    return "place:{name.trim().to_lower_root()}"
+}
+
+// What a marker, a route's point or an area's point says of where it is: its
+// [lat, lon], or the place it names, or why it's neither.
+struct Where {
+    lat: f64
+    lon: f64
+    place: String
+    why: String
+}
+
+fn where_of(m: Json) -> Where {
+    let place = (str_at(m.copy(), "place") ?? String()).trim().copy()
+    let lat = at(m.copy(), "lat").as_f64()
+    let lon = (at(m.copy(), "lon").as_f64()) ?? at(m.copy(), "lng").as_f64()
+    if let la = lat {
+        if let lo = lon {
+            if la < -90.0 or la > 90.0 or lo < -180.0 or lo > 180.0 { return Where { lat: 0.0, lon: 0.0, place: String(), why: "lat {la}, lon {lo} isn't on the Earth: lat goes from -90 to 90, lon from -180 to 180" } }
+            return Where { lat: la, lon: lo, place: String(), why: String() }
+        }
+    }
+    if place.len() > 0 { return Where { lat: 0.0, lon: 0.0, place: place, why: String() } }
+    return Where { lat: 0.0, lon: 0.0, place: String(), why: String("each needs lat and lon, or place") }
+}
+
+// A point of a route or an area: [lat, lon], or {lat, lon}.
+fn point_of(p: Json) -> (f64, f64)? {
+    if let Json.Array(xs) = p.copy() {
+        if xs.len() != 2 { return none }
+        let lat = xs[0].as_f64() else return none
+        let lon = xs[1].as_f64() else return none
+        if lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0 { return none }
+        return some((lat, lon))
+    }
+    let w = where_of(p)
+    if w.why.len() > 0 or w.place.len() > 0 { return none }
+    return some((w.lat, w.lon))
+}
+
+// What a <map> gives the builder: its node's own fields, and what's wrong.
+pub struct Read {
+    pub fields: Obj
+    pub problems: List<String>
+}
+
+// A <map>'s markers, route and area, read: `markers` as the view gave them (a
+// list of objects, or a <data>'s rows), `route` and `area` lists of points,
+// and where it's centred (`place`, or `lat`, `lon` and `zoom`, or none). With
+// `logic`, a press on a marker goes to `handler` when there is one; without,
+// to the marker's own `action`, which `actions` takes the names of. `height`
+// is the map's in pixels, for framing it.
+pub fn read(markers: Json, route: Json, area: Json, place: String, lat: f64?, lon: f64?, zoom: f64?, handler: String?, height: f64) -> Read {
+    var o = Obj.new()
+    var problems = List<String>()
+    var waits = List<String>()
+    var points = List<(f64, f64)>()
+    // Its markers.
+    var out = List<Json>()
+    let given = match markers.copy() {
+        Json.Array(xs) => xs,
+        Json.Null => List<Json>(),
+        _ => {
+            problems.push(String("markers is a list, as markers=\{[\{\"lat\": 68.23, \"lon\": 13.61, \"title\": \"Reine\"\}]\}"))
+            List<Json>()
+        },
+    }
+    if given.len() > MARKERS_MOST { problems.push("it has {given.len()} markers: {MARKERS_MOST} at most") }
+    for (i, m) in given.enumerate() {
+        if i >= MARKERS_MOST { break }
+        let Json.Object(_) = m.copy() else {
+            problems.push("marker {i + 1} isn't an object: \{\"lat\", \"lon\", \"title\"\} or \{\"place\", \"title\"\}")
+            continue
+        }
+        let w = where_of(m.copy())
+        if w.why.len() > 0 {
+            problems.push("marker {i + 1}: {w.why}")
+            continue
+        }
+        var mk = Obj.new()
+        if w.place.len() > 0 {
+            mk = mk.s("place", w.place.copy())
+            if not waits.contains(w.place.copy()) { waits.push(w.place.copy()) }
+        } else {
+            mk = mk.j("lat", num(rounded(w.lat, 1000000.0))).j("lon", num(rounded(w.lon, 1000000.0)))
+            points.push((w.lat, w.lon))
+        }
+        let title = str_at(m.copy(), "title") ?? str_at(m.copy(), "name") ?? String()
+        if title.len() > 0 { mk = mk.s("title", title.copy()) }
+        if let icon = str_at(m.copy(), "icon") {
+            let name = icon.trim().to_lower_root().copy()
+            match draw.icon(name.copy()) {
+                some(ops) => mk = mk.s("icon", name).j("ops", Json.Array(ops)),
+                none => problems.push("marker {i + 1}: icon \"{name}\" isn't one of loom's icons (Lucide's names, as bed, utensils, ship, mountain)"),
+            }
+        }
+        let tone = str_at(m.copy(), "tone") ?? String("accent")
+        match class_color(tone.copy()) {
+            some(c) => mk = mk.s("color", c),
+            none => problems.push("marker {i + 1}: tone \"{tone}\" isn't one of loom's colours, as accent, sky, apricot or mint"),
+        }
+        // A press: its handler, with the marker as it was given; or its action.
+        if handler != none {
+            mk = mk.j("value", m.copy())
+        } else if let action = str_at(m.copy(), "action") {
+            if action != "reply" and action != "agent" and action != "open" and action != "copy" {
+                problems.push("marker {i + 1}: action \"{action}\" is reply, agent, open or copy")
+            } else {
+                let value = at(m.copy(), "value")
+                mk = mk.j("press", Obj.new().s("action", action).j("value", if value == Json.Null { Json.Str(title.copy()) } else { value }).done())
+            }
+        }
+        out.push(mk.done())
+    }
+    o = o.j("markers", Json.Array(out.copy()))
+    // Its route and its area.
+    for (key, given_points) in [("route", route.copy()), ("area", area.copy())] {
+        if given_points == Json.Null { continue }
+        let Json.Array(xs) = given_points else {
+            problems.push("{key} is a list of points, each [lat, lon]")
+            continue
+        }
+        if xs.len() > POINTS_MOST { problems.push("its {key} has {xs.len()} points: {POINTS_MOST} at most") }
+        var line = List<Json>()
+        for (i, p) in xs.enumerate() {
+            if i >= POINTS_MOST { break }
+            match point_of(p.copy()) {
+                some((la, lo)) => {
+                    line.push(ll(la, lo))
+                    points.push((la, lo))
+                },
+                none => {
+                    problems.push("{key} point {i + 1} isn't [lat, lon] on the Earth")
+                    break
+                },
+            }
+        }
+        if line.len() < 2 { continue }
+        o = o.j(key, Json.Array(line))
+    }
+    // Where it's centred.
+    if place.len() > 0 {
+        o = o.s("place", place.copy())
+        if not waits.contains(place.copy()) { waits.push(place.copy()) }
+        if let z = zoom { o = o.j("zoom", num(z.max(0.0).min(ZOOM_MOST))) }
+    } else if lat != none or lon != none {
+        let la = lat ?? 0.0
+        let lo = lon ?? 0.0
+        if lat == none or lon == none {
+            problems.push(String("a map's centre needs both lat and lon, or place"))
+        } else if la < -90.0 or la > 90.0 or lo < -180.0 or lo > 180.0 {
+            problems.push("lat {la}, lon {lo} isn't on the Earth: lat goes from -90 to 90, lon from -180 to 180")
+        } else {
+            o = o.j("center", ll(la, lo)).j("zoom", num((zoom ?? SPOT_ZOOM).max(0.0).min(ZOOM_MOST)))
+        }
+    } else if let z = zoom {
+        o = o.j("zoom", num(z.max(0.0).min(ZOOM_MOST)))
+    }
+    if waits.len() > 0 { o = o.j("places", Json.Array(waits.map(|p| Json.Str(p.copy())))) }
+    o = o.b("labels", out.len() <= LABELS_MOST)
+    if let h = handler { o = o.s("on", h) }
+    var n = o.done()
+    if waits.len() == 0 { n = finished(n, height) }
+    return Read { fields: obj_of(n), problems: problems }
+}
+
+fn obj_of(j: Json) -> Obj {
+    var o = Obj.new()
+    if let Json.Object(m) = j { o.m = m.copy() }
+    return o
+}
+
+// The places a map node still waits on, by name.
+pub fn waiting(node: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Array(xs) = at(node, "places") {
+        for x in xs {
+            if let s = x.as_str() { out.push(s) }
+        }
+    }
+    return out
+}
+
+// `node`, a `map` waiting on places, with each `found` has (by place_key, each
+// {lat, lon}, or {missing: true} for one that isn't anywhere) filled in: a
+// marker at a place that isn't anywhere goes, and so does a centre there. Once
+// it waits on none, it's framed (`finished`). As it was when `found` has none
+// of them.
+pub fn with_places(node: Json, found: Map<String, Json>, height: f64) -> Json {
+    let names = waiting(node.copy())
+    if names.len() == 0 { return node.copy() }
+    var left = List<Json>()
+    var any = false
+    for name in names {
+        if found.contains(place_key(name.copy())) {
+            any = true
+        } else {
+            left.push(Json.Str(name.copy()))
+        }
+    }
+    if not any { return node.copy() }
+    let Json.Object(m) = node.copy() else return node.copy()
+    var o = Obj.new()
+    o.m = m
+    // Its markers, each at its place once it's found.
+    var markers = List<Json>()
+    if let Json.Array(xs) = at(node.copy(), "markers") {
+        for mk in xs {
+            let place = str_at(mk.copy(), "place") else {
+                markers.push(mk.copy())
+                continue
+            }
+            let f = found.find(place_key(place.copy())) else {
+                markers.push(mk.copy())
+                continue
+            }
+            if at(f.copy(), "missing") != Json.Null { continue }
+            let Json.Object(km) = mk.copy() else continue
+            var k = Obj.new()
+            k.m = km
+            _ = k.m.remove(String("place"))
+            k = k.j("lat", at(f.copy(), "lat")).j("lon", at(f.copy(), "lon"))
+            markers.push(k.done())
+        }
+    }
+    o = o.j("markers", Json.Array(markers))
+    // Its centre, once its place is found.
+    if let place = str_at(node.copy(), "place") {
+        if let f = found.find(place_key(place.copy())) {
+            _ = o.m.remove(String("place"))
+            if at(f.copy(), "missing") == Json.Null {
+                let la = at(f.copy(), "lat").as_f64() ?? 0.0
+                let lo = at(f.copy(), "lon").as_f64() ?? 0.0
+                o = o.j("center", ll(la, lo))
+                if at(node.copy(), "zoom") == Json.Null { o = o.j("zoom", num(PLACE_ZOOM)) }
+            }
+        }
+    }
+    if left.len() > 0 {
+        o = o.j("places", Json.Array(left))
+        return o.done()
+    }
+    _ = o.m.remove(String("places"))
+    return finished(o.done(), height)
+}
+
+// `node` with where it starts, now it waits on no place: as the view said, or
+// fitting its markers, route and area, with `fit`, their bounds, for an app to
+// fit to its own size.
+pub fn finished(node: Json, height: f64) -> Json {
+    if at(node.copy(), "center") != Json.Null { return node.copy() }
+    let Json.Object(m) = node.copy() else return node.copy()
+    var points = List<(f64, f64)>()
+    if let Json.Array(xs) = at(node.copy(), "markers") {
+        for mk in xs {
+            let la = at(mk.copy(), "lat").as_f64() else continue
+            let lo = at(mk.copy(), "lon").as_f64() else continue
+            points.push((la, lo))
+        }
+    }
+    for key in ["route", "area"] {
+        if let Json.Array(xs) = at(node.copy(), key) {
+            for p in xs {
+                if let pt = point_of(p.copy()) { points.push(pt) }
+            }
+        }
+    }
+    var o = Obj.new()
+    o.m = m
+    let (lat, lon, zoom) = framed(points.copy(), FRAME_WIDTH, height)
+    o = o.j("center", ll(lat, lon))
+    // A zoom the view gave holds, centred on what's on it; without one it fits them.
+    let given = at(node.copy(), "zoom").as_f64()
+    o = o.j("zoom", num(given ?? (if points.len() == 0 { 1.0 } else { zoom })))
+    if points.len() > 0 and given == none {
+        var s = 90.0
+        var w = 180.0
+        var n = -90.0
+        var e = -180.0
+        for (la, lo) in points {
+            s = s.min(la)
+            n = n.max(la)
+            w = w.min(lo)
+            e = e.max(lo)
+        }
+        o = o.j("fit", Json.Array([num(rounded(s, 1000000.0)), num(rounded(w, 1000000.0)), num(rounded(n, 1000000.0)), num(rounded(e, 1000000.0))]))
+    }
+    return o.done()
+}
+
+// The markers of a <data>'s rows: each row with lat and lon, or place, and its
+// title (`title` or `name`), `icon` and `tone`. A table grows, so the rows past
+// MARKERS_MOST, and those naming places past `places_left` more, are left off
+// rather than refused; with how many were.
+pub fn rows_as_markers(rows: Json, places_left: usize) -> (Json, usize) {
+    let Json.Array(xs) = rows else return (Json.Array(List<Json>()), 0)
+    var out = List<Json>()
+    var places = List<String>()
+    var left_off: usize = 0
+    for r in xs {
+        let w = where_of(r.copy())
+        if w.why.len() > 0 { continue }
+        if out.len() >= MARKERS_MOST {
+            left_off += 1
+            continue
+        }
+        if w.place.len() > 0 and not places.contains(w.place.copy()) {
+            if places.len() >= places_left {
+                left_off += 1
+                continue
+            }
+            places.push(w.place.copy())
+        }
+        out.push(r.copy())
+    }
+    return (Json.Array(out), left_off)
+}
+
+@test
+fn a_spot_is_where_mercator_puts_it() {
+    let (x, y) = world(0.0, 0.0)
+    assert(x == 0.5 and (y - 0.5).abs() < 1e-12)
+    let (lat, lon) = spot(0.25, world(60.0, 0.0).1)
+    assert((lat - 60.0).abs() < 1e-9 and lon == -90.0, "{lat} {lon}")
+}
+
+@test
+fn markers_are_framed_with_room_for_their_labels() {
+    // Reine to Svolvær, in a map 480 by 288.
+    let (lat, lon, zoom) = framed([(67.9327, 13.0888), (68.2343, 14.5686)], 480.0, 288.0)
+    assert(zoom > 7.0 and zoom < 8.0, "{zoom}")
+    assert(lon > 13.82 and lon < 13.84 and lat > 68.0 and lat < 68.2, "{lat} {lon}")
+    let (_, _, one) = framed([(60.6291, 6.4106)], 480.0, 288.0)
+    assert(one == SPOT_ZOOM)
+}
+
+@test
+fn a_map_reads_its_markers_and_waits_on_its_places() {
+    let markers = parse(String(#"[{"lat": 68.2346, "lon": 13.6093, "title": "Reine", "icon": "bed"}, {"place": "Henningsvær", "title": "Lunch", "tone": "apricot"}]"#))!
+    let r = read(markers, parse(String("[[68.15, 13.0], [68.23, 13.61]]"))!, Json.Null, String("Lofoten"), none, none, none, none, HEIGHT)
+    assert(r.problems.len() == 0, "{r.problems}")
+    let n = r.fields.done()
+    assert("{at(n.copy(), "places")}" == #"["Henningsvær","Lofoten"]"#, "{n}")
+    assert(at(n.copy(), "center") == Json.Null and at(n.copy(), "labels") == Json.Bool(true))
+    let first = "{at(n.copy(), "markers")}"
+    assert(first.contains(#""lat":68.2346,"lon":13.6093,"title":"Reine","icon":"bed","ops":"#) and first.contains(#""color":"@accent""#) and first.contains(#""place":"Henningsvær","title":"Lunch","color":"@apricot""#), first)
+    var found = Map<String, Json>()
+    found.insert(place_key(String("henningsvær")), Obj.new().j("lat", Json.Float(68.1532)).j("lon", Json.Float(14.2054)).done())
+    let half = with_places(n.copy(), found.copy(), HEIGHT)
+    assert(waiting(half.copy()) == [String("Lofoten")] and "{at(half.copy(), "markers")}".contains(#""lat":68.1532,"lon":14.2054"#), "{half}")
+    found.insert(place_key(String("Lofoten")), Obj.new().j("lat", Json.Float(68.1667)).j("lon", Json.Float(13.75)).done())
+    let all = with_places(half, found, HEIGHT)
+    assert(at(all.copy(), "places") == Json.Null and "{at(all.copy(), "center")}" == "[68.1667,13.75]" and at(all.copy(), "zoom") == num(PLACE_ZOOM) and at(all.copy(), "fit") == Json.Null, "{all}")
+}
+
+@test
+fn a_place_that_isnt_anywhere_takes_its_marker_with_it() {
+    let markers = parse(String(#"[{"lat": 60.0, "lon": 6.0}, {"place": "Nowhere at all"}]"#))!
+    let n = read(markers, Json.Null, Json.Null, String(), none, none, none, some(String("h1")), HEIGHT).fields.done()
+    var found = Map<String, Json>()
+    found.insert(place_key(String("nowhere at all")), Obj.new().b("missing", true).done())
+    let done = with_places(n, found, HEIGHT)
+    assert("{at(done.copy(), "markers")}".contains("place") == false and "{at(done.copy(), "center")}" != "null" and at(done.copy(), "on") == Json.Str(String("h1")), "{done}")
+    assert("{at(done.copy(), "fit")}" == "[60,6,60,6]", "{done}")
+}
+
+@test
+fn a_bad_map_says_what_to_write() {
+    let markers = parse(String(#"[{"title": "x"}, {"lat": 95, "lon": 0}, {"lat": 1, "lon": 1, "icon": "no-such-icon", "tone": "nope", "action": "delete"}]"#))!
+    let r = read(markers, Json.Str(String("x")), Json.Null, String(), none, none, none, none, HEIGHT)
+    let said = r.problems.join(" | ")
+    for words in ["marker 1: each needs lat and lon, or place", "marker 2: lat 95", "isn't one of loom's icons", "isn't one of loom's colours", "is reply, agent, open or copy", "route is a list of points"] {
+        assert(said.contains(words), said)
+    }
+}
+
+@test
+fn a_tables_rows_past_the_places_are_left_off() {
+    let rows = parse(String(#"[{"place": "Voss", "title": "a"}, {"place": "Bergen"}, {"place": "Voss", "title": "b"}, {"lat": 60, "lon": 5}, {"place": "Oslo"}, {"title": "nowhere"}]"#))!
+    let (ms, left_off) = rows_as_markers(rows, 2)
+    assert("{ms}".contains("Bergen") and not "{ms}".contains("Oslo") and "{ms}".contains(#""title":"b""#) and left_off == 1, "{ms}")
+    let (none_left, off) = rows_as_markers(parse(String(#"[{"place": "Voss"}, {"lat": 1, "lon": 2}]"#))!, 0)
+    assert("{none_left}" == #"[{"lat":1,"lon":2}]"# and off == 1, "{none_left}")
+}
+
+@test
+fn a_zoom_the_view_gives_holds() {
+    let markers = parse(String(#"[{"lat": 60.39, "lon": 5.32}, {"lat": 60.63, "lon": 6.41}]"#))!
+    let r = read(markers.copy(), Json.Null, Json.Null, String(), none, none, some(4.0), none, HEIGHT)
+    let n = r.fields.done()
+    assert(at(n.copy(), "zoom").as_f64() == some(4.0) and at(n.copy(), "fit") == Json.Null and at(n.copy(), "center") != Json.Null, "{n}")
+    let lone = read(markers, Json.Null, Json.Null, String(), some(60.0), none, none, none, HEIGHT)
+    assert(lone.problems.len() == 1 and lone.problems[0].contains("both lat and lon"), "{lone.problems}")
+}
