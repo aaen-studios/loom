@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            157.17,
-            85.663
+            161.294,
+            88.471
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            158.207,
-            57.279
+            207.983,
+            128.366
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            134.263,
-            112.512
+            146.904,
+            136.186
            ],
            [
             "L",
-            108.685,
-            217.439
+            45.482,
+            99.071
            ]
           ],
           "stroke": "@accent",
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "56"
+            "text": "45"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "27"
+            "text": "11"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796342612470
+    "now": 1796343288794
    }
   }
  },
@@ -27920,7 +27920,7 @@
  {
   "name": "kanban",
   "view": {
-   "v": 1,
+   "v": 2,
    "title": "Cabin trip",
    "width": "fill",
    "actions": [
@@ -27955,7 +27955,7 @@
        "display": "flex",
        "dir": "row",
        "wrap": true,
-       "align": "start",
+       "align": "stretch",
        "gap": [
         12,
         12
@@ -28014,7 +28014,7 @@
          },
          {
           "t": "box",
-          "id": "n4",
+          "id": "kcard-19",
           "s": {
            "display": "flex",
            "dir": "col",
@@ -28046,7 +28046,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n5",
+            "id": "kcard-19.0",
             "s": {
              "size": 13,
              "weight": 500,
@@ -28060,7 +28060,7 @@
            },
            {
             "t": "text",
-            "id": "n6",
+            "id": "kcard-19.1",
             "s": {
              "fg": "@ink-3",
              "size": 12,
@@ -28074,7 +28074,7 @@
            },
            {
             "t": "box",
-            "id": "n7",
+            "id": "kcard-19.2",
             "s": {
              "display": "flex",
              "dir": "row",
@@ -28094,7 +28094,7 @@
             "c": [
              {
               "t": "box",
-              "id": "n8",
+              "id": "kcard-19.3",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -28145,7 +28145,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n9",
+                "id": "kcard-19.4",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -28196,7 +28196,7 @@
                },
                {
                 "t": "text",
-                "id": "n10",
+                "id": "kcard-19.5",
                 "s": {
                  "case": "cap"
                 },
@@ -28222,7 +28222,7 @@
              },
              {
               "t": "box",
-              "id": "n11",
+              "id": "kcard-19.6",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -28273,7 +28273,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n12",
+                "id": "kcard-19.7",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -28324,7 +28324,7 @@
                },
                {
                 "t": "text",
-                "id": "n13",
+                "id": "kcard-19.8",
                 "s": {
                  "case": "cap"
                 },
@@ -28350,11 +28350,17 @@
              }
             ]
            }
-          ]
+          ],
+          "drag": {
+           "group": "card",
+           "value": {
+            "id": 19
+           }
+          }
          },
          {
           "t": "box",
-          "id": "n14",
+          "id": "kcard-20",
           "s": {
            "display": "flex",
            "dir": "col",
@@ -28386,7 +28392,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n15",
+            "id": "kcard-20.0",
             "s": {
              "size": 13,
              "weight": 500,
@@ -28400,7 +28406,7 @@
            },
            {
             "t": "text",
-            "id": "n16",
+            "id": "kcard-20.1",
             "s": {
              "fg": "@ink-3",
              "size": 12,
@@ -28414,7 +28420,7 @@
            },
            {
             "t": "box",
-            "id": "n17",
+            "id": "kcard-20.2",
             "s": {
              "display": "flex",
              "dir": "row",
@@ -28434,7 +28440,7 @@
             "c": [
              {
               "t": "box",
-              "id": "n18",
+              "id": "kcard-20.3",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -28485,7 +28491,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n19",
+                "id": "kcard-20.4",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -28536,7 +28542,7 @@
                },
                {
                 "t": "text",
-                "id": "n20",
+                "id": "kcard-20.5",
                 "s": {
                  "case": "cap"
                 },
@@ -28562,7 +28568,7 @@
              },
              {
               "t": "box",
-              "id": "n21",
+              "id": "kcard-20.6",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -28613,7 +28619,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n22",
+                "id": "kcard-20.7",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -28664,7 +28670,7 @@
                },
                {
                 "t": "text",
-                "id": "n23",
+                "id": "kcard-20.8",
                 "s": {
                  "case": "cap"
                 },
@@ -28690,13 +28696,34 @@
              }
             ]
            }
-          ]
+          ],
+          "drag": {
+           "group": "card",
+           "value": {
+            "id": 20
+           }
+          }
          }
-        ]
+        ],
+        "drop": {
+         "group": "card",
+         "press": {
+          "action": "rows",
+          "value": {
+           "table": "trip_tasks",
+           "set": {
+            "state": "todo"
+           },
+           "where": {
+            "id": "{drag.id}"
+           }
+          }
+         }
+        }
        },
        {
         "t": "box",
-        "id": "n24",
+        "id": "n4",
         "s": {
          "display": "flex",
          "dir": "col",
@@ -28725,7 +28752,7 @@
         "c": [
          {
           "t": "text",
-          "id": "n25",
+          "id": "n5",
           "s": {
            "size": 13,
            "weight": 500,
@@ -28746,7 +28773,7 @@
          },
          {
           "t": "box",
-          "id": "n26",
+          "id": "kcard-18",
           "s": {
            "display": "flex",
            "dir": "col",
@@ -28778,7 +28805,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n27",
+            "id": "kcard-18.0",
             "s": {
              "size": 13,
              "weight": 500,
@@ -28792,7 +28819,7 @@
            },
            {
             "t": "text",
-            "id": "n28",
+            "id": "kcard-18.1",
             "s": {
              "fg": "@ink-3",
              "size": 12,
@@ -28806,7 +28833,7 @@
            },
            {
             "t": "box",
-            "id": "n29",
+            "id": "kcard-18.2",
             "s": {
              "display": "flex",
              "dir": "row",
@@ -28826,7 +28853,7 @@
             "c": [
              {
               "t": "box",
-              "id": "n30",
+              "id": "kcard-18.3",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -28877,7 +28904,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n31",
+                "id": "kcard-18.4",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -28928,7 +28955,7 @@
                },
                {
                 "t": "text",
-                "id": "n32",
+                "id": "kcard-18.5",
                 "s": {
                  "case": "cap"
                 },
@@ -28954,7 +28981,7 @@
              },
              {
               "t": "box",
-              "id": "n33",
+              "id": "kcard-18.6",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -29005,7 +29032,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n34",
+                "id": "kcard-18.7",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -29056,7 +29083,7 @@
                },
                {
                 "t": "text",
-                "id": "n35",
+                "id": "kcard-18.8",
                 "s": {
                  "case": "cap"
                 },
@@ -29082,13 +29109,34 @@
              }
             ]
            }
-          ]
+          ],
+          "drag": {
+           "group": "card",
+           "value": {
+            "id": 18
+           }
+          }
          }
-        ]
+        ],
+        "drop": {
+         "group": "card",
+         "press": {
+          "action": "rows",
+          "value": {
+           "table": "trip_tasks",
+           "set": {
+            "state": "doing"
+           },
+           "where": {
+            "id": "{drag.id}"
+           }
+          }
+         }
+        }
        },
        {
         "t": "box",
-        "id": "n36",
+        "id": "n6",
         "s": {
          "display": "flex",
          "dir": "col",
@@ -29117,7 +29165,7 @@
         "c": [
          {
           "t": "text",
-          "id": "n37",
+          "id": "n7",
           "s": {
            "size": 13,
            "weight": 500,
@@ -29138,7 +29186,7 @@
          },
          {
           "t": "box",
-          "id": "n38",
+          "id": "kcard-17",
           "s": {
            "display": "flex",
            "dir": "col",
@@ -29170,7 +29218,7 @@
           "c": [
            {
             "t": "text",
-            "id": "n39",
+            "id": "kcard-17.0",
             "s": {
              "size": 13,
              "weight": 500,
@@ -29184,7 +29232,7 @@
            },
            {
             "t": "text",
-            "id": "n40",
+            "id": "kcard-17.1",
             "s": {
              "fg": "@ink-3",
              "size": 12,
@@ -29198,7 +29246,7 @@
            },
            {
             "t": "box",
-            "id": "n41",
+            "id": "kcard-17.2",
             "s": {
              "display": "flex",
              "dir": "row",
@@ -29218,7 +29266,7 @@
             "c": [
              {
               "t": "box",
-              "id": "n42",
+              "id": "kcard-17.3",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -29269,7 +29317,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n43",
+                "id": "kcard-17.4",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -29320,7 +29368,7 @@
                },
                {
                 "t": "text",
-                "id": "n44",
+                "id": "kcard-17.5",
                 "s": {
                  "case": "cap"
                 },
@@ -29346,7 +29394,7 @@
              },
              {
               "t": "box",
-              "id": "n45",
+              "id": "kcard-17.6",
               "s": {
                "dir": "row",
                "display": "flex",
@@ -29397,7 +29445,7 @@
               "c": [
                {
                 "t": "icon",
-                "id": "n46",
+                "id": "kcard-17.7",
                 "name": "arrow-right",
                 "ops": [
                  {
@@ -29448,7 +29496,7 @@
                },
                {
                 "t": "text",
-                "id": "n47",
+                "id": "kcard-17.8",
                 "s": {
                  "case": "cap"
                 },
@@ -29474,9 +29522,30 @@
              }
             ]
            }
-          ]
+          ],
+          "drag": {
+           "group": "card",
+           "value": {
+            "id": 17
+           }
+          }
          }
-        ]
+        ],
+        "drop": {
+         "group": "card",
+         "press": {
+          "action": "rows",
+          "value": {
+           "table": "trip_tasks",
+           "set": {
+            "state": "done"
+           },
+           "where": {
+            "id": "{drag.id}"
+           }
+          }
+         }
+        }
        }
       ]
      }
@@ -67902,7 +67971,7 @@
     "phase": "idle",
     "round": 1,
     "ends": 0,
-    "now": 1796342615192,
+    "now": 1796343300998,
     "plan": false
    }
   }
@@ -79909,6 +79978,2213 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"0.5.9 release\">\n  <Timeline items={[\n    {\"time\": \"09:10\", \"title\": \"Branch cut\", \"state\": \"done\"},\n    {\"time\": \"11:42\", \"title\": \"CI green on all three\", \"text\": \"Windows took 14 min\", \"state\": \"done\"},\n    {\"time\": \"13:05\", \"title\": \"Signed and notarised\", \"state\": \"done\"},\n    {\"time\": \"now\", \"title\": \"Waiting for Elliot to tag\", \"state\": \"going\"},\n    {\"time\": \"later\", \"title\": \"Site and changelog\", \"state\": \"waiting\"}\n  ]} />\n</view>\n"
+  }
+ },
+ {
+  "name": "todo-sort",
+  "view": {
+   "v": 2,
+   "title": "Before we go",
+   "width": "fill",
+   "actions": [],
+   "logic": true,
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Before we go\">\n<script>\n  export const state = {\n    todos: [\n      { id: \"cabin\", text: \"Book the cabin\", done: true },\n      { id: \"food\", text: \"Buy groceries\", done: false },\n      { id: \"car\", text: \"Pack the car\", done: false },\n      { id: \"weather\", text: \"Check the weather\", done: false },\n      { id: \"tank\", text: \"Fill up the tank\", done: false },\n    ],\n  }\n\n  const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1))\n\n  export default function View() {\n    return (\n      <col class=\"gap-3 p-4 rounded-card bg-raised\">\n        <h3>Before we go</h3>\n        <col sortable onSort={(s) => move(state.todos, s.from, s.to)} class=\"gap-1\">\n          {state.todos.map((t, i) => (\n            <row key={t.id} class=\"layout h-10 gap-2.5 px-2.5 items-center rounded-lg bg-bg border border-line\">\n              <text class=\"w-3.5 text-xs text-ink-3 tabular-nums\">{i + 1}</text>\n              <input type=\"checkbox\" value={t.done} onChange={(v) => (t.done = v)} aria-label={t.text} />\n              <text class={`flex-1 min-w-0 truncate ${t.done ? \"text-ink-3 line-through\" : \"\"}`}>{t.text}</text>\n              <icon name=\"grip-vertical\" size=\"14\" class=\"text-ink-3\" />\n            </row>\n          ))}\n        </col>\n      </col>\n    )\n  }\n</script>\n</view>\n",
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        16,
+        16,
+        16,
+        16
+       ],
+       "r": [
+        10,
+        10,
+        10,
+        10
+       ],
+       "bg": "@raised"
+      },
+      "c": [
+       {
+        "t": "text",
+        "id": "n2",
+        "s": {
+         "size": 18,
+         "weight": 600,
+         "lh": 1.375
+        },
+        "runs": [
+         {
+          "text": "Before we go"
+         }
+        ],
+        "heading": 3
+       },
+       {
+        "t": "box",
+        "id": "n3",
+        "s": {
+         "display": "flex",
+         "dir": "col",
+         "gap": [
+          4,
+          4
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "kcabin",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "h": 40,
+           "gap": [
+            10,
+            10
+           ],
+           "p": [
+            0,
+            10,
+            0,
+            10
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bc": "@line",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "layout"
+            ],
+            "ms": 300,
+            "ease": "spring",
+            "delay": 0
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "kcabin.0",
+            "s": {
+             "w": 14,
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "1"
+             }
+            ]
+           },
+           {
+            "t": "input",
+            "id": "kcabin.1",
+            "s": {},
+            "kind": "checkbox",
+            "value": true,
+            "on": "h0",
+            "label": "Book the cabin"
+           },
+           {
+            "t": "text",
+            "id": "kcabin.2",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "overflow": "hidden",
+             "fg": "@ink-3",
+             "deco": "strike",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Book the cabin"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "kcabin.3",
+            "s": {
+             "fg": "@ink-3"
+            },
+            "name": "grip-vertical",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                12
+               ],
+               [
+                "C",
+                10,
+                12.552,
+                9.552,
+                13,
+                9,
+                13
+               ],
+               [
+                "C",
+                8.448,
+                13,
+                8,
+                12.552,
+                8,
+                12
+               ],
+               [
+                "C",
+                8,
+                11.448,
+                8.448,
+                11,
+                9,
+                11
+               ],
+               [
+                "C",
+                9.552,
+                11,
+                10,
+                11.448,
+                10,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                5
+               ],
+               [
+                "C",
+                10,
+                5.552,
+                9.552,
+                6,
+                9,
+                6
+               ],
+               [
+                "C",
+                8.448,
+                6,
+                8,
+                5.552,
+                8,
+                5
+               ],
+               [
+                "C",
+                8,
+                4.448,
+                8.448,
+                4,
+                9,
+                4
+               ],
+               [
+                "C",
+                9.552,
+                4,
+                10,
+                4.448,
+                10,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                19
+               ],
+               [
+                "C",
+                10,
+                19.552,
+                9.552,
+                20,
+                9,
+                20
+               ],
+               [
+                "C",
+                8.448,
+                20,
+                8,
+                19.552,
+                8,
+                19
+               ],
+               [
+                "C",
+                8,
+                18.448,
+                8.448,
+                18,
+                9,
+                18
+               ],
+               [
+                "C",
+                9.552,
+                18,
+                10,
+                18.448,
+                10,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                12
+               ],
+               [
+                "C",
+                16,
+                12.552,
+                15.552,
+                13,
+                15,
+                13
+               ],
+               [
+                "C",
+                14.448,
+                13,
+                14,
+                12.552,
+                14,
+                12
+               ],
+               [
+                "C",
+                14,
+                11.448,
+                14.448,
+                11,
+                15,
+                11
+               ],
+               [
+                "C",
+                15.552,
+                11,
+                16,
+                11.448,
+                16,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                5
+               ],
+               [
+                "C",
+                16,
+                5.552,
+                15.552,
+                6,
+                15,
+                6
+               ],
+               [
+                "C",
+                14.448,
+                6,
+                14,
+                5.552,
+                14,
+                5
+               ],
+               [
+                "C",
+                14,
+                4.448,
+                14.448,
+                4,
+                15,
+                4
+               ],
+               [
+                "C",
+                15.552,
+                4,
+                16,
+                4.448,
+                16,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "C",
+                16,
+                19.552,
+                15.552,
+                20,
+                15,
+                20
+               ],
+               [
+                "C",
+                14.448,
+                20,
+                14,
+                19.552,
+                14,
+                19
+               ],
+               [
+                "C",
+                14,
+                18.448,
+                14.448,
+                18,
+                15,
+                18
+               ],
+               [
+                "C",
+                15.552,
+                18,
+                16,
+                18.448,
+                16,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "kfood",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "h": 40,
+           "gap": [
+            10,
+            10
+           ],
+           "p": [
+            0,
+            10,
+            0,
+            10
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bc": "@line",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "layout"
+            ],
+            "ms": 300,
+            "ease": "spring",
+            "delay": 0
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "kfood.0",
+            "s": {
+             "w": 14,
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "2"
+             }
+            ]
+           },
+           {
+            "t": "input",
+            "id": "kfood.1",
+            "s": {},
+            "kind": "checkbox",
+            "value": false,
+            "on": "h1",
+            "label": "Buy groceries"
+           },
+           {
+            "t": "text",
+            "id": "kfood.2",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Buy groceries"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "kfood.3",
+            "s": {
+             "fg": "@ink-3"
+            },
+            "name": "grip-vertical",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                12
+               ],
+               [
+                "C",
+                10,
+                12.552,
+                9.552,
+                13,
+                9,
+                13
+               ],
+               [
+                "C",
+                8.448,
+                13,
+                8,
+                12.552,
+                8,
+                12
+               ],
+               [
+                "C",
+                8,
+                11.448,
+                8.448,
+                11,
+                9,
+                11
+               ],
+               [
+                "C",
+                9.552,
+                11,
+                10,
+                11.448,
+                10,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                5
+               ],
+               [
+                "C",
+                10,
+                5.552,
+                9.552,
+                6,
+                9,
+                6
+               ],
+               [
+                "C",
+                8.448,
+                6,
+                8,
+                5.552,
+                8,
+                5
+               ],
+               [
+                "C",
+                8,
+                4.448,
+                8.448,
+                4,
+                9,
+                4
+               ],
+               [
+                "C",
+                9.552,
+                4,
+                10,
+                4.448,
+                10,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                19
+               ],
+               [
+                "C",
+                10,
+                19.552,
+                9.552,
+                20,
+                9,
+                20
+               ],
+               [
+                "C",
+                8.448,
+                20,
+                8,
+                19.552,
+                8,
+                19
+               ],
+               [
+                "C",
+                8,
+                18.448,
+                8.448,
+                18,
+                9,
+                18
+               ],
+               [
+                "C",
+                9.552,
+                18,
+                10,
+                18.448,
+                10,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                12
+               ],
+               [
+                "C",
+                16,
+                12.552,
+                15.552,
+                13,
+                15,
+                13
+               ],
+               [
+                "C",
+                14.448,
+                13,
+                14,
+                12.552,
+                14,
+                12
+               ],
+               [
+                "C",
+                14,
+                11.448,
+                14.448,
+                11,
+                15,
+                11
+               ],
+               [
+                "C",
+                15.552,
+                11,
+                16,
+                11.448,
+                16,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                5
+               ],
+               [
+                "C",
+                16,
+                5.552,
+                15.552,
+                6,
+                15,
+                6
+               ],
+               [
+                "C",
+                14.448,
+                6,
+                14,
+                5.552,
+                14,
+                5
+               ],
+               [
+                "C",
+                14,
+                4.448,
+                14.448,
+                4,
+                15,
+                4
+               ],
+               [
+                "C",
+                15.552,
+                4,
+                16,
+                4.448,
+                16,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "C",
+                16,
+                19.552,
+                15.552,
+                20,
+                15,
+                20
+               ],
+               [
+                "C",
+                14.448,
+                20,
+                14,
+                19.552,
+                14,
+                19
+               ],
+               [
+                "C",
+                14,
+                18.448,
+                14.448,
+                18,
+                15,
+                18
+               ],
+               [
+                "C",
+                15.552,
+                18,
+                16,
+                18.448,
+                16,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "kcar",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "h": 40,
+           "gap": [
+            10,
+            10
+           ],
+           "p": [
+            0,
+            10,
+            0,
+            10
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bc": "@line",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "layout"
+            ],
+            "ms": 300,
+            "ease": "spring",
+            "delay": 0
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "kcar.0",
+            "s": {
+             "w": 14,
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "3"
+             }
+            ]
+           },
+           {
+            "t": "input",
+            "id": "kcar.1",
+            "s": {},
+            "kind": "checkbox",
+            "value": false,
+            "on": "h2",
+            "label": "Pack the car"
+           },
+           {
+            "t": "text",
+            "id": "kcar.2",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Pack the car"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "kcar.3",
+            "s": {
+             "fg": "@ink-3"
+            },
+            "name": "grip-vertical",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                12
+               ],
+               [
+                "C",
+                10,
+                12.552,
+                9.552,
+                13,
+                9,
+                13
+               ],
+               [
+                "C",
+                8.448,
+                13,
+                8,
+                12.552,
+                8,
+                12
+               ],
+               [
+                "C",
+                8,
+                11.448,
+                8.448,
+                11,
+                9,
+                11
+               ],
+               [
+                "C",
+                9.552,
+                11,
+                10,
+                11.448,
+                10,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                5
+               ],
+               [
+                "C",
+                10,
+                5.552,
+                9.552,
+                6,
+                9,
+                6
+               ],
+               [
+                "C",
+                8.448,
+                6,
+                8,
+                5.552,
+                8,
+                5
+               ],
+               [
+                "C",
+                8,
+                4.448,
+                8.448,
+                4,
+                9,
+                4
+               ],
+               [
+                "C",
+                9.552,
+                4,
+                10,
+                4.448,
+                10,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                19
+               ],
+               [
+                "C",
+                10,
+                19.552,
+                9.552,
+                20,
+                9,
+                20
+               ],
+               [
+                "C",
+                8.448,
+                20,
+                8,
+                19.552,
+                8,
+                19
+               ],
+               [
+                "C",
+                8,
+                18.448,
+                8.448,
+                18,
+                9,
+                18
+               ],
+               [
+                "C",
+                9.552,
+                18,
+                10,
+                18.448,
+                10,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                12
+               ],
+               [
+                "C",
+                16,
+                12.552,
+                15.552,
+                13,
+                15,
+                13
+               ],
+               [
+                "C",
+                14.448,
+                13,
+                14,
+                12.552,
+                14,
+                12
+               ],
+               [
+                "C",
+                14,
+                11.448,
+                14.448,
+                11,
+                15,
+                11
+               ],
+               [
+                "C",
+                15.552,
+                11,
+                16,
+                11.448,
+                16,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                5
+               ],
+               [
+                "C",
+                16,
+                5.552,
+                15.552,
+                6,
+                15,
+                6
+               ],
+               [
+                "C",
+                14.448,
+                6,
+                14,
+                5.552,
+                14,
+                5
+               ],
+               [
+                "C",
+                14,
+                4.448,
+                14.448,
+                4,
+                15,
+                4
+               ],
+               [
+                "C",
+                15.552,
+                4,
+                16,
+                4.448,
+                16,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "C",
+                16,
+                19.552,
+                15.552,
+                20,
+                15,
+                20
+               ],
+               [
+                "C",
+                14.448,
+                20,
+                14,
+                19.552,
+                14,
+                19
+               ],
+               [
+                "C",
+                14,
+                18.448,
+                14.448,
+                18,
+                15,
+                18
+               ],
+               [
+                "C",
+                15.552,
+                18,
+                16,
+                18.448,
+                16,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "kweather",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "h": 40,
+           "gap": [
+            10,
+            10
+           ],
+           "p": [
+            0,
+            10,
+            0,
+            10
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bc": "@line",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "layout"
+            ],
+            "ms": 300,
+            "ease": "spring",
+            "delay": 0
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "kweather.0",
+            "s": {
+             "w": 14,
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "4"
+             }
+            ]
+           },
+           {
+            "t": "input",
+            "id": "kweather.1",
+            "s": {},
+            "kind": "checkbox",
+            "value": false,
+            "on": "h3",
+            "label": "Check the weather"
+           },
+           {
+            "t": "text",
+            "id": "kweather.2",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Check the weather"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "kweather.3",
+            "s": {
+             "fg": "@ink-3"
+            },
+            "name": "grip-vertical",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                12
+               ],
+               [
+                "C",
+                10,
+                12.552,
+                9.552,
+                13,
+                9,
+                13
+               ],
+               [
+                "C",
+                8.448,
+                13,
+                8,
+                12.552,
+                8,
+                12
+               ],
+               [
+                "C",
+                8,
+                11.448,
+                8.448,
+                11,
+                9,
+                11
+               ],
+               [
+                "C",
+                9.552,
+                11,
+                10,
+                11.448,
+                10,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                5
+               ],
+               [
+                "C",
+                10,
+                5.552,
+                9.552,
+                6,
+                9,
+                6
+               ],
+               [
+                "C",
+                8.448,
+                6,
+                8,
+                5.552,
+                8,
+                5
+               ],
+               [
+                "C",
+                8,
+                4.448,
+                8.448,
+                4,
+                9,
+                4
+               ],
+               [
+                "C",
+                9.552,
+                4,
+                10,
+                4.448,
+                10,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                19
+               ],
+               [
+                "C",
+                10,
+                19.552,
+                9.552,
+                20,
+                9,
+                20
+               ],
+               [
+                "C",
+                8.448,
+                20,
+                8,
+                19.552,
+                8,
+                19
+               ],
+               [
+                "C",
+                8,
+                18.448,
+                8.448,
+                18,
+                9,
+                18
+               ],
+               [
+                "C",
+                9.552,
+                18,
+                10,
+                18.448,
+                10,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                12
+               ],
+               [
+                "C",
+                16,
+                12.552,
+                15.552,
+                13,
+                15,
+                13
+               ],
+               [
+                "C",
+                14.448,
+                13,
+                14,
+                12.552,
+                14,
+                12
+               ],
+               [
+                "C",
+                14,
+                11.448,
+                14.448,
+                11,
+                15,
+                11
+               ],
+               [
+                "C",
+                15.552,
+                11,
+                16,
+                11.448,
+                16,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                5
+               ],
+               [
+                "C",
+                16,
+                5.552,
+                15.552,
+                6,
+                15,
+                6
+               ],
+               [
+                "C",
+                14.448,
+                6,
+                14,
+                5.552,
+                14,
+                5
+               ],
+               [
+                "C",
+                14,
+                4.448,
+                14.448,
+                4,
+                15,
+                4
+               ],
+               [
+                "C",
+                15.552,
+                4,
+                16,
+                4.448,
+                16,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "C",
+                16,
+                19.552,
+                15.552,
+                20,
+                15,
+                20
+               ],
+               [
+                "C",
+                14.448,
+                20,
+                14,
+                19.552,
+                14,
+                19
+               ],
+               [
+                "C",
+                14,
+                18.448,
+                14.448,
+                18,
+                15,
+                18
+               ],
+               [
+                "C",
+                15.552,
+                18,
+                16,
+                18.448,
+                16,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "ktank",
+          "s": {
+           "display": "flex",
+           "dir": "row",
+           "align": "center",
+           "h": 40,
+           "gap": [
+            10,
+            10
+           ],
+           "p": [
+            0,
+            10,
+            0,
+            10
+           ],
+           "bw": [
+            1,
+            1,
+            1,
+            1
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bc": "@line",
+           "bg": "@bg",
+           "tr": {
+            "props": [
+             "layout"
+            ],
+            "ms": 300,
+            "ease": "spring",
+            "delay": 0
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "ktank.0",
+            "s": {
+             "w": 14,
+             "fg": "@ink-3",
+             "size": 12,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "runs": [
+             {
+              "text": "5"
+             }
+            ]
+           },
+           {
+            "t": "input",
+            "id": "ktank.1",
+            "s": {},
+            "kind": "checkbox",
+            "value": false,
+            "on": "h4",
+            "label": "Fill up the tank"
+           },
+           {
+            "t": "text",
+            "id": "ktank.2",
+            "s": {
+             "grow": 1,
+             "shrink": 1,
+             "basis": 0,
+             "minw": 0,
+             "overflow": "hidden",
+             "clamp": 1,
+             "ws": "nowrap"
+            },
+            "runs": [
+             {
+              "text": "Fill up the tank"
+             }
+            ]
+           },
+           {
+            "t": "icon",
+            "id": "ktank.3",
+            "s": {
+             "fg": "@ink-3"
+            },
+            "name": "grip-vertical",
+            "ops": [
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                12
+               ],
+               [
+                "C",
+                10,
+                12.552,
+                9.552,
+                13,
+                9,
+                13
+               ],
+               [
+                "C",
+                8.448,
+                13,
+                8,
+                12.552,
+                8,
+                12
+               ],
+               [
+                "C",
+                8,
+                11.448,
+                8.448,
+                11,
+                9,
+                11
+               ],
+               [
+                "C",
+                9.552,
+                11,
+                10,
+                11.448,
+                10,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                5
+               ],
+               [
+                "C",
+                10,
+                5.552,
+                9.552,
+                6,
+                9,
+                6
+               ],
+               [
+                "C",
+                8.448,
+                6,
+                8,
+                5.552,
+                8,
+                5
+               ],
+               [
+                "C",
+                8,
+                4.448,
+                8.448,
+                4,
+                9,
+                4
+               ],
+               [
+                "C",
+                9.552,
+                4,
+                10,
+                4.448,
+                10,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                10,
+                19
+               ],
+               [
+                "C",
+                10,
+                19.552,
+                9.552,
+                20,
+                9,
+                20
+               ],
+               [
+                "C",
+                8.448,
+                20,
+                8,
+                19.552,
+                8,
+                19
+               ],
+               [
+                "C",
+                8,
+                18.448,
+                8.448,
+                18,
+                9,
+                18
+               ],
+               [
+                "C",
+                9.552,
+                18,
+                10,
+                18.448,
+                10,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                12
+               ],
+               [
+                "C",
+                16,
+                12.552,
+                15.552,
+                13,
+                15,
+                13
+               ],
+               [
+                "C",
+                14.448,
+                13,
+                14,
+                12.552,
+                14,
+                12
+               ],
+               [
+                "C",
+                14,
+                11.448,
+                14.448,
+                11,
+                15,
+                11
+               ],
+               [
+                "C",
+                15.552,
+                11,
+                16,
+                11.448,
+                16,
+                12
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                5
+               ],
+               [
+                "C",
+                16,
+                5.552,
+                15.552,
+                6,
+                15,
+                6
+               ],
+               [
+                "C",
+                14.448,
+                6,
+                14,
+                5.552,
+                14,
+                5
+               ],
+               [
+                "C",
+                14,
+                4.448,
+                14.448,
+                4,
+                15,
+                4
+               ],
+               [
+                "C",
+                15.552,
+                4,
+                16,
+                4.448,
+                16,
+                5
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             },
+             {
+              "op": "path",
+              "d": [
+               [
+                "M",
+                16,
+                19
+               ],
+               [
+                "C",
+                16,
+                19.552,
+                15.552,
+                20,
+                15,
+                20
+               ],
+               [
+                "C",
+                14.448,
+                20,
+                14,
+                19.552,
+                14,
+                19
+               ],
+               [
+                "C",
+                14,
+                18.448,
+                14.448,
+                18,
+                15,
+                18
+               ],
+               [
+                "C",
+                15.552,
+                18,
+                16,
+                18.448,
+                16,
+                19
+               ],
+               [
+                "Z"
+               ]
+              ],
+              "stroke": "current",
+              "sw": 2,
+              "cap": "round",
+              "join": "round"
+             }
+            ],
+            "size": 14
+           }
+          ]
+         }
+        ],
+        "sort": {
+         "on": "h5",
+         "keys": [
+          "cabin",
+          "food",
+          "car",
+          "weather",
+          "tank"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "state": {
+    "todos": [
+     {
+      "id": "cabin",
+      "text": "Book the cabin",
+      "done": true
+     },
+     {
+      "id": "food",
+      "text": "Buy groceries",
+      "done": false
+     },
+     {
+      "id": "car",
+      "text": "Pack the car",
+      "done": false
+     },
+     {
+      "id": "weather",
+      "text": "Check the weather",
+      "done": false
+     },
+     {
+      "id": "tank",
+      "text": "Fill up the tank",
+      "done": false
+     }
+    ]
+   }
   }
  },
  {

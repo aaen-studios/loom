@@ -37,6 +37,7 @@ use crate::app::Palette;
 use gpui_kit::assets::IconName as Ico;
 
 mod colour;
+mod drag;
 mod menus;
 mod sheet;
 
@@ -448,6 +449,8 @@ pub struct Ui {
     /// Each moving drawing as it was drawn last, by node: the ops it came from, whether
     /// it had settled, and what it was.
     frames: HashMap<String, (usize, bool, Arc<Vec<Op>>)>,
+    /// What's being dragged in it, and what's kept while it is (docs/weft-ir.md, "Dragging").
+    drags: drag::State,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -890,6 +893,10 @@ struct Draw {
     errors: HashMap<String, String>,
     /// What's open of its menus as it's drawn.
     menus: menus::State,
+    /// What lifts in it, by node, and where each node that drags or takes a drop is,
+    /// as drawn last.
+    grabs: Rc<HashMap<String, drag::Grab>>,
+    spots: Rc<drag::Spots>,
 }
 
 impl RenderOnce for WeftView {
@@ -980,6 +987,8 @@ impl RenderOnce for WeftView {
             u.menus.has_right = has_right;
             u.menus.clone()
         });
+        // What drags in it, and where each is (docs/weft-ir.md, "Dragging").
+        let (grabs, spots) = drag::ready(&ui, &self.view.tree, cx);
         let origin: Rc<Cell<Option<Point<Pixels>>>> = Rc::default();
         // Its players: outside a message they go by the view's own key, and it's on
         // screen while it's drawn.
@@ -1009,6 +1018,8 @@ impl RenderOnce for WeftView {
             drawn_media: RefCell::default(),
             errors,
             menus,
+            grabs: Rc::new(grabs),
+            spots,
         };
         let ctx = Ctx {
             fg: theme.p.ink,
@@ -1024,6 +1035,9 @@ impl RenderOnce for WeftView {
         ui.update(cx, |u, _| u.pics_drawn.clear());
         let root = d.node(&self.view.tree, &ctx, window, cx);
         let ghosts = d.ghosts(&ctx, window, cx);
+        // What's lifted, over everything, and what follows the pointer while it is.
+        let lifted = d.lifted(&ctx, window, cx);
+        let watch = d.drag_watch(cx);
         players::keep(&d.media, &d.drawn_media.borrow(), window);
         if d.moving.get() {
             window.request_animation_frame();
@@ -1069,6 +1083,8 @@ impl RenderOnce for WeftView {
             .child(root)
             // What's leaving is drawn over the rest, where it was.
             .children(ghosts)
+            .children(lifted)
+            .children(watch)
             .when_some(self.view.stopped.clone(), |d, why| {
                 d.child(stopped_line(theme.p, why))
             })
@@ -1210,6 +1226,9 @@ fn ghostly(n: &Node) -> Node {
     g.tip = None;
     g.burst = None;
     g.menu = None;
+    g.sort = None;
+    g.drag = None;
+    g.takes = None;
     g.c = g.c.iter().map(ghostly).collect();
     g
 }
@@ -1748,6 +1767,8 @@ impl Draw {
             drawn_media: RefCell::default(),
             errors: self.errors.clone(),
             menus: self.menus.clone(),
+            grabs: self.grabs.clone(),
+            spots: self.spots.clone(),
         }
     }
 
@@ -1785,6 +1806,7 @@ impl Draw {
     fn look(&self, n: &Node, ctx: &Ctx, cx: &mut App) -> Box<Look> {
         let (mut base, mut states) = self.styles(n);
         let follow = self.motion(n, &mut base, &mut states, ctx, cx);
+        self.drag_look(n, &mut base, ctx, cx);
         let fg = base
             .fg
             .as_ref()
@@ -2355,7 +2377,9 @@ impl Draw {
                 }
             }
         }
-        let kids = self.children(&n.c, &l.inner, window, cx);
+        // A sortable's children in the order a let-go left them, while that shows.
+        let ordered = self.drag_order(n, cx);
+        let kids = self.children(ordered.as_deref().unwrap_or(&n.c), &l.inner, window, cx);
         let mut d = self.start(&l);
         // First, so it's under them, and outside the rows and cells a grid lays out.
         if let Some(bg) = l.base.bg.clone().filter(Paint::rich) {
@@ -6596,6 +6620,15 @@ impl Draw {
             .map(str::to_string);
         let input = n.ptr.is_some() || n.keys.is_some() || n.burst.is_some();
         let files = files_spec(&self.key, n, ctx.form.is_some());
+        // A node that drags, a sortable's child or a box that takes a group knows where it is.
+        let dragged = self.drag_spot(n);
+        // A field in a view where things drag keeps its press, as typing or picking in
+        // it isn't lifting what it's in.
+        let field = !self.grabs.is_empty()
+            && matches!(
+                n.kind,
+                Kind::Input { .. } | Kind::Select { .. } | Kind::Toggle { .. }
+            );
         if n.press.is_none()
             && n.fx.is_none()
             && n.tip.is_none()
@@ -6606,8 +6639,13 @@ impl Draw {
             && !input
             && files.is_none()
             && group_followed.is_none()
+            && dragged.is_none()
+            && !field
         {
             return d.into_any_element();
+        }
+        if let Some(measure) = dragged {
+            d = d.child(measure);
         }
         // A node with pointer handlers knows where it is, for where the pointer is on it.
         let spot: Rc<std::cell::Cell<Bounds<Pixels>>> = Rc::default();
@@ -6615,6 +6653,11 @@ impl Draw {
             d = d.child(self.spotted(n, ptr.clone(), spot.clone()));
         }
         let mut s = d.id(ElementId::Name(format!("{}-{}", self.key, n.id).into()));
+        // A press on it that moves lifts it.
+        s = self.grabbing(s, n);
+        if field {
+            s = s.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        }
         // Its own sound, as the press lands, here (`fx.sound`).
         if let (Some(sound), Some(key)) = (n.fx.clone(), self.sound.clone()) {
             s = s

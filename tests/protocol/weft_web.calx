@@ -87,8 +87,8 @@ impl Tab {
 // 20 ms later with a new tree, whole or as a frame (window.useFrame), and a
 // chart's tip checks.
 const PAGE: str = ##"
-<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d{width:340px;padding:16px}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><script>
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d,#s{width:340px;padding:16px}#s{position:fixed;right:0;top:0;background:#fff}</style>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><div id="s"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -154,6 +154,16 @@ window.players = (id, sound) => weft.render({ id, rev: 1, tree: { t: "box", id: 
 window.shown = () => [[...document.querySelectorAll("#p button")].map((b) => b.getAttribute("aria-label")).join(","),
   [...document.querySelectorAll("#p span")].map((s) => s.textContent).join(","),
   document.querySelector("#p video").muted, [...new Set(window.fetched)].sort().join(",")].join("|");
+// A sortable of three rows, a drop of the group "card", and a card that drags to it; what
+// each let-go sends in window.dragSent.
+window.dragSent = [];
+window.sorted = () => weft.render({ id: "view_s", rev: 1, tree: { t: "box", id: "n0", s: { dir: "col", gap: [8, 8] }, c: [
+  { t: "box", id: "n1", sort: { on: "h0" }, s: { dir: "col", gap: [4, 4] }, c: ["a", "b", "c"].map((r) => ({ t: "box", id: "k" + r, s: { h: 30 }, c: [{ t: "text", id: "k" + r + ".0", runs: [{ text: r }] }] })) },
+  { t: "box", id: "n2", s: { h: 60 }, drop: { group: "card", press: { action: "rows", value: {} } }, c: [] },
+  { t: "box", id: "n3", s: { h: 30 }, drag: { group: "card", value: { id: 4 } }, c: [{ t: "text", id: "n4", runs: [{ text: "card" }] }] } ] } },
+  document.getElementById("s"), { onPress(press, value, id) { window.dragSent.push([press, value, id]); return true; } });
+window.middleOf = (id, dy) => { const r = document.querySelector(`#s [data-weft="${id}"]`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + (dy || 0)]; };
+window.dragNow = () => JSON.stringify({ lifted: !!document.querySelector("#s [data-weft-lifted]"), b: document.querySelector('#s [data-weft="kb"]').style.transform, lit: document.querySelector('#s [data-weft="n2"]').hasAttribute("data-weft-lit"), faded: document.querySelector('#s [data-weft="n3"]').style.opacity });
 </script></body></html>
 "##
 
@@ -247,6 +257,36 @@ fn run(tab: mut Tab) ! Error {
     let silent = Json.Str(String("Play,Unmute,Full screen,Play|0:00 / 0:00,0:00 / 0:00|true|video-file"))
     if quiet != silent { eprintln("it said: {quiet}") }
     try check(quiet == silent, "where nothing sounds, a sound's file isn't fetched and its play starts nothing; a video's is")
+
+    // --- A sortable's row dragged to the end, and a card dragged onto a drop (LOO-664) ---
+    _ = try tab.eval(String("sorted() || true"))
+    try tab.mouse("moved", String("middleOf('ka')"))
+    try tab.mouse("pressed", String("middleOf('ka')"))
+    for dy in ["4", "20", "40", "60", "74"] {
+        try tab.mouse("moved", "middleOf('ka', {dy})")
+        wait_ms(30)
+    }
+    let mid_sort = try tab.eval(String("dragNow()"))
+    try see("{mid_sort}".contains(#"\"lifted\":true"#) and "{mid_sort}".contains("translateY(-34px)"), "a sortable's row lifts and the rows it passes ease aside: {mid_sort}")
+    try tab.mouse("released", String("middleOf('ka', 74)"))
+    wait_ms(300)
+    let sort_sent = try tab.eval(String("JSON.stringify(window.dragSent)"))
+    try see("{sort_sent}" == #""[[{\"handler\":\"h0\"},{\"from\":0,\"to\":2},\"n1\"]]""#, "let go, it sends its new place once: {sort_sent}")
+    let reordered = try tab.eval(String(##"[...document.querySelectorAll('#s [data-weft="n1"] > [data-weft]')].map((e) => e.textContent).join("")"##))
+    try see(reordered == Json.Str(String("bca")), "and shows the new order until the view comes back: {reordered}")
+    _ = try tab.eval(String("(window.dragSent = []) && sorted() || true"))
+    try tab.mouse("moved", String("middleOf('n3')"))
+    try tab.mouse("pressed", String("middleOf('n3')"))
+    for step in ["-10", "-30", "-50", "-62"] {
+        try tab.mouse("moved", "middleOf('n3', {step})")
+        wait_ms(30)
+    }
+    let over = try tab.eval(String("dragNow()"))
+    try see("{over}".contains(#"\"lit\":true"#) and "{over}".contains(#"\"faded\":\"0.35\""#), "a card over a drop of its group lights it, faded where it was: {over}")
+    try tab.mouse("released", String("middleOf('n3', -62)"))
+    wait_ms(300)
+    let drop_sent = try tab.eval(String("JSON.stringify(window.dragSent)"))
+    try see("{drop_sent}" == #""[[{\"action\":\"rows\"},{\"drag\":\"n3\"},\"n2\"]]""#, "let go there, it sends the drop's action with the card's id: {drop_sent}")
 
     // --- A bar across's tip, on a phone's narrow chart ---
     let b = build(String(CHART), Json.Null, Json.Null)

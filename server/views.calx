@@ -1522,6 +1522,126 @@ pub fn edit_heard(tree: Json, node: String, value: Json) -> Json? {
     return some(Obj.new().j("row", at(edit, "row")).s("field", field).j("value", value).done())
 }
 
+// --- Dragging (docs/weft-spec.md, "Dragging") ---
+
+// A sortable box's children as an app sent them moved: `{from, to}`, each a
+// place among them. The box's `sort`, and the two places; or why not.
+pub fn sort_asked(tree: Json, node: String, value: Json) -> (Json, usize, usize, String) {
+    let n = node_in(tree, node) else return (Json.Null, 0, 0, String("There's no such sortable in the view."))
+    let sort = at(n.copy(), "sort")
+    if sort == Json.Null { return (Json.Null, 0, 0, String("That isn't a sortable box.")) }
+    let count = if let Json.Array(kids) = at(n, "c") { kids.len() } else { 0usize }
+    let from = int_at(value.copy(), "from") ?? -1
+    let to = int_at(value, "to") ?? -1
+    if from < 0 or to < 0 or from >= i64.wrap(u64(count)) or to >= i64.wrap(u64(count)) { return (Json.Null, 0, 0, "A sort goes as \{from, to\}, each a place from 0 to {count} less one.") }
+    return (sort, usize.wrap(u64.wrap(from)), usize.wrap(u64.wrap(to)), String())
+}
+
+// `list` with what's at `from` taken out and put at `to`.
+pub fn reordered(list: List<Json>, from: usize, to: usize) -> List<Json> {
+    var out = list.copy()
+    if from >= out.len() or to >= out.len() { return out }
+    let x = out.remove(from)
+    out.insert(to, x)
+    return out
+}
+
+// The node `id` in `tree` that's dragged, and its `drag`, `{group, value}`.
+fn dragged(tree: Json, id: String) -> Json? {
+    let n = node_in(tree, id) else return none
+    let d = at(n, "drag")
+    return if d == Json.Null { none } else { some(d) }
+}
+
+// What's dropped on the drop box `node` (`value`, `{drag}`, the dragged node's
+// id, as an app sends it): the drop's `drop` and the dragged one's value; or
+// why it can't be dropped there.
+pub fn drop_asked(tree: Json, node: String, value: Json) -> (Json, Json, String) {
+    let n = node_in(tree.copy(), node) else return (Json.Null, Json.Null, String("There's no such drop in the view."))
+    let drop = at(n, "drop")
+    let group = str_at(drop.copy(), "group") else return (Json.Null, Json.Null, String("That box doesn't take what's dragged."))
+    let from = str_at(value, "drag") else return (Json.Null, Json.Null, String("A drop goes as \{drag\}, the dragged node's id."))
+    let d = dragged(tree, from.copy()) else return (Json.Null, Json.Null, "There's no {from} that drags in the view.")
+    if str_at(d.copy(), "group") != some(group.copy()) { return (Json.Null, Json.Null, "{from} isn't dropped on a {group}.") }
+    return (drop, at(d, "value"), String())
+}
+
+// What a sortable's onSort or a drop's onDrop hears (`node`, `handler`, and the
+// `value` an app sent): `{from, to, key?}`, the moved child's key where it has
+// one; or the dragged node's value. None for any other handler, and why for one
+// that isn't right.
+pub fn drag_heard(tree: Json, node: String, handler: String, value: Json) -> (Json?, String) {
+    let n = node_in(tree.copy(), node.copy()) else return (none, String())
+    if str_at(at(n.copy(), "sort"), "on") == some(handler.copy()) {
+        let (sort, from, to, why) = sort_asked(tree, node, value)
+        if why.len() > 0 { return (none, why) }
+        var heard = Obj.new().i("from", i64.wrap(u64(from))).i("to", i64.wrap(u64(to)))
+        if let Json.Array(keys) = at(sort, "keys") {
+            if from < keys.len() and keys[from] != Json.Null { heard = heard.j("key", keys[from].copy()) }
+        }
+        return (some(heard.done()), String())
+    }
+    let drop = at(n, "drop")
+    if str_at(drop.copy(), "group") != none and str_at(drop, "on") == some(handler.copy()) {
+        let (_, v, why) = drop_asked(tree, node, value)
+        if why.len() > 0 { return (none, why) }
+        return (some(v), String())
+    }
+    return (none, String())
+}
+
+// A drop's value without a script with what was dropped put in: a string that's
+// only `{drag}` or `{drag.field}` is that value itself, a number staying a
+// number, and one with it among other words has it as words, in keys too.
+pub fn drag_filled(v: Json, drag: Json) -> Json {
+    match v {
+        Json.Str(s) => {
+            if s.starts_with("\{") and s.ends_with("\}") and s[1..].find("\{") == none {
+                if let got = drag_at(s[1..s.len() - 1].copy(), drag.copy()) { return got }
+            }
+            return Json.Str(drag_words(s.copy(), drag))
+        },
+        Json.Object(m) => {
+            var out = LinkedMap<String, Json>()
+            for (k, x) in m { out.insert(drag_words(k.copy(), drag.copy()), drag_filled(x.copy(), drag.copy())) }
+            return Json.Object(out)
+        },
+        Json.Array(xs) => {
+            var out = List<Json>()
+            for x in xs { out.push(drag_filled(x.copy(), drag.copy())) }
+            return Json.Array(out)
+        },
+        other => return other.copy(),
+    }
+}
+
+// `drag` or `drag.a.b` in `drag`, or none for anything else.
+fn drag_at(expr: String, drag: Json) -> Json? {
+    let e = expr.trim().copy()
+    if e == "drag" { return some(drag.copy()) }
+    if not e.starts_with("drag.") { return none }
+    var at_now = drag.copy()
+    for part in e["drag.".len()..].split(".") { at_now = at_now.get(part.copy()) ?? Json.Null }
+    return some(at_now)
+}
+
+fn drag_words(s: String, drag: Json) -> String {
+    var out = String()
+    var rest = s.copy()
+    loop {
+        let open = rest.find("\{") else break
+        let close = rest[open..].find("\}") else break
+        out.push_str(rest[..open])
+        match drag_at(rest[open + 1..open + close].copy(), drag.copy()) {
+            some(got) => out.push_str(if let t = got.as_str() { t } else if got == Json.Null { String() } else { "{got}" }),
+            none => out.push_str(rest[open..open + close + 1]),
+        }
+        rest = rest[open + close + 1..]
+    }
+    out.push_str(rest)
+    return out
+}
+
 // What an answer locks, as `answered` keeps it.
 struct Lock {
     node: String
@@ -2273,4 +2393,24 @@ fn a_maps_places_go_in_as_they_are_found() {
     let node = at(at(p.view.copy(), "tree"), "c").at(0) ?? Json.Null
     assert(at(p.view.copy(), "rev") == Json.Int(1) and place_names(p.view.copy()).len() == 0, "{p.view}")
     assert("{at(node.copy(), "center")}" == "[60.62906,6.41092]" and "{at(node.copy(), "markers")}".contains(#""title":"Voss","color":"@accent","lat":60.62906,"lon":6.41092"#), "{node}")
+}
+
+@test
+fn dragging_hears_and_fills_what_was_dragged() {
+    let tree = parse(String(#"{"t":"box","id":"n0","c":[{"t":"box","id":"n1","sort":{"on":"h0","keys":["wool",null]},"c":[{"t":"text","id":"kwool"},{"t":"text","id":"n2"}]},{"t":"box","id":"n3","drop":{"group":"card","on":"h1"},"c":[]},{"t":"box","id":"n4","drag":{"group":"card","value":{"id":7}}},{"t":"box","id":"n5","drag":{"group":"song","value":1}}]}"#))!
+    let (moved_wool, why) = drag_heard(tree.copy(), String("n1"), String("h0"), parse(String(#"{"from":0,"to":1}"#))!)
+    assert(why.len() == 0 and "{moved_wool}" == #"some({"from":0,"to":1,"key":"wool"})"#, "{moved_wool} {why}")
+    let (_, far) = drag_heard(tree.copy(), String("n1"), String("h0"), parse(String(#"{"from":0,"to":2}"#))!)
+    assert(far.contains("from 0 to 2"), far)
+    let (got, none_why) = drag_heard(tree.copy(), String("n3"), String("h1"), parse(String(#"{"drag":"n4"}"#))!)
+    assert(none_why.len() == 0 and "{got}" == #"some({"id":7})"#, "{got}")
+    let (_, other) = drag_heard(tree.copy(), String("n3"), String("h1"), parse(String(#"{"drag":"n5"}"#))!)
+    assert(other.contains("isn't dropped on a card"), other)
+    // Any other handler hears what it was sent.
+    let (plain, _) = drag_heard(tree, String("n4"), String("h9"), Json.Null)
+    assert(plain == none)
+    let filled = drag_filled(parse(String(#"{"table":"t","set":{"state":"done","note":"moved {drag.id}"},"where":{"id":"{drag.id}"}}"#))!, parse(String(#"{"id":7}"#))!)
+    assert("{filled}" == #"{"table":"t","set":{"state":"done","note":"moved 7"},"where":{"id":7}}"#, "{filled}")
+    let order = reordered([Json.Int(3), Json.Int(5), Json.Int(8)], 2, 0)
+    assert("{Json.Array(order)}" == "[8,3,5]")
 }
