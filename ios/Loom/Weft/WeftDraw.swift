@@ -761,7 +761,12 @@ struct WPointer: ViewModifier {
             content
         } else {
             let (node, ctx) = (node, ctx)
-            let drawing: WDraw? = { if case .draw(let d) = node.kind { return d } else { return nil } }()
+            // Zoomed, its pointer values are in the part of its drawing on show.
+            let drawing: WDraw? = {
+                guard case .draw(var d) = node.kind else { return nil }
+                if let z = node.zoom { d.vb = ctx.ui.zoom(node.id, z).shown(d.vb) }
+                return d
+            }()
             let place = { (p: CGPoint, s: CGSize) in WeftInput.local(p, s, drawing: drawing) }
             let keys = { if node.keys != nil { ctx.ui.keysTo(node.id, depth: ctx.depth) } }
             let send = { (h: String, v: JSON, soon: Bool) in
@@ -955,8 +960,29 @@ struct WContent: View {
         case .text(let runs, let heading):
             WWords(runs: runs, s: s, t: ctx.text, theme: ctx.theme)
                 .accessibilityAddTraits(heading > 0 ? .isHeader : [])
+        case .img(let i) where node.zoom != nil:
+            // Zoomed, drawn bigger and moved in its box, the part on show in it. The box
+            // is the size the picture takes unzoomed.
+            let z = ctx.ui.zoom(node.id, node.zoom!)
+            WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+                .hidden()
+                .overlay {
+                    GeometryReader { g in
+                        WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+                            .frame(width: g.size.width * z.s, height: g.size.height * z.s)
+                            .offset(x: -z.x * z.s * g.size.width, y: -z.y * z.s * g.size.height)
+                    }
+                    .modifier(WZoomable(node: node, zooms: node.zoom!, vb: nil, fill: true, ui: ctx.ui))
+                }
         case .img(let i):
             WPicture(img: i, path: ctx.files[i.file], t: ctx.text)
+        case .draw(let d) where node.zoom != nil && !d.icon:
+            // Zoomed, drawn with its viewBox narrowed to the part on show.
+            let shown: WDraw = { var s = d; s.vb = ctx.ui.zoom(node.id, node.zoom!).shown(d.vb); return s }()
+            WeftLeafLayout(least: 0, flexible: true) {
+                WDrawing(d: shown, theme: ctx.theme, fg: ctx.text.fg, files: ctx.files, motion: WDrawMotion(keyframes: ctx.keyframes, ui: ctx.ui, still: ctx.still, node: node.id, persp: s.tf?.persp ?? 0))
+                    .modifier(WZoomable(node: node, zooms: node.zoom!, vb: d.vb, fill: d.fill, ui: ctx.ui))
+            }
         case .draw(let d):
             WeftLeafLayout(least: 0, flexible: true) {
                 if d.icon, let symbol = weftSymbol(d.name) {
@@ -1265,7 +1291,8 @@ struct WChartView: View {
 
     private var plot: some View {
         let hover = ui.tips[id]
-        return WChartPlot(ch: ch, theme: theme, hover: hover)
+        let band = ui.band.flatMap { $0.id == id ? ($0.from, $0.to) : nil }
+        return WChartPlot(ch: ch, theme: theme, hover: hover, band: band)
             .frame(minWidth: 40, maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
             .overlay {
                 GeometryReader { g in
@@ -1275,6 +1302,8 @@ struct WChartView: View {
                             let (fx, fy) = WPlot.fractions(ch, p, g.size)
                             let k = WPlot.tip(ch, fx, fy)
                             ui.tips[id] = k == hover ? nil : k
+                            // A chart that picks filters by what's tapped, or lets it go.
+                            if let (k, s) = WPlot.pickAt(ch, fx, fy), let a = WAct.chartPick(id, ch, k, s) { ui.act(a) }
                         }
                         .gesture(LongPressGesture(minimumDuration: 0.25).sequenced(before: DragGesture(minimumDistance: 0)).onChanged { v in
                             if case .second(true, let drag?) = v {
@@ -1282,10 +1311,43 @@ struct WChartView: View {
                                 if let k = WPlot.tip(ch, fx, fy) { ui.tips[id] = k }
                             }
                         })
+                        // A pinch across one that brushes narrows it to the part between
+                        // the fingers, shown as a band until they let go.
+                        .simultaneousGesture(
+                            MagnifyGesture()
+                                .onChanged { m in
+                                    let (mid, _) = WPlot.fractions(ch, m.startLocation, g.size)
+                                    let half = 0.5 / max(m.magnification, 1)
+                                    ui.band = (id, max(0, mid - half), min(1, mid + half))
+                                }
+                                .onEnded { m in
+                                    let held = ui.band
+                                    ui.band = nil
+                                    guard m.magnification > 1.15, let b = held, b.id == id,
+                                          let (k0, k1) = WPlot.bandTips(ch, b.from, b.to),
+                                          let a = WAct.chartBrush(id, ch, k0, k1) else { return }
+                                    ui.act(a)
+                                },
+                            including: ch.brush != nil ? .all : .subviews
+                        )
                 }
             }
             .accessibilityElement()
             .accessibilityLabel(ch.tips.map { ([$0.title] + $0.values).joined(separator: ", ") }.joined(separator: "; "))
+            // Zoomed to a range: a quiet Reset at its top right lets it go.
+            .overlay(alignment: .topTrailing) {
+                if ch.ranged, let reset = WAct.chartReset(id, ch) {
+                    Button { ui.act(reset) } label: {
+                        Text("Reset")
+                            .font(weftFont(12, 500))
+                            .foregroundStyle(P.ink2)
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(P.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
     }
 
     private func legend(vertical: Bool) -> some View {

@@ -250,6 +250,11 @@ final class WeftUi {
     var asking: (id: String, words: String)?
     /// Which of each chart's tips shows, by the chart's node.
     var tips: [String: Int] = [:]
+    /// A pinch across a chart being made, by the chart's node: the band it holds, as
+    /// fractions across its plot.
+    var band: (id: String, from: Double, to: Double)?
+    /// Each drawing's and picture's zoom, by node (WeftZoom.swift).
+    var zooms: [String: WZoom] = [:]
     /// Which node's words show over it, after a long press.
     var tip: String?
     /// What's wrong with each field the instance refused a form for (`view.invalid`), by

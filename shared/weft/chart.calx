@@ -170,6 +170,12 @@ fn day_of(text: String) -> f64? {
     return some(days)
 }
 
+// The days since 1970-01-01 of `YYYY-MM-DD` (and a time after it, or not), or
+// none: how a brush's range compares dates.
+pub fn day_number(text: String) -> f64? {
+    return day_of(text)
+}
+
 fn date_words(text: String) -> String {
     let m = usize.try_from(i64.parse(text[5..7]) ?? 1) ?? 1
     let d = i64.parse(text[8..10]) ?? 1
@@ -231,6 +237,12 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
     var node = Obj.new().s("t", String("chart")).s("id", id).s("kind", kind_ok.copy())
     let legend_given = attr_text(a.copy(), "legend")
     let grid_given = attr_text(a.copy(), "grid")
+    // Picked or brushed (`_keys`, which the builder sets), the chart says each tip's
+    // own x, as its data has it, which a press or a brush sends.
+    let keyed = a.get(String("_keys")) == some(Json.Bool(true))
+    let brushed = a.get(String("_brush")) == some(Json.Bool(true))
+    if brushed and not " line area bar stacked scatter ".contains(" {kind_ok} ") { return refuse("brush goes on a line, area, bar or scatter chart, not a {kind_ok}") }
+    if keyed and (kind_ok == "heatmap" or kind_ok == "sparkline") { return refuse("a {kind_ok} can't be picked or brushed") }
 
     if kind_ok == "pie" or kind_ok == "donut" {
         let label = attr_text(a.copy(), "label")
@@ -240,17 +252,23 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         // they first come; past the most a pie shows, the rest are one, Other.
         var names = List<String>()
         var sums = List<f64>()
+        var raw = List<Json>()
         var total = 0.0
         for row in all.copy() {
             let v = (field_num(row.copy(), value.copy()) ?? 0.0).max(0.0)
             total += v
             var name = field_words(row.copy(), label.copy())
-            if names.len() >= MOST_SLICES and not names.contains(name.copy()) { name = String("Other") }
+            var given = row.get(label.copy()) ?? Json.Null
+            if names.len() >= MOST_SLICES and not names.contains(name.copy()) {
+                name = String("Other")
+                given = Json.Null
+            }
             if let k = names.position(|x| x == name) {
                 sums[k] = sums[k] + v
             } else {
                 names.push(name)
                 sums.push(v)
+                raw.push(given)
             }
         }
         if total <= 0.0 { return refuse("value=\"{value}\" adds up to nothing") }
@@ -274,6 +292,8 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         let series = Obj.new().s("mark", String("slices")).j("slices", Json.Array(slices)).j("colors", Json.Array(colors)).j("labels", Json.Array(labels)).done()
         node = node.j("series", Json.Array([series])).j("legend_items", Json.Array(legend)).s("legend", if legend_given.len() > 0 { legend_given.copy() } else { String("right") }).j("tips", Json.Array(tips))
         if kind_ok == "donut" { node = node.j("hole", Json.Float(0.62)) }
+        // Other, being several, can't be picked.
+        if keyed { node = node.j("keys", Json.Array(raw)) }
         return Charted { node: node.done(), problem: String() }
     }
 
@@ -322,8 +342,10 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         if field_num(row.copy(), x_field.copy()) == none or (row.get(x_field.copy()) ?? Json.Null).as_str() != none { is_num = false }
     }
     let categories = not is_date and not is_num
+    if brushed and categories { return refuse("brush takes numbers or dates along x, and x=\"{x_field}\" has words") }
     var xs_words = List<String>()
     var xs_vals = List<f64>()
+    var xs_raw = List<Json>()
     var series_names = List<String>()
     // Each series' value at each x, by x's index.
     var values = List<List<f64?>>()
@@ -335,6 +357,7 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         if not xs_words.contains(w.copy()) {
             xs_words.push(w.copy())
             xs_vals.push(if is_date { day_of(w.copy()) ?? 0.0 } else if is_num { field_num(row.copy(), x_field.copy()) ?? 0.0 } else { f64.nearest(xs_words.len() - 1) })
+            xs_raw.push(row.get(x_field.copy()) ?? Json.Null)
         }
     }
     if is_date or is_num {
@@ -346,12 +369,15 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         order.sort_by(|p, q| xs_vals[p].total_cmp(xs_vals[q]))
         var w2 = List<String>()
         var v2 = List<f64>()
+        var r2 = List<Json>()
         for i in order {
             w2.push(xs_words[i].copy())
             v2.push(xs_vals[i])
+            r2.push(xs_raw[i].copy())
         }
         xs_words = w2
         xs_vals = v2
+        xs_raw = r2
     }
     if series_field.len() > 0 {
         for row in all.copy() {
@@ -577,6 +603,7 @@ pub fn chart(a: Json, rows: Json, id: String) -> Charted {
         tips.push(Obj.new().j("at", r4(xpos[xi])).s("title", title).j("values", Json.Array(vals)).done())
     }
     node = node.j("tips", Json.Array(tips))
+    if keyed { node = node.j("keys", Json.Array(xs_raw)) }
     if a.get(String("labels")) == some(Json.Bool(true)) { node = node.b("labels", true) }
     return Charted { node: node.done(), problem: String() }
 }
@@ -673,6 +700,27 @@ fn says_durations() {
     assert(c.node.pointer(String("/y/ticks/1/label")) == some(Json.Str(String("26:00"))), "{c.node}")
     assert(c.node.pointer(String("/y/ticks/5/label")) == some(Json.Str(String("30:00"))), "{c.node}")
     assert(c.node.pointer(String("/tips/1/values/0")) == some(Json.Str(String("26:05"))), "{c.node}")
+}
+
+@test
+fn says_each_tips_own_x_when_picked_or_brushed() {
+    let rows = Json.Array([Obj.new().s("day", String("2026-11-26")).i("n", 3).done(), Obj.new().s("day", String("2026-11-24")).i("n", 1).done()])
+    let a = Obj.new().s("type", String("line")).s("x", String("day")).s("y", String("n")).b("_keys", true).b("_brush", true).done()
+    let c = chart(a, rows.copy(), String("n1"))
+    assert(c.problem.len() == 0, c.problem)
+    // Sorted as the tips are, as the data has them.
+    assert(c.node.pointer(String("/keys")) == some(Json.Array([Json.Str(String("2026-11-24")), Json.Str(String("2026-11-26"))])), "{c.node}")
+    // Without either, there are none.
+    let plain = chart(Obj.new().s("type", String("line")).s("x", String("day")).s("y", String("n")).done(), rows, String("n2"))
+    assert(plain.node.get(String("keys")) == none, "{plain.node}")
+    // A slice's is its label; Other's is null.
+    let pie = chart(Obj.new().s("type", String("pie")).s("label", String("r")).s("value", String("n")).b("_keys", true).done(), Json.Array([Obj.new().s("r", String("EU")).i("n", 2).done()]), String("n3"))
+    assert(pie.node.pointer(String("/keys/0")) == some(Json.Str(String("EU"))), "{pie.node}")
+    // A brush takes numbers or dates along x, on a chart with an x to narrow.
+    let worded = chart(Obj.new().s("type", String("bar")).s("x", String("r")).s("y", String("n")).b("_keys", true).b("_brush", true).done(), Json.Array([Obj.new().s("r", String("EU")).i("n", 2).done()]), String("n4"))
+    assert(worded.problem.contains("brush takes numbers or dates"), worded.problem)
+    let round = chart(Obj.new().s("type", String("pie")).s("label", String("r")).s("value", String("n")).b("_keys", true).b("_brush", true).done(), Json.Array([Obj.new().s("r", String("EU")).i("n", 2).done()]), String("n5"))
+    assert(round.problem.contains("brush goes on a line"), round.problem)
 }
 
 fn index_in(list: List<String>, w: String) -> usize? {

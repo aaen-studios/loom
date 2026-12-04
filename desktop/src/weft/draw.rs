@@ -28,6 +28,7 @@ use super::motion::Clock;
 use super::paint::F as _;
 use super::particles::{self, System};
 use super::picks::{self, Picked};
+use super::zoom;
 use super::{
     eased, files_said, lerp, motion, own_keys, paint, reply_lines, track, track_num, track_pair,
     Color, Ease, Enter, FilesTo, Form, Key, Keys, Kind, Len, Motion, Node, Op, Paint, Press, Ptr,
@@ -218,6 +219,66 @@ impl Act {
     pub fn sort(table: &str, field: &str) -> Act {
         Act::action("sort", json!({"table": table, "field": field}), "")
     }
+
+    /// A press on chart `node`'s tip `k`, from series `series` where it's known: its
+    /// filter by that tip's x, or let go when it's the one picked; or its logic's
+    /// `onPick`, with the x and the series' name.
+    pub fn chart_pick(
+        node: &str,
+        ch: &super::Chart,
+        k: usize,
+        series: Option<usize>,
+    ) -> Option<Act> {
+        let x = ch.keys.get(k)?.clone();
+        if x.is_null() {
+            return None;
+        }
+        match ch.pick.as_ref()? {
+            super::ChartTo::Filter(key) => {
+                let v = if ch.picked == Some(k) { Value::Null } else { x };
+                Some(Act::filter(key, v))
+            }
+            super::ChartTo::On(h) => {
+                let name = series
+                    .and_then(|s| ch.series.get(s))
+                    .map(|s| Value::String(s.name.clone()))
+                    .unwrap_or(Value::Null);
+                Some(Act::event(node, h, json!({"x": x, "series": name})))
+            }
+            super::ChartTo::Own => None,
+        }
+    }
+
+    /// A brush across chart `node` from tip `k0` to tip `k1`: the range of their x,
+    /// as its filter, its own range by its id, or its logic's `onBrush`.
+    pub fn chart_brush(node: &str, ch: &super::Chart, k0: usize, k1: usize) -> Option<Act> {
+        let range = json!({"from": ch.keys.get(k0)?, "to": ch.keys.get(k1)?});
+        Some(match ch.brush.as_ref()? {
+            super::ChartTo::Filter(key) => Act::filter(key, range),
+            super::ChartTo::Own => Act::filter(node, range),
+            super::ChartTo::On(h) => Act::event(node, h, range),
+        })
+    }
+
+    /// A chart's Reset: its range let go.
+    pub fn chart_reset(node: &str, ch: &super::Chart) -> Option<Act> {
+        Some(match ch.brush.as_ref()? {
+            super::ChartTo::Filter(key) => Act::filter(key, Value::Null),
+            super::ChartTo::Own => Act::filter(node, Value::Null),
+            super::ChartTo::On(h) => Act::event(node, h, Value::Null),
+        })
+    }
+}
+
+/// A brush being dragged across a chart: where it started and where it is, as
+/// fractions across its plot, and where the press began in the window, which tells a
+/// press from a drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Band {
+    from: f32,
+    to: f32,
+    start: f32,
+    moved: bool,
 }
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -444,6 +505,12 @@ pub struct Ui {
     /// Each moving drawing as it was drawn last, by node: the ops it came from, whether
     /// it had settled, and what it was.
     frames: HashMap<String, (usize, bool, Arc<Vec<Op>>)>,
+    /// The chart a press is held on, and its brush, while it is.
+    band: Option<(String, Band)>,
+    /// Each drawing's and picture's zoom, by node, and the one a drag pans, from where
+    /// the pointer was last.
+    zooms: HashMap<String, Rc<Cell<zoom::Zoom>>>,
+    panning: Option<(String, Point<Pixels>)>,
     /// What's being dragged in it, and what's kept while it is (docs/weft-ir.md, "Dragging").
     drags: drag::State,
 }
@@ -880,6 +947,9 @@ struct Draw {
     /// The groups a node inside follows the hover of, noted as the nodes inside are
     /// built, before the group's own box is finished.
     groups: RefCell<HashSet<SharedString>>,
+    /// Each zoomed drawing's and picture's zoom this frame, by node, which its pointer
+    /// values go through.
+    zooms: RefCell<HashMap<String, Rc<Cell<zoom::Zoom>>>>,
     /// What its players go by: its sounds' key, or one of its own outside a message.
     media: String,
     /// The players drawn in it this frame, by node.
@@ -1009,6 +1079,7 @@ impl RenderOnce for WeftView {
             origin: origin.clone(),
             turn,
             groups: RefCell::default(),
+            zooms: RefCell::default(),
             media,
             drawn_media: RefCell::default(),
             errors,
@@ -1041,6 +1112,10 @@ impl RenderOnce for WeftView {
         for p in ui.update(cx, |u, _| u.undrawn_pics()) {
             paint::let_go(p, window);
         }
+        // A zoom goes with its node, so another that takes its id starts whole.
+        let zoomed = d.zooms.borrow();
+        ui.update(cx, |u, _| u.zooms.retain(|id, _| zoomed.contains_key(id)));
+        drop(zoomed);
         let root = Origin {
             child: root,
             at: origin,
@@ -1758,6 +1833,7 @@ impl Draw {
             origin: self.origin.clone(),
             turn: self.turn,
             groups: RefCell::default(),
+            zooms: RefCell::default(),
             media: self.media.clone(),
             drawn_media: RefCell::default(),
             errors: self.errors.clone(),
@@ -1772,7 +1848,7 @@ impl Draw {
         match &n.kind {
             Kind::Box { .. } => self.boxed(n, l, window, cx),
             Kind::Text { .. } => self.text_node(n, l),
-            Kind::Img { .. } => self.picture(n, l),
+            Kind::Img { .. } => self.picture(n, l, cx),
             Kind::Draw { .. } => self.drawn(n, l, cx),
             Kind::Chart(_) => self.chart(n, l, cx),
             Kind::Table { .. } => self.table(n, l, window, cx),
@@ -2497,7 +2573,7 @@ impl Draw {
 
     #[inline(never)]
     #[allow(clippy::too_many_lines)]
-    fn picture(&self, n: &Node, l: Box<Look>) -> AnyElement {
+    fn picture(&self, n: &Node, l: Box<Look>, cx: &mut App) -> AnyElement {
         let Kind::Img {
             file,
             size,
@@ -2536,7 +2612,22 @@ impl Draw {
                 } else {
                     d
                 };
-                d.overflow_hidden().child(i)
+                // Zoomed, drawn bigger and moved in its box, the part on show in it.
+                match self.zoom_of(n, cx) {
+                    Some(cell) => {
+                        let z = cell.get();
+                        let shown = div()
+                            .absolute()
+                            .left(relative(-z.x * z.s))
+                            .top(relative(-z.y * z.s))
+                            .w(relative(z.s))
+                            .h(relative(z.s))
+                            .child(i);
+                        d.overflow_hidden()
+                            .child(self.zoom_frame(n, cell, None, shown))
+                    }
+                    None => d.overflow_hidden().child(i),
+                }
             }
             // Not here, or it couldn't be had: a quiet picture on the grey, sized to
             // the box, with its alt under it where there's room.
@@ -2726,6 +2817,10 @@ impl Draw {
                 .any(|op| matches!(op, Op::Image { .. } | Op::Tiles { .. } | Op::Text { .. }));
         let kept = (*rich || uncut).then(|| self.pic(&n.id, "draw", cx));
         let rich = *rich;
+        // Zoomed, it's drawn with its viewBox narrowed to the part on show.
+        let zoomed = if *icon { None } else { self.zoom_of(n, cx) };
+        let whole = vb;
+        let vb = zoomed.as_ref().map_or(vb, |z| z.get().shown(vb));
         // Its transform turns it with the node it's in (`Moved`).
         let picture = canvas(
             |_, _, _| (),
@@ -2769,11 +2864,15 @@ impl Draw {
                 .flex_none()
                 .child(picture)
         } else {
-            d.when(base.w.is_none(), |d| d.w_full())
+            let d = d
+                .when(base.w.is_none(), |d| d.w_full())
                 .when(base.h.is_none() && base.aspect.is_none(), |d| {
-                    d.aspect_ratio(vb[2].max(0.001) / vb[3].max(0.001))
-                })
-                .child(picture)
+                    d.aspect_ratio(whole[2].max(0.001) / whole[3].max(0.001))
+                });
+            match zoomed {
+                Some(cell) => d.child(self.zoom_frame(n, cell, Some((whole, fill)), picture)),
+                None => d.child(picture),
+            }
         };
         self.done(d, n, l)
     }
@@ -5274,7 +5373,7 @@ impl Draw {
         spot: Rc<std::cell::Cell<Bounds<Pixels>>>,
     ) -> Stateful<Div> {
         let mut s = s;
-        let place = Place::of(n, self.scale);
+        let place = self.place(n);
         if ptr.holds() {
             let (ui, id, ptr, spot) = (self.ui.clone(), n.id.clone(), ptr.clone(), spot.clone());
             // A press or a burst of its own still clicks.
@@ -5329,7 +5428,7 @@ impl Draw {
         spot: Rc<std::cell::Cell<Bounds<Pixels>>>,
     ) -> impl IntoElement {
         let (measured, ui, id) = (spot.clone(), self.ui.clone(), n.id.clone());
-        let place = Place::of(n, self.scale);
+        let place = self.place(n);
         canvas(
             move |b, _, _| measured.set(b),
             move |_, _, window, cx| {
@@ -5368,6 +5467,195 @@ impl Draw {
         )
         .absolute()
         .inset_0()
+    }
+
+    /// Where the pointer is on node `n`, through its zoom when it has one.
+    fn place(&self, n: &Node) -> Place {
+        let z = self.zooms.borrow().get(&n.id).map(|c| c.get());
+        Place::of(n, self.scale, z)
+    }
+
+    /// Node `n`'s zoom, kept while it's drawn and started again when its least or
+    /// most scale changes, or none when it doesn't zoom.
+    fn zoom_of(&self, n: &Node, cx: &mut App) -> Option<Rc<Cell<zoom::Zoom>>> {
+        let z = n.zoom.as_ref()?;
+        let fresh = zoom::Zoom::new(z.min, z.max);
+        let id = n.id.clone();
+        let cell = self.ui.update(cx, |u, _| {
+            let c = u
+                .zooms
+                .entry(id.clone())
+                .or_insert_with(|| Rc::new(Cell::new(fresh)))
+                .clone();
+            let had = c.get();
+            if had.min != fresh.min || had.max != fresh.max {
+                c.set(fresh);
+            }
+            c
+        });
+        self.zooms.borrow_mut().insert(id, cell.clone());
+        Some(cell)
+    }
+
+    /// `content`, zoomed and panned by the person in the app alone (docs/weft-ir.md,
+    /// "Zoom"): Ctrl or ⌘ with the wheel, or a pinch on a trackpad, zooms about the
+    /// pointer; a double press zooms in, then back; a drag pans while it's zoomed in,
+    /// unless its logic hears the pointer's drags, and the wheel pans then too. `vb` is
+    /// a drawing's space, fitted in its box unless `fill`; a picture has none. Its
+    /// logic's `onZoom` hears the part on show, at most once a frame.
+    fn zoom_frame(
+        &self,
+        n: &Node,
+        cell: Rc<Cell<zoom::Zoom>>,
+        vb: Option<([f32; 4], bool)>,
+        content: impl IntoElement,
+    ) -> Stateful<Div> {
+        let measured: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+        let fitted = vb.and_then(|(v, fill)| (!fill).then_some(v));
+        let whole = vb.map_or([0.0, 0.0, 1.0, 1.0], |(v, _)| v);
+        let heard = n.zoom.as_ref().and_then(|z| z.on.clone());
+        let drags = n.ptr.as_ref().is_some_and(|p| p.holds());
+        let frac = move |b: Bounds<Pixels>, at: Point<Pixels>| {
+            zoom::fraction(
+                (at.x.f(), at.y.f()),
+                (b.origin.x.f(), b.origin.y.f()),
+                (b.size.width.f(), b.size.height.f()),
+                fitted,
+            )
+        };
+        // The box's size a fraction of the whole takes, for a drag's pixels.
+        let span = move |b: Bounds<Pixels>| -> (f32, f32) {
+            let (w, h) = (b.size.width.f().max(1.0), b.size.height.f().max(1.0));
+            match fitted {
+                Some([_, _, vw, vh]) => {
+                    let k = (w / vw.max(1e-6)).min(h / vh.max(1e-6)).max(1e-6);
+                    (vw * k, vh * k)
+                }
+                None => (w, h),
+            }
+        };
+        // A new zoom: shown, and heard by its logic.
+        let set = {
+            let (ui, id, cell, heard) =
+                (self.ui.clone(), n.id.clone(), cell.clone(), heard.clone());
+            Rc::new(move |z: zoom::Zoom, cx: &mut App| {
+                if z == cell.get() {
+                    return;
+                }
+                cell.set(z);
+                ui.update(cx, |_, cx| cx.notify());
+                if let Some(h) = &heard {
+                    Draw::soon(&ui, &id, h, zoom::heard(z.shown(whole)), false, cx);
+                }
+            })
+        };
+        let (m1, c1, s1) = (measured.clone(), cell.clone(), set.clone());
+        let (m2, c2, s2, ui2, id2) = (
+            measured.clone(),
+            cell.clone(),
+            set.clone(),
+            self.ui.clone(),
+            n.id.clone(),
+        );
+        let (m3, c3, s3, ui3, id3) = (
+            measured.clone(),
+            cell.clone(),
+            set.clone(),
+            self.ui.clone(),
+            n.id.clone(),
+        );
+        div()
+            .id(ElementId::Name(
+                format!("{}-{}-zoom", self.key, n.id).into(),
+            ))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(content)
+            .child(
+                canvas(
+                    {
+                        let m = m3.clone();
+                        move |b, _, _| m.set(b)
+                    },
+                    move |_, _, window, cx| {
+                        // While a drag pans it, its moves and its letting go anywhere
+                        // in the window are the pan's.
+                        if !ui3
+                            .read(cx)
+                            .panning
+                            .as_ref()
+                            .is_some_and(|(at, _)| *at == id3)
+                        {
+                            return;
+                        }
+                        let (ui, cell, set, b) = (ui3.clone(), c3.clone(), s3.clone(), m3.clone());
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            if !e.dragging() {
+                                ui.update(cx, |u, _| u.panning = None);
+                                return;
+                            }
+                            let was = ui.update(cx, |u, _| {
+                                let was = u.panning.as_ref().map(|(_, p)| *p);
+                                if let Some((_, p)) = u.panning.as_mut() {
+                                    *p = e.position;
+                                }
+                                was
+                            });
+                            if let Some(was) = was {
+                                let (w, h) = span(b.get());
+                                let d = (
+                                    (e.position.x - was.x).f() / w,
+                                    (e.position.y - was.y).f() / h,
+                                );
+                                set(cell.get().pan(d), cx);
+                            }
+                        });
+                        let ui = ui3.clone();
+                        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                                ui.update(cx, |u, _| u.panning = None);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_scroll(move |e: &ScrollEvent, _, cx| {
+                let d = e.delta.pixel_delta(px(input::LINE));
+                let z = c1.get();
+                let b = m1.get();
+                if e.modifiers.control || e.modifiers.platform {
+                    cx.stop_propagation();
+                    s1(
+                        z.about(frac(b, e.position), zoom::Zoom::wheel_factor(-d.y.f())),
+                        cx,
+                    );
+                } else if z.zoomed() {
+                    cx.stop_propagation();
+                    let (w, h) = span(b);
+                    s1(z.pan((d.x.f() / w, d.y.f() / h)), cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                let z = c2.get();
+                let b = m2.get();
+                if e.click_count == 2 {
+                    cx.stop_propagation();
+                    s2(z.double(frac(b, e.position)), cx);
+                } else if z.zoomed() && !drags {
+                    cx.stop_propagation();
+                    let id = id2.clone();
+                    ui2.update(cx, |u, cx| {
+                        u.panning = Some((id, e.position));
+                        cx.notify();
+                    });
+                }
+            })
     }
 
     /// A move, hover or wheel for `handler`: sent at most once a frame, the newest
@@ -6202,15 +6490,92 @@ impl Draw {
             }
             l
         };
+        // A brush being dragged across it: its band, once it has moved.
+        let held = self
+            .ui
+            .read(cx)
+            .band
+            .as_ref()
+            .filter(|(at, _)| *at == n.id)
+            .map(|(_, b)| *b);
+        let band = held
+            .filter(|b| b.moved && ch.brush.is_some())
+            .map(|b| (b.from, b.to));
         let (painted, t, b2) = (ch.clone(), self.t, bounds.clone());
+        let (cap_ui, cap_id, cap_ch, cap_b, cap_act) = (
+            self.ui.clone(),
+            n.id.clone(),
+            ch.clone(),
+            bounds.clone(),
+            self.on_act.clone(),
+        );
         let plot = canvas(
             move |b, _, _| {
                 b2.set(b);
             },
-            move |b, _, window, cx| paint::chart(&painted, b, t, hover, window, cx),
+            move |b, _, window, cx| {
+                paint::chart(
+                    &painted,
+                    b,
+                    t,
+                    hover.filter(|_| band.is_none()),
+                    band,
+                    window,
+                    cx,
+                );
+                // While a press on it is held, its moves and its letting go anywhere
+                // in the window are its brush's.
+                if held.is_none() {
+                    return;
+                }
+                let (ui, id, ch, spot) = (
+                    cap_ui.clone(),
+                    cap_id.clone(),
+                    cap_ch.clone(),
+                    cap_b.clone(),
+                );
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !e.dragging() {
+                        return;
+                    }
+                    let (fx, _) = chart_point(&ch, spot.get(), e.position, window);
+                    ui.update(cx, |u, cx| {
+                        if let Some((at, b)) = u.band.as_mut() {
+                            if *at == id {
+                                b.to = fx;
+                                b.moved |= (e.position.x.f() - b.start).abs() > 4.0;
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
+                let (ui, id, ch, spot, act) = (
+                    cap_ui.clone(),
+                    cap_id.clone(),
+                    cap_ch.clone(),
+                    cap_b.clone(),
+                    cap_act.clone(),
+                );
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        chart_let_go(&ui, &id, &ch, spot.get(), &act, e.position, window, cx);
+                    }
+                });
+            },
         )
         .size_full();
+        // A press let go before the plot painted it held (a quick click) is let go here.
+        let (up_ui, up_id, up_ch, up_spot, up_act) = (
+            self.ui.clone(),
+            n.id.clone(),
+            ch.clone(),
+            bounds.clone(),
+            self.on_act.clone(),
+        );
         let (ui, id, measured, hit) = (self.ui.clone(), n.id.clone(), bounds, ch.clone());
+        let takes = ch.brush.is_some() || ch.pick.is_some();
+        let (down_ui, down_id, down_hit, down_spot) =
+            (self.ui.clone(), n.id.clone(), ch.clone(), measured.clone());
         let surface = div()
             .id(ElementId::Name(
                 format!("{}-{}-plot", self.key, n.id).into(),
@@ -6221,22 +6586,40 @@ impl Draw {
             .min_h(px(40.0))
             .h_full()
             .child(plot)
+            .when(takes, |s| {
+                s.cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                        cx.stop_propagation();
+                        let (fx, _) = chart_point(&down_hit, down_spot.get(), e.position, window);
+                        let id = down_id.clone();
+                        down_ui.update(cx, |u, cx| {
+                            u.band = Some((
+                                id,
+                                Band {
+                                    from: fx,
+                                    to: fx,
+                                    start: e.position.x.f(),
+                                    moved: false,
+                                },
+                            ));
+                            cx.notify();
+                        });
+                    })
+                    .on_mouse_up(MouseButton::Left, move |e, window, cx| {
+                        chart_let_go(
+                            &up_ui,
+                            &up_id,
+                            &up_ch,
+                            up_spot.get(),
+                            &up_act,
+                            e.position,
+                            window,
+                            cx,
+                        );
+                    })
+            })
             .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
-                let b = measured.get();
-                let plot = paint::plot_of(&hit, b, window);
-                let (w, h) = (plot.size.width.f().max(1.0), plot.size.height.f().max(1.0));
-                let (fx, fy) = if hit.kind == "pie" || hit.kind == "donut" {
-                    let r = w.min(h) / 2.0 - 2.0;
-                    (
-                        (e.position.x.f() - (plot.origin.x.f() + w / 2.0)) / r.max(1.0),
-                        (e.position.y.f() - (plot.origin.y.f() + h / 2.0)) / r.max(1.0),
-                    )
-                } else {
-                    (
-                        (e.position.x.f() - plot.origin.x.f()) / w,
-                        1.0 - (e.position.y.f() - plot.origin.y.f()) / h,
-                    )
-                };
+                let (fx, fy) = chart_point(&hit, measured.get(), e.position, window);
                 let tip = paint::tip_at(&hit, fx, fy);
                 let id = id.clone();
                 ui.update(cx, |u, cx| {
@@ -6280,7 +6663,39 @@ impl Draw {
         };
         let d = d.when(base.h.is_none(), |d| d.h(px(200.0 * self.scale)));
         let d = d.when(base.w.is_none(), |d| d.w_full());
-        match ch.legend.as_str() {
+        // Zoomed to a brush's range: a quiet Reset at its top right lets it go, over
+        // the plot and its tip.
+        let reset = match (ch.ranged, Act::chart_reset(&n.id, &ch)) {
+            (true, Some(reset)) => {
+                let act = self.on_act.clone();
+                Some(
+                    div()
+                        .id(ElementId::Name(
+                            format!("{}-{}-reset", self.key, n.id).into(),
+                        ))
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h(px(24.0 * self.scale))
+                        .px(px(9.0 * self.scale))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0 * self.scale))
+                        .bg(p.raised)
+                        .hover(|s| s.bg(p.raised_2))
+                        .cursor_pointer()
+                        .text_size(px(12.0 * self.scale))
+                        .font_weight(FontWeight(500.0))
+                        .text_color(p.ink_2)
+                        .child("Reset")
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| act(reset.clone(), cx)),
+                )
+            }
+            _ => None,
+        };
+        let d = d.when(reset.is_some(), |d| d.relative());
+        let d = match ch.legend.as_str() {
             "right" if !ch.legend_items.is_empty() => d
                 .flex()
                 .flex_row()
@@ -6300,7 +6715,8 @@ impl Draw {
                 .child(legend(false))
                 .child(surface),
             _ => d.flex().flex_col().child(surface),
-        }
+        };
+        d.children(reset)
     }
 
     /// The node with what the pointer does to it: hover, press and its tip.
@@ -6658,6 +7074,64 @@ fn entered_by(base: &mut Style, e: &Enter, k: f32) {
     base.tf = Some(tf);
 }
 
+/// Where `at` is on a chart drawn in `b`, as fractions of its plot from its bottom left
+/// (for a pie, from its middle, in its radius), as `paint::tip_at` takes it.
+fn chart_point(
+    ch: &super::Chart,
+    b: Bounds<Pixels>,
+    at: Point<Pixels>,
+    window: &mut Window,
+) -> (f32, f32) {
+    let plot = paint::plot_of(ch, b, window);
+    let (w, h) = (plot.size.width.f().max(1.0), plot.size.height.f().max(1.0));
+    if ch.kind == "pie" || ch.kind == "donut" {
+        let r = (w.min(h) / 2.0 - 2.0).max(1.0);
+        return (
+            (at.x.f() - (plot.origin.x.f() + w / 2.0)) / r,
+            (at.y.f() - (plot.origin.y.f() + h / 2.0)) / r,
+        );
+    }
+    (
+        (at.x.f() - plot.origin.x.f()) / w,
+        1.0 - (at.y.f() - plot.origin.y.f()) / h,
+    )
+}
+
+/// A press held on chart `id` let go at `at`: a drag across one that brushes picks
+/// its range, anything else picks what's under it. Nothing when no press is held
+/// on it, as when the window's letting go already took it.
+#[allow(clippy::too_many_arguments)]
+fn chart_let_go(
+    ui: &Entity<Ui>,
+    id: &str,
+    ch: &super::Chart,
+    spot: Bounds<Pixels>,
+    act: &OnAct,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let held = ui.update(cx, |u, cx| match &u.band {
+        Some((on, _)) if on == id => {
+            cx.notify();
+            u.band.take()
+        }
+        _ => None,
+    });
+    let Some((_, band)) = held else {
+        return;
+    };
+    let (fx, fy) = chart_point(ch, spot, at, window);
+    let sent = if band.moved && ch.brush.is_some() {
+        paint::band_tips(ch, band.from, fx).and_then(|(k0, k1)| Act::chart_brush(id, ch, k0, k1))
+    } else {
+        paint::pick_at(ch, fx, fy).and_then(|(k, s)| Act::chart_pick(id, ch, k, s))
+    };
+    if let Some(a) = sent {
+        act(a, cx);
+    }
+}
+
 /// Where the pointer is on a node, for its handlers: in its own pixels, or in its
 /// drawing's viewBox space.
 #[derive(Clone, Copy)]
@@ -6667,14 +7141,16 @@ struct Place {
 }
 
 impl Place {
-    fn of(n: &Node, scale: f32) -> Place {
+    /// Zoomed, its drawing's viewBox is the part on show, as it was drawn: a zoom
+    /// draws it again.
+    fn of(n: &Node, scale: f32, zoom: Option<zoom::Zoom>) -> Place {
         let drawing = match &n.kind {
             Kind::Draw {
                 vb,
                 fill,
                 icon: false,
                 ..
-            } => Some((*vb, *fill)),
+            } => Some((zoom.map_or(*vb, |z| z.shown(*vb)), *fill)),
             _ => None,
         };
         Place { drawing, scale }
