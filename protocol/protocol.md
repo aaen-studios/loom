@@ -131,7 +131,7 @@ Errors: `bad_code`, `already_set_up`, `weak_password`, `bad_username`.
 ← { "user": "u_1", "device": "d_3", "token": "<device token>" }
 ```
 
-Each login makes a new device and a new token. The password isn't used again until the next login. `kind` is one of `windows`, `macos`, `ios`, `cli`. `tz` is an IANA time zone name.
+Each login makes a new device and a new token. The password isn't used again until the next login. `kind` is one of `windows`, `macos`, `linux`, `ios`, `cli`. `tz` is an IANA time zone name.
 
 Errors: `bad_password` (also for a username that doesn't exist, so the two can't be told apart, and for an account a [link code](#link-codes) made, which has no password until the person sets one, as its words say), `not_set_up` (409, on an instance no one has set up yet, which the app answers by asking for the setup code), `rate_limited`.
 

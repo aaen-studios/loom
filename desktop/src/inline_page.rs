@@ -126,7 +126,7 @@ struct Pages {
     chat: Option<([f32; 4], f32, u64)>,
     dark: bool,
     made: u64,
-    context: Option<wry::WebContext>,
+    context: Option<crate::panel::WebContext>,
     /// Places whose web view couldn't be made, which get their picture for good.
     refused: std::collections::HashSet<String>,
     /// When the window is to draw again, as `Wanted::wake_in` asked last.
@@ -711,13 +711,13 @@ fn fits(put: Option<([f32; 4], [f32; 4])>, w: f32) -> bool {
 }
 
 /// The web views' context, which the window takes to make one and gives back.
-pub fn take_context(data: &std::path::Path) -> wry::WebContext {
+pub fn take_context(data: &std::path::Path) -> crate::panel::WebContext {
     PAGES
         .with(|p| p.borrow_mut().context.take())
         .unwrap_or_else(|| crate::panel::context(data))
 }
 
-pub fn give_context(context: wry::WebContext) {
+pub fn give_context(context: crate::panel::WebContext) {
     PAGES.with(|p| p.borrow_mut().context = Some(context));
 }
 

@@ -4,6 +4,7 @@
 //! on; on a Mac a sound with no notification plays through NSSound.
 
 /// The WAV of one of loom's sounds, by its file name without `.wav`.
+#[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
 pub fn bytes(file: &str) -> Option<&'static [u8]> {
     Some(match file {
         "loom-reply" => include_bytes!("../../design/sounds/loom-reply.wav"),

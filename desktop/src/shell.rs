@@ -2,10 +2,8 @@
 //! starting at login, and keeping the window in the tray when it's closed (PLAN.md, "An
 //! instance in the desktop app": "It keeps running").
 
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
 /// What the person did in the tray.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub enum TrayAction {
     Open,
     Quit,
@@ -13,127 +11,160 @@ pub enum TrayAction {
     CheckUpdates,
 }
 
-static MENU_EVENTS: std::sync::Mutex<Vec<MenuEvent>> = std::sync::Mutex::new(Vec::new());
-static TRAY_EVENTS: std::sync::Mutex<Vec<TrayIconEvent>> = std::sync::Mutex::new(Vec::new());
+#[cfg(target_os = "linux")]
+pub use no_tray::Tray;
+#[cfg(not(target_os = "linux"))]
+pub use tray::Tray;
 
-pub struct Tray {
-    _icon: TrayIcon,
-    open: MenuItem,
-    quit: MenuItem,
-    login: CheckMenuItem,
-    updates: MenuItem,
-}
+/// Linux has no tray yet: tray-icon draws through GTK, whose loop GPUI doesn't run, so
+/// the Linux app leaves it out, and closing the window quits (`keeps_in_tray`).
+#[cfg(target_os = "linux")]
+mod no_tray {
+    use super::TrayAction;
 
-fn icon() -> Option<tray_icon::Icon> {
-    // The mark in light ink, for the taskbar's dark default. On a Mac it's a template
-    // image, which the menu bar draws in its own ink, so only its shape counts.
-    #[cfg(not(target_os = "macos"))]
-    let bytes: &[u8] = include_bytes!("../../design/logo/png/dark-32.png");
-    #[cfg(target_os = "macos")]
-    let bytes: &[u8] = include_bytes!("../../design/logo/png/dark-64.png");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    if info.color_type != png::ColorType::Rgba {
-        return None;
-    }
-    tray_icon::Icon::from_rgba(buf[..info.buffer_size()].to_vec(), info.width, info.height).ok()
-}
+    pub struct Tray;
 
-impl Tray {
-    pub fn new(start_at_login: bool) -> Option<Tray> {
-        let open = MenuItem::new("Open loom", true, None);
-        let login = CheckMenuItem::new("Start at login", true, start_at_login, None);
-        let updates = MenuItem::new("Check for updates", true, None);
-        let quit = MenuItem::new("Quit loom", true, None);
-        let menu = Menu::new();
-        menu.append_items(&[
-            &open,
-            &PredefinedMenuItem::separator(),
-            &login,
-            &updates,
-            &PredefinedMenuItem::separator(),
-            &quit,
-        ])
-        .ok()?;
-        // On Windows a click opens the window and the menu is the right button's; a Mac's
-        // menu bar opens the menu on a click.
-        let mut b = TrayIconBuilder::new()
-            .with_tooltip("loom")
-            .with_menu(Box::new(menu))
-            .with_menu_on_left_click(cfg!(target_os = "macos"));
-        if let Some(i) = icon() {
-            #[cfg(target_os = "macos")]
-            let with = b.with_icon_templated(i);
-            #[cfg(not(target_os = "macos"))]
-            let with = b.with_icon(i);
-            b = with;
+    impl Tray {
+        pub fn new(_start_at_login: bool) -> Option<Tray> {
+            None
         }
-        let icon = b.build().ok()?;
-        // What happens in the tray waits here, and wakes the window's task to look.
-        MenuEvent::set_event_handler(Some(|e: MenuEvent| {
-            if let Ok(mut m) = MENU_EVENTS.lock() {
-                m.push(e);
+
+        pub fn set_login(&self, _on: bool) {}
+
+        pub fn actions(&self) -> Vec<TrayAction> {
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod tray {
+    use super::TrayAction;
+    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    static MENU_EVENTS: std::sync::Mutex<Vec<MenuEvent>> = std::sync::Mutex::new(Vec::new());
+    static TRAY_EVENTS: std::sync::Mutex<Vec<TrayIconEvent>> = std::sync::Mutex::new(Vec::new());
+
+    pub struct Tray {
+        _icon: TrayIcon,
+        open: MenuItem,
+        quit: MenuItem,
+        login: CheckMenuItem,
+        updates: MenuItem,
+    }
+
+    fn icon() -> Option<tray_icon::Icon> {
+        // The mark in light ink, for the taskbar's dark default. On a Mac it's a template
+        // image, which the menu bar draws in its own ink, so only its shape counts.
+        #[cfg(not(target_os = "macos"))]
+        let bytes: &[u8] = include_bytes!("../../design/logo/png/dark-32.png");
+        #[cfg(target_os = "macos")]
+        let bytes: &[u8] = include_bytes!("../../design/logo/png/dark-64.png");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        if info.color_type != png::ColorType::Rgba {
+            return None;
+        }
+        tray_icon::Icon::from_rgba(buf[..info.buffer_size()].to_vec(), info.width, info.height).ok()
+    }
+
+    impl Tray {
+        pub fn new(start_at_login: bool) -> Option<Tray> {
+            let open = MenuItem::new("Open loom", true, None);
+            let login = CheckMenuItem::new("Start at login", true, start_at_login, None);
+            let updates = MenuItem::new("Check for updates", true, None);
+            let quit = MenuItem::new("Quit loom", true, None);
+            let menu = Menu::new();
+            menu.append_items(&[
+                &open,
+                &PredefinedMenuItem::separator(),
+                &login,
+                &updates,
+                &PredefinedMenuItem::separator(),
+                &quit,
+            ])
+            .ok()?;
+            // On Windows a click opens the window and the menu is the right button's; a Mac's
+            // menu bar opens the menu on a click.
+            let mut b = TrayIconBuilder::new()
+                .with_tooltip("loom")
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(cfg!(target_os = "macos"));
+            if let Some(i) = icon() {
+                #[cfg(target_os = "macos")]
+                let with = b.with_icon_templated(i);
+                #[cfg(not(target_os = "macos"))]
+                let with = b.with_icon(i);
+                b = with;
             }
-            crate::wake::wake();
-        }));
-        TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
-            if let TrayIconEvent::Click { .. } = e {
-                if let Ok(mut t) = TRAY_EVENTS.lock() {
-                    t.push(e);
+            let icon = b.build().ok()?;
+            // What happens in the tray waits here, and wakes the window's task to look.
+            MenuEvent::set_event_handler(Some(|e: MenuEvent| {
+                if let Ok(mut m) = MENU_EVENTS.lock() {
+                    m.push(e);
                 }
                 crate::wake::wake();
-            }
-        }));
-        Some(Tray {
-            _icon: icon,
-            open,
-            quit,
-            login,
-            updates,
-        })
-    }
-
-    /// Ticks "Start at login" as it is, after Settings changed it.
-    pub fn set_login(&self, on: bool) {
-        self.login.set_checked(on);
-    }
-
-    /// What happened in the tray since the last look.
-    pub fn actions(&self) -> Vec<TrayAction> {
-        let mut out = Vec::new();
-        let menu = MENU_EVENTS
-            .lock()
-            .map(|mut m| std::mem::take(&mut *m))
-            .unwrap_or_default();
-        let tray = TRAY_EVENTS
-            .lock()
-            .map(|mut t| std::mem::take(&mut *t))
-            .unwrap_or_default();
-        for e in menu {
-            if e.id == *self.open.id() {
-                out.push(TrayAction::Open);
-            } else if e.id == *self.quit.id() {
-                out.push(TrayAction::Quit);
-            } else if e.id == *self.login.id() {
-                out.push(TrayAction::StartAtLogin(self.login.is_checked()));
-            } else if e.id == *self.updates.id() {
-                out.push(TrayAction::CheckUpdates);
-            }
+            }));
+            TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
+                if let TrayIconEvent::Click { .. } = e {
+                    if let Ok(mut t) = TRAY_EVENTS.lock() {
+                        t.push(e);
+                    }
+                    crate::wake::wake();
+                }
+            }));
+            Some(Tray {
+                _icon: icon,
+                open,
+                quit,
+                login,
+                updates,
+            })
         }
-        for e in tray {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: tray_icon::MouseButtonState::Up,
-                ..
-            } = e
-            {
-                out.push(TrayAction::Open);
-            }
+
+        /// Ticks "Start at login" as it is, after Settings changed it.
+        pub fn set_login(&self, on: bool) {
+            self.login.set_checked(on);
         }
-        out
+
+        /// What happened in the tray since the last look.
+        pub fn actions(&self) -> Vec<TrayAction> {
+            let mut out = Vec::new();
+            let menu = MENU_EVENTS
+                .lock()
+                .map(|mut m| std::mem::take(&mut *m))
+                .unwrap_or_default();
+            let tray = TRAY_EVENTS
+                .lock()
+                .map(|mut t| std::mem::take(&mut *t))
+                .unwrap_or_default();
+            for e in menu {
+                if e.id == *self.open.id() {
+                    out.push(TrayAction::Open);
+                } else if e.id == *self.quit.id() {
+                    out.push(TrayAction::Quit);
+                } else if e.id == *self.login.id() {
+                    out.push(TrayAction::StartAtLogin(self.login.is_checked()));
+                } else if e.id == *self.updates.id() {
+                    out.push(TrayAction::CheckUpdates);
+                }
+            }
+            for e in tray {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: tray_icon::MouseButtonState::Up,
+                    ..
+                } = e
+                {
+                    out.push(TrayAction::Open);
+                }
+            }
+            out
+        }
     }
 }
 
@@ -619,7 +650,7 @@ fn point_icon(
 /// quit after. The setup waits for this program to end, checks its own signature,
 /// swaps loom.exe, starts the new one (in the tray when `background`) and puts the old
 /// one back if the new one doesn't start (desktop/setup).
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn apply_update(setup: &std::path::Path, background: bool) -> std::io::Result<()> {
     let mut started = std::process::Command::new(setup);
     started
@@ -646,6 +677,22 @@ pub fn apply_update(dmg: &std::path::Path, background: bool) -> std::io::Result<
     }
     let staged = crate::swap::stage(dmg)?;
     crate::swap::hand_over(&staged, &bundle, background)
+}
+
+/// Hands the update at `download`, the new release's AppImage or tarball that the core
+/// downloaded and checked against the signed manifest, to the new loom in it, for the
+/// app to quit after: the new loom puts itself in place of this one's program (the
+/// AppImage, or the tarball's `loom`), starts, and puts this one back if it doesn't
+/// (swap.rs).
+#[cfg(target_os = "linux")]
+pub fn apply_update(download: &std::path::Path, background: bool) -> std::io::Result<()> {
+    if let Some(why) = crate::swap::cant_update() {
+        return Err(std::io::Error::other(why));
+    }
+    let target = crate::swap::target()
+        .ok_or_else(|| std::io::Error::other("loom can't find its own program"))?;
+    let staged = crate::swap::stage(download)?;
+    crate::swap::hand_over(&staged, &target, background)
 }
 
 /// Opens `url` in the person's default browser and says whether that worked, which
@@ -708,12 +755,16 @@ pub fn browse(url: &str) -> Result<(), String> {
 }
 
 /// Why this app can't update itself where it runs, for the update icon to say, or none
-/// when it can. Only a Mac's app can be somewhere it can't, such as its disk image.
+/// when it can: a Mac's app somewhere it can't, such as its disk image, or a Linux loom
+/// in a folder it can't change.
 pub fn cant_update() -> Option<&'static str> {
     #[cfg(target_os = "macos")]
     if let Some(bundle) = crate::mac::bundle() {
         return crate::mac::cant_update(&bundle);
     }
+    #[cfg(target_os = "linux")]
+    return crate::swap::cant_update();
+    #[cfg(not(target_os = "linux"))]
     None
 }
 
@@ -724,8 +775,10 @@ pub fn keep_in_tray(on: bool) {
     KEEP_IN_TRAY.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Never on Linux, which has no tray yet (`Tray::new`).
 pub fn keeps_in_tray() -> bool {
-    KEEP_IN_TRAY.load(std::sync::atomic::Ordering::Relaxed)
+    cfg!(any(windows, target_os = "macos"))
+        && KEEP_IN_TRAY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Keeps the computer from sleeping, while `on`. Called from the window's thread.
@@ -858,8 +911,12 @@ fn installed_exe() -> Option<std::path::PathBuf> {
 
 /// The program "Start at login" starts: the installed loom when there is one, so a dev
 /// build ticking it never puts itself in the installed loom's place, and otherwise
-/// this one, since the person asked.
+/// this one, since the person asked. On Linux, this loom's AppImage, or its own program
+/// from the tarball, not the program inside the AppImage, which is gone once it quits.
 fn login_exe() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    return crate::swap::target();
+    #[cfg(not(target_os = "linux"))]
     installed_exe()
         .filter(|p| p.is_file())
         .or_else(|| std::env::current_exe().ok())
@@ -1042,6 +1099,118 @@ pub fn first_start(data: &str) {
         set_start_at_login(true);
         let _ = std::fs::write(marker, b"");
     }
+}
+
+/// On Linux, the window opens on Wayland when the session has it, as GPUI does, and on
+/// X11 when `WAYLAND_DISPLAY` names a socket that isn't there but `DISPLAY` is set, as
+/// from a shell left over from another session. Run first, before any thread starts.
+#[cfg(target_os = "linux")]
+pub fn pick_display() {
+    let Some(name) = std::env::var_os("WAYLAND_DISPLAY").filter(|n| !n.is_empty()) else {
+        return;
+    };
+    if std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty()) {
+        return;
+    }
+    let socket = wayland_socket(
+        std::path::Path::new(&name),
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+    );
+    if socket.is_some_and(|s| s.exists()) {
+        return;
+    }
+    eprintln!("loom: no Wayland socket at WAYLAND_DISPLAY, so the window opens on X11");
+    std::env::remove_var("WAYLAND_DISPLAY");
+}
+
+/// Where the Wayland socket `name` is: itself when absolute, else in the runtime folder.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn wayland_socket(
+    name: &std::path::Path,
+    runtime: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    if name.is_absolute() {
+        return Some(name.to_path_buf());
+    }
+    runtime
+        .filter(|r| !r.is_empty())
+        .map(|r| std::path::Path::new(r).join(name))
+}
+
+/// loom's entry for the person's launchers on Linux, for the AppImage it runs from:
+/// `~/.local/share/applications/loom.desktop`, starting `program`, which also opens
+/// loom:// links, with its icon, kept up to date each start. The tarball's own
+/// `loom.desktop` is the person's to put in place (desktop/README.md).
+#[cfg(target_os = "linux")]
+pub fn add_to_launchers() {
+    let Some(program) = std::env::var_os("APPIMAGE").filter(|a| !a.is_empty()) else {
+        return;
+    };
+    let Some(home) = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .map(|h| std::path::Path::new(&h).join(".local/share"))
+        })
+    else {
+        return;
+    };
+    let entry = desktop_entry(&std::path::PathBuf::from(program).to_string_lossy());
+    let icon = home.join("icons/hicolor/256x256/apps/loom.png");
+    let apps = home.join("applications");
+    let file = apps.join("loom.desktop");
+    let write = |path: &std::path::Path, bytes: &[u8]| -> std::io::Result<bool> {
+        if std::fs::read(path).is_ok_and(|now| now == bytes) {
+            return Ok(false);
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, bytes)?;
+        Ok(true)
+    };
+    let done = write(&icon, LINUX_ICON).and_then(|_| write(&file, entry.as_bytes()));
+    match done {
+        // So loom:// links open here, where the system keeps that list.
+        Ok(true) => {
+            let _ = std::process::Command::new("update-desktop-database")
+                .arg(&apps)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("loom: can't add loom to the launchers: {e}"),
+    }
+}
+
+/// loom's icon on Linux, as the AppImage and the tarball carry it.
+#[cfg(target_os = "linux")]
+const LINUX_ICON: &[u8] = include_bytes!("../../design/logo/png/app-light-256.png");
+
+/// loom.desktop, starting `program`; as scripts/linux.calx writes it, with the program.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry(program: &str) -> String {
+    // The Exec key's quoting: a quote, a backtick, a dollar sign and a backslash get a
+    // backslash inside its double quotes, and then every backslash is doubled, as in any
+    // string in the file; a percent sign is doubled.
+    let mut quoted = String::new();
+    for c in program.chars() {
+        match c {
+            '"' | '`' | '$' => {
+                quoted.push_str("\\\\");
+                quoted.push(c);
+            }
+            '\\' => quoted.push_str("\\\\\\\\"),
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(c),
+        }
+    }
+    format!(
+        "[Desktop Entry]\nType=Application\nName=loom\nExec=\"{quoted}\" %u\nIcon=loom\nTerminal=false\nCategories=Network;Chat;\nMimeType=x-scheme-handler/loom;\nStartupWMClass=loom\n"
+    )
 }
 
 /// Whether the window, put in its place while hidden (started in the tray), opens
@@ -1274,12 +1443,12 @@ pub fn out_of_the_way(_hwnd: isize, _w: i32, _h: i32, _shown: bool) {}
 /// The window's native handle, for `show_window`: its HWND on Windows, and its NSView on
 /// a Mac.
 pub fn hwnd(window: &gpui_kit::Window) -> isize {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::HasWindowHandle;
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         #[cfg(windows)]
-        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        Ok(raw_window_handle::RawWindowHandle::Win32(h)) => h.hwnd.get(),
         #[cfg(target_os = "macos")]
-        Ok(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as isize,
+        Ok(raw_window_handle::RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as isize,
         _ => 0,
     }
 }
@@ -1460,6 +1629,37 @@ mod tests {
             Some("/Applications/loom.app/Contents/MacOS/loom")
         );
         assert_eq!(super::agent_program(""), None);
+    }
+
+    /// The Linux launchers' entry starts the AppImage it names, quoted as the spec has it.
+    #[test]
+    fn a_desktop_entry_starts_its_program() {
+        let entry = super::desktop_entry("/home/a/Apps/loom.AppImage");
+        assert!(entry.starts_with("[Desktop Entry]\n"));
+        assert!(entry.contains("\nExec=\"/home/a/Apps/loom.AppImage\" %u\n"));
+        assert!(entry.contains("\nIcon=loom\n"));
+        assert!(entry.contains("\nMimeType=x-scheme-handler/loom;\n"));
+        assert!(entry.contains("\nStartupWMClass=loom\n"));
+        let odd = super::desktop_entry("/home/a/$x 100%/lo\"om");
+        assert!(odd.contains("\nExec=\"/home/a/\\\\$x 100%%/lo\\\\\"om\" %u\n"));
+    }
+
+    /// The Wayland socket a session names: absolute, or in the runtime folder. Unix
+    /// paths, as Linux has them.
+    #[test]
+    #[cfg(unix)]
+    fn finds_the_wayland_socket() {
+        use std::path::Path;
+        let run = std::ffi::OsStr::new("/run/user/1000");
+        assert_eq!(
+            super::wayland_socket(Path::new("wayland-1"), Some(run)),
+            Some(Path::new("/run/user/1000/wayland-1").to_path_buf())
+        );
+        assert_eq!(
+            super::wayland_socket(Path::new("/tmp/w-0"), None),
+            Some(Path::new("/tmp/w-0").to_path_buf())
+        );
+        assert_eq!(super::wayland_socket(Path::new("wayland-1"), None), None);
     }
 
     // Needs a screen, so CI leaves it out: `cargo test -- --ignored` runs it.

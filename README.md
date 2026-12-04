@@ -7,7 +7,7 @@
 
 loom is an app for your own AI agents. Ask them for something and they make the actual thing, instead of a wall of text.
 
-[Download for Windows](https://github.com/aaen-studios/loom/releases/latest/download/loom-setup.exe) · [Download for Mac](https://github.com/aaen-studios/loom/releases/latest/download/loom-mac.dmg) · [Put it on a server](#on-a-linux-server) · [loom.rip](https://loom.rip)
+[Download for Windows](https://github.com/aaen-studios/loom/releases/latest/download/loom-setup.exe) · [Download for Mac](https://github.com/aaen-studios/loom/releases/latest/download/loom-mac.dmg) · [Download for Linux](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.AppImage) · [Put it on a server](#on-a-linux-server) · [loom.rip](https://loom.rip)
 
 ## What it does
 
@@ -30,6 +30,10 @@ Download [`loom-setup.exe`](https://github.com/aaen-studios/loom/releases/latest
 ### Mac
 
 Apple silicon. Download [`loom-mac.dmg`](https://github.com/aaen-studios/loom/releases/latest/download/loom-mac.dmg) and drag loom into Applications. It isn't signed by Apple yet, so the first time macOS won't open it: choose **Open Anyway** in System Settings → Privacy & Security.
+
+### Linux
+
+x86_64, on Wayland or X11, with glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40, Arch, or newer. Download [`loom-linux-x86_64.AppImage`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.AppImage), make it executable (`chmod +x`) and open it. It adds itself to your launchers and updates itself. It needs FUSE, as every AppImage does (`fuse3` or `fuse2`). [`loom-linux-x86_64.tar.gz`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.tar.gz) has the program, `loom.desktop` and the icon, for putting in place yourself; it updates itself too. Panels and the tray aren't on Linux yet.
 
 ### iPhone
 

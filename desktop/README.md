@@ -1,6 +1,6 @@
 # desktop
 
-Rust: the GPUI app for Windows and macOS. It draws screens and reaches the system (tray, notifications, starting at login, screenshots, the clipboard, the updater), and leaves everything else to the [core](../core/), which it links.
+Rust: the GPUI app for Windows, macOS and Linux. It draws screens and reaches the system (tray, notifications, starting at login, screenshots, the clipboard, the updater), and leaves everything else to the [core](../core/), which it links.
 
 GPUI comes from GPUI Kit (`gpui-kit`), pinned exactly in `Cargo.toml`. See [PLAN.md: Desktop on GPUI](../PLAN.md#desktop-on-gpui-what-to-know).
 
@@ -26,6 +26,19 @@ open build/mac/loom.app
 ```
 
 The bundle is signed ad hoc, as a release's is. Opened from anywhere but Applications, it doesn't start at login, and from its disk image it doesn't update itself. `calx tests/setup/mac.calx build/mac/loom.app` tries its updates from end to end, in a folder of its own.
+
+### On Linux
+
+x86_64, on Wayland or X11: GPUI opens the window on Wayland when `WAYLAND_DISPLAY` names a socket that's there, and on X11 otherwise. Building needs the headers `.github/actions/linux-desktop` installs on Ubuntu (xkbcommon, Wayland, X11 and xcb, fontconfig, FreeType, Vulkan, ALSA, PipeWire, GBM, and clang). The Linux app leaves out wry and tray-icon, which both need GTK's loop, and links no GTK or WebKitGTK: it has no panels or pages yet (`src/panel_none.rs` says so where one would open) and no tray, so closing the window quits. Its data is in `~/.local/share/loom`. To pack it as a release does, and start it with no screen, from the repository's root:
+
+```sh
+(cd desktop && LOOM_VERSION=0.0.1-dev cargo build --release)
+calx scripts/linux.calx tools build/appimage
+calx scripts/linux.calx pack desktop/target/release/loom 0.0.1-dev build/appimage build/linux
+calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage
+```
+
+`loom-linux-x86_64.AppImage` carries `libxkbcommon-x11` and `libxcb-xkb`, which a Wayland-only system may lack, and uses the system's graphics drivers, Vulkan and audio. Run, it puts `loom.desktop` and its icon in `~/.local/share` (`shell::add_to_launchers`), starting itself and opening `loom://` links. The tarball's `loom/loom.desktop` starts `loom` from PATH: put `loom/loom` in `~/.local/bin`, `loom.desktop` in `~/.local/share/applications` and `loom.png` in `~/.local/share/icons/hicolor/256x256/apps`. The headless check (`tests/setup/linux.calx`) needs Xvfb, sway, ImageMagick and x11-utils.
 
 ## What's here
 
@@ -100,5 +113,7 @@ Run an instance (`calx server/main.calx serve`), then start the app and sign in 
 A tag like `v0.3.0` runs `.github/workflows/release.yml`. It builds `loom.exe` with the version in it (`LOOM_VERSION`) and [`setup/`](setup/), loom's own installer and updater, then `scripts/release.calx pack` puts `loom.exe` into the setup as `loom-setup.exe`, under a header signed with the release key. It also builds the server for Linux, Windows and macOS, and publishes them all with a `manifest.json` that `scripts/release.calx` signs with the same key, from the CI secret `LOOM_RELEASE_KEY`. The tag's message is the release notes.
 
 `loom-setup.exe` puts loom in `%LOCALAPPDATA%\Programs\loom`, for the person alone, with no administrator, and gives its Start menu shortcut the AppUserModelID `AaenStudios.Loom`, so notifications show as loom. From then on loom updates itself: the core finds a newer release, downloads its `loom-setup.exe` and checks it against the signed manifest, and the sidebar offers "Restart to update" (or it goes in on its own while loom is in the tray and no agent works, if the person turned that on). `shell::apply_update` hands the setup over with `--update` and the app quits. The setup checks its own signature again, swaps `loom.exe`, starts the new one and watches it start, and puts the old one back if it doesn't. "Check for updates" in the tray looks at once. See [setup/README.md](setup/README.md).
+
+On Linux the release builds `loom` on Ubuntu 24.04, as the PipeWire that xcap's screenshots bind to is too old on 22.04, so it runs where glibc is 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40, Arch), and `scripts/linux.calx` makes `loom-linux-x86_64.AppImage` and `loom-linux-x86_64.tar.gz`, which the manifest names as `linux-desktop` and `linux-desktop-tarball`; `tests/setup/linux.calx` starts the AppImage under Xvfb and sway before it's released. A loom run as an AppImage (with `$APPIMAGE` set) asks the core for `linux-desktop`, and any other for `linux-desktop-tarball`. The core downloads and checks it as on Windows; `shell::apply_update` makes the AppImage runnable, or unpacks the tarball beside it with `tar`, and starts the new loom with `--swap`. It waits for the old one to quit, copies itself beside the old program (the AppImage, or the tarball's `loom`) and renames it into its place, keeping the old one aside, starts it and watches it for ten seconds, and puts the old one back if it ends with an error, as on a Mac (`src/swap.rs`). A loom in a folder it can't change can't update itself, and the update icon says why.
 
 On a Mac the release builds `loom` the same way, and `scripts/mac.calx` makes `loom.app` (its Info.plist, the icon, an ad-hoc signature) and `loom-mac.dmg`, which the manifest names as `macos-desktop`. The core downloads a newer release's disk image and checks it the same way, and `shell::apply_update` hands over to it through `src/swap.rs`.

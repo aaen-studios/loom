@@ -1,10 +1,11 @@
 ---
 // The ways to get loom, side by side. What shows follows the visitor's system (html[data-os], set in
-// Base.astro): on Windows the Windows app and a server, on a Mac the Mac app and a server, and
-// elsewhere, as on a phone, the server first with both apps quiet beside it. The Mac app shows once
-// the newest release has its disk image.
+// Base.astro): on Windows the Windows app and a server, on a Mac the Mac app and a server, on Linux
+// the Linux app and a server, and elsewhere, as on a phone, the server first with the Windows and
+// Mac apps quiet beside it. The Mac app shows once the newest release has its disk image, and the
+// Linux app once it has its AppImage.
 import { carries, latest, sizeOf } from '../lib/releases.mjs';
-import { LATEST, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
+import { LATEST, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
 
 interface Props {
 	/** Without the line under the buttons. */
@@ -16,6 +17,8 @@ const mac = carries(release, MAC_APP);
 const line = (...parts: (string | undefined)[]) => [release && `loom ${release.version}`, ...parts].filter(Boolean).join(' · ');
 const windowsMeta = line(sizeOf(release, WINDOWS_APP));
 const macMeta = line(sizeOf(release, MAC_APP), 'Apple silicon');
+const linux = carries(release, LINUX_APP);
+const linuxMeta = line(sizeOf(release, LINUX_APP), 'x64');
 ---
 
 <div class="get">
@@ -32,10 +35,19 @@ const macMeta = line(sizeOf(release, MAC_APP), 'Apple silicon');
 				</a>
 			)
 		}
+		{
+			linux && (
+				<a class="btn btn-quiet get-linux" href={`${LATEST}/${LINUX_APP}`} download>
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
+					Download for Linux
+				</a>
+			)
+		}
 		<a class="btn btn-quiet get-server" href="/download/#server">Run it on a server</a>
 	</div>
 	{!compact && windowsMeta && <p class="meta meta-windows">{windowsMeta}</p>}
 	{!compact && mac && macMeta && <p class="meta meta-mac">{macMeta}</p>}
+	{!compact && linux && linuxMeta && <p class="meta meta-linux">{linuxMeta}</p>}
 </div>
 
 <style>
@@ -54,23 +66,29 @@ const macMeta = line(sizeOf(release, MAC_APP), 'Apple silicon');
 		font-size: 13px;
 		color: var(--ink-3);
 	}
-	/* Windows, and before the system is known: the Windows app, and no Mac app. */
+	/* Windows, and before the system is known: the Windows app, and no Mac or Linux app. */
 	.get-mac,
-	.meta-mac {
+	.meta-mac,
+	.get-linux,
+	.meta-linux {
 		display: none;
 	}
-	/* On a Mac: the Mac app, and no Windows app. */
-	:global(html[data-os='mac']) .get-mac {
+	/* On a Mac: the Mac app, and no Windows app; on Linux, the Linux app. */
+	:global(html[data-os='mac']) .get-mac,
+	:global(html[data-os='linux']) .get-linux {
 		display: inline-flex;
 		background: var(--button);
 		color: var(--button-ink);
 		border-color: transparent;
 	}
-	:global(html[data-os='mac']) .meta-mac {
+	:global(html[data-os='mac']) .meta-mac,
+	:global(html[data-os='linux']) .meta-linux {
 		display: block;
 	}
 	:global(html[data-os='mac']) .get-windows,
-	:global(html[data-os='mac']) .meta-windows {
+	:global(html[data-os='mac']) .meta-windows,
+	:global(html[data-os='linux']) .get-windows,
+	:global(html[data-os='linux']) .meta-windows {
 		display: none;
 	}
 	/* Anywhere else both apps show, quiet beside the server. */

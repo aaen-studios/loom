@@ -12,7 +12,8 @@ use std::sync::Arc;
 use raw_window_handle::HasWindowHandle;
 use serde_json::{json, Value};
 use wry::http::{header, Request, Response, StatusCode};
-use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, PermissionResponse, WebView, WebViewBuilder};
+pub use wry::{Rect, WebContext};
 
 use crate::model::PageSize;
 
@@ -635,7 +636,7 @@ impl Panel {
 }
 
 /// `r`, x, y, width and height in logical pixels, as wry takes it.
-fn logical(r: [f32; 4]) -> Rect {
+pub fn logical(r: [f32; 4]) -> Rect {
     Rect {
         position: wry::dpi::LogicalPosition::new(r[0] as f64, r[1] as f64).into(),
         size: wry::dpi::LogicalSize::new(r[2].max(0.0) as f64, r[3].max(0.0) as f64).into(),
@@ -797,12 +798,17 @@ fn refuse_the_rest(
 }
 
 /// Whether a panel opens here: everywhere but on a Mac whose WebKit can't keep it off
-/// every host.
+/// every host. Linux has none yet (panel_none.rs).
 pub fn can_open() -> bool {
     #[cfg(target_os = "macos")]
     return mac::walled_off();
     #[cfg(not(target_os = "macos"))]
     true
+}
+
+/// What the app says when a panel or page can't open here.
+pub fn cant_open() -> &'static str {
+    "Panels and pages don't open on this version of macOS."
 }
 
 /// What WKWebView gives a panel's web view on a Mac, past what wry sets: no host to
