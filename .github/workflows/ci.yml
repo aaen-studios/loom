@@ -58,7 +58,7 @@ jobs:
       pull-requests: read
     outputs:
       calx: ${{ steps.pick.outputs.calx }}
-      calx_os: ${{ steps.pick.outputs.calx_os }}
+      calx_matrix: ${{ steps.pick.outputs.calx_matrix }}
       site: ${{ steps.pick.outputs.site }}
       install: ${{ steps.pick.outputs.install }}
       docker: ${{ steps.pick.outputs.docker }}
@@ -156,16 +156,21 @@ jobs:
         run: |
           every='{"system":["debian","ubuntu","fedora"],"runtime":["podman","docker"]}'
           debian='{"system":["debian"],"runtime":["podman","docker"]}'
+          # Calx on Linux in two shards side by side, the first with the checks besides
+          # the protocol tests; Windows and macOS whole.
+          linux='{"os":"ubuntu-latest","shard":"1/2","slot":"","first":true},{"os":"ubuntu-latest","shard":"2/2","slot":"-2","first":false}'
+          windows='{"os":"windows-latest","shard":"","slot":"","first":true}'
+          macos='{"os":"macos-latest","shard":"","slot":"","first":true}'
           {
             if [ "$FULL" = true ]; then
               printf 'calx=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
               echo "computer_matrix=$every"
-              echo 'calx_os=["ubuntu-latest","windows-latest","macos-latest"]'
+              echo "calx_matrix={\"include\":[$linux,$windows,$macos]}"
             elif [ "$PR" != true ]; then
               # A push to main: the Linux checks.
               printf 'calx=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
               echo "computer_matrix=$debian"
-              echo 'calx_os=["ubuntu-latest"]'
+              echo "calx_matrix={\"include\":[$linux]}"
             else
               # A change to CI runs the Linux checks; the rest wait for the full run, which
               # `gh workflow run full.yml --ref BRANCH` starts on a branch.
@@ -186,21 +191,22 @@ jobs:
                 echo "computer_matrix=$debian"
               fi
               if [ "$CALX_WINDOWS" = true ]; then
-                echo 'calx_os=["ubuntu-latest","windows-latest"]'
+                echo "calx_matrix={\"include\":[$linux,$windows]}"
               else
-                echo 'calx_os=["ubuntu-latest"]'
+                echo "calx_matrix={\"include\":[$linux]}"
               fi
             fi
           } | tee -a "$GITHUB_OUTPUT"
 
+  # Every Calx check and test (scripts/check.calx). On Linux in two shards side by side,
+  # each with half the protocol tests, so a pull request waits for half of them.
   calx:
-    name: calx (${{ matrix.os }})
+    name: calx (${{ matrix.os }}${{ matrix.shard != '' && format(', {0}', matrix.shard) || '' }})
     needs: changes
     if: needs.changes.outputs.calx == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.calx_os) }}
+      matrix: ${{ fromJSON(needs.changes.outputs.calx_matrix) }}
     runs-on: ${{ matrix.os }}
     # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
     # without the object cache (#568).
@@ -209,6 +215,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/calx
+        with:
+          slot: ${{ matrix.slot }}
 
       # The sandbox test runs members' agents in rootless Podman, with pasta.
       - name: Podman and pasta (Linux)
@@ -219,10 +227,13 @@ jobs:
           podman --version
 
       - name: Check and test
-        run: calx scripts/check.calx
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: calx scripts/check.calx ${SHARD:+--shard "$SHARD"}
 
       - name: The browser a server fetches for itself (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.first
         run: calx tests/setup/browser_fetch.calx
 
       # What main saves of the object cache is what this run used, the least recently
