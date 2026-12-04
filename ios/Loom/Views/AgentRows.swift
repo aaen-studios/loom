@@ -166,11 +166,17 @@ struct RoomRow: View {
     }
 }
 
-/// A pinned agent's card over the list: its thread large, its name, and its line, with
-/// a dot in its colour for a reply not read.
+/// A pinned agent's card over the list: its thread large in the top left, its name, and
+/// its line, with a dot in its colour for a reply not read. The thread has its room
+/// whatever the card's given, and the card grows with the text size, so the words never
+/// push it out.
 struct PinCard: View {
     @Environment(Session.self) private var session
     var agent: Agent
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 116
+
+    /// How wide the thread is, and the room it has.
+    static let threadWidth: CGFloat = 40
 
     var body: some View {
         let model = session.model
@@ -178,10 +184,12 @@ struct PinCard: View {
         let tint = P.thread(agent.color)
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
-                AgentThread(agent: agent, width: 40)
+                AgentThread(agent: agent, width: Self.threadWidth)
+                    .frame(width: Self.threadWidth, height: Self.threadWidth * 0.8, alignment: .topLeading)
                 Spacer(minLength: 0)
                 if unread { Circle().fill(tint).frame(width: 9, height: 9).padding(.top, 2) }
             }
+            .layoutPriority(1)
             Spacer(minLength: Tokens.Space.s)
             HStack(spacing: 5) {
                 Text(agent.name)
@@ -193,7 +201,7 @@ struct PinCard: View {
             LineText(line: model.listLine(agent), tint: tint, unread: unread)
         }
         .padding(Tokens.Space.m + 2)
-        .frame(height: 116)
+        .frame(height: height)
         .background(P.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .ignore)
