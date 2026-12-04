@@ -1,6 +1,6 @@
 module tests.fake_t3.main
 
-// A fake T3 Code, for testing T3's threads in loom (PLAN.md, "T3 threads")
+// A fake T3 Code, for testing T3's threads in loom (docs/integrations.md, "T3 threads")
 // without the real one. It answers as T3 v0.1.12 does, as far as loom uses it:
 //
 //     POST /mcp      an MCP server over HTTP that answers 401 to a request without

@@ -1,6 +1,6 @@
 module tests.protocol.mcp_client_document
 
-// Loom's Client ID Metadata Document (PLAN.md, "Signing in to MCP servers"),
+// Loom's Client ID Metadata Document (docs/acp.md, "Signing in to MCP servers"),
 // against the fake OAuth server (tests/fake_oauth), which reads the document
 // from site/public/client.json as loom.rip serves it. Where the authorization
 // server takes documents, loom's client id is the document's address and it

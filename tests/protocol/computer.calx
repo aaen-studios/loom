@@ -1,6 +1,6 @@
 module tests.protocol.computer
 
-// Agents' computers (PLAN.md, "Agent computers"), with a fake runtime
+// Agents' computers (docs/computers.md, "Agent computers"), with a fake runtime
 // (tests/fake_computer) in place of Podman, on any computer:
 //
 // - an instance from before computers (LOOM_COMPUTERS=0) has an agent and a chat;

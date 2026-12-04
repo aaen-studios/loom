@@ -1,4 +1,4 @@
-//! Loom's voice in the window (PLAN.md, "Voice"): Settings › Voice, with its engines as
+//! Loom's voice in the window (docs/voice.md, "Voice"): Settings › Voice, with its engines as
 //! tiles and their rows under them; the composer's mic, which records while loom
 //! dictates and puts the words the core hears in at the caret; and the voice_setup card
 //! an agent puts in its reply. The core picks the engine, talks to the service and

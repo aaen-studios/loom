@@ -1,7 +1,7 @@
 import Foundation
 
 // The card a routine leaves in the chat where it posts when something other than its
-// person turns it off: five failures in a row, or its agent's pause_routine (PLAN.md,
+// person turns it off: five failures in a row, or its agent's pause_routine (docs/routines.md,
 // "Routines"), as desktop/src/model/routine_off.rs works it out. While it's off, its
 // name, why on one line, and Turn on, which is `routine.put` with `on`. Once it's on
 // again, from the card or anywhere else, or deleted, the instance says so on the card

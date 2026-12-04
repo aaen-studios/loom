@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Settings › Secrets (PLAN.md, "Secrets"), as desktop/src/vault_ui.rs draws it, on the
+// Settings › Secrets (docs/agents-that-do-things.md, "Secrets"), as desktop/src/vault_ui.rs draws it, on the
 // phone: the kinds as pills over the list, each secret opening on its own page with the
 // same rows; Show asks Face ID or Touch ID first. Its menu has Export, a sheet whose
 // Include values asks the same check before Files saves it, and Import, from Files, with

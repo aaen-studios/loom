@@ -1,7 +1,7 @@
 module tests.protocol.live
 
 // Live mode through the core against a real instance, the fake agent and the fake voice
-// services (tests/fake_voice; PLAN.md, "Live mode"): the mic's PCM, a tone for speech
+// services (tests/fake_voice; docs/voice.md, "Live mode"): the mic's PCM, a tone for speech
 // and a hum for the room, goes in as voice.audio; the core hears the turn start, sends
 // it once the person has been quiet for the pause, says the reply sentence by sentence
 // with the speech engine, each piece played after the one before with its words and

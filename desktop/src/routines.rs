@@ -1,5 +1,5 @@
 //! The Routines page in the popup: the week's calendar over the person's routines, and
-//! each routine's page, with its schedule set by fields (PLAN.md, "Routines"), when it
+//! each routine's page, with its schedule set by fields (docs/routines.md, "Routines"), when it
 //! runs next, and its history. The instance works out when routines run and what to do
 //! about a run that went wrong; this only draws and asks.
 
@@ -888,7 +888,7 @@ impl Loom {
             .into_any_element()
     }
 
-    /// The routine's schedule (PLAN.md, "Routines"): Repeat, then the days and times,
+    /// The routine's schedule (docs/routines.md, "Routines"): Repeat, then the days and times,
     /// or every few hours within a window, and when it runs next.
     fn routine_when_group(&mut self, open: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
@@ -1545,7 +1545,7 @@ impl Loom {
         detail.into_any_element()
     }
 
-    /// The routine's script (PLAN.md, "Routines"): a command or a Calx script, the
+    /// The routine's script (docs/routines.md, "Routines"): a command or a Calx script, the
     /// seconds it may take, and Run test, with how its test went under it, or else what
     /// its last run printed.
     fn routine_script_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2407,7 +2407,7 @@ impl Loom {
         }
     }
 
-    /// The routine form's flow (PLAN.md, "Routine flows"): who its answer goes to next,
+    /// The routine form's flow (docs/routines.md, "Routine flows"): who its answer goes to next,
     /// step by step.
     fn routine_flow_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;

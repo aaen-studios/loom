@@ -1,6 +1,6 @@
 # Release notes
 
-Each release's notes, as What's new shows them in the apps and loom.rip's changelog shows them (PLAN.md, "What's new"). `X.Y.Z.md` holds release X.Y.Z's. A release without a file here has its tag's message instead.
+Each release's notes, as What's new shows them in the apps and loom.rip's changelog shows them (docs/updates.md, "What's new"). `X.Y.Z.md` holds release X.Y.Z's. A release without a file here has its tag's message instead.
 
 `calx scripts/notes.calx` puts every release's notes into `server/release_notes.calx`, and the release runs it before it builds. A release whose file is here uses it for its page on GitHub and its manifest too. A file can be added or changed after its release, and the next build carries it.
 

@@ -1,6 +1,6 @@
 module tests.protocol.server_update
 
-// The server updating itself (PLAN.md, "Updates and versions";
+// The server updating itself (docs/updates.md, "Updates and versions";
 // server/update.calx). The test builds loom, and makes "new" releases of it:
 // copies with the version in the program changed, so each one says it's newer.
 // It serves them as GitHub would, with a manifest signed with a key of its own,

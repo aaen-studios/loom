@@ -1,6 +1,6 @@
 module tests.protocol.code
 
-// Code Mode (PLAN.md, "Code Mode"): an agent's session gets loom mcp alone,
+// Code Mode (docs/acp.md, "Code Mode"): an agent's session gets loom mcp alone,
 // which offers search_tools and run_code. search_tools gives loom's tools and
 // an MCP server's as TypeScript signatures, and run_code runs a script in a
 // Deno with no permissions, which the instance fetches the first time, that

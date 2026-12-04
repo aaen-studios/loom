@@ -1,6 +1,6 @@
 module tests.protocol.control
 
-// Agents can do anything the app can (PLAN.md): with run_command, an
+// Agents can do anything the app can (docs/agents.md): with run_command, an
 // agent runs loom's commands as its person's app does, with their rights.
 // list_commands lists them. Reading and everyday changes run at once and are
 // in the activity log. What deletes, removes, installs, reaches outside, gives

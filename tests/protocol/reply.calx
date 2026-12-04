@@ -1,6 +1,6 @@
 module tests.protocol.reply
 
-// Replying to a message (PLAN.md, "Replying to a message"): a send with
+// Replying to a message (docs/chat.md, "Replying to a message"): a send with
 // `reply` keeps what it answers as the message's `reply`, the whole message
 // or the part selected, and the agent is told it with the message. A reply to
 // a message that isn't in the chat is refused.

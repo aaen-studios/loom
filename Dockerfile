@@ -1,4 +1,4 @@
-# loom's server in a container (PLAN.md, Phase 10). The instance keeps
+# loom's server in a container. The instance keeps
 # everything in /data, a volume, and listens on 8790. TLS comes from whatever
 # is in front of it, as on a server.
 #
@@ -33,7 +33,7 @@ RUN sed -i "s/^const VERSION: str = \".*\"/const VERSION: str = \"$VERSION\"/" s
 # iproute2, whose `ip` fences a sandbox's network on Docker (server/fence.calx),
 # and the same Calx, with the C library's files its programs link with
 # (libc6-dev), so `calx` works in the agents' shell and in their routines' gates,
-# here and in every sandbox, which runs this image (PLAN.md, "Calx for agents").
+# here and in every sandbox, which runs this image (docs/agents-that-do-things.md, "Calx for agents").
 FROM node:22-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libcurl4 libc6-dev git iproute2 \

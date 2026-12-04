@@ -1,6 +1,6 @@
 module server.vault
 
-// The person's secrets as a vault (PLAN.md, "Secrets"): what's kept of each
+// The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets"): what's kept of each
 // beside its sealed value, and where their agents may use one. An agent never
 // sees a value. It lists the names, and loom puts a secret in where the agent
 // uses it: a page's field (browser_fill_secret), an MCP server's headers or

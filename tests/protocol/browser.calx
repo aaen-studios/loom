@@ -1,6 +1,6 @@
 module tests.protocol.browser
 
-// The agent's browser (PLAN.md, "The agent's browser"): the fake agent opens
+// The agent's browser (docs/agents-that-do-things.md, "The agent's browser"): the fake agent opens
 // a page through loom's tools, reads its outline, types into a field and
 // submits it, follows a link, goes back and takes a picture. It closes when the
 // agent's turn ends, unless the person watches it, and starts again where it

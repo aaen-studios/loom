@@ -1,6 +1,6 @@
 module server.acta_panels
 
-// Acta beside the chat (PLAN.md, "Acta beside the chat"): a card's side
+// Acta beside the chat (docs/integrations.md, "Acta beside the chat"): a card's side
 // preview, making a card from a message, and a board's columns and list. The
 // instance calls Acta as the person through `server/mcpcall.calx`; this is
 // what it asks Acta for, checked, and what came back, made into what the apps

@@ -1,6 +1,6 @@
 module server.t3find
 
-// Finding the person's T3 Code on its own (PLAN.md, "T3 Code, found on its
+// Finding the person's T3 Code on its own (docs/acp.md, "T3 Code, found on its
 // own"), so connecting it never starts with the person typing an address.
 //
 // A running T3 says where it listens in `~/.t3/userdata/server-runtime.json`

@@ -1,6 +1,6 @@
 module server.egress
 
-// The way out of a sandbox closed to the network (PLAN.md, "Rules, records and
+// The way out of a sandbox closed to the network (docs/agents-that-do-things.md, "Rules, records and
 // limits"): an agent with an outbound allowlist, or with no network at all,
 // runs in a sandbox of its own made with `--network none`, which has nothing
 // but its own loopback. Inside it, `loom egress` listens on 127.0.0.1:PORT, and

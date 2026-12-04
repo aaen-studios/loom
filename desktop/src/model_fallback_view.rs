@@ -1,5 +1,5 @@
 //! Loom's card under a reply whose chat its agent program moved to another model
-//! (PLAN.md, "A model fallback"), as `model/model_fallback.rs` works it out: in the reply
+//! (docs/agents-that-do-things.md, "A model fallback"), as `model/model_fallback.rs` works it out: in the reply
 //! column, where a reply's words start. While the chat is there, its title, and Switch
 //! back and New chat under it; once one is used, or the person picks a model, one quiet
 //! line saying what happened.

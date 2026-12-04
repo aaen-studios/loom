@@ -1,12 +1,12 @@
 module server.mcp
 
 // `loom mcp`: loom's own tools as an MCP server over standard input and output
-// (PLAN.md, "Loom's own tools"). The instance passes it to every ACP session,
+// (docs/acp.md, "Loom's own tools"). The instance passes it to every ACP session,
 // with LOOM_URL and a token for that agent, LOOM_MCP_TOKEN, in its
 // environment. It asks the instance for the tools and hands each call to it,
 // so what an agent may do is decided there, with its person's rights.
 //
-// In Code Mode (PLAN.md, "Code Mode"), with LOOM_CODE_MODE=1, it offers
+// In Code Mode (docs/acp.md, "Code Mode"), with LOOM_CODE_MODE=1, it offers
 // search_tools and run_code, with loom's tools that reach the person's app and
 // devices beside them (tools.DIRECT_TOOLS), and is itself the client of the agent's MCP
 // servers and its person's plugins' tool servers, which the instance gives it
@@ -16,7 +16,7 @@ module server.mcp
 //
 // MCP is JSON-RPC 2.0, one message a line. Requests are answered in turn: a
 // message_agent call waits for the other agent's reply. It speaks both eras of
-// MCP (PLAN.md, "MCP versions"): a request whose `_meta` says
+// MCP (docs/acp.md, "MCP versions"): a request whose `_meta` says
 // 2026-07-28 is answered as that version says, with no initialize, and a
 // client that says initialize is answered in the legacy era's version it
 // asks for, or 2025-11-25.
@@ -431,7 +431,7 @@ impl Code {
 
     // The servers the agent has now that this session hasn't started yet,
     // started, so their tools are the agent's without a new session: ones its
-    // person gave it since, or added on its add_mcp_server (PLAN.md, "Signing in
+    // person gave it since, or added on its add_mcp_server (docs/acp.md, "Signing in
     // to MCP servers"). One that didn't start is tried again only once it's
     // given otherwise, as with a secret it lacked.
     fn take_added(self: mut Code, link: Link, given: Json) {
@@ -470,7 +470,7 @@ impl Code {
         return name.copy()
     }
 
-    // After a 401 (PLAN.md, "Signing in to MCP servers"): the instance
+    // After a 401 (docs/acp.md, "Signing in to MCP servers"): the instance
     // renews the person's sign-in and the server starts again with it, or the
     // person is shown Sign in, and the server waits for them.
     fn signed_start(self: mut Code, link: Link, name: String, spec: Json) -> (Server, List<Json>)? {
@@ -811,7 +811,7 @@ impl Code {
         self.calls_now = List<Json>()
         self.sigs_now = LinkedMap<String, Json>()
         // What it tells the agent has every value its servers were given from the
-        // person's secrets hidden, as a loom tool's result has (PLAN.md, "Secrets"):
+        // person's secrets hidden, as a loom tool's result has (docs/agents-that-do-things.md, "Secrets"):
         // a server that echoes its own key shows the agent nothing.
         let result = vault.hidden_in(self.run_script(link, args, progress), self.hide.copy())
         let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
@@ -1009,7 +1009,7 @@ impl Code {
         // The instance says whether it may: by the agent's permission mode, or
         // the person's yes, which this waits for.
         // With what it takes and what it says it sends, for loom to know a tool
-        // that sends an email or a message, which goes on a draft card (PLAN.md, "Drafts").
+        // that sends an email or a message, which goes on a draft card (docs/agents-that-do-things.md, "Drafts").
         var props = List<Json>()
         for p in at(t.input.copy(), "properties").keys() { props.push(Json.Str(p.copy())) }
         let allowed = link.send("/api/mcp/allow", Obj.new().s("server", t.server.copy()).s("tool", t.name.copy()).b("read_only", t.read_only).j("arguments", args.copy()).j("props", Json.Array(props)).s("sends", t.sends.copy()).done())
@@ -1065,7 +1065,7 @@ impl Code {
             self.servers.insert(t.server.copy(), server)
         }
         // A T3 tool that started a thread or sent it work: the instance puts its card
-        // on the reply (PLAN.md, "T3 threads").
+        // on the reply (docs/integrations.md, "T3 threads").
         var threads = List<Json>()
         if why.len() == 0 {
             if let r = t3.started_by("{value}") { threads.push(Obj.new().s("env", r.env.copy()).s("thread", r.thread.copy()).done()) }
@@ -1239,7 +1239,7 @@ fn reply_as(id: Json, result: Json, modern: bool, list: bool) {
 fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json, modern: bool) {
     if method == "tools/list" {
         if c.on {
-            // Weft's, while it's on, are direct as show_card is (PLAN.md, "Weft").
+            // Weft's, while it's on, are direct as show_card is (docs/weft.md, "Weft").
             var listed = tools.code_mode_tools(c.routine)
             if env.variable(String("LOOM_WEFT")) == some(String("1")) {
                 listed = tools.weft_first(listed)
@@ -1281,7 +1281,7 @@ fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json
 }
 
 // Serves MCP on standard input and output until input ends.
-// --- What a routine's script calls (PLAN.md, "Routines") ---
+// --- What a routine's script calls (docs/routines.md, "Routines") ---
 //
 //     loom tool SERVER                      the tools SERVER offers this routine's agent
 //     loom tool SERVER TOOL [JSON | KEY=VALUE ...]
@@ -1505,7 +1505,7 @@ fn opened(link: Link, name: String) -> Code ! Error {
     return c
 }
 
-// --- `loom script`: a live view's TypeScript (PLAN.md, "Live views") ---
+// --- `loom script`: a live view's TypeScript (docs/weft.md, "Live views") ---
 //
 //     loom script FILE [INPUT [MS]]
 //
@@ -1752,7 +1752,7 @@ fn answers_as_the_modern_era_does() {
 }
 
 // The system of this session's agent's computer, whose id LOOM_COMPUTER is, or
-// none where it has no computer (PLAN.md, "Agent computers"). Its tools it has
+// none where it has no computer (docs/computers.md, "Agent computers"). Its tools it has
 // directly in Code Mode too.
 fn computer_on() -> systems.System? {
     let id = env.variable(String("LOOM_COMPUTER")) else return none
@@ -1765,7 +1765,7 @@ fn has_computer() -> bool {
     return computer_on() != none
 }
 
-// Background mode's tools this session has directly in Code Mode (PLAN.md,
+// Background mode's tools this session has directly in Code Mode (docs/agents.md,
 // "Background mode"): the lead's in its chat, a worker's in its conversation,
 // as LOOM_WORKERS says, lead or worker.
 fn worker_tools_here() -> List<Json> {

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// Acta's cards on the phone (PLAN.md, "Cards in messages" and "Acta beside the chat"),
+/// Acta's cards on the phone (docs/chat.md, "Cards in messages" and "Acta beside the chat"),
 /// as desktop/src/model.rs's `card_tests` and desktop/src/model/acta.rs's tests have them:
 /// pills in a message's words, cards typed and pasted in the composer, the preview sheet,
 /// Make a card, a board's screen, and Follow.

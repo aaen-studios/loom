@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Spools on the phone (PLAN.md, "The integrations catalog"): a screen in Settings with
+// Spools on the phone (docs/acp.md, "The integrations catalog"): a screen in Settings with
 // Find, loom's own as wide cards, the category pills and a grid of tiles; Shop, the
 // component shop (ShopViews.swift); and Installed, the person's servers, each pushing its
 // detail. An entry opens its detail in a sheet, where it's connected step by step. The

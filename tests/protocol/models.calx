@@ -1,6 +1,6 @@
 module tests.protocol.models
 
-// An agent's model and reasoning effort (PLAN.md, "Agents run on ACP"): what
+// An agent's model and reasoning effort (docs/acp.md, "Agents run on ACP"): what
 // its program offers comes with the agent as `options`, the person picks with
 // agent.update's `config`, and each session is set to it before its next
 // prompt. A value the program doesn't offer is refused.

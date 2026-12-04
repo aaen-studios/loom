@@ -1,6 +1,6 @@
 module tests.protocol.t3_cards
 
-// T3 Code's threads in messages (PLAN.md, "T3 threads"), against a fake T3
+// T3 Code's threads in messages (docs/integrations.md, "T3 threads"), against a fake T3
 // (tests/fake_t3) added as the person's MCP server `t3`. With no T3 connected, a
 // thread's link is plain words. Once it is, a message's thread links, and the
 // threads an agent's T3 tool call started in its reply, are looked up as the

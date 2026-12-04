@@ -1,6 +1,6 @@
 module server.whatsnew
 
-// What's new (PLAN.md, "What's new"): each release's notes, which the server carries
+// What's new (docs/updates.md, "What's new"): each release's notes, which the server carries
 // (server/release_notes.calx, made from the release tags when a release is built), and
 // which of them a person hasn't seen yet. Each person's newest hidden version is kept on
 // the instance, so hiding What's new on one device hides it on all of them. A server

@@ -1,6 +1,6 @@
 import Foundation
 
-// Spools, the integrations catalog (PLAN.md, "The integrations catalog"), as
+// Spools, the integrations catalog (docs/acp.md, "The integrations catalog"), as
 // desktop/src/model/spools.rs has it: its entries as `catalog.list` gives them; which of
 // them Find shows for the pill picked and what's typed, with the MCP Registry's search;
 // an entry's detail and the steps of connecting one, as the instance's `connect` frames
@@ -219,7 +219,7 @@ struct Entry: Equatable, Sendable, Identifiable {
     /// one): its address, fields, secrets and note.
     var own: [Entry] = []
     /// The apps it links through its own connect flow, Composio's, with how each stands
-    /// (PLAN.md, "Composio's apps").
+    /// (docs/acp.md, "Composio's apps").
     var apps: [SpoolApp] = []
 
     init(id: String) { self.id = id }

@@ -1,6 +1,6 @@
 module tests.protocol.threads
 
-// A routine that posts into a thread of its own (PLAN.md, "Routines say when
+// A routine that posts into a thread of its own (docs/agents-that-do-things.md, "Routines say when
 // there's nothing to say"): with post "thread", a routine's runs go into a
 // conversation of their own, marked with the routine, which is never its
 // agent's chat. The next run goes into the same thread, while a routine that

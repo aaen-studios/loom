@@ -1,6 +1,6 @@
 import Foundation
 
-// What the composer holds besides words (PLAN.md, "Mentions" and "Links in the
+// What the composer holds besides words (docs/chat.md, "Mentions" and "Links in the
 // composer"), as desktop/src/model.rs has it: each piece one unit in the words, with an
 // id and its text, sent as the chat will show it.
 
@@ -9,10 +9,10 @@ enum PieceKind {
     static let attach = "loom-attach:"
     static let link = "loom-link:"
     /// An emoji, built-in or one of the person's own, which goes as itself: the
-    /// character, or its token (PLAN.md, "Emoji").
+    /// character, or its token (docs/chat.md, "Emoji").
     static let emoji = "loom:emoji/"
     /// An Acta card, pasted as its link or typed as its id for one of the person's boards,
-    /// which goes as that (PLAN.md, "Cards in messages").
+    /// which goes as that (docs/chat.md, "Cards in messages").
     static let card = cardLink
 }
 

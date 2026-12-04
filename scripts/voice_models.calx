@@ -1,4 +1,4 @@
-// Runs the voice models on this computer through the core, as the app does (PLAN.md,
+// Runs the voice models on this computer through the core, as the app does (docs/voice.md,
 // "Voice", "On the device"), to check sherpa-onnx's pins and the models end to end:
 //
 //     calx scripts/voice_models.calx DIR fetch ENGINE           download ENGINE's models into DIR

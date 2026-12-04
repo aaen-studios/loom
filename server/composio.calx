@@ -1,6 +1,6 @@
 module server.composio
 
-// Composio's apps (PLAN.md, "Composio's apps"): Gmail, Slack and the rest are
+// Composio's apps (docs/acp.md, "Composio's apps"): Gmail, Slack and the rest are
 // linked through Composio's own connect flow, its MANAGE_CONNECTIONS tool,
 // which answers each app with whether it's linked and, when it isn't, a link
 // that opens the app's sign-in in the person's browser. The instance calls it

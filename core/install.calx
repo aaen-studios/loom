@@ -1,7 +1,7 @@
 module core.install
 
 // Installing loom on one of the person's hosts, for an agent's install_server
-// (PLAN.md, "Several servers in one app"), once the person said yes to its plan
+// (docs/architecture.md, "Several servers in one app"), once the person said yes to its plan
 // on this device. The plan is what they signed: the host, a domain or none,
 // and what to import. Every command comes from it here, never from the
 // instance. It runs on this device, through ssh as the host's commands do, one

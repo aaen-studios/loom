@@ -1,4 +1,4 @@
-//! `loom --panel-test OUT`: the panel break-out test (PLAN.md, "The panel sandbox").
+//! `loom --panel-test OUT`: the panel break-out test (docs/plugins.md, "The panel sandbox").
 //! It shows `panels/breakout`, a panel that tries every way out it can, while
 //! listening where that panel aims: a TCP port and a UDP port on this machine. It
 //! writes what happened to OUT as JSON, and exits 0 when nothing got out and every

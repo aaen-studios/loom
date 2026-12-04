@@ -1,6 +1,6 @@
 module tests.protocol.files
 
-// Files, images and search (PLAN.md, "Files and images" and "Search"), on a
+// Files, images and search (docs/chat.md, "Files and images" and "Search"), on a
 // real instance with the fake agent:
 //
 // - a file goes up with POST /files, is kept once under its SHA-256, and

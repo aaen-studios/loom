@@ -1,6 +1,6 @@
 module server.fence
 
-// What a sandbox or an agent's computer never reaches (PLAN.md, "Sandboxes:
+// What a sandbox or an agent's computer never reaches (docs/accounts.md, "Sandboxes:
 // where members' agents run", "Its network"; LOO-504). Both runtimes carry a
 // container's connections out through the server, pasta with the server's own
 // sockets and Docker through its bridge, so a container reaches whatever the

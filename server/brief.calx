@@ -1,6 +1,6 @@
 module server.brief
 
-// What an agent hears back from loom's own tools, kept brief (PLAN.md, "Brief
+// What an agent hears back from loom's own tools, kept brief (docs/acp.md, "Brief
 // answers", #429). A tool's result stays in the agent's context for the rest of
 // its session and goes again with every model call after it, so a command that
 // writes answers with what it made or changed, never the whole thing back (an

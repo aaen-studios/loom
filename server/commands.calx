@@ -1,6 +1,6 @@
 module server.commands
 
-// What an agent may do with loom's commands (PLAN.md, "Agents can do anything the app can"):
+// What an agent may do with loom's commands (docs/agents.md, "Agents can do anything the app can"):
 // run_command runs any of them with the person's rights, as their app does.
 // Reading and everyday changes go at once. What deletes, removes people,
 // installs code, reaches outside, or opens or moves the instance asks the
@@ -201,7 +201,7 @@ pub fn catalog() -> List<Json> {
 // How many commands a filter gives at most.
 const FOUND_MOST: usize = 12
 
-// What list_commands answers (PLAN.md, "Brief answers", #429), kept brief, since it
+// What list_commands answers (docs/acp.md, "Brief answers", #429), kept brief, since it
 // stays in the agent's context. With `name`, that command whole: its args, what it
 // does and how it runs. With `filter`, the commands whose name, args or what they do
 // has each of its words, whole, at most FOUND_MOST. With neither, every command's name,

@@ -1,6 +1,6 @@
 module server.links
 
-// Links in the chat (PLAN.md, "Links and sources"): the addresses in a
+// Links in the chat (docs/chat.md, "Links and sources"): the addresses in a
 // message, the Sources list at the end of an agent's reply, which comes out
 // of its text and goes under the reply as a tab, and each page's title and
 // its site's icon, which the instance looks up so the apps show a link by
@@ -603,7 +603,7 @@ pub struct Job {
     pub url: String
     pub icon: bool    // the site's icon is wanted too: the instance has none for it yet
     pub picture: bool    // its preview picture is wanted too, for a link pasted in the composer
-    pub direct: bool    // the address is a picture a view shows (PLAN.md, "Weft"): only it is fetched, as `picture`
+    pub direct: bool    // the address is a picture a view shows (docs/weft.md, "Weft"): only it is fetched, as `picture`
 }
 
 pub struct Done {

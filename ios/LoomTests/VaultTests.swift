@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// The person's secrets as a vault (PLAN.md, "Secrets"), as desktop/src/model/vault.rs has
+/// The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets"), as desktop/src/model/vault.rs has
 /// them: the list and its pills, what the page sends, a value shown only after the check,
 /// the card an agent asks for a new one on, and a secret's first use in a place.
 @MainActor

@@ -1,6 +1,6 @@
 module server.calx_kit
 
-// The Calx loom gives its agents and their routines' gates (PLAN.md, "Calx for
+// The Calx loom gives its agents and their routines' gates (docs/agents-that-do-things.md, "Calx for
 // agents"): `calx` in their shell, wherever loom runs, with nothing to install.
 //
 // loom's Docker image carries the Calx loom is built with (.calx-version), with

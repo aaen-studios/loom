@@ -1,6 +1,6 @@
 // Puts docs/html-design.md, the guide to how agents' pages look, in
 // shared/page_guide.calx, as html_render's description, which agents read
-// (PLAN.md, "Pages in the chat"). The guide is the one to edit:
+// (docs/agents-that-do-things.md, "Pages in the chat"). The guide is the one to edit:
 //
 //     calx scripts/page_guide.calx           write it
 //     calx scripts/page_guide.calx --check   fail if it's out of date

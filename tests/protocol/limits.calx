@@ -1,6 +1,6 @@
 module tests.protocol.limits
 
-// The limits of a person's plan with an agent program (PLAN.md, "Usage limits"):
+// The limits of a person's plan with an agent program (docs/agents-that-do-things.md, "Usage limits"):
 // what Claude's adapter reports, its plan's name and how much of the session and
 // the week is used with when each resets, is kept as the person's, told to their
 // apps with limits.updated, and given with the program in acp.list.

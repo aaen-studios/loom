@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What a lead in Background mode is working on, over the composer while any of its
-/// workers is (PLAN.md, "Background mode"): "Working on N things", which opens a system
+/// workers is (docs/agents.md, "Background mode"): "Working on N things", which opens a system
 /// sheet with a row per worker.
 struct WorkersLine: View {
     @Environment(Session.self) private var session

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → Sounds, the same rows as the desktop's App & notifications (PLAN.md, "Sounds"):
+/// Settings → Sounds, the same rows as the desktop's App & notifications (docs/notifications.md, "Sounds"):
 /// loom, System or Off, the volume, views can play sound, each cue with its play button and
 /// switch, silent while the chat is in front, and quiet hours. Each change goes to the core
 /// (`app.sounds`).

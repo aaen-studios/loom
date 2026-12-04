@@ -1,6 +1,6 @@
 import Foundation
 
-// The person's routines on the phone (PLAN.md, "Routines" and "The routine's page"), as
+// The person's routines on the phone (docs/routines.md, "Routines" and "The routine's page"), as
 // desktop/src/model.rs and desktop/src/model/watch.rs have them: each routine as
 // `routine.list` gives it, its schedule and its event as the routine's page edits them,
 // and what the page sends to save it.

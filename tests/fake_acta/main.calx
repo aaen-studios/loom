@@ -1,7 +1,7 @@
 module tests.fake_acta.main
 
 // A fake Acta, for testing the cards in messages, Acta beside the chat and the
-// watches (PLAN.md, "Cards in messages", "Acta beside the chat" and "Watching
+// watches (docs/chat.md, "Cards in messages", "Acta beside the chat" and "Watching
 // outside events") without the real one: an MCP server over HTTP at /api/mcp
 // that answers 401 to a request without `Authorization: Bearer acta-key`, with
 // nine of Acta's tools, as Acta answers them:

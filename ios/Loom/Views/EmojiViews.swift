@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-// The emoji on screen (PLAN.md, "Emoji"): the row over the composer while a name is
+// The emoji on screen (docs/chat.md, "Emoji"): the row over the composer while a name is
 // typed after a colon, the picker the smiley opens, and Settings → Emoji.
 
 /// An emoji `side` points square: Twemoji's picture, or one of the person's own once its

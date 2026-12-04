@@ -1,6 +1,6 @@
 module server.t3ws
 
-// Answering a T3 thread's approval (PLAN.md, "T3 threads"). T3's MCP tools
+// Answering a T3 thread's approval (docs/integrations.md, "T3 threads"). T3's MCP tools
 // answer a thread's questions but not its approvals, so loom answers those as
 // T3's own app does, over its WebSocket API at /ws: a ticket from
 // `POST /api/auth/websocket-ticket` with the person's T3 sign-in, then, on

@@ -1,6 +1,6 @@
 module tests.protocol.confined
 
-// A secluded agent on a desktop (PLAN.md, "Secluded agents", LOO-462): with no
+// A secluded agent on a desktop (docs/agents.md, "Secluded agents", LOO-462): with no
 // sandboxes, the system confines it, an AppContainer on Windows, Seatbelt on
 // macOS and Landlock on Linux. It reads and writes only its own folder, runs the
 // system's programs and git, reaches the internet, and reaches loom's tools

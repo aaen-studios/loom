@@ -1,6 +1,6 @@
 module tests.protocol.backup
 
-// Backups (PLAN.md, "Moving an instance"): `loom export` writes a running
+// Backups (docs/moving.md, "Moving an instance"): `loom export` writes a running
 // instance to one .tar.zst, and `loom import` makes a new instance from it,
 // in a folder of its own. An instance started there has it all: the same
 // device token works, and the agents, the conversation, the files and the

@@ -1,4 +1,4 @@
-// Packs the Mac app (PLAN.md, "Updates and versions"), on a Mac.
+// Packs the Mac app (docs/updates.md, "Updates and versions"), on a Mac.
 //
 //     calx scripts/mac.calx app LOOM VERSION OUT_DIR
 //         makes OUT_DIR/loom.app from the program LOOM (desktop/target/release/loom):

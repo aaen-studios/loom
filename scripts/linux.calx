@@ -1,4 +1,4 @@
-// Packs the Linux app (PLAN.md, "Updates and versions"), on Linux x86_64.
+// Packs the Linux app (docs/updates.md, "Updates and versions"), on Linux x86_64.
 //
 //     calx scripts/linux.calx tools DIR
 //         downloads into DIR the appimagetool and the AppImage runtime pinned below,

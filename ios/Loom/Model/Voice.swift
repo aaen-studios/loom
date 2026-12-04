@@ -1,6 +1,6 @@
 import Foundation
 
-// loom's voice on the phone (PLAN.md, "Voice"): Settings › Voice as `voice.get` gives it,
+// loom's voice on the phone (docs/voice.md, "Voice"): Settings › Voice as `voice.get` gives it,
 // the voice_setup card an agent's voice_setup leaves in its reply, and the words of a
 // dictation as the core says them (`core.dictation`). The engines, the keys and the
 // streaming are the core's and the instance's (shared/voice.calx, core/voice.calx); the

@@ -1,6 +1,6 @@
 module server.searcher
 
-// Full-text search (PLAN.md, "Search") on a thread of its own, with a connection to
+// Full-text search (docs/chat.md, "Search") on a thread of its own, with a connection to
 // the database of its own. Ranking every match of a short prefix takes the database
 // tens of milliseconds, which on the instance's loop held up every person while
 // someone typed.

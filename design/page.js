@@ -1,4 +1,4 @@
-// How big an agent's page is (PLAN.md, "Pages in the chat"). The server puts it in every
+// How big an agent's page is (docs/agents-that-do-things.md, "Pages in the chat"). The server puts it in every
 // page after loom's theme (server/pages.calx), and it says the page's size to whatever
 // shows it: the desktop's web view, the picture the server takes, and loom.rip's frame.
 //

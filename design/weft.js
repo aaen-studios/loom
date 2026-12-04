@@ -37,7 +37,7 @@
 //     opts.sound  false: the view plays no sound, and nothing for its sounds is set up or
 //       fetched (loom.rip).
 //     opts.message  the message the view is in, which its `view.sound` frames name.
-//     opts.live  for a page where someone can act on a live view (PLAN.md, "Live views"):
+//     opts.live  for a page where someone can act on a live view (docs/weft.md, "Live views"):
 //       its line under the view, from `view.live`, as the apps draw it, its controls
 //       calling opts.live.act(command, live) with "live.run", "live.renew", "live.pause",
 //       "live.resume" or "live.stop". `view.live.updating` true says "updating…" (the
@@ -5644,7 +5644,7 @@
     voice(d, f.sound, ctx.currentTime + (typeof f.at === "number" ? f.at / 1000 : 0), typeof f.volume === "number" ? f.volume : 1, f.pitch || 0);
   }
 
-  // ---- A live view's line (PLAN.md, "Live views"), as desktop/src/model/live_views.rs
+  // ---- A live view's line (docs/weft.md, "Live views"), as desktop/src/model/live_views.rs
   // words it: its thread, how it stands, until when, and its controls.
 
   const LIVE_ACTS = { now: ["Update now", "live.run"], renew: ["Renew", "live.renew"], pause: ["Pause", "live.pause"], resume: ["Resume", "live.resume"], stop: ["Stop", "live.stop"] };

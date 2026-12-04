@@ -1,6 +1,6 @@
 module core.hosts
 
-// The person's own hosts as devices (PLAN.md, "Your hosts"): servers this
+// The person's own hosts as devices (docs/accounts.md, "Your hosts"): servers this
 // computer reaches with SSH, by an alias from `~/.ssh/config` or a Tailscale
 // machine's name. A host is kept with the device that reaches it, since the
 // keys are on that computer, and its commands run here, through `ssh`, once the

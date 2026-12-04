@@ -55,7 +55,7 @@ private struct PinCutting: ViewModifier {
 /// The chat's pins, newest pinned first, a page at a time, from the header's pin: each
 /// drawn as the chat draws its message, under who said it and when, along a line in
 /// their colour. A long press gives Jump to message, Copy and Unpin, which Undo takes
-/// back for a few seconds (PLAN.md, "Pinned messages").
+/// back for a few seconds (docs/chat.md, "Pinned messages").
 struct PinsSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss

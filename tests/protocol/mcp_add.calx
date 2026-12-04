@@ -1,6 +1,6 @@
 module tests.protocol.mcp_add
 
-// An agent adds an MCP server (PLAN.md, "Signing in to MCP servers"): its
+// An agent adds an MCP server (docs/acp.md, "Signing in to MCP servers"): its
 // add_mcp_server puts a card in its reply, and nothing is kept until the
 // person says Add there. Cancel adds nothing. Add keeps the key the person
 // typed on the card as their secret, which the agent never sees, keeps the

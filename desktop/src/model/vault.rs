@@ -1,4 +1,4 @@
-//! The person's secrets as a vault (PLAN.md, "Secrets"). The Secrets page: the kinds as
+//! The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets"). The Secrets page: the kinds as
 //! pills over a list, and the secret picked beside it, as `secret.list` gives them, with
 //! what the page sends to change one; a value shows only after the system's own check
 //! (`secret.reveal`). Export and Import, in the menu by New secret: an export

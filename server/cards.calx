@@ -1,6 +1,6 @@
 module server.cards
 
-// Cards in the chat (PLAN.md, "Cards in the chat"): small things an agent
+// Cards in the chat (docs/agents-that-do-things.md, "Cards in the chat"): small things an agent
 // puts in its reply with show_card, which the apps draw as part of it.
 //
 // - `choices`: up to six answers, each a button; the person's click sends it
@@ -127,7 +127,7 @@ pub fn card_of(args: Json, id: String) -> (Json, String) {
     return (card.done(), String())
 }
 
-// Where a new card goes in its reply (PLAN.md, "Cards in the chat"): `end`,
+// Where a new card goes in its reply (docs/agents-that-do-things.md, "Cards in the chat"): `end`,
 // after all the reply's words, shown once the reply is finished, `here`,
 // after what the agent has said so far, at once, or `start`, shown at once
 // where `here` would and moved to the top of the reply once it's finished
@@ -289,7 +289,7 @@ pub fn form_answered(card: Json, answers: Json, at_ms: i64) -> Json {
 }
 
 // The card loom itself puts in a reply when the agent found that one of its
-// MCP servers needs its person to sign in (PLAN.md, "Signing in to MCP
+// MCP servers needs its person to sign in (docs/acp.md, "Signing in to MCP
 // servers"): the apps draw it with Sign in, and the server's badge
 // (`shared/badge.calx`). Agents can't make one with show_card, whose types
 // don't have it.
@@ -298,7 +298,7 @@ pub fn sign_in_card(server: String, icon: String, dark: String) -> Json {
 }
 
 // The card loom puts in a reply when its agent makes or changes a routine
-// with schedule (PLAN.md, "Routines"): its name, whether it's on, where it
+// with schedule (docs/routines.md, "Routines"): its name, whether it's on, where it
 // posts, and what it will cost, from routine.list's `estimate`: when it runs
 // (`when`, `hours`), what its gate wakes its agent for (`gate`, with what it
 // checks in `detail`, under the badge of the connection it checks through,
@@ -326,7 +326,7 @@ pub fn routine_card(r: Json, icon: String, dark: String) -> Json {
 // (kept, but it didn't start, with why) and `cancelled`.
 pub const MCP_ADD_STATES: str = "asking adding sign_in later ready added failed cancelled"
 
-// The card loom puts in a reply for add_mcp_server (PLAN.md, "Signing in to
+// The card loom puts in a reply for add_mcp_server (docs/acp.md, "Signing in to
 // MCP servers"): what would be added, as mcp.put takes it (`spec`), and how
 // it stands. Each of its settings is shown as it is, or, for a secret, by
 // name, with whether the person has it (`have`, their secrets' names), never
@@ -386,7 +386,7 @@ pub fn secrets_missing(spec: Json, have: List<String>) -> List<String> {
     return out
 }
 
-// How a spool an agent asked to connect stands (PLAN.md, "An agent connects a
+// How a spool an agent asked to connect stands (docs/acp.md, "An agent connects a
 // spool"): `asking` (Sign in), `connecting` (being added and tried),
 // `sign_in` (waiting for the person's browser), `connected` (with its tools)
 // and `failed` (with why, and Try again).
@@ -420,7 +420,7 @@ pub fn spool_card(call: String, entry: Json, spec: Json, fields: Json, agents: L
     return card.j("secrets", Json.Array(secrets)).s("state", state).s("said", tidy(said, CELL_MOST)).j("tools", Json.Array(named)).done()
 }
 
-// How a voice engine an agent set up stands (PLAN.md, "Agents set up voice"):
+// How a voice engine an agent set up stands (docs/voice.md, "Agents set it up"):
 // `asking` (the person adds its key on the card) or `set`.
 pub const VOICE_STATES: str = "asking set"
 
@@ -610,7 +610,7 @@ pub fn ask_fields_of(args: Json, site: String, refs: bool) -> (List<Json>, Strin
     return (out, String())
 }
 
-// The card browser_ask_secret puts in the agent's reply (PLAN.md, "The
+// The card browser_ask_secret puts in the agent's reply (docs/agents-that-do-things.md, "The
 // agent's browser"): what's asked (`title`), on which site, and its fields,
 // with how it stands and the names what was given is kept as. Never a value.
 // A site with a name has its badge (`shared/badge.calx`). Agents can't make

@@ -38,7 +38,7 @@ targets:
         group: Loom/Resources
         optional: true
       # Twemoji's pictures from design/twemoji/svg, which scripts/ios.calx puts in a
-      # catalog that keeps their vectors, and which emoji each is (PLAN.md, "Emoji").
+      # catalog that keeps their vectors, and which emoji each is (docs/chat.md, "Emoji").
       - path: ../build/ios/Twemoji.xcassets
         group: Loom/Resources
         optional: true

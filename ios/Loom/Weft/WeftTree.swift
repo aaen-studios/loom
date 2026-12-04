@@ -1,7 +1,7 @@
 import Foundation
 
 // Weft's tree, as the instance sends it for a view (docs/weft-ir.md), read once when the
-// message comes, and drawn by `WeftDraw.swift` (PLAN.md, "Weft"). Nothing here decides
+// message comes, and drawn by `WeftDraw.swift` (docs/weft.md, "Weft"). Nothing here decides
 // anything: the instance built, checked and resolved the view, and this only holds it in
 // types the renderer reads fast, as desktop/src/weft/mod.rs does for the desktop.
 

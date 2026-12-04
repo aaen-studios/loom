@@ -1,6 +1,6 @@
 module tests.protocol.everyone_old
 
-// Everyone goes once (PLAN.md, "Group chats"): an instance from before made a
+// Everyone goes once (docs/chat.md, "Group chats"): an instance from before made a
 // group chat called Everyone, marked `everyone`, for each person with two agents.
 // Started again, it puts it away as a deleted chat: the devices hear
 // conversation.deleted, a new device's list hasn't it, the activity says so, and

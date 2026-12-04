@@ -1,7 +1,7 @@
 module tests.bench.swap
 
 // A long chat swaps to a fresh session once its prompt cache has gone cold
-// (PLAN.md, "One endless chat"), checked with Claude itself, run by hand: does
+// (docs/acp.md, "One endless chat"), checked with Claude itself, run by hand: does
 // the agent still answer about the start of the chat after the swap, and how long
 // does the person wait for that turn? A minute lasts a second here, so a chat
 // pauses 4 s after its last turn and its cache is cold an hour, 60 s, after that;

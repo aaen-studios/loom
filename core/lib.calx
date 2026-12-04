@@ -1,6 +1,6 @@
 module core.lib
 
-// The core's C boundary (PLAN.md, "The core's C boundary"): what the apps
+// The core's C boundary (docs/architecture.md, "The core's C boundary"): what the apps
 // link. `calx build --staticlib core/lib.calx` makes the library and its
 // header.
 //
@@ -74,7 +74,7 @@ impl Task for Relay {
     }
 }
 
-/// An instance inside the app (PLAN.md, "An instance in the desktop app"), run on a
+/// An instance inside the app (docs/architecture.md, "An instance in the desktop app"), run on a
 /// thread of its own: the same server code, on 127.0.0.1 with a free port. It says
 /// where it is, and the token for this launch, on `ready`, and stops when told on `stop`.
 struct Local {
@@ -91,7 +91,7 @@ impl Task for Local {
     fn run(own self) {
         var l = self
         // The port it had last time, so the person's scripts find it in the same
-        // place (PLAN.md, "Scripts"), unless something else has taken it since.
+        // place (docs/agents-that-do-things.md, "Scripts"), unless something else has taken it since.
         let port_file = "{l.data}/port"
         let last = match fs.read_text(port_file.copy()) {
             ok(some(t)) => u16.parse(t.trim().copy()) ?? 0,
@@ -363,7 +363,7 @@ fn core_stop(core: *u8) {
     }
 }
 
-/// Opens a notification the push relay brought (PLAN.md, "The push relay"), for the
+/// Opens a notification the push relay brought (docs/architecture.md, "The push relay"), for the
 /// iPhone's notification service extension: `sealed` is the notification's `sealed`
 /// field, the `slen` bytes at it, and `keyring` (`klen` bytes) the credential store's
 /// service the core was started with, where the phone's box key is. Hands `on_text`,
@@ -384,7 +384,7 @@ fn push_open(keyring: *const u8, klen: usize, sealed: *const u8, slen: usize, on
 }
 
 /// `loom mcp`, for the desktop app started as `loom.exe mcp` by an agent of the
-/// instance it runs (PLAN.md, "Loom's own tools"). Serves MCP on standard
+/// instance it runs (docs/acp.md, "Loom's own tools"). Serves MCP on standard
 /// input and output until input ends. Gives the exit status.
 @export_c("loom_mcp")
 fn loom_mcp() -> i32 {

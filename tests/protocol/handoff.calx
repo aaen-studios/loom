@@ -1,6 +1,6 @@
 module tests.protocol.handoff
 
-// A shared folder and handing files over (PLAN.md, "Sharing and learning"):
+// A shared folder and handing files over (docs/agents-that-do-things.md, "Sharing and learning"):
 // each session is told the folder all of the person's agents share, and
 // message_agent hands over files from the agent's own folder or that one,
 // which the other agent gets as the person's attachments are. A file anywhere

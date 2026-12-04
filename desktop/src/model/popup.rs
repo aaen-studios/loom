@@ -1,4 +1,4 @@
-//! The settings popup's shape (PLAN.md, "The settings popup"): how big it is, as it
+//! The settings popup's shape (docs/design.md, "The settings popup"): how big it is, as it
 //! opens or as the person resized it, and what a list page shows: its list, the one
 //! picked from it beside the list, or one of them at a time where there isn't room.
 

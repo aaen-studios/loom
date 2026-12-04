@@ -1,6 +1,6 @@
 module tests.rooms.evals.run
 
-// The group chats' router's evals (PLAN.md, "Group chats", #533): each case in
+// The group chats' router's evals (docs/chat.md, "Group chats", #533): each case in
 // cases.toml is a message in a group chat, an old one with a history or a new
 // one with none, put to the router's model as the instance puts it
 // (server/rooms.calx's route_prompt), and scored by who the router picked:

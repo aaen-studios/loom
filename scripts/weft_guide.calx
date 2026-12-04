@@ -1,4 +1,4 @@
-// Puts what agents are taught of Weft (PLAN.md, "Weft") in Calx modules the
+// Puts what agents are taught of Weft (docs/weft.md, "Weft") in Calx modules the
 // instance is built with. The docs and the gallery are the ones to edit:
 //
 // - docs/weft-guide.md, the short guide, in shared/weft/guide.calx, as

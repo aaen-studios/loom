@@ -1,6 +1,6 @@
 # Twemoji
 
-The pictures loom draws built-in emoji with, on the desktop and the iPhone ([PLAN.md, "Emoji"](../../PLAN.md#emoji)): [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, the set Discord uses.
+The pictures loom draws built-in emoji with, on the desktop and the iPhone ([docs/chat.md, "Emoji"](../../docs/chat.md#emoji)): [Twemoji](https://github.com/jdecked/twemoji) 17.0.3, the set Discord uses.
 
 Twemoji's graphics are copyright 2014–2021 Twitter and 2022–present Jason Sofonia and Justine De Caires, and licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [LICENSE-GRAPHICS](LICENSE-GRAPHICS). The apps' licences say so, with a link.
 

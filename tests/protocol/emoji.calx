@@ -1,6 +1,6 @@
 module tests.protocol.emoji
 
-// A person's own emoji (PLAN.md, "Emoji"; protocol.md, "Emoji"): a picture they
+// A person's own emoji (docs/chat.md, "Emoji"; protocol.md, "Emoji"): a picture they
 // sent becomes one with emoji.add, made 128 pixels square, and every device hears
 // emoji.changed. Its name is checked and kept unique, a picture over 256 KB, a
 // GIF and a person's 201st are refused, and it's renamed, deleted and brought back.

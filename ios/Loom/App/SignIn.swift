@@ -1,7 +1,7 @@
 import AuthenticationServices
 import UIKit
 
-/// Signing in to one of the person's MCP servers (PLAN.md, "Signing in to MCP servers"),
+/// Signing in to one of the person's MCP servers (docs/acp.md, "Signing in to MCP servers"),
 /// as the desktop's `signin.rs` does with a listener on loopback: the server's sign-in
 /// page in `ASWebAuthenticationSession`, which shares the person's Safari sign-ins and
 /// hands back what the browser brings to the `loom:` redirect. The instance holds the

@@ -2,7 +2,7 @@ import CoreGraphics
 import Testing
 @testable import Loom
 
-/// How a reply reads (PLAN.md, "Words in order, steps folded"), its pictures' fan, and its cards,
+/// How a reply reads (docs/design.md, "Words in order, steps folded"), its pictures' fan, and its cards,
 /// as desktop/src/model.rs lays them out.
 @MainActor
 @Suite struct ReplyTests {
@@ -134,7 +134,7 @@ import Testing
     }
 
     /// A file block as a finished reply has it, placed with `fit`, and a piece of the
-    /// answer cut around what's placed in it (PLAN.md, "Where things go in a reply").
+    /// answer cut around what's placed in it (docs/agents-that-do-things.md, "Where things go in a reply").
     func fitted(_ name: String, _ fit: Fit, mime: String = "image/png") -> Block {
         var b = picture(name, mime: mime)
         b.fit = fit
@@ -243,7 +243,7 @@ import Testing
     }
 
     // LOO-510: an answer to a card shows on the card, not as a message of the person's
-    // (PLAN.md, "An answer stays on its card").
+    // (docs/agents-that-do-things.md, "An answer stays on its card").
     @Test func anAnswerStaysOnItsCard() throws {
         let m = caughtUp()
         m.select("a_1")

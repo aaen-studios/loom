@@ -1,6 +1,6 @@
 module server.chats
 
-// Chat apps (PLAN.md, "Chat apps"; protocol.md, "Chat apps"): what a person's
+// Chat apps (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"): what a person's
 // connection to Discord and the places they link are, what makes a Discord
 // message an ask and whose, what loom posts back there, and what an agent is
 // told of an ask that isn't its person's. The instance keeps each person's
@@ -917,7 +917,7 @@ pub fn tapped(kind: str) -> bool {
 }
 
 /// A reply's words for Discord: all its own words, in order, as the apps show
-/// them once its turn is done (PLAN.md, "Words in order, steps folded"), a subagent's
+/// them once its turn is done (docs/design.md, "Words in order, steps folded"), a subagent's
 /// left out, and whether it has more than words (cards, views, pages, files),
 /// which stay in loom.
 pub fn answer_of(message: Json) -> (String, bool) {

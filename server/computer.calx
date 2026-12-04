@@ -1,6 +1,6 @@
 module server.computer
 
-// Agents' computers (PLAN.md, "Agent computers"): a Linux desktop of its own for
+// Agents' computers (docs/computers.md, "Agent computers"): a Linux desktop of its own for
 // each agent that uses one, in a container, which it drives with pictures of the
 // screen, the mouse and the keys, and a shell. Each computer has a thread of its
 // own here, which makes it, wakes it, does each call in turn and answers the
@@ -43,9 +43,9 @@ pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 // What the instance builds each system's image from where it can't be fetched: a
 // build from source, a release before the image was pushed, or a registry that's
 // down.
-const DEBIAN_FILE: [u8; 3404] = embed("computer/Containerfile")
-const UBUNTU_FILE: [u8; 3783] = embed("computer/ubuntu.Containerfile")
-const FEDORA_FILE: [u8; 2474] = embed("computer/fedora.Containerfile")
+const DEBIAN_FILE: [u8; 3414] = embed("computer/Containerfile")
+const UBUNTU_FILE: [u8; 3793] = embed("computer/ubuntu.Containerfile")
+const FEDORA_FILE: [u8; 2484] = embed("computer/fedora.Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
@@ -71,7 +71,7 @@ const SHM: str = "512m"
 const CAPS: str = "CHOWN,DAC_OVERRIDE,FOWNER,FSETID,KILL,SETGID,SETUID,SETPCAP,AUDIT_WRITE,SYS_CHROOT"
 
 // How long a computer runs with nothing needing it before it's paused, and how
-// long it's paused before it's stopped (PLAN.md, "Limits, sleep and waking").
+// long it's paused before it's stopped (docs/computers.md, "Limits, sleep and waking").
 pub const PAUSE_AFTER_TURN_MS: i64 = 60000
 pub const PAUSE_IDLE_MS: i64 = 300000
 pub const STOP_PAUSED_MS: i64 = 900000
@@ -96,7 +96,7 @@ const TYPE_MOST: usize = 20000
 const LOOK_WAIT_MS: i64 = 500
 const LOOK_WAIT_MOST_MS: i64 = 5000
 
-// Whether this build gives agents computers (PLAN.md, "After updating to 0.6.0"):
+// Whether this build gives agents computers (docs/computers.md, "After updating to 0.6.0"):
 // from 0.6.0, and in a build from source, unless LOOM_COMPUTERS says otherwise. A
 // 0.5.x release made from the same code gives none.
 pub fn ready_in(version: String) -> bool {
@@ -140,7 +140,7 @@ pub struct Runtime {
 }
 
 // The WSL distro loom runs computers in on Windows where there's no Docker or
-// Podman Desktop (PLAN.md, "Desktop instances"). LOOM_COMPUTER_DISTRO names
+// Podman Desktop (docs/computers.md, "Desktop instances"). LOOM_COMPUTER_DISTRO names
 // another, for a test.
 pub fn distro() -> String {
     if let d = env.variable(String("LOOM_COMPUTER_DISTRO")) {
@@ -195,7 +195,7 @@ fn answers(rt: Runtime) -> bool {
     return docker_works
 }
 
-// Looks for a runtime for computers (PLAN.md, "Desktop instances").
+// Looks for a runtime for computers (docs/computers.md, "Desktop instances").
 // LOOM_COMPUTER_RUNTIME names another program, as the tests' fake one, of the
 // kind LOOM_COMPUTER_KIND says (podman if left out). On a server, `sandboxes` is
 // the instance's own (`--sandboxes`), which computers share with its Podman
@@ -609,7 +609,7 @@ fn only_checked_words_reach_the_helper() {
     assert(mods_of(Json.Array([Json.Str(String("rm -rf"))])) == none)
 }
 
-// --- The person's secrets on it (PLAN.md, "Secrets") ---
+// --- The person's secrets on it (docs/agents-that-do-things.md, "Secrets") ---
 
 // What runs a command given secrets: each variable's name, then its value in
 // base64, a line each, on its input, put in its environment; then the command
@@ -1407,7 +1407,7 @@ impl Worker {
         return failed("loom has no tool computer_{name}.")
     }
 
-    // One of the person's secrets, or several, typed where the focus is (PLAN.md,
+    // One of the person's secrets, or several, typed where the focus is (docs/agents-that-do-things.md,
     // "Secrets"): `fills`, each `{name, value}`, the next reached with Tab, and
     // Return after the last with `submit`. Never where what's typed shows, as a
     // terminal or an editor, whose picture would show it to the agent. `said` is

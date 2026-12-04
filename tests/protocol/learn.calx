@@ -1,6 +1,6 @@
 module tests.protocol.learn
 
-// What an agent learns from a chat (PLAN.md, "Memory" and "Sharing and
+// What an agent learns from a chat (docs/agents.md, "Memory" and "Sharing and
 // learning"). A note the agent keeps is kept at once, under its reply and in
 // the activity log, and Undo there forgets it. Once the chat pauses, the agent
 // looks back over it in a quiet turn, and what it keeps goes under the chat's

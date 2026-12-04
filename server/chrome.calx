@@ -1,6 +1,6 @@
 module server.chrome
 
-// A browser and fonts loom fetches for itself (PLAN.md, "The agent's browser"),
+// A browser and fonts loom fetches for itself (docs/agents-that-do-things.md, "The agent's browser"),
 // for a Linux server that has neither and wasn't set up with `loom install`,
 // which installs them as packages. The service runs as the loom user, without
 // root, so it fetches them into its own data, in browser/:

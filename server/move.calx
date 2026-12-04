@@ -1,6 +1,6 @@
 module server.move
 
-// Moving an instance (PLAN.md, "Moving an instance"). The new place runs
+// Moving an instance (docs/moving.md, "Moving an instance"). The new place runs
 // `loom receive`, which prints a one-time move code. The old instance, told
 // the new place's address and the code (`instance.move`), writes its export
 // (server/backup.calx) and sends it there in chunks, on a thread of its own.
