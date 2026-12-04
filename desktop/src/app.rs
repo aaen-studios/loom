@@ -95,6 +95,8 @@ mod shop_card_view;
 mod shop_ui;
 #[path = "spools.rs"]
 mod spools;
+#[path = "star_ui.rs"]
+mod star_ui;
 #[path = "switcher_ui.rs"]
 mod switcher_ui;
 #[path = "vault_ui.rs"]
@@ -1108,6 +1110,12 @@ pub struct Loom {
     /// any popup: its words, since when, and whether it's good news rather than
     /// something that went wrong.
     notice: Option<(String, Instant, bool)>,
+    /// The star card (star_ui.rs): whether the whole sidebar shows, at whose foot it comes
+    /// up, since when the app has been quiet enough for it, and whether a build from
+    /// source started with LOOM_STAR has taken it as due.
+    star_room: bool,
+    star_quiet_since: Option<Instant>,
+    star_forced: bool,
 }
 
 pub fn data_dir() -> String {
@@ -1835,6 +1843,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     shell::post_notifications(cx);
                     loom.notification_clicks(cx);
                     loom.take_notice(cx);
+                    loom.tick_star(cx);
                     if let Some(csv) = loom.model.exported.take() {
                         loom.save_export(csv, cx);
                     }
@@ -2364,6 +2373,9 @@ ACTA_KEY=secret:ACTA_KEY",
             hwnd,
             place,
             notice: None,
+            star_room: false,
+            star_quiet_since: None,
+            star_forced: false,
         };
         loom.model.keep_boards(&loom.prefs.card_boards);
         // What's open is read only while the window is in front of someone: GPUI takes a
@@ -9196,6 +9208,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element()
             })
+            // The star card, over the foot, while it's up (star_ui.rs).
+            .when_some(self.star_card(railed, cx), |d, c| d.child(c))
     }
 
     /// What the sidebar shows, for drawing it again only when that changes.
@@ -33084,6 +33098,8 @@ impl Render for Loom {
             cx.notify();
         }
         let railed = self.railed(ww);
+        // The star card comes up at the whole sidebar's foot, not beside the rail.
+        self.star_room = !railed;
         self.lights = cfg!(target_os = "macos") && !lights_gone(window);
         // Beside the rail, a Mac's traffic lights reach past it, so the title bar has the
         // control that opens the sidebar after them, its icon where the knot is in the
