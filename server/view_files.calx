@@ -75,7 +75,7 @@ pub fn takers(tree: Json, node: String, handler: String) -> List<Taker> {
         if let n = node_in(tree.copy(), node) {
             if is_file_field(n.copy()) { return [field_taker(n, false)] }
             let d = at(n.copy(), "drop")
-            if d != Json.Null { return [drop_taker(d)] }
+            if d != Json.Null and at(d.copy(), "group") == Json.Null { return [drop_taker(d)] }
             if at(n.copy(), "form") != Json.Null { return fields_in(n) }
         }
     }
@@ -84,7 +84,7 @@ pub fn takers(tree: Json, node: String, handler: String) -> List<Taker> {
     for n in all {
         if is_file_field(n.copy()) and str_at(n.copy(), "on") == some(handler.copy()) { return [field_taker(n, false)] }
         let d = at(n.copy(), "drop")
-        if d != Json.Null and str_at(d.copy(), "on") == some(handler.copy()) { return [drop_taker(d)] }
+        if d != Json.Null and at(d.copy(), "group") == Json.Null and str_at(d.copy(), "on") == some(handler.copy()) { return [drop_taker(d)] }
         if str_at(at(n.copy(), "form"), "handler") == some(handler.copy()) { return fields_in(n) }
     }
     return List<Taker>()
@@ -105,6 +105,8 @@ pub fn kept_field(tree: Json, name: String) -> Taker? {
 pub fn drop_box(tree: Json, node: String) -> (Taker, Json)? {
     let n = node_in(tree, node) else return none
     let d = at(n, "drop")
+    // A drop of a group takes what's dragged, not files (docs/weft-spec.md, "Dragging").
+    if at(d.copy(), "group") != Json.Null { return none }
     let press = at(d.copy(), "press")
     if press == Json.Null { return none }
     return some((drop_taker(d), press))

@@ -12,7 +12,11 @@
 //       or view.event with that `node`). Return false to leave it to the page: `confirm`
 //       is then asked with window.confirm, `open` opens and `copy` copies. A file field's
 //       value, and what a box that takes a drop hears ({handler}, or {drop: true, action,
-//       value} without a script), is its files: [{file, name, mime, size, w, h}].
+//       value} without a script), is its files: [{file, name, mime, size, w, h}]. A
+//       sortable box let go in a new order comes as {handler} or {action: "rows"} with
+//       {from, to}, and something dropped on a box of its group as {handler} or {action}
+//       with {drag: the dragged node's id}, both with the box's id (docs/weft-ir.md,
+//       "Dragging").
 //     opts.upload(file)  puts a File the person picked, dropped or pasted where the view
 //       can have it (POST /files), resolving with its answer, {file, name, mime, size,
 //       width, height}. Without it, a view takes no files.
@@ -89,6 +93,7 @@
 .weft-b{font:inherit;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;cursor:pointer;text-align:inherit;line-height:inherit}
 .weft-view [tabindex]:focus-visible,.weft-b:focus-visible{outline:2px solid var(--weft-accent);outline-offset:2px}
 .weft-field{font:inherit;color:inherit;background:transparent;border:0;padding:0;margin:0;outline:none;width:100%;min-width:0;height:100%;border-radius:0}
+.weft-view [data-weft-lit]{box-shadow:inset 0 0 0 2px var(--weft-accent)!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
 .weft-view [data-weft-over]{outline:1.5px solid var(--weft-accent)!important;outline-offset:-1.5px;border-color:transparent!important;background-image:linear-gradient(color-mix(in srgb,var(--weft-accent) 9%,transparent),color-mix(in srgb,var(--weft-accent) 9%,transparent))!important}
 .weft-view [data-weft-file]:not([data-disabled]){cursor:pointer}
 .weft-view [data-weft-plain][data-invalid]{border-color:var(--bad)!important}
@@ -616,7 +621,12 @@
     stateRules(n, states, cx);
     if ((n.press && typeof n.press === "object") || (n.fx && typeof n.fx.burst === "string")) pressable(el, n, cx);
     if (n.ptr && typeof n.ptr === "object") pointable(el, n, cx);
-    if (n.drop && typeof n.drop === "object") dropBox(el, n, cx);
+    if (n.drop && typeof n.drop === "object") {
+      if (typeof n.drop.group === "string") groupDrop(el, n);
+      else dropBox(el, n, cx);
+    }
+    if (n.sort && typeof n.sort === "object" && n.disabled !== true) sortable(el, n, cx);
+    if (n.drag && typeof n.drag === "object" && typeof n.drag.group === "string" && n.disabled !== true) draggable(el, n, cx);
     if (n.menu && typeof n.menu === "object") menuOn(el, n, cx);
     if (Array.isArray(n.step) && n.t !== "input") el.setAttribute("data-weft-step", JSON.stringify(n.step));
     if (n.fx && typeof n.fx.sound === "string" && typeof cx.view.id === "string") {
@@ -3510,6 +3520,307 @@
       if (e.target.closest && e.target.closest("[data-weft-drop],a[href]") !== el) return;
       pick(d.accept, multiple, take);
     });
+  }
+
+  // ---- Dragging (docs/weft-ir.md, "Dragging"): a sortable box's children dragged into a
+  // new order, and a node with `drag` onto a box whose `drop` has its group. The page does
+  // the drag at its own rate and sends only where it was let go: {from, to} for a sort, as
+  // {handler} or {action: "rows"}; {drag: the dragged node's id} for a drop, as {handler}
+  // or {action} of its press. The instance decides what comes of it.
+  const LIFT_PX = 4;
+  const TOUCH_MS = 300;
+  const HOLD_MS = 3000;
+  function liftShadow(cx) {
+    return cx.dark ? "0 10px 24px #0000008c, 0 2px 6px #00000066" : "0 10px 24px #11111324, 0 2px 6px #11111314";
+  }
+
+  // Whether a press at `t` is one a drag shouldn't take: a field, a link or a control.
+  function ownPress(t, el) {
+    const c = t && t.closest && t.closest("input,select,textarea,a[href],[data-weft-file],[data-weft-drag-skip]");
+    return !!(c && el.contains(c));
+  }
+
+  // A drawing of `el` over everything at its place, lifted, which follows the pointer.
+  function ghostOf(el, cx) {
+    const r = el.getBoundingClientRect();
+    const g = el.cloneNode(true);
+    for (const x of [g, ...g.querySelectorAll("[data-weft]")]) x.removeAttribute("data-weft");
+    g.setAttribute("data-weft-lifted", "");
+    Object.assign(g.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px", margin: "0", zIndex: "1000", pointerEvents: "none", boxShadow: liftShadow(cx), transition: "none", transform: cx.still ? "none" : "scale(1.02)", opacity: "1", visibility: "visible", boxSizing: "border-box" });
+    cx.container.appendChild(g);
+    return { g, r };
+  }
+
+  // A press on `el` that moves LIFT_PX lifts it, or with a finger, one held TOUCH_MS
+  // without moving, so a swipe still scrolls: `lift(e)` starts the drag and gives its
+  // moves and let-go, `{move(e), up(e), cancel()}`, or null when it doesn't lift.
+  function liftable(el, cx, lift) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || ownPress(e.target, el)) return;
+      // The innermost that drags takes it.
+      e.stopPropagation();
+      const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+      const touch = e.pointerType === "touch";
+      let drag = null;
+      const start = () => {
+        drag = lift(e);
+        if (!drag) return end();
+        document.body.style.userSelect = "none";
+        if (touch && navigator.vibrate) navigator.vibrate(10);
+      };
+      const timer = touch ? setTimeout(start, TOUCH_MS) : 0;
+      const move = (m) => {
+        if (m.pointerId !== pid) return;
+        if (!drag) {
+          if (Math.hypot(m.clientX - x0, m.clientY - y0) < LIFT_PX) return;
+          // A finger that moves before it's held scrolls.
+          if (touch) return end();
+          start();
+          if (!drag) return;
+        }
+        m.preventDefault();
+        drag.move(m);
+      };
+      // Once lifted, a finger's moves drag rather than scroll.
+      const still = (t) => {
+        if (drag) t.preventDefault();
+      };
+      const end = () => {
+        clearTimeout(timer);
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", cancel, true);
+        window.removeEventListener("keydown", key, true);
+        window.removeEventListener("touchmove", still, { capture: true });
+        document.body.style.userSelect = "";
+      };
+      const up = (u) => {
+        if (u.pointerId !== pid) return;
+        end();
+        if (!drag) return;
+        // The click a let-go makes isn't a press.
+        const swallow = (c) => {
+          c.stopPropagation();
+          c.preventDefault();
+        };
+        window.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", swallow, true), 60);
+        // Where it was let go, which the last move may not have been.
+        drag.move(u);
+        drag.up(u);
+      };
+      const cancel = (c) => {
+        if (c.pointerId !== pid) return;
+        end();
+        if (drag) drag.cancel();
+      };
+      const key = (k) => {
+        if (k.key !== "Escape" || !drag) return;
+        k.preventDefault();
+        end();
+        drag.cancel();
+      };
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", cancel, true);
+      window.addEventListener("keydown", key, true);
+      if (touch) window.addEventListener("touchmove", still, { capture: true, passive: false });
+    });
+  }
+
+  // The `scroll` around `el` the pointer `y`, `x` is near the edge of, scrolled toward it.
+  function edgeScroll(el, x, y) {
+    for (let up = el.parentElement; up && !up.classList.contains("weft-view"); up = up.parentElement) {
+      const cs = getComputedStyle(up);
+      const sy = /(auto|scroll)/.test(cs.overflowY) && up.scrollHeight > up.clientHeight;
+      const sx = /(auto|scroll)/.test(cs.overflowX) && up.scrollWidth > up.clientWidth;
+      if (!sy && !sx) continue;
+      const r = up.getBoundingClientRect();
+      const by = (d) => Math.max(-12, Math.min(12, d));
+      if (sy && y < r.top + 40) up.scrollTop -= by(12 * (1 - (y - r.top) / 40));
+      else if (sy && y > r.bottom - 40) up.scrollTop += by(12 * (1 - (r.bottom - y) / 40));
+      if (sx && x < r.left + 40) up.scrollLeft -= by(12 * (1 - (x - r.left) / 40));
+      else if (sx && x > r.right - 40) up.scrollLeft += by(12 * (1 - (r.right - x) / 40));
+      return;
+    }
+  }
+
+  // After a let-go, the view drawn again shows what came of it; if none comes, the one
+  // drawn now is drawn again.
+  function holdUntilDrawn(cx) {
+    const root = cx.root, view = cx.view, opts = cx.opts;
+    setTimeout(() => {
+      if (root.__weft && root.__weft.state && root.__weft.state.cx === cx) render(view, root, opts);
+    }, HOLD_MS);
+  }
+
+  // A sortable box: each child lifts, and the others ease aside to open its gap where
+  // it'd land.
+  function sortable(el, n, cx) {
+    const items = () => [...el.children].filter((c) => c.hasAttribute("data-weft"));
+    // Its children lift to sort, not to drag elsewhere.
+    el.__weftSorts = true;
+    for (const child of items()) {
+      liftable(child, cx, (e) => {
+        // A new order that shows before the view is drawn again waits for it: its places
+        // now aren't the instance's.
+        if (el.__weftHeld) return null;
+        const list = items();
+        const from = list.indexOf(child);
+        if (from < 0) return null;
+        const rects = list.map((c) => c.getBoundingClientRect());
+        const cs = getComputedStyle(el);
+        const grid = cs.display.includes("grid") || cs.flexWrap === "wrap";
+        const across = !grid && cs.display.includes("flex") && cs.flexDirection.startsWith("row");
+        const size = across ? rects[from].width + (parseFloat(cs.columnGap) || 0) : rects[from].height + (parseFloat(cs.rowGap) || 0);
+        const { g, r } = ghostOf(child, cx);
+        const dx0 = e.clientX - r.left, dy0 = e.clientY - r.top;
+        child.style.visibility = "hidden";
+        const ease = cx.still ? "none" : "transform 200ms cubic-bezier(0, 0, 0.58, 1)";
+        for (const c of list) if (c !== child) c.style.transition = ease;
+        let to = from;
+        const place = (m) => {
+          if (grid) {
+            let best = from, far = Infinity;
+            rects.forEach((q, k) => {
+              const d = Math.hypot(m.clientX - (q.left + q.width / 2), m.clientY - (q.top + q.height / 2));
+              if (d < far) { far = d; best = k; }
+            });
+            return best;
+          }
+          const p = across ? m.clientX : m.clientY;
+          let k = 0;
+          rects.forEach((q, i) => {
+            if (i !== from && (across ? q.left + q.width / 2 : q.top + q.height / 2) < p) k += 1;
+          });
+          return k;
+        };
+        const lay = () => {
+          list.forEach((c, k) => {
+            if (c === child) return;
+            let shift = "";
+            if (grid) {
+              const at = k > from && k <= to ? k - 1 : k < from && k >= to ? k + 1 : k;
+              if (at !== k) shift = `translate(${rects[at].left - rects[k].left}px, ${rects[at].top - rects[k].top}px)`;
+            } else if (from < to && k > from && k <= to) shift = across ? `translateX(${-size}px)` : `translateY(${-size}px)`;
+            else if (from > to && k >= to && k < from) shift = across ? `translateX(${size}px)` : `translateY(${size}px)`;
+            c.style.transform = shift;
+          });
+        };
+        // Where the gap is, in the page: the slot the lifted one eases into.
+        const slot = () => {
+          if (grid || to === from) return rects[to];
+          const q = rects[from];
+          const off = from < to ? rects[to][across ? "right" : "bottom"] - q[across ? "right" : "bottom"] : rects[to][across ? "left" : "top"] - q[across ? "left" : "top"];
+          return across ? { left: q.left + off, top: q.top } : { left: q.left, top: q.top + off };
+        };
+        const settle = () => {
+          for (const c of list) {
+            c.style.transition = "none";
+            c.style.transform = "";
+          }
+          child.style.visibility = "";
+          g.remove();
+        };
+        return {
+          move(m) {
+            g.style.left = m.clientX - dx0 + "px";
+            g.style.top = m.clientY - dy0 + "px";
+            edgeScroll(el, m.clientX, m.clientY);
+            const k = place(m);
+            if (k !== to) {
+              to = k;
+              lay();
+            }
+          },
+          up() {
+            const s = slot();
+            const done = () => {
+              settle();
+              if (to === from) return;
+              // The new order shows until the view is drawn again with it.
+              const now = items();
+              const moved = now[from];
+              now.splice(from, 1);
+              el.insertBefore(moved, now[to] || null);
+              el.__weftHeld = true;
+              if (n.sort.on) emit(cx, { handler: n.sort.on }, { from, to }, n.id);
+              else emit(cx, { action: "rows" }, { from, to }, n.id);
+              holdUntilDrawn(cx);
+            };
+            if (cx.still || !g.animate) return done();
+            g.animate([{ left: g.style.left, top: g.style.top, transform: g.style.transform }, { left: s.left + "px", top: s.top + "px", transform: "none" }], { duration: 150, easing: "ease-out", fill: "forwards" }).onfinish = done;
+          },
+          cancel() {
+            to = from;
+            lay();
+            settle();
+          },
+        };
+      });
+    }
+  }
+
+  // A node that drags to a box of its group: lifted at the pointer, faded where it was,
+  // and the drop of its group under the pointer lit.
+  function draggable(el, n, cx) {
+    const group = String(n.drag.group || "");
+    liftable(el, cx, (e) => {
+      // A sortable's child sorts, as the desktop and the iPhone have it.
+      if (el.parentElement && el.parentElement.__weftSorts) return null;
+      const { g, r } = ghostOf(el, cx);
+      const dx0 = e.clientX - r.left, dy0 = e.clientY - r.top;
+      el.style.opacity = "0.35";
+      let lit = null;
+      const light = (to) => {
+        if (lit === to) return;
+        if (lit) lit.removeAttribute("data-weft-lit");
+        lit = to;
+        if (lit) lit.setAttribute("data-weft-lit", "");
+      };
+      const under = (m) => {
+        const at = document.elementFromPoint(m.clientX, m.clientY);
+        let box = at && at.closest && at.closest("[data-weft-drop-group]");
+        while (box && box.getAttribute("data-weft-drop-group") !== group) box = box.parentElement && box.parentElement.closest("[data-weft-drop-group]");
+        return box && cx.container.contains(box) && !el.contains(box) ? box : null;
+      };
+      const back = () => {
+        light(null);
+        const done = () => {
+          g.remove();
+          el.style.opacity = "";
+        };
+        if (cx.still || !g.animate) return done();
+        g.animate([{ left: g.style.left, top: g.style.top }, { left: r.left + "px", top: r.top + "px", transform: "none" }], { duration: 200, easing: "ease-out", fill: "forwards" }).onfinish = done;
+      };
+      return {
+        move(m) {
+          g.style.left = m.clientX - dx0 + "px";
+          g.style.top = m.clientY - dy0 + "px";
+          edgeScroll(el, m.clientX, m.clientY);
+          light(under(m));
+        },
+        up() {
+          const box = lit;
+          if (!box) return back();
+          light(null);
+          const id = box.getAttribute("data-weft");
+          const d = box.__weftDrop;
+          if (cx.still || !g.animate) g.remove();
+          else g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: "forwards" }).onfinish = () => g.remove();
+          if (d && typeof d.on === "string") emit(cx, { handler: d.on }, { drag: n.id }, id);
+          else if (d && d.press && typeof d.press.action === "string") emit(cx, { action: d.press.action }, { drag: n.id }, id);
+          holdUntilDrawn(cx);
+        },
+        cancel: back,
+      };
+    });
+  }
+
+  // A box that takes what's dragged of its group, lit while it's over it.
+  function groupDrop(el, n) {
+    el.setAttribute("data-weft-drop-group", String(n.drop.group));
+    el.__weftDrop = n.drop;
   }
 
   // A paste of files into a view the person last pressed in goes to the drop nearest

@@ -87,6 +87,8 @@ struct WeftBlock: View {
                     .coordinateSpace(.named(WCtx.root))
                     // What's leaving is drawn over the rest, where it was.
                     .overlay(alignment: .topLeading) { WGhosts(ctx: ctx) }
+                    // What's lifted, over the rest, where the finger has it.
+                    .overlay(alignment: .topLeading) { WLifted(ui: ui, dark: dark) }
                     .layoutValue(key: WItemKey.self, value: root)
             }
             .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
@@ -573,7 +575,9 @@ struct WFace: View {
         return false
     }
 
-    private func face(_ s: WStyle) -> some View {
+    private func face(_ drawn: WStyle) -> some View {
+        // A box taking what's dragged, lit while it's under the finger.
+        let s = node.takes != nil && ctx.ui.lift?.lit == node.id ? drawn.lit(ctx.theme, fg: ctx.text.fg) : drawn
         let inner = ctx.inner(node, s)
         let leaf: Bool
         if case .box = node.kind { leaf = false } else { leaf = true }
@@ -1064,7 +1068,7 @@ struct WBoxView: View {
     let ctx: WCtx
 
     var body: some View {
-        let shown = node.c.filter { $0.s.display != "none" && !$0.isSheet }
+        let shown = ctx.ui.order(node, node.c.filter { $0.s.display != "none" && !$0.isSheet })
         // What's in it whose width and height ease as they change is laid out again each
         // frame while they do.
         if shown.contains(where: { ctx.style($0).tr?.size == true }) {
@@ -1093,6 +1097,7 @@ struct WBoxView: View {
             } else {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, k in
                     WNodeView(node: k, ctx: ctx)
+                        .modifier(WDragKid(kid: k, box: node, s: s, shown: shown, index: i, ctx: ctx))
                         .zIndex(k.s.z ?? 0)
                         .layoutValue(key: WItemKey.self, value: items[i].0)
                     // What's wrong with a field a form was refused for, under it.

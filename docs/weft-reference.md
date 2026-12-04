@@ -221,6 +221,31 @@ Your person can give a view their files: a photo, a receipt, their bank's CSV.
 </sheet>
 ```
 
+## Dragging
+
+- `sortable` on a box lets its children be dragged into a new order: the app lifts the one dragged and the others make room, sending nothing until it's let go. With a script, `onSort={(s) => …}` hears `{from, to, key}`, `key` the moved child's `key` where it has one. Give each child a `key`, so it keeps its place in the drawing as it moves.
+- Without a script, `sortable="tasks.order"` writes the table a `<data name="tasks" … write />` binds: each row's `order` field is set to the place it takes, the places those rows had handed out again in the new order (or from 0 where they didn't each have their own whole number), for the rows that moved. Each child is a row of it, made with `each` in a component, and the view declares `actions="rows"`.
+- `drag="card"` and `value={…}` make any element draggable to a box with `drop="card"`, which lights while it's over it. With a script, the box's `onDrop={(v) => …}` hears the dragged element's `value`. Without, the box does `action="rows"` or `action="agent"` with its `value`, `{drag.id}` in it the dragged element's `value.id`: a string that's only `"{drag.id}"` stays a number when that is one.
+- A group is letters, digits, `-` and `_`. `drop` alone, with no group, still takes files ([Files](#files)).
+- On the desktop it's a press and a move; on the iPhone, a long press lifts it, with a tap; on the web, a pointer. Near a `scroll`'s edge, the drag scrolls it.
+- A view with any of these is Weft 2's.
+
+```html
+<script>
+  export const state = { todos: [{ id: "wool", t: "Pack wool socks" }, { id: "map", t: "Print the map" }] }
+  const move = (list, from, to) => list.splice(to, 0, ...list.splice(from, 1))
+  export default function View() {
+    return (
+      <col sortable onSort={(s) => move(state.todos, s.from, s.to)} class="gap-1">
+        {state.todos.map((t) => <row key={t.id} class="p-2 rounded-lg bg-raised layout">{t.t}</row>)}
+      </col>
+    )
+  }
+</script>
+<col drop="card" action="rows" value={{"table": "tasks", "set": {"state": "done"}, "where": {"id": "{drag.id}"}}}>…</col>
+<box drag="card" value={{"id": 4}}>Rent a boat</box>
+```
+
 ## Interaction
 
 What needs no script:
@@ -399,7 +424,7 @@ A process's steps. `items`: each `{title, state, meta}`, the state `done`, `goin
 
 ### Kanban
 
-Columns of cards from data, each card moved to another column by its buttons, which write its table with `rows`. `data` (a `<data>`'s name, bound to a table with `write`), `status` (the field that says its column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field shown under it), `table` (the table moved in, the data's own when left out). The view declares `actions="rows"`.
+Columns of cards from data, each card moved to another column by dragging it there or by its buttons, which write its table with `rows`. `data` (a `<data>`'s name, bound to a table with `write`), `status` (the field that says its column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field shown under it), `table` (the table moved in, the data's own when left out). The view declares `actions="rows"`.
 
 ### FormCard
 
