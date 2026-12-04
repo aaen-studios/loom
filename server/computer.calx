@@ -43,9 +43,9 @@ pub const IMAGE: str = "ghcr.io/aaen-studios/loom-computer"
 // What the instance builds each system's image from where it can't be fetched: a
 // build from source, a release before the image was pushed, or a registry that's
 // down.
-const DEBIAN_FILE: [u8; 3404] = embed("computer/Containerfile")
-const UBUNTU_FILE: [u8; 3783] = embed("computer/ubuntu.Containerfile")
-const FEDORA_FILE: [u8; 2474] = embed("computer/fedora.Containerfile")
+const DEBIAN_FILE: [u8; 3414] = embed("computer/Containerfile")
+const UBUNTU_FILE: [u8; 3793] = embed("computer/ubuntu.Containerfile")
+const FEDORA_FILE: [u8; 2484] = embed("computer/fedora.Containerfile")
 
 // The screen, in its own pixels, which every tool's coordinates are in.
 pub const WIDTH: i64 = 1280
