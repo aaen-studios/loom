@@ -11,7 +11,7 @@ Some things are on the page they belong with:
 - **About you** has the notes agents propose, each with **Keep** and **Drop**, and **Import**.
 - **Appearance** has your emoji and how emoji show ([Emoji](#emoji)).
 - **Defaults** has the rules every agent follows, and What if ([Permissions](permissions.md)).
-- **Skills** has the skills and fixes agents propose at the top of its list, marked Proposed.
+- **Skills** has the skills and fixes agents propose at the top of its list, marked Proposed, and beside its title the tabs **Skills** and **Apps**, which has your [apps](chat.md#apps).
 - **Spools**, under **Installed**, has your MCP servers, and **Add by hand…** adds one Spools doesn't have ([MCP servers and secrets](agents.md#mcp-servers-and-secrets)).
 
 While something agents propose waits for you, Skills and About you show how many beside their names.
@@ -23,6 +23,8 @@ Brains, Skills, Spools' Installed, Chat apps and Routines list theirs down the l
 The search at the top finds a page by its name or by what's on it: "dark" finds Appearance, and "steer" or "group chats" finds Defaults. The names of pages that moved find where they went: "rules" finds Defaults, "emoji" Appearance, "import" About you, "proposals" Skills and About you, and "mcp" Spools.
 
 What's about the server rather than you (Add a device, People, Move, Add a server) is in the server popup instead. Click the server's name at the bottom of the sidebar to open it.
+
+For the server's owner or an admin, its **This server** page has **Storage**: how much of the server's disk is free, and **Free up space**, which first lists what it would remove, old loom images on the server and old app updates on this computer, each with its size, then **Cancel** and **Remove**. Loom also removes these itself after an update, and once a day.
 
 ## This device's settings
 
@@ -148,12 +150,14 @@ Chat apps lets you ask your agents from Discord, through a bot of your own, and 
 Once it's connected, the page lists the channels your agents answer in, and **Direct messages** once you've added them. **Add** lists your servers' channels that aren't there yet. Pick one to set:
 
 - **Agents**: the agents that answer there, each reached by its name, such as `@Minecraft`. **@loom goes to** is the one `@loom` reaches, or **Whoever fits**.
-- **Who can ask**: you, once your account is linked, and the people you add by their Discord id. **Everyone else** either **Reads along**, where their messages are read as the thread's context, or is **Ignored**.
+- **Who can ask**: you, once your account is linked, and the people you add by their Discord name or id. A name no one in the server has is dropped, and the page says so. **Everyone else** either **Reads along**, where their messages are read as the thread's context, or is **Ignored**.
 - **Others' asks**: **Tokens a day**, how much other people's asks may use there in a day, with what they've used today.
 
 The **Discord** row at the top of the list has the steps again, with **Unlink** and **Disconnect**.
 
-In an agent's chat, what you ask from Discord is your message, with "in #mc-admins" under it, and the reply sent back says "Sent to #mc-admins". Someone else's ask is one line: who asked, what, and how it stands (Working, Waiting on you, Answered, Failed or Over today's limit). Click it to open the thread it went in.
+In an agent's chat, what you ask from Discord is your message, with "in #mc-admins" under it, and the reply sent back says "Sent to #mc-admins". Someone else's ask is one line: who asked, what, and how it stands (Working, Waiting on you, Answered, Failed or Over today's limit). Click it to open the thread it went in, where their messages sit on the left with their initial, their name and "on Discord".
+
+On Discord, start your ask with "start a job" and it becomes a task: the agent reads what was said there before it, posts "Started a job" in the thread, and its steps and answer follow there. A started job, a question that waits for you in loom, and a job's answer have **Open in loom**, which opens that chat in the desktop app. An agent can also post in a channel it answers in, such as a routine's report.
 
 ## Routines
 

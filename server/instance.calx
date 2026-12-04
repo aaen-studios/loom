@@ -660,6 +660,7 @@ struct Run {
     starter: String    // who started the turn, as rules name it: person, agent, routine, webhook, script or plugin
     since: i64    // the person's last event before run.started: its calls' events come after
     started: i64    // when it started, so the files its answer names that it made since are attached
+    prompted: i64    // when its program was given the prompt, after starting and readying its session, or 0 before
     routed: Json    // in a group chat, how its agent was picked (PLAN.md, "Group chats"), or null
     seat: String    // what its ACP sessions are kept under: its conversation, or in a group chat CONVERSATION/AGENT
     handed: List<String>    // in a group chat, the agents that had its message before, handed on with hand_off
@@ -27046,13 +27047,15 @@ impl Instance {
     fn workers_tick_in(i: mut Instance, t: i64) ! Error {
         // Half a minute, as the instance counts minutes: less in tests.
         let hand_on_ms = workers.HAND_ON_MS * i.minute_ms / 60000
-        // Leads' turns past HAND_ON_MS, answering their person. One that waits on
-        // the person's yes isn't moved: that answer is theirs to give.
+        // Leads' turns past HAND_ON_MS, answering their person, counted from when
+        // the program had the prompt: starting it and its session is no part of
+        // the turn, and a worker would wait for the same. One that waits on the
+        // person's yes isn't moved: that answer is theirs to give.
         var asking = List<String>()
         for (_, a) in i.approvals { asking.push(a.run.copy()) }
         var long = List<(String, String, String, String)>()
         for (id, r) in i.runs {
-            if t - r.started < hand_on_ms or r.starter != "person" or r.answering.len() == 0 { continue }
+            if r.prompted == 0 or t - r.prompted < hand_on_ms or r.starter != "person" or r.answering.len() == 0 { continue }
             if i.handed.contains(id.copy()) or i.hand_skip.contains(id.copy()) or asking.contains(id.copy()) or r.seat != r.conversation { continue }
             if i.quiet_turns.contains(id.copy()) or i.looking_back.contains(id.copy()) or i.compacting.contains(id.copy()) or i.topic_moves.contains(id.copy()) { continue }
             long.push((id.copy(), r.user.copy(), r.agent.copy(), r.conversation.copy()))
@@ -27488,7 +27491,7 @@ impl Instance {
         // A turn answering another agent's message: the apps notify of it quietly.
         if let a = i.asks.find(run_id.copy()) { started = started.s("asked_by", a.from.copy()) }
         try i.event(user.copy(), "run.started", started.maybe("routine", quiet_for).done())
-        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro, tool_in: Map<String, i64>(), tool_out: Map<String, i64>(), words: 0, running: List<String>() })
+        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), prompted: 0, routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro, tool_in: Map<String, i64>(), tool_out: Map<String, i64>(), words: 0, running: List<String>() })
         if notice.len() > 0 { i.notice(run_id.copy(), notice) }
         let a = agent else {
             try i.finish(run_id, String("failed"), some(String("The conversation's agent was deleted.")))
@@ -28368,7 +28371,7 @@ impl Instance {
         }
     }
 
-    fn prompt(i: Instance, p: mut Proc, run_id: String, session: String) {
+    fn prompt(i: mut Instance, p: mut Proc, run_id: String, session: String) {
         var text = String()
         var sent = List<Json>()
         var user = String()
@@ -28570,6 +28573,7 @@ impl Instance {
         }
         p.pending.insert(id, Pending.Prompt(run_id.copy()))
         p.to.send(Out.Prompt(id, session.copy(), prompt, images))
+        if let r = mut i.runs.find(run_id) { r.prompted = now() }
     }
 
     // --- A new topic in a long chat (PLAN.md, "One endless chat") ---
@@ -29037,7 +29041,7 @@ impl Instance {
 
     // Sets a run's session to what its agent's `config` says, one option at a
     // time, then gives it the prompt.
-    fn configure(i: Instance, p: mut Proc, run: String, sid: String) {
+    fn configure(i: mut Instance, p: mut Proc, run: String, sid: String) {
         let config = if let c = p.configs.find(sid.copy()) { c.copy() } else { Json.Null }
         // The agent's own picks, over the person's defaults for its program.
         let kept = match i.store.defaults(p.user.copy()) {

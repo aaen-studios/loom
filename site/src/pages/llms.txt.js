@@ -14,6 +14,7 @@ ${r ? `The newest release is loom ${r.version}.` : ''}
 
 - Each agent has a name, a colour, its instructions and a folder to work in, and asks before what matters: everything, what's risky, or nothing, with rules that allow, ask or deny by site, file, command or tool.
 - It runs on a ${mac ? 'Windows PC or a Mac' : 'Windows PC'} with no server, or on a Linux server (\`${INSTALL}\`) or in Docker, and one app signs in to as many servers as you like. People invited to a server get agents of their own, each in a sandbox.
+- Agents answer with views when words aren't enough: charts, forms, tables, maps, players and small apps, kept up to date while they're live, and saved as your apps. Components for them come from the shop.
 - Routines and webhooks, long tasks, a browser of its own for each agent, notes, skills and shared tables, a backup agent program, and plugins that agents write themselves.
 - The server and the app's core are written in Calx; the desktop app is native.
 

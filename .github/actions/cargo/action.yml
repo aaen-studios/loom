@@ -13,17 +13,13 @@ inputs:
 runs:
   using: composite
   steps:
-    # Cargo rebuilds a path crate whose files are newer than what it built, and a
-    # checkout makes every file new. The vendored crates' files get one old time, so
-    # what the cache built from them counts, and the key below has their hash, so
-    # the cache only ever holds what was built from exactly these files.
-    - name: Settle desktop/vendor's file times
-      shell: bash
-      run: |
-        git ls-files -z desktop/vendor | xargs -0 touch -t 200001010000
-        echo "RUSTC_VERSION=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_ENV"
+    - shell: bash
+      run: echo "RUSTC_VERSION=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_ENV"
 
-    - if: github.ref == 'refs/heads/main'
+    # A build from other vendored files is restored too, newest first: the settling
+    # below has cargo build again only the vendored crates whose files changed.
+    - id: save
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache@v6
       with:
         path: |
@@ -33,9 +29,12 @@ runs:
           desktop/target/
           desktop/setup/target/
         key: cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'desktop/setup/Cargo.lock', 'desktop/setup/Cargo.toml') }}
-        restore-keys: cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-
+        restore-keys: |
+          cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-
+          cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-
 
-    - if: github.ref != 'refs/heads/main'
+    - id: restore
+      if: github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v6
       with:
         path: |
@@ -45,4 +44,36 @@ runs:
           desktop/target/
           desktop/setup/target/
         key: cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'desktop/setup/Cargo.lock', 'desktop/setup/Cargo.toml') }}
-        restore-keys: cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-
+        restore-keys: |
+          cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-
+          cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-
+
+    # Cargo rebuilds a path crate whose files are newer than what it built, and a
+    # checkout makes every file new. desktop/target/vendor-files.txt lists the vendored
+    # files the restored build was made from, with their hashes: each one that's the
+    # same now gets one old time, so what the cache built from it counts, and a changed
+    # or new one keeps its new time, so its crate is built again. A cache saved before
+    # that list has none, and counts only if it was built from these same files.
+    - name: Settle desktop/vendor's file times
+      shell: bash
+      env:
+        MATCHED: ${{ steps.save.outputs.cache-matched-key || steps.restore.outputs.cache-matched-key }}
+        SAME_VENDOR: cargo-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTC_VERSION }}-${{ hashFiles('desktop/vendor/**') }}-
+      run: |
+        now="$RUNNER_TEMP/vendor-files.txt"
+        was=desktop/target/vendor-files.txt
+        old="$RUNNER_TEMP/vendor-unchanged.txt"
+        git -c core.quotePath=false ls-files -s desktop/vendor | LC_ALL=C sort > "$now"
+        if [ -f "$was" ]; then
+          LC_ALL=C comm -12 "$was" "$now" | cut -f 2- > "$old"
+        elif [ -n "$MATCHED" ] && [ "${MATCHED#"$SAME_VENDOR"}" != "$MATCHED" ]; then
+          cut -f 2- "$now" > "$old"
+        else
+          : > "$old"
+        fi
+        if [ -s "$old" ]; then
+          tr '\n' '\0' < "$old" | xargs -0 touch -t 200001010000
+        fi
+        echo "restored ${MATCHED:-nothing}; $(wc -l < "$old" | tr -d ' ') of $(wc -l < "$now" | tr -d ' ') vendored files as it built them"
+        mkdir -p desktop/target
+        cp "$now" "$was"
