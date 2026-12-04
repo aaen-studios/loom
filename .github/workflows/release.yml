@@ -260,8 +260,17 @@ jobs:
 
       - uses: ./.github/actions/calx
 
+      # The desktop apps and the servers, and nothing else: computer-* holds the
+      # computer images' digests, empty files GitHub won't take as a release's assets.
       - uses: actions/download-artifact@v8
         with:
+          pattern: desktop*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: server-*
           path: dist
           merge-multiple: true
 
