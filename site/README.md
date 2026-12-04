@@ -14,6 +14,7 @@ The guides are in [`docs/`](docs/): running loom, agents and keys, people, phone
 | `/download/` | The Windows and Mac apps, and the server for Linux, Docker, or as one program for Linux, macOS and Windows |
 | `/changelog/` | Every release's notes: `release-notes/X.Y.Z.md` where the repository has one, and its page on GitHub otherwise |
 | `/changelog.xml` | The same as an Atom feed |
+| `/stats/` | Downloads a day, as people (not bots), with a card for each file, and the instances with usage counts turned on that report each day, by kind and version, over 7, 30 or 90 days. It draws [`loom-stats`](../stats/README.md)' `/t/v1/summary` in the browser ([`src/scripts/stats.ts`](src/scripts/stats.ts)), and says when the numbers aren't there. Linked from the footer |
 | `/llms.txt` | What loom is, for AI assistants and search |
 | `/404.html` | A page that isn't there |
 | `/open/#c=…&i=…` | Open in loom, from an agent's post on Discord: it tries `loom://chat/…` once, then shows it as Open in loom for this computer and as a QR code for a phone ([`src/scripts/open.ts`](src/scripts/open.ts)). A link that isn't one says it doesn't open anything. Not indexed |

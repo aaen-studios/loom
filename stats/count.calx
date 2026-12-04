@@ -761,3 +761,19 @@ fn knows_every_file_the_site_links() {
         if not is_asset(n.copy()) { panic("loom.rip/download/{n} is linked, and loom-stats doesn't send it on") }
     }
 }
+
+// The stats page has a card for each file loom-stats counts, no more and no fewer.
+@test
+fn the_stats_page_has_every_file() {
+    let script = fs.read_text(String("site/src/scripts/stats.ts"))! ?? String()
+    let (_, after) = script.split_once("const FILES = [") ?? (String(), String())
+    let (list, _) = after.split_once("]") ?? (String(), String())
+    var names = List<String>()
+    for n in names_after(list, "'") {
+        if n.len() > 0 { names.push(n.copy()) }
+    }
+    assert(names.len() == ASSETS.len())
+    for n in names {
+        if not is_asset(n.copy()) { panic("the stats page has a card for {n}, which loom-stats doesn't count") }
+    }
+}
