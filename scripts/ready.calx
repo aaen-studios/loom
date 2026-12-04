@@ -1,0 +1,197 @@
+// What a pull request's CI runs, here, before a push (CLAUDE.md, "Before you push"):
+// for each part of the repository the branch changes since it left origin/main,
+// committed or not, the same checks ci.yml runs on Linux for it, plus the desktop app's
+// own tests on this computer.
+//
+//     calx scripts/ready.calx           what the changes need
+//     calx scripts/ready.calx --all     every step, whatever changed
+//     calx scripts/ready.calx --base REF   changes since REF rather than origin/main
+//     calx scripts/ready.calx --plan    only say which steps it would run
+//
+// The steps:
+//
+// - Calx (shared, server, core, push, shop, tests, scripts, design, the site's Weft,
+//   the release notes, or CI and the pinned Calx): scripts/check.calx, every check and
+//   test, the protocol tests and the security ones among them, as CI's calx job runs it.
+// - The site: its TypeScript check, with bun.
+// - The release notes: their credits (scripts/credits.calx), with gh.
+// - The desktop app: cargo fmt, clippy with warnings as errors, and its tests.
+//
+// What needs root, Docker or another system is left to CI, and listed at the end: the
+// install under systemd, the Docker image, computers, the release notes' tag step, and
+// Windows. Run it from the repository's root. It exits with 1 if a step failed, after
+// running all of them.
+import std.env.{args}
+import std.fs
+import std.process.{Command, exit, which}
+
+/// Whether `path` is under one of `prefixes`, each a folder ending in / or a file.
+fn under(path: String, prefixes: List<str>) -> bool {
+    for p in prefixes {
+        if path == p or (p.ends_with("/") and path.starts_with(p)) { return true }
+    }
+    return false
+}
+
+/// Whether any of `changed` is under `prefixes`.
+fn touches(changed: List<String>, prefixes: List<str>) -> bool {
+    for c in changed {
+        if under(c.copy(), prefixes.copy()) { return true }
+    }
+    return false
+}
+
+/// The lines of what `program args` prints, or none if it fails.
+fn lines_of(program: str, given: List<String>) -> List<String>? {
+    let out = match Command.new(String(program)).args(given).output() {
+        ok(o) => o,
+        err(_) => return none,
+    }
+    if not out.status.success() { return none }
+    var lines = List<String>()
+    for l in out.text().lines() {
+        let t = l.trim().copy()
+        if t.len() > 0 { lines.push(t) }
+    }
+    return some(lines)
+}
+
+/// The files changed since the branch left `base`, committed or not, and new ones git
+/// doesn't ignore; none when git can't say.
+fn changed_since(base: String) -> List<String>? {
+    let from = lines_of("git", [String("merge-base"), String("HEAD"), base.copy()]) else return none
+    if from.len() == 0 { return none }
+    var all = lines_of("git", [String("diff"), String("--name-only"), from[0].copy()]) else return none
+    let fresh = lines_of("git", [String("ls-files"), String("--others"), String("--exclude-standard")]) ?? List<String>()
+    all.extend(fresh)
+    return some(all)
+}
+
+/// One step: its name, and the commands it runs in order, each in a folder ("" for here).
+struct Step {
+    name: str
+    commands: List<(String, List<String>)>
+    needs: str    // a program it needs on PATH, or ""
+}
+
+/// Whether `program args` runs and succeeds, saying nothing.
+fn works(program: str, given: List<str>) -> bool {
+    return match Command.new(String(program)).args(words(given)).output() {
+        ok(o) => o.status.success(),
+        err(_) => false,
+    }
+}
+
+/// Why the protocol tests that run containers (sandbox.calx, computer.calx) will fail
+/// here, as CI's runner has what they need: Podman with pasta, or Docker this user can
+/// reach. None when there's one.
+fn no_runtime() -> String? {
+    if which(String("podman")) != none and which(String("pasta")) != none { return none }
+    if which(String("docker")) != none and works("docker", ["info"]) { return none }
+    if which(String("docker")) != none {
+        return some(String("Docker is here, but this user can't reach it (sudo usermod -aG docker $USER, then log in again), and there's no Podman with pasta (on Omarchy: sudo pacman -S podman passt)"))
+    }
+    return some(String("there's no Podman with pasta, nor Docker (on Omarchy: sudo pacman -S podman passt)"))
+}
+
+/// Runs `s`, saying so, and gives whether it passed.
+fn run(s: Step) -> bool {
+    println("\n== {s.name}")
+    if s.needs.len() > 0 and not works(s.needs, ["--version"]) {
+        eprintln("ready: {s.name} needs {s.needs}, which isn't on PATH or doesn't run (with mise, `mise use -g {s.needs}` gives it a version)")
+        return false
+    }
+    for (dir, argv) in s.commands {
+        println("$ {if dir.len() > 0 { "(in {dir}) " } else { "" }}{argv.join(" ")}")
+        var rest = argv.copy()
+        _ = rest.remove(0)
+        var cmd = Command.new(argv[0].copy()).args(rest)
+        if dir.len() > 0 { cmd = cmd.dir(dir.copy()) }
+        let passed = match cmd.status() {
+            ok(st) => st.success(),
+            err(e) => {
+                eprintln("ready: {argv[0]}: {e}")
+                false
+            },
+        }
+        if not passed { return false }
+    }
+    return true
+}
+
+fn words(list: List<str>) -> List<String> {
+    var out = List<String>()
+    for w in list { out.push(String(w)) }
+    return out
+}
+
+fn main() ! Error {
+    let a = args()
+    var all = false
+    var plan = false
+    var base = String("origin/main")
+    var k: usize = 0
+    while k < a.len() {
+        if a[k] == "--all" {
+            all = true
+        } else if a[k] == "--plan" {
+            plan = true
+        } else if a[k] == "--base" and k + 1 < a.len() {
+            base = a[k + 1].copy()
+            k += 1
+        } else {
+            eprintln("usage: calx scripts/ready.calx [--all] [--base REF] [--plan]")
+            exit(2)
+        }
+        k += 1
+    }
+    if not fs.exists(String("scripts/check.calx")) {
+        eprintln("ready: run it from the repository's root")
+        exit(2)
+    }
+    let changed = if all { List<String>() } else { changed_since(base.copy()) ?? List<String>() }
+    // Unknown changes, as with no base to compare with, run everything.
+    let every = all or changed.len() == 0
+    if not all and changed.len() == 0 { println("ready: nothing changed since {base}, or git couldn't say, so every step runs") }
+    let ci = touches(changed.copy(), [".github/", ".calx-version"])
+
+    var steps = List<Step>()
+    if every or ci or touches(changed.copy(), ["shared/", "server/", "core/", "push/", "shop/", "tests/", "scripts/", "design/", "site/src/weft/", "release-notes/"]) {
+        steps.push(Step { name: "Calx: every check and test, the protocol tests among them", commands: [(String(), words(["calx", "scripts/check.calx"]))], needs: "calx" })
+    }
+    if every or ci or touches(changed.copy(), ["site/", "release-notes/"]) {
+        steps.push(Step { name: "The site's TypeScript check", commands: [(String("site"), words(["bun", "install", "--frozen-lockfile"])), (String("site"), words(["bun", "run", "check"]))], needs: "bun" })
+    }
+    if every or touches(changed.copy(), ["release-notes/"]) {
+        steps.push(Step { name: "The newest release's credits", commands: [(String(), words(["calx", "scripts/credits.calx", "--check"]))], needs: "gh" })
+    }
+    if every or touches(changed.copy(), ["desktop/", ".github/actions/cargo/"]) {
+        steps.push(Step { name: "The desktop app: format, lint and tests", commands: [(String("desktop"), words(["cargo", "fmt", "--check"])), (String("desktop"), words(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])), (String("desktop"), words(["cargo", "test", "--locked"]))], needs: "cargo" })
+    }
+
+    if plan {
+        for s in steps { println("would run: {s.name}") }
+        return
+    }
+    // Said first, as the Calx step takes minutes before it gets to them.
+    let runtime = if steps.len() > 0 and steps[0].needs == "calx" { no_runtime() } else { none }
+    if let why = runtime.copy() { eprintln("ready: the sandbox and computer protocol tests will fail here: {why}") }
+    var failed = List<str>()
+    for s in steps {
+        if not run(s.copy()) { failed.push(s.name) }
+    }
+    println("\n== ready: {steps.len() - failed.len()} of {steps.len()} steps passed")
+    for f in failed.copy() { println("failed: {f}") }
+    if let why = runtime { println("the sandbox and computer protocol tests can't run here: {why}") }
+    println("left to CI: the install under systemd, the Docker image, computers in Podman and Docker, the release notes' tag step, and Windows")
+    if failed.len() > 0 { exit(1) }
+}
+
+@test
+fn finds_what_a_change_touches() {
+    let changed = words(["server/main.calx", "desktop/src/app.rs", "README.md"])
+    assert(touches(changed.copy(), ["server/"]) and touches(changed.copy(), ["desktop/"]))
+    assert(not touches(changed.copy(), ["site/", "release-notes/"]))
+    assert(touches(words([".calx-version"]), [".github/", ".calx-version"]))
+    assert(not under(String("serverless/x"), ["server/"]))
+}

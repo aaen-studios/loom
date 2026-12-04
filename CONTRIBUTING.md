@@ -16,6 +16,7 @@ You need:
 From the repository's root:
 
 ```sh
+calx scripts/ready.calx                  # what a pull request's CI runs, for what you changed
 calx scripts/check.calx                  # every Calx check and test, as CI runs them
 calx build server/main.calx -o loom      # the server: loom serve, loom install, …
 cd desktop && cargo run --release        # the desktop app; it builds the core itself
@@ -54,9 +55,9 @@ Work is tracked in [GitHub issues](https://github.com/aaen-studios/loom/issues).
 ## Pull requests
 
 1. Branch from `main`, and keep one change to a pull request.
-2. Run `calx scripts/check.calx`, and the desktop's checks if you changed it, before you push.
+2. Run `calx scripts/ready.calx` before you push, and get it green: it runs what the pull request's CI runs for what you changed, and the desktop app's checks if you changed it.
 3. Open the pull request against `main`. Its title says what it does, as an imperative sentence. Its description says why, and how you tested it.
-4. CI runs the jobs your change can affect, and the `ci` check must pass. A change to `.github/` or `.calx-version` runs all of them.
+4. CI runs the fast jobs your change can affect, on Linux, and Windows for the desktop app or Windows' own code, and the `ci` check must pass. The Mac and iPhone apps and the rest run each night (`full.yml`) and before each release.
 5. Pull requests are squash-merged.
 
 The next release's notes credit you for each change your pull request, commit, issue or idea went into, with links to your GitHub profile and to it, and thank you at the end ([release-notes/README.md](release-notes/README.md#credits)).
