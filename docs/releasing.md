@@ -1,6 +1,6 @@
 # Cutting a release
 
-A release is a tag `vX.Y.Z` on a commit of `main` (PLAN.md, "Updates and versions"). `release.yml` builds every program from it, signs the manifest with the release key and publishes it, but only once the full run (`full.yml`: every job of `ci.yml` on every platform) is green on that exact commit. Pull requests don't run the full matrix, so this is where the Mac and iPhone apps, Calx on Windows and macOS, and every computer image are checked before people get them.
+A release is a tag `vX.Y.Z` on a commit of `main` (docs/updates.md, "Updates and versions"). `release.yml` builds every program from it, signs the manifest with the release key and publishes it, but only once the full run (`full.yml`: every job of `ci.yml` on every platform) is green on that exact commit. Pull requests don't run the full matrix, so this is where the Mac and iPhone apps, Calx on Windows and macOS, and every computer image are checked before people get them.
 
 1. **Notes.** Write `release-notes/X.Y.Z.md` (release-notes/README.md) and merge it to `main`.
 2. **The full run.** Start it on `main` and wait for it:

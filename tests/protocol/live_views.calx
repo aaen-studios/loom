@@ -1,6 +1,6 @@
 module tests.protocol.live_views
 
-// Live views (PLAN.md, "Live views"): an agent shows a view with `live`, and
+// Live views (docs/weft.md, "Live views"): an agent shows a view with `live`, and
 // it keeps itself up to date with no turn of the agent's. Its script runs on
 // the instance's clock (a minute is a second here), and what it returns
 // changes the view's data in its message; the apps hear of it by live.changed.

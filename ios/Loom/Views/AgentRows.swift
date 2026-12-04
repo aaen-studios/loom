@@ -75,7 +75,7 @@ struct LineText: View {
     }
 }
 
-/// A secluded agent's lock, small and quiet after its name (PLAN.md, "Secluded agents").
+/// A secluded agent's lock, small and quiet after its name (docs/agents.md, "Secluded agents").
 struct LockMark: View {
     var body: some View {
         Image(systemName: "lock.fill")

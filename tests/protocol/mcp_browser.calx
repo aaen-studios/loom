@@ -1,6 +1,6 @@
 module tests.protocol.mcp_browser
 
-// The MCP server Add a browser set up goes once (PLAN.md, "The agent's
+// The MCP server Add a browser set up goes once (docs/agents-that-do-things.md, "The agent's
 // browser"): an instance from before keeps Microsoft's Playwright MCP, named
 // browser, as each person who pressed the button has it. Started again, it
 // takes it out, and each agent's pick of it, says so in the activity, and

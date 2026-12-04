@@ -1,6 +1,6 @@
 module tests.protocol.teach
 
-// Teaching a task, and proposals (PLAN.md, "Sharing and learning"): the fake
+// Teaching a task, and proposals (docs/agents-that-do-things.md, "Sharing and learning"): the fake
 // agent keeps a note, which is a note at once, tied to its site, and proposes
 // skills, which wait for the person to keep or drop, and which an agent can't
 // keep itself; a kept skill is a skill, with what the person changed. proposal.ask

@@ -1,7 +1,7 @@
 import Foundation
 
 // Loom's card under a reply whose chat its agent program moved to another model after a
-// model's safeguards flagged a request (PLAN.md, "A model fallback"), as
+// model's safeguards flagged a request (docs/agents-that-do-things.md, "A model fallback"), as
 // desktop/src/model/model_fallback.rs works it out. While the chat is there, its title,
 // Switch back (`conversation.model_back`) and New chat (`conversation.create` with
 // `from`). Once either is used, or the person picks a model, the instance says what

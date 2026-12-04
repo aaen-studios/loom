@@ -1,4 +1,4 @@
-//! Settings › Chat apps (PLAN.md, "Chat apps"), as `model::chat` works it out: with no
+//! Settings › Chat apps (docs/integrations.md, "Chat apps"), as `model::chat` works it out: with no
 //! place linked and the steps not done, the connect card alone, loom's knot tied to
 //! Discord's mark by a thread that pulls taut once the bot is connected, then its steps;
 //! after that, a list page of the places the bot answers in, the connection first, and
@@ -293,7 +293,7 @@ impl Loom {
         .into_any_element()
     }
 
-    /// The connect card (PLAN.md, "Chat apps"): loom's knot tied to Discord's mark, slack
+    /// The connect card (docs/integrations.md, "Chat apps"): loom's knot tied to Discord's mark, slack
     /// and dashed until the bot is connected, then taut; why it's failing; the four steps;
     /// and at its foot Copy prompt, quiet, with Unlink and Disconnect once there's
     /// something to undo.

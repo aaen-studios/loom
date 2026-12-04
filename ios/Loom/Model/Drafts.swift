@@ -1,6 +1,6 @@
 import Foundation
 
-// A draft card (PLAN.md, "Drafts"): an email or a message an agent proposes, which the
+// A draft card (docs/agents-that-do-things.md, "Drafts"): an email or a message an agent proposes, which the
 // person sends, edits or rejects, and which loom sends as them, as
 // desktop/src/model/draft_card.rs works it out. The whole of what goes out is on the
 // card; once sent it's one line, with Undo while it can still be taken back.

@@ -1,6 +1,6 @@
 module tests.protocol.devices
 
-// The person's devices as tools (PLAN.md, "Your devices"): a real core runs as
+// The person's devices as tools (docs/accounts.md, "Your devices"): a real core runs as
 // the device "Desk PC" and turns two of its tools on, one to ask each time and
 // one allowed. Talking from another device, "Laptop", an agent lists the
 // devices, reads a file on the PC, and is refused a tool that's off. A command

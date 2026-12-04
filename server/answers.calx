@@ -1,6 +1,6 @@
 module server.answers
 
-// An answer stays on its card (PLAN.md, "An answer stays on its card"): the
+// An answer stays on its card (docs/agents-that-do-things.md, "An answer stays on its card"): the
 // person answers an agent's choices or form card, or a view in its reply that
 // replies, and the card or the view shows what they sent, in place. It still
 // goes to the agent as the person's message, which keeps `answer` (the reply's

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// A Markdown table in a message (PLAN.md, "Long messages and tables"), as the desktop
+/// A Markdown table in a message (docs/chat.md, "Long messages and tables"), as the desktop
 /// reads one (`model::pieces`, `table_cells`, `table_divider`): a header, its divider,
 /// which says each column's alignment, and the rows under them, each cell its own
 /// inline Markdown.

@@ -1,4 +1,4 @@
-//! Voice in the desktop's model (PLAN.md, "Voice"): the person's settings and tiles as
+//! Voice in the desktop's model (docs/voice.md, "Voice"): the person's settings and tiles as
 //! the instance gives them (`voice.get`, `voice.updated`), what Settings › Voice has
 //! open, an engine's voices for the picker, the voice_setup card in the chat, and the
 //! words dictation puts in the composer. The core does the dictating and the speaking;
@@ -624,7 +624,7 @@ pub fn splice(text: &str, at: usize, len: usize, words: &str) -> (Range<usize>, 
     (at..end, put)
 }
 
-/// The voice_setup card an agent put in its reply (PLAN.md, "Agents set it up"): its
+/// The voice_setup card an agent put in its reply (docs/voice.md, "Agents set it up"): its
 /// engine's tile, the rows as set, and whether it waits for the person's key.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Card {

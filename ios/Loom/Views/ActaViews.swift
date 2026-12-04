@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Acta beside the chat, on the phone (PLAN.md, "Acta beside the chat"): a card's preview
+// Acta beside the chat, on the phone (docs/integrations.md, "Acta beside the chat"): a card's preview
 // in a sheet, the form that makes a card from a message in a sheet, and a board pushed as
 // a screen of its own, with Follow in the sheet's ⋯ and on the board. The model (Acta.swift)
 // says what each shows and what the person's changes send.

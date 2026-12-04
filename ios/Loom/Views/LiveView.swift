@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Live mode on the phone (PLAN.md, "Live mode"), in place of the chat: the agent's name,
+// Live mode on the phone (docs/voice.md, "Live mode"), in place of the chat: the agent's name,
 // how it stands and how long it has run; one thread held at both ends across the screen,
 // waving in ink as the agent speaks and lightly in grey as the person talks; the words
 // being said under it; and Text, Mute and End. The model (Live.swift) reads `core.live`.

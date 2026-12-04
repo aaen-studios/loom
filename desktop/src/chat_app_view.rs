@@ -1,4 +1,4 @@
-//! Chat apps in an agent's chat (PLAN.md, "Chat apps"), as `model::chat` reads them: the
+//! Chat apps in an agent's chat (docs/integrations.md, "Chat apps"), as `model::chat` reads them: the
 //! person's own ask from Discord, with where under its bubble; the reply sent back there,
 //! with a quiet line under it; the line someone else's ask leaves, drawn as a watch's
 //! line is, which opens the thread of the agent's it went in; and in that thread, their

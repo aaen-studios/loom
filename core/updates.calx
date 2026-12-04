@@ -1,6 +1,6 @@
 module core.updates
 
-// What's behind across the app (PLAN.md, "Updates and versions"): the app
+// What's behind across the app (docs/updates.md, "Updates and versions"): the app
 // itself and every server it's signed in to, which the update icon beside the
 // gear shows. The first core keeps it, since it's the one that updates the app:
 // it hears its own server, and the app hands it each other server's

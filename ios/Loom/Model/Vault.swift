@@ -1,6 +1,6 @@
 import Foundation
 
-// The person's secrets as a vault (PLAN.md, "Secrets"), as desktop/src/model/vault.rs has
+// The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets"), as desktop/src/model/vault.rs has
 // them. The Secrets page: the kinds as pills over the list, as `secret.list` gives them,
 // each secret's page with what it sends to change one; a value shows only after Face ID
 // or Touch ID (`secret.reveal`). Export (`secret.export`), with the values only once the

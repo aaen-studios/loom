@@ -1,6 +1,6 @@
 module tests.protocol.live_turns
 
-// A turn said in live mode, as the agent gets it (PLAN.md, "Live mode"; LOO-444): a
+// A turn said in live mode, as the agent gets it (docs/voice.md, "Live mode"; LOO-444): a
 // `send` with `live` tells the agent its reply is spoken, with that turn only, and a
 // typed one is told nothing. A turn of plain talk runs at low effort, and the session
 // goes back to its effort on the next typed turn, the agent's pick never changed; one

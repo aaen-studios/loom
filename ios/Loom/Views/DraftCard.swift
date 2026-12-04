@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// A draft card in an agent's reply (PLAN.md, "Drafts"), as the desktop's draft_view.rs
+/// A draft card in an agent's reply (docs/agents-that-do-things.md, "Drafts"), as the desktop's draft_view.rs
 /// draws it. Open, the whole of what goes out: a head with the service's mark, "Draft
 /// email" and the thread a reply goes in; From, To, Cc and Subject as rows; the body; then
 /// "The message it answers", folded, and Reject, Edit and Send, with Send later in the

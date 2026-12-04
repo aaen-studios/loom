@@ -1,6 +1,6 @@
 module core.pushbox
 
-// The phone's side of the push relay (PLAN.md, "The push relay"). The phone
+// The phone's side of the push relay (docs/architecture.md, "The push relay"). The phone
 // keeps an X25519 key, its box, in the credential store: an instance seals each
 // notification for it, and the app's notification service extension opens them
 // with it. Its APNs token goes to the instance sealed for the relay, so only

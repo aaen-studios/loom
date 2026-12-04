@@ -1,5 +1,5 @@
 //! What the app reaches in the system: the tray (the menu bar on a Mac), notifications,
-//! starting at login, and keeping the window in the tray when it's closed (PLAN.md, "An
+//! starting at login, and keeping the window in the tray when it's closed (docs/architecture.md, "An
 //! instance in the desktop app": "It keeps running").
 
 /// What the person did in the tray.
@@ -696,7 +696,7 @@ pub fn apply_update(download: &std::path::Path, background: bool) -> std::io::Re
 }
 
 /// Opens `url` in the person's default browser and says whether that worked, which
-/// GPUI's `open_url` only logs (PLAN.md, "Where the browser comes back to"). It waits
+/// GPUI's `open_url` only logs (docs/acp.md, "Where the browser comes back to"). It waits
 /// for the system, so it runs off the window's thread. On Windows it's ShellExecuteW
 /// on a thread of its own with COM set up, as the shell asks of whoever calls it.
 #[cfg(windows)]

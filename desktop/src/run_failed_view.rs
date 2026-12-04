@@ -1,4 +1,4 @@
-//! Loom's card at the end of a reply whose turn failed (PLAN.md, "When a turn fails"), as
+//! Loom's card at the end of a reply whose turn failed (docs/agents-that-do-things.md, "When a turn fails"), as
 //! `model/run_failed.rs` works it out: the why in one line beside the bad colour's icon,
 //! its buttons under it, Try again first, and Details folded under them, which opens to
 //! what the program said. Once it's tried again, the line alone, quiet.

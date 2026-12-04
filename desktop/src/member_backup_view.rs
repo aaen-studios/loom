@@ -1,5 +1,5 @@
 //! Loom's card under a reply where a group chat member went on on its backup program
-//! (PLAN.md, "A backup brain"), as `model/member_backup.rs` works it out: in the reply
+//! (docs/agents-that-do-things.md, "A backup brain"), as `model/member_backup.rs` works it out: in the reply
 //! column, where a reply's words start. While the member is there, its thread and name
 //! and the rest of the title, and Move back under it; once it's moved, leaves the group
 //! chat or is deleted, one quiet line saying so.

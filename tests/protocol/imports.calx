@@ -1,6 +1,6 @@
 module tests.protocol.imports
 
-// Importing from OpenBot and Grok Bot (PLAN.md, "Importing from OpenBot and
+// Importing from OpenBot and Grok Bot (docs/moving.md, "Importing from OpenBot and
 // Grok Bot"), against small copies of their data folders made here: an
 // OpenBot-like openbot.db with a workspace, shared tables and a skill bundle,
 // and a Grok Bot-like folder of cache blobs. import.scan finds them, import.run

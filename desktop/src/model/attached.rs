@@ -1,5 +1,5 @@
 //! The composer's attached row, wider than the composer: it scrolls a whole item at a
-//! time, so no item is ever cut at an edge (PLAN.md, "Files and images"). An edge with
+//! time, so no item is ever cut at an edge (docs/chat.md, "Files and images"). An edge with
 //! more beyond it fades and has a round ‹ or ›, over room no item shows in. The view
 //! measures the items; this says where the row may stop, which items show, and how far
 //! the wheel has to go to step.

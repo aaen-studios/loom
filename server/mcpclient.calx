@@ -1,7 +1,7 @@
 module server.mcpclient
 
 // The person's MCP servers and their plugins' tool servers, as `loom mcp`
-// reaches them in Code Mode (PLAN.md, "Code Mode"), and as the instance tries
+// reaches them in Code Mode (docs/acp.md, "Code Mode"), and as the instance tries
 // them: there, the agent program isn't given them, so loom is their client. A
 // server with a command is started as a child, speaking MCP's JSON-RPC a line
 // at a time on its standard input and output; one with a url is spoken to over
@@ -10,7 +10,7 @@ module server.mcpclient
 // it. `loom mcp` follows its tool changes (`follow`), over HTTP on a stream
 // that stays open (std.http.sse).
 //
-// MCP has two eras (PLAN.md, "MCP versions"). From 2026-07-28 (MODERN), every
+// MCP has two eras (docs/acp.md, "MCP versions"). From 2026-07-28 (MODERN), every
 // request says its version, the client's name and what the client can do in
 // its `_meta`, over HTTP with headers that mirror its body, and there's no
 // initialize. Before, from 2024-11-05 to 2025-11-25 (LEGACY), a connection
@@ -524,7 +524,7 @@ impl Server {
     }
 
     // Whether its tools have changed since they were listed, as it said with
-    // notifications/tools/list_changed (PLAN.md, "MCP versions"): what it has
+    // notifications/tools/list_changed (docs/acp.md, "MCP versions"): what it has
     // sent since it was last read is read first, without waiting, over stdio
     // its lines and over HTTP its stream of changes. A stream that ended is
     // asked for again, and its tools are taken to have changed once it's
@@ -862,7 +862,7 @@ impl Server {
         }
         if id < 0 { return (r.status, Json.Null, String()) }
         let text = String.from_utf8(r.body.copy()) ?? String()
-        // A server that wants a sign-in, or a new token, says 401 (PLAN.md,
+        // A server that wants a sign-in, or a new token, says 401 (docs/acp.md,
         // "Signing in to MCP servers").
         // One that names where it signs in (RFC 9728) signs in with OAuth, so a
         // key sent to it is the wrong way in, not just a wrong key.
@@ -935,7 +935,7 @@ fn stream_messages(text: String) -> List<Json> {
 // The challenge a server that answered 403 for want of scopes gave
 // (`WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`), from
 // the error a request to it failed with, or none for any other error. The
-// instance asks the person to sign in again with them (PLAN.md, "Signing in
+// instance asks the person to sign in again with them (docs/acp.md, "Signing in
 // to MCP servers").
 pub fn scope_challenge(e: String) -> String? {
     let marker = ": {MORE_SCOPES}: "

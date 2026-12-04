@@ -1,6 +1,6 @@
 module server.catalog
 
-// The integrations catalog (PLAN.md, "The integrations catalog"): MCP servers
+// The integrations catalog (docs/acp.md, "The integrations catalog"): MCP servers
 // loom ships a list of, each with what it is, how it's reached, how it signs
 // in and the tools it offers, each marked as one that only reads or one that
 // changes something, which neither the MCP Registry nor a server says before

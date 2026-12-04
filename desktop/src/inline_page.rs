@@ -1,4 +1,4 @@
-//! Agents' pages in the chat (PLAN.md, "Pages in the chat"): each drawn in its place in
+//! Agents' pages in the chat (docs/agents-that-do-things.md, "Pages in the chat"): each drawn in its place in
 //! the message by a web view of its own, walled off as a panel is (panel.rs), with no
 //! door. A web view is a window of the system's laid over the app's, which draws over
 //! everything, so it's shown only while its place is in view, has been still a moment,

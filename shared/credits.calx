@@ -1,6 +1,6 @@
 module shared.credits
 
-// Credits in release notes (PLAN.md, "What's new"; release-notes/README.md,
+// Credits in release notes (docs/updates.md, "What's new"; release-notes/README.md,
 // "Credits"): the people outside loom whose pull request, commit, issue or idea went
 // into a release. Each is credited in the notes as written, by a line under the
 // entry their work went into, and lines under `## Thanks` for work with no entry of

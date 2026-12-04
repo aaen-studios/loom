@@ -1,6 +1,6 @@
 module tests.protocol.isolated
 
-// Isolated agents and their networks (PLAN.md, "Rules, records and limits"),
+// Isolated agents and their networks (docs/agents-that-do-things.md, "Rules, records and limits"),
 // as the commands take them, on an instance without sandboxes, as a PC's is:
 // it refuses to isolate an agent or hold it to a network rather than pretend,
 // since nothing here would keep it. A network is a list of hosts, kept only in

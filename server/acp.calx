@@ -286,9 +286,9 @@ pub fn initialize_params() -> Json {
     let files = Obj.new().b("readTextFile", false).b("writeTextFile", false).done()
     // It takes `notice` session updates, so what a program says of the session
     // itself, as that it went to another model, isn't in the agent's words
-    // (PLAN.md, "A model fallback"). And `prompt_suggestions_update`, the next
+    // (docs/agents-that-do-things.md, "A model fallback"). And `prompt_suggestions_update`, the next
     // message a program predicts the person sends, which the composer offers
-    // (PLAN.md, "A suggested next message"); session_meta turns them off for a
+    // (docs/chat.md, "A suggested next message"); session_meta turns them off for a
     // session that shouldn't make them.
     let session = Obj.new().j("notices", Obj.new().done()).j("promptSuggestions", Obj.new().done()).done()
     let caps = Obj.new().j("fs", files).b("terminal", false).j("session", session).done()
@@ -299,7 +299,7 @@ pub fn initialize_params() -> Json {
 // --- Code Mode's tools, which the agent program doesn't ask about ---
 //
 // Loom asks for each call in a script, by the agent's permission mode, and
-// before a script in `ask` (PLAN.md, "Permissions"), so an agent program
+// before a script in `ask` (docs/acp.md, "Permissions"), so an agent program
 // asking before search_tools or run_code would ask twice. Codex reads their
 // MCP annotations (shared/tools.calx). Claude's adapter takes allowedTools
 // in session/new's _meta, as Claude Code names MCP tools: mcp__loom__run_code.
@@ -309,7 +309,7 @@ pub fn initialize_params() -> Json {
 // session/new's, session/load's and session/resume's _meta. `hook`, the command
 // that runs `loom hook`, or "" for none, is Claude Code's PostToolUse hook for
 // every MCP server's tools but loom's, in the session's settings, which cuts a
-// long result when it comes (server/hook.calx; PLAN.md, "Brief answers").
+// long result when it comes (server/hook.calx; docs/acp.md, "Brief answers").
 // `suggest` is whether the session predicts the person's next message: Claude's
 // adapter makes one after each turn for a client that takes them, a request of
 // its own on the turn's prompt cache, so a session that isn't a chat the person
@@ -372,7 +372,7 @@ pub fn suggestion_text(update: Json) -> String {
 // What a turn's result says its session spent since its last one: `_meta.quota`'s
 // tokens by model where the program reports them, which Claude's adapter does for
 // all of it (the turn, its subagents, and the next message it suggested after the
-// last turn), and otherwise its `usage`, the turn's own (PLAN.md, "A suggested
+// last turn), and otherwise its `usage`, the turn's own (docs/chat.md, "A suggested
 // next message"). In `usage`'s shape: inputTokens, outputTokens and totalTokens.
 pub fn spent(result: Json) -> Json {
     let usage = at(result.copy(), "usage")
@@ -454,7 +454,7 @@ const DESCRIPTION_CHARS: str = "16384"
 // An agent program's environment (a JSON object), with OpenCode's config
 // allowing Code Mode's tools: added to the config the settings give, where
 // they give one, which keeps any rule of its own for them. And Claude Code
-// asked for a prompt cache that lasts an hour rather than five minutes (PLAN.md,
+// asked for a prompt cache that lasts an hour rather than five minutes (docs/acp.md,
 // "One endless chat"), unless the settings say otherwise: most people come back
 // to a chat within the hour, and a turn then reads the cache instead of writing
 // the whole context to it again. And Claude Code keeps all of show_view's
@@ -503,7 +503,7 @@ fn last_part(path: String) -> String {
 }
 
 // Whether a program keeps its prompt cache an hour rather than five minutes,
-// from its settings `env` (PLAN.md, "Idle sessions"): Claude Code (`claude`),
+// from its settings `env` (docs/acp.md, "Idle sessions"): Claude Code (`claude`),
 // which program_env asks for one unless the settings ask for five minutes, and
 // any program whose settings ask for one themselves.
 pub fn caches_an_hour(claude: bool, env: Json) -> bool {
@@ -514,7 +514,7 @@ pub fn caches_an_hour(claude: bool, env: Json) -> bool {
     return claude and str_at(env, "FORCE_PROMPT_CACHING_5M") == none
 }
 
-// When Claude Code compacts (PLAN.md, "Compacting sooner", #429). It compacts a
+// When Claude Code compacts (docs/acp.md, "Compacting sooner", #429). It compacts a
 // session itself once its context nears the window, which on a model with a
 // million tokens is nearly the whole of it, so a busy chat whose cache stays warm
 // never compacted and every model call sent all of it again. loom gives each
@@ -598,8 +598,8 @@ fn claude_code_keeps_its_cache_an_hour() {
 // Loom's tools an agent program is told not to ask about: Code Mode's, and
 // what an agent keeps from a chat, which loom keeps or asks about itself, and
 // say, which changes nothing, and the computer's, which reach only the agent's own
-// computer (PLAN.md, "Agent computers"), where the person's rules still hold, and
-// Background mode's, which loom checks itself (PLAN.md, "Background mode").
+// computer (docs/computers.md, "Agent computers"), where the person's rules still hold, and
+// Background mode's, which loom checks itself (docs/agents.md, "Background mode").
 fn allowed_tools() -> List<String> {
     var out = List<String>()
     for t in "{tools.CODE_TOOLS} {tools.LEARNING_TOOLS} {tools.SPOKEN_TOOLS} {tools.SESSION_TOOLS} {tools.ROUTINE_TOOLS} {tools.COMPUTER_TOOLS} {tools.LEAD_TOOLS} {tools.WORKER_TOOLS}".split(" ") { out.push(t.copy()) }

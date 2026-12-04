@@ -1,6 +1,6 @@
 import Foundation
 
-// The card an agent's spool_connect puts in its reply (PLAN.md, "An agent connects a
+// The card an agent's spool_connect puts in its reply (docs/acp.md, "An agent connects a
 // spool"), as desktop/src/model/spool_card.rs works it out: Spools' card for the entry,
 // loom's knot tied to its logo, its name, address and the agents it's for, with Sign in.
 // Sign in is `spool.connect`; the instance moves the card along in place, and once it
@@ -17,7 +17,7 @@ let spoolTidyAnswer = "app.spool_tidy:"
 /// How many of a card's apps show before More apps.
 let spoolAppsShown = 4
 
-/// One of Composio's apps on its card or Spools' pane (PLAN.md, "Composio's apps"): its
+/// One of Composio's apps on its card or Spools' pane (docs/acp.md, "Composio's apps"): its
 /// toolkit and name, whether the agent asked for it, how it stands (`linking`, `linked`,
 /// `failed` or "" before it's asked about), why it failed, and whether its Connect is on
 /// its way from here.

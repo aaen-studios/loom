@@ -1,6 +1,6 @@
 module tests.protocol.spool_first
 
-// Spool first (PLAN.md, "Spool first", LOO-692): an agent reaches a service
+// Spool first (docs/acp.md, "Spool first", LOO-692): an agent reaches a service
 // through an MCP server before a key. The person keeps keys for Cloudflare,
 // PostHog and Fiken, and has Cloudflare's spool, given to one agent, Builder,
 // and not to the other, Helper. list_secrets says of the Cloudflare key that

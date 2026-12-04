@@ -1,7 +1,7 @@
 import Photos
 import SwiftUI
 
-/// The composer's + menu on an iPhone (PLAN.md, "The composer's + menu"), as a system
+/// The composer's + menu on an iPhone (docs/chat.md, "The composer's + menu"), as a system
 /// sheet: medium and large, the system's grabber and background, the system's search
 /// field, the newest photos in a row, and the desktop menu's groups as a list. Skills,
 /// Routines and Recent files push their lists, with the system's back button.

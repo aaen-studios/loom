@@ -29,7 +29,7 @@ struct WAct: Equatable, Sendable {
     var action: String
     var value: JSON
     /// The node pressed, or the form sent, and a form's values by field name, for the
-    /// view to keep as its answer (PLAN.md, "An answer stays on its card").
+    /// view to keep as its answer (docs/agents-that-do-things.md, "An answer stays on its card").
     var node = ""
     var values: JSON = .null
 

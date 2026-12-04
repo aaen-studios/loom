@@ -1,4 +1,4 @@
-# An agent's computer (PLAN.md, "Agent computers"): a Linux desktop of its own,
+# An agent's computer (docs/computers.md, "Agent computers"): a Linux desktop of its own,
 # Xfce on a virtual screen, with a browser, a terminal, a file manager, an office
 # suite and the tools loom watches and drives it with. Nothing of loom's is in it:
 # the instance starts it with a script of its own (server/computer.calx, START),

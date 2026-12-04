@@ -1,6 +1,6 @@
 module shared.tools
 
-// Loom's own tools, as `loom mcp` offers them to every agent (PLAN.md, "Loom's
+// Loom's own tools, as `loom mcp` offers them to every agent (docs/acp.md, "Loom's
 // own tools"). The instance does what each one says, with its person's rights
 // and no more. Deleting, and changing a permission mode, waits for the
 // person's yes, every time. Each is an MCP tool definition, with its
@@ -17,7 +17,7 @@ const PLACE: str = "start (at the top of your reply), here (after what you've sa
 const FIT: str = "across (the reply's width, outside your words), inside (in the bubble with your words around it) or beside (next to the paragraph after it, for something narrow: a photo, a small chart; above it on a phone). across if left out."
 
 // What every tool takes beside its own arguments: the agent's line for the
-// step, which its person sees while it runs and in the steps after (PLAN.md,
+// step, which its person sees while it runs and in the steps after (docs/acp.md,
 // "Steps in plain words"). The instance takes it off before the tool sees its
 // arguments, and scripts' signatures leave it out (`without_doing`).
 const DOING: str = "What this step does and why, which your person sees while it runs: one plain, specific line of under 10 words, such as \"Comparing the three cabins by price and distance\". Always give it."
@@ -149,7 +149,7 @@ pub fn all() -> List<Json> {
     ]
 }
 
-// Weft's tools (PLAN.md, "Weft"), offered beside the rest while Weft is on
+// Weft's tools (docs/weft.md, "Weft"), offered beside the rest while Weft is on
 // (server/views.calx): show_view puts a view in the reply, update_view changes
 // one, in this reply or an earlier one, and preview_view draws one only for the
 // agent, with the lint's findings; weft_guide gives the rest of the language,
@@ -163,7 +163,7 @@ pub fn all() -> List<Json> {
 // show_card is.
 pub const WEFT_TOOLS: str = "show_view update_view live_view list_live_views preview_view weft_guide search_components read_component install_component publish_component save_component export_view save_view list_apps remove_app read_view view_call"
 
-// What show_view's and update_view's `live` says (PLAN.md, "Live views"):
+// What show_view's and update_view's `live` says (docs/weft.md, "Live views"):
 // the view keeps itself up to date for a while, by a script, the agent, or
 // events, without the agent staying awake.
 const LIVE: str = "Makes it a live view, which keeps itself up to date for a while without you staying awake: \{\"script\": \"…\", \"every\": 5, \"reply\": true\}. script is TypeScript loom runs as run_code runs one, with mcp.<server>.* and loom's tools that only read (loom.search_messages, query_rows, list_tables, recall, status_since, list_routines, list_agents), and no model, so it costs no turns: use one whenever the data can be fetched or counted. It's given live.data and live.state (the view's now), live.event (what happened, on an event) and live.count, and returns the view's new data by name (\{\"tasks\": [...]\}, each name a <data name=\"tasks\" rows=\{[]\} /> in the view), with any of \{state, patch, add: \{\"name\": row\} to keep past values for a chart, summary: a short line, notify: \"words\" to notify your person, done: true to end it, wake: \"question\" for your judgement, a turn\}, or null for no change. prompt instead wakes you for each update, in a quiet turn where you call update_view: only when an update needs judgement, since each is a turn (24 at most unless turns says). every: minutes between updates, 1 to 60 (5 if left out; 15, and at least 5, for a prompt). on: update when something happens, instead or as well: [\{\"t3\": THREAD, \"server\"?\}, \{\"acta\": \"workspace/board\", \"card\"?\}, \{\"table\": NAME\}, \{\"routine\": NAME\}, \{\"webhook\": true\}]. It lasts 2 hours unless for (minutes, up to 1440), until (\"22:00\" on your person's clock), updates (it ends after that many) or reply (true: until your person's next message in this chat) says; your person can renew, pause or stop it on the view. placement: inline (where it was shown, the default), follow (at the bottom of the chat) or header (pinned in the chat's header). timeout: a script's seconds, 30 (120 at most). away: true waits while your person uses none of their devices. A script runs once at once; after 3 failures in a row it pauses and you're told. weft_guide with topic live has an example."
@@ -231,11 +231,11 @@ pub fn weft_tools() -> List<Json> {
     ]
 }
 
-// Code Mode's two tools (PLAN.md, "Code Mode"), which an agent in Code Mode
+// Code Mode's two tools (docs/acp.md, "Code Mode"), which an agent in Code Mode
 // gets in place of every other: loom's own, its MCP servers' and plugins'.
 //
 // Loom asks for each call inside a script, by the agent's permission mode, so
-// the agent program shouldn't ask before them too (PLAN.md, "Permissions").
+// the agent program shouldn't ask before them too (docs/acp.md, "Permissions").
 // Their MCP annotations say so: search_tools only reads, and run_code changes
 // nothing and reaches nothing by itself. Codex asks about no tool marked like
 // that; Claude's adapter and OpenCode are told by name (CODE_TOOLS).
@@ -252,7 +252,7 @@ pub fn code_tools() -> List<Json> {
 // Code Mode's tools by name, which agent programs are told to allow.
 pub const CODE_TOOLS: str = "search_tools run_code"
 
-// --- Background mode (PLAN.md, "Background mode") ---
+// --- Background mode (docs/agents.md, "Background mode") ---
 
 // What an agent in Background mode, the lead, has in its chat beside the rest:
 // it answers at once and starts workers for anything longer, and looks after
@@ -284,19 +284,19 @@ pub fn worker_tools() -> List<Json> {
     ]
 }
 
-// What an agent keeps from a chat (PLAN.md, "Memory"): loom keeps each, or asks
+// What an agent keeps from a chat (docs/agents.md, "Memory"): loom keeps each, or asks
 // its person on a card, as the agent's permission mode says, so the agent
 // program shouldn't ask before them either, and an agent looking back over its
 // chat in a turn its person doesn't see never asks them to run a script. Agent
 // programs are told to allow them, and their annotations say so.
 pub const LEARNING_TOOLS: str = "propose_note skill_failed fix_skill"
 
-// What an agent says aloud while it works in live mode (PLAN.md, "Live mode"):
+// What an agent says aloud while it works in live mode (docs/voice.md, "Live mode"):
 // it changes nothing, so agent programs are told to allow it too, and an update
 // never waits on a question.
 pub const SPOKEN_TOOLS: str = "say"
 
-// What an agent says of its session (PLAN.md, "One endless chat"): that its
+// What an agent says of its session (docs/acp.md, "One endless chat"): that its
 // person's message starts something new, which loom carries on in a fresh
 // session, or asks them first, as their defaults say. It runs nothing itself,
 // so agent programs are told to allow it, and in Code Mode it's direct, as the
@@ -304,7 +304,7 @@ pub const SPOKEN_TOOLS: str = "say"
 pub const SESSION_TOOLS: str = "new_topic"
 
 // Loom's tools an agent in Code Mode gets directly too, beside search_tools
-// and run_code (PLAN.md, "Code Mode"): the ones that reach the person's app and
+// and run_code (docs/acp.md, "Code Mode"): the ones that reach the person's app and
 // devices, which setting loom up for them needs at once, search_messages,
 // which a fresh session is told finds the rest of the chat, what it keeps
 // from a chat, and message_agent and list_agents (LOO-701): without them an agent
@@ -337,7 +337,7 @@ pub fn code_mode_tools(routine: bool) -> List<Json> {
     return out
 }
 
-// --- The agent's computer (PLAN.md, "Agent computers") ---
+// --- The agent's computer (docs/computers.md, "Agent computers") ---
 
 // An agent whose computer is on has these beside every other tool, marked as
 // reaching nothing outside by themselves, since they reach only its own computer,

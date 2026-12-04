@@ -1,6 +1,6 @@
 module tests.protocol.record
 
-// Every action is recorded before it happens (PLAN.md): a call to one of
+// Every action is recorded before it happens (docs/agents-that-do-things.md): a call to one of
 // loom's tools that acts, an agent's own tool call and a call to a device go
 // in the activity log as started, then are marked done, failed or refused. A
 // refusal names its rule. What a call was given is kept with the person's

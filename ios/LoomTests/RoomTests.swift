@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// New group chat (PLAN.md, "Group chats"), as desktop/src/model/rooms.rs's `room_panel`
+/// New group chat (docs/chat.md, "Group chats"), as desktop/src/model/rooms.rs's `room_panel`
 /// has it: Make turns on with a name and two members, makes one group chat for a quick
 /// double tap, and turns on again if no answer comes.
 @MainActor

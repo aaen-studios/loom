@@ -1,6 +1,6 @@
 module shared.voice
 
-// loom's voice (PLAN.md, "Voice"): the engines that hear the person and speak replies,
+// loom's voice (docs/voice.md, "Voice"): the engines that hear the person and speak replies,
 // each service's models, the person's voice settings, and each service's wire format, so
 // the instance and the core read and write them the same way. The core runs the engines
 // on the device (core/voice.calx); the instance keeps the settings and the keys
@@ -108,7 +108,7 @@ pub const ENGINES: [Engine; 16] = [
 ]
 
 /// Each service's models, newest first, the first its default. Checked against each
-/// service's docs in November 2026 (PLAN.md, "Voice").
+/// service's docs in November 2026 (docs/voice.md, "Voice").
 pub const MODELS: [Model; 20] = [
     Model { kind: "dictation", engine: "elevenlabs", id: "scribe_v3_live", name: "Scribe v3 Live", line: "Words as you say them" },
     Model { kind: "dictation", engine: "elevenlabs", id: "scribe_v2_realtime", name: "Scribe v2 Realtime", line: "The model before" },

@@ -1,7 +1,7 @@
 module server.hook
 
 // `loom hook`: the PostToolUse hook loom gives each of Claude Code's sessions
-// (PLAN.md, "Brief answers", #429). A tool's result stays in a session's context
+// (docs/acp.md, "Brief answers", #429). A tool's result stays in a session's context
 // for the rest of it and goes again with every model call after, and a loom
 // can't shorten it later: ACP edits no history, and an edit would break the
 // prompt cache and the thinking kept with it. So a long result from an MCP

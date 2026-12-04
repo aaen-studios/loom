@@ -1,7 +1,7 @@
 module tests.protocol.install
 
 // An agent installs loom on one of the person's hosts with install_server, on
-// one yes (PLAN.md, "Several servers in one app"). A real core runs as the PC
+// one yes (docs/architecture.md, "Several servers in one app"). A real core runs as the PC
 // "Desk PC", with a stand-in for ssh (tests/fake_ssh) that plays the server:
 // its install prints what `loom install --json` would for a second, real
 // instance that no one has set up, with that instance's link code. The agent

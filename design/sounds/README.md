@@ -1,6 +1,6 @@
 # Sounds
 
-The sounds loom plays for its events, on the desktop and the iPhone ([PLAN.md, "Sounds"](../../PLAN.md#sounds)): a soft plucked string, B1 · Even, with notes from D major pentatonic.
+The sounds loom plays for its events, on the desktop and the iPhone ([docs/notifications.md, "Sounds"](../../docs/notifications.md#sounds)): a soft plucked string, B1 · Even, with notes from D major pentatonic.
 
 They're loom's own. [`sounds.calx`](sounds.calx) makes every one of them in Calx, from noise and arithmetic (Karplus–Strong), with no samples or recordings, so they're under loom's MIT licence like the rest of the repo.
 

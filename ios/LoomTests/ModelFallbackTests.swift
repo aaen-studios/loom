@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// Loom's card under a reply whose chat went to another model (PLAN.md, "A model
+/// Loom's card under a reply whose chat went to another model (docs/agents-that-do-things.md, "A model
 /// fallback"), as desktop/src/model/model_fallback.rs reads it: what it says, Switch back,
 /// New chat, and what it says once done.
 @MainActor

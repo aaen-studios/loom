@@ -1,4 +1,4 @@
-//! A draft card (PLAN.md, "Drafts"): an email or a message an agent proposes, which
+//! A draft card (docs/agents-that-do-things.md, "Drafts"): an email or a message an agent proposes, which
 //! the person sends, edits or rejects, and which loom sends as them. The whole of what
 //! goes out is on the card: the service's mark, "Draft email" and the thread a reply
 //! goes in; From, To, Cc and Subject as rows; the body; then "The message it answers",

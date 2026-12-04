@@ -1,6 +1,6 @@
 module server.live
 
-// Live views (PLAN.md, "Live views"): a view that keeps itself up to date for a
+// Live views (docs/weft.md, "Live views"): a view that keeps itself up to date for a
 // while, without its agent staying awake. Each is a routine bound to the view
 // (server/routines.calx), so it runs on routines' clock, gates, events, runs
 // and costs. What's here is the routine's `live`: what the agent asks for,
@@ -276,7 +276,7 @@ pub fn prompt(a: Asked) -> String {
     return a.prompt.copy()
 }
 
-// --- What a script's run says (PLAN.md, "Live views") ---
+// --- What a script's run says (docs/weft.md, "Live views") ---
 //
 // `loom script` prints what the script returned, as JSON, on its first line,
 // and what it logged after. An object with any of the keys below changes the

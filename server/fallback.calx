@@ -1,6 +1,6 @@
 module server.fallback
 
-// A model fallback (PLAN.md, "A model fallback"): when a model's safeguards
+// A model fallback (docs/agents-that-do-things.md, "A model fallback"): when a model's safeguards
 // flag a request, its program can answer it on another model and carry the
 // session on there, as Claude's adapter does (its model_refusal_fallback). It
 // says so with a `notice` session update, or for a client without notices, a

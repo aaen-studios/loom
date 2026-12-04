@@ -1,6 +1,6 @@
 module tests.protocol.scripts
 
-// Scripts (PLAN.md, "Scripts"): the person turns scripts on in the app, which
+// Scripts (docs/agents-that-do-things.md, "Scripts"): the person turns scripts on in the app, which
 // gives a script token, and their scripts on the instance's computer ask an
 // agent and wait for its answer, run a routine, and answer what waits for
 // them, through /api/scripts/ or loom's command line. Only from that computer,

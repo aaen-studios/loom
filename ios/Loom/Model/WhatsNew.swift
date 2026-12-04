@@ -1,6 +1,6 @@
 import Foundation
 
-// What's new (PLAN.md, "What's new"), as desktop/src/model/whatsnew.rs keeps it: the
+// What's new (docs/updates.md, "What's new"), as desktop/src/model/whatsnew.rs keeps it: the
 // notes of the releases the person hasn't seen, which `welcome` brings (or a `whatsnew`
 // frame when the instance reads them later), shown in a sheet until they hide them, which
 // hides them on every device of theirs (`whatsnew.hide`, then `whatsnew.hidden`). Opened

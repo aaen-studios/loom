@@ -1,4 +1,4 @@
-//! Spools, the integrations catalog (PLAN.md, "The integrations catalog"): its entries
+//! Spools, the integrations catalog (docs/acp.md, "The integrations catalog"): its entries
 //! as `catalog.list` gives them; which of them the Find tab shows for the pill picked
 //! and what's typed; an entry's detail and the steps of connecting one, as the
 //! instance's `connect` frames move them; and the person's servers as the Installed
@@ -81,7 +81,7 @@ pub struct Entry {
     /// fields, secrets and note, as an entry's.
     pub own: Option<Box<Entry>>,
     /// The apps it links through its own connect flow, Composio's, with how each
-    /// stands once Spools' pane linked one (PLAN.md, "Composio's apps").
+    /// stands once Spools' pane linked one (docs/acp.md, "Composio's apps").
     pub apps: Vec<super::spool_card::App>,
 }
 

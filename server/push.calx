@@ -1,6 +1,6 @@
 module server.push
 
-// Push to the iPhone app through APNs (PLAN.md, "Notifications and push"):
+// Push to the iPhone app through APNs (docs/notifications.md, "Notifications and push"):
 // an ES256-signed token from the owner's APNs key, and an HTTP/2 POST per
 // phone. It runs on a thread of its own, so a slow APNs never holds up the
 // instance, and tells the instance which tokens APNs says are gone.

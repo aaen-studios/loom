@@ -1,6 +1,6 @@
 module server.backup
 
-// Backups, and what moving sends (PLAN.md, "Moving an instance"): an
+// Backups, and what moving sends (docs/moving.md, "Moving an instance"): an
 // instance's data folder as one .tar.zst, written a file at a time, so a
 // folder bigger than memory fits. It has:
 //

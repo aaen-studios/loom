@@ -1,6 +1,6 @@
 module server.workers
 
-// Background mode (PLAN.md, "Background mode"): an agent that's never busy. The
+// Background mode (docs/agents.md, "Background mode"): an agent that's never busy. The
 // agent, the lead, answers each message at once and starts a worker for
 // anything longer: a hidden task, in a conversation and a session of its own,
 // in a place of its own. A worker reports to the lead's inbox only when it's

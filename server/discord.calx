@@ -1,6 +1,6 @@
 module server.discord
 
-// A person's own Discord bot (PLAN.md, "Chat apps"; protocol.md, "Chat apps"):
+// A person's own Discord bot (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"):
 // the Gateway, where Discord says what happens, on one thread, and its HTTP
 // API, where loom posts and changes things, on another, so the instance's
 // loop never waits on Discord. Both only reach out, so an instance with no

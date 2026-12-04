@@ -1,6 +1,6 @@
 module server.spoken
 
-// A turn the person said in live mode (PLAN.md, "Live mode"; LOO-444). Its `send`
+// A turn the person said in live mode (docs/voice.md, "Live mode"; LOO-444). Its `send`
 // says `live`, and the instance tells the agent its reply is spoken (NOTE), with
 // that turn only, so a typed message, or any after live mode ends, is told nothing.
 // A turn of plain talk runs at low effort, where the agent's program offers a

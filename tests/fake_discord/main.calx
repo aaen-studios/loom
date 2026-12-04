@@ -1,6 +1,6 @@
 module tests.fake_discord.main
 
-// A fake Discord, for testing chat apps (PLAN.md, "Chat apps") without the real
+// A fake Discord, for testing chat apps (docs/integrations.md, "Chat apps") without the real
 // one. Its HTTP API is at /api, as discord.com/api/v10 is, for the bot token
 // TOKEN only (`Authorization: Bot TOKEN`), and its Gateway at /gateway:
 //

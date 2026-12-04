@@ -1,6 +1,6 @@
 module server.rules
 
-// Rules on what's touched (PLAN.md, "Rules, records and limits"): beside an
+// Rules on what's touched (docs/agents-that-do-things.md, "Rules, records and limits"): beside an
 // agent's permission mode, a rule allows, asks about or denies an action by
 // what it touches. A rule has an outcome, `then` (`allow`, `ask` or `deny`),
 // and one or more conditions, all of which must hold:
@@ -483,7 +483,7 @@ pub fn of_args(args: Json) -> Act {
     return a
 }
 
-// Whether what an agent asks the person about is risky (PLAN.md,
+// Whether what an agent asks the person about is risky (docs/acp.md,
 // "Permissions"), so the apps have them hold Allow rather than click it: it
 // deletes (`kind` is delete), it's one of loom's own commands (`action`) that
 // changes an agent's permission mode or moves the instance, or `command` does

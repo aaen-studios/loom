@@ -321,7 +321,7 @@ fn read_args(given: List<String>) -> Args ! Error {
             continue
         }
         // For tests only: a fake Acta, whose MCP server at this address counts as Acta's,
-        // for the card pills in messages (PLAN.md, "Cards in messages").
+        // for the card pills in messages (docs/chat.md, "Cards in messages").
         // For tests only: the only T3 home loom looks for T3 in, as its
         // server-runtime.json there says, and not on the tailnet.
         // For tests only: a fake Composio, at this address, that Composio's entry
@@ -421,7 +421,7 @@ fn open_store(a: Args) -> Store ! Error {
 }
 
 // The calx agents and gates get on the instance in `data`, for `loom status`
-// (PLAN.md, "Calx for agents"): its path, when there is one; else loom's
+// (docs/agents-that-do-things.md, "Calx for agents"): its path, when there is one; else loom's
 // version it fetches the first time it's needed, or "" where Calx has no
 // release for this computer; and what the computer lacks for it.
 fn calx_status(data: String) -> (String, String, List<String>) {
@@ -520,7 +520,7 @@ fn open_waiting(config: Config) -> Instance ! Error {
 }
 
 // What a command answers: words for a person, and the same as JSON for a
-// program, which `--json` prints instead (PLAN.md, "Scriptable to the end").
+// program, which `--json` prints instead (docs/agents.md, "Scriptable to the end").
 struct Said {
     text: String
     value: Json
@@ -531,14 +531,14 @@ fn said(text: own String, value: own Json) -> Said {
 }
 
 fn main() ! Error {
-    // What a routine's script calls (PLAN.md, "Routines"), with its own arguments.
+    // What a routine's script calls (docs/routines.md, "Routines"), with its own arguments.
     let given = env.args()
     if given.len() > 0 and mcp.is_gate_command(given[0].copy()) { exit(mcp.gate_command(given)) }
-    // The call fetch_with_secrets makes, where an agent's commands run (PLAN.md, "Secrets").
+    // The call fetch_with_secrets makes, where an agent's commands run (docs/agents-that-do-things.md, "Secrets").
     if given.len() > 0 and given[0] == "fetch" { exit(fetch.fetch_command()) }
-    // The calx loom gives its agents and gates, fetched the first time (PLAN.md, "Calx for agents").
+    // The calx loom gives its agents and gates, fetched the first time (docs/agents-that-do-things.md, "Calx for agents").
     if given.len() > 0 and given[0] == "calx" { exit(calx_kit.calx_command(given)) }
-    // Claude Code's PostToolUse hook, which cuts a long MCP result (PLAN.md, "Brief answers").
+    // Claude Code's PostToolUse hook, which cuts a long MCP result (docs/acp.md, "Brief answers").
     if given.len() > 0 and given[0] == "hook" { exit(hook.hook_command()) }
     let a = try read_args(env.args())
     if a.words.len() == 0 {
@@ -688,7 +688,7 @@ fn run(a: Args) -> Said ! Error {
     if cmd == "version" {
         return said(version_line(), Obj.new().s("version", String(VERSION)).i("protocol_oldest", i64(protocol.OLDEST)).i("protocol_newest", i64(protocol.NEWEST)).done())
     }
-    // Scripts (PLAN.md, "Scripts"): the person's own, through the running instance.
+    // Scripts (docs/agents-that-do-things.md, "Scripts"): the person's own, through the running instance.
     if cmd == "ask" and a.words.len() >= 3 {
         var words = List<String>()
         for k in 2usize..a.words.len() { words.push(a.words[k].copy()) }
@@ -742,7 +742,7 @@ fn run(a: Args) -> Said ! Error {
         try store.log_people("joined", "{u.username} was added from the command line, as {if role == "owner" { "the owner" } else { "a member" }}", String())
         return said("added {u.username} ({u.id}, {role})", Obj.new().s("id", u.id.copy()).s("username", u.username.copy()).s("role", String(role)).done())
     }
-    // The owner's own reset (PLAN.md, "Accounts and invites"), or anyone's: a new
+    // The owner's own reset (docs/accounts.md, "Accounts and invites"), or anyone's: a new
     // password from standard input, and every device of theirs signed out.
     if cmd == "user" and sub == "password" and a.words.len() == 3 {
         let store = try open_store(a.copy())
@@ -844,7 +844,7 @@ fn run(a: Args) -> Said ! Error {
     if cmd == "import" and sub == "openbot" and a.words.len() <= 3 and a.from_user.len() > 0 {
         return try import_from_user(a)
     }
-    // From another agent app (PLAN.md, "Importing from OpenBot and Grok Bot"),
+    // From another agent app (docs/moving.md, "Importing from OpenBot and Grok Bot"),
     // through the running instance, as the person's script.
     if cmd == "import" and (sub == "openbot" or sub == "grokbot") and a.words.len() <= 3 {
         var body = Obj.new().s("from", sub.copy()).b("carry_provider", a.carry_provider)
@@ -948,7 +948,7 @@ fn reads_options_anywhere() {
     assert(a.data == "d" and a.words.len() == 3 and a.words[2] == "ann")
 }
 
-// --- Commands that work on the data folder for an agent setting loom up (PLAN.md, "Agents can do anything the app can") ---
+// --- Commands that work on the data folder for an agent setting loom up (docs/agents.md, "Agents can do anything the app can") ---
 
 // Gives files root wrote in the instance's folder to whoever owns that folder (the
 // loom user, on a server loom install set up), so the instance can read and change them.

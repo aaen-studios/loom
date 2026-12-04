@@ -911,7 +911,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         let mine = "msg_p\(next)", theirs = "msg_r\(next)", run = "run_s\(next)", call = "tc_s\(next)"
         later(0.3) { [self] in
             // An answer to a choices card or a form stays on the card, as the instance
-            // keeps it (PLAN.md, "An answer stays on its card").
+            // keeps it (docs/agents-that-do-things.md, "An answer stays on its card").
             let how = answered(f, in: conversation)
             let form = formAnswered(f, in: conversation)
             tell(["t": "ack", "cid": JSON(cid), "message": JSON(mine), "run": JSON(run)])
@@ -1211,7 +1211,7 @@ enum Sample {
     ]
 
     static let conversations: [JSON] = [
-        // Daily, a group chat the person made with all four agents (PLAN.md, "Group chats").
+        // Daily, a group chat the person made with all four agents (docs/chat.md, "Group chats").
         ["id": "c_6", "agent": "", "title": "Daily", "at": 1795187400000, "last": 1795187400000, "replied": 1795187400000, "read": 1795187000000,
          "room": ["name": "Daily", "members": ["a_1", "a_2", "a_3", "a_4"], "color": "", "default": "", "corrections": [["id": "k_1", "text": "Anything from the landlord?", "to": "a_3", "from": "a_2", "at": 1795187390000]]]],
         // Builder's thread with Gardener (`message_agent`), newer than the person's chat
@@ -1251,18 +1251,18 @@ enum Sample {
                 ["kind": "thought", "text": "The person wants notes for 0.3. I'll list the PRs merged since the v0.2 tag."],
                 ["kind": "tool", "call": "tc_1"],
                 ["kind": "card", "card": ["id": "card_1", "type": "checklist", "title": "Release 0.3", "items": [["text": "List the merged PRs", "done": true], ["text": "Write the notes", "done": true], ["text": "Tag v0.3", "done": false]]]],
-                // Long enough to be cut, with Show more (PLAN.md, "Long messages and tables").
+                // Long enough to be cut, with Show more (docs/chat.md, "Long messages and tables").
                 ["kind": "text", "text": "Here they are, from the **12 PRs** merged since `v0.2`:\n\n## loom 0.3\n\n- Routines run on webhooks, signed as GitHub signs.\n- Agents get your MCP servers, with secrets sealed.\n- Screenshots and the clipboard as device tools.\n- Group chats pick who answers, and say why.\n- Pinned messages, a page at a time.\n- Replies quote what they answer.\n- Emoji by name, and your own pictures.\n- Files an agent names open from the chat.\n- The iPhone joins with a QR code.\n- Questions wait on the lock screen.\n- A full session starts fresh with the newest of the chat.\n- The instance updates itself, if you let it.\n\nI kept them short. Want the full list too?"],
              ]],
             ["id": "msg_3", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187100000,
              "blocks": [["kind": "text", "text": "That's good. Did the build on main pass?"]],
              "reply": ["message": "msg_2", "role": "agent", "agent": "a_1", "text": "I kept them short. Want the full list too?", "part": true]],
-            // Emoji, drawn with Twemoji (PLAN.md, "Emoji"): two alone show big.
+            // Emoji, drawn with Twemoji (docs/chat.md, "Emoji"): two alone show big.
             ["id": "msg_4", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_2", "at": 1795187110000,
              "blocks": [["kind": "text", "text": "It did 👍 All green on main. <:knot:e_1> In code it stays as written: `:sob:`."]]],
             ["id": "msg_5", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187120000,
              "blocks": [["kind": "text", "text": "🎉🎉"]]],
-            // A watch's lines (PLAN.md, "Watching outside events"), and the reply of the
+            // A watch's lines (docs/routines.md, "Watching outside events"), and the reply of the
             // agent the last one woke.
             ["id": "msg_6", "conversation": "c_1", "role": "loom", "at": 1795187121000,
              "blocks": [["kind": "update", "integration": "acta", "watch": "w_1", "board": "aaen-studios/loom", "board_name": "loom", "card": "LOO-206", "title": "Show agents' usage limits in the sidebar",
@@ -1346,7 +1346,7 @@ enum Sample {
             ["id": "msg_46", "conversation": "c_4", "role": "agent", "agent": "a_4", "run": "run_46", "at": 1795187210000,
              "mentions": [["path": "photos/seedlings.png", "name": "seedlings.png", "size": 361_000, "mime": "image/png", "thumb": "sample-sprout"]],
              "blocks": [["kind": "text", "text": "Last week's seedlings are in `photos/seedlings.png`."]]],
-            // A reply with what it made placed (PLAN.md, "Where things go in a reply"): a
+            // A reply with what it made placed (docs/agents-that-do-things.md, "Where things go in a reply"): a
             // card at the start, a page inside its words, a picture beside them and a file
             // at the end, its answer cut around them.
             ["id": "msg_47", "conversation": "c_4", "role": "person", "from": "d_4", "at": 1795187215000,

@@ -1,6 +1,6 @@
 module tests.setup.computer
 
-// An agent's computer, for real (PLAN.md, "Agent computers"): on the runtime
+// An agent's computer, for real (docs/computers.md, "Agent computers"): on the runtime
 // that's here, Podman or Docker, server/computer.calx makes a computer from the
 // image of the system LOOM_TEST_SYSTEM names (debian, ubuntu or fedora; Debian's
 // if it's left out), built here the first time, a few minutes, with the options

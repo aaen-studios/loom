@@ -1,6 +1,6 @@
 module tests.protocol.drafts
 
-// Draft cards (PLAN.md, "Drafts"): the fake agent drafts an email with
+// Draft cards (docs/agents-that-do-things.md, "Drafts"): the fake agent drafts an email with
 // draft_message, which puts a card at the end of its reply and sends nothing.
 // Send, with the person's edits, waits Undo's few seconds; Undo takes it back,
 // and a send that's left goes through the person's MCP server (the fake MCP

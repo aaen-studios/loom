@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The agents and group chats, as the desktop's sidebar lists them (PLAN.md, "The
+/// The agents and group chats, as the desktop's sidebar lists them (docs/chat.md, "The
 /// sidebar"): the pinned agents as cards, who's waiting on the person, then one list of
 /// agents and group chats in the person's order with the folders in it, which a long
 /// press and a drag rearranges, and the hidden agents.

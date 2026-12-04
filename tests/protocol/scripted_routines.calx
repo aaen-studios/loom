@@ -1,6 +1,6 @@
 module tests.protocol.scripted_routines
 
-// Scripted routines (LOO-455, PLAN.md, "Routines"): a gate that steers its run
+// Scripted routines (LOO-455, docs/routines.md, "Routines"): a gate that steers its run
 // with a first line of JSON, choosing only what its routine lets it; a routine
 // whose script does all the work and posts with `loom post`, keeping what it
 // saw with `loom state`; `loom tool`, which calls one of the person's MCP

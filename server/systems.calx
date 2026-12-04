@@ -1,6 +1,6 @@
 module server.systems
 
-// The systems an agent's computer can have (PLAN.md, "Agent computers", "Its
+// The systems an agent's computer can have (docs/computers.md, "Agent computers", "Its
 // system"): what each is called, what's on it and its logo. Its image and how
 // it's driven are server/computer.calx's; this is apart so the defaults can
 // check an id.
@@ -14,7 +14,7 @@ const DEBIAN_LOGO: [u8; 2790] = embed("computer/debian.svg")
 const UBUNTU_LOGO: [u8; 936] = embed("computer/ubuntu.svg")
 const FEDORA_LOGO: [u8; 884] = embed("computer/fedora.svg")
 
-// A computer's system: its image and how it's driven (PLAN.md, "Its system").
+// A computer's system: its image and how it's driven (docs/computers.md, "Its system").
 pub struct System {
     pub id: String
     pub name: String
@@ -33,7 +33,7 @@ pub fn systems() -> List<System> {
     ]
 }
 
-// What an agent whose computer is on `s` is told once a session (PLAN.md, "Agent
+// What an agent whose computer is on `s` is told once a session (docs/computers.md, "Agent
 // computers"): its system and the package manager there among the rest.
 pub fn told(s: System) -> String {
     return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. To sign in there, click the field and type a password your person keeps with computer_type_secret, or ask them for it on a card with computer_ask_secret, never in the chat; computer_run takes their secrets by name too. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"

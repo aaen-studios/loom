@@ -1,6 +1,6 @@
 module tests.protocol.views
 
-// Views in the chat (PLAN.md, "Weft"): with Weft on, show_view puts a view the
+// Views in the chat (docs/weft.md, "Weft"): with Weft on, show_view puts a view the
 // agent wrote in Weft in its reply, as a `view` block with the tree the apps
 // draw; update_view changes it, in the same reply or a later one; a view that
 // doesn't build is refused with what's wrong; and preview_view draws one in the
@@ -358,7 +358,7 @@ fn run(i: Instance, pictures: String) ! Error {
     try pictures_from_each_source(i.copy(), mut app, chat.copy(), agent.copy(), pictures.copy(), browser)
     try sounds_and_videos_from_the_agents_folder(i.copy(), mut app, chat.copy(), agent.copy())
 
-    // An answer stays in its view (PLAN.md, "An answer stays on its card"): a
+    // An answer stays in its view (docs/agents-that-do-things.md, "An answer stays on its card"): a
     // button that replies goes as the person's message, which the apps don't
     // draw, and the view keeps it, locked: the button with a check, the rest quiet.
     let pick = #"<view id="pick"><row><button action="reply" value="/context">Fjellro</button><button action="reply" value="Book Bordalen">Bordalen</button></row></view>"#

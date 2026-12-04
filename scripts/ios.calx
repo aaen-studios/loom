@@ -79,7 +79,7 @@ fn icons() ! Error {
     }
 }
 
-/// Twemoji's pictures (PLAN.md, "Emoji") as build/ios/Twemoji.xcassets: each SVG in
+/// Twemoji's pictures (docs/chat.md, "Emoji") as build/ios/Twemoji.xcassets: each SVG in
 /// design/twemoji/svg an image set named as its file is, which keeps its vectors, so UIKit
 /// draws an emoji sharp at any size. Made again each time, from the pictures as they are.
 fn twemoji() ! Error {

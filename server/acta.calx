@@ -1,6 +1,6 @@
 module server.acta
 
-// Acta's cards in messages (PLAN.md, "Cards in messages"): the card ids and
+// Acta's cards in messages (docs/chat.md, "Cards in messages"): the card ids and
 // card links a message has in its words, the person's boards as list_boards
 // gives them, and a card as get_task gives it, made into what the message
 // keeps for the apps' pills. The instance calls Acta as the person through

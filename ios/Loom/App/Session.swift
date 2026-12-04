@@ -8,7 +8,7 @@ import UserNotifications
 /// The app's side of the core: starts it, hands it frames, and takes what it says onto
 /// the main actor for the model. It also does what only the phone can, when the core
 /// asks or the system says so: notifications, the clipboard, the network changing, the
-/// app going to the background (PLAN.md, "The apps hold no logic").
+/// app going to the background (docs/README.md, "The apps hold no logic").
 @MainActor
 @Observable
 final class Session {
@@ -218,7 +218,7 @@ final class Session {
 
     @ObservationIgnored private let signInPage = SignInPage()
 
-    /// Signs in to the person's MCP server `server` from its card (PLAN.md, "Signing in
+    /// Signs in to the person's MCP server `server` from its card (docs/acp.md, "Signing in
     /// to MCP servers"): the instance gives its sign-in page, which opens over the app,
     /// and what the browser brings back to the `loom:` redirect goes to the instance,
     /// which swaps it for tokens.

@@ -1,8 +1,8 @@
 module shared.hosts
 
-// What a host's name or ssh target may be (PLAN.md, "Your hosts"), which the
+// What a host's name or ssh target may be (docs/accounts.md, "Your hosts"), which the
 // device that reaches it and the instance both check, and what installing
-// loom on one runs there (PLAN.md, "Several servers in one app"): the instance
+// loom on one runs there (docs/architecture.md, "Several servers in one app"): the instance
 // shows the person these commands, and the device that reaches the host builds
 // the same ones from the plan they signed, so it never runs a command the
 // instance made up.
