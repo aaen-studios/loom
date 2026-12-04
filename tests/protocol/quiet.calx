@@ -20,6 +20,7 @@ import std.process.{exit}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check}
+import server.store.{now}
 
 fn put(app: mut Session, id: str, name: str, prompt: str) -> String ! Error {
     let r = try app.cmd(id, "routine.put", Obj.new().s("name", String(name)).s("agent", String("Main")).s("prompt", String(prompt)).j("schedule", Obj.new().i("every", 600).done()).b("notify", true).done())
@@ -114,6 +115,25 @@ fn run(i: Instance) ! Error {
     let (q, q_frames) = try run_once(mut app, "q_5", quiet.copy())
     try check(str_at(at(q, "last"), "status") == some(String("quiet")) and shown(q_frames).len() == 0, "a run that calls routine_quiet ends quiet")
     let hushed = str_at(try newest_run(mut app, "q_5b", quiet.copy()), "said") ?? String()
+    // And loom ends the run there (#586): left open, models answered its
+    // result with another routine_quiet until their provider stopped them, so
+    // nothing the agent does after it comes, and the run ends at once.
+    let hush_now = try put(mut app, "q_5c", "Hush now", "/mcp routine_quiet \{\}\n/sleep 30000\nStill here")
+    let hush_from = now()
+    let (hn, hn_frames) = try run_once(mut app, "q_5d", hush_now.copy())
+    try check(str_at(at(hn, "last"), "status") == some(String("quiet")) and shown(hn_frames).len() == 0, "a run loom ends at routine_quiet is quiet, not cancelled")
+    try check(now() - hush_from < 20000, "and it ends when routine_quiet is called, not when the agent stops")
+    let hn_said = str_at(try newest_run(mut app, "q_5e", hush_now.copy()), "said") ?? String()
+    try check(not hn_said.contains("Still here"), "nothing after routine_quiet happens")
+    // A run past its cap of tool calls stops, failed with why (#586).
+    var many = String()
+    for _ in 0..310 { many.push_str("/tool Looking again\n") }
+    // The cap is looked at each second, and these calls take less.
+    many.push_str("/sleep 10000\nDone")
+    let made = try app.cmd("q_5f", "routine.put", Obj.new().s("name", String("Loops")).s("agent", String("Main")).s("prompt", many).j("schedule", Obj.new().i("every", 600).done()).done())
+    let looping = str_at(at(at(made, "value"), "routine"), "id") ?? String()
+    let (lp, _) = try run_once(mut app, "q_5g", looping.copy())
+    try check(str_at(at(lp.copy(), "last"), "status") == some(String("failed")) and (str_at(at(lp.copy(), "last"), "error") ?? String()).contains("more than 300 tool calls"), "a run past its cap of tool calls stops, failed with why")
     try check(hushed.contains("tools: search_tools, run_code, ") and hushed.contains(", routine_post, routine_quiet, routine_failed, pause_routine, "), "a routine's run has the routine's tools directly")
     try app.send(Obj.new().s("t", String("send")).s("cid", String("c_0")).s("conversation", conversation.copy()).s("text", String("/mcp list")).done())
     var chat_tools = String()
