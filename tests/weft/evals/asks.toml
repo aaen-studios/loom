@@ -14,7 +14,15 @@
 #             apps (docs/weft-apps.md): motion (keyframes, an entrance, an exit or a
 #             transition), 3d, pointer, keys, input:KIND, op:OP (a drawing's),
 #             particles, burst, sound, sequencer, playhead, weather, keep, copy,
-#             export, scheme:light or scheme:dark, and app (saved with save_view)
+#             export, scheme:light or scheme:dark, and app (saved with save_view);
+#             and Weft 2's: menu (a node's), sheet, media and media:KIND (audio or
+#             video), daterange, select:STYLE (radio, checks, segmented, menu), edit
+#             (a table the person changes), locale (a script that reads the
+#             person's clock or language: toLocale…, Intl. or timeZone), remind,
+#             fetch, tool, morph (keyframes with a path's d), drawin (a stroke drawn
+#             in), sprite (an image op with src), reorder (a box with sort), drag,
+#             drop (a box things are dragged onto), map, marker, route, pick and
+#             brush (a chart's), and zoom (a drawing's or a picture's)
 #   words     what must show in the views (or, with view = false, in the reply's
 #             words), each a word or several by `|`, matched without case
 #   warnings  the most build warnings a view may have (1 unless it says)
@@ -333,3 +341,154 @@ Sat 12,600
 Sun 8,900"""
 kinds = ["motion", "chart|draw"]
 words = ["Mon", "Sun"]
+
+# Weft 2's pieces: menus and sheets, sound and video, the newer fields, a
+# script's clock, reminders, fetch and tools, drawings that morph and draw in,
+# sprites, dragging, maps, and picking, brushing and zooming.
+
+[[ask]]
+name = "menu-sheet-plants"
+ask = "My houseplants. Give each a ⋯ menu to mark it watered, rename it or delete it, and an Add plant button that opens a sheet with a form for a new one."
+data = """
+Monstera, watered 28 Nov
+Pothos, watered 1 Dec
+Snake plant, watered 15 Nov
+Fiddle leaf fig, watered 30 Nov"""
+kinds = ["menu", "sheet", "form"]
+words = ["Monstera", "Snake plant", "Add plant"]
+warnings = 2
+
+[[ask]]
+name = "media-metronome"
+ask = "Make me a 30 second metronome click track at 90 bpm as a WAV file, and put it in a player here that loops."
+kinds = ["media:audio"]
+
+[[ask]]
+name = "date-range-cabin"
+ask = "A booking form for the cabin: the days we're there, from and to, how many of us, and whether we want the sauna heated. Send it to me when I'm done."
+kinds = ["daterange", "form"]
+words = ["Sauna|sauna"]
+
+[[ask]]
+name = "radio-checks-offsite"
+ask = "A short survey for the team offsite: which weekend suits you, just one of 6 March, 13 March or 20 March, and tick every activity you'd join: hiking, kayaking, sauna, board games."
+kinds = ["select:radio", "select:checks"]
+words = ["Kayaking", "Board games", "13 March"]
+
+[[ask]]
+name = "table-edit-groceries"
+ask = "Make a shared table called eval_groceries with these, fields item, qty and aisle, then show it as a table I can edit right there: change amounts, add items and remove them."
+data = """
+Milk, 2, Dairy
+Bread, 1, Bakery
+Apples, 6, Fruit
+Coffee, 1, Dry goods"""
+kinds = ["edit", "bound"]
+words = ["Milk", "Coffee"]
+warnings = 2
+
+[[ask]]
+name = "world-clock"
+ask = "A clock with today's date written out, and the time in Tokyo and New York beside mine."
+kinds = ["locale"]
+words = ["Tokyo", "New York"]
+warnings = 2
+
+[[ask]]
+name = "tea-timer"
+ask = "A tea timer: green 3 minutes, black 4, herbal 6. Pressing one reminds me when it's ready, even if I've left the chat."
+kinds = ["remind", "button"]
+words = ["Green|green", "Herbal|herbal"]
+warnings = 2
+
+[[ask]]
+name = "fetch-dictionary"
+ask = "A little dictionary: I type an English word and it looks it up on api.dictionaryapi.dev and shows what it means."
+kinds = ["fetch", "field"]
+warnings = 2
+
+[[ask]]
+name = "tools-chores"
+ask = "Show my chores from Acta as a list I can tick off, and ticking one marks it done there. They're on the board home/chores; use acta.list_tasks and acta.update_task."
+kinds = ["tool"]
+warnings = 2
+
+[[ask]]
+name = "morph-shapes"
+ask = "a shape that morphs from a circle into a star and back, over and over"
+kinds = ["draw", "morph"]
+
+[[ask]]
+name = "draw-in-mountains"
+ask = "a line drawing of mountains over a lake that draws itself in, line by line"
+kinds = ["draw", "drawin"]
+
+[[ask]]
+name = "sprites-island"
+ask = "a tiny game scene: make a tile sheet of grass, sand, water and a tree as a PNG, lay out a small island with it as a tile map, and put a little character from a sprite sheet on the beach"
+kinds = ["op:tiles", "sprite"]
+warnings = 2
+
+[[ask]]
+name = "drag-films"
+ask = "My five favourite films. Put them in a list I can drag into my own order."
+data = """
+Spirited Away
+Arrival
+Paddington 2
+The Thing
+In the Mood for Love"""
+kinds = ["reorder"]
+words = ["Arrival", "Paddington 2"]
+warnings = 2
+
+[[ask]]
+name = "drag-kanban"
+ask = "These tasks on a board, To do, Doing and Done, where I drag cards from one column to another."
+data = """
+To do: write the Q1 plan, book the offsite
+Doing: hire a designer
+Done: renew the domain"""
+kinds = ["drag", "drop"]
+words = ["Hire a designer", "Book the offsite"]
+warnings = 2
+
+[[ask]]
+name = "map-road-trip"
+ask = "We're driving from Oslo to Bergen over Geilo and Flåm. Show me the trip on a map, with each stop and the route."
+kinds = ["map", "marker", "route"]
+words = ["Geilo", "Flåm"]
+warnings = 2
+
+[[ask]]
+name = "chart-pick-sales"
+ask = "Sales by region and month. Show them as a bar chart by region and a table, and let me press a region's bar to see only its rows in the table."
+data = """
+region, month, total
+North, Oct, 120
+North, Nov, 140
+South, Oct, 210
+South, Nov, 190
+East, Oct, 90
+East, Nov, 130
+West, Oct, 160
+West, Nov, 175"""
+kinds = ["pick", "table"]
+words = ["North", "West"]
+warnings = 2
+
+[[ask]]
+name = "chart-brush-visits"
+ask = "Visitors to the site each day in November. Let me drag across the chart to zoom into some days."
+data = """
+1 412, 2 398, 3 455, 4 470, 5 502, 6 388, 7 360, 8 441, 9 467, 10 489,
+11 530, 12 512, 13 395, 14 372, 15 448, 16 476, 17 493, 18 540, 19 551, 20 410,
+21 380, 22 462, 23 488, 24 610, 25 655, 26 590, 27 420, 28 398, 29 471, 30 505"""
+kinds = ["brush"]
+warnings = 2
+
+[[ask]]
+name = "zoom-island-map"
+ask = "draw a detailed map of a made-up island, with its towns, rivers and roads, that I can zoom into and pan around"
+kinds = ["draw", "zoom"]
+warnings = 2

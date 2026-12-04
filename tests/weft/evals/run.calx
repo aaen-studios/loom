@@ -7,7 +7,7 @@ module tests.weft.evals.run
 // findings, and for some asks a later turn's update_view or a view that
 // changes by itself when its table does.
 //
-//     calx tests/weft/evals/run.calx [--set NAME] [--only NAME] [--agent NAME] [--command "PROGRAM ARGS"]
+//     calx tests/weft/evals/run.calx [--set NAME] [--only NAME,NAME] [--agent NAME] [--command "PROGRAM ARGS"]
 //
 // `--set unasked` sends unasked.toml's asks instead, where nobody asks for a
 // view (LOO-654), and its summary, last-unasked.md, says how often each agent
@@ -251,9 +251,32 @@ fn walk(n: Json, kinds: mut List<String>, words: mut String) {
                 if t == "box" and at(n.copy(), "form") != Json.Null { kinds.push(String("form")) }
                 if (t == "input" or t == "select") and str_at(n.copy(), "filter") != none { kinds.push(String("filter")) }
                 if t == "input" { kinds.push("input:{str_at(n.copy(), "kind") ?? String()}") }
+                if t == "input" and at(n.copy(), "range") == Json.Bool(true) { kinds.push(String("daterange")) }
+                if t == "select" { kinds.push("select:{str_at(n.copy(), "style") ?? String()}") }
+                if t == "media" { kinds.push("media:{str_at(n.copy(), "kind") ?? String()}") }
+                if t == "table" and at(n.copy(), "edit") != Json.Null { kinds.push(String("edit")) }
+                if t == "chart" {
+                    for key in ["pick", "brush"] {
+                        if at(n.copy(), key) != Json.Null { kinds.push(String(key)) }
+                    }
+                }
+                // A map's markers and route; a drawing or a picture that zooms (a map's `zoom` is a number).
+                if t == "map" and at(n.copy(), "markers").len() > 0 { kinds.push(String("marker")) }
+                if t == "map" and at(n.copy(), "route").len() > 0 { kinds.push(String("route")) }
+                if let Json.Array(_) = at(n.copy(), "zoom") {
+                    if t == "draw" or t == "img" { kinds.push(String("zoom")) }
+                }
+                // A box whose children are dragged into a new order, and one things are dragged onto.
+                if t == "box" and str_at(n.copy(), "sort") == none and at(n.copy(), "sort") != Json.Null { kinds.push(String("reorder")) }
+                if t == "box" and str_at(at(n.copy(), "drop"), "group") != none { kinds.push(String("drop")) }
             }
-            // One of a drawing's ops.
+            // Not a particle's drag, which is a pair.
+            if str_at(at(n.copy(), "drag"), "group") != none { kinds.push(String("drag")) }
+            if at(n.copy(), "menu") != Json.Null { kinds.push(String("menu")) }
+            // One of a drawing's ops: a sprite is a picture's part, and a stroke can draw itself in.
             if let op = str_at(n.copy(), "op") { kinds.push("op:{op}") }
+            if str_at(n.copy(), "op") == some(String("image")) and at(n.copy(), "src") != Json.Null { kinds.push(String("sprite")) }
+            if str_at(at(n.copy(), "anim"), "name") == some(String("draw")) { kinds.push(String("drawin")) }
             if at(n.copy(), "press") != Json.Null { kinds.push(String("button")) }
             if str_at(at(n.copy(), "press"), "action") == some(String("copy")) { kinds.push(String("copy")) }
             // A table's head cell that sorts it.
@@ -303,6 +326,31 @@ fn read_view(view: Json) -> (List<String>, String) {
     if at(view.copy(), "keep") == Json.Bool(true) { kinds.push(String("keep")) }
     if let scheme = str_at(view.copy(), "scheme") { kinds.push("scheme:{scheme}") }
     if at(view.copy(), "app") != Json.Null { kinds.push(String("app")) }
+    // A path's keyframes that change its shape, or draw its stroke in.
+    if let Json.Object(named) = at(view.copy(), "keyframes") {
+        for (_, frames) in named {
+            if let Json.Array(list) = frames {
+                // Each frame [at, style].
+                for f in list {
+                    if let Json.Array(pair) = f {
+                        if pair.len() == 2 {
+                            if at(pair[1].copy(), "d") != Json.Null { kinds.push(String("morph")) }
+                            if at(pair[1].copy(), "draw") != Json.Null { kinds.push(String("drawin")) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // What its script may do: fetch, call its agent's tools, remind.
+    if let Json.Array(actions) = at(view.copy(), "actions") {
+        for a in actions {
+            if let name = a.as_str() {
+                if name == "fetch" or name == "tool" or name == "remind" { kinds.push(name.copy()) }
+            }
+        }
+    }
+    if at(view.copy(), "reminders").len() > 0 { kinds.push(String("remind")) }
     return (kinds, folded(words))
 }
 
@@ -347,8 +395,11 @@ fn has_kind(want: String, kinds: List<String>, source: String) -> bool {
     if want == "keep" and view_says(source.copy(), "keep") { return true }
     if (want == "export" or want == "copy") and (source.contains("act(\"{want}\"") or source.contains("act('{want}'")) { return true }
     if want == "weather" and source.contains("source=\"weather\"") { return true }
-    if want.starts_with("chart:") or want.starts_with("input:") or want.starts_with("op:") or want.starts_with("scheme:") { return kinds.contains(want.copy()) }
-    for named in ["form", "button", "sort", "filter", "logic", "bound", "motion", "3d", "pointer", "keys", "playhead", "sound", "sequencer", "burst", "copy", "export", "keep", "weather", "app"] {
+    if want == "remind" and (source.contains("act(\"remind\"") or source.contains("act('remind'")) { return true }
+    // A script on the person's clock and in their language, as only its source says.
+    if want == "locale" { return kinds.contains(String("logic")) and (source.contains("toLocale") or source.contains("Intl.") or source.contains("timeZone")) }
+    if want.starts_with("chart:") or want.starts_with("input:") or want.starts_with("op:") or want.starts_with("scheme:") or want.starts_with("select:") or want.starts_with("media:") { return kinds.contains(want.copy()) }
+    for named in ["form", "button", "sort", "filter", "logic", "bound", "motion", "3d", "pointer", "keys", "playhead", "sound", "sequencer", "burst", "copy", "export", "keep", "weather", "app", "menu", "daterange", "edit", "remind", "fetch", "tool", "morph", "drawin", "sprite", "reorder", "drag", "drop", "marker", "route", "pick", "brush", "zoom"] {
         if want == named { return kinds.contains(want.copy()) }
     }
     return kinds.contains("t:{want}")
@@ -858,7 +909,7 @@ fn main() ! Error {
             command = args[k + 1].copy()
             k += 1
         } else {
-            fail "usage: calx {HERE}/run.calx [--set NAME] [--only NAME] [--agent NAME] [--command \"PROGRAM ARGS\"]"
+            fail "usage: calx {HERE}/run.calx [--set NAME] [--only NAME,NAME] [--agent NAME] [--command \"PROGRAM ARGS\"]"
         }
         k += 1
     }
@@ -873,7 +924,7 @@ fn main() ! Error {
     let fakes = if agent == "fake" { try read_fakes("{HERE}/fake.toml") } else { List<(String, List<String>)>() }
     if not fs.exists("{HERE}/{set}.toml") { fail "there's no {HERE}/{set}.toml" }
     for a in try read_asks("{HERE}/{set}.toml") {
-        if only.len() > 0 and a.name != only { continue }
+        if only.len() > 0 and not only.split(",").contains(a.name.copy()) { continue }
         if agent != "fake" {
             asks.push(a.copy())
             continue
@@ -982,6 +1033,50 @@ fn a_tree_says_how_it_moves_sounds_and_is_kept() {
     // A plain range's numeric step isn't a playhead.
     let plain: List<Json> = [json.parse(#"{"id": "w", "tree": {"t": "input", "id": "n0", "kind": "range", "step": 1}}"#)!]
     assert(not any_kind(String("playhead"), plain))
+}
+
+@test
+fn a_tree_says_its_menus_fields_drags_maps_and_zooms() {
+    let view = json.parse(#"
+    {"id": "v", "title": "Trip", "logic": true, "actions": ["fetch", "tool"], "tools": ["acta.list_tasks"],
+     "keyframes": {"m": [[1, {"d": [["M", 0, 0], ["Z"]]}]], "ink": [[0, {"draw": 0}], [1, {"draw": 1}]]},
+     "tree": {"t": "box", "id": "n0", "sort": {"on": "h1", "keys": []}, "c": [
+        {"t": "box", "id": "n1", "menu": {"on": "press", "items": [{"label": "Delete", "press": {"handler": "h2"}}]}},
+        {"t": "sheet", "id": "n2", "name": "add", "title": "New", "c": []},
+        {"t": "media", "id": "n3", "kind": "audio", "url": "click.wav"},
+        {"t": "input", "id": "n4", "kind": "date", "range": true, "name": "Days"},
+        {"t": "select", "id": "n5", "style": "checks", "options": [], "value": []},
+        {"t": "table", "id": "t0", "cols": 1, "rows": [], "edit": {"table": "groceries", "add": true}},
+        {"t": "draw", "id": "n6", "vb": [0, 0, 10, 10], "zoom": [1, 4], "ops": [
+            {"op": "image", "url": "sheet.png", "x": 0, "y": 0, "w": 16, "h": 16, "src": [16, 0, 16, 16]},
+            {"op": "tiles", "url": "sheet.png", "tw": 16, "th": 16, "cols": 1, "rows": 1, "x": 0, "y": 0, "w": 16, "h": 16, "cells": [0]}]},
+        {"t": "box", "id": "n7", "drop": {"group": "card", "on": "h3"}, "c": [{"t": "box", "id": "n8", "drag": {"group": "card", "value": {"id": 4}}}]},
+        {"t": "chart", "id": "c0", "kind": "bar", "pick": {"filter": "sales.region"}, "brush": {}},
+        {"t": "map", "id": "n9", "zoom": 7.4, "markers": [{"lat": 60.5, "lon": 8.2, "title": "Geilo"}], "route": [[59.9, 10.7], [60.5, 8.2]]}
+    ]}}
+    "#)!
+    let views: List<Json> = [view]
+    for want in ["menu", "sheet", "media", "media:audio", "daterange", "select:checks", "edit", "fetch", "tool", "morph", "drawin", "sprite", "op:tiles", "reorder", "drag", "drop", "pick", "brush", "map", "marker", "route", "zoom"] {
+        assert(any_kind(String(want), views.copy()))
+    }
+    for not_there in ["media:video", "select:radio", "remind", "locale", "sort"] {
+        assert(not any_kind(String(not_there), views.copy()))
+    }
+    // A map's zoom isn't a drawing's, a particle's drag isn't a drag, and a drop of files isn't one of things dragged.
+    let plain: List<Json> = [json.parse(#"{"id": "w", "tree": {"t": "box", "id": "n0", "drop": {"accept": "image/*"}, "fx": {"particles": {"emit": {"drag": [0.5, 0.5]}}}, "c": [{"t": "map", "id": "n1", "zoom": 7}]}}"#)!]
+    for not_there in ["zoom", "drag", "drop", "marker"] {
+        assert(not any_kind(String(not_there), plain.copy()))
+    }
+}
+
+@test
+fn a_source_says_it_reminds_and_reads_the_clock() {
+    let script = [String("logic")].to_list()
+    assert(has_kind(String("remind"), List<String>(), String(#"<view><button onClick={() => act("remind", {in: "3m", text: "Tea"})}>Green</button></view>"#)))
+    assert(has_kind(String("locale"), script.copy(), String("<view><script>const t = new Date().toLocaleTimeString()</script></view>")))
+    assert(has_kind(String("locale"), script.copy(), String(#"<view><script>new Intl.DateTimeFormat(undefined, {timeZone: "Asia/Tokyo"})</script></view>"#)))
+    assert(not has_kind(String("locale"), List<String>(), String("<view><text>toLocale</text></view>")))
+    assert(not has_kind(String("locale"), script, String("<view><script>const t = Date.now()</script></view>")))
 }
 
 @test
