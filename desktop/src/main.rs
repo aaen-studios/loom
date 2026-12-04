@@ -192,6 +192,12 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--swap") {
         std::process::exit(swap::run());
     }
+    // Whether this loom would take the update in a disk image, as it checks one before it
+    // goes in (swap.rs), which CI runs on a release's.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--check-update") {
+        std::process::exit(swap::check_update());
+    }
     // One loom to a data folder: started again, it shows the loom running and ends.
     let background = std::env::args().any(|a| a == "--background");
     let data = app::data_dir();

@@ -619,6 +619,13 @@ jobs:
       - name: Updates, end to end
         run: calx tests/setup/mac.calx build/mac/loom.app
 
+      # Signed ad hoc here, with the hardened runtime and entitlements a release has; the
+      # release checks its Developer ID and notarization the same way (release.yml).
+      - name: Signature
+        run: |
+          calx scripts/mac.calx check build/mac/loom.app
+          calx tests/setup/mac_signature.calx build/mac/loom.app
+
   # The Linux app: its checks on Linux, the AppImage and tarball made as a release's are,
   # and started under Xvfb and sway (tests/setup/linux.calx), its pictures kept. On
   # main, and on a change to CI, so its build is in the cache a release reads.

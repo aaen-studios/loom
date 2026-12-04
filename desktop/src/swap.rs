@@ -129,7 +129,18 @@ fn swap_args() -> Option<(std::path::PathBuf, i32, bool)> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{hand_over, run, stage};
+pub use mac::{check_update, hand_over, run, stage};
+
+/// The designated requirement in what `codesign --display --requirements -` says of a
+/// bundle, or none for one that's only implied, as an ad-hoc signature's is
+/// (`# designated => cdhash H"…"`).
+#[cfg(any(target_os = "macos", test))]
+fn requirement_in(said: &str) -> Option<String> {
+    said.lines()
+        .find_map(|l| l.strip_prefix("designated => "))
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+}
 
 #[cfg(target_os = "linux")]
 pub use linux::{cant_update, hand_over, platform, run, stage, target};
@@ -151,9 +162,11 @@ mod mac {
         )))
     }
 
-    /// Copies the `loom.app` in the disk image at `dmg` out beside it, and gives where.
-    /// The disk image is mounted where nothing shows it, and put away again after.
-    pub fn stage(dmg: &Path) -> io::Result<PathBuf> {
+    /// Copies the `loom.app` in the disk image at `dmg` out beside it, and gives where,
+    /// once it's signed as the loom at `running` is (`refuses`). One that isn't is kept
+    /// as a release that failed, so it isn't put in again on its own, and the update icon
+    /// says why.
+    pub fn stage(dmg: &Path, running: &Path) -> io::Result<PathBuf> {
         let dir = dmg
             .parent()
             .ok_or_else(|| io::Error::other("the update has no folder"))?;
@@ -162,6 +175,106 @@ mod mac {
         if staged.exists() {
             std::fs::remove_dir_all(&staged)?;
         }
+        copy_out(dmg, &staged)?;
+        let Some(why) = refuses(&staged, running) else {
+            return Ok(staged);
+        };
+        log(&format!("the update's loom {why}, so it doesn't go in"));
+        let _ = std::fs::remove_dir_all(&staged);
+        // The core keeps each release it downloads in update/VERSION/.
+        if let Some(version) = dir.file_name().and_then(|v| v.to_str()) {
+            let data = crate::app::data_dir();
+            if let Err(e) = super::keep_failed(Path::new(&data), version, &why) {
+                log(&format!("can't keep that loom {version} was refused: {e}"));
+            }
+        }
+        Err(io::Error::other(format!("the new loom {why}")))
+    }
+
+    /// What `codesign` says of `bundle` with `args` before it, on stdout and stderr, and
+    /// whether it was satisfied.
+    fn codesign(args: &[&str], bundle: &Path) -> io::Result<(bool, String)> {
+        let out = Command::new("codesign").args(args).arg(bundle).output()?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok((out.status.success(), said.trim().to_string()))
+    }
+
+    /// Why the new loom at `staged` mustn't go in place of the one at `running`, or none
+    /// when it may. Its signature has to hold. When the running loom is signed with a
+    /// certificate, as a release is with loom's Developer ID, the new one has to meet the
+    /// running one's designated requirement too, which names the app and the team that
+    /// signed it, as macOS knows a new version as the same app by, and be notarized. A
+    /// loom signed ad hoc (built from source, or 0.7.0 and older) has no team to hold the
+    /// new one to, and takes what the signed manifest let through.
+    pub fn refuses(staged: &Path, running: &Path) -> Option<String> {
+        match codesign(&["--verify", "--deep", "--strict"], staged) {
+            Ok((true, _)) => {}
+            Ok((false, said)) => {
+                log(&format!("codesign: {said}"));
+                return Some("has a broken signature".into());
+            }
+            Err(e) => return Some(format!("can't be checked: {e}")),
+        }
+        let requirement = match codesign(&["--display", "--requirements", "-"], running) {
+            Ok((true, said)) => super::requirement_in(&said)?,
+            Ok((false, said)) => {
+                log(&format!("this loom's signature can't be read: {said}"));
+                return None;
+            }
+            Err(e) => return Some(format!("can't be checked: {e}")),
+        };
+        let test = format!("-R={requirement} and notarized");
+        match codesign(&["--verify", "--strict", &test], staged) {
+            Ok((true, _)) => None,
+            Ok((false, said)) => {
+                log(&format!("codesign {test}: {said}"));
+                Some("isn't signed and notarized as this loom is".into())
+            }
+            Err(e) => Some(format!("can't be checked: {e}")),
+        }
+    }
+
+    /// `loom --check-update DMG`: whether this loom would take the update in the disk
+    /// image at DMG, as `stage` checks it, on stdout. Ends 0 if it would, 1 if it
+    /// wouldn't, and 2 if it can't tell. CI runs it (tests/setup/mac_signature.calx).
+    pub fn check_update() -> i32 {
+        let Some(dmg) = std::env::args().nth(2) else {
+            eprintln!("usage: loom --check-update DMG");
+            return 2;
+        };
+        let Some(running) = crate::mac::bundle() else {
+            eprintln!("this loom isn't in an app");
+            return 2;
+        };
+        let dir = std::env::temp_dir().join(format!("loom-check-{}", std::process::id()));
+        let staged = dir.join("loom.app");
+        let copied =
+            std::fs::create_dir_all(&dir).and_then(|()| copy_out(Path::new(&dmg), &staged));
+        let refused = copied.map(|()| refuses(&staged, &running));
+        let _ = std::fs::remove_dir_all(&dir);
+        match refused {
+            Ok(None) => {
+                println!("loom takes the update in {dmg}");
+                0
+            }
+            Ok(Some(why)) => {
+                println!("loom refuses the update in {dmg}: the new loom {why}");
+                1
+            }
+            Err(e) => {
+                eprintln!("can't open the update in {dmg}: {e}");
+                2
+            }
+        }
+    }
+
+    /// Copies the `loom.app` in the disk image at `dmg` to `staged`. The disk image is
+    /// mounted where nothing shows it, and put away again after.
+    fn copy_out(dmg: &Path, staged: &Path) -> io::Result<()> {
         let mount = std::env::temp_dir().join(format!("loom-update-{}", std::process::id()));
         std::fs::create_dir_all(&mount)?;
         run_tool(
@@ -195,8 +308,7 @@ mod mac {
             log(&format!("the update's disk image stays mounted: {e}"));
         }
         let _ = std::fs::remove_dir(&mount);
-        copied?;
-        Ok(staged)
+        copied
     }
 
     /// Starts the new loom at `staged` to put itself in place of the bundle at `target`
@@ -556,6 +668,20 @@ mod tests {
         assert_eq!(version(&target), "0.2.5");
         assert!(!aside.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A loom signed with a Developer ID holds a new one to its designated requirement,
+    /// as codesign gives it; one signed ad hoc, whose requirement is only implied, doesn't.
+    #[test]
+    fn reads_the_requirement_a_new_loom_has_to_meet() {
+        let developer_id = "Executable=/Applications/loom.app/Contents/MacOS/loom\ndesignated => identifier \"no.aaenz.loom.desktop\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = ABCDE12345\n";
+        assert_eq!(
+            super::requirement_in(developer_id).as_deref(),
+            Some("identifier \"no.aaenz.loom.desktop\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = ABCDE12345")
+        );
+        let ad_hoc = "Executable=/Applications/loom.app/Contents/MacOS/loom\n# designated => cdhash H\"f8d09dff09c499b8dcdbd401e3b4e331b5023e77\"\n";
+        assert_eq!(super::requirement_in(ad_hoc), None);
+        assert_eq!(super::requirement_in(""), None);
     }
 
     /// The release that didn't start is kept where the core looks for it.

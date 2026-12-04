@@ -1,8 +1,9 @@
 name: release
 
 # A tag like v0.3.0 makes a release (PLAN.md, "Updates and versions"): the
-# Windows app and its installer (desktop/setup), the Mac app in its disk image
-# (scripts/mac.calx), the Linux app as an AppImage and a tarball
+# Windows app and its installer (desktop/setup), the Mac app in its disk image,
+# signed with loom's Developer ID and notarized (scripts/mac.calx), the Linux app as
+# an AppImage and a tarball
 # (scripts/linux.calx), the `loom` server for Linux, Windows and macOS, and
 # manifest.json naming each with its SHA-256, signed with the release key
 # (scripts/release.calx). The desktop apps, the installer and `loom update`
@@ -85,8 +86,9 @@ jobs:
           name: desktop
           path: dist/
 
-  # The Mac app, for Apple silicon: loom.app, signed ad hoc since loom has no Developer
-  # ID yet, in loom-mac.dmg, which people download and the app updates itself from.
+  # The Mac app, for Apple silicon: loom.app in loom-mac.dmg, which people download and
+  # the app updates itself from, both signed with loom's Developer ID, notarized and
+  # stapled (scripts/mac.calx). A dry run without the certificate signs them ad hoc.
   desktop-macos:
     runs-on: macos-latest
     steps:
@@ -116,12 +118,43 @@ jobs:
         working-directory: desktop
         run: cargo build --release
 
+      # loom's Developer ID Application certificate and its key, in a keychain of this
+      # job's own, which a release has to have. The secrets go to this step alone.
+      - name: Signing keychain
+        env:
+          LOOM_MAC_CERT: ${{ secrets.LOOM_MAC_CERT }}
+          LOOM_MAC_CERT_PASSWORD: ${{ secrets.LOOM_MAC_CERT_PASSWORD }}
+        run: |
+          required=""
+          if [ "$GITHUB_REF_TYPE" = tag ]; then required="--required"; fi
+          calx scripts/mac.calx keychain "$RUNNER_TEMP/loom-signing.keychain-db" $required
+
+      # The app, signed and notarized with its ticket stapled, so it opens offline the
+      # first time and the disk image carries it so; then the disk image, the same.
       - name: Pack
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           mkdir -p dist
           calx scripts/mac.calx app desktop/target/release/loom "$LOOM_VERSION" build/mac
+          calx scripts/mac.calx notarize build/mac/loom.app
           calx scripts/mac.calx dmg build/mac/loom.app dist/loom-mac.dmg
+          calx scripts/mac.calx notarize dist/loom-mac.dmg
           ls -l dist
+
+      # What codesign, spctl and stapler say of both, and that the app takes an update
+      # signed as it is and refuses one that isn't, as it will once it's out.
+      - name: Check
+        run: |
+          calx scripts/mac.calx check build/mac/loom.app
+          calx scripts/mac.calx check dist/loom-mac.dmg
+          calx tests/setup/mac_signature.calx build/mac/loom.app
+
+      - name: Forget the keychain
+        if: always()
+        run: if [ -e "$RUNNER_TEMP/loom-signing.keychain-db" ]; then security delete-keychain "$RUNNER_TEMP/loom-signing.keychain-db"; fi
 
       - uses: actions/upload-artifact@v7
         with:

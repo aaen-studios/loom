@@ -1,0 +1,94 @@
+module tests.setup.mac_signature
+
+// What the Mac app takes as an update (desktop/src/swap.rs, `refuses`), asked through
+// `loom --check-update` of the loom.app given, which scripts/mac.calx made. Each case is
+// a disk image holding a loom.app:
+//
+// 1. the same app: taken;
+// 2. the app with a file put in it after it was signed: refused, its signature broken;
+// 3. the app signed again ad hoc: refused when the app given is signed with the
+//    Developer ID, as a release's is, since it isn't signed by the same team and isn't
+//    notarized; taken when the app given is signed ad hoc, which has no team to hold
+//    it to.
+//
+//     calx tests/setup/mac_signature.calx APP
+//
+// CI runs it on macOS, on the app its checks build and on a release's. Elsewhere it
+// says it was skipped.
+import std.env
+import std.fs
+import std.process.{Command, exit}
+import tests.kit.{check}
+
+/// Whether the app at `app` is signed with a certificate, rather than ad hoc.
+fn certified(app: String) -> bool ! Error {
+    let o = try Command.new(String("codesign")).args([String("--display"), String("--verbose=2"), app.copy()]).output()
+    let said = o.error_text()
+    return said.contains("Authority=") and not said.contains("Signature=adhoc")
+}
+
+/// A disk image at `out` holding the app at `app` as loom.app.
+fn image(app: String, out: String) ! Error {
+    let root = try fs.temp_dir()
+    try Command.new(String("ditto")).args([app.copy(), "{root}/loom.app"]).run()
+    try Command.new(String("hdiutil")).args([String("create"), String("-quiet"), String("-volname"), String("loom"), String("-srcfolder"), root.copy(), String("-fs"), String("HFS+"), String("-format"), String("UDZO"), String("-ov"), out.copy()]).run()
+    try fs.remove_dir_all(root)
+}
+
+/// What the app at `app` says of the update in the disk image `dmg`: 0 it takes it,
+/// 1 it refuses it, 2 it can't tell.
+fn verdict(app: String, dmg: String) -> i32 ! Error {
+    let o = try Command.new("{app}/Contents/MacOS/loom").args([String("--check-update"), dmg.copy()]).output()
+    println("  {o.text().trim()}{o.error_text().trim()}")
+    return o.status.code ?? -1
+}
+
+fn run(root: String, app: String) ! Error {
+    let signed = try certified(app.copy())
+    println("{app} is signed {if signed { "with a certificate" } else { "ad hoc" }}")
+
+    try image(app.copy(), "{root}/same.dmg")
+    try check(try verdict(app.copy(), "{root}/same.dmg") == 0, "the same app is taken")
+
+    let tampered = "{root}/tampered/loom.app"
+    try fs.make_dir_all("{root}/tampered")
+    try Command.new(String("ditto")).args([app.copy(), tampered.copy()]).run()
+    try fs.write_text("{tampered}/Contents/Resources/extra.txt", String("put in after it was signed\n"))
+    try image(tampered, "{root}/tampered.dmg")
+    try check(try verdict(app.copy(), "{root}/tampered.dmg") == 1, "an app whose signature is broken is refused")
+
+    let other = "{root}/other/loom.app"
+    try fs.make_dir_all("{root}/other")
+    try Command.new(String("ditto")).args([app.copy(), other.copy()]).run()
+    try Command.new(String("codesign")).args([String("--force"), String("--sign"), String("-"), String("--timestamp=none"), String("--options"), String("runtime"), String("--entitlements"), String("desktop/loom.entitlements"), other.copy()]).run()
+    try image(other, "{root}/other.dmg")
+    let said = try verdict(app.copy(), "{root}/other.dmg")
+    if signed {
+        try check(said == 1, "an app signed ad hoc is refused by one signed with the Developer ID")
+    } else {
+        try check(said == 0, "an app signed ad hoc is taken by one signed ad hoc")
+    }
+}
+
+fn main() ! Error {
+    if env.os() != "macos" {
+        println("skipped: the Mac app's updates are for macOS")
+        return
+    }
+    let args = env.args()
+    if args.len() != 1 {
+        eprintln("usage: calx tests/setup/mac_signature.calx APP")
+        exit(2)
+    }
+    let app = try fs.absolute(args[0].copy())
+    let root = try fs.temp_dir()
+    match run(root.copy(), app) {
+        ok => {},
+        err(e) => {
+            try fs.remove_dir_all(root)
+            fail "{e}"
+        },
+    }
+    try fs.remove_dir_all(root)
+    println("the Mac app takes an update signed as it is, and refuses one that isn't")
+}
