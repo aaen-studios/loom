@@ -159,7 +159,7 @@ struct ThreadGlyph: Shape {
     }
 }
 
-/// An agent's thread in its shape (PLAN.md, "Its shape"): `points`, in a box from -1 to
+/// An agent's thread in its shape (docs/architecture.md, "Its shape"): `points`, in a box from -1 to
 /// 1, fitted into the view. Each mood bends it along its own line, as ThreadView bends
 /// a straight thread, by a little less, so the shape still reads.
 struct ShapeView: View {

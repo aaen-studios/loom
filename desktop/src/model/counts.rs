@@ -1,4 +1,4 @@
-//! Usage counts (PLAN.md, "Usage counts"): whether the instance sends loom.rip its daily
+//! Usage counts (docs/updates.md, "Usage counts"): whether the instance sends loom.rip its daily
 //! counts, which its owner decides once, and what it sends. The instance keeps the choice,
 //! sends the reports and says how they stand (`instance.counts`, and the `counts` frame
 //! when the choice changes or a report goes); `welcome`'s `counts_ask` says the owner

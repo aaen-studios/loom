@@ -1,6 +1,6 @@
 module tests.protocol.failed_turns
 
-// When a turn fails (PLAN.md, "When a turn fails"): every turn that fails
+// When a turn fails (docs/agents-that-do-things.md, "When a turn fails"): every turn that fails
 // leaves a reply in the chat that ends with loom's run_failed card, its why in
 // one plain line and what the program said behind Details, with Try again and
 // the other ways on; Try again sends the person's message again; the agent is

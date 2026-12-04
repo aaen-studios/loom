@@ -1,6 +1,6 @@
 module tests.protocol.people
 
-// Inviting and managing people (PLAN.md, "Accounts and invites"). The owner
+// Inviting and managing people (docs/accounts.md, "Accounts and invites"). The owner
 // makes an invite, and someone joins with it at POST /api/join/<code>,
 // picking a username and password, once for a one-use invite. A wrong code,
 // a taken username and a weak password are refused. A member can't invite or
@@ -58,7 +58,7 @@ fn signed_out(app: mut Session) -> bool {
     }
 }
 
-// The agent programs a person has (PLAN.md, "Agents and keys"): the owner
+// The agent programs a person has (docs/accounts.md, "Agents and keys"): the owner
 // gives each to everyone, or only to some people, and shares its settings
 // with everyone or some of them.
 fn programs(owner: mut Session, ann: mut Session, ann_id: String, ann_chat: String) ! Error {
@@ -102,7 +102,7 @@ fn computers_of(owner: mut Session, id: str) -> Map<String, i64> ! Error {
     return out
 }
 
-// How many computers someone may have awake (PLAN.md, "Agent computers"): a
+// How many computers someone may have awake (docs/computers.md, "Agent computers"): a
 // member 2 and the owner 4, until the owner sets it for them, from 0 to 8.
 fn computers_most(owner: mut Session, ann: mut Session, ann_id: String) ! Error {
     let before = try computers_of(mut owner, "c_0")

@@ -1,6 +1,6 @@
 module tests.protocol.endless
 
-// One endless chat (PLAN.md): when an agent's session says its context is
+// One endless chat (docs/acp.md): when an agent's session says its context is
 // nearly full, the next message goes to a fresh session, which is given the
 // newest of the chat and told where the rest is. The chat itself goes on as
 // one conversation, and a session with room keeps going.

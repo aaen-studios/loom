@@ -1,6 +1,6 @@
 module server.drafts
 
-// Draft cards (PLAN.md, "Drafts"): an email or a message an agent proposes,
+// Draft cards (docs/agents-that-do-things.md, "Drafts"): an email or a message an agent proposes,
 // which its person sends, edits or rejects on a card in the reply, and which
 // loom sends as them, through the person's own MCP server's tool that sends.
 //
@@ -597,7 +597,7 @@ pub fn text_of(result: Json) -> String {
     return out.join("\n").trim().copy()
 }
 
-// --- Which account it goes from (PLAN.md, "Drafts", LOO-529) ---
+// --- Which account it goes from (docs/agents-that-do-things.md, "Drafts", LOO-529) ---
 
 // The app a Composio step sends through, by its slug's first word, as
 // Composio names its toolkits: GMAIL_SEND_EMAIL is gmail. "" for a call that

@@ -1,6 +1,6 @@
 module tests.protocol.background
 
-// Background mode (PLAN.md, "Background mode"): an agent that's never busy.
+// Background mode (docs/agents.md, "Background mode"): an agent that's never busy.
 // The lead answers a quick question at once while a long job runs in a worker
 // it started, and the job's result comes as one plain message. A worker asks
 // and is answered, its risky step asks the person naming it, a lead's turn

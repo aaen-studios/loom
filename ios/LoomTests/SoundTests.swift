@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// The sound prefs as the phone keeps them and hands them to the core (PLAN.md, "Sounds"),
+/// The sound prefs as the phone keeps them and hands them to the core (docs/notifications.md, "Sounds"),
 /// and the sounds it carries.
 @Suite struct SoundTests {
     @Test func theDefaultsAreTheCards() {

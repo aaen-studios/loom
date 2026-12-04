@@ -1,6 +1,6 @@
 module tests.protocol.step_lines
 
-// Each step's own line (PLAN.md, "Steps in plain words"): a tool call's step is
+// Each step's own line (docs/acp.md, "Steps in plain words"): a tool call's step is
 // the line the agent wrote for it, from the call's title, the tool's own
 // description (Claude's for a shell command) or the `doing` loom's own tools
 // take, with the kind of step it is for its icon; and the words loom makes from

@@ -1,6 +1,6 @@
 module shared.emoji
 
-// Emoji (PLAN.md, "Emoji"): the built-in set, shortcodes, and the person's own.
+// Emoji (docs/chat.md, "Emoji"): the built-in set, shortcodes, and the person's own.
 //
 // The built-in set is the standard Unicode emoji, from shared/emoji/emoji.tsv,
 // which scripts/emoji.calx makes from Unicode's emoji-test.txt, CLDR's English

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// Usage counts (PLAN.md, "Usage counts"), as desktop/src/model/counts.rs keeps them: the
+/// Usage counts (docs/updates.md, "Usage counts"), as desktop/src/model/counts.rs keeps them: the
 /// owner is asked until they answer, on any device, and What's sent shows the bytes the
 /// instance kept.
 @MainActor

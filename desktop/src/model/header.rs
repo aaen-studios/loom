@@ -1,4 +1,4 @@
-//! How the chat's header fits its width (PLAN.md, "Design"): in a narrow window
+//! How the chat's header fits its width (docs/design.md, "Design"): in a narrow window
 //! its chips give up what they can, one step at a time in a fixed order, before anything
 //! in it reaches the window's buttons. Once every step is taken, the head's name
 //! shortens to a few letters, then the permission's words, and a permission chip whose

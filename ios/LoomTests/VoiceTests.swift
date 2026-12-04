@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Loom
 
-/// Settings › Voice, the voice_setup card and dictation's words in the composer (PLAN.md,
+/// Settings › Voice, the voice_setup card and dictation's words in the composer (docs/voice.md,
 /// "Voice"), as the phone reads what the instance and the core say.
 @MainActor
 @Suite struct VoiceTests {

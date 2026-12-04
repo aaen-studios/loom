@@ -1,6 +1,6 @@
 module tests.protocol.quiet
 
-// Routines run quietly (PLAN.md, "Routines"). A run's prompt is never a
+// Routines run quietly (docs/routines.md, "Routines"). A run's prompt is never a
 // message in the chat, and neither is its agent's answer: with nothing posted,
 // nothing reaches the chat and no one is notified, and the run ends quiet.
 // What the agent posts with routine_post is its message in the chat, and a

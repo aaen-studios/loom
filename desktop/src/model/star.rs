@@ -1,4 +1,4 @@
-//! The star card (PLAN.md, "Asking for a star"): once the person has used loom's desktop
+//! The star card (docs/updates.md, "Asking for a star"): once the person has used loom's desktop
 //! app on three days, the instance says it's due (`welcome`'s `star`, or a `star` frame),
 //! and the card comes up at the foot of the sidebar the next time the app is quiet. The
 //! instance decides when it's due and keeps how it was answered, on every device of the

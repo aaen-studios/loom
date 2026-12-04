@@ -1,6 +1,6 @@
 module tests.protocol.views_logic
 
-// Views with logic (PLAN.md, "Weft"; docs/weft-spec.md, "Logic"): with Weft
+// Views with logic (docs/weft.md, "Weft"; docs/weft-spec.md, "Logic"): with Weft
 // on, a view whose content is a <script> is drawn by a Worker of its own in
 // the instance's Deno, which it fetches the first time. The calculator and
 // the game from the gallery change with view.event; pixel art paints with a

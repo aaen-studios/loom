@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// The next message a chat's program suggests (PLAN.md, "A suggested next message"), as
+/// The next message a chat's program suggests (docs/chat.md, "A suggested next message"), as
 /// desktop/src/model.rs has it.
 @MainActor
 @Suite struct SuggestionTests {

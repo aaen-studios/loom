@@ -20,7 +20,7 @@ import std.tar.{Tar}
 import std.zip.{Zip}
 
 const PIN: str = ".calx-version"
-// The Calx loom gives its agents, pinned to the same one (PLAN.md, "Calx for agents").
+// The Calx loom gives its agents, pinned to the same one (docs/agents-that-do-things.md, "Calx for agents").
 const KIT: str = "server/calx_kit.calx"
 const UPSTREAM: str = "ellipog/calx"
 // Each system a Calx release is built for, and its archive's extension.

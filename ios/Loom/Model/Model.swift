@@ -38,7 +38,7 @@ struct Agent: Identifiable, Equatable, Sendable {
     var options: [ConfigOption] = []
     var config: [String: String] = [:]
     /// Whether it's secluded: cut off from what the person's other agents share, and they
-    /// from it (PLAN.md, "Secluded agents"). A lock marks it in the list.
+    /// from it (docs/agents.md, "Secluded agents"). A lock marks it in the list.
     var isPrivate = false
     /// Whether it runs in a sandbox, as every member's agent does.
     var isolated = false
@@ -85,11 +85,11 @@ struct Conversation: Equatable, Sendable {
     /// chat, never the chat.
     var madeBy: String?
     var title = ""
-    /// For a group chat, its room (PLAN.md, "Group chats"). Never an agent's chat.
+    /// For a group chat, its room (docs/chat.md, "Group chats"). Never an agent's chat.
     var room: Room?
     /// How full its session's context is, once its program has said.
     var context: ContextFill?
-    /// The next message its program suggests, or "" for none (PLAN.md, "A suggested next
+    /// The next message its program suggests, or "" for none (docs/chat.md, "A suggested next
     /// message").
     var suggestion = ""
     /// Where side questions about the agent's chat are asked.
@@ -136,7 +136,7 @@ struct Conversation: Equatable, Sendable {
     }
 }
 
-/// How full a chat's session context is, as its agent program last said (PLAN.md, "One
+/// How full a chat's session context is, as its agent program last said (docs/acp.md, "One
 /// endless chat"), as desktop/src/model.rs has it. Its program says only how many tokens
 /// are in it of its window, not what they are.
 struct ContextFill: Equatable, Sendable {
@@ -152,7 +152,7 @@ struct ContextFill: Equatable, Sendable {
     /// the last 24 hours. 0 for not known.
     var turn = 0
     var day = 0
-    /// What fills it, as loom counted each turn (PLAN.md, "One endless chat"): nil before
+    /// What fills it, as loom counted each turn (docs/acp.md, "One endless chat"): nil before
     /// a turn of its session was counted.
     var parts: Parts?
 
@@ -364,7 +364,7 @@ struct FileRef: Equatable, Sendable {
     }
 
     /// Whether it's a page an agent made (html_render), which the chat shows by its
-    /// picture (PLAN.md, "Pages in the chat").
+    /// picture (docs/agents-that-do-things.md, "Pages in the chat").
     var isPage: Bool {
         mime.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) } == "text/html"
     }
@@ -405,7 +405,7 @@ struct CardItem: Equatable, Sendable {
     var done = false
 }
 
-/// A card in a reply (PLAN.md, "Cards in the chat"): an agent's `show_card` (`choices`,
+/// A card in a reply (docs/agents-that-do-things.md, "Cards in the chat"): an agent's `show_card` (`choices`,
 /// `checklist`, `table`, `progress`, `facts`) or loom's own `sign_in` and `mcp_add`, with
 /// the fields its type has.
 struct Card: Equatable, Sendable {
@@ -495,7 +495,7 @@ struct Card: Equatable, Sendable {
     /// `sending` and `error` its answer's.
     var shopInstall: ShopInstallCard?
     var shopPublish: ShopPublishCard?
-    /// For choices, the answer the card keeps once the person has answered (PLAN.md, "An
+    /// For choices, the answer the card keeps once the person has answered (docs/agents-that-do-things.md, "An
     /// answer stays on its card"): the option they picked, or their own words; `sending`
     /// while it's on its way. For choices and forms, when they answered, in ms.
     var chosen: Int?
@@ -681,7 +681,7 @@ struct Block: Equatable, Sendable {
     }
 }
 
-/// How a page or a file the agent placed sits among its words (PLAN.md, "Where things go
+/// How a page or a file the agent placed sits among its words (docs/agents-that-do-things.md, "Where things go
 /// in a reply"): across the reply, outside them; inside their bubble; or beside them,
 /// which on a phone is over them.
 enum Fit: String, Equatable, Sendable {
@@ -760,7 +760,7 @@ struct FormMissing: Error, Equatable {
     var label: String
 }
 
-/// How long Allow on a risky question is held before it allows (PLAN.md, "Permissions"),
+/// How long Allow on a risky question is held before it allows (docs/acp.md, "Permissions"),
 /// as the desktop's `HOLD`.
 let holdTime: TimeInterval = 1.2
 
@@ -783,7 +783,7 @@ enum Came: Equatable, Sendable {
     case live
 }
 
-/// Whether a long message is cut after about ten lines, with Show more (PLAN.md, "Long
+/// Whether a long message is cut after about ten lines, with Show more (docs/chat.md, "Long
 /// messages and tables"), as desktop/src/model.rs's `folds`. One that was there and read
 /// when its chat opened is; one that came while it's open, or that came while the person
 /// was away and isn't read yet, shows whole. `flipped` is whether the person folded or
@@ -817,14 +817,14 @@ struct Message: Identifiable, Equatable, Sendable {
     var named: [NamedFile] = []
     /// For a person's message that replies to another, what it replies to.
     var reply: ReplyTo?
-    /// Pinned in its conversation (PLAN.md, "Pinned messages").
+    /// Pinned in its conversation (docs/chat.md, "Pinned messages").
     var pinned = false
     /// For a reply in a group chat, its agent and how it came to it.
     var routed: Routed?
-    /// Deleted (PLAN.md, "Deleting a message"): a mark in its place, with no blocks.
+    /// Deleted (docs/chat.md, "Deleting a message"): a mark in its place, with no blocks.
     var deleted = false
     /// The Acta cards it names that the instance has looked up, by id, and those made
-    /// from it, in the order they were (PLAN.md, "Cards in messages").
+    /// from it, in the order they were (docs/chat.md, "Cards in messages").
     var cards: [String: ActaCard] = [:]
     var made: [String] = []
     /// The T3 threads it names or started, in the order its words link them (T3.swift).
@@ -832,7 +832,7 @@ struct Message: Identifiable, Equatable, Sendable {
     /// How it came to the open chat, for whether a long one is cut (`Model.shown`).
     var came = Came.before
     /// For a person's message, whether it's their answer to a card or a view in the reply
-    /// before it, which that card shows in place of a bubble (PLAN.md, "An answer stays
+    /// before it, which that card shows in place of a bubble (docs/agents-that-do-things.md, "An answer stays
     /// on its card").
     var answers = false
 
@@ -865,7 +865,7 @@ struct Pin: Identifiable, Equatable, Sendable {
     var id: String { message.id }
 }
 
-/// What a person's message replies to (PLAN.md, "Replying to a message"), as the instance
+/// What a person's message replies to (docs/chat.md, "Replying to a message"), as the instance
 /// keeps it with the message, and as the composer's bar shows it while it's written:
 /// desktop/src/model.rs's `ReplyTo`.
 struct ReplyTo: Equatable, Sendable {
@@ -941,7 +941,7 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// One of a reply's sources (PLAN.md, "Links and sources").
+/// One of a reply's sources (docs/chat.md, "Links and sources").
 struct Source: Equatable, Sendable {
     var url: String
     /// As the reply wrote it, maybe empty.
@@ -1057,7 +1057,7 @@ private func titledLine(_ line: String, _ links: [String: PageLink]) -> String {
     return out
 }
 
-// MARK: Mentions (PLAN.md, "Mentions")
+// MARK: Mentions (docs/chat.md, "Mentions")
 
 /// Where a link in a message's words goes, as desktop/src/model.rs's `line_links` tells
 /// them apart.
@@ -1128,7 +1128,7 @@ func linkFiles(_ text: String, _ files: [FileRef]) -> String {
 
 /// A file a reply names in code that's in its agent's folder or the shared one: its path as
 /// the reply wrote it, its name, and for a picture, its thumbnail, kept as the person's
-/// file once the instance has made it, which the reply shows (PLAN.md, "Mentions").
+/// file once the instance has made it, which the reply shows (docs/chat.md, "Mentions").
 struct NamedFile: Equatable, Sendable {
     var path: String
     var name: String
@@ -1309,7 +1309,7 @@ struct Inline: Equatable, Sendable {
     var icons: [String: String] = [:]
     /// The agents it mentions that are still there, by id.
     var agents: [String: Agent] = [:]
-    /// The pictures of the person's own emoji it has, by id, once fetched (PLAN.md, "Emoji").
+    /// The pictures of the person's own emoji it has, by id, once fetched (docs/chat.md, "Emoji").
     var emoji: [String: String] = [:]
     /// The Acta cards it names, by id, which its words show as pills (Acta.swift).
     var cards: [String: ActaCard] = [:]
@@ -1443,7 +1443,7 @@ enum Part: Equatable, Sendable {
     }
 }
 
-/// How a reply reads, as a chat does (PLAN.md, "Words in order, steps folded"), as
+/// How a reply reads, as a chat does (docs/design.md, "Words in order, steps folded"), as
 /// desktop/src/model.rs's `parts` lays it out with every step shown. Once its turn is
 /// done, its words are the answer, wherever they came, in the order they came: each run
 /// of steps between them (its thoughts and tool calls) folds under a line of its own,
@@ -1537,7 +1537,7 @@ private func asks(_ text: String) -> Bool {
 /// next to each other as one run, and two or more pictures next to each other as one
 /// fan. Words with pages or files placed `inside` them are one bubble holding them all,
 /// and one placed `beside` words goes with those after it, or else those before it, as
-/// desktop/src/model.rs's `lay_out` (PLAN.md, "Where things go in a reply").
+/// desktop/src/model.rs's `lay_out` (docs/agents-that-do-things.md, "Where things go in a reply").
 private func layOut(_ m: Message, _ shown: [Int]) -> [Part] {
     func fit(_ i: Int) -> Fit { m.blocks[i].file == nil && m.blocks[i].view == nil ? .across : m.blocks[i].fit }
     func picture(_ i: Int) -> Bool { fit(i) == .across && m.blocks[i].file?.isImage == true }
@@ -1615,7 +1615,7 @@ func fileParts(_ m: Message) -> [Part] {
 }
 
 /// Where a picture behind the first sits in a fan, at rest, as desktop/src/app.rs's
-/// `FanCard` (PLAN.md, "Pictures"): its picture's place among them, how far its middle is
+/// `FanCard` (docs/weft.md, "Pictures"): its picture's place among them, how far its middle is
 /// to the side of the first's, as a share of the card's width, its tilt in degrees and
 /// its size. The phone has no pointer, so its fan never opens further.
 struct FanCard: Equatable, Sendable {
@@ -1940,7 +1940,7 @@ struct Run: Equatable, Sendable {
 }
 
 /// A routine's prompt that an instance kept in the chat before routines ran quietly
-/// (PLAN.md, "Routines"): stored, but not shown.
+/// (docs/routines.md, "Routines"): stored, but not shown.
 /// Now, in Unix ms, as the instance's times are.
 func nowMs() -> Int { Int(Date.now.timeIntervalSince1970 * 1000) }
 
@@ -2010,15 +2010,15 @@ enum PlusSub: Sendable {
 /// One row of the composer's + menu.
 enum PlusRow: Equatable, Sendable {
     case attach
-    /// The emoji picker (PLAN.md, "Emoji").
+    /// The emoji picker (docs/chat.md, "Emoji").
     case emoji
     case open(PlusSub)
     case file(RecentFile)
     case skill(PlusSkill)
     case routine(PlusRoutine)
-    /// A board of the person's Acta, with Acta connected (PLAN.md, "Acta beside the chat").
+    /// A board of the person's Acta, with Acta connected (docs/integrations.md, "Acta beside the chat").
     case boards
-    /// The sheet that starts a T3 thread, with T3 connected (PLAN.md, "T3 threads").
+    /// The sheet that starts a T3 thread, with T3 connected (docs/integrations.md, "T3 threads").
     case startT3
 }
 
@@ -2148,7 +2148,7 @@ final class Model {
     var jumpTo: String?
     /// The shown chat's pinned messages, the newest pin first, as far as they've been
     /// loaded; how many it has; whether there are more, and more are being asked for; the
-    /// chat they're of; and whether they're to be asked for again (PLAN.md, "Pinned
+    /// chat they're of; and whether they're to be asked for again (docs/chat.md, "Pinned
     /// messages", desktop/src/model.rs's `pins`).
     var pins: [Pin] = []
     var pinsCount = 0
@@ -2201,12 +2201,12 @@ final class Model {
     /// The person's default picks for each program's options (`defaults.get`'s `config`),
     /// for a routine's model and effort.
     var defaultPicks: JSON = .null
-    /// What a new topic in a long chat does (PLAN.md, "One endless chat"): `ask`, `fresh`
+    /// What a new topic in a long chat does (docs/acp.md, "One endless chat"): `ask`, `fresh`
     /// or `keep`, as the person's defaults say.
     var newTopic = "fresh"
     /// Whether agents' programs suggest the person's next message (`defaults.get`'s
     /// `suggest`), and the suggestion set aside in each conversation, which stays aside
-    /// until another comes (PLAN.md, "A suggested next message").
+    /// until another comes (docs/chat.md, "A suggested next message").
     var suggestDefault = false
     var suggestionsAside: [String: String] = [:]
     /// The open routine's runs, newest first, and which routine they're for; and when the
@@ -2231,7 +2231,7 @@ final class Model {
     var routineCardDetails: Set<String> = []
     var routineCardTests: [String: RoutineTest] = [:]
     var recentFiles: [RecentFile] = []
-    /// The person's own emoji, the suggestion row and the picker (PLAN.md, "Emoji").
+    /// The person's own emoji, the suggestion row and the picker (docs/chat.md, "Emoji").
     let emoji = Emojis()
     /// Acta's cards, their sheets and boards (Acta.swift), T3's threads and their start
     /// sheet (T3.swift), and Spools (Spools.swift).
@@ -2528,7 +2528,7 @@ final class Model {
 
     /// The selected chat's messages, with the replies still being written at the end.
     var shown: [Message] {
-        // A person's answer to a card or a view shows on that card (PLAN.md, "An answer
+        // A person's answer to a card or a view shows on that card (docs/agents-that-do-things.md, "An answer
         // stays on its card").
         var out = messages.filter { !$0.answers }
         let conversation = self.conversation
@@ -3621,7 +3621,7 @@ final class Model {
         return .object(frame)
     }
 
-    // MARK: Replying to a message (PLAN.md, "Replying to a message")
+    // MARK: Replying to a message (docs/chat.md, "Replying to a message")
 
     /// Starts a reply to the chat's message `message`: to the part `quote` when one was
     /// selected, asking about it with `ask`.
@@ -3636,7 +3636,7 @@ final class Model {
         return r
     }
 
-    // MARK: Pinned messages (PLAN.md, "Pinned messages")
+    // MARK: Pinned messages (docs/chat.md, "Pinned messages")
 
     /// How many pins the Pinned sheet asks for at a time.
     static let pinsPage = 30
@@ -3787,7 +3787,7 @@ final class Model {
         let starting = matching.filter { $0.name.lowercased().hasPrefix(q) }
         let rest = matching.filter { !$0.name.lowercased().hasPrefix(q) }
         var out: [Pick] = []
-        // In a group chat, @everyone first: every member answers (PLAN.md, "The router").
+        // In a group chat, @everyone first: every member answers (docs/chat.md, "The router").
         if let members, ["everyone", "alle", "all"].contains(where: { $0.hasPrefix(q) }) {
             out.append(.everyone(count: members.count))
         }
@@ -3818,7 +3818,7 @@ final class Model {
         return (String(text.prefix(at)) + mention.words + " ", mention)
     }
 
-    // MARK: The composer's + menu (PLAN.md, "The composer's + menu")
+    // MARK: The composer's + menu (docs/chat.md, "The composer's + menu")
 
     /// Asks for what the + menu lists: the person's skills, their routines, and the files
     /// sent lately in their chats.
@@ -3891,7 +3891,7 @@ final class Model {
         return true
     }
 
-    /// Deletes a message for every device, leaving a mark in its place (PLAN.md,
+    /// Deletes a message for every device, leaving a mark in its place (docs/chat.md,
     /// "Deleting a message"). The mark comes back with `message.updated`.
     func deleteMessage(_ message: String) -> JSON {
         ["t": "cmd", "id": JSON(id("app.unsay")), "name": "message.delete", "args": ["message": JSON(message)]]
@@ -4071,7 +4071,7 @@ final class Model {
 
     /// An answer picked on an agent's choices card, or a reply action in a view (`about`:
     /// the reply's `message`, and its `card`, or its `view` and the `node` pressed). It
-    /// goes as the person's answer, which the card keeps (PLAN.md, "An answer stays on its
+    /// goes as the person's answer, which the card keeps (docs/agents-that-do-things.md, "An answer stays on its
     /// card"); with no `about`, as a message of their own.
     func choose(_ answer: String, about: JSON = .null) -> JSON? {
         guard let agent = selected else { return nil }
@@ -4201,7 +4201,7 @@ final class Model {
     }
 
     /// Asks the instance where to sign in to the person's MCP server `server`, with the
-    /// browser coming back to `redirect` (PLAN.md, "Signing in to MCP servers"). Its card
+    /// browser coming back to `redirect` (docs/acp.md, "Signing in to MCP servers"). Its card
     /// says Signing in… until the sign-in ends; the page comes as `toSignIn`.
     func signIn(_ server: String, redirect: String) -> JSON? {
         guard mcpSigning.insert(server).inserted else { return nil }
@@ -4221,7 +4221,7 @@ final class Model {
         mcpSignInErrors[server] = error
     }
 
-    // MARK: The agent list's folders (PLAN.md, "The sidebar")
+    // MARK: The agent list's folders (docs/chat.md, "The sidebar")
 
     /// Hides an agent, or shows it again.
     func hideAgent(_ agent: String, _ hidden: Bool) -> JSON {
@@ -4236,7 +4236,7 @@ final class Model {
     /// Why an agent can't be made secluded on this instance (LOO-462).
     static let privateNotHere = "This computer can't keep an agent to its own folder yet."
 
-    /// Makes an agent private, or normal again (PLAN.md, "Secluded agents"). Made
+    /// Makes an agent private, or normal again (docs/agents.md, "Secluded agents"). Made
     /// private, the instance runs it in a sandbox of its own (LOO-462). It refuses one
     /// in a group chat, or where nothing keeps it to its own folder, and says why.
     func makePrivate(_ agent: String, _ on: Bool) -> JSON {
@@ -4283,7 +4283,7 @@ final class Model {
         return ["t": "cmd", "id": JSON(id("app.fresh")), "name": "conversation.create", "args": ["agent": JSON(agent)]]
     }
 
-    // MARK: The context of the chat's session (PLAN.md, "One endless chat")
+    // MARK: The context of the chat's session (docs/acp.md, "One endless chat")
 
     /// How full the open chat's session context is, once its program has said. In a
     /// group chat, the session of the member that answered last.
@@ -4293,7 +4293,7 @@ final class Model {
     }
 
     /// The next message the open chat's program suggests, unless the person set it aside
-    /// (PLAN.md, "A suggested next message").
+    /// (docs/chat.md, "A suggested next message").
     var suggestion: String? {
         guard let chat = conversation,
               let words = conversations.first(where: { $0.id == chat })?.suggestion,

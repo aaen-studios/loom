@@ -1,6 +1,6 @@
 import Foundation
 
-// A lead's workers on the phone (PLAN.md, "Background mode"), as desktop/src/model.rs
+// A lead's workers on the phone (docs/agents.md, "Background mode"), as desktop/src/model.rs
 // works them out: each agent's, from `worker.list` and `worker.updated`; those at work
 // for the chat open, for "Working on N things"; a worker's newest steps (`worker.peek`);
 // and stopping one or all.

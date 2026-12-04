@@ -1,6 +1,6 @@
 module tests.protocol.prune
 
-// Old rows go (PLAN.md, "Storage"): finished runs, the client ids of sent
+// Old rows go (docs/architecture.md, "Storage"): finished runs, the client ids of sent
 // messages and the tokens turns used, once they're older than the events'
 // age and 35 days, a run still going never. The instance runs with
 // --test-keep-events 3, so it looks every 200 ms; the test dates rows back

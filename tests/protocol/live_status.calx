@@ -1,6 +1,6 @@
 module tests.protocol.live_status
 
-// A live status dashboard (PLAN.md, "Live views"; LOO-615's acceptance test):
+// A live status dashboard (docs/weft.md, "Live views"; LOO-615's acceptance test):
 // Casper shows Calcite's Phase 6 as a view with four stats, two step lists and
 // two bar charts, live, whose script reads the phase's cards from Acta and
 // its thread from T3 every 5 minutes until the person's next message. Cards

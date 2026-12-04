@@ -1,6 +1,6 @@
 module tests.protocol.star
 
-// The star card (PLAN.md, "Asking for a star"): the person signs in on a Windows PC,
+// The star card (docs/updates.md, "Asking for a star"): the person signs in on a Windows PC,
 // a Mac, an iPhone and the command line. Only the desktop apps' days of use count, each
 // day once, and on the third the card is due on both desktop apps and on nothing else.
 // Shown on the PC, it's up there and opens nowhere else, still after a restart; Not now

@@ -1,7 +1,7 @@
 module shared.release
 
 // What the desktop app's updater and `loom update` both check of a release
-// (PLAN.md, "Updates and versions"): the manifest's signature, and whether its
+// (docs/updates.md, "Updates and versions"): the manifest's signature, and whether its
 // version is newer. scripts/release.calx makes and signs them.
 import std.bytes
 import std.crypto.{Ed25519PublicKey}

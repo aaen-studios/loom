@@ -1,6 +1,6 @@
 module tests.protocol.room_backup
 
-// A backup brain in a group chat (PLAN.md, "A backup brain" and "Group chats"):
+// A backup brain in a group chat (docs/agents-that-do-things.md, "A backup brain" and "Group chats"):
 // a member whose program runs out of usage goes on there on its backup, and
 // stays on it, while the other members answer on their own programs; loom's
 // `member_backup` card under that reply moves it back, and says so once it's

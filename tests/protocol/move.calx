@@ -1,6 +1,6 @@
 module tests.protocol.move
 
-// Moving an instance (PLAN.md, "Moving an instance"): the new place runs
+// Moving an instance (docs/moving.md, "Moving an instance"): the new place runs
 // `loom receive`, which prints a one-time move code, and the owner sends
 // `instance.move` with the new place's address and the code. Only the owner
 // moves it, and an agent asks first. A wrong code moves nothing. Once moved,

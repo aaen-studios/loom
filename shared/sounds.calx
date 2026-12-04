@@ -1,6 +1,6 @@
 module shared.sounds
 
-// loom's sounds (PLAN.md, "Sounds"): which cue an event gets, and whether it plays,
+// loom's sounds (docs/notifications.md, "Sounds"): which cue an event gets, and whether it plays,
 // given a device's sound prefs, the agent's mute, the chat in front, quiet hours and
 // the time. The core asks it for each live event and each of the app's own actions,
 // and the instance for each push, so every device and push decide the same way. The

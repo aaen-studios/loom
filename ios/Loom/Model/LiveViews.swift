@@ -1,6 +1,6 @@
 import Foundation
 
-// Live views on the phone (protocol.md, "Live views"; PLAN.md, "Live views"): a view kept
+// Live views on the phone (protocol.md, "Live views"; docs/weft.md, "Live views"): a view kept
 // up to date for a while by a script, its agent or events, which the instance runs. The
 // app draws its badge, the line under it, where it shows (in its message, following the
 // chat at its end, or pinned under the chat's header), and the list beside the routines,

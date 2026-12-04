@@ -1,5 +1,5 @@
 // Whether an agent's page keeps a wheel turned over `target`, `up` or down, rather than
-// passing it on to the chat it sits in (PLAN.md, "Pages in the chat"). The desktop's web
+// passing it on to the chat it sits in (docs/agents-that-do-things.md, "Pages in the chat"). The desktop's web
 // view for a page puts this in it (desktop/src/panel.rs) and passes on every wheel it
 // doesn't keep.
 //

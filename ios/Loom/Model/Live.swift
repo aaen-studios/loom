@@ -1,6 +1,6 @@
 import Foundation
 
-// Live mode on the phone (PLAN.md, "Live mode"): talking with an agent, in place of its
+// Live mode on the phone (docs/voice.md, "Live mode"): talking with an agent, in place of its
 // chat. The core hears the turns, sends them, has the reply spoken and says how it stands
 // (`core.live`, core/live.calx); the phone records the mic, plays each piece it's told to,
 // and draws the thread, the words and the buttons from what it said.

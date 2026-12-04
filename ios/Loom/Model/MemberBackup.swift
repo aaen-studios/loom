@@ -1,7 +1,7 @@
 import Foundation
 
 // Loom's card under a reply where a group chat member went on on its backup program
-// (PLAN.md, "A backup brain"), as desktop/src/model/member_backup.rs works it out. While
+// (docs/agents-that-do-things.md, "A backup brain"), as desktop/src/model/member_backup.rs works it out. While
 // the member is there, its thread and name, that it's on its backup in this group chat
 // now, and Move back (`conversation.move` with the group chat, the member as `agent` and
 // the program it was on). Once the member is moved, from the card or any other way, or

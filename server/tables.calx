@@ -1,6 +1,6 @@
 module server.tables
 
-// Shared tables (PLAN.md, "Shared tables"): what a table's name and a row's
+// Shared tables (docs/agents-that-do-things.md, "Shared tables"): what a table's name and a row's
 // fields may be, a row as it's written, and a query as table.rows takes it.
 // The instance does the rest, with the store.
 import std.json.{Json}

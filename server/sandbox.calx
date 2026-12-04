@@ -1,7 +1,7 @@
 module server.sandbox
 
 // Where the agents of everyone but the owner run, and the owner's that are
-// isolated (PLAN.md, "Sandboxes"): a container for each person, in rootless
+// isolated (docs/accounts.md, "Sandboxes"): a container for each person, in rootless
 // Podman or Docker, which sees their own folder, `sandboxes/<user>` in the data
 // folder, and the instance's downloaded agent programs, `acp/`, read-only, and
 // nothing else of the instance's. Both are mounted at the same paths as outside,
@@ -30,7 +30,7 @@ module server.sandbox
 // A secluded agent has a container of its own too, `loom-<user>-<agent>`, which
 // sees only that agent's own folder, `sandboxes/<user>.private/<agent>`, and
 // `acp/`: none of its person's folder, so neither it nor their other agents
-// reach the other's files (PLAN.md, "Secluded agents"). Its network is the
+// reach the other's files (docs/agents.md, "Secluded agents"). Its network is the
 // person's sandbox's, or none but its egress, as any agent's is.
 //
 // Each has at most 2 GB of memory, two CPUs and 512 processes, and its own
@@ -124,7 +124,7 @@ pub struct Sandboxes {
 }
 
 // Which sandbox an agent runs in: its person's, or one of its own, for an
-// agent closed to the network or a private one (PLAN.md, "Secluded agents").
+// agent closed to the network or a private one (docs/agents.md, "Secluded agents").
 pub struct Place {
     pub user: String
     pub agent: String    // the agent whose own sandbox it is, or "" for the person's
@@ -1166,7 +1166,7 @@ impl Sandboxes {
 
     // Moves what an agent's folder holds from `from`, which `out`'s sandbox sees, to `to`,
     // which `into`'s sees: as an agent made secluded goes from its person's folder to its
-    // own, and back (PLAN.md, "Secluded agents"). The instance touches neither folder
+    // own, and back (docs/agents.md, "Secluded agents"). The instance touches neither folder
     // itself, since the sandboxes can put links in them: tar in `out` reads the old one
     // without following a link at its path or in it, the instance passes on only its
     // folders and regular files (`only_files`), and tar in `into` writes them, so nothing

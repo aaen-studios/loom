@@ -89,7 +89,7 @@ final class CalxCore: CoreLink, @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
 
-    /// The Calx runtime starts once a process (PLAN.md, "The core's C boundary").
+    /// The Calx runtime starts once a process (docs/architecture.md, "The core's C boundary").
     private static let runtime: Void = calx_init()
 
     init(config: JSON, inbox: Inbox) {

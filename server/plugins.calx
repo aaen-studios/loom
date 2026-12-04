@@ -1,6 +1,6 @@
 module server.plugins
 
-// Plugins (PLAN.md, "Plugins"): a plugin is text files, one of them
+// Plugins (docs/plugins.md, "Plugins"): a plugin is text files, one of them
 // `plugin.toml`, its manifest. It gives the plugin's name and version, and
 // what it has and asks for:
 //
@@ -38,7 +38,7 @@ pub const MOST_BYTES: usize = 2000000
 const NEVER: [str; 47] = ["mcp.test", "mcp.sign_in", "mcp.signed_in", "mcp.sign_out", "password.set", "link.answer", "plugin.put", "plugin.allow", "plugin.delete", "plugin.cmd", "plugin.message", "instance.move", "instance.update", "instance.updates", "instance.space", "instance.phones", "invite.create", "invite.delete", "user.role", "user.computers", "user.remove", "account.delete", "password.reset", "link.create", "push.register", "push.unregister", "device.revoke", "device.rename", "secret.list", "secret.put", "secret.delete", "mcp.put", "acp.install", "acp.remove", "acp.settings", "acp.share", "acp.members", "acp.login", "acp.sign_in", "acp.sign_in_code", "acp.sign_in_stop", "acp.check", "acp.api_key", "instance.relay", "instance.counts", "import.scan", "import.run"]
 
 // Whether a panel never gets `command`: one of NEVER, or any of the person's
-// secrets' commands (PLAN.md, "Secrets").
+// secrets' commands (docs/agents-that-do-things.md, "Secrets").
 fn never_for_panel(command: String) -> bool {
     if command.starts_with("secret.") { return true }
     for never in NEVER {

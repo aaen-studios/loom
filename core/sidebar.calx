@@ -1,6 +1,6 @@
 module core.sidebar
 
-// How the sidebar groups the person's agents and group chats (PLAN.md, "The
+// How the sidebar groups the person's agents and group chats (docs/chat.md, "The
 // sidebar"), so the desktop and the phone show the same. `arrange` takes the
 // group chats, the agents and the folders as the cache keeps them, and the
 // agents waiting on the person, and gives the sections in order:

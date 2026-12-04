@@ -1,6 +1,6 @@
 module tests.protocol.counts
 
-// Usage counts (PLAN.md, "Usage counts"; protocol.md, "Usage counts"), against a
+// Usage counts (docs/updates.md, "Usage counts"; protocol.md, "Usage counts"), against a
 // fake of loom.rip (tests/fake_counts): the owner is asked until they answer, and
 // only they answer; nothing is sent while it's unanswered or off; saying yes starts
 // with today; once the UTC day has turned, the day before's report goes once, as

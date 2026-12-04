@@ -1,6 +1,6 @@
 module core.sherpa
 
-// sherpa-onnx's C API, which runs the voice models on this device (PLAN.md, "Voice",
+// sherpa-onnx's C API, which runs the voice models on this device (docs/voice.md, "Voice",
 // "On the device"), opened from the library core/models.calx downloaded (std.c), and
 // run on a thread of its own, so the core's loop goes on while a model loads, writes or
 // speaks. The core sends it jobs and hears what came of them, and the thread wakes the

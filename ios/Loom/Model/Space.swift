@@ -1,6 +1,6 @@
 import Foundation
 
-// Free up space (PLAN.md, "Room on the disk"), as desktop/src/model.rs keeps it: the
+// Free up space (docs/updates.md, "Room on the disk"), as desktop/src/model.rs keeps it: the
 // core's `space` asks the instance which of its container images loom no longer needs,
 // and how full its disk is (`core.space`), and with `free` removes them. The phone has
 // no downloaded updates of its own, so it lists only the server's.

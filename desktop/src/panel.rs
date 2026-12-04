@@ -1,4 +1,4 @@
-//! Panels (PLAN.md, "The panel sandbox"): a plugin's small web app, in a web view
+//! Panels (docs/plugins.md, "The panel sandbox"): a plugin's small web app, in a web view
 //! of its own laid over the window. A panel is code an agent wrote, or someone
 //! else did, so it's walled off: it loads from a scheme and origin of its own,
 //! reaches no network, keeps nothing in the web view, and talks to the app only

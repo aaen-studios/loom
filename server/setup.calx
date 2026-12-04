@@ -1,7 +1,7 @@
 module server.setup
 
 // `loom install`: sets loom up on a Linux server, as root, once the install
-// script has put this program on it (PLAN.md, "Agents can do anything the
+// script has put this program on it (docs/agents.md, "Agents can do anything the
 // app can"). It makes the `loom` user, which has no rights beyond its own
 // folder, keeps the instance in /var/lib/loom, runs `loom serve` as that user
 // from a systemd unit, and puts Caddy in front for TLS when there's a domain,
@@ -453,7 +453,7 @@ fn browser_for_loom(steps: mut List<String>) {
     steps.push("the agents' browser lacks {left.join(", ")}: {how}")
 }
 
-/// Sets up what the Calx loom gives its agents needs here (PLAN.md, "Calx for
+/// Sets up what the Calx loom gives its agents needs here (docs/agents-that-do-things.md, "Calx for
 /// agents"): the C library's files the programs it builds link with. Calx
 /// itself comes the first time an agent or a gate runs calx. Says what it did,
 /// or what's still missing, as a step; it doesn't stop the install.

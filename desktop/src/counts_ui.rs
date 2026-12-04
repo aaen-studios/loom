@@ -1,4 +1,4 @@
-//! Usage counts (PLAN.md, "Usage counts"; render A of #600): the owner is asked once,
+//! Usage counts (docs/updates.md, "Usage counts"; render A of #600): the owner is asked once,
 //! with Yes and No as equal buttons and neither picked, as the last step of making their
 //! first agent, or, on a server set up before loom asked, in a small card at the foot of
 //! the sidebar until they answer. This server's page has the switch and See exactly

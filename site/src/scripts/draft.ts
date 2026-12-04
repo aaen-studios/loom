@@ -1,5 +1,5 @@
 // The draft card in the Flat group chat, as the desktop app's works it (desktop/src/draft_view.rs,
-// PLAN.md "Drafts"): Send waits five seconds with Undo and then says Sent with the time,
+// docs/agents-that-do-things.md "Drafts"): Send waits five seconds with Undo and then says Sent with the time,
 // Send later says when it goes, Edit makes the rows and the body editable where they are,
 // and Reject asks for a note and leaves one line. Nothing is sent anywhere.
 

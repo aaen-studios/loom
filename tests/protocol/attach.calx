@@ -1,6 +1,6 @@
 module tests.protocol.attach
 
-// Files an agent puts in its reply, and pictures a reply names (PLAN.md, "Files and
+// Files an agent puts in its reply, and pictures a reply names (docs/chat.md, "Files and
 // images" and "Mentions"): attach_files puts files from the agent's folder in its
 // reply as file blocks, kept as the person's; a file the answer names that the agent
 // made that turn, by its whole path, a file:// link or in `code`, goes in by itself,

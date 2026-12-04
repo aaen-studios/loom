@@ -1,6 +1,6 @@
 # push
 
-Calx: `loom-push`, the opt-in push relay, for instances that can't send to Apple themselves. It sends only notifications, sealed for the phone they go to, and keeps nothing but a rate-limit counter per instance key, in memory. See [PLAN.md: The push relay](../PLAN.md#the-push-relay-opt-in), and [the protocol's Push section](../protocol/protocol.md#through-the-push-relay) for what goes over the wire.
+Calx: `loom-push`, the opt-in push relay, for instances that can't send to Apple themselves. It sends only notifications, sealed for the phone they go to, and keeps nothing but a rate-limit counter per instance key, in memory. See [docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay-opt-in), and [the protocol's Push section](../protocol/protocol.md#through-the-push-relay) for what goes over the wire.
 
 ```
 loom-push key AuthKey_ABC123.p8 --key-id ABC123 --team TEAM123456 --topic no.aaenz.loom [--data DIR]

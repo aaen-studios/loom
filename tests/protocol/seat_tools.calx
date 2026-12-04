@@ -1,7 +1,7 @@
 module tests.protocol.seat_tools
 
 // A member answers in a group chat with the tools it has in its own chat
-// (PLAN.md, "Group chats", "As itself"): its seat's session there has the same
+// (docs/chat.md, "Group chats", "As itself"): its seat's session there has the same
 // MCP servers and loom tools as its own chat's session, and a server the person
 // gives it after both sessions started is in each from its next turn. In Code
 // Mode the session's loom mcp, kept as a real agent keeps it, takes the server

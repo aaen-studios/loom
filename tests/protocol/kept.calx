@@ -1,7 +1,7 @@
 module tests.protocol.kept
 
 // A long result from an MCP server that isn't loom's is cut when it comes
-// (PLAN.md, "Brief answers", #429): each of Claude Code's sessions is given
+// (docs/acp.md, "Brief answers", #429): each of Claude Code's sessions is given
 // `loom hook` as its PostToolUse hook for every MCP server's tools but loom's,
 // in its settings, and the hook answers a long result with its first part,
 // what it holds and where the whole of it is kept, in `.loom/kept` in the

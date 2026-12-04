@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// Free up space (PLAN.md, "Room on the disk"), as desktop/src/model.rs keeps it: the
+/// Free up space (docs/updates.md, "Room on the disk"), as desktop/src/model.rs keeps it: the
 /// server's disk and its old images from `core.space`, listed in two lines, and what
 /// Remove freed.
 @MainActor

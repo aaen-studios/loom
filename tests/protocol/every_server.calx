@@ -1,6 +1,6 @@
 module tests.protocol.every_server
 
-// Every agent has every server (PLAN.md, "Every agent has every server"): a
+// Every agent has every server (docs/acp.md, "Every agent has every server"): a
 // server the person adds goes to each of their agents but the secluded, and a
 // new agent starts with every one. mcp.agents with `everyone` false keeps one
 // to the agents picked, which new agents then start without, and `everyone`

@@ -1,5 +1,5 @@
 //! The system's own check that it's the person, before a secret's value shows on the
-//! Secrets page or goes out in an export (PLAN.md, "Secrets"): Windows Hello on Windows,
+//! Secrets page or goes out in an export (docs/agents-that-do-things.md, "Secrets"): Windows Hello on Windows,
 //! and Touch ID, or the Mac's password, on a Mac. It waits for the person's answer, so
 //! the app runs it off its own thread.
 

@@ -1,6 +1,6 @@
 module push.main
 
-// `loom-push`, the opt-in push relay (PLAN.md, "The push relay"): it only sends
+// `loom-push`, the opt-in push relay (docs/architecture.md, "The push relay"): it only sends
 // notifications, for instances whose owners have no APNs key of their own.
 //
 //     loom-push serve [--data DIR] [--port N] [--host ADDR] [--per-hour N]

@@ -1,4 +1,4 @@
-//! The settings popup's size and shape on screen (PLAN.md, "The settings popup"), as
+//! The settings popup's size and shape on screen (docs/design.md, "The settings popup"), as
 //! `model::popup` works them out: the corner that resizes it, and list pages, each a
 //! list down the left and the one picked from it beside it.
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Usage counts (PLAN.md, "Usage counts"; render A of #600): the phone never sets a
+// Usage counts (docs/updates.md, "Usage counts"; render A of #600): the phone never sets a
 // server up, so it asks the owner with a card at the top of the agent list, with Yes and
 // No the same and neither picked, until they answer on any device. Settings has the
 // switch and See exactly what's sent: the last report byte for byte, when it went, and

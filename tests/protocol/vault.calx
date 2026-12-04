@@ -1,6 +1,6 @@
 module tests.protocol.vault
 
-// The person's secrets as a vault (PLAN.md, "Secrets"). A secret is kept with
+// The person's secrets as a vault (docs/agents-that-do-things.md, "Secrets"). A secret is kept with
 // its kind, username, sites and note, and only the person's own device sees its
 // value, with secret.reveal. The fake agent lists the names and uses one by its
 // name: run_with_secrets puts it in a command's environment and fetch_with_secrets

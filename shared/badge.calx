@@ -1,6 +1,6 @@
 module shared.badge
 
-// A service's badge on a card (PLAN.md, "Cards in the chat"): an MCP server, a
+// A service's badge on a card (docs/agents-that-do-things.md, "Cards in the chat"): an MCP server, a
 // plugin, or a service a step of a call reaches, such as Gmail in Composio's
 // GMAIL_FETCH_EMAILS. The instance puts one on its own cards and the core on a
 // question's, so both apps draw the same:

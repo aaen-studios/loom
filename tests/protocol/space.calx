@@ -1,6 +1,6 @@
 module tests.protocol.space
 
-// Room on the disk (PLAN.md, "Room on the disk"; server/space.calx), with a fake
+// Room on the disk (docs/updates.md, "Room on the disk"; server/space.calx), with a fake
 // runtime (tests/fake_computer) holding what the VPS's Podman held on 3 Dec 2026:
 // every sandbox image since 0.5.3 and :latest, old builds of the computer image,
 // images the person pulled, a stopped computer made from 0.6.1's image and a

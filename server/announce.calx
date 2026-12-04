@@ -1,7 +1,7 @@
 module server.announce
 
 // An instance in the desktop app, while phones reach it, says where it is on the
-// local network with mDNS and DNS-SD (PLAN.md, "Reaching an instance in a
+// local network with mDNS and DNS-SD (docs/accounts.md, "Reaching an instance in a
 // desktop app"): the service `_loom._tcp` on its Noise port, with its Noise key,
 // hex, as the TXT property `key`. A phone whose QR code's addresses no longer
 // answer, as when the PC's Wi-Fi gave it another, finds the PC again by its key

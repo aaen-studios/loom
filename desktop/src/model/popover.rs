@@ -1,5 +1,5 @@
 //! Where a popover that opens from a button in the header goes: centred under the button,
-//! as close as the window lets it, with its nub on the button (PLAN.md, "Pinned messages").
+//! as close as the window lets it, with its nub on the button (docs/chat.md, "Pinned messages").
 
 /// A popover's place across the window, in logical pixels from the window's left: its left
 /// edge and width, and its nub's middle, from the popover's own left edge.

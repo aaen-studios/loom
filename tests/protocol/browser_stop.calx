@@ -1,6 +1,6 @@
 module tests.protocol.browser_stop
 
-// An instance's browsers end with it (PLAN.md, "The agent's browser"): with
+// An instance's browsers end with it (docs/agents-that-do-things.md, "The agent's browser"): with
 // agents' browsers open, an instance asked to stop ends them, and every
 // process they started, before it ends itself, as the built program and under
 // calx run, as the tests' kit runs it. One that's killed takes them with it.

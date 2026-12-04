@@ -82,7 +82,7 @@ pub const CUES: [(&str, &str); 7] = [
     ("dictation", "Dictation on and off"),
 ];
 
-/// The sounds, as Settings → App & notifications sets them (PLAN.md, "Sounds"). The app
+/// The sounds, as Settings → App & notifications sets them (docs/notifications.md, "Sounds"). The app
 /// keeps them and hands them to its cores (`app.sounds`); the core decides every sound by
 /// them (shared/sounds.calx), and says them back whole (`core.sounds`).
 #[derive(Clone, PartialEq, Debug)]
@@ -261,7 +261,7 @@ pub struct Prefs {
     /// system's default.
     pub mic: Option<crate::voice::Input>,
     /// Whether the line over the composer saying the agents now have computers of their
-    /// own was dismissed or used, so it never shows again (PLAN.md, "Agent computers").
+    /// own was dismissed or used, so it never shows again (docs/computers.md, "Agent computers").
     pub computers_told: bool,
 }
 

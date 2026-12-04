@@ -1,6 +1,6 @@
 module tests.protocol.tables
 
-// Shared tables (PLAN.md, "Shared tables"): an agent makes a table, which it
+// Shared tables (docs/agents-that-do-things.md, "Shared tables"): an agent makes a table, which it
 // owns; another agent writes to it too, and what it wrote reads as untrusted.
 // Only the owner, the person or a row's writer changes or deletes a row, and
 // dropping a table asks the person.

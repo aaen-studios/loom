@@ -1,6 +1,6 @@
 module server.counts
 
-// Usage counts (PLAN.md, "Usage counts"; protocol.md, "Usage counts"): while the
+// Usage counts (docs/updates.md, "Usage counts"; protocol.md, "Usage counts"): while the
 // instance's owner has said yes, it sends loom.rip one small report a day, for
 // the UTC day before. The report is a handful of counts loom keeps anyway, with
 // loom's version, the system and whether it's a server or the desktop app's:

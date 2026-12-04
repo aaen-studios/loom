@@ -1,6 +1,6 @@
 module tests.protocol.rules
 
-// Rules on what's touched (PLAN.md, "Rules, records and limits"): the person
+// Rules on what's touched (docs/agents-that-do-things.md, "Rules, records and limits"): the person
 // puts rules on a site, a path, a command, an MCP tool and its effect, and
 // who started the turn, for one agent or for every agent. Each allows, asks
 // or denies. Deny wins first, then ask, then allow, and with none the

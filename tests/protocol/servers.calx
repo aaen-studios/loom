@@ -1,6 +1,6 @@
 module tests.protocol.servers
 
-// The person's MCP servers (PLAN.md, "Agents"): set up once, and given to
+// The person's MCP servers (docs/agents.md, "Agents"): set up once, and given to
 // the agents that have them, in each new ACP session, with loom's own. One
 // runs a command with its environment, another is reached over HTTP with its
 // headers, and a value can be one of the person's secrets, which is filled in

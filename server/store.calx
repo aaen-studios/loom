@@ -178,7 +178,7 @@ CREATE INDEX IF NOT EXISTS main_chats_by_conversation ON main_chats (conversatio
 -- a thread beside its agent's chat, never the chat.
 CREATE TABLE IF NOT EXISTS made_threads (
     conversation TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), by TEXT NOT NULL);
--- A group chat (PLAN.md, "Group chats"): the conversation, and its room as JSON: name,
+-- A group chat (docs/chat.md, "Group chats"): the conversation, and its room as JSON: name,
 -- members, colour, default agent and corrections. `everyone` marks Everyone, the one loom
 -- once made itself, which it puts away (`drop_everyone` in instance.calx).
 CREATE TABLE IF NOT EXISTS rooms (
@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     session TEXT NOT NULL, at INTEGER NOT NULL, tools TEXT NOT NULL DEFAULT '', told TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user, conversation));
 -- How full a conversation's session context is, as its program last said: the tokens
--- in it of its window (PLAN.md, "One endless chat"); when its program last compacted
+-- in it of its window (docs/acp.md, "One endless chat"); when its program last compacted
 -- it (0 for not since it began); whether its program compacts one on request; in a
 -- group chat, the member whose it is; and whether the person asked for its next turn
 -- to start a fresh session; and what fills it, its turns as loom counted them
@@ -220,7 +220,7 @@ CREATE TABLE IF NOT EXISTS contexts (
     agent TEXT NOT NULL DEFAULT '', fresh INTEGER NOT NULL DEFAULT 0, fill TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (user, conversation));
 -- The limits of a person's plan with an agent program, as the program last reported them
--- (PLAN.md, "Usage limits"): its plan's name, and how much of the session and the week
+-- (docs/agents-that-do-things.md, "Usage limits"): its plan's name, and how much of the session and the week
 -- is used, with when each resets.
 CREATE TABLE IF NOT EXISTS plan_limits (
     user TEXT NOT NULL REFERENCES users(id), program TEXT NOT NULL, json TEXT NOT NULL,
@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS status_tokens (
 CREATE TABLE IF NOT EXISTS imported (
     user TEXT NOT NULL REFERENCES users(id), source TEXT NOT NULL, kind TEXT NOT NULL,
     id TEXT NOT NULL, loom TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, source, kind, id));
--- Each person's own emoji (PLAN.md, "Emoji"): its picture is a file of theirs, 128 pixels
+-- Each person's own emoji (docs/chat.md, "Emoji"): its picture is a file of theirs, 128 pixels
 -- square, and one deleted is kept, for its undo, but not shown or counted.
 CREATE TABLE IF NOT EXISTS emoji (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
@@ -413,7 +413,7 @@ pub struct Store {
     sealer: XChaCha20Poly1305
 }
 
-// One of a person's secrets as it's kept, but for its value (PLAN.md, "Secrets"):
+// One of a person's secrets as it's kept, but for its value (docs/agents-that-do-things.md, "Secrets"):
 // its kind, its username and note (opened), the sites it's for, where agents may
 // use it (server/vault.calx), and when one last did (0 for never).
 pub struct SecretRow {
@@ -440,7 +440,7 @@ fn chat_app_aad(user: String) -> String {
 // How a sealed value starts, in the column that holds it.
 const SEALED: str = "sealed:"
 
-// The instance's key for sealing (PLAN.md, "Accounts and invites"), in
+// The instance's key for sealing (docs/accounts.md, "Accounts and invites"), in
 // secret.key in the data folder: made on the first start, and readable only by
 // the instance's own user. It's kept out of the database, so a copy of loom.db
 // alone opens nothing.
@@ -491,7 +491,7 @@ fn conversation_of(r: List<Value>) -> Json {
     // Another agent's thread with it, or a plugin panel's: who asks.
     let asked_by = text(r[10].copy())
     if asked_by.len() > 0 { o = o.s("asked_by", asked_by) }
-    // A group chat's room (PLAN.md, "Group chats").
+    // A group chat's room (docs/chat.md, "Group chats").
     let room = text(r[11].copy())
     if room.len() > 0 {
         if let ok(j) = parse(room) { o = o.j("room", j) }
@@ -506,7 +506,7 @@ fn conversation_of(r: List<Value>) -> Json {
     // When the newest message its person has read is from, once they've read one.
     let read = int(r[21].copy())
     if read > 0 { o = o.i("read", read) }
-    // The model it's on in place of the one loom set, after a fallback (PLAN.md,
+    // The model it's on in place of the one loom set, after a fallback (docs/agents-that-do-things.md,
     // "A model fallback").
     let model_now = text(r[22].copy())
     if model_now.len() > 0 {
@@ -720,7 +720,7 @@ impl Store {
             _ = try s.db.execute(String("UPDATE sent SET at = ?"), [Value.Int(now())])
         }
         // Proposals from before one went under the reply it came from get the
-        // columns, empty for under none (PLAN.md, "Sharing and learning").
+        // columns, empty for under none (docs/agents-that-do-things.md, "Sharing and learning").
         var placed = false
         for r in try s.db.query(String("PRAGMA table_info(proposals)")) {
             if text(r[1].copy()) == "message" { placed = true }
@@ -748,14 +748,14 @@ impl Store {
         }
         if not filled_in { try s.db.execute_script(String("ALTER TABLE contexts ADD COLUMN fill TEXT NOT NULL DEFAULT '';")) }
         // Usage from before it kept the model a turn ended on gets the column, empty
-        // for not known (PLAN.md, "A model fallback").
+        // for not known (docs/agents-that-do-things.md, "A model fallback").
         var modelled = false
         for r in try s.db.query(String("PRAGMA table_info(usage)")) {
             if text(r[1].copy()) == "model" { modelled = true }
         }
         if not modelled { try s.db.execute_script(String("ALTER TABLE usage ADD COLUMN model TEXT NOT NULL DEFAULT '';")) }
         // Runs from before they kept their agent get it: their conversation's, or in a
-        // group chat the member whose reply the run wrote (PLAN.md, "Group chats").
+        // group chat the member whose reply the run wrote (docs/chat.md, "Group chats").
         var run_agents = false
         for r in try s.db.query(String("PRAGMA table_info(runs)")) {
             if text(r[1].copy()) == "agent" { run_agents = true }
@@ -763,7 +763,7 @@ impl Store {
         if not run_agents {
             try s.db.execute_script(String("ALTER TABLE runs ADD COLUMN agent TEXT NOT NULL DEFAULT ''; UPDATE runs SET agent = COALESCE((SELECT c.agent FROM conversations c WHERE c.id = runs.conversation), ''); UPDATE runs SET agent = COALESCE((SELECT json_extract(m.json, '$.agent') FROM messages m WHERE m.user = runs.user AND m.conversation = runs.conversation AND json_extract(m.json, '$.run') = runs.id), '') WHERE agent = '' AND conversation IN (SELECT conversation FROM rooms);"))
         }
-        // A message to a busy agent steers by default since 0.5.9 (PLAN.md, "Work that
+        // A message to a busy agent steers by default since 0.5.9 (docs/agents-that-do-things.md, "Work that
         // waits its turn"). Defaults kept before then say queue only because it was the
         // default, which they kept with whatever the person did change, so they move to
         // steer once; a queue put after this stays.
@@ -774,7 +774,7 @@ impl Store {
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS proposals_by_message ON proposals (user, message) WHERE message != '';"))
         // What prune_rows looks for, by age.
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS runs_by_at ON runs (at); CREATE INDEX IF NOT EXISTS sent_by_at ON sent (at); CREATE INDEX IF NOT EXISTS usage_by_at ON usage (at);"))
-        // Secrets from before the vault (PLAN.md, "Secrets") get its columns: a kind,
+        // Secrets from before the vault (docs/agents-that-do-things.md, "Secrets") get its columns: a kind,
         // what's kept with the value, sealed (`info`), the sites each is for, where
         // agents may use it, and when one last did. The sites a secret could be filled
         // in on, which were kept apart, become its sites, and every agent may fill it
@@ -906,7 +906,7 @@ impl Store {
         return out
     }
 
-    // Drafts waiting for their time to be sent (PLAN.md, "Drafts"), kept as
+    // Drafts waiting for their time to be sent (docs/agents-that-do-things.md, "Drafts"), kept as
     // `draft_due/USER/MESSAGE/CARD` with when: each person, reply, card and time.
     pub fn drafts_due(self) -> List<(String, String, String, i64)> ! Error {
         var out = List<(String, String, String, i64)>()
@@ -1378,7 +1378,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM push_tokens WHERE device = ?"), [t(id)])
     }
 
-    // --- Push (PLAN.md, "Notifications and push") ---
+    // --- Push (docs/notifications.md, "Notifications and push") ---
 
     // Keeps device `device`'s APNs token, `env` production or development,
     // in place of any it had. A phone that takes push through the relay keeps its
@@ -1573,7 +1573,7 @@ impl Store {
         return out
     }
 
-    // --- A model fallback (PLAN.md, "A model fallback") ---
+    // --- A model fallback (docs/agents-that-do-things.md, "A model fallback") ---
 
     // The model a chat is on now in place of the one loom set, its `model_now`,
     // or none while it's on its own.
@@ -1871,7 +1871,7 @@ impl Store {
         return 0
     }
 
-    // --- Group chats (PLAN.md, "Group chats") ---
+    // --- Group chats (docs/chat.md, "Group chats") ---
 
     // Keeps `conversation`'s room as `room`.
     pub fn put_room(self, user: String, conversation: String, room: Json) ! Error {
@@ -1901,7 +1901,7 @@ impl Store {
         return text(r[0].copy())
     }
 
-    // --- Routine threads (PLAN.md, "Routines say when there's nothing to say") ---
+    // --- Routine threads (docs/agents-that-do-things.md, "Routines say when there's nothing to say") ---
 
     // Marks `conversation` as routine `routine`'s thread of its own, which is
     // never its agent's chat.
@@ -1915,7 +1915,7 @@ impl Store {
         return some(text(r[0].copy()))
     }
 
-    // --- Agents' threads with agents (PLAN.md, "Agents talk to each other") ---
+    // --- Agents' threads with agents (docs/agents.md, "Agents talk to each other") ---
 
     // Marks `conversation` as the one `by` (an agent's id, or plugin:ID for a
     // plugin's panel) keeps with its agent, which is never that agent's chat.
@@ -1942,7 +1942,7 @@ impl Store {
         return out
     }
 
-    // --- Branches (PLAN.md, "Branching a chat") ---
+    // --- Branches (docs/chat.md, "Branching a chat") ---
 
     pub fn add_branch(self, user: String, conversation: String, from_conversation: String, from_message: String) ! Error {
         _ = try self.db.execute(String("INSERT INTO branches (conversation, user, from_conversation, from_message) VALUES (?, ?, ?, ?)"), [t(conversation), t(user), t(from_conversation), t(from_message)])
@@ -1959,7 +1959,7 @@ impl Store {
         _ = try self.db.execute(String("UPDATE branches SET handed = 1 WHERE conversation = ?"), [t(conversation)])
     }
 
-    // --- Moved chats (PLAN.md, "A backup brain") ---
+    // --- Moved chats (docs/agents-that-do-things.md, "A backup brain") ---
 
     // Puts `conversation` on the agent program `program`, in place of its
     // agent's. With `from`, the program it was on, its next turn starts with
@@ -2010,7 +2010,7 @@ impl Store {
         return out
     }
 
-    // --- Scripts (PLAN.md, "Scripts") ---
+    // --- Scripts (docs/agents-that-do-things.md, "Scripts") ---
 
     // A person's script token, kept as its SHA-256: a new one replaces the last.
     pub fn set_script_token(self, user: String, hash: String) ! Error {
@@ -2141,7 +2141,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM script_grants WHERE hash = ?"), [t(hash)])
     }
 
-    // --- Imports (PLAN.md, "Importing from OpenBot and Grok Bot") ---
+    // --- Imports (docs/moving.md, "Importing from OpenBot and Grok Bot") ---
 
     // What the thing another app calls `id`, of `kind` (agent, message, ...),
     // became in loom when it was brought over from `source`, if it was.
@@ -2164,7 +2164,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO imported (user, source, kind, id, loom, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user, source, kind, id) DO UPDATE SET loom = excluded.loom"), [t(user), t(source), t(String(kind)), t(id), t(loom), Value.Int(now())])
     }
 
-    // --- Shared tables (PLAN.md, "Shared tables") ---
+    // --- Shared tables (docs/agents-that-do-things.md, "Shared tables") ---
 
     // The person's tables: name, description, owner (an agent's id, or empty
     // for the person), at, and how many rows each has.
@@ -2268,7 +2268,7 @@ impl Store {
         return out
     }
 
-    // --- Side questions (PLAN.md, "Side questions") ---
+    // --- Side questions (docs/chat.md, "Side questions") ---
 
     // The conversation where `agent` answers side questions, if it has one yet.
     pub fn side_conversation(self, user: String, agent: String) -> String? ! Error {
@@ -2280,7 +2280,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO sides (user, agent, conversation) VALUES (?, ?, ?) ON CONFLICT (user, agent) DO UPDATE SET conversation = excluded.conversation"), [t(user), t(agent), t(conversation)])
     }
 
-    // --- Tasks (PLAN.md, "Work that waits its turn") ---
+    // --- Tasks (docs/agents-that-do-things.md, "Work that waits its turn") ---
 
     // Keeps a task as it is now: its `id`, `agent`, `conversation` and `status`, and the rest.
     pub fn put_task(self, user: String, task: Json) ! Error {
@@ -2323,7 +2323,7 @@ impl Store {
         return int((row ?? List<Value>())[0].copy())
     }
 
-    // --- Background mode's workers (PLAN.md, "Background mode") ---
+    // --- Background mode's workers (docs/agents.md, "Background mode") ---
 
     // `agent`'s workers, oldest first: the ones still open (running or waiting
     // on the lead), and those that ended since `since`.
@@ -2365,7 +2365,7 @@ impl Store {
         return out
     }
 
-    // --- The queue (PLAN.md, "Work that waits its turn") ---
+    // --- The queue (docs/agents-that-do-things.md, "Work that waits its turn") ---
 
     // What waits in a conversation for its agent to finish, first first: each
     // the item as put, with its `id`, `text`, `files`, `from` and `at`.
@@ -2473,7 +2473,7 @@ impl Store {
         return try search_answer_in(self.db, user, args)
     }
 
-    // --- Skills (PLAN.md, "Agents") ---
+    // --- Skills (docs/agents.md, "Agents") ---
 
     // Adds or replaces `user`'s skill `name`.
     pub fn put_skill(self, user: String, name: String, description: String, body: String) ! Error {
@@ -2510,7 +2510,7 @@ impl Store {
         _ = try self.db.execute(String("UPDATE proposals SET data = json_set(data, '$.name', ?) WHERE user = ? AND kind = 'fix' AND json_extract(data, '$.name') = ?"), [t(name), t(user), t(was)])
     }
 
-    // --- Plugins (PLAN.md, "Plugins") ---
+    // --- Plugins (docs/plugins.md, "Plugins") ---
 
     // Keeps `user`'s plugin, as JSON (its `id`, what its manifest says,
     // `allowed`, `revision`, `by` and `at`), and its files, a revision too.
@@ -2584,7 +2584,7 @@ impl Store {
         return int(r[0].copy())
     }
 
-    // --- MCP servers (PLAN.md, "Agents") ---
+    // --- MCP servers (docs/agents.md, "Agents") ---
 
     // A person's MCP server, as JSON: `name`, and `command` with `args` and
     // `env`, or `url` with `headers`. A value in `env` or `headers` is text,
@@ -2613,7 +2613,7 @@ impl Store {
         return try self.db.execute(String("DELETE FROM mcp_servers WHERE user = ? AND name = ?"), [t(user), t(name)]) > 0
     }
 
-    // A person's MCP server's own icons (PLAN.md, "Cards in the chat"): what
+    // A person's MCP server's own icons (docs/agents-that-do-things.md, "Cards in the chat"): what
     // the ones it gave are known by (`icons.key`), and the files kept of them,
     // by SHA-256, for a light background and a dark one, each "" for none.
     pub fn put_mcp_icon(self, user: String, name: String, key: String, icon: String, dark: String) ! Error {
@@ -2636,7 +2636,7 @@ impl Store {
         return some((text(r[0].copy()), text(r[1].copy()), text(r[2].copy())))
     }
 
-    // A sign-in to a person's MCP server (PLAN.md, "Signing in to MCP
+    // A sign-in to a person's MCP server (docs/acp.md, "Signing in to MCP
     // servers"), as the instance sealed it: its nonce and sealed JSON, in hex,
     // and when its token is next renewed (0 for never).
     pub fn put_mcp_auth(self, user: String, name: String, nonce: String, sealed: String, due: i64) ! Error {
@@ -2666,7 +2666,7 @@ impl Store {
         _ = try self.db.execute(String("UPDATE mcp_auth SET due = ? WHERE user = ? AND name = ?"), [Value.Int(due), t(user), t(name)])
     }
 
-    // --- Secrets (PLAN.md, "Accounts and invites") ---
+    // --- Secrets (docs/accounts.md, "Accounts and invites") ---
 
     // A secret as the instance sealed it: its nonce and the sealed bytes, in
     // hex. Only the instance holds the key that opens it. A new one is of `kind`;
@@ -2751,7 +2751,7 @@ impl Store {
         return try self.db.execute(String("DELETE FROM secrets WHERE user = ? AND name = ?"), [t(user), t(name)]) > 0
     }
 
-    // --- Memory (PLAN.md, "Memory") ---
+    // --- Memory (docs/agents.md, "Memory") ---
 
     // Keeps a note for `agent`, or for all of the person's agents when
     // `agent` is "". Gives its id.
@@ -2807,7 +2807,7 @@ impl Store {
     }
 
     // As memories, and with `shared` false, only `agent`'s own notes: what a
-    // secluded agent recalls (PLAN.md, "Secluded agents").
+    // secluded agent recalls (docs/agents.md, "Secluded agents").
     pub fn memories_of(self, user: String, agent: String?, query: String, limit: usize, shared: bool) -> List<Json> ! Error {
         var out = List<Json>()
         var sql = String()
@@ -2848,7 +2848,7 @@ impl Store {
         return out
     }
 
-    // --- Teaching a task, and proposals (PLAN.md, "Sharing and learning") ---
+    // --- Teaching a task, and proposals (docs/agents-that-do-things.md, "Sharing and learning") ---
 
     // Keeps the steps the person recorded in `agent`'s browser. Gives its id.
     pub fn add_recording(self, user: String, agent: String, steps: Json) -> String ! Error {
@@ -2965,7 +2965,7 @@ impl Store {
     }
 
     // As forget, and with `shared` false, only one of `agent`'s own: what a
-    // secluded agent forgets (PLAN.md, "Secluded agents").
+    // secluded agent forgets (docs/agents.md, "Secluded agents").
     pub fn forget_of(self, user: String, id: i64, agent: String?, shared: bool) -> bool ! Error {
         var sql = String("DELETE FROM memories WHERE id = ? AND user = ?")
         var args: List<Value> = [Value.Int(id), t(user)]
@@ -2991,7 +2991,7 @@ impl Store {
         return gone
     }
 
-    // --- The person's profile (PLAN.md, "Memory") ---
+    // --- The person's profile (docs/agents.md, "Memory") ---
 
     // The person's profile as it is now: `text`, `revision`, `by` and `at`.
     pub fn profile(self, user: String) -> Json? ! Error {
@@ -3007,7 +3007,7 @@ impl Store {
         return Obj.new().s("text", what).i("revision", revision + 1).s("by", by).i("at", at).done()
     }
 
-    // --- The person's agent defaults (PLAN.md, "Agent defaults") ---
+    // --- The person's agent defaults (docs/agents.md, "Agent defaults") ---
 
     // What every agent of the person's follows unless it sets its own, as
     // kept: its fields, `revision`, `by` and `at`. Blank until they're put.
@@ -3027,7 +3027,7 @@ impl Store {
         return merge(kept, Obj.new().i("revision", revision).s("by", by).i("at", at).done())
     }
 
-    // --- The sidebar's folders (PLAN.md, "The sidebar") ---
+    // --- The sidebar's folders (docs/chat.md, "The sidebar") ---
 
     // The person's folders, in the order they were made: each `id`, `name`,
     // `collapsed` and `at`.
@@ -3054,7 +3054,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM agent_groups WHERE id = ? AND user = ?"), [t(id), t(user)])
     }
 
-    // --- The person's own emoji (PLAN.md, "Emoji") ---
+    // --- The person's own emoji (docs/chat.md, "Emoji") ---
 
     // The person's emoji, oldest first, each `id`, `name`, `file`, `animated` and `at`,
     // but those deleted.
@@ -3090,7 +3090,7 @@ impl Store {
         _ = try self.db.execute(String("UPDATE emoji SET deleted = ? WHERE id = ? AND user = ?"), [Value.Int(if gone { 1 } else { 0 }), t(id), t(user)])
     }
 
-    // --- Rules on what's touched (PLAN.md, "Rules, records and limits") ---
+    // --- Rules on what's touched (docs/agents-that-do-things.md, "Rules, records and limits") ---
 
     // The person's rules, oldest first, each with its `id` and `agent` ("" for
     // every agent). One whose JSON can't be read comes as a rule that can't be
@@ -3124,7 +3124,7 @@ impl Store {
         return true
     }
 
-    // --- Routines (PLAN.md, "Routines") ---
+    // --- Routines (docs/routines.md, "Routines") ---
 
     // A routine as it's kept: its webhook's secret sealed.
     fn sealed_routine(self, routine: Json) -> Json {
@@ -3322,7 +3322,7 @@ impl Store {
         _ = try self.db.execute(String("UPDATE routine_runs SET json = json_set(json, '$.status', 'skipped', '$.error', ?) WHERE json_extract(json, '$.status') = 'waiting'"), [t(String(RESTARTED_WAITING))])
     }
 
-    // --- Routine flows that are running (PLAN.md, "Routine flows") ---
+    // --- Routine flows that are running (docs/routines.md, "Routine flows") ---
 
     // Keeps a running flow, as flows.kept gives it, across a restart.
     pub fn keep_flow(self, id: String, user: String, flow: Json) ! Error {
@@ -3341,7 +3341,7 @@ impl Store {
         return out
     }
 
-    // --- Chat apps (PLAN.md, "Chat apps") ---
+    // --- Chat apps (docs/integrations.md, "Chat apps") ---
 
     // `user`'s connection to a chat app, as server/chats.calx keeps it, or null.
     pub fn chat_app(self, user: String) -> Json ! Error {
@@ -3361,7 +3361,7 @@ impl Store {
         return out
     }
 
-    // --- Watches (PLAN.md, "Watching outside events") ---
+    // --- Watches (docs/routines.md, "Watching outside events") ---
 
     // Adds or replaces one of `user`'s watches, as JSON with its `id`.
     pub fn put_watch(self, user: String, watch: Json) ! Error {
@@ -3403,7 +3403,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO status_checks (user, chat, target, at) VALUES (?, ?, ?, ?) ON CONFLICT (user, chat, target) DO UPDATE SET at = excluded.at"), [t(user), t(chat), t(target), Value.Int(time)])
     }
 
-    // --- Codes that add a device by QR code (PLAN.md, "Connecting devices") ---
+    // --- Codes that add a device by QR code (docs/accounts.md, "Connecting devices") ---
 
     // Keeps a one-time code, as its SHA-256 `hash`, for `user`, made on device
     // `by`, until `expires` (Unix ms). Codes already past their time go.
@@ -3473,7 +3473,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO star (user, days, day, asks, at, answer) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user) DO UPDATE SET days = excluded.days, day = excluded.day, asks = excluded.asks, at = excluded.at, answer = excluded.answer"), [t(user), Value.Int(s.days), t(s.day.copy()), Value.Int(s.asks), Value.Int(s.at), t(s.answer.copy())])
     }
 
-    // --- Invites (PLAN.md, "Accounts and invites") ---
+    // --- Invites (docs/accounts.md, "Accounts and invites") ---
 
     // An invite whose code's SHA-256 is `hash`, giving `role`, for `uses`
     // accounts until `expires` (Unix ms), made by `by`. Gives its id.
@@ -3515,7 +3515,7 @@ impl Store {
         return try self.db.execute(String("DELETE FROM invites WHERE id = ?"), [t(id)]) > 0
     }
 
-    // --- Password resets (PLAN.md, "Accounts and invites") ---
+    // --- Password resets (docs/accounts.md, "Accounts and invites") ---
 
     // Keeps a reset code, as its SHA-256 `hash`, for `user`, made by `by`, until
     // `expires`. Any older code of theirs, and codes past their time, go.
@@ -3546,7 +3546,7 @@ impl Store {
         return out
     }
 
-    // --- The people log (PLAN.md, "Accounts and invites") ---
+    // --- The people log (docs/accounts.md, "Accounts and invites") ---
 
     // Keeps what happened to people here: `kind` (joined, invited, role,
     // removed, left, reset, password), what in words, and the username of who
@@ -3630,7 +3630,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM users WHERE id = ?"), [t(user)])
     }
 
-    // --- The activity log (PLAN.md, "Machines and devices") ---
+    // --- The activity log (docs/accounts.md, "Machines and devices") ---
 
     // Notes what `agent` did, or what was done to it: `kind` is tool,
     // approval, agent, message or notify, and `by` the device or agent that
@@ -3644,7 +3644,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO activity (user, agent, kind, text, by, at, proposal) VALUES (?, ?, 'memory', ?, ?, ?, ?)"), [t(user), t(agent), t(what), t(by), Value.Int(now()), t(proposal)])
     }
 
-    // Notes an action before it happens (PLAN.md, "Every action is recorded
+    // Notes an action before it happens (docs/agents-that-do-things.md, "Every action is recorded
     // before it happens"): `input` is what it was given, with secrets already
     // shown only as their length. Its status is "started" until `settle`
     // marks it done, failed or refused. Gives the entry's id.
@@ -3812,7 +3812,7 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO acp_sessions (user, conversation, program, session, at, tools, told) VALUES (?, ?, ?, ?, ?, ?, '') ON CONFLICT (user, conversation) DO UPDATE SET program = excluded.program, told = CASE WHEN acp_sessions.session = excluded.session THEN acp_sessions.told ELSE '' END, session = excluded.session, at = excluded.at, tools = excluded.tools"), [t(user), t(conversation), t(program), t(session), Value.Int(now()), t(tools)])
     }
 
-    // What loom has told `session` that it says once a session (PLAN.md, "One
+    // What loom has told `session` that it says once a session (docs/acp.md, "One
     // endless chat"), as an object of what each was when it was told: kept with
     // the session, so a program started again on it, or an instance, doesn't tell
     // it again. An empty object for nothing told, or a session that isn't
@@ -3962,7 +3962,7 @@ impl Store {
 
     // Deletes `user`'s message `id`, by `by` (a device, or an agent's id), and gives
     // what's left of it in the chat, and the messages that reply to it as they are now
-    // (PLAN.md, "Deleting a message"). What's left is a mark where it was: its id,
+    // (docs/chat.md, "Deleting a message"). What's left is a mark where it was: its id,
     // conversation, role, who said it and when, with `deleted` (`at`, `by`) and no
     // blocks, so nothing it said is kept, searched or pinned. A reply to it loses the
     // words it quoted and has `deleted: true` in its `reply`. Its agent is told it's gone
@@ -4361,7 +4361,7 @@ pub fn search_in(db: Database, user: String, query: String, agent: String?, afte
     return try search_walled_in(db, user, query, agent, after, before, limit, none, List<String>())
 }
 
-// As search_in, for an agent (PLAN.md, "Secluded agents"): with `only`, only in that
+// As search_in, for an agent (docs/agents.md, "Secluded agents"): with `only`, only in that
 // agent's own conversations, as a secluded agent searches, and never in those of
 // the agents in `hide`, the private ones, as every other agent searches.
 pub fn search_walled_in(db: Database, user: String, query: String, agent: String?, after: i64?, before: i64?, limit: usize, only: String?, hide: List<String>) -> List<(Json, String)> ! Error {
@@ -4399,7 +4399,7 @@ pub fn search_walled_in(db: Database, user: String, query: String, agent: String
 
 // `user`'s messages in `conversation` that have every word of `query`, the last one as
 // a prefix, in the chat's order, oldest first, the newest `limit` of them: what finding
-// in a chat steps through (PLAN.md, "Finding in a chat"). Each with its snippet, as
+// in a chat steps through (docs/chat.md, "Finding in a chat"). Each with its snippet, as
 // `search_in` gives them.
 pub fn find_in(db: Database, user: String, query: String, conversation: String, limit: usize) -> List<(Json, String)> ! Error {
     var out = List<(Json, String)>()
@@ -4426,7 +4426,7 @@ pub fn search_answer_in(db: Database, user: String, args: Json) -> Json ! Error 
     let found = match conversation {
         some(c) => try find_in(db, user, query, c, n),
         none => {
-            // What an agent's search is walled from, as the instance sets it (PLAN.md, "Secluded agents").
+            // What an agent's search is walled from, as the instance sets it (docs/agents.md, "Secluded agents").
             var hide = List<String>()
             if let Json.Array(ids) = args.get(String("hide")) ?? Json.Null {
                 for h in ids { hide.push(h.as_str() ?? String()) }

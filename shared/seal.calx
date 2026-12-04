@@ -2,7 +2,7 @@ module shared.seal
 
 // Sealed boxes, as libsodium's crypto_box_seal makes them: a message only the
 // holder of an X25519 key opens, from a sender who keeps no key. The push
-// relay's uses (PLAN.md, "The push relay"): a phone seals its APNs token for
+// relay's uses (docs/architecture.md, "The push relay"): a phone seals its APNs token for
 // the relay, so the instance it gives it to never sees it, and an instance
 // seals each notification for the phone, so neither the relay nor Apple reads it.
 //

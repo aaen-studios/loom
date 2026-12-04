@@ -67,7 +67,7 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
     ]
 }
 
-/// How a page lays out in the popup (PLAN.md, "The settings popup"): the pages of things
+/// How a page lays out in the popup (docs/design.md, "The settings popup"): the pages of things
 /// to pick from as a list beside the one picked, Spools' Find and Shop across the whole width,
 /// and every other page as a column of rows.
 pub(super) fn page_kind(screen: Screen) -> crate::model::popup::Kind {
@@ -246,7 +246,7 @@ impl Loom {
         self.segments(items).into_any_element()
     }
 
-    /// What a message that starts something new in a long chat does (PLAN.md, "One
+    /// What a message that starts something new in a long chat does (docs/acp.md, "One
     /// endless chat"): the person's default on the instance, for every device.
     fn new_topic_choice(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = self.model.defaults.new_topic.clone();
@@ -433,7 +433,7 @@ impl Loom {
             .into_any_element(),
         ];
         // Kept for the person on the instance, as their agents' defaults are, not on
-        // this device (PLAN.md, "A suggested next message").
+        // this device (docs/chat.md, "A suggested next message").
         let suggest_on = self.model.defaults.suggest;
         let suggest = self
             .switch("pref-suggest", suggest_on)
@@ -558,7 +558,7 @@ impl Loom {
                 Some(check.into_any_element()),
             )
             .into_any_element()];
-        // What's new, opened again (PLAN.md, "What's new").
+        // What's new, opened again (docs/updates.md, "What's new").
         let whatsnew = self
             .button("pref-whatsnew", "Show", false)
             .on_click(cx.listener(|this, _, _, cx| this.show_whatsnew(cx)));
@@ -580,7 +580,7 @@ impl Loom {
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.open_url("https://creativecommons.org/licenses/by/4.0/");
             }));
-        // loom on GitHub, a plain link (PLAN.md, "Asking for a star").
+        // loom on GitHub, a plain link (docs/updates.md, "Asking for a star").
         let star = div()
             .min_h(px(control::ROW))
             .flex()
@@ -626,7 +626,7 @@ impl Loom {
         self.settings_page("app-prefs-page", "App & notifications", None, groups)
     }
 
-    /// The Sounds group (PLAN.md, "Sounds"): loom's, the system's or none, the volume,
+    /// The Sounds group (docs/notifications.md, "Sounds"): loom's, the system's or none, the volume,
     /// each cue with its play button and switch, silent while the chat is in front, and
     /// quiet hours.
     fn sound_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {

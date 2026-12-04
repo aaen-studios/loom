@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the update bar says (PLAN.md, "Updates and versions"), as the core works it out
+/// What the update bar says (docs/updates.md, "Updates and versions"), as the core works it out
 /// (core/store.calx) and says it in `core.store`: a newer loom on the App Store, with its
 /// page, or else a server that runs a newer loom than the app, or nothing.
 struct StoreBar: Equatable {

@@ -1,6 +1,6 @@
 module server.update
 
-// Updating the server's own program (PLAN.md, "Updates and versions"), for
+// Updating the server's own program (docs/updates.md, "Updates and versions"), for
 // `loom update` and the instance's `instance.update`. The newest release's
 // manifest is used only once its Ed25519 signature is the release key's, and
 // its program only once its SHA-256 is the manifest's. The program goes beside

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// T3 Code's threads in the chat (PLAN.md, "T3 threads"), as desktop/src/t3_view.rs draws
+// T3 Code's threads in the chat (docs/integrations.md, "T3 threads"), as desktop/src/t3_view.rs draws
 // them: each thread a message names or started, as a card (LOO-435, option C) with a band
 // across its top saying where it is, and the sheet that starts one. The model (T3.swift)
 // says what each shows and what to send; this draws it, in black and white as Spools is.

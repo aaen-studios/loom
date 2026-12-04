@@ -341,7 +341,7 @@ impl Conn {
         return list.map(|e| emoji.Custom { id: str_at(e.copy(), "id") ?? String(), name: str_at(e.copy(), "name") ?? String(), animated: bool_at(e.copy(), "animated") ?? false })
     }
 
-    /// The composer's emoji (PLAN.md, "Emoji"; README, "Between the app and the core"):
+    /// The composer's emoji (docs/chat.md, "Emoji"; README, "Between the app and the core"):
     /// what's typed after a colon, the picker's search and groups, an emoji sent, and
     /// the picture of one of the person's own.
     fn emoji_frame(mut self, t: String, m: Json) {
@@ -1755,7 +1755,7 @@ impl Conn {
     }
 
     /// The app's push.register, with its APNs token sealed for the push relay and the
-    /// phone's box key beside it, when the instance pushes through one (PLAN.md, "The push
+    /// phone's box key beside it, when the instance pushes through one (docs/architecture.md, "The push
     /// relay"). It goes as it is when the instance doesn't, and not at all when the
     /// phone's box key can't be kept.
     fn through_relay(self, m: Json) -> Sealing {
@@ -2299,7 +2299,7 @@ impl Conn {
         self.tell_server()
     }
 
-    // --- Room on the disk (PLAN.md, "Room on the disk") ---
+    // --- Room on the disk (docs/updates.md, "Room on the disk") ---
 
     /// The app's `space`: what this app's old downloads are (the core with the updater
     /// alone has any) and what the instance's old images are, or with `free`, their

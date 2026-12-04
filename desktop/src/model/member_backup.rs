@@ -1,4 +1,4 @@
-//! A group chat member that went on on its backup program there (PLAN.md, "A backup
+//! A group chat member that went on on its backup program there (docs/agents-that-do-things.md, "A backup
 //! brain"). Loom's card under the reply where it happened shows the member's thread and
 //! name, that it's on its backup in this group chat now, and Move back
 //! (`conversation.move` with the group chat, the member as `agent` and the program it

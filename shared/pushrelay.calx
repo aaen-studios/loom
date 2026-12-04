@@ -1,6 +1,6 @@
 module shared.pushrelay
 
-// What the push relay (push/main.calx) and an instance agree on (PLAN.md, "The
+// What the push relay (push/main.calx) and an instance agree on (docs/architecture.md, "The
 // push relay"). An instance asks the relay for its X25519 key at KEY_PATH, and
 // posts each notification to PUSH_PATH, signed with its Ed25519 key:
 //

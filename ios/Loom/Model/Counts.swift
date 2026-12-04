@@ -1,6 +1,6 @@
 import Foundation
 
-// Usage counts (PLAN.md, "Usage counts"), as desktop/src/model/counts.rs keeps them:
+// Usage counts (docs/updates.md, "Usage counts"), as desktop/src/model/counts.rs keeps them:
 // whether the instance sends loom.rip its daily counts, which its owner decides once,
 // and what it sends. The instance keeps the choice and sends the reports, and says how
 // they stand (`instance.counts`, and the `counts` frame when the choice changes or a

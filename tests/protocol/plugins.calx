@@ -1,6 +1,6 @@
 module tests.protocol.plugins
 
-// Plugins (PLAN.md, "Plugins"): a person puts a plugin, its manifest read
+// Plugins (docs/plugins.md, "Plugins"): a person puts a plugin, its manifest read
 // from plugin.toml, and allows what it asks by putting it. An agent writes
 // one with save_plugin, and what it asks waits for the person's
 // plugin.allow, which an agent can't send. Once its tool server is allowed,

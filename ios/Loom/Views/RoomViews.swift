@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Group chats on the phone (PLAN.md, "Group chats"), as the desktop draws them
+// Group chats on the phone (docs/chat.md, "Group chats"), as the desktop draws them
 // (desktop/src/room_view.rs): their mark, with its members' threads woven together,
 // which their rows in the agent list show (AgentRows.swift), the line over each reply
 // that says how it came to its agent, and the sheets that make one or change it.

@@ -1,6 +1,6 @@
 module tests.protocol.side
 
-// Side questions (PLAN.md, "Side questions"): chat.ask asks an agent about
+// Side questions (docs/chat.md, "Side questions"): chat.ask asks an agent about
 // its chat on the side. The agent is given the chat's newest messages and
 // answers in a conversation of its own for side questions, marked `side`, so
 // neither the question nor the answer goes in the chat, and a tool that asks

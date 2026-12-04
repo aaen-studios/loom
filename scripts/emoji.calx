@@ -1,6 +1,6 @@
 module scripts.emoji
 
-// The built-in emoji (PLAN.md, "Emoji"), fetched and vendored at the versions given:
+// The built-in emoji (docs/chat.md, "Emoji"), fetched and vendored at the versions given:
 //
 // - design/twemoji/svg/: Twemoji's pictures, one SVG for each emoji, from the release
 //   of github.com/jdecked/twemoji given by --twemoji, with LICENSE-GRAPHICS, its

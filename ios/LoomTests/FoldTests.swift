@@ -1,7 +1,7 @@
 import Testing
 @testable import Loom
 
-/// A long message is cut only when it was there and read when its chat opened (PLAN.md,
+/// A long message is cut only when it was there and read when its chat opened (docs/chat.md,
 /// "Long messages and tables"), as desktop/src/model.rs's `folds`, and the model says
 /// how each message came (`Model.shown`).
 @MainActor
