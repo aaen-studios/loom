@@ -271,7 +271,7 @@ impl Element for &'static str {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(SharedString::from(*self), None, window, cx);
+        let layout_id = state.layout(SharedString::from(*self), None, false, window, cx);
         (layout_id, state)
     }
 
@@ -345,7 +345,7 @@ impl Element for SharedString {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(self.clone(), None, window, cx);
+        let layout_id = state.layout(self.clone(), None, false, window, cx);
         (layout_id, state)
     }
 
@@ -394,6 +394,8 @@ pub struct StyledText {
     delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
     delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
     layout: TextLayout,
+    // loom: whether its min-content width is its widest word (`least_a_word`).
+    least_a_word: bool,
 }
 
 impl StyledText {
@@ -405,7 +407,16 @@ impl StyledText {
             delayed_highlights: None,
             delayed_font_family_overrides: None,
             layout: TextLayout::default(),
+            least_a_word: false,
         }
+    }
+
+    /// loom: its min-content width is its widest word, as CSS has it, so in a flex
+    /// row it shrinks to that and wraps, rather than keeping its whole line as its
+    /// least width. Only text that wraps (`WhiteSpace::Normal`, not truncated).
+    pub fn least_a_word(mut self) -> Self {
+        self.least_a_word = true;
+        self
     }
 
     /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
@@ -571,7 +582,9 @@ impl Element for StyledText {
             Self::apply_font_family_overrides(runs, overrides);
         }
 
-        let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
+        let layout_id =
+            self.layout
+                .layout(self.text.clone(), runs, self.least_a_word, window, cx);
         (layout_id, ())
     }
 
@@ -609,6 +622,62 @@ impl IntoElement for StyledText {
     }
 }
 
+/// loom: `text` at its min-content width, as CSS has it: as wide as its widest word,
+/// and as tall as it is wrapped that wide (`StyledText::least_a_word`).
+fn widest_word(
+    text: &SharedString,
+    runs: &[TextRun],
+    font_size: Pixels,
+    line_height: Pixels,
+    style: &TextStyle,
+    window: &mut Window,
+) -> Option<Size<Pixels>> {
+    let lines = window
+        .text_system()
+        .shape_text(text.clone(), font_size, runs, None, None)
+        .log_err()?;
+    let mut widest = Pixels::ZERO;
+    for line in &lines {
+        let layout = &line.unwrapped_layout;
+        let words: &str = &line.text;
+        let space = |at: usize| {
+            words
+                .get(at..)
+                .and_then(|s| s.chars().next())
+                .is_some_and(char::is_whitespace)
+        };
+        // Where the word being read starts.
+        let mut start: Option<Pixels> = None;
+        for g in layout.runs.iter().flat_map(|r| r.glyphs.iter()) {
+            if space(g.index) {
+                if let Some(s) = start.take() {
+                    widest = widest.max(g.position.x - s);
+                }
+            } else if start.is_none() {
+                start = Some(g.position.x);
+            }
+        }
+        if let Some(s) = start {
+            widest = widest.max(layout.width - s);
+        }
+    }
+    let widest = widest.ceil();
+    let wrapped = window
+        .text_system()
+        .shape_text(text.clone(), font_size, runs, Some(widest), style.line_clamp)
+        .log_err()?;
+    let mut size = Size {
+        width: widest,
+        height: Pixels::ZERO,
+    };
+    for line in &wrapped {
+        let s = line.size(line_height);
+        size.height += s.height;
+        size.width = size.width.max(s.width).ceil();
+    }
+    Some(size)
+}
+
 /// The Layout for TextElement. This can be used to map indices to pixels and vice versa.
 #[derive(Default, Clone)]
 pub struct TextLayout(Rc<RefCell<Option<TextLayoutInner>>>);
@@ -635,6 +704,7 @@ impl TextLayout {
         &self,
         text: SharedString,
         runs: Option<Vec<TextRun>>,
+        least_a_word: bool,
         window: &mut Window,
         _: &mut App,
     ) -> LayoutId {
@@ -682,6 +752,21 @@ impl TextLayout {
                     } else {
                         (None, "".into(), TruncateFrom::End)
                     };
+
+                // loom: a min-content probe of a text that asks for it is answered with
+                // its widest word, and its height wrapped that wide, as CSS answers it.
+                // The layout it paints with isn't touched: that's made at the width the
+                // text is given.
+                if least_a_word
+                    && known_dimensions.width.is_none()
+                    && available_space.width == crate::AvailableSpace::MinContent
+                    && text_style.white_space == WhiteSpace::Normal
+                    && text_style.text_overflow.is_none()
+                    && let Some(size) =
+                        widest_word(&text, &runs, font_size, line_height, &text_style, window)
+                {
+                    return size;
+                }
 
                 // Only use cached layout if:
                 // 1. We have a cached size

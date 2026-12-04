@@ -135,36 +135,43 @@ impl Session {
     /// Gives the session once it's synced.
     /// It draws the newest Weft, as the desktop does.
     pub fn connect(address: String, token: String, after: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, true)
+        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, true, Json.Null)
     }
 
     /// The same, speaking only `versions` (a JSON list), as an older app would.
     pub fn connect_speaking(address: String, token: String, after: i64, versions: Json) -> Session ! Error {
-        return try Session.open(address, token, after, versions, 0, false)
+        return try Session.open(address, token, after, versions, 0, false, Json.Null)
     }
 
     /// The same, as an app that draws no Weft, which gets each view as its picture.
     pub fn connect_without_weft(address: String, token: String, after: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), 0, false)
+        return try Session.open(address, token, after, protocol.versions(), 0, false, Json.Null)
     }
 
     /// The same, as an app that draws Weft up to `weft`, which gets a view newer
     /// than that as its picture.
     pub fn connect_weft(address: String, token: String, after: i64, weft: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), weft, true)
+        return try Session.open(address, token, after, protocol.versions(), weft, true, Json.Null)
     }
 
     /// The same, as an app from before view.frame, which has view.changed alone.
     pub fn connect_without_frames(address: String, token: String, after: i64) -> Session ! Error {
-        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, false)
+        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, false, Json.Null)
     }
 
-    fn open(address: String, token: String, after: i64, versions: Json, weft: i64, frames: bool) -> Session ! Error {
+    /// The same, as an app someone is using as it connects: its hello's `device` says
+    /// `active`, as the desktop's does with its window in front.
+    pub fn connect_in_use(address: String, token: String, after: i64) -> Session ! Error {
+        return try Session.open(address, token, after, protocol.versions(), protocol.WEFT, true, Obj.new().b("active", true).done())
+    }
+
+    fn open(address: String, token: String, after: i64, versions: Json, weft: i64, frames: bool, state: Json) -> Session ! Error {
         let ws = try connect(ws_url(address))
         var s = Session { ws: ws, seq: after, frames: List<Json>(), body: List<u8>(), binary: false }
         var hello = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions).i("after", after)
         if weft > 0 { hello = hello.i("weft", weft) }
         if frames { hello = hello.b("view_frames", true) }
+        if state != Json.Null { hello = hello.j("device", state) }
         try s.send(hello.done())
         _ = try s.until("synced", "")
         return s
