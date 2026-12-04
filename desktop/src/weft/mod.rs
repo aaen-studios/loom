@@ -18,6 +18,7 @@ mod raster;
 mod select_tests;
 pub mod sound;
 mod video;
+pub mod zoom;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -2696,6 +2697,37 @@ pub struct Chart {
     pub goal: Option<(f32, String)>,
     pub tips: Vec<Tip>,
     pub hole: f32,
+    /// Each tip's own x, as the data has it, which a press or a brush sends.
+    pub keys: Vec<Value>,
+    /// What a press on a bar, a slice or a point does, and the tip picked now.
+    pub pick: Option<ChartTo>,
+    pub picked: Option<usize>,
+    /// What brushing across it does, and whether it's zoomed to a range (a Reset).
+    pub brush: Option<ChartTo>,
+    pub ranged: bool,
+}
+
+/// Where a chart's press or brush goes (docs/weft-ir.md, "Charts"): a filter on the
+/// view's data by `name.field`, its own range by its id, or its logic's handler.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChartTo {
+    Filter(String),
+    Own,
+    On(String),
+}
+
+impl ChartTo {
+    fn of(v: Option<&Value>) -> Option<ChartTo> {
+        let v = v?;
+        if !v.is_object() {
+            return None;
+        }
+        Some(match (words(v, "on"), words(v, "filter")) {
+            (Some(h), _) => ChartTo::On(h),
+            (None, Some(f)) => ChartTo::Filter(f),
+            (None, None) => ChartTo::Own,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2808,6 +2840,17 @@ impl Chart {
                 _ => Vec::new(),
             },
             hole: num(v, "hole").unwrap_or(0.0),
+            keys: match v.get("keys") {
+                Some(Value::Array(a)) => a.iter().take(MOST_POINTS).cloned().collect(),
+                _ => Vec::new(),
+            },
+            pick: ChartTo::of(v.get("pick")),
+            picked: v
+                .get("picked")
+                .and_then(Value::as_u64)
+                .and_then(|k| usize::try_from(k).ok()),
+            brush: ChartTo::of(v.get("brush")),
+            ranged: v.get("range").is_some_and(Value::is_object),
         }
     }
 }
@@ -3118,6 +3161,32 @@ pub struct Node {
     pub sort: Option<SortTo>,
     pub drag: Option<String>,
     pub takes: Option<Arc<GroupDrop>>,
+    /// How far a drawing or a picture zooms, and what hears the part on show.
+    pub zoom: Option<Arc<Zooms>>,
+}
+
+/// A drawing or a picture the person zooms (docs/weft-ir.md, "Zoom"): its least and
+/// most scale, and the handler that hears the part on show, for its logic.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zooms {
+    pub min: f32,
+    pub max: f32,
+    pub on: Option<String>,
+}
+
+impl Zooms {
+    fn of(v: &Value) -> Option<Zooms> {
+        let z = nums(v.get("zoom"));
+        let (min, max) = match z.as_slice() {
+            [min, max, ..] => (*min, *max),
+            _ => return None,
+        };
+        Some(Zooms {
+            min,
+            max,
+            on: words(v, "on_zoom"),
+        })
+    }
 }
 
 /// What a box takes dropped on it, pasted into it or picked by a press of it: the kinds
@@ -3608,6 +3677,7 @@ impl Node {
             drop: v.get("drop").and_then(DropBox::of).map(Arc::new),
             edit: v.get("edit").and_then(Edit::of).map(Arc::new),
             menu: v.get("menu").and_then(Menu::of).map(Arc::new),
+            zoom: Zooms::of(v).map(Arc::new),
             sort: v.get("sort").and_then(SortTo::of),
             drag: v.get("drag").and_then(|d| words(d, "group")),
             takes: v.get("drop").and_then(GroupDrop::of).map(Arc::new),
@@ -3954,6 +4024,68 @@ mod tests {
         let cols = Chart::of(&json!({"t": "chart", "id": "n2", "kind": "bar",
             "tips": [{"at": 0.25, "title": "a", "values": []}, {"at": 0.75, "title": "b", "values": []}]}));
         assert_eq!(super::paint::tip_at(&cols, 0.1, 0.8), Some(0));
+    }
+
+    #[test]
+    fn a_chart_picks_and_brushes() {
+        use super::draw::Act;
+        let ch = Chart::of(&json!({"t": "chart", "id": "c0", "kind": "bar",
+            "series": [{"name": "total", "mark": "bar", "bars": [[0.1, 0.4, 0, 0.8], [0.6, 0.9, 0, 0.4]]}],
+            "tips": [{"at": 0.25, "title": "EU", "values": []}, {"at": 0.75, "title": "US", "values": []}],
+            "keys": ["EU", "US"], "pick": {"filter": "s.r"}, "picked": 1, "brush": {}, "range": {"from": 1}}));
+        assert_eq!(ch.pick, Some(ChartTo::Filter("s.r".into())));
+        assert_eq!(
+            (ch.picked, ch.brush.clone(), ch.ranged),
+            (Some(1), Some(ChartTo::Own), true)
+        );
+        // A press on the first bar picks it, by its own x; on the one picked, lets go.
+        let (k, s) = super::paint::pick_at(&ch, 0.2, 0.5).unwrap();
+        assert_eq!((k, s), (0, Some(0)));
+        let a = Act::chart_pick("c0", &ch, k, s).unwrap();
+        assert_eq!(
+            (a.action.as_str(), &a.value),
+            ("filter", &json!({"filter": "s.r", "value": "EU"}))
+        );
+        let off = Act::chart_pick("c0", &ch, 1, None).unwrap();
+        assert_eq!(off.value["value"], Value::Null);
+        // A brush holds the tips inside it, its own range by the chart's id.
+        assert_eq!(super::paint::band_tips(&ch, 0.9, 0.1), Some((0, 1)));
+        assert_eq!(super::paint::band_tips(&ch, 0.4, 0.6), None);
+        let b = Act::chart_brush("c0", &ch, 0, 1).unwrap();
+        assert_eq!(
+            b.value,
+            json!({"filter": "c0", "value": {"from": "EU", "to": "US"}})
+        );
+        assert_eq!(
+            Act::chart_reset("c0", &ch).unwrap().value["value"],
+            Value::Null
+        );
+        // With logic, its handlers hear them.
+        let logic = Chart::of(&json!({"kind": "line", "keys": [3],
+            "series": [{"name": "api", "mark": "line", "points": [[0.5, 0.5]]}],
+            "tips": [{"at": 0.5, "title": "3", "values": []}], "pick": {"on": "h1"}, "brush": {"on": "h2"}}));
+        let p = Act::chart_pick("c1", &logic, 0, Some(0)).unwrap();
+        assert_eq!(
+            p.value,
+            json!({"node": "c1", "handler": "h1", "value": {"x": 3, "series": "api"}})
+        );
+        assert_eq!(
+            Act::chart_reset("c1", &logic).unwrap().value["handler"],
+            "h2"
+        );
+        // Nothing picks without keys.
+        assert!(Act::chart_pick("c2", &Chart::default(), 0, None).is_none());
+    }
+
+    #[test]
+    fn a_drawing_or_picture_says_how_far_it_zooms() {
+        let v = View::of(&json!({"tree": {"t": "box", "id": "n0", "c": [
+            {"t": "draw", "id": "n1", "vb": [0, 0, 20, 10], "ops": [], "zoom": [1, 8], "on_zoom": "h0"},
+            {"t": "img", "id": "n2", "file": "ab"}]}}))
+        .unwrap();
+        let z = v.tree.c[0].zoom.as_deref().unwrap();
+        assert_eq!((z.min, z.max, z.on.as_deref()), (1.0, 8.0, Some("h0")));
+        assert!(v.tree.c[1].zoom.is_none());
     }
 
     #[test]

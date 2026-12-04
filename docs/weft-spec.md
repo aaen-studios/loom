@@ -306,6 +306,22 @@ A drawing in a box with rounded corners (`rounded-…`) is cut to them on every 
 
 The desktop draws a drawing with effects, more than two stops, a radial or conic gradient, pixels, tiles, or a picture that is sharp, see-through or a part of one into a picture on the CPU at the screen's scale, its words too, each in its place and with the effects of the groups it's in; it draws the rest with GPUI's paths, unless a picture or words in it reach into a rounded corner, which only the CPU cuts them to. A picture it no longer draws is let go of at once.
 
+### Zoom
+
+`zoom` on a `canvas`, an `svg` or an `img` lets the person zoom into it and pan about, in the app alone, at the display's rate, with nothing sent to the instance:
+
+```html
+<svg viewBox="0 0 1200 800" class="w-full h-96" zoom="1 8">…</svg>
+<img src="pictures/plan.png" class="w-full h-80" zoom />
+```
+
+- **How.** A pinch, Ctrl or ⌘ with the wheel or a trackpad's pinch, zooms about the pointer; a double press zooms in twice as far about it, and back out to the whole when it's zoomed in. While it's zoomed in, a drag pans, and so does the wheel. A drawing whose logic hears the pointer's drags (`onPointerDown`, `onPointerMove`) keeps its drags, and pans by the wheel and pinch alone.
+- **How far.** `zoom="least most"`, the scales it can be drawn at, `1 4` unless it says: the least from 0.1 to 1 (below 1 zooms out past the whole, which then sits in the middle), the most from 1 to 20. `zoom={8}` is `1 8`.
+- **A drawing stays sharp**: it's drawn again with its `viewBox` narrowed to the part on show, so its pointer events' `x` and `y` stay in the `viewBox` and a drawing that's clicked on works zoomed in. A picture is drawn bigger and cut to its box.
+- **`onZoom`**, with logic, hears the part on show, `{x, y, w, h}`, in the `viewBox` (for a picture, fractions of it), at most once a frame, for logic that draws more detail in close.
+- Each app keeps its own zoom, for that device, by the node's place, and it lasts while the view stays open. An older app draws it without zoom.
+- `zoom` on anything else is a problem the instance names.
+
 ### Motion in a drawing
 
 An svg's parts and a canvas's groups move as boxes do, played by the apps at the display's rate. A part with an animation, an entrance, a transition or a transform is drawn as a group of its own, turned and scaled about the middle of its own box unless `origin-…` says otherwise (as CSS's `transform-box: fill-box`).
@@ -380,11 +396,25 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 | `value`, `label` | For a pie or donut: the number and its name. For a heatmap: `x`, `y` and `value` |
 | `colors` | The series' colours, in order, as tokens or colours; `chart-1`… otherwise |
 | `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…, or `{prefix, suffix, decimals}`), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time` (a time of day), `duration` (seconds as `m:ss`, or `h:mm:ss` from an hour up, with ticks a whole number of seconds, minutes or hours apart)), `goal` (a line across at a value, with its label), `labels` (each bar's or slice's value on it) | How it's drawn |
+| `pick` | `pick="sales.region"`, a `<data>`'s name and a field: pressing a bar, a slice or a point filters that data by the x it's at ([Picking and brushing](#picking-and-brushing)) |
+| `brush` | Dragging across the chart picks a range of its x and zooms to it; `brush="visits.day"` filters that data to the range too |
+| `onPick`, `onBrush`, `picked`, `range` | With logic: what a pick and a brush call, the tip shown picked (its x), and a range, which shows Reset |
 
 - **The instance works the chart out**: it checks the fields exist, sorts dates, picks nice ticks and their words, sets the domain, and gives each point and bar its place from 0 to 1. The apps draw lines, bars and words where it says, at their size, so every app draws the same chart, and a chart is cheap to redraw.
 - **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x. Bars across have a line along the row, and the tip goes under the row where it fits, else over it, else beside the bars' end, so it never covers the bar it's for.
 - **A chart is as wide as its place** and as tall as its class says (`h-48`), 200 px otherwise. A `sparkline` is 32 px tall by default.
 - **Up to 12 series and 2,000 points**; past that the instance refuses it and says to sum the data first.
+
+### Picking and brushing
+
+```html
+<chart type="bar" data="sales" x="region" y="total" series="channel" stacked pick="sales.region" />
+<chart type="area" data="sales" x="day" y="total" series="region" stacked brush="sales.day" />
+```
+
+- **Pick.** `pick="name.field"` names the view's `<data>` and the field to filter, the chart's own `x` as a rule. Pressing a bar, a slice or a point filters `name` to the rows whose field is the x pressed, for every chart, table and figure that shows it, as `<segmented filter="name.field">` would; pressing the picked one again lets go. The chart itself keeps every bar: it's drawn from its data filtered by everything but its own pick, the picked x's bars, slice or points at full strength and its word in ink, the rest faded. It's a filter like any other ([Interaction without logic](#interaction-without-logic)): that device's own, kept by the app, drawn by the instance. A pie's Other can't be picked. A view with logic says what a pick does in `onPick`, which hears `{x, series, value, row}`: the x pressed as the data has it, the series it was in (or null), its value and the row it came from, and `picked={…}` is the x to show picked.
+- **Brush.** `brush` goes on a `line`, `area`, `bar`, `stacked` or `scatter` chart whose x is numbers or dates. Dragging across it (pinching on the iPhone) draws a band with the range's ends in words, and letting go picks the range: the instance draws the chart again with just the points in it, its ticks and their words worked out for the range, and a Reset at its top right lets it go. A bare `brush` narrows that chart alone; `brush="name.field"` filters the data `name` to the range for the whole view, as a pick does. With logic, `onBrush` hears `{from, to}`, the ends as the data has them, or null for Reset, and `range={…}` shows Reset while it's set.
+- A `heatmap` or a `sparkline` can't be picked or brushed. An older app draws the chart without them.
 
 ## Maps
 
@@ -419,6 +449,7 @@ Most interaction needs no script:
 
 - `tabs` and `segmented` with `for` show the part picked; `details` opens and closes; `tooltip` shows on hover; `scroll` scrolls; `hover:` and `pressed:` restyle. Each app keeps which tab is picked as its own, for that device. None of these goes to the instance.
 - **Filters on data**: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the data `name` by its value, for every chart and table that shows `name`: `<segmented filter="sales.region"><option>All</option><option>EU</option><option>US</option></segmented>`. An empty option, or `All`, shows every row; a search keeps the rows whose field has its words. `sort` on a table's `th`, or on a `table data="…"` for all its columns, sorts by that column when it's clicked, and again for most first. The instance draws the view so for that app alone (`view.filter`), from the data the view keeps: at once on a desktop instance, one round trip on a server. It's that device's own view of it, kept by the app, never by the view, and the person's other devices don't see it.
+- **Charts filter too**: `pick="name.field"` by the bar, slice or point pressed, and `brush="name.field"` by the range dragged across ([Picking and brushing](#picking-and-brushing)). `zoom` on a drawing or a picture zooms and pans it in the app alone ([Zoom](#zoom)).
 - **Buttons and forms with an `action`** go to the instance once ([Actions](#actions)).
 
 ## Logic
