@@ -183,6 +183,11 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             later(1.5) { [self] in tell(refused) }
         }
         if ProcessInfo.processInfo.arguments.contains("-remindNow") { remindSoon() }
+        // `-storeBar update` or `-storeBar server`: the update bar, for its screenshots.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-storeBar"), i + 1 < args.count {
+            tell(args[i + 1] == "server" ? ["t": "core.store", "server": "0.7.3"] : ["t": "core.store", "version": "0.7.2", "url": "https://apps.apple.com/app/testflight/id899247664"])
+        }
     }
 
     func event(_ kind: String, _ fields: [String: JSON]) {
@@ -290,6 +295,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         case "logout":
             signedIn = false
             tell(["t": "core.conn", "state": "signed_out", "why": "logged out"])
+        case "store.hide":
+            tell(["t": "core.store"])
         case "core.get":
             tell(data(f))
         case "send":
