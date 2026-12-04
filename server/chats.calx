@@ -916,28 +916,27 @@ pub fn tapped(kind: str) -> bool {
     return kind == "run.started" or kind == "tool.started" or kind == "approval.needed" or kind == "approval.answered" or kind == "message.created" or kind == "run.finished"
 }
 
-/// A reply's words for Discord: its answer where it marks one, or all it said,
-/// and whether it has more than words (cards, views, pages, files), which stay
-/// in loom.
+/// A reply's words for Discord: all its own words, in order, as the apps show
+/// them once its turn is done (docs/design.md, "Words in order, steps folded"), a subagent's
+/// left out, and whether it has more than words (cards, views, pages, files),
+/// which stay in loom.
 pub fn answer_of(message: Json) -> (String, bool) {
     var all = List<String>()
-    var marked = List<String>()
     var more = false
     if let Json.Array(bs) = at(message, "blocks") {
         for b in bs {
             let kind = str_at(b.copy(), "kind") ?? String()
             if kind == "text" {
+                if str_at(b.copy(), "parent") != none { continue }
                 let t = (str_at(b.copy(), "text") ?? String()).trim().copy()
                 if t.len() == 0 { continue }
-                if at(b.copy(), "answer").as_bool() == some(true) { marked.push(t.copy()) }
                 all.push(t)
             } else if kind == "card" or kind == "view" or kind == "file" or kind == "page" or kind == "image" {
                 more = true
             }
         }
     }
-    let words = if marked.len() > 0 { marked } else { all }
-    return (words.join("\n\n"), more)
+    return (all.join("\n\n"), more)
 }
 
 /// A chat line's block with its ask's `status` now.
@@ -1096,9 +1095,10 @@ fn what_loom_keeps_holds() {
     assert(not "{view(doc, String("connected"), String(), Json.Array(List<Json>()), 0)}".contains("t1"))
     assert(capped(String("allow"), String("read search think fetch")) == "auto" and capped(String("ask"), String("read")) == "ask")
     assert(capped(String("read,edit,fetch"), String("read search think fetch")) == "read,fetch" and capped(String("edit"), String("read")) == "ask")
-    let m = Obj.new().j("blocks", Json.Array([Obj.new().s("kind", String("text")).s("text", String("Looking.")).done(), Obj.new().s("kind", String("text")).s("text", String("Done.")).b("answer", true).done(), Obj.new().s("kind", String("card")).done()])).done()
+    // All its own words are its answer, a subagent's left out (#573).
+    let m = Obj.new().j("blocks", Json.Array([Obj.new().s("kind", String("text")).s("text", String("Back up nightly.")).done(), Obj.new().s("kind", String("tool")).s("call", String("x")).done(), Obj.new().s("kind", String("text")).s("text", String("sub")).s("parent", String("x")).done(), Obj.new().s("kind", String("text")).s("text", String("Done.")).b("answer", true).done(), Obj.new().s("kind", String("card")).done()])).done()
     let (words, more) = answer_of(m)
-    assert(words == "Done." and more)
+    assert(words == "Back up nightly.\n\nDone." and more)
     let line = line_block(String("#mc-admins"), String("9002"), String("Ola"), String("whitelist Sondre_09"), String("c_9"), String("working"), String())
     assert(str_at(line_status(line, String("answered")), "text") == some(String("Ola in #mc-admins: whitelist Sondre_09 (answered)")))
     assert(said_of(String("Ola: hi: there")) == (String("Ola"), String("hi: there")))

@@ -81,6 +81,8 @@ const RUNS: str = "SELECT json FROM runs ORDER BY rowid"
 // before it gave them) has none in its JSON.
 const TOOLS_FOR: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls WHERE call IN (SELECT value FROM json_each(?)) OR run IN (SELECT value FROM json_each(?)) ORDER BY rowid"
 const TOOLS: str = "SELECT json_patch(json_object('call', call, 'run', run, 'title', title, 'status', status), json_object('block', block, 'parent', parent, 'name', name, 'doing', doing, 'did', did, 'said', json(CASE said WHEN 1 THEN 'true' END), 'icon', icon, 'asked', json(asked))) FROM calls ORDER BY rowid"
+// The calls in a message's blocks whose step the sentence before them made.
+const SAID_CALLS: str = "SELECT call FROM calls WHERE said = 1 AND call IN (SELECT json_extract(value, '$.call') FROM json_each(?, '$.blocks')) ORDER BY rowid"
 
 // A cache from before calls and the conversations' agent column: what it had is moved over.
 const FROM_TOOLS: str = #"
@@ -871,6 +873,12 @@ impl Cache {
         return some(array(try self.texts(sql, List<Value>())))
     }
 
+    /// Of the tool calls in `message`'s blocks, those whose step the sentence before them
+    /// made (`said`), which the apps leave out of the reply's words.
+    pub fn said_calls(self, message: Json) -> List<String> ! Error {
+        return try self.texts(SAID_CALLS, [t("{message}")])
+    }
+
     /// The tool calls named in `calls`, and those of the runs in `runs`, each a JSON array
     /// of ids, as a JSON array's text: what a chat's blocks and its runs show, rather than
     /// every call ever.
@@ -1442,6 +1450,11 @@ fn a_call_keeps_its_step_in_plain_words() ! Error {
     // An update that names it again words it again.
     _ = try c.apply(ev(2, "tool.finished", Obj.new().s("call", String("tc_1")).s("status", String("done")).s("title", String("List the folder")).s("doing", String("Listing the folder")).s("did", String("Listed the folder")).done()))
     assert(try c.tools_text(String("[]"), String(#"["run_1"]"#)) == #"[{"call":"tc_1","run":"run_1","title":"List the folder","status":"done","name":"Bash","doing":"Listing the folder","did":"Listed the folder","said":true,"icon":"command"}]"#)
+    // A reply read aloud leaves out the words its calls' steps were made of.
+    _ = try c.apply(ev(3, "tool.started", Obj.new().s("run", String("run_1")).s("call", String("tc_2")).b("said", false).done()))
+    let reply = parse(#"{"blocks":[{"kind":"text","text":"Let me look."},{"kind":"tool","call":"tc_1"},{"kind":"tool","call":"tc_2"},{"kind":"text","text":"Two files."}]}"#)!
+    let said = try c.said_calls(reply)
+    assert(said.len() == 1 and said[0] == "tc_1")
 }
 
 @test

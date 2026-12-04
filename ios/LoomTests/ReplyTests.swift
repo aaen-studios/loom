@@ -2,7 +2,7 @@ import CoreGraphics
 import Testing
 @testable import Loom
 
-/// How a reply reads (docs/design.md, "One answer at the end"), its pictures' fan, and its cards,
+/// How a reply reads (docs/design.md, "Words in order, steps folded"), its pictures' fan, and its cards,
 /// as desktop/src/model.rs lays them out.
 @MainActor
 @Suite struct ReplyTests {
@@ -21,12 +21,28 @@ import Testing
         Block(kind: "file", text: "", call: nil, file: FileRef(file: name, name: name, mime: mime, size: 1))
     }
 
-    @Test func itsStepsFoldUnderOneLineAndItsAnswerIsLast() {
+    @Test func itsWordsAreTheAnswerInOrderWithEachRunOfStepsFolded() {
         let m = reply([.text("thought", "Which run?"), tool("t_1"), .text("text", "Checking the run."), tool("t_2"), .text("text", "It passed.")])
         #expect(parts(m, tools: []) == [
-            .fold(words: "Took 4 steps", working: false, parts: [.block(0), .tools([1]), .words([2]), .tools([3])]),
+            .fold(words: "Took 2 steps", working: false, parts: [.block(0), .tools([1])]),
+            .words([2]),
+            .fold(words: "Took 1 step", working: false, nth: 1, parts: [.tools([3])]),
             .words([4]),
         ])
+    }
+
+    /// The answer written before a call, and a line after it, are both the answer, with
+    /// the call folded between them (#573).
+    @Test func wordsBeforeAToolCallAreTheAnswerToo() {
+        let m = reply([.text("text", "Back up nightly to the NAS.\n\nI'll add the restore test to your checklist."), tool("t_1"), .text("text", "I've added it to the checklist.")])
+        #expect(parts(m, tools: []) == [
+            .words([0]),
+            .fold(words: "Took 1 step", working: false, parts: [.tools([1])]),
+            .words([2]),
+        ])
+        // Ending on a call, its words are still the answer, before the call's line.
+        let last = reply([.text("text", "I'll tidy up after."), tool("t_1")])
+        #expect(parts(last, tools: []) == [.words([0]), .fold(words: "Took 1 step", working: false, parts: [.tools([1])])])
     }
 
     @Test func oneStepIsSaidSo() {
@@ -36,7 +52,10 @@ import Testing
 
     @Test func wordsThatAskStayInView() {
         let m = reply([.text("text", "Shall I tag it?"), tool("t_1"), .text("text", "Tagged.")])
-        #expect(parts(m, tools: []) == [.fold(words: "Took 1 step", working: false, parts: [.tools([1])]), .words([0, 2])])
+        #expect(parts(m, tools: []) == [.words([0]), .fold(words: "Took 1 step", working: false, parts: [.tools([1])]), .words([2])])
+        // While it runs, a question shows once more has come after it.
+        let running = reply([.text("text", "Shall I tag it?"), tool("t_1")], live: true)
+        #expect(parts(running, tools: [])[0] == .words([0]))
     }
 
     @Test func whileItWorksTheLineIsTheStepItsOn() {
