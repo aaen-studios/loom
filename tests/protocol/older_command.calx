@@ -1,12 +1,13 @@
 module tests.protocol.older_command
 
 // A command line older than the loom that serves the data (server/main.calx,
-// `behind`): the instance, saying it's 9.9.9 (--test-version), keeps that as the
-// version that last served its data, and this loom, older, refuses each command
-// that would change that data, saying which version served it and the command
-// that brings this one up, in words and in JSON, and changes nothing. One that
-// only reads goes ahead, and says the same. Once this loom serves the data
-// again, its command line writes to it as before.
+// `behind`). The instance says it's 0.7.0 and the command line 0.6.0 (each with
+// --test-version), both releases. The instance keeps 0.7.0 as the version that last
+// served its data, and the older command line refuses each command that would change
+// that data, saying which version served it and the command that brings this one up,
+// in words and in JSON, and changes nothing. One that only reads goes ahead, and says
+// the same. A build from source, whose version doesn't say how old it is, only says
+// so. Once 0.6.0 serves the data again, its command line writes to it as before.
 //
 //     calx tests/protocol/older_command.calx
 import std.process.{Output, exit}
@@ -14,15 +15,20 @@ import shared.client.{json_of}
 import shared.obj.{at, str_at}
 import tests.kit.{Instance, Stopped, check, loom, remove_scratch}
 
-const NEWER: str = "9.9.9"
+const NEWER: str = "0.7.0"
+const OLDER: str = "0.6.0"
 
-fn run_loom(data: String, args: List<String>, input: String) -> Output ! Error {
-    return try loom(data, args).input_text(input).output()
+// The command line, as loom OLDER.
+fn older(data: String, args: List<String>, input: String) -> Output ! Error {
+    var given = args.copy()
+    given.push(String("--test-version"))
+    given.push(String(OLDER))
+    return try loom(data, given).input_text(input).output()
 }
 
 // Whether `args` was refused as a write to a newer loom's data.
 fn refused(data: String, args: List<String>) -> bool ! Error {
-    let out = try run_loom(data, args, String())
+    let out = try older(data, args, String())
     return not out.status.success() and out.error_text().contains("doesn't change the instance's data")
 }
 
@@ -30,11 +36,11 @@ fn run(i: own Instance) -> Instance ! Error {
     let data = i.data.copy()
 
     // --- Writes are refused, and change nothing ---
-    let added = try run_loom(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
+    let added = try older(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
     let said = added.error_text()
     try check(not added.status.success(), "user add against data a newer loom served fails")
-    try check(said.contains("loom {NEWER} last served") and said.contains("doesn't change the instance's data") and said.contains("run loom update, then this command again"), "and says which loom served it, and the command that brings this one up")
-    let json = try run_loom(data.copy(), [String("user"), String("password"), String("elliot"), String("--json")], String("another password\n"))
+    try check(said.contains("loom {NEWER} last served") and said.contains("this command is {OLDER}, so it doesn't change the instance's data") and said.contains("run loom update, then this command again"), "and says which loom served it, and the command that brings this one up")
+    let json = try older(data.copy(), [String("user"), String("password"), String("elliot"), String("--json")], String("another password\n"))
     let error = at(json_of(json.stdout.copy()), "error")
     try check(not json.status.success() and str_at(error.copy(), "code") == some(String("behind")) and (str_at(error, "message") ?? String()).contains("loom update"), "with --json, user password fails with the code behind")
     try check(try refused(data.copy(), [String("acp"), String("add"), String("other"), String("echo")]), "acp add is refused too")
@@ -42,17 +48,21 @@ fn run(i: own Instance) -> Instance ! Error {
     try check(try refused(data.copy(), [String("link")]), "and link, which keeps a link code")
 
     // --- Reads go ahead, and say so ---
-    let listed = try run_loom(data.copy(), [String("user"), String("list")], String())
+    let listed = try older(data.copy(), [String("user"), String("list")], String())
     try check(listed.status.success() and listed.text().contains("elliot") and not listed.text().contains("bob"), "user list still lists the accounts, without the one that was refused")
     try check(listed.error_text().contains("loom {NEWER} last served") and listed.error_text().contains("loom update brings it up to date"), "and says this loom is behind")
-    let acps = try run_loom(data.copy(), [String("acp"), String("list"), String("--json")], String())
+    let acps = try older(data.copy(), [String("acp"), String("list"), String("--json")], String())
     try check(acps.status.success() and not "{json_of(acps.stdout.copy())}".contains("other"), "the refused acp add added nothing")
 
-    // --- Served by this loom again, its command line writes again ---
+    // --- A build from source only says so ---
+    let source = try loom(data.copy(), [String("user"), String("add"), String("carol")]).input_text(String("their password\n")).output()
+    try check(source.status.success() and source.error_text().contains("loom {NEWER} last served") and source.error_text().contains("loom update brings it up to date"), "a build from source, which has no release's version, goes ahead, and says it may be behind")
+
+    // --- Served by the older loom again, its command line writes again ---
     let stopped = try i.halt()
-    let again = try Stopped { data: stopped.data, token: stopped.token }.start_with(List<String>())
-    let added_now = try run_loom(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
-    try check(added_now.status.success() and not added_now.error_text().contains("last served"), "once this loom serves the data again, user add goes ahead")
+    let again = try Stopped { data: stopped.data, token: stopped.token }.start_with([String("--test-version"), String(OLDER)])
+    let added_now = try older(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
+    try check(added_now.status.success() and not added_now.error_text().contains("last served"), "once that loom serves the data again, its user add goes ahead")
     return again
 }
 

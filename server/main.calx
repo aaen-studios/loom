@@ -576,10 +576,11 @@ fn main() ! Error {
             }
         }
         // One older than the instance it's pointed at doesn't change that instance's data,
-        // which may hold what it doesn't know, and only says so when it reads it.
-        if let why = behind(a.copy()) {
+        // which may hold what it doesn't know, and only says so when it reads it. A build
+        // from source only says so either way.
+        if let (why, releases) = behind(a.copy()) {
             let fix = if setup.is_command_line() { "sudo loom update" } else { "loom update" }
-            if writes_data(a.words.copy()) {
+            if releases and writes_data(a.words.copy()) {
                 let message = "{why}, so it doesn't change the instance's data: run {fix}, then this command again"
                 if a.json { println("{failure("behind", message.copy())}") } else { eprintln("loom: {message}") }
                 exit(1)
@@ -1178,16 +1179,24 @@ fn reads_data(words: List<String>) -> bool {
     return cmd == "status" or cmd == "export"
 }
 
-// Why this command, loom VERSION, is behind the instance it's pointed at: the service
-// runs a newer loom, or for a command that reads --data, a newer loom last served it.
-// None when it isn't.
-fn behind(a: Args) -> String? {
+// Whether `version` is a build from source rather than a release, whose number doesn't
+// say how old its code is (as server/sandbox.calx and server/computer.calx have it).
+fn from_source(version: String) -> bool {
+    return version.len() == 0 or version.contains("-dev") or version.starts_with("0.0.0")
+}
+
+// Why this command, loom VERSION (or --test-version's, for loom's own tests), is behind
+// the instance it's pointed at: the service runs a newer loom, or for a command that reads
+// --data, a newer loom last served it. And whether both are releases, so it's sure of
+// it. None when it isn't behind.
+fn behind(a: Args) -> (String, bool)? {
+    let mine = if a.version.len() > 0 and a.fast_hashes { a.version.copy() } else { String(VERSION) }
     if let v = service_version() {
-        if newer(v.copy(), String(VERSION)) { return some("the service runs loom {v}, and this command is {VERSION}") }
+        if newer(v.copy(), mine.copy()) { return some(("the service runs loom {v}, and this command is {mine}", not from_source(v) and not from_source(mine))) }
     }
     if not reads_data(a.words.copy()) { return none }
     let v = data_version(a.data.copy()) else return none
-    if newer(v.copy(), String(VERSION)) { return some("loom {v} last served {a.data}, and this command is {VERSION}") }
+    if newer(v.copy(), mine.copy()) { return some(("loom {v} last served {a.data}, and this command is {mine}", not from_source(v) and not from_source(mine))) }
     return none
 }
 

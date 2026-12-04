@@ -2,9 +2,10 @@ module tests.setup.server_follow
 
 // The command line on a server `loom install` set up following the service's own
 // updates (server/setup.calx, FOLLOW; server/update.calx, `follow`), for real, under
-// systemd and as root. It installs PROGRAM, a loom built from source, with the
-// service taking its updates from a release the test signs with a key of its own
-// and serves from a folder (--test-release), and makes an owner. Then:
+// systemd and as root. It installs PROGRAM, a loom built from source, as a release (a
+// copy with the version in the program changed), with the service taking its updates
+// from a newer one the test signs with a key of its own and serves from a folder
+// (--test-release), and makes an owner. Then:
 //
 // - the owner updates the instance from the app's command; the service restarts as
 //   the new loom, and `loom version` on PATH says the same version, its program the
@@ -114,15 +115,27 @@ fn until_state(app: mut Session, state: str) ! Error {
     }
 }
 
+// A release's version starting with `lead`, `n` long, as `patched` needs: 0.6.0-rc1.
+fn release_like(lead: str, n: usize) -> String {
+    var v = String(lead)
+    while v.len() < n { v = "{v}1" }
+    return v
+}
+
 fn run(program: String, root: String) ! Error {
-    // --- The releases: this loom, and a newer one, signed with the test's key ---
-    let v1 = try version_of(program.copy())
-    let lead = v1[..1].copy()
-    if lead != "0" and lead != "1" and lead != "2" and lead != "3" and lead != "4" { fail "this test makes a newer version from one that starts with 0 to 4, not {v1}" }
-    let v2 = "5{v1[1..]}"
+    // --- Two releases of this loom, the newer signed with the test's key ---
+    // Made by changing the version in the program to a release's, as long as it, since
+    // a build from source (0.2.0-dev) isn't one an older command line is sure it's behind.
+    let built = try version_of(program.copy())
+    let v1 = release_like("0.6.0-rc", built.len())
+    let v2 = release_like("0.7.0-rc", built.len())
+    let first = "{root}/loom-first"
     let newer = "{root}/rel/loom-new"
     try fs.make_dir_all("{root}/rel")
-    try write_program(newer.copy(), try patched(try fs.read(program.copy()), v1.copy(), v2.copy()))
+    let source = try fs.read(program.copy())
+    try write_program(first.copy(), try patched(source.copy(), built.copy(), v1.copy()))
+    try write_program(newer.copy(), try patched(source, built.copy(), v2.copy()))
+    try check(try version_of(first.copy()) == v1 and try version_of(newer.copy()) == v2, "two copies of loom say they're two releases, one newer")
     var http = try Server.listen(0)
     http.log = false
     let base = http.url()[..http.url().len() - 1].copy()
@@ -138,7 +151,7 @@ fn run(program: String, root: String) ! Error {
     try fs.write_text("{root}/rel/manifest.json.sig", bytes.base64(key.sign(manifest.to_bytes())))
 
     // --- Installed, with the service taking its updates from them ---
-    let installed = try sh("sudo", [program.copy(), String("install"), String("--json"), String("--no-sandboxes"), String("--test-release"), "{base}/rel/manifest.json", public.copy(), String("--test-fast-hashes")])
+    let installed = try sh("sudo", [first.copy(), String("install"), String("--json"), String("--no-sandboxes"), String("--test-release"), "{base}/rel/manifest.json", public.copy(), String("--test-fast-hashes")])
     // Its answer is the last line; what the programs it ran said may come before.
     var done = Json.Null
     for line in installed.lines() {
