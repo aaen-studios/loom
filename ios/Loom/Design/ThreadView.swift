@@ -12,10 +12,21 @@ struct ThreadView: View {
     /// The snap that's over, so the timeline stops once it is.
     @State private var settled: Date?
 
+    /// A thread that moves is its line redrawn each frame by a timeline that runs; a
+    /// still one is the line as a plain shape, with no timeline, so it draws once laid
+    /// out wherever it is, as in a pinned card's row that scrolls sideways (#585).
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !moves(mood, snapped, settled: settled))) { context in
-            Canvas { ctx, size in
-                draw(&ctx, size, t: context.date.timeIntervalSinceReferenceDate, now: context.date)
+        let style = StrokeStyle(lineWidth: large ? Tokens.ThreadStroke.large : Tokens.ThreadStroke.small, lineCap: .round, lineJoin: .round)
+        Group {
+            if moves(mood, snapped, settled: settled) {
+                TimelineView(.animation(minimumInterval: 1 / 60)) { context in
+                    ThreadLine(mood: mood, stroke: style.lineWidth, t: context.date.timeIntervalSinceReferenceDate,
+                               sinceSnap: snapped.map { context.date.timeIntervalSince($0) } ?? .infinity)
+                        .stroke(color, style: style)
+                }
+            } else {
+                ThreadLine(mood: mood, stroke: style.lineWidth, t: 0, sinceSnap: .infinity)
+                    .stroke(color, style: style)
             }
         }
         .settles(snapped, into: $settled)
@@ -66,26 +77,33 @@ struct ThreadView: View {
             return 0
         }
     }
+}
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, t: Double, now: Date) {
-        let stroke = large ? Tokens.ThreadStroke.large : Tokens.ThreadStroke.small
-        let width = size.width
-        let mid = size.height / 2
-        let half = size.height / 2
-        let sinceSnap = snapped.map { now.timeIntervalSince($0) } ?? .infinity
+/// A thread's line at a moment `t`, `sinceSnap` seconds after its agent finished, in
+/// the rect it's given, for a stroke `stroke` wide.
+struct ThreadLine: Shape {
+    var mood: Mood
+    var stroke: CGFloat
+    var t: Double
+    var sinceSnap: Double
+
+    func path(in rect: CGRect) -> Path {
+        let width = rect.width
+        let mid = rect.midY
+        let half = rect.height / 2
         let steps = max(Int(width / 1.5), 8)
 
         var path = Path()
         let end = mood == .failed ? 0.62 : 1.0
         for i in 0...steps {
             let u = end * Double(i) / Double(steps)
-            let up = Self.lift(mood, u: u, width: width, t: t, sinceSnap: sinceSnap)
-            let p = CGPoint(x: u * width, y: mid - up * (half - stroke))
+            let up = ThreadView.lift(mood, u: u, width: width, t: t, sinceSnap: sinceSnap)
+            let p = CGPoint(x: rect.minX + u * width, y: mid - up * (half - stroke))
             if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
         }
         if mood == .failed {
             // Frayed at the end.
-            let fx = end * width
+            let fx = rect.minX + end * width
             for (dx, dy) in [(0.22, -0.8), (0.26, -0.2), (0.24, 0.35), (0.18, 0.9)] {
                 path.move(to: CGPoint(x: fx, y: mid))
                 path.addLine(to: CGPoint(x: fx + dx * width, y: mid + dy * (half - stroke)))
@@ -93,9 +111,9 @@ struct ThreadView: View {
         }
         if mood == .waiting {
             let r = max(half * 0.55, 2.5)
-            path.addEllipse(in: CGRect(x: width / 2 - r, y: mid - r, width: r * 2, height: r * 2))
+            path.addEllipse(in: CGRect(x: rect.midX - r, y: mid - r, width: r * 2, height: r * 2))
         }
-        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
+        return path
     }
 }
 
@@ -168,23 +186,43 @@ struct ShapeView: View {
     var color: Color
     var snapped: Date?
 
-    /// How far its moods bend it, in points.
-    private static let room = 1.0
     @State private var settled: Date?
 
+    /// As ThreadView's: redrawn each frame while it moves, a plain shape while it's still.
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !moves(mood, snapped, settled: settled))) { context in
-            Canvas { ctx, size in
-                draw(&ctx, size, t: context.date.timeIntervalSinceReferenceDate, now: context.date)
+        let style = StrokeStyle(lineWidth: Tokens.ThreadStroke.small, lineCap: .round, lineJoin: .round)
+        Group {
+            if moves(mood, snapped, settled: settled) {
+                TimelineView(.animation(minimumInterval: 1 / 60)) { context in
+                    ShapeLine(points: points, mood: mood, stroke: style.lineWidth, t: context.date.timeIntervalSinceReferenceDate,
+                              sinceSnap: snapped.map { context.date.timeIntervalSince($0) } ?? .infinity)
+                        .stroke(color, style: style)
+                }
+            } else {
+                ShapeLine(points: points, mood: mood, stroke: style.lineWidth, t: 0, sinceSnap: .infinity)
+                    .stroke(color, style: style)
             }
         }
         .settles(snapped, into: $settled)
         .accessibilityHidden(true)
     }
+}
+
+/// An agent's shape at a moment `t`, `sinceSnap` seconds after its agent finished, fitted
+/// into the rect it's given, for a stroke `stroke` wide.
+struct ShapeLine: Shape {
+    var points: [CGPoint]
+    var mood: Mood
+    var stroke: CGFloat
+    var t: Double
+    var sinceSnap: Double
+
+    /// How far its moods bend it, in points.
+    nonisolated private static let room = 1.0
 
     /// The points with one more between each two, on a curve through them, so loops
     /// stay round when small.
-    private static func finer(_ p: [CGPoint]) -> [CGPoint] {
+    nonisolated private static func finer(_ p: [CGPoint]) -> [CGPoint] {
         var out: [CGPoint] = []
         for i in p.indices {
             out.append(p[i])
@@ -196,17 +234,15 @@ struct ShapeView: View {
         return out
     }
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, t: Double, now: Date) {
-        let stroke = Tokens.ThreadStroke.small
-        let scale = (min(size.width, size.height) - 2 * stroke - Self.room) / 2
-        let base = Self.finer(points).map { CGPoint(x: size.width / 2 + $0.x * scale, y: size.height / 2 + $0.y * scale) }
-        guard base.count > 1 else { return }
+    func path(in rect: CGRect) -> Path {
+        let scale = (min(rect.width, rect.height) - 2 * stroke - Self.room) / 2
+        let base = Self.finer(points).map { CGPoint(x: rect.midX + $0.x * scale, y: rect.midY + $0.y * scale) }
+        guard base.count > 1, scale > 0 else { return Path() }
         var along = [0.0]
         for i in 1..<base.count {
             along.append(along[i - 1] + hypot(base[i].x - base[i - 1].x, base[i].y - base[i - 1].y))
         }
         let length = max(along[along.count - 1], 1)
-        let sinceSnap = snapped.map { now.timeIntervalSince($0) } ?? .infinity
         var path = Path()
         for i in base.indices {
             let u = along[i] / length
@@ -219,7 +255,7 @@ struct ShapeView: View {
             let p = CGPoint(x: base[i].x + ty * up, y: base[i].y - tx * up + sag)
             if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
         }
-        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
+        return path
     }
 }
 

@@ -49,4 +49,66 @@ final class AgentsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Waiting on you"].waitForExistence(timeout: 3), "Scout's chat opened over the list")
         shot(app, "agents chat")
     }
+
+    /// Casper's pinned card draws Casper's thread in its top left (#585), in light and
+    /// dark, and with the text at its largest. The card is one element to VoiceOver, so
+    /// the thread is looked for in the card's picture: the pixels where it goes that
+    /// aren't the card's grey.
+    func testThePinnedCardDrawsItsThread() {
+        continueAfterFailure = false
+        for size in ["", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-sample", "-many"] + (size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size])
+            app.launch()
+            let casper = app.buttons["Casper"]
+            XCTAssertTrue(casper.waitForExistence(timeout: 20), "Casper's pinned card")
+            for appearance in [XCUIDevice.Appearance.light, .dark] {
+                XCUIDevice.shared.appearance = appearance
+                let name = "pinned card \(appearance == .dark ? "dark" : "light")\(size.isEmpty ? "" : " largest text")"
+                // Long enough for the change of appearance to be drawn.
+                Thread.sleep(forTimeInterval: 1)
+                let card = casper.screenshot()
+                let a = XCTAttachment(screenshot: card)
+                a.name = name
+                a.lifetime = .keepAlways
+                add(a)
+                shot(app, name + " screen")
+                let marked = Self.inked(card.image, in: CGRect(x: 14, y: 14, width: 40, height: 32), against: CGPoint(x: 7, y: 60))
+                XCTAssertGreaterThan(marked, 0.03, "\(name): Casper's thread is drawn in the card's top left")
+            }
+            XCUIDevice.shared.appearance = .light
+            app.terminate()
+        }
+    }
+
+    /// The share of the pixels in `rect` (in points) of `image` that differ clearly from
+    /// the one at `ground`, the card's own colour.
+    private static func inked(_ image: UIImage, in rect: CGRect, against ground: CGPoint) -> Double {
+        guard let cg = image.cgImage else { return 0 }
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return 0 }
+        let scale = Double(w) / Double(image.size.width)
+        func at(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = (min(max(y, 0), h - 1) * w + min(max(x, 0), w - 1)) * 4
+            return (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+        }
+        let g = at(Int(ground.x * scale), Int(ground.y * scale))
+        let x0 = Int(rect.minX * scale), x1 = Int(rect.maxX * scale), y0 = Int(rect.minY * scale), y1 = Int(rect.maxY * scale)
+        var marked = 0, all = 0
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let c = at(x, y)
+                if abs(c.0 - g.0) + abs(c.1 - g.1) + abs(c.2 - g.2) > 60 { marked += 1 }
+                all += 1
+            }
+        }
+        return all == 0 ? 0 : Double(marked) / Double(all)
+    }
 }

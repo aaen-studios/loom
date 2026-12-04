@@ -803,11 +803,29 @@ jobs:
         if: always()
         run: cat "${{ runner.temp }}/meter/samples.txt" 2>/dev/null || echo "no measurements"
 
+      # And whether the pinned agent card draws its thread (#585), in seconds.
+      - name: UI test of the pinned card
+        run: |
+          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
+            -resultBundlePath build/ios/ui.xcresult \
+            '-only-testing:LoomUITests/AgentsUITests/testThePinnedCardDrawsItsThread'
+
+      - name: The UI test's screenshots
+        if: always()
+        run: test ! -d build/ios/ui.xcresult || xcrun xcresulttool export attachments --path build/ios/ui.xcresult --output-path build/ios/ui-shots
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ios-chat-scroll-meter
           path: ${{ runner.temp }}/meter
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-ui-shots
+          path: build/ios/ui-shots
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
