@@ -10,7 +10,9 @@ extension SampleCore {
         guard let i = args.firstIndex(of: "-stream") else { return }
         let delay = i + 1 < args.count ? Double(args[i + 1]) ?? 2 : 2
         let agent = args.firstIndex(of: "-open").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "a_1"
-        guard let conversation = conversations.first(where: { $0["agent"].text == agent })?["id"].text else { return }
+        // The agent's own chat with the person, not a thread another agent asked in.
+        let chats = conversations.filter { $0["agent"].text == agent && $0["asked_by"].isNull && $0["made_by"].isNull }
+        guard let conversation = (chats.first { $0["main"].bool == true } ?? chats.first)?["id"].text else { return }
         let run = "run_stream", message = "msg_stream"
         later(delay) { [self] in
             event("run.started", ["run": JSON(run), "conversation": JSON(conversation), "agent": JSON(agent), "revision": 1, "message": JSON(message)])

@@ -193,13 +193,18 @@ final class ChatScrollUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         let once = card.frame.minY
         shot(app, "dragged once")
+        // The second drag takes the card out of sight, where a list that draws only what's
+        // in sight has none of it: the message over it is watched instead.
+        let asked = words(app, "Which of this month's invoices")
+        XCTAssertTrue(onScreen(asked), "the person's message over the card is in sight")
+        let before = asked.frame.minY
         dragDown(app)
         Thread.sleep(forTimeInterval: 2)
-        let twice = card.frame.minY
+        let twice = asked.frame.minY
         shot(app, "dragged twice")
-        sample("drag: rest \(Int(rest)), once \(Int(once)), twice \(Int(twice))")
+        sample("drag: card at rest \(Int(rest)), once \(Int(once)); message over it \(Int(before)), then \(Int(twice))")
         XCTAssertGreaterThan(once, rest + 150, "the first drag moved the chat")
-        XCTAssertGreaterThan(twice, once + 150, "and the second moved it on")
+        XCTAssertGreaterThan(twice, before + 150, "and the second moved it on")
     }
 
     // MARK: The meter
