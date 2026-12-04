@@ -182,10 +182,6 @@ jobs:
         run: |
           calx scripts/appstore.calx sign build/ios/sign
           echo "LOOM_TEAM=$(cat build/ios/sign/team)" >> "$GITHUB_ENV"
-          # A pull request's build is exported here, not uploaded.
-          if [ "${{ needs.plan.outputs.upload }}" != true ]; then
-            plutil -replace destination -string export build/ios/sign/ExportOptions.plist
-          fi
 
       - name: The core and the project
         env:
@@ -199,7 +195,7 @@ jobs:
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$NUMBER"
           codesign -d --entitlements - build/ios/Loom.xcarchive/Products/Applications/Loom.app
 
-      - name: ${{ needs.plan.outputs.upload == 'true' && 'Upload' || 'Export' }}
+      - name: Upload
         run: |
           # In PEM's own lines, which xcodebuild's CryptoKit needs, however the secret kept them.
           key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
