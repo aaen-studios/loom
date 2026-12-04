@@ -1392,7 +1392,7 @@ mod tests {
                 "pop-app",
                 "App & notifications",
                 "Settings · You",
-                "start login tray dictation preview",
+                "start login tray dictation preview about star",
             ),
             page(
                 "pop-voice",
