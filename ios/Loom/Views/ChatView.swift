@@ -147,7 +147,17 @@ struct ChatView: View {
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
             } action: { _, near in
                 atBottom = near
+                #if DEBUG
+                FrameMeter.shared.following = near
+                #endif
             }
+            #if DEBUG
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                g.contentSize.height + g.contentInsets.bottom - (g.contentOffset.y + g.containerSize.height)
+            } action: { _, d in
+                FrameMeter.shared.fromEnd = d
+            }
+            #endif
             // A quote tapped: to its original, once the chat has it, reaching back for it.
             .onChange(of: model.jumpTo) { _, to in
                 if let to { jump(to, proxy) }
@@ -1078,6 +1088,9 @@ struct PersonMessage: View {
     var tint: String? = nil
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameMeter.row()
+        #endif
         let model = session.model
         let files = fileParts(message)
         // A fan's pictures only listed by name are left out of the words: the fan
@@ -1191,6 +1204,9 @@ struct Reply: View {
     var pin: PinCut? = nil
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameMeter.row()
+        #endif
         let model = session.model
         VStack(alignment: .leading, spacing: Tokens.Space.s + 2) {
             if pin == nil {
