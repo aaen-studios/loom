@@ -149,7 +149,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.calx_os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
+    # without the object cache (#568).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -169,6 +171,17 @@ jobs:
       - name: The browser a server fetches for itself (Linux)
         if: runner.os == 'Linux'
         run: calx tests/setup/browser_fetch.calx
+
+      # What main saves of the object cache is what this run used, the least recently
+      # used pruned first (.github/actions/calx). The checks use about 1 GB of compiled
+      # files and 1 GB of programs, Windows 1.4 GB and 1.7 GB, and what's left of what
+      # earlier runs used goes.
+      - name: Trim the object cache to what this run used
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          CALX_CACHE_MB="$CALX_TRIM_MB" calx build "$RUNNER_TEMP/calx-trim.calx" -o "$RUNNER_TEMP/calx-trim"
+          du -sm "$CALX_CACHE"
 
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the
@@ -669,3 +682,28 @@ jobs:
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
+
+  # On main, the object caches main saved before this run, for each job that saved a
+  # newer one (scripts/caches.calx). Each run saves gigabytes of them, and past
+  # GitHub's 10 GB a repository it evicts the least recently used: the cargo caches.
+  caches:
+    name: caches (ubuntu-latest)
+    needs: [calx, release-notes, credits, computer, install, desktop, desktop-release, desktop-macos]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: Delete main's older object caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: calx scripts/caches.calx "$RUN"
