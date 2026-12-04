@@ -1,0 +1,77 @@
+module tests.protocol.older_command
+
+// A command line older than the loom that serves the data (server/main.calx,
+// `behind`): the instance, saying it's 9.9.9 (--test-version), keeps that as the
+// version that last served its data, and this loom, older, refuses each command
+// that would change that data, saying which version served it and the command
+// that brings this one up, in words and in JSON, and changes nothing. One that
+// only reads goes ahead, and says the same. Once this loom serves the data
+// again, its command line writes to it as before.
+//
+//     calx tests/protocol/older_command.calx
+import std.process.{Output, exit}
+import shared.client.{json_of}
+import shared.obj.{at, str_at}
+import tests.kit.{Instance, Stopped, check, loom, remove_scratch}
+
+const NEWER: str = "9.9.9"
+
+fn run_loom(data: String, args: List<String>, input: String) -> Output ! Error {
+    return try loom(data, args).input_text(input).output()
+}
+
+// Whether `args` was refused as a write to a newer loom's data.
+fn refused(data: String, args: List<String>) -> bool ! Error {
+    let out = try run_loom(data, args, String())
+    return not out.status.success() and out.error_text().contains("doesn't change the instance's data")
+}
+
+fn run(i: own Instance) -> Instance ! Error {
+    let data = i.data.copy()
+
+    // --- Writes are refused, and change nothing ---
+    let added = try run_loom(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
+    let said = added.error_text()
+    try check(not added.status.success(), "user add against data a newer loom served fails")
+    try check(said.contains("loom {NEWER} last served") and said.contains("doesn't change the instance's data") and said.contains("run loom update, then this command again"), "and says which loom served it, and the command that brings this one up")
+    let json = try run_loom(data.copy(), [String("user"), String("password"), String("elliot"), String("--json")], String("another password\n"))
+    let error = at(json_of(json.stdout.copy()), "error")
+    try check(not json.status.success() and str_at(error.copy(), "code") == some(String("behind")) and (str_at(error, "message") ?? String()).contains("loom update"), "with --json, user password fails with the code behind")
+    try check(try refused(data.copy(), [String("acp"), String("add"), String("other"), String("echo")]), "acp add is refused too")
+    try check(try refused(data.copy(), [String("files"), String("limit"), String("10")]), "and files limit")
+    try check(try refused(data.copy(), [String("link")]), "and link, which keeps a link code")
+
+    // --- Reads go ahead, and say so ---
+    let listed = try run_loom(data.copy(), [String("user"), String("list")], String())
+    try check(listed.status.success() and listed.text().contains("elliot") and not listed.text().contains("bob"), "user list still lists the accounts, without the one that was refused")
+    try check(listed.error_text().contains("loom {NEWER} last served") and listed.error_text().contains("loom update brings it up to date"), "and says this loom is behind")
+    let acps = try run_loom(data.copy(), [String("acp"), String("list"), String("--json")], String())
+    try check(acps.status.success() and not "{json_of(acps.stdout.copy())}".contains("other"), "the refused acp add added nothing")
+
+    // --- Served by this loom again, its command line writes again ---
+    let stopped = try i.halt()
+    let again = try Stopped { data: stopped.data, token: stopped.token }.start_with(List<String>())
+    let added_now = try run_loom(data.copy(), [String("user"), String("add"), String("bob")], String("their password\n"))
+    try check(added_now.status.success() and not added_now.error_text().contains("last served"), "once this loom serves the data again, user add goes ahead")
+    return again
+}
+
+fn main() ! Error {
+    let i = try Instance.start_with([String("--test-version"), String(NEWER)])
+    let data = i.data.copy()
+    let failed = match run(i) {
+        ok(again) => {
+            again.stop()
+            String()
+        },
+        err(e) => "{e}",
+    }
+    if failed.len() > 0 {
+        // The instance the test started is in its own group, which ends with the test.
+        remove_scratch(data)
+        eprintln("\n{failed}")
+        exit(1)
+    }
+    println("\nan older command line: all good")
+    exit(0)
+}

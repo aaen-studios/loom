@@ -221,6 +221,10 @@ fn run(root: String, first: mut Child?) ! Error {
         }, "the old program ends, once the new one is starting")
     }
     try check(bytes.hex(sha256(try fs.read(exe.copy()))) == bytes.hex(sha256(try fs.read(p2.copy()))) and fs.exists("{exe}.old"), "the new program took the old one's place, which is kept beside it")
+    // Root's command line on a server takes the same program from the release kept beside it.
+    let line = "{root}/line-{exe_name}"
+    try fs.copy("{exe}.old", line.copy())
+    try check(try update.follow(exe.copy(), line.copy(), v1.copy(), public.copy()) == update.Followed.Took(v2.copy()) and try fs.read(line.copy()) == try fs.read(p2.copy()), "the release it updated from is kept beside it, and a command line follows it")
     let (second_app, welcome2) = try connect(b.copy(), token.copy())
     var app2 = second_app
     try check(str_at(welcome2, "loom") == some(v2.copy()), "the app connects again, and welcome says the new version")

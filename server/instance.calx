@@ -134,7 +134,7 @@ import shared.checkpoint
 import shared.emoji
 import shared.addcode
 import server.searcher
-import server.store.{AcpAgent, Device, SecretRow, Store, User, now, secret_key, site_of}
+import server.store.{AcpAgent, Device, SERVED_VERSION, SecretRow, Store, User, now, secret_key, site_of}
 import shared.tools
 import shared.voice as voice_engines
 
@@ -4115,6 +4115,8 @@ impl Instance {
             try store.set_meta("instance", "i_{bytes.hex(random_bytes(4))}")
             try store.set_meta("key", bytes.hex(random_bytes(32)))
         }
+        // So an older command line leaves what this loom serves alone (server/main.calx, `behind`).
+        try store.set_meta(String(SERVED_VERSION), config.version.copy())
         try every_agent_every_server(store)
         // Runs a crash or a restart cut short.
         var restarted = List<(String, String, String)>()
