@@ -23,6 +23,9 @@ module scripts.appstore
 //         information, and that build, or the newest, sent to Beta App Review
 //     calx scripts/appstore.calx status
 //         what's on the App Store, in review, the newest builds, and Friends' link
+//     calx scripts/appstore.calx key <FILE>
+//         CI: APPLE_API_KEY written to FILE (mode 600) as a .p8 in PEM's own lines,
+//         which xcodebuild and notarytool take, however the secret's lines were kept
 //
 // `beta` also takes LOOM_BETA_REVIEW, a JSON object with what Beta App Review needs
 // that only Elliot has, kept as a secret (ios/RELEASING.md, "TestFlight's public
@@ -276,6 +279,39 @@ fn body(kind: str, attributes: Json, relationships: Json) -> Json {
 /// The same, changing the item `id`.
 fn change(kind: str, id: String, attributes: Json) -> Json {
     return Obj.new().j("data", Obj.new().s("type", String(kind)).s("id", id).j("attributes", attributes).done()).done()
+}
+
+// MARK: The key as a file
+
+const PEM_BEGIN: str = "-----BEGIN PRIVATE KEY-----"
+const PEM_END: str = "-----END PRIVATE KEY-----"
+
+/// A .p8 key in PEM's own lines: its BEGIN line, the base64 64 characters a line, and its
+/// END line, whatever lines it came in, such as all on one, which Apple's CryptoKit
+/// refuses. none if it isn't a P-256 key.
+pub fn pem_lines(given: String) -> String? {
+    let start = given.find(PEM_BEGIN) else return none
+    let rest = given[start + PEM_BEGIN.len()..given.len()]
+    let end = rest.find(PEM_END) else return none
+    let b64 = rest[0..end].replace(" ", "").replace("\n", "").replace("\r", "").replace("\t", "")
+    var out = "{PEM_BEGIN}\n"
+    var i: usize = 0
+    while i < b64.len() {
+        let j = if i + 64 < b64.len() { i + 64 } else { b64.len() }
+        out = "{out}{b64[i..j]}\n"
+        i = j
+    }
+    out = "{out}{PEM_END}\n"
+    if P256Key.from_pem(out.copy()) == none { return none }
+    return some(out)
+}
+
+fn write_key(path: String) ! Error {
+    let given = env.variable(String("APPLE_API_KEY")) ?? String()
+    let pem = pem_lines(given) else { fail "APPLE_API_KEY isn't an App Store Connect API key (a .p8 file's text)" }
+    try fs.write_text(path.copy(), String())
+    if env.os() != "windows" { try fs.set_mode(path.copy(), 0o600) }
+    try fs.write_text(path, pem)
 }
 
 // MARK: Bundle IDs, certificates and profiles
@@ -1050,6 +1086,9 @@ fn main() ! Error {
     } else if what == "beta" {
         let p = positional(a.copy())
         try beta(if p.len() > 0 { p[0].copy() } else { String() }, if p.len() > 1 { p[1].copy() } else { String() }, value_of(a.copy(), "--notes") ?? String())
+    } else if what == "key" {
+        if a.len() < 2 { fail "key takes the file to write the key to" }
+        try write_key(a[1].copy())
     } else if what == "status" {
         try status()
     } else {
@@ -1167,4 +1206,19 @@ fn beta_review_needs_every_field_and_says_which_are_missing() {
 fn only_words_that_arent_flags_are_positional() {
     let p = positional([String("beta"), String("0.7.2"), String("--notes"), String("A fix"), String("58.1")].to_list())
     assert(p.len() == 2 and p[0] == "0.7.2" and p[1] == "58.1")
+}
+
+@test
+fn a_key_on_one_line_is_written_in_pems_own_lines() {
+    let pem = P256Key.generate().pem()
+    // The key as the secret came: everything on one line, as a pasted .p8 can be.
+    let flat = pem.replace("\n", "").replace("\r", "")
+    let lines = pem_lines(flat) ?? String()
+    let rows = lines.trim().split("\n")
+    assert(rows.len() >= 3 and rows[0] == PEM_BEGIN and rows[rows.len() - 1] == PEM_END)
+    for k in 1..rows.len() - 1 { assert(rows[k].len() <= 64) }
+    assert(P256Key.from_pem(lines.copy()) != none and lines.ends_with("\n"))
+    // CRLFs and the lines it already had give the same.
+    assert(pem_lines(pem.replace("\n", "\r\n")) == some(lines.copy()))
+    assert(pem_lines(String("not a key")) == none)
 }

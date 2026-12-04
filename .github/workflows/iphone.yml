@@ -209,8 +209,9 @@ jobs:
 
       - name: ${{ needs.plan.outputs.upload == 'true' && 'Upload' || 'Export' }}
         run: |
+          # In PEM's own lines, which xcodebuild's CryptoKit needs, however the secret kept them.
           key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
-          printf '%s' "$APPLE_API_KEY" > "$key"
+          calx scripts/appstore.calx key "$key"
           status=0
           xcodebuild -exportArchive -archivePath build/ios/Loom.xcarchive \
             -exportOptionsPlist build/ios/sign/ExportOptions.plist -exportPath build/ios/export \
