@@ -595,8 +595,6 @@ jobs:
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
-    env:
-      SIMULATOR: platform=iOS Simulator,name=iPhone 17
     steps:
       - uses: actions/checkout@v7
 
@@ -605,14 +603,22 @@ jobs:
       - name: XcodeGen
         run: brew install xcodegen
 
+      # Started now, as it takes minutes to boot, which it does while the app builds.
+      - name: A simulator
+        run: |
+          xcodebuild -version
+          id="$(xcrun simctl list devices available | grep -m1 'iPhone 17 (' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          test -n "$id"
+          xcrun simctl boot "$id"
+          echo "SIMULATOR=id=$id" >> "$GITHUB_ENV"
+
       - name: The project
         run: calx scripts/ios.calx --sample
 
+      # Each scheme builds Loom.app with only its own tests in it, so the UI tests are
+      # built after the unit tests have run.
       - name: Build
-        run: |
-          xcodebuild -version
-          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
-          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
+        run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
       # LiveTests.aPieceGoesOnFromWhereItWas fails until LOO-721 is fixed, so it's left out here.
       - name: Unit tests
@@ -623,6 +629,7 @@ jobs:
 
       - name: UI tests
         run: |
+          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
             -resultBundlePath build/ios/ui.xcresult
 
