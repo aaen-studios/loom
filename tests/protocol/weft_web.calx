@@ -10,7 +10,9 @@ module tests.protocol.weft_web
 // and a colour its keyframes ease goes back to its own when they end (LOO-628);
 // and a video's and a sound's players are drawn, keep their elements when
 // drawn again, and where nothing sounds a sound's file isn't fetched
-// (LOO-637, LOO-694).
+// (LOO-637, LOO-694); a chart's pick and brush, and a drawing's and a picture's
+// zoom, by mouse and by finger (LOO-666); a canvas's tile map is drawn from its
+// sheet (LOO-740); and the lint leaves out a map's own labels and credit (LOO-741).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -24,7 +26,7 @@ import std.json.{Json, parse}
 import std.process.{Command, exit}
 import std.thread.{sleep}
 import shared.obj.{Obj, at, int_at}
-import shared.weft.tree.{build}
+import shared.weft.tree.{build, build_seen}
 import server.browser
 import tests.kit.{check}
 
@@ -76,6 +78,44 @@ impl Tab {
         _ = try t.call("Input.dispatchMouseEvent", Obj.new().s("type", String("mouseMoved")).j("x", p.at(0) ?? Json.Int(0)).j("y", p.at(1) ?? Json.Int(0)).s("button", String("none")).i("buttons", 0).done())
     }
 
+    // The wheel turned `dy` at the point `js` gives, with Ctrl held when `ctrl`.
+    fn wheel(t: mut Tab, js: String, dy: i64, ctrl: bool) ! Error {
+        let p = try t.eval(js)
+        _ = try t.call("Input.dispatchMouseEvent", Obj.new().s("type", String("mouseWheel")).j("x", p.at(0) ?? Json.Int(0)).j("y", p.at(1) ?? Json.Int(0)).i("deltaX", 0).i("deltaY", dy).i("modifiers", if ctrl { 2 } else { 0 }).done())
+    }
+
+    // A double press at the point `js` gives.
+    fn double(t: mut Tab, js: String) ! Error {
+        let p = try t.eval(js)
+        for count in [1i64, 2] {
+            for name in ["mousePressed", "mouseReleased"] {
+                _ = try t.call("Input.dispatchMouseEvent", Obj.new().s("type", String(name)).j("x", p.at(0) ?? Json.Int(0)).j("y", p.at(1) ?? Json.Int(0)).s("button", String("left")).i("buttons", if name == "mousePressed" { 1 } else { 0 }).i("clickCount", count).done())
+            }
+        }
+    }
+
+    // Fingers (`kind`: start, move or end) at the points `js` gives, [[x, y], …].
+    fn touch(t: mut Tab, kind: str, js: String) ! Error {
+        let p = try t.eval(js)
+        var points = List<Json>()
+        var i = 0usize
+        while let q = p.at(i) {
+            if kind != "end" { points.push(Obj.new().j("x", q.at(0) ?? Json.Int(0)).j("y", q.at(1) ?? Json.Int(0)).i("id", i64.wrap(i)).done()) }
+            i += 1
+        }
+        let name = if kind == "start" { "touchStart" } else if kind == "end" { "touchEnd" } else { "touchMove" }
+        _ = try t.call("Input.dispatchTouchEvent", Obj.new().s("type", String(name)).j("touchPoints", Json.Array(points)).done())
+    }
+
+    // What `js` gives, as words.
+    fn words(t: mut Tab, js: String) -> String ! Error {
+        let j = try t.eval(js)
+        return match j {
+            Json.Str(s) => s,
+            _ => "{j}",
+        }
+    }
+
     fn page(t: mut Tab, html: String) ! Error {
         let tree = try t.call("Page.getFrameTree", Obj.new().done())
         _ = try t.call("Page.setDocumentContent", Obj.new().j("frameId", at(at(at(tree, "frameTree"), "frame"), "id")).s("html", html).done())
@@ -87,8 +127,8 @@ impl Tab {
 // 20 ms later with a new tree, whole or as a frame (window.useFrame), and a
 // chart's tip checks.
 const PAGE: str = ##"
-<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d,#s{width:340px;padding:16px}#s{position:fixed;right:0;top:0;background:#fff}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><div id="s"></div><script>
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d,#s,#t,#g,#k,#z,#i{width:340px;padding:16px}#s{position:fixed;right:0;top:0;background:#fff}#z,#i{position:fixed;left:0;background:#fff;display:none}#z{top:0}#i{top:220px}</style>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><div id="s"></div><div id="t"></div><div id="g"></div><div id="k"></div><div id="z"></div><div id="i"></div><div style="height:2400px"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -164,6 +204,85 @@ window.sorted = () => weft.render({ id: "view_s", rev: 1, tree: { t: "box", id: 
   document.getElementById("s"), { onPress(press, value, id) { window.dragSent.push([press, value, id]); return true; } });
 window.middleOf = (id, dy) => { const r = document.querySelector(`#s [data-weft="${id}"]`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + (dy || 0)]; };
 window.dragNow = () => JSON.stringify({ lifted: !!document.querySelector("#s [data-weft-lifted]"), b: document.querySelector('#s [data-weft="kb"]').style.transform, lit: document.querySelector('#s [data-weft="n2"]').hasAttribute("data-weft-lit"), faded: document.querySelector('#s [data-weft="n3"]').style.opacity });
+// A canvas's tile map over a sheet of two 8 px tiles, red then blue, as the person's
+// file "c…c": each cell of what's drawn, "r", "b" or "-" for none, once it's drawn.
+window.tiled = async (view) => {
+  const sheet = document.createElement("canvas");
+  sheet.width = 16; sheet.height = 8;
+  const sg = sheet.getContext("2d");
+  sg.fillStyle = "#ff0000"; sg.fillRect(0, 0, 8, 8);
+  sg.fillStyle = "#0000ff"; sg.fillRect(8, 0, 8, 8);
+  weft.render(view, document.getElementById("t"), { files: { ["c".repeat(64)]: sheet.toDataURL("image/png") } });
+  const at = document.querySelector("#t svg image");
+  for (let i = 0; i < 100 && at && !at.getAttribute("href"); i++) await new Promise((r) => setTimeout(r, 20));
+  const href = at && at.getAttribute("href");
+  if (!href) return "not drawn";
+  const im = new Image();
+  im.src = href;
+  await im.decode();
+  const c = document.createElement("canvas");
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext("2d");
+  g.drawImage(im, 0, 0);
+  return [4, 12, 20].map((x) => { const p = g.getImageData(x, 4, 1, 1).data; return p[3] < 128 ? "-" : p[0] > 128 ? "r" : p[2] > 128 ? "b" : "?"; }).join("");
+};
+// A map's lint, its tiles from nowhere: what it finds, by kind and words.
+window.mapLint = (view) => {
+  const root = document.getElementById("g");
+  weft.render(view, root, { tiles: "http://127.0.0.1:9/{z}/{x}/{y}.mvt" });
+  return weft.lint(root).map((f) => f.kind + ": " + f.text);
+};
+// Charts that pick and brush, a drawing and a picture that zoom: what each sends, as
+// [press, value, node], in window.heard.
+window.heard = [];
+const hear = { onPress(press, value, id) { window.heard.push([press, value, id]); return true; } };
+window.heardBy = (h) => JSON.stringify(window.heard.filter((s) => s[0].handler === h).map((s) => s[1]));
+// The charts of `view` in #k; with `logic`, their picks and brushes go to handlers h1
+// and h2, as a script's onPick and onBrush would have them.
+window.charts = (view, logic) => {
+  const walk = (n) => { if (n.t === "chart" && logic) { if (n.pick) n.pick = { on: "h1" }; if (n.brush) n.brush = { on: "h2" }; } (n.c || []).forEach(walk); };
+  walk(view.tree);
+  weft.render(view, document.getElementById("k"), hear);
+  return true;
+};
+const chartOf = (k) => document.querySelectorAll("#k [data-weft-kind=chart]")[k];
+window.marksOf = (k) => [...chartOf(k).querySelectorAll("svg path")].filter((p) => p.style.fill && p.style.fill !== "none");
+// The middle of chart 0's bar b, its bars in their series' order.
+window.barAt = (b) => { const r = chartOf(0).querySelector("svg").getBoundingClientRect(), q = window.marksOf(0)[b].getBBox(); return [r.left + q.x + q.width / 2, r.top + q.y + q.height / 2]; };
+// The point a fraction f across chart 1's area, low in it.
+window.across = (f) => { const r = chartOf(1).querySelector("svg").getBoundingClientRect(), q = window.marksOf(1)[0].getBBox(); return [r.left + q.x + q.width * f, r.top + q.y + q.height * 0.8]; };
+window.resetAt = () => { const r = chartOf(1).querySelector("button").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+// What chart k shows: its marks' alphas, its words in bold, whether a band is drawn,
+// the band's words, and whether a tip and a Reset show.
+window.chartNow = (k) => { const c = chartOf(k), svg = c.querySelector("svg"); return JSON.stringify({ alphas: window.marksOf(k).map((p) => p.style.fillOpacity || "1"),
+  bold: [...svg.querySelectorAll("text")].filter((t) => t.style.fontWeight === "600").map((t) => t.textContent),
+  band: [...svg.querySelectorAll("rect")].some((r) => r.style.fillOpacity === "0.07"), tip: !!c.querySelector(".weft-tip"), reset: !!c.querySelector("button") }); };
+// A drawing that zooms in #z, its pointer heard by h7 (a press by h8, when `held`) and its
+// zoom by h6; and a picture that zooms in #i, its zoom heard by h9. Both are pinned to
+// whole pixels at the left, shown once they're used, since the browser takes the
+// pointer's place in whole pixels.
+window.zoomer = (view, held) => {
+  const walk = (n) => { if (n.t === "draw") { n.on_zoom = "h6"; n.ptr = held ? { down: "h8" } : { hover: "h7" }; } (n.c || []).forEach(walk); };
+  walk(view.tree);
+  document.getElementById("z").style.display = "block";
+  weft.render(view, document.getElementById("z"), hear);
+  return true;
+};
+const pic = (() => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const g = c.getContext("2d"); g.fillStyle = "#08f"; g.fillRect(0, 0, 300, 200); g.fillStyle = "#f80"; g.fillRect(0, 0, 150, 100); return c.toDataURL(); })();
+window.picture = () => (document.getElementById("i").style.display = "block") && weft.render({ id: "view_i", rev: 1, tree: { t: "box", id: "n0", s: { dir: "col" }, c: [{ t: "img", id: "n1", file: "c".repeat(64), iw: 300, ih: 200, zoom: [1, 4], on_zoom: "h9" }] } },
+  document.getElementById("i"), Object.assign({ files: { ["c".repeat(64)]: pic } }, hear)) || true;
+const boxOf = (sel) => document.querySelector(sel).getBoundingClientRect();
+// The point fractions (fx, fy) into the box `sel`, and `sel` scrolled to the middle of the window.
+window.inBox = (sel, fx, fy) => { const r = boxOf(sel); return [r.left + r.width * fx, r.top + r.height * fy]; };
+window.into = (sel) => (document.querySelector(sel).scrollIntoView({ block: "center" }), true);
+const r3 = (v) => Math.round(v * 1000) / 1000;
+// A zoom kept in root `sel` for node `id`, [s, x, y]; the drawing's viewBox; and where the
+// picture is in its box: the fraction of it at the box's middle, and how big it's drawn.
+window.zoomNow = (sel, id) => { const z = document.querySelector(sel).__weft.state.zooms[id]; return JSON.stringify([z.s, z.x, z.y].map(r3)); };
+window.vb = () => document.querySelector("#z svg").getAttribute("viewBox").split(" ").map((v) => Math.round(+v * 100) / 100).join(" ");
+window.picNow = () => { const b = boxOf("#i [data-weft-kind=img]"), i = boxOf("#i img"); return JSON.stringify([((b.left + b.width / 2) - i.left) / i.width, ((b.top + b.height / 2) - i.top) / i.height, i.width / b.width].map(r3)); };
+// Ctrl and the wheel `n` times at once, at the drawing's middle.
+window.wheels = (n, dy) => { const [x, y] = window.inBox("#z [data-weft-kind=draw]", 0.5, 0.5), el = document.querySelector("#z [data-weft-kind=draw]"); for (let k = 0; k < n; k++) el.dispatchEvent(new WheelEvent("wheel", { deltaY: dy, ctrlKey: true, clientX: x, clientY: y, bubbles: true, cancelable: true })); return true; };
 </script></body></html>
 "##
 
@@ -305,6 +424,21 @@ fn run(tab: mut Tab) ! Error {
         k += 1
     }
 
+    // --- A canvas's tile map, as a script's g.tiles(…) gives it (LOO-740) ---
+    let t = build(String(TILES), Json.Null, Json.Null)
+    try see(t.problems.len() == 0, "the tile map builds: {t.problems}")
+    let cells = try tab.eval("tiled({t.view})")
+    if cells != Json.Str(String("br-")) { eprintln("it drew: {cells}") }
+    try see(cells == Json.Str(String("br-")), "a canvas's tiles are drawn from their sheet, each cell its tile and -1 none")
+
+    // --- A plain map's own labels and credit aren't the agent's (LOO-741) ---
+    let m = build(String(MAP), Json.Null, Json.Null)
+    try see(m.problems.len() == 0, "the map builds: {m.problems}")
+    let found = try tab.eval("mapLint({m.view})")
+    let small = "{found}"
+    if not small.starts_with(#"["small: \"Fine print\""#) or found.at(1) != none { eprintln("the lint found: {found}") }
+    try see(small.starts_with(#"["small: \"Fine print\""#) and found.at(1) == none, "the lint leaves out a map's marker labels and credit, and finds the agent's own small text")
+
     // --- A drawing's stroke draws in, and again when its part comes back ---
     // A headless page may not paint, so its frames come on a timer; and the system
     // may ask for less motion (Windows' CI does), which holds drawings still.
@@ -329,7 +463,269 @@ fn run(tab: mut Tab) ! Error {
     let flashed = try tab.eval(String("drawn()"))
     if "{flashed}" != #"[[100,"rgb(255, 0, 0)"]]"# { eprintln("flashed: {flashed}") }
     try see("{flashed}" == #"[[100,"rgb(255, 0, 0)"]]"#, "a stroke its keyframes eased is its own colour again once they end")
+
+    try picks(mut tab)
+    try brushes(mut tab)
+    try zooms(mut tab)
+    try zooms_a_picture(mut tab)
 }
+
+// Sales by region, stacked by channel, that picks; and by day, that brushes.
+const CHARTS: str = ##"
+<view id="charts">
+  <data name="sales" rows={[
+    {"day": "2026-11-03", "region": "Nordics", "channel": "Web", "total": 30},
+    {"day": "2026-11-03", "region": "UK", "channel": "Shop", "total": 20},
+    {"day": "2026-11-06", "region": "UK", "channel": "Web", "total": 25},
+    {"day": "2026-11-06", "region": "DACH", "channel": "Shop", "total": 15},
+    {"day": "2026-11-09", "region": "DACH", "channel": "Web", "total": 40},
+    {"day": "2026-11-12", "region": "Nordics", "channel": "Shop", "total": 10}
+  ]} />
+  <col class="gap-4">
+    <chart class="h-44" type="bar" data="sales" x="region" y="total" series="channel" stacked pick="sales.region" />
+    <chart class="h-44" type="area" data="sales" x="day" y="total" brush="sales.day" />
+  </col>
+</view>
+"##
+
+// The charts as the instance draws them for an app that set `filters`.
+fn show_charts(tab: mut Tab, filters: str, logic: bool) ! Error {
+    let b = build_seen(String(CHARTS), Json.Null, Json.Null, try parse(String(filters)), Json.Null)
+    try check(b.problems.len() == 0, "the charts that pick and brush build")
+    _ = try tab.eval("(window.heard = []) && charts({b.view}, {logic}) && into('#k')")
+    wait_ms(100)
+}
+
+// A press and its let-go where `js` is, the pointer there first.
+fn click(tab: mut Tab, js: str) ! Error {
+    try tab.mouse("moved", String(js))
+    try tab.mouse("pressed", String(js))
+    try tab.mouse("released", String(js))
+    wait_ms(100)
+}
+
+// --- A chart's pick: pressing a bar filters by its x, and pressing it again lets go ---
+fn picks(tab: mut Tab) ! Error {
+    try show_charts(mut tab, "null", false)
+    // Bars by series: Web's Nordics, UK and DACH, then Shop's.
+    try click(mut tab, "barAt(1)")
+    let sent = try tab.words(String("JSON.stringify(window.heard)"))
+    try see(sent == #"[[{"filter":"sales.region"},"UK","n2"]]"#, "pressing a bar of a chart that picks sends its filter at the bar's x: {sent}")
+    try show_charts(mut tab, #"{"sales.region": "UK"}"#, false)
+    let shown = try tab.words(String("chartNow(0)"))
+    try see(shown.contains(#""alphas":["0.28","1","0.28","0.28","1","0.28"]"#) and shown.contains(#""bold":["UK"]"#), "the instance's pick shows its x's bars and word, the rest faded: {shown}")
+    try click(mut tab, "barAt(4)")
+    let again = try tab.words(String("JSON.stringify(window.heard)"))
+    try see(again == #"[[{"filter":"sales.region"},null,"n2"]]"#, "pressing the picked x again lets it go: {again}")
+    try show_charts(mut tab, "null", true)
+    try click(mut tab, "barAt(4)")
+    let handled = try tab.words(String("JSON.stringify(window.heard)"))
+    try see(handled == #"[[{"handler":"h1"},{"x":"UK","series":"Shop"},"n2"]]"#, "with logic, its handler hears the x and the series pressed: {handled}")
+}
+
+// --- A chart's brush: dragging across draws the band, and letting go sends the range ---
+fn brushes(tab: mut Tab) ! Error {
+    for logic in [false, true] {
+        try show_charts(mut tab, "null", logic)
+        try tab.mouse("moved", String("across(0.2)"))
+        try tab.mouse("pressed", String("across(0.2)"))
+        for f in ["0.3", "0.5", "0.75"] {
+            try tab.mouse("moved", "across({f})")
+            wait_ms(30)
+        }
+        let mid = try tab.words(String("chartNow(1)"))
+        try see(mid.contains(#""bold":["6 Nov – 9 Nov"]"#) and mid.contains(#""band":true"#) and mid.contains(#""tip":false"#), "dragging across a chart that brushes draws its band and its ends' words, with no tip: {mid}")
+        try tab.mouse("released", String("across(0.75)"))
+        wait_ms(100)
+        let sent = try tab.words(String("JSON.stringify(window.heard)"))
+        let to = if logic { #"[[{"handler":"h2"}"# } else { #"[[{"filter":"sales.day"}"# }
+        let range = #",{"from":"2026-11-06","to":"2026-11-09"},"c1"]]"#
+        try see(sent == "{to}{range}", "let go, it sends the range from the first tip in the band to the last: {sent}")
+        let after = try tab.words(String("chartNow(1)"))
+        try see(after.contains(#""band":false"#), "and the band goes")
+    }
+    try show_charts(mut tab, #"{"sales.day": {"from": "2026-11-06", "to": "2026-11-09"}}"#, false)
+    let ranged = try tab.words(String("chartNow(1)"))
+    try see(ranged.contains(#""reset":true"#), "a chart brushed to a range shows Reset: {ranged}")
+    try click(mut tab, "resetAt()")
+    let reset = try tab.words(String("JSON.stringify(window.heard)"))
+    try see(reset == #"[[{"filter":"sales.day"},null,"c1"]]"#, "and Reset lets the range go: {reset}")
+}
+
+// A drawing twice as wide as it's tall that zooms from half to four times.
+const ZOOM: str = ##"<view id="zoomed"><svg viewBox="0 0 200 100" zoom="0.5 4"><rect x="0" y="0" width="200" height="100" fill="teal" /><circle cx="50" cy="50" r="20" fill="white" /></svg></view>"##
+
+fn show_zoom(tab: mut Tab, held: bool) ! Error {
+    let b = build(String(ZOOM), Json.Null, Json.Null)
+    try check(b.problems.len() == 0, "the drawing that zooms builds")
+    _ = try tab.eval("zoomer({b.view}, {held})")
+    wait_ms(60)
+}
+
+// A drag from the point `from` gives by `dx`, `dy` pixels, in three moves.
+fn drag(tab: mut Tab, from: str, dx: i64, dy: i64) ! Error {
+    try tab.mouse("moved", String(from))
+    try tab.mouse("pressed", String(from))
+    for k in [1i64, 2, 3] {
+        try tab.mouse("moved", "(([x, y]) => [x + {dx * k / 3}, y + {dy * k / 3}])({from})")
+        wait_ms(20)
+    }
+    try tab.mouse("released", "(([x, y]) => [x + {dx}, y + {dy}])({from})")
+    wait_ms(60)
+}
+
+// --- A drawing that zooms: about the pointer within its least and most, panned by a
+// drag only while zoomed in, double pressed, its pointer in its viewBox, and its
+// on_zoom heard at most once a frame ---
+fn zooms(tab: mut Tab) ! Error {
+    let middle = "inBox('#z [data-weft-kind=draw]', 0.5, 0.5)"
+    try show_zoom(mut tab, false)
+    try see(try tab.words(String("vb()")) == "0 0 200 100", "a drawing that zooms starts whole")
+    try drag(mut tab, middle, -60, 0)
+    try see(try tab.words(String("vb()")) == "0 0 200 100", "a drag doesn't pan it while it's whole")
+
+    _ = try tab.eval(String("(window.heard = []) && true"))
+    try tab.wheel(String("inBox('#z [data-weft-kind=draw]', 0.25, 0.5)"), -100, true)
+    wait_ms(80)
+    let zoomed = try tab.words(String("vb()"))
+    try see(zoomed == "16.48 16.48 134.06 67.03", "Ctrl and the wheel zoom it about the pointer, the point under it kept: {zoomed}")
+    let heard = try tab.words(String("heardBy('h6')"))
+    try see(heard == #"[{"x":16.48,"y":16.48,"w":134.06,"h":67.03}]"#, "and its on_zoom hears the part on show: {heard}")
+    for _ in [1, 2, 3] { try tab.wheel(String("inBox('#z [data-weft-kind=draw]', 0.25, 0.5)"), -1000, true) }
+    let most = try tab.words(String("vb()"))
+    try see(most == "37.5 37.5 50 25", "it zooms in as far as its most, four times: {most}")
+    for _ in [1, 2, 3] { try tab.wheel(String(middle), 1000, true) }
+    let least = try tab.words(String("vb()"))
+    try see(least == "-100 -50 400 200", "and out as far as its least, half, the whole in the middle: {least}")
+
+    let top = try tab.eval(String("window.scrollY"))
+    try tab.wheel(String(middle), 200, false)
+    wait_ms(150)
+    let scrolled = try tab.eval(String("window.scrollY"))
+    try see(try tab.words(String("vb()")) == "-100 -50 400 200" and scrolled != top, "the wheel alone scrolls the page past it while it's not zoomed in: {top} → {scrolled}")
+
+    _ = try tab.eval(String("(window.heard = []) && wheels(6, -50)"))
+    wait_ms(120)
+    let burst = try tab.words(String(#"JSON.stringify([JSON.parse(heardBy("h6")), vb()])"#))
+    let once = try tab.eval(String(#"(([h, v]) => h.length === 1 && [h[0].x, h[0].y, h[0].w, h[0].h].join(" ") === v)([JSON.parse(heardBy("h6")), vb()])"#))
+    try see(once == Json.Bool(true), "six turns of the wheel at once are heard once, with the part on show after the last: {burst}")
+
+    for _ in [1, 2] { try tab.wheel(String(middle), 1000, true) }
+    try tab.double(String(middle))
+    wait_ms(60)
+    try see(try tab.words(String("vb()")) == "0 0 200 100", "a double press zooms in twice as far, from half to the whole")
+    try tab.double(String(middle))
+    wait_ms(60)
+    let twice = try tab.words(String("vb()"))
+    try see(twice == "50 25 100 50", "and from the whole to twice, about the pointer: {twice}")
+
+    _ = try tab.eval(String("(window.heard = []) && true"))
+    try tab.hover(String("inBox('#z [data-weft-kind=draw]', 0.75, 0.25)"))
+    wait_ms(80)
+    let pointed = try tab.words(String("JSON.stringify(JSON.parse(heardBy('h7')).map((p) => [p.x, p.y]))"))
+    try see(pointed == "[[125,37.5]]", "zoomed in, its pointer is in its viewBox, in the part on show: {pointed}")
+    try drag(mut tab, middle, -34, 0)
+    let panned = try tab.words(String("vb()"))
+    try see(panned == "60 25 100 50", "zoomed in, a drag pans it: {panned}")
+    try tab.wheel(String(middle), 34, false)
+    wait_ms(60)
+    let wheeled = try tab.words(String("vb()"))
+    try see(wheeled == "60 35 100 50", "and so does the wheel: {wheeled}")
+    try tab.double(String(middle))
+    wait_ms(60)
+    try see(try tab.words(String("vb()")) == "0 0 200 100", "a double press zoomed in goes back to the whole")
+
+    try tab.double(String(middle))
+    wait_ms(60)
+    try show_zoom(mut tab, true)
+    let kept = try tab.words(String("vb()"))
+    try see(kept == "50 25 100 50", "drawn again, it keeps its zoom: {kept}")
+    _ = try tab.eval(String("(window.heard = []) && true"))
+    try drag(mut tab, "inBox('#z [data-weft-kind=draw]', 0.75, 0.25)", -34, 0)
+    let still = try tab.words(String("vb()"))
+    let pressed = try tab.words(String("JSON.stringify(JSON.parse(heardBy('h8')).map((p) => [p.x, p.y]))"))
+    try see(still == "50 25 100 50" and pressed == "[[125,37.5]]", "a drawing whose logic hears presses keeps its drags, its press in its viewBox: {still}, {pressed}")
+}
+
+// --- A picture that zooms: by the wheel and a drag, and by fingers, which scroll the
+// page while it's whole and pan it once it's zoomed in ---
+fn zooms_a_picture(tab: mut Tab) ! Error {
+    let middle = "inBox('#i [data-weft-kind=img]', 0.5, 0.5)"
+    _ = try tab.eval(String("(window.heard = []) && picture()"))
+    wait_ms(150)
+    try see(try tab.words(String("picNow()")) == "[0.5,0.5,1]", "a picture that zooms starts whole")
+    try tab.wheel(String(middle), -100, true)
+    wait_ms(80)
+    let zoomed = try tab.words(String("picNow()"))
+    try see(zoomed == "[0.5,0.5,1.492]", "Ctrl and the wheel zoom it about the pointer: {zoomed}")
+    let heard = try tab.words(String("heardBy('h9')"))
+    try see(heard == #"[{"x":0.16,"y":0.16,"w":0.67,"h":0.67}]"#, "and its on_zoom hears the part on show, as fractions of it: {heard}")
+    try drag(mut tab, middle, -30, 0)
+    let panned = try tab.words(String("zoomNow('#i', 'n1')"))
+    try see(panned == "[1.492,0.232,0.165]", "zoomed in, a drag pans it: {panned}")
+    try tab.double(String(middle))
+    wait_ms(60)
+    try see(try tab.words(String("zoomNow('#i', 'n1')")) == "[1,0,0]", "a double press zoomed in goes back to the whole")
+
+    _ = try tab.call("Emulation.setTouchEmulationEnabled", Obj.new().b("enabled", true).i("maxTouchPoints", 2).done())
+    let whole = match swipe(mut tab, middle) {
+        ok(s) => s,
+        err(e) => "{e}",
+    }
+    try tab.wheel(String(middle), -100, true)
+    wait_ms(60)
+    let zoomed_swipe = match swipe(mut tab, middle) {
+        ok(s) => s,
+        err(e) => "{e}",
+    }
+    _ = try tab.eval(String("(window.heard = []) && true"))
+    let pinched = match pinch(mut tab, middle) {
+        ok(s) => s,
+        err(e) => "{e}",
+    }
+    _ = try tab.call("Emulation.setTouchEmulationEnabled", Obj.new().b("enabled", false).done())
+    _ = try tab.eval(String("window.scrollTo(0, 0) || true"))
+    try see(whole.starts_with("scrolled") and whole.ends_with("[1,0,0]"), "a finger's swipe up a whole picture scrolls the page: {whole}")
+    try see(zoomed_swipe.starts_with("still") and zoomed_swipe.ends_with("[1.492,0.165,0.265]"), "and once it's zoomed in, pans it instead: {zoomed_swipe}")
+    try see(pinched == "[2.984,0.332,0.433]", "two fingers drawn apart zoom it about their middle: {pinched}")
+}
+
+// A finger swiped 30 px up from the point `from`: whether the page scrolled, and the
+// picture's zoom after.
+fn swipe(tab: mut Tab, from: str) -> String ! Error {
+    let top = try tab.eval(String("window.scrollY"))
+    try tab.touch("start", "[{from}]")
+    for dy in [10, 20, 30] {
+        try tab.touch("move", "(([x, y]) => [[x, y - {dy}]])({from})")
+        wait_ms(30)
+    }
+    try tab.touch("end", String("[]"))
+    wait_ms(300)
+    let moved = try tab.eval(String("window.scrollY"))
+    let zoom = try tab.words(String("zoomNow('#i', 'n1')"))
+    // Back where it was, for the next.
+    _ = try tab.eval("window.scrollTo(0, {top}) || true")
+    wait_ms(60)
+    let page = if moved != top { "scrolled" } else { "still" }
+    return "{page} {top} → {moved} {zoom}"
+}
+
+// Two fingers 40 px apart about the point `from` drawn to 80 px apart: the picture's zoom after.
+fn pinch(tab: mut Tab, from: str) -> String ! Error {
+    try tab.touch("start", "(([x, y]) => [[x - 20, y], [x + 20, y]])({from})")
+    for d in [30, 35, 40] {
+        try tab.touch("move", "(([x, y]) => [[x - {d}, y], [x + {d}, y]])({from})")
+        wait_ms(30)
+    }
+    try tab.touch("end", String("[]"))
+    wait_ms(100)
+    return try tab.words(String("zoomNow('#i', 'n1')"))
+}
+
+// A canvas's tile map of three cells, blue, red and none, from the person's file
+// "c…c"; and a road trip's map, with words of the agent's too small under it.
+const TILES: str = ##"<view id="tiles"><canvas viewBox="0 0 24 8" draw={[{"op": "tiles", "file": "loom:file/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "tw": 8, "th": 8, "cols": 3, "rows": 1, "cells": [[1, 0, -1]]}]} /></view>"##
+const MAP: str = ##"<view id="trip"><map markers={[{"lat": 59.91, "lon": 10.75, "title": "Oslo"}, {"lat": 60.39, "lon": 5.32, "title": "Bergen"}, {"lat": 63.43, "lon": 10.39, "title": "Trondheim"}]} route={[[59.91, 10.75], [60.39, 5.32], [63.43, 10.39]]} /><p class="text-[9px]">Fine print</p></view>"##
 
 // A drawing that draws in, the same with nothing moving, and one whose stroke
 // flashes green and back.
