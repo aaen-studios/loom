@@ -60,7 +60,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
 | `progress` | `value` (0 to 1), `color` | None |
-| `ring` | `value`, `size`, `color`, `width` | What's in its middle |
+| `ring` | `value`, `size` (its side: its `w-` and `h-` classes' pixels, the smaller, else its `size`, else 64), `color`, `width` | What's in its middle |
 | `md` | `text` (Markdown, drawn as the chat draws a reply's) | None |
 | `code` | `text`, `lang` | None |
 | `web` | `page` (the page's file), `html` before it's kept | None |

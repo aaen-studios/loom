@@ -105,7 +105,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `badge` | A small pill of text: `tone` is `neutral`, `ok`, `bad`, `warn`, `accent` or a colour |
 | `avatar` | A round picture (`src`), or initials (`name`) on a thread colour picked from the name, as loom's badges are |
 | `progress` | A bar: `value` from 0 to 1 (or 0 to `max`), `tone` |
-| `ring` | A ring that fills: `value` from 0 to 1, `size`, `tone`, with its children in its middle |
+| `ring` | A ring that fills: `value` from 0 to 1, `size` (or `w-` and `h-` classes, which win), `tone`, with its children in its middle, which the lint checks fit inside its stroke |
 | `audio` | A person's sound file, with loom's player: a play button, its waveform and the time ([Audio and video](#audio-and-video)) |
 | `video` | A person's video, its picture with loom's bar under it ([Audio and video](#audio-and-video)) |
 | `kbd` | A key, as the app draws its shortcuts |
@@ -247,6 +247,7 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 - **Flexbox and grid are CSS's**, laid out by [Taffy](https://github.com/DioxusLabs/taffy) on the desktop (as GPUI lays out everything), by the same rules in a SwiftUI `Layout` of loom's own on the iPhone, and by the browser on the web. What differs between them is only how each system measures text.
 - **A view is as tall as what's in it.** It never scrolls as a whole; a `scroll` inside it does. Its width is its place's ([Where things go in a reply](../PLAN.md#where-things-go-in-a-reply)): 708 px across the desktop's column at its usual width, 670 inside an agent's words and 320 beside them; the iPhone's column, about 350; or what it's exported at.
 - **Block boxes** stack top to bottom, as HTML's; inline text flows. A `div` with only text in it is a paragraph.
+- **Text in a row shrinks and wraps.** As in CSS, a text's least width is its widest word: in a row too narrow for it, a long text shrinks to what the row leaves it and wraps, inside its card, and a short label beside it keeps its word whole. A box of text in a row does the same. Only a single word wider than the row runs past it, as in a browser, and the lint says so; `min-w-0` on the text lets it break there.
 - **Absolute positioning** places a child against its nearest `relative` box, and `stack` puts children over each other, each filling it unless sized, which is what badges on avatars, overlays and labels on pictures need.
 - **Nothing escapes its view.** What's drawn past a view's edges is cut, and the lint says so ([The lint](#the-lint)).
 
@@ -256,6 +257,15 @@ A class can be put behind a variant, as in Tailwind: `hover:bg-hover`, `pressed:
 - Fonts are loom's (Geist and Geist Mono), or the system's where the person picked them. A view can't bring its own: a font is a file the apps would have to load from the view, and 14 px Geist reads as loom.
 - Emoji are drawn as the chat draws them (Twemoji).
 - Numbers that change line up with `tabular-nums`, as a dashboard needs.
+
+### Selecting and copying
+
+A view's words can be selected and copied as a message's can, so a bundle ID, a command or an SKU it shows needs no copy button.
+
+- **On the desktop and the web** a drag selects them, on into the words around them, and Ctrl+C (⌘C) copies them. On the desktop a right click on a selection gives the message menu's actions on it, Copy among them.
+- **On the iPhone** a long press on a text or a code block lifts it with Copy, then the view's own items. SwiftUI's text can't select part of itself, so Copy takes the whole text. In a node with a context menu of its own, a long press opens that menu instead.
+- **A control's words stay the control's.** The words of a button, a box with an action, a field, a check box, a menu that opens on a press, a box that takes files, a table's head cell that sorts, and anything that drags or sits in a sortable, don't start a selection, so a press or a drag there does what it did.
+- **A copy is plain text only**: the words as they show, with no HTML, rich text or styling, no hidden words or labels, no icon names, and no blank lines or spaces at its ends. That holds for a selection copied with the keys or a menu, a long press's Copy, `action="copy"` and a script's `act("copy", text)`.
 
 ## Drawing: SVG and canvas
 
@@ -907,7 +917,7 @@ What the instance sends is a tree of nodes, each with what it is, its style reso
 - **Exact types.** In Code Mode, `loom.show_view`, `loom.update_view`, `loom.preview_view` and `loom.save_component` have exact TypeScript signatures, and a view with logic is type-checked against `weft.d.ts` before it runs.
 - **Clear mistakes.** Every refusal names the line, what's wrong and what to write ([Syntax](#syntax)). A view that's accepted but has warnings (a plain colour as text on a token surface, a `web` region, 2,000 nodes) is shown, and the agent hears the warnings.
 - **It sees what it made.** `preview_view` (`source`, `width`, `scheme`, `data`) draws a view as the chat would, in light or dark, and gives the agent a picture of it with the lint's findings, before or after showing it. The guide says to look once at anything bigger than a card.
-- **The lint**, run by `show_view` and `preview_view`, measures the drawn view and says: what overflows its box or is cut off (a word wider than its column, a truncated label, a row past the view's edge); text whose contrast with what's behind it is under 4.5 to 1 (3 to 1 for large text) in either theme; crowding (boxes closer than 4 px with no gap, text touching an edge with no padding, more than 7 series, a chart's tick labels over each other); text smaller than 11 px; a view wider than its place; more than 4 colours that aren't tokens. A map's own marker labels and credit are loom's, and aren't checked. Each finding names the node's line in the source.
+- **The lint**, run by `show_view` and `preview_view`, measures the drawn view and says: what overflows its box or is cut off (a word wider than its column, a truncated label, a row past the view's edge); what in a ring's middle is wider than the circle inside its stroke; text whose contrast with what's behind it is under 4.5 to 1 (3 to 1 for large text) in either theme; crowding (boxes closer than 4 px with no gap, text touching an edge with no padding, more than 7 series, a chart's tick labels over each other); text smaller than 11 px; a view wider than its place; more than 4 colours that aren't tokens. A map's own marker labels and credit are loom's, and aren't checked. Each finding names the node's line in the source.
 - **The eval suite** (`tests/weft/evals/`) is a list of asks ("show me last week's sales by region", "a quiz about Norway's capitals", "compare these three laptops") with what a good answer has (a view, not HTML; a chart of the right type; no lint errors; under a size). `calx tests/weft/eval.calx` runs each against a real agent on a scratch instance, checks its views, keeps their pictures, and reports a score per ask and in all. It runs before each release that changes Weft or its guide, and weekly as a routine of Elliot's, and CI runs its checks on recorded answers.
 - **Weft first.** While Weft is on, each agent session is told once that rich content is a view, with `weft_guide` for the rest; `html_render`'s description starts by saying to use it only for what a view can't draw, and to say why; and `show_card`'s sends bigger things to `show_view`.
 
