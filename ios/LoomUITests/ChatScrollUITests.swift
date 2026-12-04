@@ -53,15 +53,18 @@ final class ChatScrollUITests: XCTestCase {
     func testAStreamingReplyKeepsItsEndInSight() {
         let app = gardener(stream: 3)
         let from = Date().addingTimeInterval(3).timeIntervalSince1970
+        // What it measured is printed first, as it is too when the chat doesn't keep up.
         let last = words(app, "whether the basil is ready for a bigger pot")
-        XCTAssertTrue(onScreen(last, timeout: 40), "the reply's last words are on screen as they come")
+        let ended = onScreen(last, timeout: 40)
         shot(app, "stream ended")
         let newest = words(app, "the mint looked dry")
-        XCTAssertTrue(onScreen(newest, timeout: 10), "the messages after it are on screen as they come")
-        XCTAssertLessThanOrEqual(newest.frame.maxY, composerTop(app), "over the composer")
+        let after = ended && onScreen(newest, timeout: 10)
+        let over = after && newest.frame.maxY <= composerTop(app)
         shot(app, "messages after it")
-        let to = Date().timeIntervalSince1970
-        report("stream", from: from, to: to)
+        report("stream", from: from, to: Date().timeIntervalSince1970)
+        XCTAssertTrue(ended, "the reply's last words are on screen as they come")
+        XCTAssertTrue(after, "the messages after it are on screen as they come")
+        XCTAssertTrue(over, "over the composer")
     }
 
     // MARK: Reading further up while it streams
@@ -221,7 +224,10 @@ final class ChatScrollUITests: XCTestCase {
     private func report(_ name: String, from: TimeInterval, to: TimeInterval) {
         guard let dir = meterDir else { return }
         Thread.sleep(forTimeInterval: 1)
-        guard let text = try? String(contentsOfFile: (dir as NSString).appendingPathComponent("frames.csv"), encoding: .utf8) else {
+        let csv = (dir as NSString).appendingPathComponent("frames.csv")
+        // Kept by the test's name, as the next launch starts the file again.
+        try? FileManager.default.copyItem(atPath: csv, toPath: (dir as NSString).appendingPathComponent("frames-\(name.replacingOccurrences(of: " ", with: "-")).csv"))
+        guard let text = try? String(contentsOfFile: csv, encoding: .utf8) else {
             return sample("\(name): no frames.csv")
         }
         let frames = text.split(separator: "\n").dropFirst().compactMap { line -> [Double]? in

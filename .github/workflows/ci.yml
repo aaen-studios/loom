@@ -732,6 +732,13 @@ jobs:
         run: cat "${{ runner.temp }}/meter/samples.txt" 2>/dev/null || echo "no measurements"
 
       - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-chat-scroll-meter
+          path: ${{ runner.temp }}/meter
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: ios-results
