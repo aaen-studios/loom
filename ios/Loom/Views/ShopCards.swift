@@ -202,17 +202,43 @@ struct ShopPublishCardView: View {
 
     @ViewBuilder
     private var foot: some View {
+        let s = card.shopPublish
         switch card.state {
+        // Not linked: Link and publish, or Try again with why the last link didn't finish.
+        case "asking" where s?.link == true:
+            HStack(spacing: Tokens.Space.s) {
+                if card.said.isEmpty {
+                    Text(card.sending ? "Linking…" : "This loom isn't linked to the shop yet").font(Fonts.small).foregroundStyle(P.ink3).lineLimit(2)
+                    Spacer(minLength: 0)
+                    Button("Edit…") { edit() }.buttonStyle(CardButtonStyle())
+                    Button("Link and publish") { publish() }.buttonStyle(CardButtonStyle(primary: true))
+                } else {
+                    Text(card.said).font(Fonts.small).foregroundStyle(P.bad).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Try again") { publish() }.buttonStyle(CardButtonStyle(primary: true))
+                }
+            }
+            .disabled(card.sending)
+            .frame(minHeight: Tokens.Control.buttonSmall)
+        case "linking":
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                if let s, let l = s.linking { ShopLinkSteps(linking: l, short: s.short) }
+                HStack(spacing: Tokens.Space.s) {
+                    words("Publishes once this loom is linked")
+                    Spacer(minLength: 0)
+                    Button("Cancel") { session.send(session.model.shopPublishCancel(message: card.message, card: card.id)) }
+                        .buttonStyle(CardButtonStyle())
+                }
+                .disabled(card.sending)
+                .frame(minHeight: Tokens.Control.buttonSmall)
+            }
         case "asking":
             HStack(spacing: Tokens.Space.s) {
                 Text("Public on loom.rip once it's checked").font(Fonts.small).foregroundStyle(P.ink3).lineLimit(2)
                 Spacer(minLength: 0)
                 Button("Edit…") { edit() }.buttonStyle(CardButtonStyle())
-                Button("Publish") {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    session.send(session.model.shopPublishAnswer(message: card.message, card: card.id, publish: true))
-                }
-                .buttonStyle(CardButtonStyle(primary: true))
+                Button("Publish") { publish() }
+                    .buttonStyle(CardButtonStyle(primary: true))
             }
             .disabled(card.sending)
             .frame(minHeight: Tokens.Control.buttonSmall)
@@ -240,6 +266,81 @@ struct ShopPublishCardView: View {
 
     private func edit() {
         for f in session.model.shopEditOpen(message: card.message, card: card.id) { session.send(f) }
+    }
+
+    private func publish() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        session.send(session.model.shopPublishAnswer(message: card.message, card: card.id, publish: true))
+    }
+}
+
+/// While a publish card links this loom: signing in on loom.rip, pressing Link there for
+/// the code, and publishing, each done, the one now with Open loom.rip, or still to come.
+struct ShopLinkSteps: View {
+    @Environment(\.openURL) private var openURL
+    var linking: ShopLinking
+    var short: String
+
+    private enum Step { case done, now, failed, later }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if linking.signedIn {
+                row(.done) { Text("Signed in on loom.rip as \(linking.handle)") }
+            } else {
+                row(.now, open: true) { Text(linking.said) }
+            }
+            if linking.step == "banned" {
+                row(.failed, open: true) { Text(linking.said) }
+            } else {
+                row(linking.signedIn ? .now : .later, open: linking.signedIn) {
+                    HStack(spacing: 6) {
+                        Text(linking.signedIn ? "Press Link there for" : "Press Link for")
+                        CardChip(value: linking.shown, tint: P.ink)
+                    }
+                }
+            }
+            row(.later) { Text("Publish \(short)") }
+        }
+        .padding(.horizontal, Tokens.Space.m)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Tokens.Radius.row + 2, style: .continuous).fill(P.bg))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row + 2, style: .continuous).stroke(P.line, lineWidth: 1))
+    }
+
+    private func row<What: View>(_ step: Step, open: Bool = false, @ViewBuilder _ what: () -> What) -> some View {
+        HStack(spacing: Tokens.Space.s) {
+            dot(step)
+            what()
+                .font(step == .now ? Fonts.ui(Tokens.PhoneSize.small, .medium, relativeTo: .subheadline) : Fonts.small)
+                .foregroundStyle(step == .done ? P.ink2 : step == .now ? P.ink : step == .failed ? P.bad : P.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if open {
+                Button("Open loom.rip") {
+                    if let url = URL(string: linking.url) { openURL(url) }
+                }
+                .buttonStyle(CardButtonStyle())
+            }
+        }
+        .frame(minHeight: 24)
+    }
+
+    private func dot(_ step: Step) -> some View {
+        let ring = step == .done ? P.ok : step == .now ? P.ink : step == .failed ? P.bad : P.lineStrong
+        return Circle()
+            .strokeBorder(ring, lineWidth: 1.5)
+            .background(Circle().fill(step == .done ? P.ok : Color.clear))
+            .frame(width: 16, height: 16)
+            .overlay {
+                if step == .done {
+                    Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(P.buttonInk)
+                } else if step == .now {
+                    Circle().fill(P.ink).frame(width: 6, height: 6)
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 

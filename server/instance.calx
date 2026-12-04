@@ -409,6 +409,10 @@ struct ShopLink {
     until: i64
     next: i64
     asking: bool
+    step: String    // what's left, as the shop says: sign_in, confirm or banned
+    handle: String    // who has its page open on loom.rip, signed in
+    sign_in: bool    // whether the shop has a way to sign in on
+    cards: List<(String, String, String)>    // the publish cards that publish once it's linked: message, card, the device that pressed
 }
 
 // How long starting Acta's MCP server, and a call to it, may each take.
@@ -11573,17 +11577,23 @@ impl Instance {
     // chat's session at its next turn, as a note (`asked_notes`).
     fn ask_note(i: Instance, a: AgentAsk, said: String) ! Error {
         if a.asker_conversation.len() == 0 { return }
-        let key = "asked:{a.user}:{a.asker_conversation}"
+        try i.next_turn_note(a.user.copy(), a.asker_conversation.copy(), "[loom: {a.to_name} answered the message you sent it with message_agent (\"{cut_short(a.text.copy(), 120)}\") after your turn ended: {said}]")
+    }
+
+    // `text` told to `conversation`'s agent at its next turn there, as a note
+    // (`asked_notes`): a late answer, or how its shop card went.
+    fn next_turn_note(i: Instance, user: String, conversation: String, text: String) ! Error {
+        let key = "asked:{user}:{conversation}"
         var notes = List<Json>()
         if let kept = try i.store.meta(key.copy()) {
             if let ok(Json.Array(l)) = parse(kept) { notes = l }
         }
-        notes.push(Json.Str("[loom: {a.to_name} answered the message you sent it with message_agent (\"{cut_short(a.text.copy(), 120)}\") after your turn ended: {said}]"))
+        notes.push(Json.Str(text.copy()))
         try i.store.set_meta(key, "{Json.Array(notes)}")
     }
 
-    // The answers that came to `conversation`'s agent after its turn ended, as its
-    // session is told them, once.
+    // What came to `conversation`'s agent after its turn ended, as its
+    // session is told it, once: late answers and how its shop cards went.
     fn asked_notes(i: Instance, user: String, conversation: String) -> String ! Error {
         let key = "asked:{user}:{conversation}"
         let kept = try i.store.meta(key.copy()) else return String()
@@ -23444,12 +23454,26 @@ impl Instance {
         }
         if name == "shop.account" {
             let author = try i.store.shop_author(user.copy()) ?? String()
-            var o = Obj.new().s("author", author).s("shop", i.shop_at.copy())
-            if let l = i.shop_links.find(user.copy()) { o = o.j("linking", Obj.new().s("code", l.code.copy()).s("shown", l.shown.copy()).s("url", l.url.copy()).done()) }
+            var o = Obj.new().s("author", author.copy()).s("shop", i.shop_at.copy())
+            if i.shop_waits(user.copy()) { o = o.j("linking", i.shop_linking(user.copy())) }
+            let said = try i.store.meta("shop_link_said/{user}") ?? String()
+            if author.len() == 0 and said.len() > 0 { o = o.s("said", said) }
             i.answer_cmd(w, Answer.Value(o.done()))
             return
         }
         if name == "shop.link" {
+            // A link that waits already is asked about again at once, and the
+            // device hears what's left of it.
+            if i.shop_waits(user.copy()) {
+                var until: i64 = 0
+                if let l = mut i.shop_links.find(user.copy()) {
+                    l.next = 0
+                    until = l.until
+                }
+                let linking = i.shop_linking(user)
+                i.answer_cmd(w, Answer.Value(merge(Obj.new().s("state", String("waiting")).i("expires", until).done(), linking)))
+                return
+            }
             let k = try i.shop_key(user.copy())
             var label = try i.store.meta(String("instance")) ?? String()
             if label.len() == 0 { label = String("loom") }
@@ -23636,57 +23660,116 @@ impl Instance {
             let version = str_at(ask.held.copy(), "version") ?? String()
             var said = String()
             var answer = Answer.Value(merge(body.copy(), Obj.new().s("name", name.copy()).s("version", version.copy()).done()))
+            // Refused for who sent it: a key taken off on loom.rip, or a banned account.
+            let who = str_at(body.copy(), "code") ?? String()
+            let unlinked = state == "refused" and who == "not_linked"
             if d.error.len() > 0 or (d.status != 200 and d.status != 422) {
                 said = failed.copy()
                 answer = Answer.Refused(String("shop_unavailable"), failed.copy())
+            } else if unlinked {
+                said = shop.refused_words(who.copy(), String())
+                answer = Answer.Refused(String("not_linked"), said.copy())
+                try i.store.set_shop_author(ask.user.copy(), String())
+                try i.event(ask.user.copy(), "shop.changed", Obj.new().s("author", String()).done())
             } else if state == "refused" {
                 said = shop.words(at(body.copy(), "problems")).join(" ")
-                answer = Answer.Refused(String("refused"), said.copy())
+                answer = Answer.Refused(if who == "banned" { String("banned") } else { String("refused") }, said.copy())
             } else if state == "review" {
                 said = "Waiting for the shop's review: {shop.words(at(body.copy(), "why")).join(" ")}"
             }
             if let card = str_at(ask.args.copy(), "card") {
-                let card_state = if state == "live" { "published" } else if state == "review" { "review" } else { "failed" }
-                try i.spool_card_to(ask.user.copy(), str_at(ask.args.copy(), "message") ?? String(), card, Obj.new().s("state", String(card_state)).s("said", said.copy()).done())
+                let message = str_at(ask.args.copy(), "message") ?? String()
+                if unlinked {
+                    // The card asks to be linked again, and says why.
+                    try i.shop_card_unlinked(ask.user.copy(), message, card, said.copy())
+                } else {
+                    let card_state = if state == "live" { "published" } else if state == "review" { "review" } else { "failed" }
+                    try i.spool_card_to(ask.user.copy(), message.copy(), card.copy(), Obj.new().s("state", String(card_state)).s("said", said.copy()).done())
+                    let came = if state == "live" { "Your person published {name} {version} from your card: it's in the shop now." } else if state == "review" { "Your person published {name} {version} from your card. {said}" } else { "Publishing {name} {version} from your card failed: {said}" }
+                    try i.shop_card_told(ask.user.copy(), message, card, came)
+                }
             }
             if state == "live" or state == "review" { try i.event(ask.user.copy(), "shop.changed", Obj.new().s("published", name.copy()).s("version", version.copy()).s("state", state.copy()).done()) }
             i.shop_reply(ask, answer, "{name} {version}: {state}. {said}")
             return
         }
         if step == "link" {
+            // Spools' Publish…, or Link and publish on a publish card (`card`).
+            let user = ask.user.copy()
+            let message = str_at(ask.args.copy(), "message") ?? String()
+            let card = str_at(ask.args.copy(), "card") ?? String()
+            let device = str_at(ask.args.copy(), "device") ?? String()
             if failed.len() > 0 {
+                if card.len() > 0 { try i.shop_card_unlinked(user.copy(), message, card, failed.copy()) }
                 i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
                 return
             }
             let body = d.json()
             if str_at(body.copy(), "state") == some(String("linked")) {
-                try i.store.set_shop_author(ask.user.copy(), str_at(body.copy(), "author") ?? String())
+                try i.shop_linked(user.copy(), str_at(body.copy(), "author") ?? String())
+                if card.len() > 0 {
+                    let why = try i.shop_card_publish(user.copy(), message, card, device)
+                    if why.len() > 0 {
+                        i.shop_reply(ask, Answer.Refused(String("bad_request"), why), String())
+                        return
+                    }
+                }
                 i.shop_reply(ask, Answer.Value(body), String())
                 return
             }
+            // A shop with no way to sign in can't take the code's yes: no one is sent to it.
+            if bool_at(body.copy(), "sign_in") == some(false) {
+                let said = String(shop.SIGN_IN_CLOSED)
+                try i.store.set_meta("shop_link_said/{user}", said.copy())
+                if card.len() > 0 { try i.shop_card_unlinked(user.copy(), message.copy(), card.copy(), said.copy()) }
+                try i.event(user.copy(), "shop.changed", Obj.new().s("link", String("closed")).s("said", said.copy()).done())
+                i.shop_reply(ask, Answer.Refused(String("sign_in_closed"), said), String())
+                return
+            }
+            var waiting = List<(String, String, String)>()
+            // Two presses at once: the cards waiting on the first wait on this one.
+            if let old = i.shop_links.remove(user.copy()) { waiting = old.cards.copy() }
+            if card.len() > 0 { waiting.push((message.copy(), card.copy(), device.copy())) }
             let code = str_at(body.copy(), "code") ?? String()
-            i.shop_links.insert(ask.user.copy(), ShopLink { code: code, shown: str_at(body.copy(), "shown") ?? String(), url: str_at(body.copy(), "url") ?? String(), until: now() + shop.LINK_MS, next: now() + shop.LINK_POLL_MS, asking: false })
-            i.shop_reply(ask, Answer.Value(body), String())
+            i.shop_links.insert(user.copy(), ShopLink { code: code, shown: str_at(body.copy(), "shown") ?? String(), url: str_at(body.copy(), "url") ?? String(), until: now() + shop.LINK_MS, next: now() + shop.LINK_POLL_MS, asking: false, step: str_at(body.copy(), "step") ?? String("sign_in"), handle: String(), sign_in: true, cards: waiting })
+            try i.store.set_meta("shop_link_said/{user}", String())
+            try i.shop_link_told(user.copy())
+            let linking = i.shop_linking(user)
+            i.shop_reply(ask, Answer.Value(merge(body, linking)), String())
             return
         }
         if step == "link_state" {
             let user = ask.user.copy()
-            let state = str_at(d.json(), "state") ?? String()
-            var done = false
+            let body = d.json()
+            let state = str_at(body.copy(), "state") ?? String()
             if state == "linked" {
-                try i.store.set_shop_author(user.copy(), str_at(d.json(), "author") ?? String())
-                try i.event(user.copy(), "shop.changed", Obj.new().s("author", str_at(d.json(), "author") ?? String()).done())
-                done = true
-            } else if state == "refused" or state == "expired" or d.status == 404 {
-                try i.event(user.copy(), "shop.changed", Obj.new().s("link", if state.len() > 0 { state.copy() } else { String("expired") }).done())
-                done = true
+                try i.shop_linked(user, str_at(body, "author") ?? String())
+                return
             }
-            if done {
-                _ = i.shop_links.remove(user)
-            } else if let l = mut i.shop_links.find(user) {
+            if state == "refused" or state == "expired" or d.status == 404 {
+                let ended = if state.len() > 0 { state.copy() } else { String("expired") }
+                try i.shop_link_ended(user, ended.copy(), shop.ended_words(ended))
+                return
+            }
+            // Still waiting: what's left is told when it changes. A shop that
+            // didn't answer this time is asked again.
+            var changed = false
+            if let l = mut i.shop_links.find(user.copy()) {
                 l.asking = false
                 l.next = now() + shop.LINK_POLL_MS
+                if failed.len() == 0 {
+                    let left = str_at(body.copy(), "step") ?? l.step.copy()
+                    let handle = str_at(body.copy(), "handle") ?? String()
+                    let sign_in = bool_at(body, "sign_in") ?? true
+                    if left != l.step or handle != l.handle or sign_in != l.sign_in {
+                        l.step = left
+                        l.handle = handle
+                        l.sign_in = sign_in
+                        changed = true
+                    }
+                }
             }
+            if changed { try i.shop_link_told(user) }
             return
         }
         if step == "unlink" {
@@ -23759,13 +23842,129 @@ impl Instance {
         for (user, l) in i.shop_links {
             if t > l.until { gone.push(user.copy()) } else if not l.asking and t >= l.next { due.push(user.copy()) }
         }
-        for user in gone { _ = i.shop_links.remove(user) }
+        for user in gone {
+            if let err(e) = i.shop_link_ended(user, String("expired"), shop.ended_words(String("expired"))) { eprintln("loom: a link code that ran out: {e}") }
+        }
         for user in due {
             if let err(e) = i.shop_ask_link(user) { eprintln("loom: asking the shop about a link code: {e}") }
         }
         if t < i.next_shop_check { return }
         i.next_shop_check = t + shop.CHECK_MS
         if let err(e) = i.shop_check() { eprintln("loom: the shop's daily check: {e}") }
+    }
+
+    // --- Linking this loom to the person's shop account ---
+
+    // Whether `user`'s loom waits on a link code.
+    fn shop_waits(i: Instance, user: String) -> bool {
+        if let _ = i.shop_links.find(user) { return true }
+        return false
+    }
+
+    // The link `user`'s loom waits on, as the apps and the cards show it:
+    // its code, the page on loom.rip, and the step left with its words.
+    fn shop_linking(i: Instance, user: String) -> Json {
+        let l = i.shop_links.find(user) else return Json.Null
+        return shop.linking_json(l.code.copy(), l.shown.copy(), l.url.copy(), l.step.copy(), l.handle.copy(), l.sign_in)
+    }
+
+    // What's left of `user`'s link, told to the publish cards waiting on it and to their devices.
+    fn shop_link_told(i: mut Instance, user: String) ! Error {
+        let linking = i.shop_linking(user.copy())
+        var waiting = List<(String, String, String)>()
+        if let l = i.shop_links.find(user.copy()) { waiting = l.cards.copy() }
+        for (message, card, _) in waiting {
+            try i.spool_card_to(user.copy(), message, card, Obj.new().s("state", String("linking")).j("linking", linking.copy()).s("said", String()).done())
+        }
+        try i.event(user, "shop.changed", Obj.new().j("linking", linking).done())
+    }
+
+    // `user`'s loom is linked as `author`: the cards that waited on it publish.
+    fn shop_linked(i: mut Instance, user: String, author: String) ! Error {
+        var waiting = List<(String, String, String)>()
+        if let l = i.shop_links.remove(user.copy()) { waiting = l.cards.copy() }
+        try i.store.set_shop_author(user.copy(), author.copy())
+        try i.store.set_meta("shop_link_said/{user}", String())
+        try i.event(user.copy(), "shop.changed", Obj.new().s("author", author).done())
+        for (message, card, device) in waiting {
+            let why = try i.shop_card_publish(user.copy(), message, card, device)
+            if why.len() > 0 { eprintln("loom: publishing a card once its loom was linked: {why}") }
+        }
+    }
+
+    // `user`'s link ended without linking (`state`, `refused` or `expired`),
+    // for `said`: the cards that waited on it ask again with why, and their
+    // agents and the person's devices are told.
+    fn shop_link_ended(i: mut Instance, user: String, state: String, said: String) ! Error {
+        var waiting = List<(String, String, String)>()
+        if let l = i.shop_links.remove(user.copy()) { waiting = l.cards.copy() }
+        try i.store.set_meta("shop_link_said/{user}", said.copy())
+        try i.event(user.copy(), "shop.changed", Obj.new().s("link", state).s("said", said.copy()).done())
+        for (message, card, _) in waiting {
+            try i.shop_card_unlinked(user.copy(), message, card, said.copy())
+        }
+    }
+
+    // The publish card `card` in reply `message` asks for Link and publish
+    // again, saying `said`, why it isn't linked, and its agent is told the same.
+    fn shop_card_unlinked(i: mut Instance, user: String, message: String, card: String, said: String) ! Error {
+        try i.spool_card_to(user.copy(), message.copy(), card.copy(), Obj.new().s("state", String("asking")).b("link", true).j("linking", Json.Null).s("said", said.copy()).done())
+        try i.shop_card_told(user, message, card, "Your publish_component card didn't publish, since your person's loom isn't linked to the shop: {said} They can press Try again on the card.")
+    }
+
+    // The agent of the chat the publish card `card` in reply `message` is in
+    // is told `came` at its next turn there, as a note: the person's next
+    // message, such as "done, try again", comes with how it went.
+    fn shop_card_told(i: Instance, user: String, message: String, card: String, came: String) ! Error {
+        let (_, conversation) = try i.spool_card_of(user.copy(), message, card)
+        if conversation.len() == 0 { return }
+        try i.next_turn_note(user, conversation, "[loom: {came}]")
+    }
+
+    // Link and publish on the publish card `card` in reply `message`, from
+    // `device`, whose answer `w` waits: the card waits on the link the loom
+    // waits on, or on a new one, and publishes once it's linked.
+    fn shop_card_link(i: mut Instance, user: String, message: String, card: String, device: String, w: Waiter?) ! Error {
+        if i.shop_waits(user.copy()) {
+            if let l = mut i.shop_links.find(user.copy()) {
+                l.cards.push((message.copy(), card.copy(), device.copy()))
+                // Asked about again at once: it may be linked already.
+                l.next = 0
+            }
+            let linking = i.shop_linking(user.copy())
+            try i.spool_card_to(user.copy(), message, card, Obj.new().s("state", String("linking")).j("linking", linking.copy()).s("said", String()).done())
+            if let x = w { i.answer_cmd(x, Answer.Value(merge(Obj.new().s("state", String("waiting")).done(), linking))) }
+            return
+        }
+        let k = try i.shop_key(user.copy())
+        var label = try i.store.meta(String("instance")) ?? String()
+        if label.len() == 0 { label = String("loom") }
+        let ask = ShopAsk { step: String("link"), waiter: w.copy(), user: user.copy(), args: Obj.new().s("message", message).s("card", card).s("device", device).done(), held: Json.Null }
+        let job = shop.link_job(String(), i.shop_at.copy(), k, label)
+        try i.ask_shop(ask, job)
+    }
+
+    // Publishes the package on the publish card `card` in reply `message`
+    // as `user`'s shop handle, as `device` asked: why it can't, or "" once it's
+    // on its way, the card following it.
+    fn shop_card_publish(i: mut Instance, user: String, message: String, card: String, device: String) -> String ! Error {
+        let (c, _) = try i.spool_card_of(user.copy(), message.copy(), card.copy())
+        let author = try i.store.shop_author(user.copy()) ?? String()
+        let pkg = at(c, "package")
+        let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg.copy(), "components")), shop.fields_of(pkg.copy())) {
+            ok(p) => p,
+            err(e) => {
+                try i.spool_card_to(user.copy(), message.copy(), card.copy(), Obj.new().s("state", String("failed")).s("said", "{e}").done())
+                try i.shop_card_told(user, message, card, "Publishing from your card failed: {e}")
+                return "{e}"
+            },
+        }
+        // What's published is named for the handle now, as the card shows it.
+        let sum = merge(pkg, Obj.new().s("name", p.manifest.name.copy()).done())
+        try i.spool_card_to(user.copy(), message.copy(), card.copy(), Obj.new().s("state", String("publishing")).b("link", false).j("linking", Json.Null).s("said", String()).j("package", sum).s("title", "Publish {p.manifest.name}").done())
+        i.log(user.copy(), String(), "approval", "Published {p.manifest.name} {p.manifest.version} to the shop", device)
+        try i.shop_publish(ShopAsk { step: String(), waiter: none, user: user.copy(), args: Obj.new().s("message", message).s("card", card).done(), held: Json.Null }, p)
+        return String()
     }
 
     fn shop_ask_link(i: mut Instance, user: String) ! Error {
@@ -23850,13 +24049,16 @@ impl Instance {
     }
 
     // publish_component: the package made from the person's saved components,
-    // on a card in the agent's reply, which uploads it when they press Publish.
+    // on a card in the agent's reply, which uploads it when they press
+    // Publish. A loom that isn't linked to the shop yet gets Link and publish
+    // on it, which links it first; the agent hears what's left of a link
+    // under way, or why the last one didn't finish.
     fn propose_publish(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
         let author = try i.store.shop_author(g.user.copy()) ?? String()
-        if author.len() == 0 { return tool_error(String("Your person's loom isn't linked to the shop yet. Ask them to press Publish… in Spools' Shop tab, which links it, then try again.")) }
+        let linked = author.len() > 0
         let run_id = i.calling_run(g.copy())
         if run_id.len() == 0 { return rule_refusal("needs-a-chat", String("Publishing needs your person's yes, and they can only give it during a chat with you.")) }
-        let p = match shop.made(author, try i.store.weft_components(g.user.copy()), shop.words(at(args.copy(), "components")), shop.fields_of(args)) {
+        let p = match shop.made(if linked { author } else { String("you") }, try i.store.weft_components(g.user.copy()), shop.words(at(args.copy(), "components")), shop.fields_of(args)) {
             ok(p) => p,
             err(e) => return tool_error("{e}"),
         }
@@ -23868,14 +24070,24 @@ impl Instance {
             if previews.len() < 2 { previews.push(e.copy()) }
         }
         let call = try i.store.new_id("sp")
-        let card = shop.publish_card(call, sum, previews, "asking", String())
+        let card = shop.publish_card(call, sum, previews, not linked)
         if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
-        return tool_text("Your person has a card in your reply with {p.manifest.name} {p.manifest.version} as it will be in the shop. It's uploaded only when they press Publish; Edit… lets them change it first. Never publish any other way.")
+        let short = p.manifest.name.trim_prefix("you/").copy()
+        if linked { return tool_text("Your person has a card in your reply with {p.manifest.name} {p.manifest.version} as it will be in the shop. It's uploaded only when they press Publish; Edit… lets them change it first. How it went comes with their next message. Never publish any other way.") }
+        var now_text = String()
+        if i.shop_waits(g.user.copy()) {
+            now_text = " Their loom waits on a link already: {str_at(i.shop_linking(g.user.copy()), "said") ?? String()}"
+        } else if let said = try i.store.meta("shop_link_said/{g.user}") {
+            if said.len() > 0 { now_text = " Their last try to link didn't finish: {said}" }
+        }
+        return tool_text("Your person's loom isn't linked to the shop yet, so the card in your reply with {short} {p.manifest.version} has Link and publish. It opens loom.rip, where they sign in and press Link for the code their loom shows; then it's published under their shop handle, which goes before its name. The card shows each step left, and how it went comes with their next message.{now_text} Never publish any other way.")
     }
 
     // shop.install_answer and shop.publish_answer: the person's Install or Not
     // now, Publish or Not now, on the card `card` in the reply `message`. What
     // installs or publishes is what the card holds, never what the device sends.
+    // Publish before the loom is linked links it first (shop_card_link), and
+    // anything but Publish on a card waiting for its link cancels that wait.
     fn shop_card_answer(i: mut Instance, ask: own ShopAsk, device: String, name: String) ! Error {
         let user = ask.user.copy()
         let message = str_at(ask.args.copy(), "message") ?? String()
@@ -23887,19 +24099,27 @@ impl Instance {
             i.shop_reply(ask, Answer.Refused(String("not_found"), String("There's no such card.")), String())
             return
         }
-        if str_at(card.copy(), "state") != some(String("asking")) {
+        let state = str_at(card.copy(), "state") ?? String()
+        if want == "shop_publish" and state == "linking" and answer != "publish" {
+            // Cancel: the card asks again, and the link goes on waiting without it.
+            if let l = mut i.shop_links.find(user.copy()) {
+                var left = List<(String, String, String)>()
+                for (m, c, d) in l.cards.copy() {
+                    if c != card_id { left.push((m.copy(), c.copy(), d.copy())) }
+                }
+                l.cards = left
+            }
+            try i.spool_card_to(user, message, card_id, Obj.new().s("state", String("asking")).b("link", true).j("linking", Json.Null).s("said", String()).done())
+            i.shop_reply(ask, Answer.Value(Obj.new().s("state", String("asking")).done()), String())
+            return
+        }
+        if state != "asking" {
             i.shop_reply(ask, Answer.Refused(String("not_now"), String("That card's been answered.")), String())
             return
         }
         if answer != "install" and answer != "publish" {
             try i.spool_card_to(user, message, card_id, Obj.new().s("state", String("declined")).done())
             i.shop_reply(ask, Answer.Value(Obj.new().s("state", String("declined")).done()), String())
-            return
-        }
-        // A loom unlinked since the card was made publishes as no one: it asks to be
-        // linked again first, and the card still asks.
-        if want == "shop_publish" and (try i.store.shop_author(user.copy()) ?? String()).len() == 0 {
-            i.shop_reply(ask, Answer.Refused(String("not_linked"), String("Link this loom to your shop account first: shop.link.")), String())
             return
         }
         // Edit… on the card: the person's own changes, as shop.prepare takes them.
@@ -23913,40 +24133,43 @@ impl Instance {
             try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("installing")).done())
             i.log(user.copy(), String(), "approval", "Installed {str_at(card.copy(), "name") ?? String()} from the shop", device)
             try i.shop_install(a, str_at(card.copy(), "name") ?? String(), str_at(card, "version") ?? String())
-        } else {
-            let author = try i.store.shop_author(user.copy()) ?? String()
-            // The card's package, or the person's edits, read as shop.prepare reads
-            // its fields: what's left out is as there.
-            let pkg = if edited { at(a.args.copy(), "package") } else { at(card, "package") }
-            let p = match shop.made(author, try i.store.weft_components(user.copy()), shop.words(at(pkg.copy(), "components")), shop.fields_of(pkg)) {
+            if let x = w { i.answer_cmd(x, Answer.Value(Obj.new().b("ok", true).done())) }
+            return
+        }
+        let author = try i.store.shop_author(user.copy()) ?? String()
+        let linked = author.len() > 0
+        if edited {
+            // The person's edits, read as shop.prepare reads its fields: what's
+            // left out is as there. One that can't be published leaves the card asking.
+            let pkg = at(a.args.copy(), "package")
+            let p = match shop.made(if linked { author.copy() } else { String("you") }, try i.store.weft_components(user.copy()), shop.words(at(pkg.copy(), "components")), shop.fields_of(pkg)) {
                 ok(p) => p,
                 err(e) => {
-                    // An edit that can't be published leaves the card asking.
-                    if not edited { try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().s("state", String("failed")).s("said", "{e}").done()) }
                     if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), "{e}")) }
                     return
                 },
             }
-            var publishing = Obj.new().s("state", String("publishing")).done()
-            if edited {
-                let problems = try i.shop_problems(user.copy(), p.copy())
-                if problems.len() > 0 {
-                    if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), problems.join(" "))) }
-                    return
-                }
-                // The card shows what's published, as edited.
-                let sum = try i.shop_prepared(user.copy(), p.copy(), problems)
-                var previews = List<Json>()
-                for e in catalog.list(at(sum.copy(), "examples")) {
-                    if previews.len() < 2 { previews.push(e.copy()) }
-                }
-                publishing = merge(publishing, Obj.new().j("package", sum).j("previews", Json.Array(previews)).done())
+            let problems = try i.shop_problems(user.copy(), p.copy())
+            if problems.len() > 0 {
+                if let x = w { i.answer_cmd(x, Answer.Refused(String("bad_request"), problems.join(" "))) }
+                return
             }
-            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), publishing)
-            i.log(user.copy(), String(), "approval", "Published {p.manifest.name} {p.manifest.version} to the shop", device)
-            try i.shop_publish(a, p)
+            // The card shows what's published, as edited.
+            let sum = try i.shop_prepared(user.copy(), p.copy(), problems)
+            var previews = List<Json>()
+            for e in catalog.list(at(sum.copy(), "examples")) {
+                if previews.len() < 2 { previews.push(e.copy()) }
+            }
+            try i.spool_card_to(user.copy(), message.copy(), card_id.copy(), Obj.new().j("package", sum).j("previews", Json.Array(previews)).done())
         }
-        if let x = w { i.answer_cmd(x, Answer.Value(Obj.new().b("ok", true).done())) }
+        // A loom that isn't linked, or was unlinked since the card was made, is
+        // linked first; the device hears where to say yes, and the card publishes once it's done.
+        if not linked {
+            try i.shop_card_link(user, message, card_id, device, w)
+            return
+        }
+        let why = try i.shop_card_publish(user, message, card_id, device)
+        if let x = w { i.answer_cmd(x, if why.len() > 0 { Answer.Refused(String("bad_request"), why) } else { Answer.Value(Obj.new().b("ok", true).done()) }) }
     }
     // --- Spools' search, through the MCP Registry (server/mcpregistry.calx) ---
 

@@ -38,14 +38,21 @@ pub struct Shop {
 }
 
 // What came of an upload: refused with problems, in review with why, or live.
+// A refusal for who sent it rather than what has `code`: `not_linked`, a key
+// no account publishes with, or `banned`.
 pub struct Taken {
     pub state: String
     pub why: List<String>
     pub problems: List<String>
+    pub code: String
 }
 
 fn refused(problems: List<String>) -> Taken {
-    return Taken { state: String("refused"), why: List<String>(), problems: problems.copy() }
+    return refused_as("", problems)
+}
+
+fn refused_as(code: str, problems: List<String>) -> Taken {
+    return Taken { state: String("refused"), why: List<String>(), problems: problems.copy(), code: String(code) }
 }
 
 fn words(list: List<String>) -> Json {
@@ -176,9 +183,9 @@ impl Shop {
     // Takes an upload: `archive`, signed with `author_key` (`signature`, the
     // author's of its name, version and bytes). Refused, it's kept nowhere.
     pub fn publish(self, archive: List<u8>, author_key: String, signature: String, now: i64) -> Taken ! Error {
-        let author = try self.store.key_author(author_key.copy()) else return refused(["That key isn't linked to a shop account: link this loom on loom.rip first."])
-        let a = try self.store.author(author.copy()) else return refused(["That key's account is gone."])
-        if a.banned { return refused(["{author} can't publish in the shop."]) }
+        let author = try self.store.key_author(author_key.copy()) else return refused_as("not_linked", ["That key isn't linked to a shop account: link this loom on loom.rip first."])
+        let a = try self.store.author(author.copy()) else return refused_as("not_linked", ["That key's account is gone."])
+        if a.banned { return refused_as("banned", ["{author} can't publish in the shop."]) }
         let p = match unpack(archive.copy()) {
             ok(p) => p,
             err(e) => return refused(["{e}"]),
@@ -243,7 +250,7 @@ impl Shop {
         }
         try self.store.put_package(pkg)
         try self.store.log(author.copy(), if live { "publish" } else { "upload" }, "{name} {version}", why.join("; "), now)
-        return Taken { state: String(if live { LIVE } else { REVIEW }), why: why, problems: List<String>() }
+        return Taken { state: String(if live { LIVE } else { REVIEW }), why: why, problems: List<String>(), code: String() }
     }
 
     // A version in review approved: countersigned, and live.

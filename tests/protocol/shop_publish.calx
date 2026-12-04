@@ -9,7 +9,12 @@ module tests.protocol.shop_publish
 // is approved with loom-shop approve. An agent's publish_component puts a card
 // in its reply that publishes nothing until the person presses Publish, and
 // then goes live. `loom shop publish FOLDER` publishes a package written by
-// hand, with the script token. Last, the loom unlinks itself.
+// hand, with the script token. Then the loom unlinks itself, and Publish on a
+// card links it again first: the card shows each step left as the person
+// signs in and opens the code's page on loom.rip, and publishes by itself once
+// they press Link. Last, a code refused on loom.rip leaves the card asking
+// with why, which shop.account and the agent's next turn hear too, and
+// Cancel on a card waiting for its link makes it ask again.
 //
 //     calx tests/protocol/shop_publish.calx
 import std.fs
@@ -20,7 +25,7 @@ import std.http.server as web
 import std.json.{Json, parse}
 import std.process.{Command, Stdio, exit}
 import std.thread.{sleep}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, bool_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, calx, check, end, loom, remove_scratch}
 
@@ -248,9 +253,88 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     let unlinked = value_of(try app.cmd("q_10", "shop.unlink", Obj.new().done()))
     try check(at(unlinked, "unlinked") == Json.Bool(true) and str_at(value_of(try app.cmd("q_11", "shop.account", Obj.new().done())), "author") == some(String()), "shop.unlink unlinks the loom")
     try check(code_of(try app.cmd("q_12", "shop.publish", fields)) == "not_linked", "and it can't publish until it's linked again")
-    let late = try app.cmd("q_15", "shop.publish_answer", Obj.new().s("message", str_at(left, "id") ?? String()).s("card", str_at(waiting, "id") ?? String()).s("answer", String("publish")).done())
-    try check(code_of(late) == "not_linked" and str_at(card_of(try newest(mut app, chat.copy(), "q_16"), "shop_publish"), "state") == some(String("asking")), "nor from a card made while it was, which still asks")
+
+    // --- Link and publish, from a card ---
+    // Publish on a card made while the loom was linked links it again first:
+    // the device hears where to say yes, and the card what's left.
+    let left_id = str_at(left, "id") ?? String()
+    let waiting_id = str_at(waiting, "id") ?? String()
+    let late = value_of(try app.cmd("q_15", "shop.publish_answer", Obj.new().s("message", left_id.copy()).s("card", waiting_id.copy()).s("answer", String("publish")).done()))
+    let again_code = str_at(late.copy(), "code") ?? String()
+    try check(again_code.len() == 8 and str_at(late.copy(), "url") == some("{site}/shop/link?code={again_code}") and str_at(late, "step") == some(String("sign_in")), "Publish on a card made while it was linked links it again first, and the device hears where to say yes")
+    let linking = try kept_card(mut app, chat.copy(), left_id.copy(), "q_16")
+    try check(str_at(linking.copy(), "state") == some(String("linking")) and (str_at(at(linking, "linking"), "said") ?? String()).starts_with("Sign in on loom.rip"), "the card waits on the link, saying what's left")
+    // ada opens the code's page, signed in: only Link is left.
+    _ = try ask(mut fake, mut mails, get("{base}/shop/api/me/link/{again_code}", [cookie.copy()], 20000, 65536))
+    try check(try changed_step(mut app, "confirm"), "once ada opens the code's page, the loom hears only Link is left")
+    let confirm = try kept_card(mut app, chat.copy(), left_id.copy(), "q_17")
+    try check(str_at(at(confirm, "linking"), "said") == some(String("Signed in on loom.rip as ada. Press Link there.")), "and the card says so")
+    // Link on loom.rip: the card publishes by itself.
+    _ = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{again_code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("link")).done()}".to_bytes(), 20000, 65536))
+    live = false
+    n = 0
+    while n < 60 and not live {
+        live = try live_version(base.copy(), "ada/budget-cards") == "1.3.0"
+        if not live { unsafe { sleep(1000000000) } }
+        n += 1
+    }
+    try check(live and str_at(value_of(try app.cmd("q_18", "shop.account", Obj.new().done())), "author") == some(String("ada")), "Link on loom.rip links the loom again, and the card publishes by itself")
+    var published = Json.Null
+    n = 0
+    while n < 30 and str_at(published.copy(), "state") != some(String("published")) {
+        published = try kept_card(mut app, chat.copy(), left_id.copy(), "q_19")
+        if str_at(published.copy(), "state") != some(String("published")) { unsafe { sleep(500000000) } }
+        n += 1
+    }
+    try check(str_at(published.copy(), "state") == some(String("published")) and bool_at(published, "link") == some(false), "the card says it's in the shop")
+
+    // --- A link refused, and a wait cancelled ---
+    _ = try app.cmd("q_20", "shop.unlink", Obj.new().done())
+    let fourth = try say(mut app, chat.copy(), String("m_5"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.4.0","description":"A budget card"}"#)
+    let fourth_card = card_of(fourth.copy(), "shop_publish")
+    let fourth_id = str_at(fourth.copy(), "id") ?? String()
+    try check(bool_at(fourth_card.copy(), "link") == some(true) and reply_text(fourth).contains("Link and publish") and str_at(at(fourth_card.copy(), "package"), "name") == some(String("you/budget-cards")), "publish_component on a loom that isn't linked puts Link and publish on its card, and tells the agent so")
+    let fourth_card_id = str_at(fourth_card, "id") ?? String()
+    let pressed_again = value_of(try app.cmd("q_21", "shop.publish_answer", Obj.new().s("message", fourth_id.copy()).s("card", fourth_card_id.copy()).s("answer", String("publish")).done()))
+    let refused_code = str_at(pressed_again, "code") ?? String()
+    _ = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{refused_code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("refuse")).done()}".to_bytes(), 20000, 65536))
+    try check(try changed(mut app, "link", "refused"), "refusing the code on loom.rip ends the link, and the person's devices hear it")
+    let refused = try kept_card(mut app, chat.copy(), fourth_id.copy(), "q_22")
+    try check(str_at(refused.copy(), "state") == some(String("asking")) and bool_at(refused.copy(), "link") == some(true) and (str_at(refused, "said") ?? String()).contains("refused"), "the card asks again, saying why it isn't linked")
+    let account = value_of(try app.cmd("q_23", "shop.account", Obj.new().done()))
+    try check((str_at(account, "said") ?? String()).contains("refused"), "shop.account says why the last link didn't finish")
+    let heard = reply_text(try say(mut app, chat.copy(), String("m_6"), String("/context")))
+    try check(heard.contains("didn't publish") and heard.contains("refused"), "and the agent hears the same at its next turn")
+    _ = try app.cmd("q_24", "shop.publish_answer", Obj.new().s("message", fourth_id.copy()).s("card", fourth_card_id.copy()).s("answer", String("publish")).done())
+    let cancelled = value_of(try app.cmd("q_25", "shop.publish_answer", Obj.new().s("message", fourth_id.copy()).s("card", fourth_card_id).s("answer", String("cancel")).done()))
+    let after_cancel = try kept_card(mut app, chat.copy(), fourth_id, "q_26")
+    try check(str_at(cancelled, "state") == some(String("asking")) and str_at(after_cancel.copy(), "state") == some(String("asking")) and bool_at(after_cancel, "link") == some(true), "Cancel on a card waiting for its link makes it ask again")
     app.close()
+}
+
+// The card in the kept message `message` of `conversation`, as it is now.
+fn kept_card(app: mut Session, conversation: String, message: String, id: str) -> Json ! Error {
+    let r = try app.cmd(id, "messages.list", Obj.new().s("conversation", conversation).i("limit", 10).done())
+    if let Json.Array(ms) = at(value_of(r), "messages") {
+        for m in ms {
+            if str_at(m.copy(), "id") == some(message.copy()) { return card_of(m, "shop_publish") }
+        }
+    }
+    return Json.Null
+}
+
+// Whether a shop.changed came, or comes within a minute, with its link waiting at `step`.
+fn changed_step(app: mut Session, step: str) -> bool ! Error {
+    for f in app.frames {
+        if str_at(f.copy(), "kind") == some(String("shop.changed")) and str_at(at(f, "linking"), "step") == some(String(step)) { return true }
+    }
+    var n = 0
+    while n < 20 {
+        let e = try app.until("event", "shop.changed", 60000)
+        if str_at(at(e, "linking"), "step") == some(String(step)) { return true }
+        n += 1
+    }
+    return false
 }
 
 fn run(shop_data: String) ! Error {

@@ -272,6 +272,26 @@ import Testing
         #expect(m.shop.edit == nil)
     }
 
+    @Test func aCardLinksThisLoomFirstAndSaysWhatsLeft() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        let linking: JSON = ["code": "KQ4M7TXD", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=KQ4M7TXD", "step": "confirm", "handle": "ada",
+                             "said": "Signed in on loom.rip as ada. Press Link there."]
+        came(m, [reply(["id": "shop_publish_sp_1", "type": "shop_publish", "title": "Publish you/trip-cards", "call": "sp_1", "package": ["name": "you/trip-cards", "version": "1.0.0"],
+                        "previews": [], "state": "linking", "said": "", "link": true, "linking": linking])])
+        let s = try #require(try shown(m).shopPublish)
+        let l = try #require(s.linking)
+        #expect(s.link && l.signedIn && l.shown == "KQ4M-7TXD" && l.handle == "ada")
+        // Link and publish: loom.rip opens where the person signs in and says yes.
+        let f = m.shopPublishAnswer(message: "msg_9", card: "shop_publish_sp_1", publish: true)
+        m.take(["t": "result", "id": f["id"], "ok": true, "value": ["state": "waiting", "url": "https://loom.rip/shop/link?code=KQ4M7TXD", "shown": "KQ4M-7TXD"]])
+        #expect(m.toBrowse == URL(string: "https://loom.rip/shop/link?code=KQ4M7TXD"))
+        let cancel = m.shopPublishCancel(message: "msg_9", card: "shop_publish_sp_1")
+        #expect(cancel["name"] == "shop.publish_answer" && cancel["args"]["answer"] == "cancel")
+        // A card that isn't waiting reads no link.
+        #expect(ShopLinking(JSON.null) == nil)
+    }
+
     @Test func shopLinksNameAPackage() throws {
         #expect(shopLinked(try #require(URL(string: "loom://shop/acme/finance-cards"))) == "acme/finance-cards")
         #expect(shopLinked(try #require(URL(string: "loom://shop/acme"))) == nil)

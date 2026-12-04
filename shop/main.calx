@@ -447,7 +447,13 @@ impl Serving {
 
     // --- Linking a loom ---
 
-    // POST /api/link {key, label}: a code for the person to say yes to on loom.rip.
+    // Whether there's a way to sign in on loom.rip: GitHub or an email's link.
+    fn signing_in(self) -> bool {
+        return self.github != none or self.mail != none
+    }
+
+    // POST /api/link {key, label}: a code for the person to say yes to on
+    // loom.rip, and `sign_in`, whether they can sign in there to say it.
     fn start_link(mut self, req: server.Request) -> Response ! Error {
         if not self.allow("link {client_of(req.copy())}", LINKS_AN_HOUR) { return refuse(429, "too_many", String("That's enough link codes for an hour.")) }
         let body = json_body(req)
@@ -459,16 +465,32 @@ impl Serving {
         }
         let code = accounts.link_code()
         try self.shop.store.put_link(code.copy(), key, label, now())
-        return ok_json(Obj.new().s("state", String("waiting")).s("code", code.copy()).s("shown", accounts.shown_code(code.copy())).s("url", self.page("/shop/link?code={code}")).i("expires", now() + LINK_MS).done())
+        return ok_json(Obj.new().s("state", String("waiting")).s("code", code.copy()).s("shown", accounts.shown_code(code.copy())).s("url", self.page("/shop/link?code={code}")).i("expires", now() + LINK_MS).s("step", String("sign_in")).b("sign_in", self.signing_in()).done())
     }
 
-    // GET /api/link/CODE?key=KEY: whether the person said yes, for the loom that asked.
+    // GET /api/link/CODE?key=KEY: whether the person said yes, for the loom
+    // that asked. While it waits, `step` is what's left: `sign_in` (no one
+    // signed in has opened its page yet), `confirm` (`handle` has it open and
+    // hasn't pressed Link) or `banned` (`handle` can't publish); and `sign_in`,
+    // whether the shop has a way to sign in on.
     fn link_answer(self, req: server.Request, code: String) -> Response ! Error {
         let link = try self.shop.store.link(accounts.code_of(code)) else return refuse(404, "not_found", String("No loom asked for that code."))
         if str_at(link.copy(), "key") != some(query_value(req.query.copy(), "key")) { return refuse(404, "not_found", String("No loom asked for that code.")) }
         let state = link_state(link.copy())
+        let who = str_at(link, "author") ?? String()
         var o = Obj.new().s("state", state.copy())
-        if state == "linked" { o = o.s("author", str_at(link, "author") ?? String()) }
+        if state == "linked" { o = o.s("author", who.copy()) }
+        if state == "waiting" {
+            var step = "sign_in"
+            if who.len() > 0 {
+                step = "confirm"
+                if let a = try self.shop.store.author(who.copy()) {
+                    if a.banned { step = "banned" }
+                }
+                o = o.s("handle", who.copy())
+            }
+            o = o.s("step", String(step)).b("sign_in", self.signing_in())
+        }
         return ok_json(o.done())
     }
 
@@ -531,6 +553,8 @@ impl Serving {
                 }
                 return refuse(400, "bad_answer", String("answer is link or refuse."))
             }
+            // The loom that waits hears who has its code open, so it can say Link is what's left.
+            if state == "waiting" { try self.shop.store.see_link(code.copy(), a.handle.copy()) }
             return ok_json(Obj.new().s("code", code.copy()).s("shown", accounts.shown_code(code)).s("label", str_at(link, "label") ?? String()).s("state", state).s("author", a.handle.copy()).done())
         }
         if parts.len() == 3 and parts[1] == "looms" and parts[2] == "remove" and req.method == "POST" {
@@ -731,9 +755,11 @@ impl Serving {
             for p in taken.problems { problems.push(Json.Str(p.copy())) }
             var why = List<Json>()
             for w in taken.why { why.push(Json.Str(w.copy())) }
-            let body = Obj.new().s("state", taken.state.copy()).j("why", Json.Array(why)).j("problems", Json.Array(problems)).done()
-            if taken.state == "refused" { return Response.json("{body}", 422) }
-            return ok_json(body)
+            var body = Obj.new().s("state", taken.state.copy()).j("why", Json.Array(why)).j("problems", Json.Array(problems))
+            if taken.code.len() > 0 { body = body.s("code", taken.code.copy()) }
+            let out = body.done()
+            if taken.state == "refused" { return Response.json("{out}", 422) }
+            return ok_json(out)
         }
         if parts.len() == 1 and parts[0] == "report" and req.method == "POST" {
             if not self.allow("report {client_of(req.copy())}", REPORTS_AN_HOUR) { return refuse(429, "too_many", String("That's enough reports for an hour.")) }
