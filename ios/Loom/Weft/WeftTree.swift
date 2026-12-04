@@ -2014,6 +2014,8 @@ enum WKind: Equatable, Sendable {
     case particles(WEmit, burst: String?, spill: Double)
     /// An `<audio>` or a `<video>`, with its player.
     case media(WMedia)
+    /// A map, drawn with MapKit (WeftMap.swift).
+    case map(WMap)
     /// A web page in a view, which isn't on yet: drawn as its box.
     case web
     /// Part of the view in the system's sheet while it's open: by a press naming it, or
@@ -2164,6 +2166,8 @@ struct WNode: Equatable, Sendable, Identifiable {
             kind = .particles(WEmit(v["emit"]), burst: v["burst"].isNull ? nil : plain(v["burst"]), spill: min(max(v["spill"].double ?? 0, 0), WEmit.spillMost))
         case "media":
             kind = .media(WMedia(v))
+        case "map":
+            kind = .map(WMap(v))
         case "web":
             kind = .web
         case "sheet":

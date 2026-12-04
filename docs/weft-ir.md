@@ -15,7 +15,7 @@ What the instance sends the apps for a view, once it has parsed, checked and res
 
 `keyframes` are the view's own animations, by name, each a list of frames `[at, style]`, `at` from 0 to 1, in order. A frame's style has a node's fields: `opacity`, the colours `bg`, `fg` and `bc`, `w` and `h`, `hue`, `blur`, a transform's parts at the top (`tx`, `ty`, `rotate`, `scale`, `skew`, `rx`, `ry`, `tz`), and `ease`, which eases the stretch after it. For a drawing's paths ([Motion in drawings](#motion-in-drawings)) a frame can also have `d` (a path, as a `path` op's), `draw` (0 to 1), `fill` and `stroke` (colours). The instance makes every `d` in an animation the same commands, all cubics, each subpath cut into as many pieces as the most any frame has, so an app only blends numbers.
 
-`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects`, `pixels` or `tiles` op or an `image` with `src`, `flip`, `smooth` or `alpha`, or it has `particles`, `media`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, a `table` with `edit`, a node with `menu` or a `sheet`, a box with `sort` or a node with `drag` ([Dragging](#dragging)), and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
+`v` is the Weft version the view needs: 2 once a drawing in it has a `dots`, `rects`, `pixels` or `tiles` op or an `image` with `src`, `flip`, `smooth` or `alpha`, or it has `particles`, `media`, a file field, a box with `drop`, a date `input` with `range`, a `select` whose `style` is `radio` or `checks`, a `table` with `edit`, a node with `menu`, a `sheet`, a `map`, a box with `sort` or a node with `drag` ([Dragging](#dragging)), and 1 otherwise. An app draws a view whose `v` is at most the `weft` it said in `hello`, and gets a picture of any newer one in its place ([protocol.md, "Views"](../protocol/protocol.md#views)). Everything else Weft 2 adds is a field an older app leaves out: it draws the view, without the effects.
 
 A view with `scheme` (`"light"` or `"dark"`) is drawn in that theme whatever the app's: its tokens are that theme's, its `dark` and `light` variants hold as that theme says, and `accent`, the agent's colour, is as that theme has it. A view without it follows the app. The app paints no background for it: the view's own boxes do.
 
@@ -66,6 +66,7 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `web` | `page` (the page's file), `html` before it's kept | None |
 | `particles` | `emit`, `burst`, `spill`, `name` ([Particles](#particles)). Weft 2 | None |
 | `sheet` | `title`, `name` (what a press's `sheet` opens it by), `open` (true or false, for logic), `close` (a handler) ([Menus and sheets](#menus-and-sheets)). Weft 2 | Its content |
+| `map` | `markers`, `route`, `area`, `center`, `zoom`, `fit`, `labels`, `on`, and `places` while it waits on them ([Maps](#maps)). Weft 2 | None |
 | `media` | `kind` (`audio` or `video`), `file` (a person's file, by SHA-256), or `url` while the instance hasn't taken in a path in the agent's folder, `name` (the file's own name, which the apps keep it by so its player knows its kind), `loop`; a video's `poster` (a picture, by SHA-256, or `poster_url` before it's taken in), `controls` (its bar, true unless the view says not), `autoplay`, `fit` (`contain`, `cover`, `fill`) and `aspect` (its picture's width over its height, 16:9 unless its classes said another; the bar goes under that). Weft 2 ([weft-spec.md, "Audio and video"](weft-spec.md#audio-and-video)) | None |
 
 `badge`, `avatar`, `divider`, `skeleton`, `kbd`, `spacer`, `row`, `col`, `grid`, `stack`, `scroll`, `button`, `form` and every HTML tag that isn't above are turned into these by the instance: a button is a `box` with `press` and the style its variant gives, a badge a `box` with a `text`, and so on.
@@ -315,6 +316,27 @@ The instance works out everything but the pixels:
 - `brush` is what dragging across does, from the first tip inside the band to the last: `{}` sends `view.filter` with the chart's `id` as its key, `{"filter": "visits.day"}` with that key, each at `{"from", "to"}`, the two tips' keys; `{"on": handler}` sends `view.event` with that range. The band is drawn as ink at 7% with an edge of `ink-3` each side, its ends' tip titles in a box at its top. A chart with `range` is zoomed to it and draws a Reset at its top right, which sends the same with null. A chart that brushes has its `id`, `c0`, `c1`, … by its place among the view's charts.
 
 The app draws the plot inside its node, leaving room on the left for the y ticks' words, below for the x's, and for the legend.
+
+## Maps
+
+The instance finds the map's places and frames it; the app draws the tiles and moves it ([weft-spec.md, "Maps"](weft-spec.md#maps)).
+
+```json
+{ "t": "map", "id": "n1", "s": { "w": "full", "h": 288, "r": [12, 12, 12, 12] },
+  "markers": [
+    { "lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed", "ops": [ … ], "color": "@accent" },
+    { "lat": 68.0364, "lon": 13.3483, "title": "Nusfjord", "icon": "utensils", "ops": [ … ], "color": "@apricot",
+      "press": { "action": "reply", "value": "Book lunch in Nusfjord" } } ],
+  "route": [ [67.9326, 13.0885], [68.0364, 13.3483], [68.2342, 14.5683] ],
+  "labels": true, "center": [68.110911, 13.8284], "zoom": 7.42, "fit": [67.9326, 13.0885, 68.2342, 14.5683] }
+```
+
+- Zoom is as Protomaps' styles have it: the world is 512 pixels wide at zoom 0, twice as wide at each zoom after, in Web Mercator. Tiles go to zoom 15, and a map is drawn to 18, past it.
+- `fit` is `[south, west, north, east]` of the markers, route and area (none when the view gave a `zoom`), which an app fits to its own size, with 48 pixels of room above them for the labels, 60 at the sides and 24 below; `center` and `zoom` are that fit in 480 pixels across, for an app that doesn't fit. A map centred by the view has `center` and `zoom` and no `fit`.
+- Each marker has `lat` and `lon`, its `title`, `icon` and `ops` (an `icon` node's), and `color`; with the view's logic, `value`, the marker as it was given, which a press sends the map's handler, `on`, as `view.event` with the map's `node`; without, `press`, an action with its value. A marker of a place not yet found has `place` and no `lat` or `lon`; the map then has `places`, the names it waits on, and no `center`, and an app draws it as a `raised-2` box until a `view.changed` brings it found.
+- `route` and `area` are `[lat, lon]` points: the route a 2 px line in `accent` at 90 %, the area filled with `accent` at 16 % and edged at 70 %.
+- `labels` false (more than 12 markers) draws only the squares, and a press on one shows its label until a press elsewhere.
+- An app draws each marker as a label over its spot (`bg` with a `line-strong` border, 11.5 px words at weight 500 after the icon in the marker's `color`), with a tail pointing down to a 7 px square of its `color` on the spot, and `Protomaps © OpenStreetMap` in the bottom-left corner over a fade, linked to Protomaps' basemaps and to OpenStreetMap's copyright. Tiles are drawn in Protomaps' `grayscale` flavour, or `dark` when the view is.
 
 ## Changes
 

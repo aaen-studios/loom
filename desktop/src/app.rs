@@ -1271,6 +1271,15 @@ impl Loom {
         let sounds = settings::sounds_frame(&prefs);
         crate::core::set_first_frame(&sounds);
         core.send(&sounds);
+        // Maps' tiles, wherever a map is drawn, are asked of this app's core.
+        let me = cx.entity().downgrade();
+        cx.set_global(crate::weft::map::TileSink(Rc::new(move |frames, cx| {
+            let _ = me.update(cx, |app, _| {
+                for frame in frames {
+                    app.send(frame);
+                }
+            });
+        })));
 
         // Twemoji's pictures are drawn with GPUI's own SVG renderer (src/emoji.rs).
         crate::emoji::set_renderer(cx);
@@ -1856,6 +1865,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     }
                     let mut changed = false;
                     for v in got {
+                        // A map's tile, which the next frame draws.
+                        if crate::weft::map::is_tile(&v) {
+                            crate::weft::map::came(&v);
+                            changed = true;
+                            continue;
+                        }
                         if v.get("t").and_then(Value::as_str) == Some("core.device_ask") {
                             loom.device_ask(&v, cx);
                             continue;
@@ -2994,6 +3009,11 @@ ACTA_KEY=secret:ACTA_KEY",
         for a in &mut self.away {
             let got: Vec<Value> = std::iter::from_fn(|| a.events.try_recv().ok()).collect();
             for v in got {
+                if crate::weft::map::is_tile(&v) {
+                    crate::weft::map::came(&v);
+                    changed = true;
+                    continue;
+                }
                 match v.get("t").and_then(Value::as_str) {
                     // This PC's tools answer the server on screen alone.
                     Some("core.device_ask") => {

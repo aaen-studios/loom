@@ -1,7 +1,8 @@
 module shared.files
 
 // What the instance and the core both need to know of files: how they're
-// named on disk.
+// named on disk, and kept.
+import std.fs
 
 /// A file's name, safe to write in a folder on any system: no path, nothing Windows
 /// refuses, at most 120 bytes, and "file" when nothing is left.
@@ -32,6 +33,29 @@ pub fn is_sha(text: String) -> bool {
     return true
 }
 
+/// The files in `dir`, and in the folders in it, whose names end with `ending` and
+/// that were written longer than `kept_ms` before `now`, removed: maps' tiles, which
+/// the instance and the core keep a while. How many went.
+pub fn sweep(dir: String, ending: str, now: i64, kept_ms: i64) -> usize {
+    if not fs.exists(dir.copy()) { return 0 }
+    let entries = match fs.walk(dir) {
+        ok(e) => e,
+        err(_) => return 0,
+    }
+    var gone: usize = 0
+    for e in entries {
+        if not e.path.ends_with(ending) { continue }
+        let m = match fs.metadata(e.path.copy()) {
+            ok(m) => m,
+            err(_) => continue,
+        }
+        if now - m.modified.unix_ms >= kept_ms {
+            if let ok = fs.remove_file(e.path.copy()) { gone += 1 }
+        }
+    }
+    return gone
+}
+
 @test
 fn names_are_made_safe() {
     assert(safe_name(String("report.pdf")) == "report.pdf")
@@ -46,4 +70,20 @@ fn shas_are_checked() {
     assert(is_sha("a".repeat(64)))
     assert(not is_sha("A".repeat(64)))
     assert(not is_sha(String("../x")))
+}
+
+@test
+fn old_files_are_swept() {
+    let dir = fs.temp_dir()!
+    fs.make_dir_all("{dir}/tiles/1/0")!
+    fs.write_text("{dir}/tiles/1/0/0.mvt", String("a"))!
+    fs.write_text("{dir}/tiles/1/0/1.mvt", String("b"))!
+    fs.write_text("{dir}/tiles/1/0/note.txt", String("c"))!
+    let at = fs.metadata("{dir}/tiles/1/0/1.mvt")!.modified.unix_ms
+    // An hour on: kept for a day, none go; kept for half an hour, the tiles go.
+    assert(sweep("{dir}/tiles", ".mvt", at + 3600000, 86400000) == 0)
+    assert(sweep("{dir}/tiles", ".mvt", at + 3600000, 1800000) == 2)
+    assert(not fs.exists("{dir}/tiles/1/0/0.mvt") and fs.exists("{dir}/tiles/1/0/note.txt"))
+    assert(sweep("{dir}/nothing", ".mvt", at, 0) == 0)
+    fs.remove_dir_all(dir)!
 }

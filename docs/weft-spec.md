@@ -143,6 +143,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `canvas` | Free drawing from a list of commands, or from logic ([Canvas](#canvas)) |
 | `particles` | Particles the app throws and moves itself: confetti, snow, sparks ([Particles](#particles)) |
 | `chart` | A chart from data ([Charts](#charts)) |
+| `map` | A map with markers, a route and an area ([Maps](#maps)) |
 | `data` | Binds a name to the person's data ([Live data](#live-data)) |
 | `component`, `slot` | Defines a component in the view, and where its children go ([Components](#components-and-templates)) |
 | `script` | The view's logic ([Logic](#logic)) |
@@ -414,6 +415,33 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 - **Pick.** `pick="name.field"` names the view's `<data>` and the field to filter, the chart's own `x` as a rule. Pressing a bar, a slice or a point filters `name` to the rows whose field is the x pressed, for every chart, table and figure that shows it, as `<segmented filter="name.field">` would; pressing the picked one again lets go. The chart itself keeps every bar: it's drawn from its data filtered by everything but its own pick, the picked x's bars, slice or points at full strength and its word in ink, the rest faded. It's a filter like any other ([Interaction without logic](#interaction-without-logic)): that device's own, kept by the app, drawn by the instance. A pie's Other can't be picked. A view with logic says what a pick does in `onPick`, which hears `{x, series, value, row}`: the x pressed as the data has it, the series it was in (or null), its value and the row it came from, and `picked={…}` is the x to show picked.
 - **Brush.** `brush` goes on a `line`, `area`, `bar`, `stacked` or `scatter` chart whose x is numbers or dates. Dragging across it (pinching on the iPhone) draws a band with the range's ends in words, and letting go picks the range: the instance draws the chart again with just the points in it, its ticks and their words worked out for the range, and a Reset at its top right lets it go. A bare `brush` narrows that chart alone; `brush="name.field"` filters the data `name` to the range for the whole view, as a pick does. With logic, `onBrush` hears `{from, to}`, the ends as the data has them, or null for Reset, and `range={…}` shows Reset while it's set.
 - A `heatmap` or a `sparkline` can't be picked or brushed. An older app draws the chart without them.
+
+## Maps
+
+A `map` shows places: markers with labels, a route between them and an area. The agent gives where they are, and loom draws the map, in its grey look, dark in the dark.
+
+```html
+<map markers={[
+  {"lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed"},
+  {"place": "Nusfjord", "title": "Lunch", "icon": "utensils", "tone": "apricot"},
+  {"lat": 68.2342, "lon": 14.5683, "title": "Svolvær", "icon": "ship"}
+]} route={[[67.9326, 13.0885], [68.0364, 13.3483], [68.2342, 14.5683]]} />
+```
+
+| Attribute | |
+|---|---|
+| `markers` | Each `{lat, lon}` or `{place}`, with `title` (or `name`), `icon` (Lucide's names), `tone` (a colour, `accent` otherwise), and without logic `action` (`reply`, `agent`, `open` or `copy`) and `value` (the title otherwise). 500 at most |
+| `data` | The markers from a `<data>`'s rows instead ([Live data](#live-data)): each row with `lat` and `lon`, or `place`, and the same fields |
+| `route` | A line through points, each `[lat, lon]`, in the agent's colour |
+| `area` | A shape through points, each `[lat, lon]`, filled faintly in the agent's colour |
+| `place`, `lat`, `lon`, `zoom` | Where it's centred, and how near (0, the world, to 18). Without them it fits its markers, route and area |
+| `onPick` | With logic, the handler a press on a marker goes to, with the marker as it was given |
+
+- **A place by name** (`"place": "Nusfjord"`) is found by the instance with Open-Meteo's geocoding, and kept, so each is asked for once. The map is drawn as a grey box until its places are found. A marker whose place isn't anywhere is left out. A view's maps find 20 places by name at most; give the others `lat` and `lon`.
+- **Labels** stand over their spots, each with its icon in its tone, pointing at a small square on the spot. A map with more than 12 markers shows only the squares, and a press on one shows its label.
+- **The person moves it**: a drag pans; Ctrl or ⌘ with the wheel, or a pinch, zooms; a double press zooms in. The wheel alone scrolls the chat past it.
+- **The tiles** are Protomaps' vector tiles of OpenStreetMap, which the desktop and the web draw themselves: the desktop's come through the instance, which keeps them ([protocol.md, "Map tiles"](../protocol/protocol.md#map-tiles)), and a web page fetches them from `tiles.loom.rip`. The iPhone draws the system's map, muted, with the same labels, route and squares. Every map says `Protomaps © OpenStreetMap` in its bottom-left corner, linked, and the iPhone's has the system map's own credit.
+- **A map is as wide as its place** and 288 px tall, or as its classes say (`h-64`). A map makes a view Weft 2.
 
 ## Interaction without logic
 
