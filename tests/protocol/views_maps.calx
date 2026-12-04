@@ -3,7 +3,8 @@ module tests.protocol.views_maps
 // Maps in views (docs/weft-spec.md, "Maps"), with a fake of Open-Meteo and the
 // tile server (tests/fake_outside), so nothing reaches the network:
 //
-// - A map naming places goes out waiting on them, Weft 2; the instance finds
+// - A map naming places goes out waiting on them (unless they're found before
+//   show_view answers), Weft 2; the instance finds
 //   each once, then the view has its markers there, the one that isn't
 //   anywhere left out, and is framed. Another view naming the same place
 //   doesn't ask again.
@@ -144,7 +145,11 @@ fn run(i: Instance, fake: String) ! Error {
     let first_id = str_at(first.copy(), "id") ?? String()
     let shown = view_of(first.copy(), "trip")
     let waiting = map_in(shown.copy())
-    try see(int_at(shown.copy(), "v") == some(2) and "{at(waiting.copy(), "places")}".contains("Voss") and at(waiting.copy(), "center") == Json.Null, "a map naming places is Weft 2 and goes out waiting on them", "{shown}{reply_text(first.copy())}")
+    // The fake answers at once, so on a quick machine the places can be found
+    // before show_view answers: then the map has its centre and no places left.
+    let still = "{at(waiting.copy(), "places")}".contains("Voss") and at(waiting.copy(), "center") == Json.Null
+    let found = at(waiting.copy(), "places") == Json.Null and at(waiting.copy(), "center") != Json.Null
+    try see(int_at(shown.copy(), "v") == some(2) and (still or found), "a map naming places is Weft 2 and goes out waiting on them, or already found", "{shown}{reply_text(first.copy())}")
     let trip = try kept_with(mut app, chat.copy(), first_id.copy(), "trip", "\"fit\"", 20000)
     let m = map_in(trip.copy())
     var titles = List<String>()
