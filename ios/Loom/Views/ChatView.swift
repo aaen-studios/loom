@@ -104,6 +104,25 @@ struct ChatView: View {
                     .transition(.opacity)
             }
         }
+        // Scrolled up from the end: what's below, and the way back to it.
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if scroll.away && !loading {
+                    let writing = messages.filter(\.live)
+                    let by = writing.first.flatMap { m in m.routed.flatMap { model.agent($0.agent) } ?? agent }
+                    JumpToLatest(writing: by, writers: writing.count, mood: by.map { model.mood($0.id) } ?? .idle, new: newBelow(messages)) {
+                        scroll.toEnd()
+                    }
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: scroll.away)
+        }
+        // What was there as the person scrolled up, so what came since can be counted.
+        .onChange(of: scroll.away) { _, away in
+            seenAway = away ? Set(messages.filter { !$0.live }.map(\.id)) : nil
+        }
         // While the messages are on their way (LOO-551): blank bubbles, once a
         // moment has passed, so a chat whose messages are here at once never shows
         // them.
@@ -635,6 +654,60 @@ struct ChatView: View {
         case .approval(let a):
             ApprovalCard(approval: a, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "")
         }
+    }
+
+    /// Over the composer while the person reads further up: what's below them, with an
+    /// arrow. The agent's moving thread and "Builder is writing" while a reply is being
+    /// written there, "2 new messages" once messages came since they scrolled up, or
+    /// "Latest". A tap goes to the end, which the chat follows again from there.
+    private struct JumpToLatest: View {
+        /// The agent writing below, and how many are.
+        var writing: Agent?
+        var writers: Int
+        var mood: Mood
+        /// The messages that came since the person scrolled up.
+        var new: Int
+        var go: () -> Void
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            Button(action: go) {
+                HStack(spacing: 6) {
+                    if let writing {
+                        ThreadView(mood: mood, color: P.thread(writing.color))
+                            .frame(width: 20, height: 10)
+                    }
+                    Text(words)
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .font(Fonts.ui(Tokens.PhoneSize.caption, .medium))
+                .foregroundStyle(P.ink2)
+                .padding(.leading, writing == nil ? 12 : 10)
+                .padding(.trailing, 12)
+                .frame(height: 32)
+                .background(P.cardFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(P.line, lineWidth: 1))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.1), radius: 5, y: 2)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Jump to latest")
+            .accessibilityValue(words)
+        }
+
+        private var words: String {
+            if let writing { return writers > 1 ? "\(writers) agents are writing" : "\(writing.name) is writing" }
+            if new > 0 { return new == 1 ? "1 new message" : "\(new) new messages" }
+            return "Latest"
+        }
+    }
+
+    /// The messages that came below a person who scrolled up, since they did: neither
+    /// their own, still being written, nor a watch's quiet line.
+    private func newBelow(_ messages: [Message]) -> Int {
+        guard let seen = seenAway else { return 0 }
+        return messages.filter { !$0.live && !$0.isPerson && !$0.deleted && $0.watchLine == nil && !seen.contains($0.id) }.count
     }
 
     /// A chat's messages on their way: three blank bubbles over the composer, one on the

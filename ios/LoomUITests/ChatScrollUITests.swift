@@ -110,18 +110,23 @@ final class ChatScrollUITests: XCTestCase {
         XCTAssertLessThanOrEqual(drift, 1, "the message read stays where it was while the reply streams in under it")
         let jump = app.buttons["Jump to latest"]
         XCTAssertTrue(jump.waitForExistence(timeout: 3), "Jump to latest, while scrolled up")
+        shot(app, "new messages below")
+        // The reply and the two messages after it came since the person scrolled up.
+        XCTAssertEqual(jump.value as? String, "3 new messages", "it says what came below")
     }
 
     func testJumpToLatestGoesToTheEnd() {
-        let app = gardener(stream: 4)
+        let app = gardener(stream: 8)
         Thread.sleep(forTimeInterval: 1.5)
         dragDown(app, from: 0.25, to: 0.75)
         Thread.sleep(forTimeInterval: 1)
         let jump = app.buttons["Jump to latest"]
         XCTAssertTrue(jump.waitForExistence(timeout: 5), "Jump to latest, once scrolled up")
         shot(app, "jump to latest")
-        // While the reply streams in.
-        Thread.sleep(forTimeInterval: 4)
+        // While the reply streams in, it says so.
+        let writing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Gardener is writing"), object: jump)
+        XCTAssertEqual(XCTWaiter().wait(for: [writing], timeout: 15), .completed, "Gardener is writing, while the reply streams in below")
+        shot(app, "jump to latest while writing")
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "it goes at the end")
         let last = words(app, "whether the basil is ready for a bigger pot")

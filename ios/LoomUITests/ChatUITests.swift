@@ -69,11 +69,12 @@ final class ChatUITests: XCTestCase {
     func testATapInTheChatPutsThePickerAway() {
         let app = builder()
         let find = openPicker(app)
-        // Where the chat stands once the picker is up depends on how far it had laid out
-        // the messages above the tall ask card at its end, so the tap goes on whichever
-        // of the Builder's plain messages is in sight.
+        // The chat keeps its end in sight as the picker comes up, as it does for the
+        // keyboard, and the tall ask card is at its end, so the tap goes on whichever of
+        // the Builder's plain messages, or the card's plain words, is in sight.
         let said = ["Can you make the release notes", "Did the build on main pass", "The build fix landed",
-                    "Which of this month's invoices", "I'll read them from Fiken"]
+                    "Which of this month's invoices", "I'll read them from Fiken",
+                    "Builder may use it", "to read this month's invoices"]
         let texts = app.staticTexts.matching(NSPredicate(format: said.map { _ in "label CONTAINS %@" }.joined(separator: " OR "), argumentArray: said))
         var words: XCUIElement?
         let until = Date().addingTimeInterval(10)

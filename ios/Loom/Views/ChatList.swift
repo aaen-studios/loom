@@ -170,26 +170,24 @@ final class ChatListView: UICollectionView, UICollectionViewDelegate {
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
             snapshot.reconfigureItems((redraw ? ids : changed).filter { stayed.contains($0) })
-            // New rows only under the ones there were, as a message coming: they come in
-            // with the system's motion. Anything else, at once.
-            let added = !order.isEmpty && ids.count > order.count && Array(ids.prefix(order.count)) == order
             order = ids
-            apply(snapshot, animated: added && window != nil)
+            // At once, with no fade: a sent message is there the moment it's written.
+            apply(snapshot)
         } else if redraw || !changed.isEmpty {
             var snapshot = source.snapshot()
             snapshot.reconfigureItems(redraw ? ids : changed)
-            apply(snapshot, animated: false)
+            apply(snapshot)
         }
     }
 
     /// The rows changed. Further up the chat, the row in sight stays where it is on screen,
     /// as older messages come in over it, or rows above it are taken out or change: what
     /// UIKit doesn't keep still by itself. Rows measured as they come near, it does.
-    private func apply(_ snapshot: NSDiffableDataSourceSnapshot<Int, String>, animated: Bool) {
+    private func apply(_ snapshot: NSDiffableDataSourceSnapshot<Int, String>) {
         // Laid out first, so where its rows are and where it's scrolled to agree.
         layoutIfNeeded()
         let before = following ? nil : anchor()
-        source.apply(snapshot, animatingDifferences: animated)
+        source.apply(snapshot, animatingDifferences: false)
         layoutIfNeeded()
         if let before, !moving { hold(before) }
     }
