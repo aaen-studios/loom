@@ -4563,13 +4563,7 @@ impl Draw {
             })
         };
         let release1 = release.clone();
-        let (m1, cam1, hits1, act1, room1) = (
-            m.clone(),
-            cam.clone(),
-            hits.clone(),
-            self.on_act.clone(),
-            room.clone(),
-        );
+        let (m1, cam1, hits1, room1) = (m.clone(), cam.clone(), hits.clone(), room.clone());
         let id = n.id.clone();
         let room0 = room.clone();
         let picture = canvas(
@@ -4593,10 +4587,7 @@ impl Draw {
                     super::map::paint(&m1, &c, b, radius, look, theme, window, cx);
                 *hits1.borrow_mut() = h;
                 if !wanted.is_empty() {
-                    let list: Vec<Value> =
-                        wanted.iter().map(|(z, x, y)| json!([z, x, y])).collect();
-                    let act = act1.clone();
-                    cx.defer(move |cx| act(Act::action("tiles", Value::Array(list), ""), cx));
+                    cx.defer(move |cx| super::map::ask(&wanted, cx));
                 }
                 if coming {
                     window.request_animation_frame();

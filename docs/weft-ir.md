@@ -322,7 +322,7 @@ The instance finds the map's places and frames it; the app draws the tiles and m
 ```
 
 - Zoom is as Protomaps' styles have it: the world is 512 pixels wide at zoom 0, twice as wide at each zoom after, in Web Mercator. Tiles go to zoom 15, and a map is drawn to 18, past it.
-- `fit` is `[south, west, north, east]` of the markers, route and area, which an app fits to its own size, with 48 pixels of room above them for the labels, 60 at the sides and 24 below; `center` and `zoom` are that fit in 480 pixels across, for an app that doesn't fit. A map centred by the view has `center` and `zoom` and no `fit`.
+- `fit` is `[south, west, north, east]` of the markers, route and area (none when the view gave a `zoom`), which an app fits to its own size, with 48 pixels of room above them for the labels, 60 at the sides and 24 below; `center` and `zoom` are that fit in 480 pixels across, for an app that doesn't fit. A map centred by the view has `center` and `zoom` and no `fit`.
 - Each marker has `lat` and `lon`, its `title`, `icon` and `ops` (an `icon` node's), and `color`; with the view's logic, `value`, the marker as it was given, which a press sends the map's handler, `on`, as `view.event` with the map's `node`; without, `press`, an action with its value. A marker of a place not yet found has `place` and no `lat` or `lon`; the map then has `places`, the names it waits on, and no `center`, and an app draws it as a `raised-2` box until a `view.changed` brings it found.
 - `route` and `area` are `[lat, lon]` points: the route a 2 px line in `accent` at 90 %, the area filled with `accent` at 16 % and edged at 70 %.
 - `labels` false (more than 12 markers) draws only the squares, and a press on one shows its label until a press elsewhere.

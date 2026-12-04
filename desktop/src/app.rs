@@ -1271,6 +1271,15 @@ impl Loom {
         let sounds = settings::sounds_frame(&prefs);
         crate::core::set_first_frame(&sounds);
         core.send(&sounds);
+        // Maps' tiles, wherever a map is drawn, are asked of this app's core.
+        let me = cx.entity().downgrade();
+        cx.set_global(crate::weft::map::TileSink(Rc::new(move |frames, cx| {
+            let _ = me.update(cx, |app, _| {
+                for frame in frames {
+                    app.send(frame);
+                }
+            });
+        })));
 
         // Twemoji's pictures are drawn with GPUI's own SVG renderer (src/emoji.rs).
         crate::emoji::set_renderer(cx);
@@ -23123,12 +23132,6 @@ ACTA_KEY=secret:ACTA_KEY",
                     _ => Vec::new(),
                 };
                 self.view_files(message, view, act.value, paths, cx)
-            }
-            // A map's tiles, asked of the core, which keeps them.
-            "tiles" => {
-                for frame in crate::weft::map::frames(&act.value) {
-                    self.send(frame);
-                }
             }
             // A filter or a sort, kept here; the instance sends the tree for it.
             "filter" | "sort" => {

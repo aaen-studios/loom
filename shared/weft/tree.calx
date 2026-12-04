@@ -2204,15 +2204,18 @@ fn map_node(b: mut B, el: Json, sty: Sty) -> Json {
             b.problem(el.copy(), String("a map's markers come from markers or from data, not both"))
             return Json.Null
         }
+        var rows = d.copy()
         if let name = d.as_str() {
-            let rows = found(b.data.copy(), name.copy()) else {
+            rows = found(b.data.copy(), name.copy()) ?? Json.Null
+            if rows == Json.Null {
                 b.problem(el.copy(), "data=\"{name}\" names no <data name=\"{name}\"> in this view")
                 return Json.Null
             }
-            markers = wmap.rows_as_markers(rows)
-        } else {
-            markers = wmap.rows_as_markers(d)
         }
+        let left = if b.places.len() < wmap.PLACES_MOST { wmap.PLACES_MOST - b.places.len() } else { 0 }
+        let (ms, left_off) = wmap.rows_as_markers(rows, left)
+        if left_off > 0 { b.warnings.push("a map shows {wmap.MARKERS_MOST} markers and finds {wmap.PLACES_MOST} places by name a view at most: {left_off} of its rows are left off") }
+        markers = ms
     }
     var picks: String? = none
     if b.logic {

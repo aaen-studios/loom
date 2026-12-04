@@ -498,11 +498,6 @@ impl Loom {
                     cx.open_url(&words);
                 }
             }
-            "tiles" => {
-                for f in crate::weft::map::frames(&act.value) {
-                    self.send(f);
-                }
-            }
             "copy" => cx.write_to_clipboard(ClipboardItem::new_string(words)),
             "filter" | "sort" => {
                 if let Some(f) = self.model.app_pick(&act.action, &act.value) {

@@ -245,7 +245,9 @@ pub fn read(markers: Json, route: Json, area: Json, place: String, lat: f64?, lo
     } else if lat != none or lon != none {
         let la = lat ?? 0.0
         let lo = lon ?? 0.0
-        if la < -90.0 or la > 90.0 or lo < -180.0 or lo > 180.0 {
+        if lat == none or lon == none {
+            problems.push(String("a map's centre needs both lat and lon, or place"))
+        } else if la < -90.0 or la > 90.0 or lo < -180.0 or lo > 180.0 {
             problems.push("lat {la}, lon {lo} isn't on the Earth: lat goes from -90 to 90, lon from -180 to 180")
         } else {
             o = o.j("center", ll(la, lo)).j("zoom", num((zoom ?? SPOT_ZOOM).max(0.0).min(ZOOM_MOST)))
@@ -366,8 +368,10 @@ pub fn finished(node: Json, height: f64) -> Json {
     o.m = m
     let (lat, lon, zoom) = framed(points.copy(), FRAME_WIDTH, height)
     o = o.j("center", ll(lat, lon))
-    if at(node.copy(), "zoom") == Json.Null or points.len() > 0 { o = o.j("zoom", num(if points.len() == 0 { at(node.copy(), "zoom").as_f64() ?? 1.0 } else { zoom })) }
-    if points.len() > 0 {
+    // A zoom the view gave holds, centred on what's on it; without one it fits them.
+    let given = at(node.copy(), "zoom").as_f64()
+    o = o.j("zoom", num(given ?? (if points.len() == 0 { 1.0 } else { zoom })))
+    if points.len() > 0 and given == none {
         var s = 90.0
         var w = 180.0
         var n = -90.0
@@ -384,16 +388,31 @@ pub fn finished(node: Json, height: f64) -> Json {
 }
 
 // The markers of a <data>'s rows: each row with lat and lon, or place, and its
-// title (`title` or `name`), `icon` and `tone`.
-pub fn rows_as_markers(rows: Json) -> Json {
-    let Json.Array(xs) = rows else return Json.Array(List<Json>())
+// title (`title` or `name`), `icon` and `tone`. A table grows, so the rows past
+// MARKERS_MOST, and those naming places past `places_left` more, are left off
+// rather than refused; with how many were.
+pub fn rows_as_markers(rows: Json, places_left: usize) -> (Json, usize) {
+    let Json.Array(xs) = rows else return (Json.Array(List<Json>()), 0)
     var out = List<Json>()
+    var places = List<String>()
+    var left_off: usize = 0
     for r in xs {
         let w = where_of(r.copy())
         if w.why.len() > 0 { continue }
+        if out.len() >= MARKERS_MOST {
+            left_off += 1
+            continue
+        }
+        if w.place.len() > 0 and not places.contains(w.place.copy()) {
+            if places.len() >= places_left {
+                left_off += 1
+                continue
+            }
+            places.push(w.place.copy())
+        }
         out.push(r.copy())
     }
-    return Json.Array(out)
+    return (Json.Array(out), left_off)
 }
 
 @test
@@ -452,4 +471,23 @@ fn a_bad_map_says_what_to_write() {
     for words in ["marker 1: each needs lat and lon, or place", "marker 2: lat 95", "isn't one of loom's icons", "isn't one of loom's colours", "is reply, agent, open or copy", "route is a list of points"] {
         assert(said.contains(words), said)
     }
+}
+
+@test
+fn a_tables_rows_past_the_places_are_left_off() {
+    let rows = parse(String(#"[{"place": "Voss", "title": "a"}, {"place": "Bergen"}, {"place": "Voss", "title": "b"}, {"lat": 60, "lon": 5}, {"place": "Oslo"}, {"title": "nowhere"}]"#))!
+    let (ms, left_off) = rows_as_markers(rows, 2)
+    assert("{ms}".contains("Bergen") and not "{ms}".contains("Oslo") and "{ms}".contains(#""title":"b""#) and left_off == 1, "{ms}")
+    let (none_left, off) = rows_as_markers(parse(String(#"[{"place": "Voss"}, {"lat": 1, "lon": 2}]"#))!, 0)
+    assert("{none_left}" == #"[{"lat":1,"lon":2}]"# and off == 1, "{none_left}")
+}
+
+@test
+fn a_zoom_the_view_gives_holds() {
+    let markers = parse(String(#"[{"lat": 60.39, "lon": 5.32}, {"lat": 60.63, "lon": 6.41}]"#))!
+    let r = read(markers.copy(), Json.Null, Json.Null, String(), none, none, some(4.0), none, HEIGHT)
+    let n = r.fields.done()
+    assert(at(n.copy(), "zoom").as_f64() == some(4.0) and at(n.copy(), "fit") == Json.Null and at(n.copy(), "center") != Json.Null, "{n}")
+    let lone = read(markers, Json.Null, Json.Null, String(), some(60.0), none, none, none, HEIGHT)
+    assert(lone.problems.len() == 1 and lone.problems[0].contains("both lat and lon"), "{lone.problems}")
 }

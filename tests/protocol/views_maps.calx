@@ -9,7 +9,7 @@ module tests.protocol.views_maps
 //   doesn't ask again.
 // - GET /tiles/<z>/<x>/<y>: login needed; a tile fetched from the tile
 //   address once, given inflated and kept; one the tile server hasn't got
-//   empty; one that isn't a tile 404.
+//   empty, and kept too; one that isn't a tile 404.
 //
 //     calx tests/protocol/views_maps.calx
 import std.fs
@@ -175,7 +175,9 @@ fn run(i: Instance, fake: String) ! Error {
     try see(status2 == 200 and body2 == tile() and fetched == 1, "and it's kept, so it's fetched once", "{fetched}")
     try see(fs.exists("{i.data}/tiles/9/272/120.mvt"), "in the data folder's tiles", i.data.copy())
     let (empty, _, nothing) = try tile_at(i.base.copy(), some(i.token.copy()), "3/4/2")
-    try see(empty == 200 and nothing.len() == 0, "a tile the tile server hasn't got is empty", "{empty} {nothing.len()}")
+    let (empty_again, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "3/4/2")
+    let empty_fetched = try asked(fake.copy(), "/tiles.loom.rip/v4/3/4/2.mvt")
+    try see(empty == 200 and nothing.len() == 0 and empty_again == 200 and empty_fetched == 1, "a tile the tile server hasn't got is empty, and kept too", "{empty} {nothing.len()} {empty_fetched}")
     let (deep, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "16/0/0")
     let (outside, _, _) = try tile_at(i.base.copy(), some(i.token.copy()), "2/4/0")
     try see(deep == 404 and outside == 404, "a tile past zoom 15, or off the world, isn't one", "{deep} {outside}")

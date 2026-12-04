@@ -9,9 +9,10 @@
 //! while it comes. Zoom is as Protomaps' styles have it: the world is 512 pixels wide at
 //! zoom 0.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -962,8 +963,9 @@ struct Pic {
 struct Tiles {
     files: HashMap<TileId, File>,
     pics: HashMap<PicKey, Pic>,
-    /// The order they were last drawn in, oldest first, for which to let go.
-    used: VecDeque<PicKey>,
+    /// When each picture was last drawn, by a count of draws, for which to let go.
+    last: HashMap<PicKey, u64>,
+    tick: u64,
     drawing: HashSet<PicKey>,
     /// Pictures let go, for the next frame to take out of GPUI's atlas.
     gone: Vec<Arc<RenderImage>>,
@@ -971,23 +973,40 @@ struct Tiles {
     wanted: Vec<TileId>,
 }
 
+impl Tiles {
+    /// Marks the picture `key` drawn now.
+    fn touch(&mut self, key: PicKey) {
+        self.tick += 1;
+        let tick = self.tick;
+        self.last.insert(key, tick);
+    }
+}
+
 static TILES: LazyLock<Mutex<Tiles>> = LazyLock::new(|| Mutex::new(Tiles::default()));
 
-/// The `tile.get` frames for a map's `tiles` act: each tile it names, once.
-pub fn frames(value: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    if let Some(a) = value.as_array() {
-        for t in a.iter().take(64) {
-            let n: Vec<u64> = t
-                .as_array()
-                .map(|x| x.iter().filter_map(Value::as_u64).collect())
-                .unwrap_or_default();
-            if n.len() == 3 {
-                out.push(json!({"t": "tile.get", "id": format!("app.tile:{}/{}/{}", n[0], n[1], n[2]), "z": n[0], "x": n[1], "y": n[2]}));
-            }
-        }
-    }
-    out
+/// Where maps' `tile.get` frames go: the app's core. The app sets it when it starts, so
+/// a map anywhere, a chat's, an app card's or a shop preview's, gets its tiles.
+pub struct TileSink(pub SendTiles);
+
+/// Sends `tile.get` frames to the core.
+pub type SendTiles = Rc<dyn Fn(Vec<Value>, &mut App)>;
+
+impl Global for TileSink {}
+
+/// Asks the core for `tiles`, through the app's sink.
+pub fn ask(tiles: &[TileId], cx: &mut App) {
+    let Some(sink) = cx.try_global::<TileSink>().map(|s| s.0.clone()) else {
+        return;
+    };
+    sink(frames(tiles), cx);
+}
+
+/// The `tile.get` frames for `tiles`.
+pub fn frames(tiles: &[TileId]) -> Vec<Value> {
+    tiles
+        .iter()
+        .map(|(z, x, y)| json!({"t": "tile.get", "id": format!("app.tile:{z}/{x}/{y}"), "z": z, "x": x, "y": y}))
+        .collect()
 }
 
 /// Whether `frame` is the core's answer to a tile's `tile.get`.
@@ -1041,14 +1060,18 @@ fn start_drawing(key: PicKey, path: PathBuf, k: f32) {
             match drawn {
                 Some(p) => {
                     t.pics.insert(key, p);
-                    t.used.push_back(key);
+                    t.touch(key);
+                    // The pictures drawn longest ago let go, past the most kept.
                     while t.pics.len() > PICTURES_KEPT {
-                        let Some(old) = t.used.pop_front() else {
+                        let Some(old) = t
+                            .pics
+                            .keys()
+                            .min_by_key(|k| t.last.get(k).copied().unwrap_or(0))
+                            .copied()
+                        else {
                             break;
                         };
-                        if t.used.contains(&old) {
-                            continue;
-                        }
+                        t.last.remove(&old);
                         if let Some(p) = t.pics.remove(&old) {
                             t.gone.push(p.image);
                         }
@@ -1095,16 +1118,19 @@ fn pictures_for(
                 at,
                 labels: Some(p.labels.clone()),
             });
-            t.used.push_back(key);
+            t.touch(key);
             continue;
         }
-        coming = true;
         let (ask, here) = match t.files.get(&tile) {
             None => (true, None),
             Some(File::Failed(when)) => (now.duration_since(*when) > AGAIN, None),
             Some(File::Asked(when)) => (now.duration_since(*when) > AGAIN * 2, None),
             Some(File::Here(path)) => (false, Some(path.clone())),
         };
+        // Drawn again while it comes; one that couldn't be had waits for the next draw.
+        if ask || !matches!(t.files.get(&tile), Some(File::Failed(_))) {
+            coming = true;
+        }
         if ask {
             t.files.insert(tile, File::Asked(now));
             t.wanted.push(tile);
@@ -1148,9 +1174,6 @@ fn pictures_for(
         }
     }
     let wanted = std::mem::take(&mut t.wanted);
-    while t.used.len() > PICTURES_KEPT * 8 {
-        t.used.pop_front();
-    }
     (out, gone, wanted, coming)
 }
 
@@ -1731,9 +1754,9 @@ mod tests {
     }
 
     #[test]
-    fn a_tiles_act_asks_the_core_for_each() {
-        let f = frames(&json!([[9, 272, 120], [1, 2]]));
-        assert_eq!(f.len(), 1);
+    fn tiles_are_asked_of_the_core_each_by_its_id() {
+        let f = frames(&[(9, 272, 120), (1, 2, 3)]);
+        assert_eq!(f.len(), 2);
         assert_eq!(f[0]["id"], "app.tile:9/272/120");
         assert!(is_tile(
             &json!({"t": "core.file", "id": "app.tile:9/272/120", "path": "x"})

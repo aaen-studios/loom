@@ -25,7 +25,7 @@ import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
 import shared.protocol.{APP_QUIET_MS, APP_WAIT_MS, CLOSE_MOVED, CLOSE_TOKEN, CLOSE_VERSION, moved_message, versions}
 import core.cache.{CALLS_KEPT_MS, Cache, now}
 import core.files.{Transfer, at_path, kept_at, refused}
-import shared.files.{is_sha}
+import shared.files.{is_sha, sweep}
 import shared.reply as replies
 import shared.emoji
 import shared.sounds
@@ -200,6 +200,7 @@ pub struct Conn {
     to_app: Sender<ToApp>
     random: Random
     pub files: String?    // where files that come down are kept; the system's temporary folder without one
+    tiles_swept: bool     // whether the maps' tiles kept longer than TILE_KEPT_MS were let go this session
     transfers: List<Transfer>
     pub updater: Updater?    // looks for new releases of the app; none in tests and dev builds
     pub tz: String?          // the system's time zone, an IANA name, as the app found it
@@ -287,6 +288,7 @@ impl Conn {
             to_app: to_app,
             random: Random.system(),
             files: none,
+            tiles_swept: false,
             transfers: List<Transfer>(),
             updater: none,
             tz: none,
@@ -462,6 +464,11 @@ impl Conn {
                 },
             }
             self.files = some(dir.copy())
+        }
+        // Tiles kept 30 days go, once a session.
+        if not self.tiles_swept {
+            self.tiles_swept = true
+            _ = sweep("{dir}/tiles", ".mvt", now(), TILE_KEPT_MS)
         }
         let folder = "{dir}/tiles/{z}/{x}"
         if let err(e) = fs.make_dir_all(folder.copy()) {
