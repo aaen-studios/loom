@@ -1,0 +1,262 @@
+module stats.main
+
+// `loom-stats`, loom.rip's download counts and the receiver of the daily
+// reports opted-in instances send (stats/README.md, and what it keeps in
+// site/docs/counts.md).
+//
+//     loom-stats serve [--data DIR] [--port 8793] [--host 127.0.0.1] [--releases URL]
+//     loom-stats version
+//
+// It answers three requests, behind Caddy on loom.rip:
+//
+//     GET  /download/FILE   counts a download of FILE, then 302 to the newest release's
+//     POST /t/v1/daily      an opted-in instance's report for a day, added to that day: 204
+//     GET  /t/v1/summary    the last 90 days, as JSON
+//
+// Its folder holds `days/YYYY-MM-DD.json`, each day's counts, and nothing else.
+// It logs no requests. The address a request comes from (CF-Connecting-IP) and
+// its user agent go only into a keyed hash held in memory (stats/count.calx).
+//
+// Run from source: calx stats/main.calx serve
+import std.env
+import std.fs
+import std.http.{Header}
+import std.http.server.{Request, Response, Server}
+import std.io
+import std.json.{parse}
+import std.process.{exit}
+import std.signal
+import std.time.{Timestamp}
+import shared.obj.{Obj}
+import stats.count.{Counts, Day, MAX_REPORT, SUMMARY_DAYS, day_name, is_asset, read_report}
+
+const VERSION: str = "0.1.0"
+const RELEASES: str = "https://github.com/aaen-studios/loom/releases/latest/download"
+// The days changed are written at most this often, in milliseconds, and as it stops.
+const WRITE_MS: i64 = 1000
+
+fn now() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+struct Args {
+    words: List<String>
+    data: String
+    port: u16
+    host: String
+    releases: String
+}
+
+fn read_args(given: List<String>) -> Args ! Error {
+    var a = Args { words: List<String>(), data: String("loom-stats-data"), port: 8793, host: String("127.0.0.1"), releases: String(RELEASES) }
+    var i: usize = 0
+    while i < given.len() {
+        let w = given[i].copy()
+        if w.starts_with("--") {
+            if i + 1 >= given.len() { fail "{w} needs a value" }
+            let v = given[i + 1].copy()
+            if w == "--data" { a.data = v } else if w == "--host" { a.host = v } else if w == "--releases" { a.releases = v.trim_suffix("/").copy() } else if w == "--port" {
+                let port = u16.parse(v.copy()) else { fail "--port takes a number, not {v}" }
+                a.port = port
+            } else {
+                fail "unknown option {w}"
+            }
+            i += 2
+            continue
+        }
+        a.words.push(w)
+        i += 1
+    }
+    return a
+}
+
+fn refuse(status: u16, code: str, message: String) -> Response {
+    return Response.json("{Obj.new().j("error", Obj.new().s("code", String(code)).s("message", message).done()).done()}", status)
+}
+
+fn empty(status: u16) -> Response {
+    return Response { status: status, headers: List<Header>(), body: List<u8>() }
+}
+
+// Whether the browser is only fetching ahead, which isn't a download.
+fn prefetch(req: Request) -> bool {
+    let purpose = "{req.header(String("sec-purpose")) ?? String()} {req.header(String("purpose")) ?? String()} {req.header(String("x-moz")) ?? String()}"
+    return purpose.to_lower_root().contains("prefetch")
+}
+
+struct Stats {
+    server: Server
+    counts: Counts
+    days: String    // the folder each day's file is in
+    releases: String
+    written: i64
+}
+
+impl Stats {
+    fn run(mut self) {
+        loop {
+            if let req = self.server.next(WRITE_MS) {
+                self.handle(req)
+            } else if signal.take() != none {
+                break
+            }
+            let t = now()
+            _ = self.counts.roll(t)
+            if t - self.written >= WRITE_MS { self.write() }
+        }
+        self.write()
+        self.server.shutdown()
+    }
+
+    fn handle(mut self, req: own Request) {
+        if req.path.starts_with("/download/") {
+            let asset = req.path[10..].copy()
+            self.download(req, asset)
+        } else if req.path == "/t/v1/daily" {
+            self.daily(req)
+        } else if req.path == "/t/v1/summary" {
+            self.summary(req)
+        } else {
+            self.server.respond(req, refuse(404, "not_found", String("loom-stats has /download/FILE, /t/v1/daily and /t/v1/summary.")))
+        }
+    }
+
+    // A download: counted, unless it's a file that isn't one of loom's.
+    fn download(mut self, req: own Request, asset: String) {
+        if req.method != "GET" and req.method != "HEAD" {
+            self.server.respond(req, refuse(405, "method", String("Downloads are GET.")).with_header("Allow", "GET, HEAD"))
+            return
+        }
+        if not is_asset(asset.copy()) {
+            self.server.respond(req, Response.text(String("loom has no file by that name.\n"), 404))
+            return
+        }
+        if not prefetch(req) {
+            let ua = req.header(String("user-agent")) ?? String()
+            let ip = req.header(String("cf-connecting-ip")) ?? String()
+            _ = self.counts.download(now(), asset.copy(), ua, ip, req.method == "HEAD")
+        }
+        self.server.respond(req, Response.redirect("{self.releases}/{asset}", 302).with_header("Cache-Control", "no-store"))
+    }
+
+    // A daily report: checked against the contract and added up, never kept.
+    fn daily(mut self, req: own Request) {
+        if req.method == "OPTIONS" {
+            self.server.respond(req, empty(204).with_header("Access-Control-Allow-Origin", "*").with_header("Access-Control-Allow-Methods", "POST").with_header("Access-Control-Allow-Headers", "Content-Type").with_header("Access-Control-Max-Age", "86400"))
+            return
+        }
+        if req.method != "POST" {
+            self.server.respond(req, refuse(405, "method", String("Reports are POST.")).with_header("Allow", "POST, OPTIONS"))
+            return
+        }
+        if req.body.len() > MAX_REPORT {
+            self.server.respond(req, refuse(413, "too_large", "A report is at most {MAX_REPORT} bytes."))
+            return
+        }
+        let t = now()
+        _ = self.counts.roll(t)
+        let text = String.from_utf8(req.body.copy()) ?? String()
+        match read_report(text, self.counts.today) {
+            ok(r) => {
+                let ua = req.header(String("user-agent")) ?? String()
+                let ip = req.header(String("cf-connecting-ip")) ?? String()
+                _ = self.counts.report(t, r, ua, ip)
+                self.server.respond(req, empty(204).with_header("Access-Control-Allow-Origin", "*"))
+            },
+            err(e) => self.server.respond(req, refuse(400, "bad_report", "{e}").with_header("Access-Control-Allow-Origin", "*")),
+        }
+    }
+
+    fn summary(mut self, req: own Request) {
+        if req.method != "GET" and req.method != "HEAD" {
+            self.server.respond(req, refuse(405, "method", String("The summary is GET.")).with_header("Allow", "GET, HEAD"))
+            return
+        }
+        _ = self.counts.roll(now())
+        self.server.respond(req, Response.json("{self.counts.summary()}", 200).with_header("Cache-Control", "public, max-age=300").with_header("Access-Control-Allow-Origin", "*"))
+    }
+
+    // Writes each day that changed, whole, to its file. One that can't be
+    // written is tried again next time.
+    fn write(mut self) {
+        self.written = now()
+        var done = List<i64>()
+        for n in self.counts.dirty {
+            let d = self.counts.days.find(n) else {
+                done.push(n)
+                continue
+            }
+            let path = "{self.days}/{d.day}.json"
+            match write_file(path.copy(), "{d.json()}\n") {
+                ok => done.push(n),
+                err(e) => eprintln("loom-stats: couldn't write {path}: {e}"),
+            }
+        }
+        for n in done {
+            self.counts.dirty.remove(n)
+        }
+    }
+}
+
+fn write_file(path: String, text: String) ! Error {
+    let part = "{path}.part"
+    try fs.write_text(part.copy(), text)
+    try fs.rename(part, path)
+}
+
+// The days the summary can show, and tomorrow, read from their files.
+fn load(counts: mut Counts, days: String) ! Error {
+    var n = counts.today - SUMMARY_DAYS
+    while n <= counts.today + 1 {
+        let name = day_name(n)
+        let path = "{days}/{name}.json"
+        if fs.exists(path.copy()) {
+            let j = try parse(try fs.read_text(path) ?? String())
+            counts.days.insert(n, Day.from(name, j))
+        }
+        n += 1
+    }
+}
+
+fn serve(a: Args) ! Error {
+    let days = "{a.data}/days"
+    try fs.make_dir_all(days.copy())
+    var counts = Counts.new(now())
+    try load(mut counts, days.copy())
+    signal.handle()
+    var s = try Server.listen(a.port, a.host.copy())
+    s.log = false
+    s.max_body = MAX_REPORT
+    try s.wake_on_signal()
+    println("loom-stats: serving on http://{a.host}:{s.port}/, counts in {days}")
+    io.flush()
+    var st = Stats { server: s, counts: counts, days: days, releases: a.releases.copy(), written: now() }
+    st.run()
+}
+
+fn main() {
+    let given = env.args()
+    let a = match read_args(given) {
+        ok(a) => a,
+        err(e) => {
+            eprintln("loom-stats: {e}")
+            exit(2)
+        },
+    }
+    let cmd = if a.words.len() > 0 { a.words[0].copy() } else { String() }
+    if cmd == "version" {
+        println("loom-stats {VERSION}")
+        return
+    }
+    if cmd != "serve" {
+        eprintln("usage: loom-stats serve [--data DIR] [--port N] [--host ADDR] [--releases URL]\n       loom-stats version")
+        exit(2)
+    }
+    match serve(a) {
+        ok => {},
+        err(e) => {
+            eprintln("loom-stats: {e}")
+            exit(1)
+        },
+    }
+}
