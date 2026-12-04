@@ -495,6 +495,10 @@ struct Card: Equatable, Sendable {
     /// `sending` and `error` its answer's.
     var shopInstall: ShopInstallCard?
     var shopPublish: ShopPublishCard?
+    /// For `shop_link` (Shop.swift): the code loom.rip shows while a link waits, KQ4M-7TXD.
+    /// `state` and `said` are how the link stands; `message`, `sending` and `error` its
+    /// buttons' answer's.
+    var linkCode = ""
     /// For choices, the answer the card keeps once the person has answered (PLAN.md, "An
     /// answer stays on its card"): the option they picked, or their own words; `sending`
     /// while it's on its way. For choices and forms, when they answered, in ms.
@@ -541,11 +545,12 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish", "shop_link"].contains(type) else { return nil }
         draft = type == "draft" ? Draft(c) : nil
         routineCard = type == "routine" ? RoutineCard(c) : nil
         shopInstall = type == "shop_install" ? ShopInstallCard(c) : nil
         shopPublish = type == "shop_publish" ? ShopPublishCard(c) : nil
+        linkCode = type == "shop_link" ? c["code"].text : ""
         ask = type == "secret_new" ? SecretAsk(c) : nil
         voice = type == "voice_setup" ? VoiceCard(c) : nil
         entry = c["entry"].text
@@ -2566,7 +2571,7 @@ final class Model {
                     c.error = routineOnErrors[c.routine] ?? ""
                 }
                 if c.type == "routine" { routineCardNow(&c) }
-                if c.type == "shop_install" || c.type == "shop_publish" { shopCardNow(&c, message: out[i].id) }
+                if c.type == "shop_install" || c.type == "shop_publish" || c.type == "shop_link" { shopCardNow(&c, message: out[i].id) }
                 if c.type == "draft" {
                     let key = "\(out[i].id)/\(c.id)"
                     c.message = out[i].id

@@ -184,11 +184,13 @@ pub fn local_path(path: String) -> String {
     return path.copy()
 }
 
-// What a link code is at: waiting, linked, refused or expired.
+// What a link code is at: waiting, linked, refused, banned (the account that
+// came to say yes can't publish) or expired.
 fn link_state(link: Json) -> String {
     let answer = str_at(link.copy(), "answer") ?? String()
     if answer == "link" { return String("linked") }
     if answer == "refuse" { return String("refused") }
+    if answer == "banned" { return String("banned") }
     if (int_at(link, "created") ?? 0) < now() - LINK_MS { return String("expired") }
     return String("waiting")
 }
@@ -339,7 +341,11 @@ impl Serving {
 
     // Signs `a` in and sends the browser on to `next`.
     fn session_for(self, a: Author, next: String) -> Response ! Error {
-        if a.banned { return self.sign_in_failed("banned") }
+        if a.banned {
+            // A banned account that came to say yes to a loom: the loom hears it can't link.
+            if next.starts_with("/shop/link?code=") { _ = try self.shop.store.answer_link(accounts.code_of(next["/shop/link?code=".len()..].copy()), a.handle.copy(), "banned") }
+            return self.sign_in_failed("banned")
+        }
         let token = accounts.new_token()
         let t = now()
         try self.shop.store.put_session(accounts.kept(token.copy()), a.handle.copy(), t, t + accounts.SESSION_MS)
@@ -447,7 +453,14 @@ impl Serving {
 
     // --- Linking a loom ---
 
-    // POST /api/link {key, label}: a code for the person to say yes to on loom.rip.
+    // Whether anyone can sign in on loom.rip: GitHub or email is set up.
+    fn sign_in_open(self) -> bool {
+        return self.github != none or self.mail != none
+    }
+
+    // POST /api/link {key, label}: a code for the person to say yes to on
+    // loom.rip, or `linked` (`banned` when its account can't publish) for a key
+    // that's linked already. `sign_in` says whether signing in there is open.
     fn start_link(mut self, req: server.Request) -> Response ! Error {
         if not self.allow("link {client_of(req.copy())}", LINKS_AN_HOUR) { return refuse(429, "too_many", String("That's enough link codes for an hour.")) }
         let body = json_body(req)
@@ -455,11 +468,13 @@ impl Serving {
         if not accounts.key_ok(key.copy()) { return refuse(400, "bad_key", String("key is an Ed25519 public key, in base64.")) }
         let label = clipped((str_at(body, "label") ?? String()).trim().copy(), 60)
         if let author = try self.shop.store.key_author(key.copy()) {
-            return ok_json(Obj.new().s("state", String("linked")).s("author", author).done())
+            var banned = false
+            if let a = try self.shop.store.author(author.copy()) { banned = a.banned }
+            return ok_json(Obj.new().s("state", String(if banned { "banned" } else { "linked" })).s("author", author).b("sign_in", self.sign_in_open()).done())
         }
         let code = accounts.link_code()
         try self.shop.store.put_link(code.copy(), key, label, now())
-        return ok_json(Obj.new().s("state", String("waiting")).s("code", code.copy()).s("shown", accounts.shown_code(code.copy())).s("url", self.page("/shop/link?code={code}")).i("expires", now() + LINK_MS).done())
+        return ok_json(Obj.new().s("state", String("waiting")).s("code", code.copy()).s("shown", accounts.shown_code(code.copy())).s("url", self.page("/shop/link?code={code}")).i("expires", now() + LINK_MS).b("sign_in", self.sign_in_open()).done())
     }
 
     // GET /api/link/CODE?key=KEY: whether the person said yes, for the loom that asked.
@@ -467,7 +482,7 @@ impl Serving {
         let link = try self.shop.store.link(accounts.code_of(code)) else return refuse(404, "not_found", String("No loom asked for that code."))
         if str_at(link.copy(), "key") != some(query_value(req.query.copy(), "key")) { return refuse(404, "not_found", String("No loom asked for that code.")) }
         let state = link_state(link.copy())
-        var o = Obj.new().s("state", state.copy())
+        var o = Obj.new().s("state", state.copy()).b("sign_in", self.sign_in_open())
         if state == "linked" { o = o.s("author", str_at(link, "author") ?? String()) }
         return ok_json(o.done())
     }
@@ -514,7 +529,11 @@ impl Serving {
             let state = link_state(link.copy())
             if state == "expired" { return refuse(410, "expired", String("That code has run out. Ask your loom for a new one.")) }
             if req.method == "POST" {
-                if a.banned { return refuse(403, "banned", String("This account can't publish.")) }
+                if a.banned {
+                    // The loom that waits on it hears it can't link.
+                    _ = try self.shop.store.answer_link(code.copy(), a.handle.copy(), "banned")
+                    return refuse(403, "banned", String("This account can't publish."))
+                }
                 if state != "waiting" { return refuse(409, "answered", String("That code has been answered.")) }
                 let answer = str_at(json_body(req), "answer") ?? String()
                 if answer == "link" {
@@ -725,6 +744,8 @@ impl Serving {
             let key = (req.header(String("X-Loom-Key")) ?? String()).trim().copy()
             let sig = (req.header(String("X-Loom-Signature")) ?? String()).trim().copy()
             if key.len() == 0 or sig.len() == 0 { return refuse(401, "unsigned", String("A package comes with X-Loom-Key and X-Loom-Signature: the author's key and its signature.")) }
+            // A key taken away on loom.rip, or never linked: the loom hears it isn't linked.
+            if try self.shop.store.key_author(key.copy()) == none { return refuse(403, "not_linked", String("This loom isn't linked to a shop account any more: link it again on loom.rip.")) }
             if not self.allow("publish {key}", UPLOADS_AN_HOUR) { return refuse(429, "too_many", "That key has uploaded {UPLOADS_AN_HOUR} versions this hour: try again later.") }
             let taken = try self.shop.publish(req.body.copy(), key, sig, now())
             var problems = List<Json>()

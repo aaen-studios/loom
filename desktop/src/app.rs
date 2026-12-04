@@ -26180,6 +26180,9 @@ fn card_view(
         CardBody::ShopPublish(c) => {
             shop_card_view::publish_card(p, c, &card.id, key, tint, scale, this)
         }
+        CardBody::ShopLink(c) => {
+            shop_card_view::link_card(p, c, &card.id, key, &card.title, scale, this)
+        }
         CardBody::Form { .. } => form_card(p, card, key, tint, show, secrets, this),
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
@@ -28073,6 +28076,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::Routine(_)
         | CardBody::ShopInstall(_)
         | CardBody::ShopPublish(_)
+        | CardBody::ShopLink(_)
         | CardBody::Form { .. } => {}
     }
     // A table has columns to fit, and takes the reply's room.

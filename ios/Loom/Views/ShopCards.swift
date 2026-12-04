@@ -3,8 +3,8 @@ import SwiftUI
 // The shop's cards in a chat (protocol.md, "The component shop"; Shop.swift): the package
 // an agent's install_component asks the person to install, tied to loom's knot as a
 // spool's card is, and the package its publish_component made, as it will be in the shop,
-// with Edit…, which opens it in a form, and Publish. The instance moves each along in
-// place.
+// with Edit…, which opens it in a form, and Publish; and, while this loom isn't linked to
+// the shop, the card that links it instead. The instance moves each along in place.
 
 /// A package's mark: the letters of its name on a tile in ink.
 struct ShopMark: View {
@@ -388,5 +388,76 @@ struct ShopEditForm: View {
         let same = Set(components) == Set(card.components)
         let package = shopEdited(name: name, version: version, license: license, description: description, categories: categories, components: components, examples: same ? card.examples : [])
         session.send(session.model.shopEditPublish(package))
+    }
+}
+
+/// The card publish_component leaves while this loom isn't linked to the shop: the shop's
+/// mark, "Link this loom to the shop", one line saying how the link stands (red when
+/// something's in the way, with the code in mono while it waits), and its buttons: Check
+/// again and Open loom.rip, Try again, or Get a new code. Open loom.rip opens the shop's
+/// page for the code in the browser.
+struct ShopLinkCardView: View {
+    @Environment(Session.self) private var session
+    var card: Card
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous)
+        let failed = shopLinkFailed(card.state)
+        let buttons = shopLinkButtons(card.state)
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            HStack(spacing: Tokens.Space.m) {
+                RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous)
+                    .fill(P.active)
+                    .frame(width: 28, height: 28)
+                    .overlay {
+                        Image(systemName: "storefront")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(P.ink2)
+                    }
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title)
+                        .font(Fonts.ui(Tokens.PhoneSize.body, .medium))
+                        .foregroundStyle(P.ink)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                        Text(card.said)
+                            .font(Fonts.small)
+                            .foregroundStyle(failed ? P.bad : (card.state == "linked" ? P.ink2 : P.ink3))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !card.linkCode.isEmpty {
+                            Text(card.linkCode)
+                                .font(Fonts.mono(Tokens.PhoneSize.small - 1))
+                                .foregroundStyle(P.ink)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            if !buttons.isEmpty {
+                HStack(spacing: Tokens.Space.s) {
+                    Spacer(minLength: 0)
+                    ForEach(buttons, id: \.answer) { b in
+                        Button(b.label) { answer(b.answer) }
+                            .buttonStyle(CardButtonStyle(primary: b.primary))
+                    }
+                }
+                .disabled(card.sending)
+                .frame(minHeight: Tokens.Control.buttonSmall)
+            }
+            if !card.error.isEmpty {
+                Text(card.error).font(Fonts.caption).foregroundStyle(P.bad).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Tokens.Space.l)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(shape.fill(P.cardFill))
+        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func answer(_ what: String) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        session.send(session.model.shopLinkAnswer(message: card.message, card: card.id, answer: what))
     }
 }

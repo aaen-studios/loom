@@ -17,6 +17,34 @@ let shopReportId = "app.shop_report:"
 let shopComponentsId = "app.shop_components"
 let shopAnswerId = "app.shop_answer:"
 let shopEditId = "app.shop_edit:"
+let shopLinkId = "app.shop_card_link:"
+
+/// Whether a link card's state says what's in the way, so its line is red (protocol.md, "The
+/// component shop").
+func shopLinkFailed(_ state: String) -> Bool {
+    ["closed", "unavailable", "refused", "expired", "banned"].contains(state)
+}
+
+/// One of a link card's buttons: its label, what it answers (`open` or `check`), and
+/// whether it's the main one.
+struct ShopLinkButton: Equatable, Hashable, Sendable {
+    var label: String
+    var answer: String
+    var primary = false
+}
+
+/// A link card's buttons for its state: Check again and Open loom.rip while it isn't
+/// linked; Try again when the shop couldn't be reached; Get a new code once one ended;
+/// none once it's linked.
+func shopLinkButtons(_ state: String) -> [ShopLinkButton] {
+    switch state {
+    case "start", "waiting": return [ShopLinkButton(label: "Check again", answer: "check"), ShopLinkButton(label: "Open loom.rip", answer: "open", primary: true)]
+    case "closed": return [ShopLinkButton(label: "Check again", answer: "check")]
+    case "unavailable": return [ShopLinkButton(label: "Try again", answer: "open", primary: true)]
+    case "refused", "expired", "banned": return [ShopLinkButton(label: "Get a new code", answer: "open", primary: true)]
+    default: return []
+    }
+}
 
 /// One of a package's examples: its name, its Weft, and the view the instance drew of it
 /// (none where it didn't build).
@@ -390,6 +418,16 @@ extension Model {
                 "args": ["message": JSON(message), "card": JSON(card), "answer": JSON(publish ? "publish" : "not_now")]]
     }
 
+    /// Open loom.rip (`open`) or Check again (`check`) on a shop_link card in reply `message`.
+    /// The instance answers Open loom.rip with loom.rip's page for the code, which opens in
+    /// the browser.
+    func shopLinkAnswer(message: String, card: String, answer: String) -> JSON {
+        shop.answering.insert(card)
+        shop.answerErrors[card] = nil
+        return ["t": "cmd", "id": JSON("\(shopLinkId)\(card)"), "name": "shop.link_answer",
+                "args": ["message": JSON(message), "card": JSON(card), "answer": JSON(answer)]]
+    }
+
     /// Edit…, on a shop_publish card: its form opens, and the person's saved components
     /// and the shop's categories are asked for, to pick from.
     func shopEditOpen(message: String, card: String) -> [JSON] {
@@ -442,7 +480,8 @@ extension Model {
             }
         }
         if let name = touched, shop.open?.name == name { pending.append(shopPackage(name)) }
-        // A loom linked or unlinked (`author`, `link`) changes nothing the phone shows.
+        // A loom linked or unlinked (`author`, `link`): its link cards follow it in their
+        // replies, and nothing else the phone shows changes.
         if f["published"].string != nil, shop.showing { pending.append(askShop(from: 0)) }
     }
 
@@ -531,6 +570,15 @@ extension Model {
         if id.hasPrefix(shopComponentsId) {
             if error == nil {
                 shop.saved = v["components"].array.map { ShopComponent(name: $0["name"].text, agent: $0["agent"].text, at: $0["at"].int ?? 0) }
+            }
+            return true
+        }
+        if let card = after(shopLinkId) {
+            shop.answering.remove(card)
+            if let error {
+                shop.answerErrors[card] = error
+            } else if let url = URL(string: v["url"].text), !v["url"].text.isEmpty {
+                toBrowse = url
             }
             return true
         }

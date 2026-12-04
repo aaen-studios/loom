@@ -3,10 +3,12 @@
 //! slack until it's installed, with its first example drawn, what it can do, and Not now
 //! and Install. publish_component's is the package as it will be: its name, version and
 //! licence, its description, its first two examples drawn, its components and what it can
-//! do, with Edit…, which opens Publish… with it filled in, and Publish.
+//! do, with Edit…, which opens Publish… with it filled in, and Publish. While this loom isn't
+//! linked to the shop, publish_component's is the link card instead: the shop's mark, one line
+//! saying how the link stands, and Open loom.rip and Check again.
 
 use super::*;
-use crate::model::shop::{self, InstallCard, PublishCard};
+use crate::model::shop::{self, InstallCard, LinkCard, PublishCard};
 
 /// How wide the publish card is: room for two previews side by side.
 const PUBLISH_CARD_W: f32 = 460.0;
@@ -445,4 +447,117 @@ pub(super) fn publish_card(
 /// colour is theirs: sky, as loom.rip draws its views.
 pub(super) fn shop_tint(p: Palette) -> Hsla {
     thread::color("sky", p.dark)
+}
+
+/// The card publish_component puts in a reply while this loom isn't linked to the shop: the
+/// shop's mark, its title, one line saying how the link stands (red when something's in the
+/// way, with the code in mono while it waits), and its buttons.
+pub(super) fn link_card(
+    p: Palette,
+    c: &LinkCard,
+    id: &str,
+    key: &str,
+    title: &str,
+    scale: f32,
+    this: WeakEntity<Loom>,
+) -> Div {
+    let mark = div()
+        .size(px(28.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::ROW + 1.0))
+        .bg(card_inset(p))
+        .text_color(p.ink_2)
+        .child(Icon::new(Ico::Store).small());
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .min_w_0()
+        .text_size(px(size::SMALL * scale))
+        .text_color(if c.failed() { p.bad } else { p.ink_3 })
+        .when(c.state == "linked", |d| d.text_color(p.ink_2))
+        .child(div().min_w_0().child(c.said.clone()))
+        .when(!c.code.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .font_family(crate::prefs::mono_font())
+                    .text_color(p.ink)
+                    .child(c.code.clone()),
+            )
+        });
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(space::M))
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(size::BODY * scale))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.ink)
+                        .truncate()
+                        .child(title.to_string()),
+                )
+                .child(line),
+        );
+    let mut buttons = Vec::new();
+    for (label, answer, primary) in c.buttons() {
+        let busy = c.sending == answer;
+        let this = this.clone();
+        let (message, card) = (c.message.clone(), id.to_string());
+        buttons.push(
+            card_button(p, format!("shop-link-{answer}-{key}"), label, primary)
+                .when(!c.sending.is_empty(), |d| {
+                    d.opacity(if busy { 0.6 } else { 0.45 })
+                })
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| {
+                        loom.shop_link_answer(&message, &card, answer, cx)
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    let refused = (!c.refused.is_empty()).then(|| {
+        div()
+            .text_size(px(size::SMALL * scale))
+            .text_color(p.bad)
+            .child(c.refused.clone())
+    });
+    div().max_w(px(PUBLISH_CARD_W)).child(
+        div()
+            .id(SharedString::from(format!("shop-link-card-{key}")))
+            .px(px(space::L))
+            .py(px(space::M + 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(space::M))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(p.line)
+            .bg(if p.dark { p.raised } else { p.side })
+            .child(head)
+            .when(!buttons.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .items_center()
+                        .gap(px(space::S))
+                        .children(buttons),
+                )
+            })
+            .children(refused),
+    )
 }

@@ -409,7 +409,24 @@ struct ShopLink {
     until: i64
     next: i64
     asking: bool
+    state: String    // waiting, closed (signing in on loom.rip isn't open) or unavailable (the last ask got no answer)
+    said: String    // the state in a line (shop.link_said)
 }
+
+// A link card publish_component put in an agent's reply while its person's
+// loom wasn't linked (protocol.md, "The component shop"): where it is, kept
+// up to date as the link goes, and whose agent is woken once it's linked.
+// Kept by person until the instance stops; a card pressed after that is
+// followed again.
+struct LinkCard {
+    agent: String
+    conversation: String
+    message: String
+    card: String
+}
+
+// What a turn a link card wakes its agent for says it comes from.
+const SHOP_WOKEN_FROM: str = "the card you put in this chat with publish_component, once your person's loom was linked to the shop; your person isn't writing this"
 
 // How long starting Acta's MCP server, and a call to it, may each take.
 const ACTA_MS: u64 = 15000
@@ -1004,6 +1021,8 @@ pub struct Instance {
     shop_done: Receiver<shop.Done>
     shop_asks: Map<String, ShopAsk>    // what waits on its answers, by job
     shop_links: Map<String, ShopLink>    // a link code each person waits on
+    shop_link_cards: Map<String, List<LinkCard>>    // each person's link cards, followed as their link goes
+    shop_link_ends: Map<String, (String, String)>    // how each person's last link ended, and why, while no code waits
     next_shop_check: i64    // when the takedown list and updates are read next
     emojis: emoji.Table    // the built-in emoji, for an agent's `:name:` (PLAN.md, "Emoji")
     sealer: XChaCha20Poly1305    // seals and opens secrets, with secret.key, which only the instance reads
@@ -4197,7 +4216,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), shop_link_cards: Map<String, List<LinkCard>>(), shop_link_ends: Map<String, (String, String)>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -23445,23 +23464,22 @@ impl Instance {
         if name == "shop.account" {
             let author = try i.store.shop_author(user.copy()) ?? String()
             var o = Obj.new().s("author", author).s("shop", i.shop_at.copy())
-            if let l = i.shop_links.find(user.copy()) { o = o.j("linking", Obj.new().s("code", l.code.copy()).s("shown", l.shown.copy()).s("url", l.url.copy()).done()) }
+            if let l = i.shop_links.find(user.copy()) { o = o.j("linking", Obj.new().s("code", l.code.copy()).s("shown", l.shown.copy()).s("url", l.url.copy()).s("state", l.state.copy()).s("said", l.said.copy()).done()) }
             i.answer_cmd(w, Answer.Value(o.done()))
             return
         }
         if name == "shop.link" {
-            let k = try i.shop_key(user.copy())
-            var label = try i.store.meta(String("instance")) ?? String()
-            if label.len() == 0 { label = String("loom") }
-            var a = ask
-            a.step = String("link")
-            let job = shop.link_job(String(), i.shop_at.copy(), k, label)
-            try i.ask_shop(a, job)
+            try i.shop_ask_code(ask)
+            return
+        }
+        if name == "shop.link_answer" {
+            try i.shop_link_answer(ask)
             return
         }
         if name == "shop.unlink" {
             let k = try i.shop_key(user.copy())
             _ = i.shop_links.remove(user.copy())
+            _ = i.shop_link_ends.remove(user.copy())
             var a = ask
             a.step = String("unlink")
             let job = shop.unlink_job(String(), i.shop_at.copy(), k, now())
@@ -23636,7 +23654,13 @@ impl Instance {
             let version = str_at(ask.held.copy(), "version") ?? String()
             var said = String()
             var answer = Answer.Value(merge(body.copy(), Obj.new().s("name", name.copy()).s("version", version.copy()).done()))
-            if d.error.len() > 0 or (d.status != 200 and d.status != 422) {
+            if d.status == 403 and str_at(at(body.copy(), "error"), "code") == some(String("not_linked")) {
+                // The key was taken away on loom.rip: this loom isn't linked any more.
+                said = String("This loom isn't linked to the shop any more. Link it again, then publish.")
+                answer = Answer.Refused(String("not_linked"), said.copy())
+                try i.store.set_shop_author(ask.user.copy(), String())
+                try i.event(ask.user.copy(), "shop.changed", Obj.new().s("author", String()).done())
+            } else if d.error.len() > 0 or (d.status != 200 and d.status != 422) {
                 said = failed.copy()
                 answer = Answer.Refused(String("shop_unavailable"), failed.copy())
             } else if state == "refused" {
@@ -23653,40 +23677,8 @@ impl Instance {
             i.shop_reply(ask, answer, "{name} {version}: {state}. {said}")
             return
         }
-        if step == "link" {
-            if failed.len() > 0 {
-                i.shop_reply(ask, Answer.Refused(String("shop_unavailable"), failed), String())
-                return
-            }
-            let body = d.json()
-            if str_at(body.copy(), "state") == some(String("linked")) {
-                try i.store.set_shop_author(ask.user.copy(), str_at(body.copy(), "author") ?? String())
-                i.shop_reply(ask, Answer.Value(body), String())
-                return
-            }
-            let code = str_at(body.copy(), "code") ?? String()
-            i.shop_links.insert(ask.user.copy(), ShopLink { code: code, shown: str_at(body.copy(), "shown") ?? String(), url: str_at(body.copy(), "url") ?? String(), until: now() + shop.LINK_MS, next: now() + shop.LINK_POLL_MS, asking: false })
-            i.shop_reply(ask, Answer.Value(body), String())
-            return
-        }
-        if step == "link_state" {
-            let user = ask.user.copy()
-            let state = str_at(d.json(), "state") ?? String()
-            var done = false
-            if state == "linked" {
-                try i.store.set_shop_author(user.copy(), str_at(d.json(), "author") ?? String())
-                try i.event(user.copy(), "shop.changed", Obj.new().s("author", str_at(d.json(), "author") ?? String()).done())
-                done = true
-            } else if state == "refused" or state == "expired" or d.status == 404 {
-                try i.event(user.copy(), "shop.changed", Obj.new().s("link", if state.len() > 0 { state.copy() } else { String("expired") }).done())
-                done = true
-            }
-            if done {
-                _ = i.shop_links.remove(user)
-            } else if let l = mut i.shop_links.find(user) {
-                l.asking = false
-                l.next = now() + shop.LINK_POLL_MS
-            }
+        if step == "link" or step == "link_state" {
+            try i.shop_link_came(ask, d)
             return
         }
         if step == "unlink" {
@@ -23759,24 +23751,215 @@ impl Instance {
         for (user, l) in i.shop_links {
             if t > l.until { gone.push(user.copy()) } else if not l.asking and t >= l.next { due.push(user.copy()) }
         }
-        for user in gone { _ = i.shop_links.remove(user) }
+        // A code that ran out unanswered: the person's devices and cards hear so.
+        for user in gone {
+            if let err(e) = i.shop_link_to(user, String("expired"), String()) { eprintln("loom: a link code that ran out: {e}") }
+        }
         for user in due {
-            if let err(e) = i.shop_ask_link(user) { eprintln("loom: asking the shop about a link code: {e}") }
+            if let err(e) = i.shop_ask_link(ShopAsk { step: String(), waiter: none, user: user.copy(), args: Json.Null, held: Json.Null }) { eprintln("loom: asking the shop about a link code: {e}") }
         }
         if t < i.next_shop_check { return }
         i.next_shop_check = t + shop.CHECK_MS
         if let err(e) = i.shop_check() { eprintln("loom: the shop's daily check: {e}") }
     }
 
-    fn shop_ask_link(i: mut Instance, user: String) ! Error {
+    // Asks the shop whether the code `ask`'s person waits on has been answered.
+    fn shop_ask_link(i: mut Instance, ask: own ShopAsk) ! Error {
         var code = String()
-        if let l = mut i.shop_links.find(user.copy()) {
+        if let l = mut i.shop_links.find(ask.user.copy()) {
             l.asking = true
             code = l.code.copy()
         }
-        let k = try i.shop_key(user.copy())
+        let k = try i.shop_key(ask.user.copy())
         let job = shop.link_state_job(String(), i.shop_at.copy(), k, code)
-        try i.ask_shop(ShopAsk { step: String("link_state"), waiter: none, user: user.copy(), args: Json.Null, held: Json.Null }, job)
+        var a = ask
+        a.step = String("link_state")
+        try i.ask_shop(a, job)
+    }
+
+    // Asks the shop for a code that links `ask`'s person's key to their
+    // account, which it answers `linked` for a key that is already.
+    fn shop_ask_code(i: mut Instance, ask: own ShopAsk) ! Error {
+        let k = try i.shop_key(ask.user.copy())
+        var label = try i.store.meta(String("instance")) ?? String()
+        if label.len() == 0 { label = String("loom") }
+        var a = ask
+        a.step = String("link")
+        let job = shop.link_job(String(), i.shop_at.copy(), k, label)
+        try i.ask_shop(a, job)
+    }
+
+    // How `user`'s loom stands with the shop now: its state, that in a line, and
+    // the code while one waits.
+    fn shop_link_now(i: Instance, user: String) -> (String, String, String) ! Error {
+        let author = try i.store.shop_author(user.copy()) ?? String()
+        if author.len() > 0 { return (String("linked"), shop.link_said(String("linked"), author, String()), String()) }
+        if let l = i.shop_links.find(user.copy()) { return (l.state.copy(), l.said.copy(), l.shown.copy()) }
+        if let (state, said) = i.shop_link_ends.find(user) { return (state.copy(), said.copy(), String()) }
+        return (String("start"), shop.link_said(String("start"), String(), String()), String())
+    }
+
+    // What the shop said of `ask`'s person's link (`link`, a new code; or
+    // `link_state`, about the code that waits), kept, told to their devices
+    // and cards, and answered to what asked: a device's shop.link, a card's
+    // Open loom.rip or Check again, or the instance's own ask every few seconds.
+    fn shop_link_came(i: mut Instance, ask: ShopAsk, d: shop.Done) ! Error {
+        let user = ask.user.copy()
+        let body = d.json()
+        let state = shop.link_state_of(d.copy())
+        let why = shop.link_unreached(d.copy())
+        if ask.step == "link_state" {
+            if let l = mut i.shop_links.find(user.copy()) {
+                l.asking = false
+                l.next = now() + shop.LINK_POLL_MS
+            }
+        }
+        if state == "linked" {
+            try i.store.set_shop_author(user.copy(), str_at(body.copy(), "author") ?? String())
+        } else if state == "waiting" or state == "closed" {
+            if ask.step == "link" {
+                i.shop_links.insert(user.copy(), ShopLink { code: str_at(body.copy(), "code") ?? String(), shown: str_at(body.copy(), "shown") ?? String(), url: str_at(body.copy(), "url") ?? String(), until: now() + shop.LINK_MS, next: now() + shop.LINK_POLL_MS, asking: false, state: String(), said: String() })
+            }
+        }
+        // A code that waits and isn't answered yet, as before: nothing to tell.
+        var told = true
+        if let l = i.shop_links.find(user.copy()) {
+            if ask.step == "link_state" and not shop.link_ended(state.copy()) and state != "linked" and l.state == state and l.said == shop.link_said(state.copy(), String(), why.copy()) { told = false }
+        }
+        // A code that couldn't be had leaves one that waits as it was.
+        var has_code = false
+        if let _ = i.shop_links.find(user.copy()) { has_code = true }
+        let keep_code = state == "unavailable" and ask.step == "link" and has_code
+        if told and not keep_code { try i.shop_link_to(user.copy(), state.copy(), why.copy()) }
+        let (now_state, said, _) = try i.shop_link_now(user.copy())
+        var waiting_url = String()
+        if let l = i.shop_links.find(user.copy()) { waiting_url = l.url.copy() }
+        let reply = merge(body, Obj.new().s("link", now_state.copy()).s("said", said.copy()).done())
+        let w = ask.waiter.copy() else return
+        // A card's buttons: the browser opens at loom.rip's page for the code
+        // when Open loom.rip asked for it and one waits.
+        if let _ = str_at(ask.args.copy(), "card") {
+            var o = Obj.new().s("state", now_state).s("said", said)
+            if bool_at(ask.args.copy(), "open") == some(true) and waiting_url.len() > 0 { o = o.s("url", waiting_url) }
+            i.answer_cmd(w, Answer.Value(o.done()))
+            return
+        }
+        // Spools' shop.link.
+        if state == "unavailable" {
+            i.answer_cmd(w, Answer.Refused(String("shop_unavailable"), shop.link_said(state, String(), why)))
+            return
+        }
+        if state == "banned" {
+            i.answer_cmd(w, Answer.Refused(String("banned"), said))
+            return
+        }
+        i.answer_cmd(w, Answer.Value(reply))
+    }
+
+    // `user`'s link to the shop is at `state` now (`why`, the shop couldn't be
+    // reached): kept, told to their devices with `shop.changed`, and put on each
+    // of their link cards. Once it's linked, each card's agent is woken in its
+    // chat to publish; a state that ends the code drops it, for a new one next.
+    fn shop_link_to(i: mut Instance, user: String, state: String, why: String) ! Error {
+        let author = try i.store.shop_author(user.copy()) ?? String()
+        let said = shop.link_said(state.copy(), author.copy(), why)
+        var code = String()
+        var waiting_at = String()
+        if state == "linked" {
+            _ = i.shop_links.remove(user.copy())
+            _ = i.shop_link_ends.remove(user.copy())
+            try i.event(user.copy(), "shop.changed", Obj.new().s("author", author.copy()).done())
+        } else if shop.link_ended(state.copy()) or state == "start" {
+            _ = i.shop_links.remove(user.copy())
+            i.shop_link_ends.insert(user.copy(), (state.copy(), said.copy()))
+            try i.event(user.copy(), "shop.changed", Obj.new().s("link", state.copy()).s("said", said.copy()).done())
+        } else if let l = mut i.shop_links.find(user.copy()) {
+            l.state = state.copy()
+            l.said = said.copy()
+            code = l.shown.copy()
+            waiting_at = l.url.copy()
+        } else {
+            // No code waits: what couldn't be had is how it stands.
+            i.shop_link_ends.insert(user.copy(), (state.copy(), said.copy()))
+            try i.event(user.copy(), "shop.changed", Obj.new().s("link", state.copy()).s("said", said.copy()).done())
+        }
+        if code.len() > 0 {
+            _ = i.shop_link_ends.remove(user.copy())
+            try i.event(user.copy(), "shop.changed", Obj.new().s("link", state.copy()).s("said", said.copy()).s("shown", code.copy()).s("url", waiting_at).done())
+        }
+        var followed = List<LinkCard>()
+        if let had = i.shop_link_cards.find(user.copy()) { followed = had.copy() }
+        var woken = List<String>()
+        for c in followed {
+            try i.spool_card_to(user.copy(), c.message.copy(), c.card.copy(), Obj.new().s("state", state.copy()).s("said", said.copy()).s("code", if state == "waiting" { code.copy() } else { String() }).done())
+            if state != "linked" or c.agent.len() == 0 or c.conversation.len() == 0 { continue }
+            let whose = "{c.agent}\n{c.conversation}"
+            if woken.contains(whose.copy()) { continue }
+            woken.push(whose)
+            let came = "Your person linked their loom to the shop on your card, as {author}. Call publish_component again with the same components to put the Publish card in your reply."
+            i.watch.wakes.push(Wake { user: user.copy(), agent: c.agent.copy(), conversation: c.conversation.copy(), came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SHOP_WOKEN_FROM), told: String(), play: false, files: List<Json>() })
+        }
+        if state == "linked" {
+            _ = i.shop_link_cards.remove(user)
+            if woken.len() > 0 { try i.wakes_waited() }
+        }
+    }
+
+    // Follows `user`'s link card `card` in the reply `message`, for its agent.
+    fn shop_follow_card(i: mut Instance, user: String, agent: String, conversation: String, message: String, card: String) {
+        var followed = i.shop_link_cards.remove(user.copy()) ?? List<LinkCard>()
+        var had = false
+        for c in followed.copy() {
+            if c.card == card and c.message == message { had = true }
+        }
+        if not had { followed.push(LinkCard { agent: agent.copy(), conversation: conversation.copy(), message: message.copy(), card: card.copy() }) }
+        i.shop_link_cards.insert(user.copy(), followed)
+    }
+
+    // shop.link_answer, from one of the person's devices: Open loom.rip (`open`)
+    // or Check again (`check`) on the link card `card` in the reply `message`.
+    // Open loom.rip answers with loom.rip's page for the code that waits, or
+    // asks the shop for a new one; Check again asks the shop how the link
+    // stands. The card follows what it says.
+    fn shop_link_answer(i: mut Instance, ask: own ShopAsk) ! Error {
+        let user = ask.user.copy()
+        let message = str_at(ask.args.copy(), "message") ?? String()
+        let card_id = str_at(ask.args.copy(), "card") ?? String()
+        let open = str_at(ask.args.copy(), "answer") == some(String("open"))
+        let (card, conversation) = try i.spool_card_of(user.copy(), message.copy(), card_id.copy())
+        let w = ask.waiter.copy() else return
+        if str_at(card.copy(), "type") != some(String("shop_link")) {
+            i.answer_cmd(w, Answer.Refused(String("not_found"), String("There's no such card.")))
+            return
+        }
+        i.shop_follow_card(user.copy(), str_at(card.copy(), "agent") ?? String(), conversation, message.copy(), card_id.copy())
+        // Linked already, since the card went in: it says so, and its agent is woken.
+        if (try i.store.shop_author(user.copy()) ?? String()).len() > 0 {
+            if str_at(card, "state") != some(String("linked")) { try i.shop_link_to(user.copy(), String("linked"), String()) }
+            let (state, said, _) = try i.shop_link_now(user)
+            i.answer_cmd(w, Answer.Value(Obj.new().s("state", state).s("said", said).done()))
+            return
+        }
+        var a = ask
+        a.args = Obj.new().s("card", card_id.copy()).s("message", message.copy()).b("open", open).done()
+        // A code that waits: Open loom.rip opens its page at once, and asks
+        // how it stands too; Check again only asks.
+        var waiting: (String, bool)? = none
+        if let l = i.shop_links.find(user.copy()) { waiting = some((l.url.copy(), l.asking)) }
+        let (page, asking) = waiting else {
+            try i.shop_ask_code(a)
+            return
+        }
+        let (state, said, _) = try i.shop_link_now(user.copy())
+        if open {
+            i.answer_cmd(w, Answer.Value(Obj.new().s("state", state).s("said", said).s("url", page).done()))
+            a.waiter = none
+        } else if asking {
+            // An ask is out already: the card follows its answer.
+            i.answer_cmd(w, Answer.Value(Obj.new().s("state", state).s("said", said).done()))
+            return
+        }
+        if not asking { try i.shop_ask_link(a) }
     }
 
     fn shop_check(i: mut Instance) ! Error {
@@ -23853,8 +24036,8 @@ impl Instance {
     // on a card in the agent's reply, which uploads it when they press Publish.
     fn propose_publish(i: mut Instance, g: Grant, args: Json) -> Json ! Error {
         let author = try i.store.shop_author(g.user.copy()) ?? String()
-        if author.len() == 0 { return tool_error(String("Your person's loom isn't linked to the shop yet. Ask them to press Publish… in Spools' Shop tab, which links it, then try again.")) }
         let run_id = i.calling_run(g.copy())
+        if author.len() == 0 { return try i.propose_link(g, run_id) }
         if run_id.len() == 0 { return rule_refusal("needs-a-chat", String("Publishing needs your person's yes, and they can only give it during a chat with you.")) }
         let p = match shop.made(author, try i.store.weft_components(g.user.copy()), shop.words(at(args.copy(), "components")), shop.fields_of(args)) {
             ok(p) => p,
@@ -23871,6 +24054,26 @@ impl Instance {
         let card = shop.publish_card(call, sum, previews, "asking", String())
         if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
         return tool_text("Your person has a card in your reply with {p.manifest.name} {p.manifest.version} as it will be in the shop. It's uploaded only when they press Publish; Edit… lets them change it first. Never publish any other way.")
+    }
+
+    // publish_component while the person's loom isn't linked to the shop: the
+    // link card in the agent's reply, saying how the link stands, which wakes
+    // the agent in its chat once it's linked. The agent hears the same.
+    fn propose_link(i: mut Instance, g: Grant, run_id: String) -> Json ! Error {
+        let (state, said, code) = try i.shop_link_now(g.user.copy())
+        if run_id.len() == 0 { return rule_refusal("needs-a-chat", "Your person's loom isn't linked to the shop yet ({said}), and they can only link it on a card in a chat with you.") }
+        var message = String()
+        var conversation = String()
+        if let r = i.runs.find(run_id.copy()) {
+            message = r.message.copy()
+            conversation = r.conversation.copy()
+        }
+        let call = try i.store.new_id("sl")
+        let card = shop.link_card(call, g.agent.copy(), state, said.copy(), code)
+        let card_id = str_at(card.copy(), "id") ?? String()
+        if not i.put_own_card(run_id, card) { return tool_error(String("The reply ended before the card could go in it.")) }
+        i.shop_follow_card(g.user.copy(), g.agent.copy(), conversation, message, card_id)
+        return tool_text("Your person's loom isn't linked to the shop yet, so nothing can be published. They have a card in your reply to link it, which says how it stands: {said}. Its Open loom.rip opens the shop in their browser, where they sign in and say yes to this loom; don't send them anywhere else, or a link yourself. You're woken in this chat once it's linked; call publish_component again then, with the same components.")
     }
 
     // shop.install_answer and shop.publish_answer: the person's Install or Not

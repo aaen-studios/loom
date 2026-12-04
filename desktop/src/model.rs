@@ -2980,6 +2980,9 @@ pub enum CardBody {
     /// publish_component asks them to publish (loom's own cards; `model/shop.rs`).
     ShopInstall(Box<shop::InstallCard>),
     ShopPublish(Box<shop::PublishCard>),
+    /// The card publish_component puts in instead while this loom isn't linked to the shop:
+    /// one line saying how the link stands, Open loom.rip and Check again (`model/shop.rs`).
+    ShopLink(Box<shop::LinkCard>),
 }
 
 /// A sign-in that didn't get to the person's browser: why, and the page, to open again
@@ -3191,6 +3194,7 @@ impl Card {
             "spool_connect" => spool_card::body_of(v),
             "shop_install" => shop::install_of(v),
             "shop_publish" => shop::publish_of(v),
+            "shop_link" => shop::link_of(v),
             "voice_setup" => CardBody::VoiceSetup(Box::new(voice::card_of(v, ""))),
             "secret_new" => vault::body_of(v),
             "secret_ask" => CardBody::SecretAsk {
@@ -4167,6 +4171,7 @@ impl Message {
                     Some(CardBody::ShopPublish(c)) => {
                         matches!(c.state.as_str(), "asking" | "publishing")
                     }
+                    Some(CardBody::ShopLink(c)) => c.state != "linked",
                     Some(CardBody::McpAdd { state, .. })
                     | Some(CardBody::SpoolConnect { state, .. }) => {
                         matches!(
@@ -11872,7 +11877,11 @@ impl Model {
                             }
                         }
                     }
-                    Some(body @ (CardBody::ShopInstall(_) | CardBody::ShopPublish(_))) => {
+                    Some(
+                        body @ (CardBody::ShopInstall(_)
+                        | CardBody::ShopPublish(_)
+                        | CardBody::ShopLink(_)),
+                    ) => {
                         self.shop_card_seen(&reply, &card_id, body);
                     }
                     // A spool card's Sign in goes with the reply it's in.

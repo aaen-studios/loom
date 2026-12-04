@@ -1,8 +1,9 @@
 //! The component shop (docs/weft-spec.md, "The component shop"; protocol.md, "The component
 //! shop"): Spools' Shop tab, its search, pills and tiles and the package opened beside them;
 //! Publish…, which links this loom to the person's shop account the first time; and the
-//! install and publish cards an agent puts in its reply. The instance asks the shop and draws
-//! each example as a view; this keeps what came and says what to send.
+//! install and publish cards an agent puts in its reply, and the link card publish_component
+//! puts in instead while this loom isn't linked. The instance asks the shop and draws each
+//! example as a view; this keeps what came and says what to send.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,7 @@ const COMPONENTS: &str = "app.shop_components";
 const PREPARE: &str = "app.shop_prepare";
 const PUBLISH: &str = "app.shop_publish";
 const ANSWER: &str = "app.shop_answer:";
+const LINK_CARD: &str = "app.shop_card_link:";
 
 /// The licences Publish… offers.
 pub const LICENSES: [&str; 5] = ["MIT", "Apache-2.0", "BSD-3-Clause", "MPL-2.0", "GPL-3.0"];
@@ -354,11 +356,17 @@ pub struct Shop {
     /// the code as loom.rip shows it: KQ4M-7TXD.
     pub linking: Option<String>,
     pub code: String,
+    /// How the link that waits stands, in the instance's words, and whether that's a
+    /// problem (signing in on loom.rip isn't open, or the shop couldn't be reached).
+    pub link_said: String,
+    pub link_bad: bool,
     pub publish: Option<Publish>,
     /// Cards' answers on their way, by card id, and what the instance said to one it
     /// refused.
     sending: HashSet<String>,
     refused: HashMap<String, String>,
+    /// Link cards' answers on their way: which button, by card id.
+    link_sending: HashMap<String, String>,
     pub(super) stale: bool,
 }
 
@@ -400,6 +408,61 @@ pub struct PublishCard {
     pub message: String,
     pub sending: bool,
     pub refused: String,
+}
+
+/// The card publish_component puts in an agent's reply while this loom isn't linked to the
+/// shop (`shop_link`): how the link stands, in the instance's words, and the code while one
+/// waits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkCard {
+    pub call: String,
+    /// `start`, `waiting`, `linked`, or what's in the way: `closed`, `unavailable`,
+    /// `refused`, `expired` or `banned`.
+    pub state: String,
+    pub said: String,
+    /// As loom.rip shows it, KQ4M-7TXD, while it waits.
+    pub code: String,
+    pub message: String,
+    /// Which button's answer is on its way (`open` or `check`), and why it was refused.
+    pub sending: String,
+    pub refused: String,
+}
+
+impl LinkCard {
+    /// Whether the line says what's in the way, in red.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "closed" | "unavailable" | "refused" | "expired" | "banned"
+        )
+    }
+
+    /// Its buttons, each its label, what it answers and whether it's the main one: Check
+    /// again and Open loom.rip while it isn't linked; Try again when the shop couldn't be
+    /// reached; Get a new code once one ended; none once it's linked.
+    pub fn buttons(&self) -> Vec<(&'static str, &'static str, bool)> {
+        match self.state.as_str() {
+            "start" | "waiting" => vec![
+                ("Check again", "check", false),
+                ("Open loom.rip", "open", true),
+            ],
+            "closed" => vec![("Check again", "check", false)],
+            "unavailable" => vec![("Try again", "open", true)],
+            "refused" | "expired" | "banned" => vec![("Get a new code", "open", true)],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The `shop_link` card's body.
+pub(super) fn link_of(v: &Value) -> CardBody {
+    CardBody::ShopLink(Box::new(LinkCard {
+        call: s(v, "call"),
+        state: s(v, "state"),
+        said: s(v, "said"),
+        code: s(v, "code"),
+        ..LinkCard::default()
+    }))
 }
 
 /// The `shop_install` card's body.
@@ -740,12 +803,32 @@ impl Model {
         json!({"t": "cmd", "id": format!("{ANSWER}{card}"), "name": name, "args": {"message": message, "card": card, "answer": answer}})
     }
 
+    /// Open loom.rip (`open`) or Check again (`check`) on a link card. The instance answers
+    /// Open loom.rip with loom.rip's page for the code, which opens in the browser.
+    pub fn shop_link_answer(&mut self, message: &str, card: &str, answer: &str) -> Value {
+        self.shop
+            .link_sending
+            .insert(card.to_string(), answer.to_string());
+        self.shop.refused.remove(card);
+        json!({"t": "cmd", "id": format!("{LINK_CARD}{card}"), "name": "shop.link_answer", "args": {"message": message, "card": card, "answer": answer}})
+    }
+
     /// Each shop card in the chat with the reply it's in, its answer on its way, and why
     /// it was refused.
     pub(super) fn shop_card_seen(&self, reply: &str, card: &str, body: &mut CardBody) {
         let sending = self.shop.sending.contains(card);
         let refused = self.shop.refused.get(card).cloned().unwrap_or_default();
         match body {
+            CardBody::ShopLink(c) => {
+                c.message = reply.to_string();
+                c.sending = self
+                    .shop
+                    .link_sending
+                    .get(card)
+                    .cloned()
+                    .unwrap_or_default();
+                c.refused = refused;
+            }
             CardBody::ShopInstall(c) => {
                 c.message = reply.to_string();
                 c.sending = sending && c.state == "asking";
@@ -767,6 +850,21 @@ impl Model {
         }
         let v = f.get("value").cloned().unwrap_or(Value::Null);
         let error = refusal(f);
+        if let Some(card) = id.strip_prefix(LINK_CARD) {
+            self.shop.link_sending.remove(card);
+            match error {
+                Some(e) => {
+                    self.shop.refused.insert(card.to_string(), e);
+                }
+                None => {
+                    let url = s(&v, "url");
+                    if !url.is_empty() {
+                        self.to_browse.push(url);
+                    }
+                }
+            }
+            return true;
+        }
         if id.starts_with(SEARCH) {
             if self.shop.asked != id {
                 return true;
@@ -836,6 +934,8 @@ impl Model {
                 self.shop.author = s(&v, "author");
                 self.shop.linking = v.get("linking").map(|l| s(l, "url"));
                 self.shop.code = v.get("linking").map(|l| s(l, "shown")).unwrap_or_default();
+                let link = v.get("linking").cloned().unwrap_or(Value::Null);
+                self.link_stands(&s(&link, "state"), &s(&link, "said"));
             }
         } else if id.starts_with(LINK) {
             if self.shop.publish.is_none() {
@@ -852,6 +952,7 @@ impl Model {
                     let url = s(&v, "url");
                     self.shop.linking = Some(url.clone());
                     self.shop.code = s(&v, "shown");
+                    self.link_stands(&s(&v, "link"), &s(&v, "said"));
                     self.publish_stage(Stage::Linking);
                     self.to_browse.push(url);
                 }
@@ -930,6 +1031,13 @@ impl Model {
         true
     }
 
+    /// How the code that waits stands (`state`, `waiting`, `closed` or `unavailable`), in
+    /// the instance's words.
+    fn link_stands(&mut self, state: &str, said: &str) {
+        self.shop.link_said = said.to_string();
+        self.shop.link_bad = matches!(state, "closed" | "unavailable");
+    }
+
     fn publish_stage(&mut self, stage: Stage) {
         if let Some(p) = self.shop.publish.as_mut() {
             p.stage = stage;
@@ -949,6 +1057,7 @@ impl Model {
         if let Some(author) = f.get("author").and_then(Value::as_str) {
             self.shop.author = author.to_string();
             self.shop.linking = None;
+            self.link_stands("", "");
             let waiting = self
                 .shop
                 .publish
@@ -961,14 +1070,28 @@ impl Model {
             return;
         }
         if let Some(link) = f.get("link").and_then(Value::as_str) {
+            let said = s(f, "said");
+            // A code that still waits: how it stands now, the dialog still linking.
+            if matches!(link, "waiting" | "closed" | "unavailable") {
+                if let Some(url) = f.get("url").and_then(Value::as_str) {
+                    self.shop.linking = Some(url.to_string());
+                    self.shop.code = s(f, "shown");
+                }
+                self.link_stands(link, &said);
+                return;
+            }
+            // One that ended, or a code that couldn't be had: the dialog says why.
             self.shop.linking = None;
+            self.link_stands("", "");
             if let Some(p) = self
                 .shop
                 .publish
                 .as_mut()
                 .filter(|p| p.stage == Stage::Linking)
             {
-                p.stage = Stage::Failed(if link == "refused" {
+                p.stage = Stage::Failed(if !said.is_empty() {
+                    format!("{said}.")
+                } else if link == "refused" {
                     "Linking was refused on loom.rip.".into()
                 } else {
                     "The code ran out. Press Publish for a new one.".into()
@@ -1169,6 +1292,90 @@ mod tests {
             m.shop.publish.as_ref().unwrap().stage,
             Stage::Failed(_)
         ));
+    }
+
+    #[test]
+    fn the_dialog_says_how_a_code_stands_and_why_it_ended() {
+        let mut m = Model::default();
+        m.publish_open(None);
+        m.shop.publish.as_mut().unwrap().stage = Stage::Linking;
+        m.take(&json!({"t": "event", "kind": "shop.changed", "link": "closed", "said": "Signing in on loom.rip isn't open yet", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=abc"}));
+        assert_eq!(m.shop.link_said, "Signing in on loom.rip isn't open yet");
+        assert!(m.shop.link_bad);
+        assert_eq!(
+            m.shop.publish.as_ref().unwrap().stage,
+            Stage::Linking,
+            "a code that still waits keeps the dialog linking"
+        );
+        m.take(&json!({"t": "event", "kind": "shop.changed", "link": "waiting", "said": "Waiting for your yes to this loom on loom.rip", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=abc"}));
+        assert!(!m.shop.link_bad);
+        m.take(&json!({"t": "event", "kind": "shop.changed", "link": "banned", "said": "Your shop account can't publish, so it can't link this loom"}));
+        assert_eq!(
+            m.shop.publish.as_ref().unwrap().stage,
+            Stage::Failed("Your shop account can't publish, so it can't link this loom.".into())
+        );
+        assert!(m.shop.linking.is_none());
+    }
+
+    #[test]
+    fn a_link_card_reads_answers_and_opens_loom_rip() {
+        let body = link_of(
+            &json!({"type": "shop_link", "call": "sl_1", "state": "waiting", "said": "Waiting for your yes to this loom on loom.rip", "code": "KQ4M-7TXD"}),
+        );
+        let CardBody::ShopLink(c) = &body else {
+            panic!("a link card")
+        };
+        assert_eq!(c.code, "KQ4M-7TXD");
+        assert!(!c.failed());
+        assert_eq!(
+            c.buttons(),
+            [
+                ("Check again", "check", false),
+                ("Open loom.rip", "open", true)
+            ]
+        );
+        let ended = LinkCard {
+            state: "expired".into(),
+            ..LinkCard::default()
+        };
+        assert!(ended.failed());
+        assert_eq!(ended.buttons(), [("Get a new code", "open", true)]);
+        assert!(LinkCard {
+            state: "linked".into(),
+            ..LinkCard::default()
+        }
+        .buttons()
+        .is_empty());
+        let mut m = Model::default();
+        let f = m.shop_link_answer("msg_1", "shop_link_sl_1", "open");
+        assert_eq!(s(&f, "name"), "shop.link_answer");
+        assert_eq!(f["args"]["answer"], "open");
+        let mut seen = body.clone();
+        m.shop_card_seen("msg_1", "shop_link_sl_1", &mut seen);
+        let CardBody::ShopLink(c) = &seen else {
+            panic!()
+        };
+        assert_eq!(c.sending, "open");
+        assert_eq!(c.message, "msg_1");
+        m.take(&result(
+            &id_of(&f),
+            json!({"state": "waiting", "said": "Waiting for your yes to this loom on loom.rip", "url": "https://loom.rip/shop/link?code=abc"}),
+        ));
+        assert_eq!(m.to_browse, ["https://loom.rip/shop/link?code=abc"]);
+        let check = m.shop_link_answer("msg_1", "shop_link_sl_1", "check");
+        m.take(&refused(
+            &id_of(&check),
+            "not_found",
+            "There's no such card.",
+        ));
+        let mut seen = body;
+        m.shop_card_seen("msg_1", "shop_link_sl_1", &mut seen);
+        let CardBody::ShopLink(c) = &seen else {
+            panic!()
+        };
+        assert!(c.sending.is_empty());
+        assert_eq!(c.refused, "There's no such card.");
+        assert_eq!(m.to_browse.len(), 1, "Check again opens nothing");
     }
 
     #[test]

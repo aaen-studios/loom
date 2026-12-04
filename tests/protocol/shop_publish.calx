@@ -2,14 +2,18 @@ module tests.protocol.shop_publish
 
 // Publishing to the component shop from an instance (server/shop.calx),
 // against a real loom-shop the test runs (shop/), whose sign-in emails go to
-// a mail service the test serves itself. The person links their loom:
-// shop.link gives a code, they sign in on loom.rip with an email's link and
-// say Link, and the loom hears whose it is. They publish a saved component
+// a mail service the test serves itself. An agent's publish_component, while
+// the loom isn't linked, puts the link card in its reply: Open loom.rip gets a
+// code, Check again says it waits for the person's yes, they sign in on
+// loom.rip with an email's link and say no, the card says so, a new code is
+// had, they say Link, the card says it's linked, and the agent is woken to
+// publish. They publish a saved component
 // with shop.publish, which waits for review as an author's first package and
 // is approved with loom-shop approve. An agent's publish_component puts a card
 // in its reply that publishes nothing until the person presses Publish, and
 // then goes live. `loom shop publish FOLDER` publishes a package written by
-// hand, with the script token. Last, the loom unlinks itself.
+// hand, with the script token. A key taken away on loom.rip says so when it
+// publishes, and Spools' shop.link links it again. Last, the loom unlinks itself.
 //
 //     calx tests/protocol/shop_publish.calx
 import std.fs
@@ -138,6 +142,39 @@ fn card_of(message: Json, kind: str) -> Json {
     return Json.Null
 }
 
+// The card of `kind` in the reply `message`, once the instance keeps it at
+// `state`, within a minute.
+fn card_until(app: mut Session, conversation: String, message: String, kind: str, state: str) -> Json ! Error {
+    var n = 0
+    var last = Json.Null
+    while n < 120 {
+        let r = try app.cmd("q_card", "messages.list", Obj.new().s("conversation", conversation.copy()).i("limit", 30).done())
+        if let Json.Array(ms) = at(value_of(r), "messages") {
+            for m in ms {
+                if str_at(m.copy(), "id") == some(message.copy()) { last = card_of(m, kind) }
+            }
+        }
+        if str_at(last.copy(), "state") == some(String(state)) { return last }
+        unsafe { sleep(500000000) }
+        n += 1
+    }
+    fail "the {kind} card is still {last}, not {state}"
+}
+
+// The first reply in `conversation` that came after frame `mark`.
+fn reply_after(app: mut Session, mark: usize, conversation: String) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            let m = at(f.copy(), "message")
+            if str_at(f, "kind") == some(String("message.created")) and str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+        }
+        _ = try app.until("event", "message.created", LONG)
+    }
+}
+
 // Whether a shop.changed came, or comes within a minute, with `key` as `want`.
 fn changed(app: mut Session, key: str, want: str) -> bool ! Error {
     for f in app.frames {
@@ -152,6 +189,22 @@ fn changed(app: mut Session, key: str, want: str) -> bool ! Error {
     return false
 }
 
+// Whether a shop.changed with `key` as `want` came after frame `mark`, or comes within a minute.
+fn changed_since(app: mut Session, mark: usize, key: str, want: str) -> bool ! Error {
+    var k = mark
+    var waited = 0
+    while waited < 20 {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") == some(String("shop.changed")) and str_at(f, key) == some(String(want)) { return true }
+        }
+        _ = try app.until("event", "shop.changed", 60000)
+        waited += 1
+    }
+    return false
+}
+
 // The shop's newest live version of `name`.
 fn live_version(base: String, name: str) -> String ! Error {
     var req = get("{base}/api/packages/{name}", List<Header>(), 20000, 1048576)
@@ -162,13 +215,30 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     var mails = Mails { sent: List<String>() }
     try check(str_at(value_of(try app.cmd("q_1", "shop.account", Obj.new().done())), "author") == some(String()), "a loom starts unlinked")
+    let made = try app.cmd("q_4", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).done())
+    let agent = str_at(at(value_of(made), "agent"), "id") ?? String()
+    let chat = str_at(value_of(try app.cmd("q_5", "conversation.create", Obj.new().s("agent", agent).done())), "conversation") ?? String()
+    let saved = reply_text(try say(mut app, chat.copy(), String("m_1"), "/mcp save_component {Obj.new().s("source", String(BUDGET)).s("example", String(#"<Budget month="December" />"#)).done()}"))
+    try check(not saved.contains("failed") and not saved.contains("refused"), "an agent saves a component")
 
-    // --- Linking ---
-    let started = value_of(try app.cmd("q_2", "shop.link", Obj.new().done()))
-    let code = str_at(started.copy(), "code") ?? String()
-    try check(str_at(started.copy(), "state") == some(String("waiting")) and str_at(started, "url") == some("{site}/shop/link?code={code}"), "shop.link gives a code and the page on loom.rip to say yes on")
+    // --- Linking from the agent's card ---
+    let unlinked_ask = try say(mut app, chat.copy(), String("m_0"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","description":"A budget card"}"#)
+    let link_card = card_of(unlinked_ask.copy(), "shop_link")
+    let link_msg = str_at(unlinked_ask.copy(), "id") ?? String()
+    let link_id = str_at(link_card.copy(), "id") ?? String()
+    try check(str_at(link_card.copy(), "state") == some(String("start")) and str_at(link_card.copy(), "title") == some(String("Link this loom to the shop")) and (str_at(link_card, "said") ?? String()).starts_with("Not linked yet"), "publish_component while the loom isn't linked puts the link card in the reply, saying it isn't linked yet")
+    let heard = reply_text(unlinked_ask)
+    try check(heard.contains("isn't linked to the shop yet") and heard.contains("which says how it stands: Not linked yet") and heard.contains("You're woken in this chat once it's linked"), "the agent hears the same, and that it's woken once it's linked")
+    let opened_card = value_of(try app.cmd("q_2", "shop.link_answer", Obj.new().s("message", link_msg.copy()).s("card", link_id.copy()).s("answer", String("open")).done()))
+    let first_url = str_at(opened_card.copy(), "url") ?? String()
+    let first_code = first_url[(first_url.find("code=") ?? 0) + 5..].copy()
+    try check(str_at(opened_card, "state") == some(String("waiting")) and first_url == "{site}/shop/link?code={first_code}" and first_code.len() == 8, "Open loom.rip asks the shop for a code, and answers with its page for the device to open")
+    let checked = value_of(try app.cmd("q_2b", "shop.link_answer", Obj.new().s("message", link_msg.copy()).s("card", link_id.copy()).s("answer", String("check")).done()))
+    try check(str_at(checked, "said") == some(String("Waiting for your yes to this loom on loom.rip")), "Check again asks the shop, which is waiting for the person's yes")
+    let shown_waiting = try card_until(mut app, chat.copy(), link_msg.copy(), "shop_link", "waiting")
+    try check(str_at(shown_waiting, "code") == some("{first_code[0..4]}-{first_code[4..8]}"), "the card says so, with the code")
     let origin = Header { name: String("Origin"), value: site.copy() }
-    let asked = try ask(mut fake, mut mails, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("ada@example.com")).s("next", "/shop/link?code={code}").done()}".to_bytes(), 20000, 65536))
+    let asked = try ask(mut fake, mut mails, post("{base}/shop/api/sign-in/email", [json_header(), origin.copy()], "{Obj.new().s("email", String("ada@example.com")).s("next", "/shop/link?code={first_code}").done()}".to_bytes(), 20000, 65536))
     let mail = mails.sent[mails.sent.len() - 1].copy()
     let at_token = mail.find("token=") ?? 0
     let token = mail[at_token + 6..at_token + 70].copy()
@@ -177,16 +247,26 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     let session = cookie_of(opened.copy(), "loom_shop")
     try check(opened.status == 302 and session.len() > 0, "its link signs them in")
     let cookie = Header { name: String("Cookie"), value: "loom_shop={session}" }
+    let said_no = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{first_code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("refuse")).done()}".to_bytes(), 20000, 65536))
+    try check(said_no.status == 200 and try changed(mut app, "link", "refused"), "they say no on loom.rip, and the loom hears it")
+    let shown_refused = try card_until(mut app, chat.copy(), link_msg.copy(), "shop_link", "refused")
+    try check(str_at(shown_refused.copy(), "said") == some(String("You said no to this loom on loom.rip")) and str_at(shown_refused, "code") == some(String()), "the card says they said no, for a new code")
+    let again_card = value_of(try app.cmd("q_2c", "shop.link_answer", Obj.new().s("message", link_msg.copy()).s("card", link_id.copy()).s("answer", String("open")).done()))
+    let code_url = str_at(again_card, "url") ?? String()
+    let code = code_url[(code_url.find("code=") ?? 0) + 5..].copy()
+    try check(code.len() == 8 and code != first_code, "Get a new code asks the shop for another")
+    let mark = app.frames.len()
     let said = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("link")).done()}".to_bytes(), 20000, 65536))
     try check(said.status == 200 and try changed(mut app, "author", "ada"), "they say Link, and the loom hears it's linked to ada")
     try check(str_at(value_of(try app.cmd("q_3", "shop.account", Obj.new().done())), "author") == some(String("ada")), "shop.account says whose it is")
+    let shown_linked = try card_until(mut app, chat.copy(), link_msg.copy(), "shop_link", "linked")
+    try check(str_at(shown_linked, "said") == some(String("Linked as ada")), "the card says it's linked")
+    let woken = reply_text(try reply_after(mut app, mark, chat.copy()))
+    try check(woken.contains("linked their loom to the shop on your card, as ada") and woken.contains("Call publish_component again"), "the agent is woken in its chat to publish")
+    let after_link = try say(mut app, chat.copy(), String("m_0b"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","description":"A budget card"}"#)
+    try check(str_at(card_of(after_link, "shop_publish"), "state") == some(String("asking")), "and publish_component puts the Publish card in now")
 
     // --- Publishing from the app ---
-    let made = try app.cmd("q_4", "agent.create", Obj.new().s("name", String("Maker")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).done())
-    let agent = str_at(at(value_of(made), "agent"), "id") ?? String()
-    let chat = str_at(value_of(try app.cmd("q_5", "conversation.create", Obj.new().s("agent", agent).done())), "conversation") ?? String()
-    let saved = reply_text(try say(mut app, chat.copy(), String("m_1"), "/mcp save_component {Obj.new().s("source", String(BUDGET)).s("example", String(#"<Budget month="December" />"#)).done()}"))
-    try check(not saved.contains("failed") and not saved.contains("refused"), "an agent saves a component")
     let listed = "{at(value_of(try app.cmd("q_5b", "shop.components", Obj.new().done())), "components")}"
     try check(listed.contains("\"name\":\"Budget\""), "shop.components lists it, for Publish… to pick")
     let fields = Obj.new().j("components", Json.Array([Json.Str(String("Budget"))])).s("name", String("budget-cards")).s("description", String("A budget card")).j("categories", Json.Array([Json.Str(String("finance"))])).done()
@@ -241,6 +321,28 @@ fn steps(i: Instance, shop_data: String, base: String, site: String, fake: mut S
     let out = try loom(i.data.copy(), [String("shop"), String("publish"), folder.copy(), String("--token"), tok, String("--url"), "http://{i.base}"]).output()
     remove_scratch(folder)
     try check(out.status.success() and out.text().contains("Published ada/notes 1.0.0.") and try live_version(base.copy(), "ada/notes") == "1.0.0", "loom shop publish FOLDER publishes a package written by hand")
+
+    // --- A key taken away on loom.rip ---
+    var me_req = get("{base}/shop/api/me", [cookie.copy()], 20000, 1048576)
+    let me = json_of(try me_req.wait())
+    var loom_key = String()
+    if let Json.Array(ks) = at(me, "looms") {
+        if ks.len() > 0 { loom_key = str_at(ks[0].copy(), "key") ?? String() }
+    }
+    let removed = try ask(mut fake, mut mails, post("{base}/shop/api/me/looms/remove", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("key", loom_key).done()}".to_bytes(), 20000, 65536))
+    try check(removed.status == 200, "the person takes this loom's key away on loom.rip")
+    let stale = try say(mut app, chat.copy(), String("m_3b"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.3.0","description":"A budget card"}"#)
+    let stale_card = card_of(stale.copy(), "shop_publish")
+    let stale_mark = app.frames.len()
+    _ = try app.cmd("q_13b", "shop.publish_answer", Obj.new().s("message", str_at(stale.copy(), "id") ?? String()).s("card", str_at(stale_card, "id") ?? String()).s("answer", String("publish")).done())
+    let stale_failed = try card_until(mut app, chat.copy(), str_at(stale, "id") ?? String(), "shop_publish", "failed")
+    try check(str_at(stale_failed, "said") == some(String("This loom isn't linked to the shop any more. Link it again, then publish.")) and try changed_since(mut app, stale_mark, "author", ""), "publishing then says the loom isn't linked any more, and it's unlinked here too")
+    let relink = value_of(try app.cmd("q_13c", "shop.link", Obj.new().done()))
+    let relink_code = str_at(relink.copy(), "code") ?? String()
+    try check(str_at(relink.copy(), "state") == some(String("waiting")) and str_at(relink.copy(), "link") == some(String("waiting")) and str_at(relink.copy(), "said") == some(String("Waiting for your yes to this loom on loom.rip")) and str_at(relink, "url") == some("{site}/shop/link?code={relink_code}"), "Spools' shop.link gives a new code, with how it stands")
+    let relink_mark = app.frames.len()
+    let relinked = try ask(mut fake, mut mails, post("{base}/shop/api/me/link/{relink_code}", [json_header(), origin.copy(), cookie.copy()], "{Obj.new().s("answer", String("link")).done()}".to_bytes(), 20000, 65536))
+    try check(relinked.status == 200 and try changed_since(mut app, relink_mark, "author", "ada"), "and once they say Link, it's linked again")
 
     // --- Unlinking ---
     let left = try say(mut app, chat.copy(), String("m_4"), #"/mcp publish_component {"components":["Budget"],"name":"budget-cards","version":"1.3.0","description":"A budget card"}"#)

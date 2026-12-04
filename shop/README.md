@@ -43,10 +43,10 @@ Errors are `{"error": {"code", "message"}}`.
 | `GET /api/packages/AUTHOR/NAME/VERSION/files/pictures/FILE` | One of its pictures |
 | `GET /api/removed` | `{list, at, signature}`: what's been taken down, `list` the JSON text of each `{name, version}` (`*` for a whole package), signed by the shop over `loom-weft-removed/1\nAT\nLIST\n` |
 | `GET /api/authors/HANDLE` | `{handle, name, picture, verified, packages}` |
-| `POST /api/publish` | The archive, with `X-Loom-Key` (the author's public key) and `X-Loom-Signature` (its signature of the version). `{state, why, problems}`: `live`, `review` (and why), or 422 `refused` with the problems to fix. 20 an hour for a key |
+| `POST /api/publish` | The archive, with `X-Loom-Key` (the author's public key) and `X-Loom-Signature` (its signature of the version). `{state, why, problems}`: `live`, `review` (and why), or 422 `refused` with the problems to fix. 403 `not_linked` for a key that isn't linked, or was taken away. 20 an hour for a key |
 | `POST /api/report` | `{name, version?, reason}`. 10 an hour from an address |
-| `POST /api/link` | `{key, label}` from a loom: its publishing key and its name. `{state: "waiting", code, shown, url, expires}`, the code to show as `shown` and the page to open, or `{state: "linked", author}` when the key is linked already. 20 an hour from an address |
-| `GET /api/link/CODE?key=KEY` | For the loom that asked: `{state}`, `waiting`, `linked` (with `author`), `refused` or `expired` (after 15 minutes) |
+| `POST /api/link` | `{key, label}` from a loom: its publishing key and its name. `{state: "waiting", code, shown, url, expires}`, the code to show as `shown` and the page to open, or `{state: "linked", author}` when the key is linked already (`banned` when its author can't publish). Each has `sign_in`, whether signing in on loom.rip is open (GitHub or email is set up). 20 an hour from an address |
+| `GET /api/link/CODE?key=KEY` | For the loom that asked: `{state, sign_in}`, `waiting`, `linked` (with `author`), `refused`, `banned` (a banned account came to say yes) or `expired` (after 15 minutes) |
 | `POST /api/unlink` | From a loom, with `X-Loom-Key`, `X-Loom-At` (now, in ms) and `X-Loom-Signature` over `loom-shop-unlink/1\nKEY\nAT\n`: `{unlinked}` |
 
 On loom.rip, the same API is at `/shop/api`, and these are for its pages. They go by the session's cookie, and those that change something take JSON from loom.rip's own pages only (`Origin`):

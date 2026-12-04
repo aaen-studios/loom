@@ -563,6 +563,7 @@ struct CardView: View {
         case "routine": RoutineCardView(card: card, tint: tint)
         case "shop_install": ShopInstallCardView(card: card)
         case "shop_publish": ShopPublishCardView(card: card)
+        case "shop_link": ShopLinkCardView(card: card)
         case "form": FormCard(card: card, tint: tint)
         case "draft": DraftCard(card: card)
         case "run_failed": RunFailedCard(card: card)

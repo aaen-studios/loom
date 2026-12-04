@@ -195,6 +195,20 @@ impl Loom {
         cx.notify();
     }
 
+    /// Open loom.rip or Check again on a link card.
+    pub(super) fn shop_link_answer(
+        &mut self,
+        message: &str,
+        card: &str,
+        answer: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let f = self.model.shop_link_answer(message, card, answer);
+        self.send(f);
+        self.rows_dirty = true;
+        cx.notify();
+    }
+
     /// `loom://shop/AUTHOR/NAME`: Settings › Spools › Shop, with that package open.
     pub(super) fn open_shop_package(&mut self, name: &str, cx: &mut Context<Self>) {
         self.open(Screen::Shop, cx);
@@ -1358,18 +1372,23 @@ impl Loom {
                     .text_size(px(size::SMALL))
                     .text_color(p.ink)
                     .child(self.model.shop.code.clone());
-                foot.child(code)
-                    .child(quiet(
-                        "Say yes on loom.rip to link this loom to your account.".into(),
-                    ))
-                    .child(cancel)
-                    .child(
-                        self.small_button("publish-open-again", "Open again", false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model.publish_link_again();
-                                cx.notify();
-                            })),
-                    )
+                // How the code stands, in the instance's words: red when signing in on
+                // loom.rip isn't open, or the shop couldn't be reached.
+                let shop = &self.model.shop;
+                let line = if shop.link_said.is_empty() {
+                    quiet("Say yes on loom.rip to link this loom to your account.".into())
+                } else if shop.link_bad {
+                    quiet(format!("{}.", shop.link_said)).text_color(p.bad)
+                } else {
+                    quiet(format!("{}.", shop.link_said))
+                };
+                foot.child(code).child(line).child(cancel).child(
+                    self.small_button("publish-open-again", "Open again", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.publish_link_again();
+                            cx.notify();
+                        })),
+                )
             }
             Stage::Sending => foot.child(quiet("Publishing…".into())).child(cancel),
             Stage::Done { line, .. } => foot

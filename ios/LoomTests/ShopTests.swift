@@ -246,6 +246,31 @@ import Testing
         #expect(no["args"]["answer"] == "not_now")
     }
 
+    func linkCard(_ state: String, said: String, code: String = "") -> JSON {
+        ["id": "shop_link_sl_1", "type": "shop_link", "title": "Link this loom to the shop", "call": "sl_1", "agent": "a_1",
+         "state": JSON(state), "said": JSON(said), "code": JSON(code)]
+    }
+
+    @Test func theLinkCardSaysHowTheLinkStandsAndOpensLoomRip() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [reply(linkCard("waiting", said: "Waiting for your yes to this loom on loom.rip", code: "KQ4M-7TXD"))])
+        let c = try shown(m)
+        #expect(c.type == "shop_link" && c.linkCode == "KQ4M-7TXD" && c.said == "Waiting for your yes to this loom on loom.rip")
+        #expect(!shopLinkFailed(c.state) && shopLinkButtons(c.state).map(\.label) == ["Check again", "Open loom.rip"])
+        let open = m.shopLinkAnswer(message: "msg_9", card: "shop_link_sl_1", answer: "open")
+        #expect(open["name"] == "shop.link_answer" && open["args"] == ["message": "msg_9", "card": "shop_link_sl_1", "answer": "open"])
+        #expect(try shown(m).sending)
+        m.take(["t": "result", "id": open["id"], "ok": true, "value": ["state": "waiting", "url": "https://loom.rip/shop/link?code=KQ4M7TXD"]])
+        #expect(m.toBrowse?.absoluteString == "https://loom.rip/shop/link?code=KQ4M7TXD")
+        #expect(try !shown(m).sending)
+        came(m, [reply(linkCard("expired", said: "The code ran out before you said yes"))])
+        let ended = try shown(m)
+        #expect(shopLinkFailed(ended.state) && ended.linkCode.isEmpty)
+        #expect(shopLinkButtons(ended.state) == [ShopLinkButton(label: "Get a new code", answer: "open", primary: true)])
+        #expect(shopLinkButtons("linked").isEmpty)
+    }
+
     @Test func editSendsThePersonsChangesAsThePackage() throws {
         let m = caughtUp()
         m.select("a_1")

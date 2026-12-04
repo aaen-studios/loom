@@ -193,7 +193,7 @@ fn accounts_steps(base: String, site: String, fake: mut Server) -> String ! Erro
     let key = package.key_text(loom_key.public_key())
     let started = json_of(try ask(mut fake, mut seen, post("{base}/api/link", [json_header()], "{Obj.new().s("key", key.copy()).s("label", String("Laptop")).done()}".to_bytes(), 20000, 65536)))
     let code = str_at(started.copy(), "code") ?? String()
-    try check(code.len() == 8 and str_at(started.copy(), "url") == some("{site}/shop/link?code={code}") and str_at(started, "state") == some(String("waiting")), "a loom gets a link code and the page to say yes on")
+    try check(code.len() == 8 and str_at(started.copy(), "url") == some("{site}/shop/link?code={code}") and str_at(started, "state") == some(String("waiting")) and bool_at(started.copy(), "sign_in") == some(true), "a loom gets a link code and the page to say yes on, and hears signing in is open")
     let waiting = json_of(try ask(mut fake, mut seen, get("{base}/api/link/{code}?key={http_encode(key.copy())}", List<Header>(), 20000, 65536)))
     try check(str_at(waiting, "state") == some(String("waiting")), "the loom hears its code is waiting")
     let other = try ask(mut fake, mut seen, get("{base}/api/link/{code}?key=AAAA", List<Header>(), 20000, 65536))
@@ -309,6 +309,11 @@ fn admin_steps(data: String, base: String, site: String, session: String) ! Erro
     let banned = try decide(admin.copy(), origin.copy(), cookie.copy(), "ban", Obj.new().s("handle", String("tally")).s("reason", String("Copies others' packages")).done())
     let (refused, why) = try publish_named(base.copy(), tally.copy(), "tally/other", "1.0.0", try archive_named("tally/other", "1.0.0"))
     try check(banned.status == 200 and refused == 422 and "{why}".contains("can't publish"), "a banned author can't publish")
+    let banned_link = json_of(try answer_of(post("{base}/api/link", [json_header()], "{Obj.new().s("key", package.key_text(tally.public_key())).s("label", String("Laptop")).done()}".to_bytes(), 20000, 65536)))
+    try check(str_at(banned_link, "state") == some(String("banned")), "a loom linked to a banned author hears it can't link")
+    let stranger = Ed25519Key.generate()
+    let (unlinked_status, unlinked_why) = try publish_named(base.copy(), stranger, "tally/other", "1.0.0", try archive_named("tally/other", "1.0.0"))
+    try check(unlinked_status == 403 and str_at(at(unlinked_why, "error"), "code") == some(String("not_linked")), "a key that isn't linked is told so, apart from a package refused")
     // The report from before is closed with what was done.
     let reports = json_of(try answer_of(get("{admin}/reports", [cookie.copy()], 20000, 65536)))
     var report_id: i64 = 0
