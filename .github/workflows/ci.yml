@@ -133,7 +133,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.calx_os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
+    # without the object cache (#568).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -153,6 +155,21 @@ jobs:
       - name: The browser a server fetches for itself (Linux)
         if: runner.os == 'Linux'
         run: calx tests/setup/browser_fetch.calx
+
+      # What main saves of the object cache is what this run used: a build prunes the
+      # cache to CALX_CACHE_MB of compiled files and of programs, least recently used
+      # first, so what earlier runs left goes. A run uses about 1 GB of each, and
+      # Windows 1.7 GB of programs; a cap that low during the run would push out what
+      # it restored before the tests that need it ran.
+      - name: Trim the object cache to what this run used
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          KEEP_MB: ${{ runner.os == 'Windows' && '1800' || '1100' }}
+        run: |
+          printf 'fn main() {\n}\n' > "$RUNNER_TEMP/trim.calx"
+          CALX_CACHE_MB="$KEEP_MB" calx build "$RUNNER_TEMP/trim.calx" -o "$RUNNER_TEMP/trim"
+          du -sm "$CALX_CACHE"
 
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the

@@ -33,7 +33,9 @@ runs:
 
     # Calx's object cache, so what didn't change since main's last run isn't compiled
     # again. Saved from main only, a new one each run, and the run's caches job deletes
-    # the ones before it (scripts/caches.calx); a pull request reads main's newest.
+    # the ones before it (scripts/caches.calx); a pull request reads main's newest. The
+    # cap is high so a run never pushes out what it restored before using it; the calx
+    # job trims its own to what it used before saving.
     - shell: bash
       run: |
         echo "CALX_CACHE=$RUNNER_TEMP/calx-cache" >> "$GITHUB_ENV"
