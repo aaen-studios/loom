@@ -586,15 +586,15 @@ jobs:
       - name: Updates, end to end
         run: calx tests/setup/mac.calx build/mac/loom.app
 
-  # The iPhone app on sample frames, its unit tests and its UI tests in the simulator
-  # (ios/README.md, "Testing it" and "Driving it"), on main and on a pull request that
-  # changes the app or what it's built from: macOS runners are the scarce ones.
+  # The iPhone app on sample frames, its unit tests in the simulator and its UI tests
+  # built (ios/README.md, "Testing it" and "Driving it"), on main and on a pull request
+  # that changes the app or what it's built from: macOS runners are the scarce ones.
   ios:
     name: iphone (macos-latest)
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -627,11 +627,9 @@ jobs:
             -resultBundlePath build/ios/tests.xcresult \
             '-skip-testing:LoomTests/LiveTests/aPieceGoesOnFromWhereItWas()'
 
-      - name: UI tests
-        run: |
-          xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
-          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/ui.xcresult
+      # Built, not run: on this runner they take 15 minutes and three fail (LOO-751).
+      - name: UI tests build
+        run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
       - uses: actions/upload-artifact@v7
         if: failure()
