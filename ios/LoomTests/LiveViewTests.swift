@@ -189,11 +189,13 @@ private func entry(_ more: [String: JSON] = [:], message: String = "m_1", view: 
         m.take(["t": "event", "kind": "message.updated", "seq": 3, "conversation": "c_1", "message": reply("m_1", [viewBlock(view(rev: 2, live: badge(["count": 48])))])])
         let b = try #require(m.liveBadge(try shownView(m)))
         #expect(b.isLive && b.count == 48)
-        // Caught up again, what came meanwhile came without its events: the messages say.
+        // Caught up again, what came meanwhile came without its events: the messages say,
+        // and the chat holds the message as its event brought it.
         m.take(["t": "event", "kind": "live.changed", "seq": 4, "live": entry(["state": "ended", "ends": "ended"])])
         #expect(m.liveBadge(try shownView(m))?.isEnded == true)
         m.take(["t": "synced", "seq": 9])
-        #expect(m.liveBadge(try shownView(m))?.count == 47)
+        let again = try #require(m.liveBadge(try shownView(m)))
+        #expect(again.isLive && again.count == 48)
     }
 
     // MARK: Where it shows
