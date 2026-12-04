@@ -6490,7 +6490,15 @@ impl Draw {
                 b2.set(b);
             },
             move |b, _, window, cx| {
-                paint::chart(&painted, b, t, hover, band, window, cx);
+                paint::chart(
+                    &painted,
+                    b,
+                    t,
+                    hover.filter(|_| band.is_none()),
+                    band,
+                    window,
+                    cx,
+                );
                 // While a press on it is held, its moves and its letting go anywhere
                 // in the window are its brush's.
                 if held.is_none() {
@@ -6525,33 +6533,21 @@ impl Draw {
                     cap_act.clone(),
                 );
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
-                        return;
-                    }
-                    let Some((at, band)) = ui.update(cx, |u, cx| {
-                        cx.notify();
-                        u.band.take()
-                    }) else {
-                        return;
-                    };
-                    if at != id {
-                        return;
-                    }
-                    let (fx, fy) = chart_point(&ch, spot.get(), e.position, window);
-                    let sent = if band.moved && ch.brush.is_some() {
-                        paint::band_tips(&ch, band.from, fx)
-                            .and_then(|(k0, k1)| Act::chart_brush(&id, &ch, k0, k1))
-                    } else {
-                        paint::pick_at(&ch, fx, fy)
-                            .and_then(|(k, s)| Act::chart_pick(&id, &ch, k, s))
-                    };
-                    if let Some(a) = sent {
-                        act(a, cx);
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        chart_let_go(&ui, &id, &ch, spot.get(), &act, e.position, window, cx);
                     }
                 });
             },
         )
         .size_full();
+        // A press let go before the plot painted it held (a quick click) is let go here.
+        let (up_ui, up_id, up_ch, up_spot, up_act) = (
+            self.ui.clone(),
+            n.id.clone(),
+            ch.clone(),
+            bounds.clone(),
+            self.on_act.clone(),
+        );
         let (ui, id, measured, hit) = (self.ui.clone(), n.id.clone(), bounds, ch.clone());
         let takes = ch.brush.is_some() || ch.pick.is_some();
         let (down_ui, down_id, down_hit, down_spot) =
@@ -6584,6 +6580,18 @@ impl Draw {
                             ));
                             cx.notify();
                         });
+                    })
+                    .on_mouse_up(MouseButton::Left, move |e, window, cx| {
+                        chart_let_go(
+                            &up_ui,
+                            &up_id,
+                            &up_ch,
+                            up_spot.get(),
+                            &up_act,
+                            e.position,
+                            window,
+                            cx,
+                        );
                     })
             })
             .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
@@ -6631,11 +6639,12 @@ impl Draw {
         };
         let d = d.when(base.h.is_none(), |d| d.h(px(200.0 * self.scale)));
         let d = d.when(base.w.is_none(), |d| d.w_full());
-        // Zoomed to a brush's range: a quiet Reset at its top right lets it go.
-        let d = match (ch.ranged, Act::chart_reset(&n.id, &ch)) {
+        // Zoomed to a brush's range: a quiet Reset at its top right lets it go, over
+        // the plot and its tip.
+        let reset = match (ch.ranged, Act::chart_reset(&n.id, &ch)) {
             (true, Some(reset)) => {
                 let act = self.on_act.clone();
-                d.relative().child(
+                Some(
                     div()
                         .id(ElementId::Name(
                             format!("{}-{}-reset", self.key, n.id).into(),
@@ -6659,9 +6668,10 @@ impl Draw {
                         .on_click(move |_, _, cx| act(reset.clone(), cx)),
                 )
             }
-            _ => d,
+            _ => None,
         };
-        match ch.legend.as_str() {
+        let d = d.when(reset.is_some(), |d| d.relative());
+        let d = match ch.legend.as_str() {
             "right" if !ch.legend_items.is_empty() => d
                 .flex()
                 .flex_row()
@@ -6681,7 +6691,8 @@ impl Draw {
                 .child(legend(false))
                 .child(surface),
             _ => d.flex().flex_col().child(surface),
-        }
+        };
+        d.children(reset)
     }
 
     /// The node with what the pointer does to it: hover, press and its tip.
@@ -7041,6 +7052,41 @@ fn chart_point(
         (at.x.f() - plot.origin.x.f()) / w,
         1.0 - (at.y.f() - plot.origin.y.f()) / h,
     )
+}
+
+/// A press held on chart `id` let go at `at`: a drag across one that brushes picks
+/// its range, anything else picks what's under it. Nothing when no press is held
+/// on it, as when the window's letting go already took it.
+#[allow(clippy::too_many_arguments)]
+fn chart_let_go(
+    ui: &Entity<Ui>,
+    id: &str,
+    ch: &super::Chart,
+    spot: Bounds<Pixels>,
+    act: &OnAct,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let held = ui.update(cx, |u, cx| match &u.band {
+        Some((on, _)) if on == id => {
+            cx.notify();
+            u.band.take()
+        }
+        _ => None,
+    });
+    let Some((_, band)) = held else {
+        return;
+    };
+    let (fx, fy) = chart_point(ch, spot, at, window);
+    let sent = if band.moved && ch.brush.is_some() {
+        paint::band_tips(ch, band.from, fx).and_then(|(k0, k1)| Act::chart_brush(id, ch, k0, k1))
+    } else {
+        paint::pick_at(ch, fx, fy).and_then(|(k, s)| Act::chart_pick(id, ch, k, s))
+    };
+    if let Some(a) = sent {
+        act(a, cx);
+    }
 }
 
 /// Where the pointer is on a node, for its handlers: in its own pixels, or in its

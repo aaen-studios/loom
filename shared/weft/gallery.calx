@@ -1471,9 +1471,9 @@ pub fn source(name: String) -> str? {
       <segmented filter="sales.channel" value="All"><option>All</option><option>Web</option><option>Shop</option></segmented>
     </row>
     <grid class="grid-cols-3 gap-3">
-      <Stat label="Revenue" sum="sales.total" format="currency:NOK" />
+      <Stat label="Revenue" sum="sales.total" format="compact" unit="kr" />
       <Stat label="Orders" count="sales" />
-      <Stat label="Average" avg="sales.total" format="currency:NOK" />
+      <Stat label="Average" avg="sales.total" format="compact" unit="kr" />
     </grid>
     <chart class="h-44" type="bar" data="sales" x="region" y="total" series="channel" stacked pick="sales.region" format="compact" />
     <chart class="h-48" type="area" data="sales" x="day" y="total" series="region" stacked brush="sales.day" format="compact" />

@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            145.637,
-            80.407
+            152.795,
+            83.263
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            89.827,
-            196.859
+            72.954,
+            76.804
            ]
           ],
           "stroke": "@ink",
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "24"
+            "text": "7"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796340911446
+    "now": 1796341931371
    }
   }
  },
@@ -67902,7 +67902,7 @@
     "phase": "idle",
     "round": 1,
     "ends": 0,
-    "now": 1796340913926,
+    "now": 1796341934645,
     "plan": false
    }
   }
@@ -74766,7 +74766,7 @@
               },
               "runs": [
                {
-                "text": "1 569 900 kr"
+                "text": "1.6M kr"
                }
               ]
              }
@@ -74948,7 +74948,7 @@
               },
               "runs": [
                {
-                "text": "32 706.25 kr"
+                "text": "32.7k kr"
                }
               ]
              }
@@ -76270,7 +76270,7 @@
    },
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"Sales explorer\">\n  <data name=\"sales\" rows={[\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 33400},\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21450},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 26100},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15600},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 48000},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 20200},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 24900},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17200},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38900},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15650},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 45500},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 18950},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 40800},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16600},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39000},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24250},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 43000},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 26250},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 39600},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16000},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39100},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24300},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 40500},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 25000},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 38400},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 15400},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56300},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24350},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 55100},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 23750},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 37200},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 23350},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56400},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24400},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 52600},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 22500},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 36000},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22750},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56500},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33000},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 50100},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21250},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 51900},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22150},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56600},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33050}\n  ]} />\n  <col class=\"gap-4\">\n    <row class=\"items-center gap-3 flex-wrap\">\n      <h2>November sales</h2><spacer />\n      <segmented filter=\"sales.channel\" value=\"All\"><option>All</option><option>Web</option><option>Shop</option></segmented>\n    </row>\n    <grid class=\"grid-cols-3 gap-3\">\n      <Stat label=\"Revenue\" sum=\"sales.total\" format=\"currency:NOK\" />\n      <Stat label=\"Orders\" count=\"sales\" />\n      <Stat label=\"Average\" avg=\"sales.total\" format=\"currency:NOK\" />\n    </grid>\n    <chart class=\"h-44\" type=\"bar\" data=\"sales\" x=\"region\" y=\"total\" series=\"channel\" stacked pick=\"sales.region\" format=\"compact\" />\n    <chart class=\"h-48\" type=\"area\" data=\"sales\" x=\"day\" y=\"total\" series=\"region\" stacked brush=\"sales.day\" format=\"compact\" />\n    <table data=\"sales\" columns=\"day region channel total\" order=\"-day\" limit=\"6\" sort class=\"text-sm\" />\n  </col>\n</view>\n"
+   "source": "<view title=\"Sales explorer\">\n  <data name=\"sales\" rows={[\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 33400},\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21450},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 26100},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15600},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 48000},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 20200},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 24900},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17200},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38900},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15650},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 45500},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 18950},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 40800},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16600},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39000},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24250},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 43000},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 26250},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 39600},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16000},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39100},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24300},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 40500},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 25000},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 38400},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 15400},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56300},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24350},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 55100},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 23750},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 37200},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 23350},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56400},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24400},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 52600},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 22500},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 36000},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22750},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56500},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33000},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 50100},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21250},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 51900},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22150},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56600},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33050}\n  ]} />\n  <col class=\"gap-4\">\n    <row class=\"items-center gap-3 flex-wrap\">\n      <h2>November sales</h2><spacer />\n      <segmented filter=\"sales.channel\" value=\"All\"><option>All</option><option>Web</option><option>Shop</option></segmented>\n    </row>\n    <grid class=\"grid-cols-3 gap-3\">\n      <Stat label=\"Revenue\" sum=\"sales.total\" format=\"compact\" unit=\"kr\" />\n      <Stat label=\"Orders\" count=\"sales\" />\n      <Stat label=\"Average\" avg=\"sales.total\" format=\"compact\" unit=\"kr\" />\n    </grid>\n    <chart class=\"h-44\" type=\"bar\" data=\"sales\" x=\"region\" y=\"total\" series=\"channel\" stacked pick=\"sales.region\" format=\"compact\" />\n    <chart class=\"h-48\" type=\"area\" data=\"sales\" x=\"day\" y=\"total\" series=\"region\" stacked brush=\"sales.day\" format=\"compact\" />\n    <table data=\"sales\" columns=\"day region channel total\" order=\"-day\" limit=\"6\" sort class=\"text-sm\" />\n  </col>\n</view>\n"
   }
  },
  {
