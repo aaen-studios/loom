@@ -1,0 +1,136 @@
+module tests.protocol.core_store
+
+// The iPhone app's update bar (core/store.calx), against a real instance and an App
+// Store lookup served here. A core for an app older than the instance says the server
+// is newer as soon as it's connected; once it has asked the App Store, it offers the
+// App Store's newer version and its page in place of that. Hidden with `store.hide`, it
+// says nothing, and a core started again on the same cache still says nothing, since
+// the version hidden is kept.
+//
+//     calx tests/protocol/core_store.calx
+import std.fs
+import std.http.server.{Server}
+import std.json.{Json, parse}
+import std.random.{Random}
+import std.thread.{Task}
+import std.time.{Instant}
+import std.process.{exit}
+import shared.obj.{Obj, str_at}
+import core.cache.{Cache}
+import core.conn.{Conn, ToApp}
+import core.store.{Store}
+import tests.kit.{Instance, check}
+
+struct Serving {
+    server: Server
+    dir: String
+}
+
+impl Task for Serving {
+    fn run(own self) {
+        var s = self
+        s.server.serve(s.dir.copy())
+    }
+}
+
+/// The app's side of a core with the App Store's lookup at `lookup`.
+struct Core {
+    to_core: Sender<String>
+    from_core: Receiver<ToApp>
+    thread: Thread?
+}
+
+impl Core {
+    fn start(base: String, token: String, cache: String, lookup: String) -> Core ! Error {
+        let inbox = Receiver<String>()
+        let to_core = inbox.sender()
+        let from_core = Receiver<ToApp>()
+        var random = Random.system()
+        let kept = try Cache.open(cache)
+        let hidden = (try kept.meta("store_hidden")) ?? String()
+        var conn = Conn.new(some("http://{base}"), some(token.copy()), "loom-test-{random.next_u32()}", kept, inbox, from_core.sender())
+        var s = Store.new(String("0.0.1"), lookup.copy())
+        s.hidden = hidden
+        conn.store = some(s)
+        let t = unsafe { Thread.spawn(conn) }
+        return Core { to_core: to_core, from_core: from_core, thread: some(t) }
+    }
+
+    fn send(mut self, frame: Json) {
+        self.to_core.send("{frame}")
+    }
+
+    // Reads what the core says until a frame whose `t` is `t` and that `wanted` takes.
+    fn until<F: Fn(Json) -> bool>(mut self, t: str, ms: u64, wanted: F) -> Json ! Error {
+        let start = unsafe { Instant.now() }
+        loop {
+            let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+            if waited >= ms { fail "no {t} that was wanted came in {ms} ms" }
+            let got = unsafe { self.from_core.wait_for((ms - waited) * 1000000) } else { continue }
+            let m = got.text() else { continue }
+            let f = try parse(m)
+            if str_at(f.copy(), "t") != some(String(t)) { continue }
+            if wanted(f.copy()) { return f }
+        }
+    }
+
+    fn stop(mut self) {
+        self.to_core.send(String(#"{"t":"core.stop"}"#))
+        if let t = self.thread.take() { t.join() }
+    }
+}
+
+fn run(root: String) ! Error {
+    try fs.write_text("{root}/lookup.json", String(#"{"resultCount":1,"results":[{"version":"99.0.0","trackViewUrl":"https://apps.apple.com/app/loom/id1","bundleId":"no.aaenz.loom"}]}"#))
+    var http = try Server.listen(0)
+    http.log = false
+    let lookup = "{http.url()}lookup.json"
+    _ = unsafe { Thread.spawn(Serving { server: http, dir: root.copy() }) }
+    let i = try Instance.start()
+    let cache = "{root}/core.db"
+
+    var core = try Core.start(i.base.copy(), i.token.copy(), cache.copy(), lookup.copy())
+    let warned = try core.until("core.store", 30000, |f| str_at(f, "server") != none)
+    try check(str_at(warned.copy(), "version") == none, "a server newer than the app is said as soon as it's connected, before the App Store is asked")
+    // The first look is ten seconds after the core starts.
+    let offered = try core.until("core.store", 30000, |f| str_at(f, "version") != none)
+    try check(str_at(offered.copy(), "version") == some(String("99.0.0")) and str_at(offered.copy(), "url") == some(String("https://apps.apple.com/app/loom/id1")), "the App Store's newer version comes with its page")
+    try check(str_at(offered, "server") == none, "the App Store's update takes the place of the server's warning")
+    core.send(Obj.new().s("t", String("store.hide")).done())
+    let hidden = try core.until("core.store", 10000, |f| str_at(f.copy(), "version") == none and str_at(f, "server") == none)
+    try check("{hidden}" == #"{"t":"core.store"}"#, "hidden, it says nothing, the older server's warning included")
+    core.stop()
+
+    var again = try Core.start(i.base.copy(), i.token.copy(), cache, lookup)
+    let first = try again.until("core.store", 30000, |_| true)
+    try check("{first}" == #"{"t":"core.store"}"#, "a core started again remembers what was hidden")
+    // Past its first look too.
+    let start = unsafe { Instant.now() }
+    loop {
+        let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+        if waited >= 15000 { break }
+        let got = unsafe { again.from_core.wait_for((15000 - waited) * 1000000) } else { continue }
+        let m = got.text() else { continue }
+        let f = try parse(m)
+        if str_at(f.copy(), "t") == some(String("core.store")) { fail "a core started again said the hidden version once it looked: {f}" }
+    }
+    again.stop()
+    i.stop()
+}
+
+fn main() ! Error {
+    let root = try fs.temp_dir()
+    let failed = match run(root.copy()) {
+        ok => String(),
+        err(e) => "{e}",
+    }
+    match fs.remove_dir_all(root) {
+        ok => {},
+        err(_) => {},
+    }
+    if failed.len() > 0 {
+        eprintln("\n{failed}")
+        exit(1)
+    }
+    println("\nthe update bar: all good")
+}
