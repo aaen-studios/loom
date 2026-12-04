@@ -1,0 +1,43 @@
+name: caches
+
+# Once ci has run on a push to main, every Calx object cache main saved but each job's
+# newest (scripts/caches.calx): the push's, and the nightly full run's (full.yml), which
+# can't delete caches itself. Each run saves gigabytes of them, and past GitHub's 10 GB
+# a repository it evicts the least recently used: the cargo caches. A workflow of its
+# own, so ci and the full run never hold the right to delete caches.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: caches
+  cancel-in-progress: false
+
+env:
+  CALX_NO_UPDATE_CHECK: "1"
+  NO_COLOR: "1"
+
+jobs:
+  caches:
+    name: caches (ubuntu-latest)
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: Delete main's older object caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: calx scripts/caches.calx
