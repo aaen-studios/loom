@@ -4,6 +4,8 @@ The loom app for iPhone, and loom's push relay. Updated 4 December 2026.
 
 loom is made by Aaen Studios. Aaen Studios collects nothing about you through loom: there's no account with Aaen Studios, no analytics, no tracking and no ads.
 
+Usage counts are off unless you turn them on. With them on, your instance sends a few counts once a day, with no ID and nothing about you, and loom.rip keeps only each day's totals. [What loom counts](counts.md) lists every field, and what loom.rip counts of downloads.
+
 ## Your instance
 
 Everything you do in loom goes to the loom instance the app is connected to: your chats, your agents, files, pictures, voice, secrets and settings. An instance runs on a server or a computer you choose, and whoever runs it, you or the person who invited you, holds that data and decides what happens to it. Aaen Studios doesn't run your instance and can't see what's on it.

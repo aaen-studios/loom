@@ -186,6 +186,7 @@ jobs:
             out: loom-linux
             push: loom-push-linux
             shop: loom-shop-linux
+            stats: loom-stats-linux
           - os: windows-latest
             out: loom-windows.exe
           - os: ubuntu-24.04-arm
@@ -231,11 +232,18 @@ jobs:
             grep -q "const VERSION: str = \"$version\"" shop/main.calx
             calx build --release shop/main.calx -o "build/release/${{ matrix.shop }}"
           fi
+          # loom.rip's download counts and opt-in usage counts (stats/README.md).
+          if [ -n "${{ matrix.stats }}" ]; then
+            perl -pi -e "s/^const VERSION: str = \".*\"/const VERSION: str = \"$version\"/" stats/main.calx
+            grep -q "const VERSION: str = \"$version\"" stats/main.calx
+            calx build --release stats/main.calx -o "build/release/${{ matrix.stats }}"
+          fi
           # Only the programs go in the release: a build also leaves its debug symbols
           # beside them (a .dSYM folder on macOS), which a release can't hold.
           cp "build/release/${{ matrix.out }}" dist/
           if [ -n "${{ matrix.push }}" ]; then cp "build/release/${{ matrix.push }}" dist/; fi
           if [ -n "${{ matrix.shop }}" ]; then cp "build/release/${{ matrix.shop }}" dist/; fi
+          if [ -n "${{ matrix.stats }}" ]; then cp "build/release/${{ matrix.stats }}" dist/; fi
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -331,7 +339,8 @@ jobs:
             linux-server=loom-linux windows-server=loom-windows.exe \
             linux-arm64-server=loom-linux-arm64 macos-server=loom-macos \
             linux-push=loom-push-linux linux-arm64-push=loom-push-linux-arm64 \
-            linux-shop=loom-shop-linux linux-arm64-shop=loom-shop-linux-arm64
+            linux-shop=loom-shop-linux linux-arm64-shop=loom-shop-linux-arm64 \
+            linux-stats=loom-stats-linux
           calx scripts/release.calx verify dist
 
       - name: Publish

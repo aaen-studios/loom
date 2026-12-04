@@ -1458,6 +1458,8 @@ loom/
   desktop/    Rust: the GPUI app for Windows and macOS
   ios/        Swift: the iPhone app, its widgets, push extension and the Xcode project
   push/       Calx: the opt-in push relay (Phase 10)
+  shop/       Calx: the component shop's server, on loom.rip
+  stats/      Calx: loom.rip's download counts and opt-in usage counts
   site/       the website, loom.rip, and the user guides
   tests/      the fake ACP agent, protocol and end-to-end tests
   scripts/    Calx: build, release, install

@@ -1,0 +1,763 @@
+module stats.count
+
+// What loom.rip counts (site/docs/counts.md): the people who download each
+// release file a day, and the daily reports opted-in instances send, added up
+// per day. Nothing here is about one person. A repeat is told from a new
+// download or report only by a keyed hash of where it came from: the key is
+// random, held in memory, and made anew at each UTC midnight, when the hashes
+// are dropped too. Neither is ever written anywhere, and neither is the address
+// or the user agent the hash was made from.
+import std.bytes
+import std.crypto.{random_bytes}
+import std.fs
+import std.hash.{hmac_sha256}
+import std.json.{Json, parse}
+import std.time.{DateTime, Timestamp}
+
+pub const DAY_MS: i64 = 86400000
+/// How many days the summary gives, today's among them.
+pub const SUMMARY_DAYS: i64 = 90
+/// How many hashes a day holds at most. Past that, nothing more counts that day,
+/// so a flood of made-up user agents can't fill the memory.
+pub const MAX_SEEN: usize = 1000000
+/// The most any count in a report may be.
+pub const MAX_COUNT: i64 = 1000000
+/// The longest report taken, in bytes.
+pub const MAX_REPORT: usize = 1024
+
+/// The release files a download link may name. Anything else is 404.
+pub const ASSETS: [str; 9] = ["loom-setup.exe", "loom-mac.dmg", "loom-linux-x86_64.AppImage", "loom-linux-x86_64.tar.gz", "loom-linux", "loom-linux-arm64", "loom-macos", "loom-windows.exe", "install.sh"]
+/// The systems a download is counted under, from its user agent.
+pub const SYSTEMS: [str; 6] = ["windows", "macos", "linux", "ios", "android", "other"]
+/// What a report's `os`, `kind` and `counts.messages` may be.
+pub const REPORT_OS: [str; 4] = ["linux", "macos", "windows", "ios"]
+pub const KINDS: [str; 4] = ["desktop", "server", "ios", "web"]
+pub const MESSAGES: [str; 5] = ["0", "1-9", "10-49", "50-199", "200+"]
+/// The buckets the counts of agents, views and routines are put in.
+pub const BUCKETS: [str; 7] = ["0", "1", "2-4", "5-9", "10-19", "20-49", "50+"]
+
+// A report's fields and its counts' fields: no others are taken.
+const FIELDS: [str; 6] = ["v", "day", "version", "os", "kind", "counts"]
+const COUNT_FIELDS: [str; 4] = ["agents", "messages", "views", "routines"]
+
+// Words in a user agent that make it a bot, a crawler, a link preview, a
+// monitor or a program rather than a person's browser, in lower case. A user
+// agent that doesn't start with `Mozilla/` isn't a browser either, so this is
+// for the ones that do. `compatible;` is what crawlers write after it
+// (`Mozilla/5.0 (compatible; Googlebot/2.1; ...)`), and no browser in use does.
+const BOT_WORDS: [str; 33] = ["bot", "crawl", "spider", "slurp", "preview", "headless", "lighthouse", "pagespeed", "compatible;", "facebookexternalhit", "facebookcatalog", "meta-externalagent", "embedly", "validator", "monitor", "uptime", "pingdom", "python", "java/", "okhttp", "go-http-client", "node-fetch", "undici", "axios", "phantomjs", "selenium", "puppeteer", "playwright", "powershell", "chatgpt", "claude", "perplexity", "archive.org"]
+
+/// The day `ms` is in, as days since 1970-01-01 in UTC.
+pub fn day_of(ms: i64) -> i64 {
+    let d = ms / DAY_MS
+    return if ms % DAY_MS < 0 { d - 1 } else { d }
+}
+
+/// Day `n` as `YYYY-MM-DD`.
+pub fn day_name(n: i64) -> String {
+    let d = Timestamp { unix_ms: n * DAY_MS }.date_time(0)
+    return "{d.year:04}-{d.month:02}-{d.day:02}"
+}
+
+/// The day `text` names, written `YYYY-MM-DD`, or `none`.
+pub fn day_number(text: String) -> i64? {
+    if text.len() != 10 { return none }
+    var i: usize = 0
+    while i < 10 {
+        let b = text.byte_at(i)
+        let dash = i == 4 or i == 7
+        if dash and b != 45 { return none }
+        if not dash and (b < 48 or b > 57) { return none }
+        i += 1
+    }
+    let d = DateTime.parse_iso(text.copy()) else return none
+    return some(day_of(d.timestamp(0).unix_ms))
+}
+
+fn one_of(list: List<str>, s: String) -> bool {
+    for x in list {
+        if s == x { return true }
+    }
+    return false
+}
+
+/// Whether `name` is a release file a download link may name.
+pub fn is_asset(name: String) -> bool {
+    return one_of(ASSETS.to_list(), name)
+}
+
+/// The system a user agent says it runs on, one of `SYSTEMS`.
+pub fn system_of(ua: String) -> String {
+    if ua.contains("iPhone") or ua.contains("iPad") or ua.contains("iPod") { return String("ios") }
+    if ua.contains("Android") { return String("android") }
+    if ua.contains("Windows") { return String("windows") }
+    if ua.contains("Macintosh") or ua.contains("Mac OS X") { return String("macos") }
+    if ua.contains("Linux") or ua.contains("X11") or ua.contains("CrOS") { return String("linux") }
+    return String("other")
+}
+
+/// Whether a request for `asset` with the user agent `ua` came from a bot, a
+/// crawler, CI or a program, not a person. A person's browser says `Mozilla/`
+/// first and none of `BOT_WORDS`. curl and Wget are people only for
+/// `install.sh`, since that's how a server installs loom.
+pub fn is_bot(ua: String, asset: String) -> bool {
+    let low = ua.to_lower_root()
+    if low.len() == 0 { return true }
+    for w in BOT_WORDS {
+        if low.contains(w) { return true }
+    }
+    if asset == "install.sh" and (low.starts_with("curl/") or low.starts_with("wget/")) { return false }
+    return not low.starts_with("mozilla/")
+}
+
+/// A count put in its bucket, one of `BUCKETS`.
+pub fn bucket_of(n: i64) -> String {
+    if n <= 0 { return String("0") }
+    if n == 1 { return String("1") }
+    if n <= 4 { return String("2-4") }
+    if n <= 9 { return String("5-9") }
+    if n <= 19 { return String("10-19") }
+    if n <= 49 { return String("20-49") }
+    return String("50+")
+}
+
+/// Whether `v` is a loom version: three numbers, and a pre-release's letters,
+/// digits and dots after a `-`, at most 32 characters.
+pub fn is_version(v: String) -> bool {
+    if v.len() == 0 or v.len() > 32 { return false }
+    let (core, pre) = v.split_once("-") ?? (v.copy(), String("x"))
+    if pre.len() == 0 { return false }
+    for ch in pre.runes() {
+        let c = u32(ch)
+        let allowed = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 46
+        if not allowed { return false }
+    }
+    let parts = core.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.len() == 0 or p.len() > 4 { return false }
+        for ch in p.runes() {
+            let c = u32(ch)
+            if c < 48 or c > 57 { return false }
+        }
+    }
+    return true
+}
+
+fn bump(m: mut SortedMap<String, i64>, k: String, by: i64) {
+    if let n = mut m.find(k) {
+        n += by
+    } else {
+        m.insert(k.copy(), by)
+    }
+}
+
+fn counts_json(m: SortedMap<String, i64>) -> Json {
+    var out = LinkedMap<String, Json>()
+    for (k, n) in m {
+        out.insert(k.copy(), Json.Int(n))
+    }
+    return Json.Object(out)
+}
+
+// The counts in `j`, an object of whole numbers, keeping only the keys `keep`
+// says, so a file changed by hand can't put anything else in the summary.
+fn counts_from(j: Json?, keep: List<str>) -> SortedMap<String, i64> {
+    var out = SortedMap<String, i64>()
+    let o = j else return out
+    for k in o.keys() {
+        if keep.len() > 0 and not one_of(keep.copy(), k.copy()) { continue }
+        let n = o.get(k.copy()) ?? Json.Null
+        if let v = n.as_i64() {
+            if v > 0 { out.insert(k.copy(), v) }
+        }
+    }
+    return out
+}
+
+/// A number every report gives, added up: its sum, and how many reports fell in
+/// each of `BUCKETS`.
+pub struct Measure {
+    pub sum: i64
+    pub buckets: SortedMap<String, i64>
+}
+
+impl Measure {
+    pub fn new() -> Measure {
+        return Measure { sum: 0, buckets: SortedMap<String, i64>() }
+    }
+
+    fn add(mut self, n: i64) {
+        self.sum += n
+        bump(mut self.buckets, bucket_of(n), 1)
+    }
+
+    fn json(self) -> Json {
+        var out = LinkedMap<String, Json>()
+        out.insert(String("sum"), Json.Int(self.sum))
+        out.insert(String("buckets"), counts_json(self.buckets.copy()))
+        return Json.Object(out)
+    }
+
+    fn from(j: Json?) -> Measure {
+        let o = j else return Measure.new()
+        let sum = (o.get(String("sum")) ?? Json.Null).as_i64() ?? 0
+        return Measure { sum: if sum > 0 { sum } else { 0 }, buckets: counts_from(o.get(String("buckets")), BUCKETS.to_list()) }
+    }
+}
+
+/// One day's counts, all there is of it on disk.
+pub struct Day {
+    pub day: String
+    /// The people who downloaded each file, by the system they did it on.
+    pub downloads: SortedMap<String, SortedMap<String, i64>>
+    /// Requests for each file from bots, crawlers, CI and programs, which aren't
+    /// downloads, and `HEAD` requests.
+    pub bots: SortedMap<String, i64>
+    /// Reports from opted-in instances.
+    pub reports: i64
+    /// The reports by version, system and kind, keyed `VERSION OS KIND`.
+    pub by: SortedMap<String, i64>
+    pub agents: Measure
+    /// The reports in each bucket of messages sent.
+    pub messages: SortedMap<String, i64>
+    pub views: Measure
+    pub routines: Measure
+}
+
+impl Day {
+    pub fn new(name: own String) -> Day {
+        return Day { day: name, downloads: SortedMap<String, SortedMap<String, i64>>(), bots: SortedMap<String, i64>(), reports: 0, by: SortedMap<String, i64>(), agents: Measure.new(), messages: SortedMap<String, i64>(), views: Measure.new(), routines: Measure.new() }
+    }
+
+    /// The day as it's stored and summed up:
+    ///
+    ///     {"day", "downloads": {FILE: {OS: n}}, "bots": {FILE: n},
+    ///      "reports": {"total", "by": [{"version", "os", "kind", "reports"}],
+    ///                  "agents": {"sum", "buckets"}, "messages": {BUCKET: n},
+    ///                  "views": {...}, "routines": {...}}}
+    pub fn json(self) -> Json {
+        var downloads = LinkedMap<String, Json>()
+        for (asset, per) in self.downloads {
+            downloads.insert(asset.copy(), counts_json(per.copy()))
+        }
+        var by = List<Json>()
+        for (k, n) in self.by {
+            let parts = k.split(" ")
+            if parts.len() != 3 { continue }
+            var o = LinkedMap<String, Json>()
+            o.insert(String("version"), Json.Str(parts[0].copy()))
+            o.insert(String("os"), Json.Str(parts[1].copy()))
+            o.insert(String("kind"), Json.Str(parts[2].copy()))
+            o.insert(String("reports"), Json.Int(n))
+            by.push(Json.Object(o))
+        }
+        var reports = LinkedMap<String, Json>()
+        reports.insert(String("total"), Json.Int(self.reports))
+        reports.insert(String("by"), Json.Array(by))
+        reports.insert(String("agents"), self.agents.json())
+        reports.insert(String("messages"), counts_json(self.messages.copy()))
+        reports.insert(String("views"), self.views.json())
+        reports.insert(String("routines"), self.routines.json())
+        var out = LinkedMap<String, Json>()
+        out.insert(String("day"), Json.Str(self.day.copy()))
+        out.insert(String("downloads"), Json.Object(downloads))
+        out.insert(String("bots"), counts_json(self.bots.copy()))
+        out.insert(String("reports"), Json.Object(reports))
+        return Json.Object(out)
+    }
+
+    /// A day read back from what `json` wrote, keeping only the names it could
+    /// have written.
+    pub fn from(name: String, j: Json) -> Day {
+        var d = Day.new(name.copy())
+        if let downloads = j.get(String("downloads")) {
+            for asset in downloads.keys() {
+                if not is_asset(asset.copy()) { continue }
+                let per = counts_from(downloads.get(asset.copy()), SYSTEMS.to_list())
+                if per.len() > 0 { d.downloads.insert(asset.copy(), per) }
+            }
+        }
+        d.bots = counts_from(j.get(String("bots")), ASSETS.to_list())
+        let r = j.get(String("reports")) ?? Json.Null
+        d.reports = (r.get(String("total")) ?? Json.Null).as_i64() ?? 0
+        if let by = r.get(String("by")) {
+            var i: usize = 0
+            while i < by.len() {
+                let row = by.at(i) ?? Json.Null
+                i += 1
+                let version = (row.get(String("version")) ?? Json.Null).as_str() ?? String()
+                let os = (row.get(String("os")) ?? Json.Null).as_str() ?? String()
+                let kind = (row.get(String("kind")) ?? Json.Null).as_str() ?? String()
+                let n = (row.get(String("reports")) ?? Json.Null).as_i64() ?? 0
+                if n <= 0 or not is_version(version.copy()) or not one_of(REPORT_OS.to_list(), os.copy()) or not one_of(KINDS.to_list(), kind.copy()) { continue }
+                bump(mut d.by, "{version} {os} {kind}", n)
+            }
+        }
+        d.agents = Measure.from(r.get(String("agents")))
+        d.messages = counts_from(r.get(String("messages")), MESSAGES.to_list())
+        d.views = Measure.from(r.get(String("views")))
+        d.routines = Measure.from(r.get(String("routines")))
+        return d
+    }
+
+    /// Whether nothing has been counted.
+    pub fn is_empty(self) -> bool {
+        return self.downloads.len() == 0 and self.bots.len() == 0 and self.reports == 0
+    }
+}
+
+/// A daily report from an opted-in instance, as `read_report` checked it.
+pub struct Report {
+    pub day: i64
+    pub version: String
+    pub os: String
+    pub kind: String
+    pub agents: i64
+    pub messages: String
+    pub views: i64
+    pub routines: i64
+}
+
+fn field(j: Json, name: str) -> Json ! Error {
+    let v = j.get(String(name)) else { fail "{name} is missing" }
+    return v
+}
+
+fn text_field(j: Json, name: str) -> String ! Error {
+    let v = try field(j, name)
+    let s = v.as_str() else { fail "{name} isn't a string" }
+    return s
+}
+
+fn count_field(j: Json, name: str) -> i64 ! Error {
+    let v = try field(j, name)
+    let n = v.as_i64() else { fail "counts.{name} isn't a whole number" }
+    if n < 0 or n > MAX_COUNT { fail "counts.{name} isn't from 0 to {MAX_COUNT}" }
+    return n
+}
+
+fn only(j: Json, names: List<str>, what: str) ! Error {
+    if j.kind() != "an object" { fail "{what} isn't an object" }
+    for k in j.keys() {
+        if not one_of(names.copy(), k.copy()) { fail "{what} has an unknown field, {k}" }
+    }
+}
+
+/// The report `text` is, checked against the contract (stats/README.md): every
+/// field there, of its type and among its values, and no other field. `day` is
+/// yesterday, today or tomorrow, in UTC, where `today` is today.
+pub fn read_report(text: String, today: i64) -> Report ! Error {
+    let j = match parse(text) {
+        ok(v) => v,
+        err(_) => { fail "the body isn't JSON" },
+    }
+    try only(j.copy(), FIELDS.to_list(), "the report")
+    let v = try field(j.copy(), "v")
+    if v.as_i64() != some(1) { fail "v isn't 1" }
+    let day_text = try text_field(j.copy(), "day")
+    let day = day_number(day_text) else { fail "day isn't a date written YYYY-MM-DD" }
+    if day < today - 1 or day > today + 1 { fail "day is more than a day from today, in UTC" }
+    let version = try text_field(j.copy(), "version")
+    if not is_version(version.copy()) { fail "version isn't a loom version" }
+    let os = try text_field(j.copy(), "os")
+    if not one_of(REPORT_OS.to_list(), os.copy()) { fail "os isn't one of linux, macos, windows or ios" }
+    let kind = try text_field(j.copy(), "kind")
+    if not one_of(KINDS.to_list(), kind.copy()) { fail "kind isn't one of desktop, server, ios or web" }
+    let counts = try field(j, "counts")
+    try only(counts.copy(), COUNT_FIELDS.to_list(), "counts")
+    let messages = try text_field(counts.copy(), "messages")
+    if not one_of(MESSAGES.to_list(), messages.copy()) { fail "counts.messages isn't one of 0, 1-9, 10-49, 50-199 or 200+" }
+    return Report { day: day, version: version, os: os, kind: kind, agents: try count_field(counts.copy(), "agents"), messages: messages, views: try count_field(counts.copy(), "views"), routines: try count_field(counts, "routines") }
+}
+
+/// What came of a download.
+pub enum Download {
+    /// A person's first download of the file today: counted.
+    Counted
+    /// The same person again today: not counted again.
+    Repeat
+    /// A bot, a crawler, CI or a program: added to the file's bots.
+    Bot
+}
+
+/// Everything counted, the days kept in memory, and today's key and hashes.
+pub struct Counts {
+    /// Today, as `day_of` counts days.
+    pub today: i64
+    // Today's random key for the hashes, and the hashes of today's downloads and
+    // reports so far. Both go at midnight, and neither is written anywhere.
+    key: List<u8>
+    seen: Set<String>
+    /// The days kept: from `SUMMARY_DAYS` ago to tomorrow.
+    pub days: SortedMap<i64, Day>
+    /// The days changed since they were last written.
+    pub dirty: Set<i64>
+}
+
+impl Counts {
+    pub fn new(now_ms: i64) -> Counts {
+        return Counts { today: day_of(now_ms), key: random_bytes(32), seen: Set<String>(), days: SortedMap<i64, Day>(), dirty: Set<i64>() }
+    }
+
+    /// Moves on to the day `now_ms` is in, if that's a new one: a new key, no
+    /// hashes, and the days too old for the summary that have been written left
+    /// out of memory. Whether it moved on.
+    pub fn roll(mut self, now_ms: i64) -> bool {
+        let day = day_of(now_ms)
+        if day == self.today { return false }
+        self.today = day
+        self.key = random_bytes(32)
+        self.seen.clear()
+        var old = List<i64>()
+        for (n, _) in self.days {
+            if n <= day - SUMMARY_DAYS and not self.dirty.contains(n) { old.push(n) }
+        }
+        for n in old {
+            _ = self.days.remove(n)
+        }
+        return true
+    }
+
+    /// How many hashes today holds.
+    pub fn seen_today(self) -> usize {
+        return self.seen.len()
+    }
+
+    // Whether `what` is new today, and remembers it if it is. Only its keyed
+    // hash is kept, cut to 16 bytes.
+    fn first(mut self, what: String) -> bool {
+        let h = bytes.hex(hmac_sha256(self.key.copy(), what.to_bytes())[..16])
+        if self.seen.contains(h.copy()) { return false }
+        if self.seen.len() >= MAX_SEEN { return false }
+        self.seen.insert(h)
+        return true
+    }
+
+    // Day `n`, taken out to be changed and put back with `put`.
+    fn take(mut self, n: i64) -> Day {
+        return self.days.remove(n) ?? Day.new(day_name(n))
+    }
+
+    fn put(mut self, n: i64, d: own Day) {
+        self.days.insert(n, d)
+        self.dirty.insert(n)
+    }
+
+    /// Counts a request for `asset` at `now_ms`, from `ip` (CF-Connecting-IP)
+    /// with the user agent `ua`. `head` is a `HEAD` request, which is never a
+    /// download. `ip` and `ua` go only into the hash.
+    pub fn download(mut self, now_ms: i64, asset: String, ua: String, ip: String, head: bool) -> Download {
+        _ = self.roll(now_ms)
+        let today = self.today
+        if head or is_bot(ua.copy(), asset.copy()) {
+            var b = self.take(today)
+            bump(mut b.bots, asset.copy(), 1)
+            self.put(today, b)
+            return Download.Bot
+        }
+        if not self.first("download\n{asset}\n{ip}\n{ua}") { return Download.Repeat }
+        var d = self.take(today)
+        var per = d.downloads.remove(asset.copy()) ?? SortedMap<String, i64>()
+        bump(mut per, system_of(ua), 1)
+        d.downloads.insert(asset.copy(), per)
+        self.put(today, d)
+        return Download.Counted
+    }
+
+    /// Adds a checked report to its day, unless one from the same place, user
+    /// agent, kind and system came for that day already today. Whether it was
+    /// added. `ip` and `ua` go only into the hash.
+    pub fn report(mut self, now_ms: i64, r: Report, ua: String, ip: String) -> bool {
+        _ = self.roll(now_ms)
+        if not self.first("report\n{r.day}\n{r.kind}\n{r.os}\n{ip}\n{ua}") { return false }
+        var d = self.take(r.day)
+        d.reports += 1
+        bump(mut d.by, "{r.version} {r.os} {r.kind}", 1)
+        d.agents.add(r.agents)
+        bump(mut d.messages, r.messages.copy(), 1)
+        d.views.add(r.views)
+        d.routines.add(r.routines)
+        self.put(r.day, d)
+        return true
+    }
+
+    /// The last `SUMMARY_DAYS` days, oldest first, each as `Day.json` gives it,
+    /// with nothing counted on the days that have no counts:
+    /// `{"v": 1, "from", "to", "days": [...]}`.
+    pub fn summary(self) -> Json {
+        var days = List<Json>()
+        var n = self.today - SUMMARY_DAYS + 1
+        while n <= self.today {
+            if let d = self.days.find(n) {
+                days.push(d.json())
+            } else {
+                days.push(Day.new(day_name(n)).json())
+            }
+            n += 1
+        }
+        var out = LinkedMap<String, Json>()
+        out.insert(String("v"), Json.Int(1))
+        out.insert(String("from"), Json.Str(day_name(self.today - SUMMARY_DAYS + 1)))
+        out.insert(String("to"), Json.Str(day_name(self.today)))
+        out.insert(String("days"), Json.Array(days))
+        return Json.Object(out)
+    }
+}
+
+// 2026-12-04, 12:00 UTC.
+const NOON: i64 = 1796385600000
+const FIREFOX: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+const SAFARI: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+
+fn good_report(day: str) -> String {
+    return String(#"{"v":1,"day":"DAY","version":"0.7.1","os":"linux","kind":"desktop","counts":{"agents":3,"messages":"10-49","views":2,"routines":0}}"#).replace("DAY", day)
+}
+
+// What `c` counted of `asset` on `os` on day `n`.
+fn downloads_of(c: Counts, n: i64, asset: str, os: str) -> i64 {
+    if let d = c.days.find(n) {
+        if let per = d.downloads.find(asset) { return per.get(os) ?? 0 }
+    }
+    return 0
+}
+
+fn bots_of(c: Counts, n: i64, asset: str) -> i64 {
+    if let d = c.days.find(n) { return d.bots.get(asset) ?? 0 }
+    return 0
+}
+
+fn refuses(text: String, today: i64) -> bool {
+    return match read_report(text, today) {
+        ok(_) => false,
+        err(_) => true,
+    }
+}
+
+@test
+fn days_are_named_in_utc() {
+    assert(day_name(day_of(NOON)) == "2026-12-04")
+    assert(day_number(String("2026-12-04")) == some(day_of(NOON)))
+    assert(day_number(String("2026-02-30")) == none)
+    assert(day_number(String("2026-1-04")) == none)
+    assert(day_number(String("2026-12-04T00")) == none)
+    // The last millisecond of the day is still the day; the next is the next.
+    let midnight = (day_of(NOON) + 1) * DAY_MS
+    assert(day_of(midnight - 1) == day_of(NOON))
+    assert(day_of(midnight) == day_of(NOON) + 1)
+}
+
+@test
+fn tells_bots_from_people() {
+    assert(not is_bot(String(FIREFOX), String("loom-setup.exe")))
+    assert(not is_bot(String(SAFARI), String("loom-mac.dmg")))
+    assert(is_bot(String(), String("loom-setup.exe")))
+    assert(is_bot(String("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"), String("loom-setup.exe")))
+    assert(is_bot(String("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0"), String("loom-mac.dmg")))
+    assert(is_bot(String("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"), String("loom-linux")))
+    assert(is_bot(String("Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)"), String("loom-setup.exe")))
+    assert(is_bot(String("python-requests/2.32.3"), String("loom-linux")))
+    assert(is_bot(String("Go-http-client/2.0"), String("install.sh")))
+    // curl and Wget are how a server installs loom, and nothing else.
+    assert(not is_bot(String("curl/8.5.0"), String("install.sh")))
+    assert(not is_bot(String("Wget/1.21.4"), String("install.sh")))
+    assert(is_bot(String("curl/8.5.0"), String("loom-linux")))
+    assert(is_bot(String("Wget/1.21.4"), String("loom-setup.exe")))
+}
+
+@test
+fn names_the_system() {
+    assert(system_of(String(FIREFOX)) == "windows")
+    assert(system_of(String(SAFARI)) == "macos")
+    assert(system_of(String("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1")) == "ios")
+    assert(system_of(String("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")) == "android")
+    assert(system_of(String("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")) == "linux")
+    assert(system_of(String("curl/8.5.0")) == "other")
+}
+
+@test
+fn counts_a_person_once_a_day() {
+    var c = Counts.new(NOON)
+    let ip = String("203.0.113.7")
+    assert(c.download(NOON, String("loom-setup.exe"), String(FIREFOX), ip.copy(), false) == Download.Counted)
+    assert(c.download(NOON + 1000, String("loom-setup.exe"), String(FIREFOX), ip.copy(), false) == Download.Repeat)
+    // Another file, another address or another browser is another download.
+    assert(c.download(NOON, String("loom-linux"), String(FIREFOX), ip.copy(), false) == Download.Counted)
+    assert(c.download(NOON, String("loom-setup.exe"), String(FIREFOX), String("198.51.100.2"), false) == Download.Counted)
+    assert(c.download(NOON, String("loom-setup.exe"), String(SAFARI), ip.copy(), false) == Download.Counted)
+    // Bots and HEAD are counted apart, never as downloads.
+    assert(c.download(NOON, String("loom-setup.exe"), String("curl/8.5.0"), ip.copy(), false) == Download.Bot)
+    assert(c.download(NOON, String("loom-setup.exe"), String(FIREFOX), String("192.0.2.1"), true) == Download.Bot)
+    assert(downloads_of(c, c.today, "loom-setup.exe", "windows") == 2)
+    assert(downloads_of(c, c.today, "loom-setup.exe", "macos") == 1)
+    assert(downloads_of(c, c.today, "loom-linux", "windows") == 1)
+    assert(bots_of(c, c.today, "loom-setup.exe") == 2)
+    assert(c.dirty.contains(c.today))
+}
+
+@test
+fn forgets_everyone_at_midnight() {
+    var c = Counts.new(NOON)
+    let ip = String("203.0.113.7")
+    let today = c.today
+    assert(c.download(NOON, String("install.sh"), String("curl/8.5.0"), ip.copy(), false) == Download.Counted)
+    assert(c.seen_today() == 1)
+    let key = c.key.copy()
+    let midnight = (today + 1) * DAY_MS
+    assert(not c.roll(midnight - 1))
+    assert(c.download(midnight - 1, String("install.sh"), String("curl/8.5.0"), ip.copy(), false) == Download.Repeat)
+    // At midnight the key is new and the hashes are gone, so the same person
+    // counts again, on the new day.
+    assert(c.roll(midnight))
+    assert(c.today == today + 1 and c.seen_today() == 0 and c.key != key)
+    assert(c.download(midnight, String("install.sh"), String("curl/8.5.0"), ip.copy(), false) == Download.Counted)
+    assert(downloads_of(c, today, "install.sh", "other") == 1)
+    assert(downloads_of(c, today + 1, "install.sh", "other") == 1)
+    // A request that's the first of a new day rolls over by itself.
+    assert(c.download(midnight + DAY_MS, String("install.sh"), String("curl/8.5.0"), ip, false) == Download.Counted)
+    assert(c.today == today + 2 and c.seen_today() == 1)
+}
+
+@test
+fn drops_old_days_once_written() {
+    var c = Counts.new(NOON)
+    let today = c.today
+    _ = c.download(NOON, String("loom-linux"), String(FIREFOX), String("203.0.113.7"), false)
+    let later = NOON + SUMMARY_DAYS * DAY_MS
+    // Not written yet: kept.
+    assert(c.roll(later))
+    assert(c.days.contains(today))
+    c.dirty.clear()
+    assert(c.roll(later + DAY_MS))
+    assert(not c.days.contains(today))
+}
+
+@test
+fn takes_reports_as_the_contract_says() {
+    let today = day_of(NOON)
+    let r = read_report(good_report("2026-12-04"), today)!
+    assert(r.day == today and r.version == "0.7.1" and r.os == "linux" and r.kind == "desktop" and r.agents == 3 and r.messages == "10-49" and r.views == 2 and r.routines == 0)
+    // Yesterday and tomorrow, for clocks on either side of midnight; no further.
+    assert(not refuses(good_report("2026-12-03"), today))
+    assert(not refuses(good_report("2026-12-05"), today))
+    let refused: List<String> = [
+        good_report("2026-12-02"),
+        good_report("2026-12-06"),
+        good_report("2026-13-01"),
+        good_report("2026-12-04").replace(#""v":1"#, #""v":2"#),
+        good_report("2026-12-04").replace(#""v":1,"#, ""),
+        good_report("2026-12-04").replace(#""kind":"desktop""#, #""kind":"desktop","id":"abc""#),
+        good_report("2026-12-04").replace(#""routines":0"#, #""routines":0,"tools":1"#),
+        good_report("2026-12-04").replace(#""os":"linux""#, #""os":"freebsd""#),
+        good_report("2026-12-04").replace(#""kind":"desktop""#, #""kind":"phone""#),
+        good_report("2026-12-04").replace(#""messages":"10-49""#, #""messages":12"#),
+        good_report("2026-12-04").replace(#""messages":"10-49""#, #""messages":"10-50""#),
+        good_report("2026-12-04").replace(#""agents":3,"#, ""),
+        good_report("2026-12-04").replace(#""agents":3"#, #""agents":-1"#),
+        good_report("2026-12-04").replace(#""agents":3"#, #""agents":3.5"#),
+        good_report("2026-12-04").replace(#""agents":3"#, #""agents":"3""#),
+        good_report("2026-12-04").replace(#""agents":3"#, #""agents":1000001"#),
+        good_report("2026-12-04").replace(#""version":"0.7.1""#, #""version":"my laptop""#),
+        good_report("2026-12-04").replace(#""version":"0.7.1""#, #""version":"0.7""#),
+        String("[1]"),
+        String("not json"),
+    ]
+    for text in refused {
+        assert(refuses(text.copy(), today))
+    }
+    assert(is_version(String("0.7.1-nightly.202612040505")) and is_version(String("10.20.300")))
+    assert(not is_version(String("0.7.1-")) and not is_version(String("0.7.1-a b")))
+}
+
+@test
+fn adds_reports_up() {
+    var c = Counts.new(NOON)
+    let today = c.today
+    let ua = String("loom/0.7.1")
+    let ip = String("203.0.113.7")
+    assert(c.report(NOON, read_report(good_report("2026-12-04"), today)!, ua.copy(), ip.copy()))
+    // The same instance again today is not counted again.
+    assert(not c.report(NOON + 5000, read_report(good_report("2026-12-04"), today)!, ua.copy(), ip.copy()))
+    // Its report for yesterday is, and so is another kind at the same address.
+    assert(c.report(NOON, read_report(good_report("2026-12-03"), today)!, ua.copy(), ip.copy()))
+    let phone = good_report("2026-12-04").replace(#""os":"linux","kind":"desktop""#, #""os":"ios","kind":"ios""#).replace(#""agents":3"#, #""agents":12"#)
+    assert(c.report(NOON, read_report(phone, today)!, ua, ip))
+    let d = c.days.find(today) else { panic("no day") }
+    assert(d.reports == 2)
+    assert(d.by.get("0.7.1 linux desktop") == some(1) and d.by.get("0.7.1 ios ios") == some(1))
+    assert(d.agents.sum == 15 and d.agents.buckets.get("2-4") == some(1) and d.agents.buckets.get("10-19") == some(1))
+    assert(d.messages.get("10-49") == some(2))
+    assert(d.views.sum == 4 and d.routines.buckets.get("0") == some(2))
+    assert(c.dirty.contains(today - 1))
+}
+
+@test
+fn reads_back_what_it_wrote() {
+    var c = Counts.new(NOON)
+    _ = c.download(NOON, String("loom-mac.dmg"), String(SAFARI), String("203.0.113.7"), false)
+    _ = c.download(NOON, String("loom-mac.dmg"), String("Twitterbot/1.0"), String("203.0.113.7"), false)
+    let r = read_report(good_report("2026-12-04"), c.today)!
+    _ = c.report(NOON, r, String("loom/0.7.1"), String("203.0.113.7"))
+    let d = c.days.find(c.today) else { panic("no day") }
+    let written = "{d.json()}"
+    let back = Day.from(day_name(c.today), parse(written.copy())!)
+    assert("{back.json()}" == written)
+    assert(not written.contains("203.0.113.7") and not written.contains("Safari") and not written.contains("loom/0.7.1"))
+    // Anything a file changed by hand adds that the service couldn't have
+    // written is left out.
+    let odd = parse(written.replace(#""loom-mac.dmg":{"macos":1}"#, #""loom-mac.dmg":{"macos":1,"203.0.113.7":4},"/etc/passwd":{"linux":1}"#))!
+    assert("{Day.from(day_name(c.today), odd).json()}" == written)
+}
+
+@test
+fn sums_up_ninety_days() {
+    var c = Counts.new(NOON)
+    _ = c.download(NOON, String("loom-setup.exe"), String(FIREFOX), String("203.0.113.7"), false)
+    let s = c.summary()
+    let days = s.get(String("days")) ?? Json.Null
+    assert(days.len() == 90)
+    assert((s.get(String("to")) ?? Json.Null).as_str() == some(String("2026-12-04")))
+    assert((s.get(String("from")) ?? Json.Null).as_str() == some(String("2026-09-06")))
+    let last = days.at(89) ?? Json.Null
+    assert("{last.get(String("downloads")) ?? Json.Null}" == #"{"loom-setup.exe":{"windows":1}}"#)
+    let first = days.at(0) ?? Json.Null
+    assert((first.get(String("day")) ?? Json.Null).as_str() == some(String("2026-09-06")))
+}
+
+// The names after each `before` in `text`, up to the first character a file
+// name doesn't have.
+fn names_after(text: String, before: str) -> List<String> {
+    var out = List<String>()
+    var first = true
+    for part in text.split(before) {
+        if first {
+            first = false
+            continue
+        }
+        var end: usize = 0
+        while end < part.len() {
+            let b = part.byte_at(end)
+            let named = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 46 or b == 45 or b == 95
+            if not named { break }
+            end += 1
+        }
+        out.push(part[..end].copy())
+    }
+    return out
+}
+
+// Every file the README, the guides and loom.rip link to through
+// loom.rip/download is one the service sends on, so none of them is 404.
+@test
+fn knows_every_file_the_site_links() {
+    var names = List<String>()
+    for path in ["README.md", "server/README.md", "site/docs/running.md"] {
+        names.extend(names_after(fs.read_text(String(path))! ?? String(), "https://loom.rip/download/"))
+    }
+    names.extend(names_after(fs.read_text(String("site/src/lib/site.mjs"))! ?? String(), "_APP = '"))
+    names.extend(names_after(fs.read_text(String("site/src/pages/download.astro"))! ?? String(), "file: '"))
+    assert(names.len() >= 12)
+    for n in names {
+        if not is_asset(n.copy()) { panic("loom.rip/download/{n} is linked, and loom-stats doesn't send it on") }
+    }
+}

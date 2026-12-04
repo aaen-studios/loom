@@ -66,5 +66,5 @@ loom.rip is served from Elliot's VPS, the way calxlang.com is, by the setup in `
 
 - **Deploys.** A push to main that changes `site/` or `design/generated/` builds the site (`bun run build`), and the new `dist/` goes live in one atomic switch. A build that fails leaves the live site as it was. Each deploy shows on GitHub as the commit status `vps/loom`.
 - **New releases.** Publishing a release doesn't push to main, so the VPS looks for a new release every hour and builds the site again when there is one, for the download page's version and the changelog.
-- **`loom.rip/install.sh`** is sent on to the newest release's `install.sh`, so `curl -fsSL https://loom.rip/install.sh | sudo sh` always installs the newest loom.
+- **Downloads** go through `loom.rip/download/FILE`, where [`loom-stats`](../stats/README.md) counts each and sends it on to the newest release's file, so `curl -fsSL https://loom.rip/download/install.sh | sudo sh` always installs the newest loom. `loom.rip/install.sh`, the command people had before, is counted as `install.sh` too. When `loom-stats` is down, Caddy sends both straight to the release.
 - **A GitHub token** is optional: `GITHUB_TOKEN` in the site's `env` file on the VPS lifts GitHub's limit of 60 reads an hour.

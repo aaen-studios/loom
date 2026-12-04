@@ -22,4 +22,6 @@ Loom is an app for agents that work for you: they answer, remember, run routines
 
 [Privacy](privacy.md): what the iPhone app and the push relay send, and to whom.
 
+[What loom counts](counts.md): the downloads loom.rip counts, and the daily usage counts an instance sends once you turn them on.
+
 How the apps talk to an instance is in [the protocol](../../protocol/protocol.md).
