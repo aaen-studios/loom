@@ -33,7 +33,7 @@ Apple silicon. Download [`loom-mac.dmg`](https://github.com/aaen-studios/loom/re
 
 ### Linux
 
-x86_64, on Wayland or X11. Download [`loom-linux-x86_64.AppImage`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.AppImage), make it executable (`chmod +x`) and open it. It adds itself to your launchers and updates itself. It needs FUSE, as every AppImage does (`fuse3` or `fuse2`). [`loom-linux-x86_64.tar.gz`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.tar.gz) has the program, `loom.desktop` and the icon, for putting in place yourself; it updates itself too. Panels and the tray aren't on Linux yet.
+x86_64, on Wayland or X11, with glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40, Arch, or newer. Download [`loom-linux-x86_64.AppImage`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.AppImage), make it executable (`chmod +x`) and open it. It adds itself to your launchers and updates itself. It needs FUSE, as every AppImage does (`fuse3` or `fuse2`). [`loom-linux-x86_64.tar.gz`](https://github.com/aaen-studios/loom/releases/latest/download/loom-linux-x86_64.tar.gz) has the program, `loom.desktop` and the icon, for putting in place yourself; it updates itself too. Panels and the tray aren't on Linux yet.
 
 ### iPhone
 
