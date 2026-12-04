@@ -1,35 +1,111 @@
-// Packs the Mac app (docs/updates.md, "Updates and versions"), on a Mac.
+// Packs, signs and notarizes the Mac app (docs/updates.md, "Updates and versions"), on a Mac.
 //
 //     calx scripts/mac.calx app LOOM VERSION OUT_DIR
 //         makes OUT_DIR/loom.app from the program LOOM (desktop/target/release/loom):
 //         its Info.plist with VERSION and the bundle identifier the app uses
 //         (desktop/src/shell.rs, BUNDLE_ID), the icon, loom's sounds (design/sounds),
-//         and an ad-hoc signature (`codesign -s -`), since loom has no Developer ID yet.
-//         The icon is design/logo/loom.icon compiled by actool into Assets.car, light
-//         with a dark and a tinted look for macOS 26 and later, with the light
+//         and its signature, with the hardened runtime and what desktop/loom.entitlements
+//         allows. The icon is design/logo/loom.icon compiled by actool into Assets.car,
+//         light with a dark and a tinted look for macOS 26 and later, with the light
 //         design/logo/app-light.icns for older macOS, and both .icns again as
 //         loom-light.icns and loom-dark.icns for the Dock while loom runs
 //         (desktop/src/mac.rs, set_dock_icon).
 //     calx scripts/mac.calx dmg APP OUT
 //         makes the disk image OUT, loom-mac.dmg on a release, holding APP and a link
-//         to /Applications to drag it onto. hdiutil sometimes finds its disk busy on a
-//         CI runner, so it tries a few times.
+//         to /Applications to drag it onto, and signs it with the Developer ID when
+//         there is one. hdiutil sometimes finds its disk busy on a CI runner, so it
+//         tries a few times.
+//     calx scripts/mac.calx keychain KEYCHAIN [--required]
+//         makes the keychain KEYCHAIN, unlocked and in the search list, holding loom's
+//         Developer ID Application certificate and its key from LOOM_MAC_CERT (the
+//         .p12, in base64) and LOOM_MAC_CERT_PASSWORD, and writes LOOM_MAC_IDENTITY
+//         (the certificate's SHA-1) and LOOM_MAC_KEYCHAIN to $GITHUB_ENV for the steps
+//         after. Without LOOM_MAC_CERT it warns and does nothing, or with --required, as
+//         a release has it, fails.
+//     calx scripts/mac.calx notarize PATH
+//         sends the app or disk image at PATH to Apple's notary service, waits for it,
+//         and staples the ticket to PATH, with the App Store Connect API key in
+//         APPLE_API_KEY (the .p8's text), APPLE_API_KEY_ID and APPLE_API_ISSUER_ID (none
+//         for an individual key). An app goes as a zip. Nothing signed ad hoc is sent.
+//     calx scripts/mac.calx check PATH
+//         prints what codesign, spctl and stapler say of the app or disk image at PATH,
+//         and fails unless its signature holds and, signed with the Developer ID, it has
+//         the hardened runtime, is notarized and has its ticket stapled.
 //
-// Run it from the repository's root. The release takes loom-mac.dmg, which people
-// download and the app updates itself from (desktop/src/swap.rs).
+// `app` and `dmg` sign with the Developer ID that LOOM_MAC_IDENTITY names, from the
+// keychain LOOM_MAC_KEYCHAIN, as `keychain` leaves them, and the app ad hoc
+// (`codesign -s -`) without one, as CI's checks and a build from source do. Run it from
+// the repository's root. The release takes loom-mac.dmg, which people download and the
+// app updates itself from (desktop/src/swap.rs), once the new loom in it is signed as
+// the running one is.
+import std.bytes
+import std.crypto
 import std.env
 import std.fs
+import std.json
 import std.path
-import std.process.{Command, exit}
+import std.process.{Command, Output, exit}
 import std.thread
 
 const BUNDLE_ID: str = "no.aaenz.loom.desktop"
 const ICON: str = "design/logo/loom.icon"
 const ICNS_LIGHT: str = "design/logo/app-light.icns"
 const ICNS_DARK: str = "design/logo/app.icns"
+const ENTITLEMENTS: str = "desktop/loom.entitlements"
 
 fn usage() -> String {
-    return String("usage: calx scripts/mac.calx app LOOM VERSION OUT_DIR | dmg APP OUT\n")
+    return String("usage: calx scripts/mac.calx app LOOM VERSION OUT_DIR | dmg APP OUT | keychain KEYCHAIN [--required] | notarize PATH | check PATH\n")
+}
+
+/// The Developer ID's certificate, by its SHA-1, as `keychain` leaves it in
+/// LOOM_MAC_IDENTITY, or none to sign ad hoc.
+fn identity() -> String? {
+    let id = env.variable(String("LOOM_MAC_IDENTITY")) ?? String()
+    if id.trim().is_empty() { return none }
+    return some(id.trim().copy())
+}
+
+/// Signs the app or disk image at `target` with the Developer ID, timestamped, or ad hoc
+/// without one, and an app (`is_app`) with the hardened runtime and ENTITLEMENTS.
+fn sign(target: String, is_app: bool) ! Error {
+    var args = [String("--force")].to_list()
+    if let id = identity() {
+        args.push(String("--sign"))
+        args.push(id)
+        let chain = env.variable(String("LOOM_MAC_KEYCHAIN")) ?? String()
+        if not chain.is_empty() {
+            args.push(String("--keychain"))
+            args.push(chain)
+        }
+        args.push(String("--timestamp"))
+    } else {
+        args.push(String("--sign"))
+        args.push(String("-"))
+        args.push(String("--timestamp=none"))
+    }
+    if is_app {
+        args.push(String("--options"))
+        args.push(String("runtime"))
+        args.push(String("--entitlements"))
+        args.push(String(ENTITLEMENTS))
+        // codesign refuses a bundle with Finder info or a resource fork on a file in it,
+        // which a file copied from a download can carry. (A folder iCloud syncs puts
+        // Finder info back on the bundle as soon as it's signed, so pack it elsewhere.)
+        try Command.new(String("xattr")).args([String("-cr"), target.copy()]).run()
+    }
+    args.push(target.copy())
+    try Command.new(String("codesign")).args(args).run()
+    try Command.new(String("codesign")).args([String("--verify"), String("--strict"), String("--verbose=2"), target.copy()]).run()
+}
+
+/// How a signature reads where it's said, for what `app` and `dmg` print.
+fn signed_how() -> String {
+    return if identity() == none { String("ad hoc") } else { String("with the Developer ID") }
+}
+
+/// What a program said, on stdout and stderr, trimmed.
+fn told(o: Output) -> String {
+    return "{o.text()}{o.error_text()}".trim().copy()
 }
 
 /// Info.plist for loom `version`.
@@ -115,9 +191,8 @@ fn app(args: List<String>) ! Error {
         let name = path.file_name(wav.copy()) ?? String()
         try fs.copy(wav, "{bundle}/Contents/Resources/{name}")
     }
-    try Command.new(String("codesign")).args([String("--force"), String("--sign"), String("-"), String("--timestamp=none"), bundle.copy()]).run()
-    try Command.new(String("codesign")).args([String("--verify"), String("--strict"), bundle.copy()]).run()
-    println("made {bundle}, loom {version}, signed ad hoc")
+    try sign(bundle.copy(), true)
+    println("made {bundle}, loom {version}, signed {signed_how()}")
 }
 
 fn dmg(args: List<String>) ! Error {
@@ -151,8 +226,10 @@ fn dmg(args: List<String>) ! Error {
     }
     detach(image)
     try fs.remove_dir_all(root)
+    // A disk image signed ad hoc is no use to Gatekeeper, so only the Developer ID signs one.
+    if identity() != none { try sign(out.copy(), false) }
     let size = try fs.metadata(out.copy())
-    println("made {out}: {size.size} bytes")
+    println("made {out}: {size.size} bytes, {if identity() == none { String("unsigned") } else { "signed {signed_how()}" }}")
 }
 
 /// The devices of the disk images attached from the file `image`, as `hdiutil info`
@@ -200,6 +277,327 @@ fn detach(image: String) {
     eprintln("{image} stays attached")
 }
 
+/// Runs `security` with `args`, some of them secret: a failure says `what` failed and
+/// what security said, never the command.
+fn security(what: str, args: List<String>) -> Output ! Error {
+    let o = match Command.new(String("security")).args(args).output() {
+        ok(o) => o,
+        err(_) => fail "{what}: security didn't start",
+    }
+    if not o.status.success() { fail "{what}: {o.error_text().trim()}" }
+    return o
+}
+
+fn keychain(args: List<String>) ! Error {
+    if args.len() < 2 or args.len() > 3 { fail "{usage()}" }
+    let chain = args[1].copy()
+    let required = args.len() == 3 and args[2] == "--required"
+    let cert = (env.variable(String("LOOM_MAC_CERT")) ?? String()).replace("\n", "").replace("\r", "").replace(" ", "")
+    if cert.is_empty() {
+        if required { fail "LOOM_MAC_CERT isn't set, and a release has to be signed with loom's Developer ID" }
+        println("::warning::LOOM_MAC_CERT isn't set, so loom.app is signed ad hoc and isn't notarized")
+        return
+    }
+    let p12 = bytes.from_base64(cert) else { fail "LOOM_MAC_CERT isn't base64" }
+    let p12_password = env.variable(String("LOOM_MAC_CERT_PASSWORD")) ?? String()
+    if fs.exists(chain.copy()) { fail "{chain} is there already" }
+    // The keychain's own password, which nothing needs after this.
+    let password = bytes.hex(crypto.random_bytes(24))
+    let dir = try fs.temp_dir()
+    let file = "{dir}/loom.p12"
+    try fs.write(file.copy(), p12)
+    try fs.set_mode(file.copy(), 0o600)
+    match make_keychain(chain.copy(), password, file, p12_password) {
+        ok => try fs.remove_dir_all(dir),
+        err(e) => {
+            try fs.remove_dir_all(dir)
+            fail "{e}"
+        },
+    }
+    // The Developer ID's certificate, by its SHA-1, from the keychain alone:
+    //   1) 0123…ABCD "Developer ID Application: Name (TEAMID)"
+    let found = try security("finding the Developer ID", [String("find-identity"), String("-v"), String("-p"), String("codesigning"), chain.copy()])
+    var id = String()
+    for line in found.text().lines() {
+        if not line.contains("\"Developer ID Application:") { continue }
+        let words = line.split_whitespace()
+        if words.len() > 1 { id = words[1].copy() }
+    }
+    if id.is_empty() {
+        let all = try security("listing the keychain", [String("find-identity"), String("-p"), String("codesigning"), chain.copy()])
+        fail "LOOM_MAC_CERT holds no valid Developer ID Application identity. The keychain has:\n{all.text()}"
+    }
+    let github_env = env.variable(String("GITHUB_ENV")) ?? String()
+    if github_env.is_empty() {
+        println("LOOM_MAC_IDENTITY={id}\nLOOM_MAC_KEYCHAIN={chain}")
+    } else {
+        try fs.append_text(github_env, "LOOM_MAC_IDENTITY={id}\nLOOM_MAC_KEYCHAIN={chain}\n")
+    }
+    println("the Developer ID {id} is in {chain}")
+}
+
+/// The keychain `chain`, locked with `password`, holding the .p12 at `p12`, unlocked and
+/// first in the user's search list, and codesign let use its key without asking.
+fn make_keychain(chain: String, password: String, p12: String, p12_password: String) ! Error {
+    _ = try security("making the keychain", [String("create-keychain"), String("-p"), password.copy(), chain.copy()])
+    // Locked again only after six hours, longer than a release takes.
+    _ = try security("setting the keychain", [String("set-keychain-settings"), String("-lut"), String("21600"), chain.copy()])
+    _ = try security("unlocking the keychain", [String("unlock-keychain"), String("-p"), password.copy(), chain.copy()])
+    _ = try security("importing LOOM_MAC_CERT", [String("import"), p12.copy(), String("-k"), chain.copy(), String("-f"), String("pkcs12"), String("-P"), p12_password.copy(), String("-T"), String("/usr/bin/codesign"), String("-T"), String("/usr/bin/security")])
+    _ = try security("letting codesign use the key", [String("set-key-partition-list"), String("-S"), String("apple-tool:,apple:,codesign:"), String("-s"), String("-k"), password.copy(), chain.copy()])
+    let listed = try security("reading the search list", [String("list-keychains"), String("-d"), String("user")])
+    var list = [String("list-keychains"), String("-d"), String("user"), String("-s"), chain.copy()].to_list()
+    for line in listed.text().lines() {
+        let k = line.trim().replace("\"", "")
+        if not k.is_empty() and k != chain { list.push(k) }
+    }
+    _ = try security("adding the keychain to the search list", list)
+}
+
+/// The App Store Connect API key's settings, `name`'s value, failing if it isn't set.
+fn needed(name: str) -> String ! Error {
+    let v = env.variable(String(name)) ?? String()
+    if v.trim().is_empty() { fail "{name} isn't set, and what's signed with the Developer ID has to be notarized" }
+    return v
+}
+
+fn notarize(args: List<String>) ! Error {
+    if args.len() != 2 { fail "{usage()}" }
+    let target = args[1].copy()
+    if identity() == none {
+        println("{target} is signed ad hoc, so it isn't notarized")
+        return
+    }
+    let key = try needed("APPLE_API_KEY")
+    let key_id = (try needed("APPLE_API_KEY_ID")).trim().copy()
+    let issuer = (env.variable(String("APPLE_API_ISSUER_ID")) ?? String()).trim().copy()
+    let dir = try fs.temp_dir()
+    match submit(target.copy(), dir.copy(), key, key_id, issuer) {
+        ok => try fs.remove_dir_all(dir),
+        err(e) => {
+            try fs.remove_dir_all(dir)
+            fail "{e}"
+        },
+    }
+    // A ticket can take a little while to reach the service stapler asks.
+    var tries = 0
+    loop {
+        tries += 1
+        let o = try Command.new(String("xcrun")).args([String("stapler"), String("staple"), target.copy()]).output()
+        if o.status.success() { break }
+        eprintln("stapler staple, try {tries}: {told(o)}")
+        if tries == 6 { fail "stapler couldn't staple the ticket to {target}" }
+        unsafe { thread.sleep(15000000000) }
+    }
+    try Command.new(String("xcrun")).args([String("stapler"), String("validate"), target.copy()]).run()
+    println("notarized {target}, its ticket stapled")
+}
+
+const PEM_BEGIN: str = "-----BEGIN PRIVATE KEY-----"
+const PEM_END: str = "-----END PRIVATE KEY-----"
+
+/// The .p8 key in APPLE_API_KEY, `given`, as notarytool reads one: its base64 between the
+/// BEGIN and END lines, 64 characters to a line. A secret pasted where gh asks for it can
+/// come with its lines joined, with CRLFs, or base64 again, which notarytool refuses as
+/// "invalidPEMDocument". A failure says how the secret looks, never what it holds.
+fn pem_of(given: String) -> String ! Error {
+    var text = given.replace("\r", "").replace("\\n", "\n").trim().copy()
+    if not text.contains(PEM_BEGIN) {
+        // The whole .p8, base64 again.
+        if let decoded = bytes.from_base64(text.replace("\n", "").replace(" ", "")) {
+            let inner = String.from_utf8(decoded) ?? String()
+            if inner.contains(PEM_BEGIN) { text = inner.replace("\r", "").trim().copy() }
+        }
+    }
+    var body = text.copy()
+    if text.contains(PEM_BEGIN) {
+        let start = (text.find(PEM_BEGIN) ?? 0) + PEM_BEGIN.len()
+        let end = text.find(PEM_END) else {
+            fail "APPLE_API_KEY has its BEGIN line but no END line ({shape(given)}): set it again from the .p8 file, as `gh secret set APPLE_API_KEY < AuthKey_ID.p8`"
+        }
+        body = text[start..end].copy()
+    }
+    body = body.replace("\n", "").replace(" ", "").replace("\t", "")
+    if body.is_empty() or bytes.from_base64(body.copy()) == none {
+        fail "APPLE_API_KEY isn't a .p8 key ({shape(given)}): set it again from the .p8 file, as `gh secret set APPLE_API_KEY < AuthKey_ID.p8`"
+    }
+    var lines = [String(PEM_BEGIN)].to_list()
+    var at = 0usize
+    while at < body.len() {
+        let to = if at + 64 < body.len() { at + 64 } else { body.len() }
+        lines.push(body[at..to].copy())
+        at = to
+    }
+    lines.push(String(PEM_END))
+    return "{lines.join("\n")}\n"
+}
+
+@test
+fn reads_the_api_key_however_it_was_pasted() {
+    let raw: List<u8> = [7; 138]
+    let body = bytes.base64(raw)
+    let pem = "{PEM_BEGIN}\n{body[..64]}\n{body[64..128]}\n{body[128..]}\n{PEM_END}\n"
+    assert(pem_of(pem.copy())! == pem)
+    assert(pem_of(pem.replace("\n", "\r\n"))! == pem)
+    assert(pem_of(pem.replace("\n", " "))! == pem)
+    assert(pem_of(pem.replace("\n", ""))! == pem)
+    assert(pem_of(pem.replace("\n", "\\n"))! == pem)
+    assert(pem_of(bytes.base64(pem.to_bytes()))! == pem)
+    assert(pem_of(body.copy())! == pem)
+    match pem_of(String(PEM_BEGIN)) {
+        ok(_) => panic("a BEGIN line alone was taken"),
+        err(e) => assert("{e}".contains("27 characters on 1 lines, has the BEGIN line, hasn't the END line")),
+    }
+    match pem_of(String()) {
+        ok(_) => panic("nothing was taken"),
+        err(_) => {},
+    }
+}
+
+/// How the secret `given` looks, without what it holds: its size, its lines, and whether
+/// it has a .p8's BEGIN and END lines, which are the same in every key.
+fn shape(given: String) -> String {
+    let lines = given.replace("\r", "").trim().lines().len()
+    let begins = if given.contains(PEM_BEGIN) { "has" } else { "hasn't" }
+    let ends = if given.contains(PEM_END) { "has" } else { "hasn't" }
+    return "{given.len()} characters on {lines} lines, {begins} the BEGIN line, {ends} the END line"
+}
+
+// How many half hours `submit` waits for the notary service's answer, for each file.
+const NOTARY_WAITS: i64 = 5
+
+/// The text of `key` in the JSON object notarytool wrote, or "" when there's none: it
+/// writes one object, sometimes after a line of its own.
+fn str_in(text: String, key: str) -> String {
+    let start = text.find("\{") else return String()
+    let end = text.find_last("\}") else return String()
+    if end < start { return String() }
+    let answer = match json.parse(text[start..end + 1].copy()) {
+        ok(j) => j,
+        err(_) => return String(),
+    }
+    return (answer.get(String(key)) ?? json.Json.Null).as_str() ?? String()
+}
+
+@test
+fn reads_what_notarytool_answers() {
+    let accepted = String(#"{"id":"8463d89c","status":"Accepted","message":"Processing complete"}"#)
+    assert(str_in(accepted.copy(), "status") == "Accepted")
+    assert(str_in(accepted, "id") == "8463d89c")
+    let waited = "Current status: In Progress...\n{#"{"message":"Timeout of 1800 second(s) was reached before processing completed.","id":"8463d89c"}"#}\n"
+    assert(str_in(waited.copy(), "status") == "")
+    assert(str_in(waited, "id") == "8463d89c")
+    assert(str_in(String("Error: HTTP status code: 401. Unable to authenticate."), "id") == "")
+}
+
+/// Sends `target` to the notary service with the key, in a file in `dir`, and waits for
+/// its answer: fails with Apple's log unless it's Accepted.
+fn submit(target: String, dir: String, key: String, key_id: String, issuer: String) ! Error {
+    let key_file = "{dir}/key.p8"
+    try fs.write_text(key_file.copy(), try pem_of(key))
+    try fs.set_mode(key_file.copy(), 0o600)
+    var upload = target.copy()
+    if target.ends_with(".app") {
+        let name = path.file_name(target.copy()) ?? String("loom.app")
+        upload = "{dir}/{name}.zip"
+        try Command.new(String("ditto")).args([String("-c"), String("-k"), String("--sequesterRsrc"), String("--keepParent"), target.copy(), upload.copy()]).run()
+    }
+    var auth = [String("--key"), key_file, String("--key-id"), key_id.copy()].to_list()
+    if not issuer.is_empty() {
+        auth.push(String("--issuer"))
+        auth.push(issuer.copy())
+    }
+    println("sending {target} to Apple's notary service")
+    var submit_args = [String("notarytool"), String("submit"), upload, String("--output-format"), String("json")].to_list()
+    for a in auth { submit_args.push(a.copy()) }
+    let sent = try Command.new(String("xcrun")).args(submit_args).output()
+    // {"id":"…","message":"Successfully uploaded file", …}; anything else is notarytool
+    // saying what went wrong.
+    let id = str_in(sent.text(), "id")
+    if id.is_empty() { fail "notarytool: {told(sent)}" }
+    println("notary service: submission {id}")
+    // Apple answers most in minutes, but a team's first ones can take hours. Each wait is
+    // half an hour; one that runs out says only that it did, and the next goes on.
+    var status = String()
+    var o = sent
+    for round in 1..(NOTARY_WAITS + 1) {
+        var wait_args = [String("notarytool"), String("wait"), id.copy(), String("--timeout"), String("30m"), String("--output-format"), String("json")].to_list()
+        for a in auth { wait_args.push(a.copy()) }
+        o = try Command.new(String("xcrun")).args(wait_args).output()
+        status = str_in(o.text(), "status")
+        if not status.is_empty() { break }
+        println("notary service: still in progress after {round * 30} minutes ({told(o.copy())})")
+    }
+    println("notary service: {if status.is_empty() { String("no answer") } else { status.copy() }} ({id})")
+    if status == "Accepted" { return }
+    if status.is_empty() { fail "Apple's notary service hadn't answered for {target} after {NOTARY_WAITS * 30} minutes: submission {id}" }
+    if not id.is_empty() {
+        var log_args = [String("notarytool"), String("log"), id.copy()].to_list()
+        for a in auth { log_args.push(a.copy()) }
+        match Command.new(String("xcrun")).args(log_args).output() {
+            ok(l) => eprintln("{told(l)}"),
+            err(_) => {},
+        }
+    }
+    fail "Apple's notary service didn't accept {target}: {status} {told(o)}"
+}
+
+fn check(args: List<String>) ! Error {
+    if args.len() != 2 { fail "{usage()}" }
+    let target = args[1].copy()
+    let image = target.ends_with(".dmg")
+    let signed = identity() != none
+    if image and not signed {
+        println("{target} is unsigned, as a disk image without the Developer ID is")
+        return
+    }
+    // Who signed it, how, and the runtime flag and timestamp a notarized app needs.
+    let shown = try Command.new(String("codesign")).args([String("--display"), String("--verbose=4"), target.copy()]).output()
+    println("$ codesign --display --verbose=4 {target}\n{told(shown.copy())}")
+    let verified = try Command.new(String("codesign")).args([String("--verify"), String("--deep"), String("--strict"), String("--verbose=2"), target.copy()]).output()
+    println("$ codesign --verify --deep --strict --verbose=2 {target}\n{told(verified.copy())}")
+    if not verified.status.success() { fail "{target}'s signature doesn't hold" }
+    if not image {
+        let entitled = try Command.new(String("codesign")).args([String("--display"), String("--entitlements"), String("-"), String("--xml"), target.copy()]).output()
+        println("$ codesign --display --entitlements - --xml {target}\n{told(entitled)}")
+    }
+    if not signed {
+        println("{target} is signed ad hoc, and its signature holds")
+        return
+    }
+    let details = told(shown)
+    if details.contains("Signature=adhoc") or not details.contains("Authority=Developer ID Application:") {
+        fail "{target} isn't signed with the Developer ID"
+    }
+    if not details.contains("Timestamp=") { fail "{target}'s signature has no secure timestamp" }
+    if not image and not details.contains("runtime") { fail "{target} hasn't the hardened runtime" }
+    let notarized = try Command.new(String("codesign")).args([String("--verify"), String("--verbose=2"), String("-R=notarized"), target.copy()]).output()
+    println("$ codesign --verify -R=notarized {target}\n{told(notarized.copy())}")
+    if not notarized.status.success() { fail "{target} isn't notarized" }
+    let stapled = try Command.new(String("xcrun")).args([String("stapler"), String("validate"), target.copy()]).output()
+    println("$ xcrun stapler validate {target}\n{told(stapled.copy())}")
+    if not stapled.status.success() { fail "{target} has no ticket stapled" }
+    // What Gatekeeper says of it downloaded: "accepted", "source=Notarized Developer ID".
+    let status = try Command.new(String("spctl")).arg(String("--status")).output()
+    println("$ spctl --status\n{told(status)}")
+    var assess = [String("--assess"), String("--verbose=4")].to_list()
+    if image {
+        assess.push(String("--type"))
+        assess.push(String("open"))
+        assess.push(String("--context"))
+        assess.push(String("context:primary-signature"))
+    } else {
+        assess.push(String("--type"))
+        assess.push(String("execute"))
+    }
+    assess.push(target.copy())
+    let assessed = try Command.new(String("spctl")).args(assess).output()
+    let gatekeeper = told(assessed.copy())
+    println("$ spctl {if image { "--assess --type open --context context:primary-signature" } else { "--assess --type execute" }} --verbose=4 {target}\n{gatekeeper}")
+    if not assessed.status.success() or not gatekeeper.contains("Notarized Developer ID") { fail "Gatekeeper doesn't accept {target} as notarized" }
+    println("{target} is signed with the Developer ID, notarized, and its ticket stapled")
+}
+
 fn main() ! Error {
     let args = env.args()
     if args.len() < 1 {
@@ -211,6 +609,12 @@ fn main() ! Error {
         try app(args)
     } else if cmd == "dmg" {
         try dmg(args)
+    } else if cmd == "keychain" {
+        try keychain(args)
+    } else if cmd == "notarize" {
+        try notarize(args)
+    } else if cmd == "check" {
+        try check(args)
     } else {
         eprint(usage())
         exit(2)

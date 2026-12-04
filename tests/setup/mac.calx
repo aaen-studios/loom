@@ -202,6 +202,10 @@ fn run(root: String, given: String) ! Error {
         exit 3
         "#))
     try fs.set_mode("{broken_app}/Contents/MacOS/loom", 0o755)
+    // Signed again, as a release is, so the old loom takes it (swap.rs, `refuses`) and
+    // finds out it's broken only once it starts.
+    try Command.new(String("codesign")).args([String("--force"), String("--sign"), String("-"), String("--timestamp=none"), real]).stdout(Stdio.Null).run()
+    try Command.new(String("codesign")).args([String("--force"), String("--sign"), String("-"), String("--timestamp=none"), broken_app.copy()]).stdout(Stdio.Null).run()
     try dmg(new_app, "{root}/new.dmg")
     try dmg(broken_app, "{root}/broken.dmg")
 
