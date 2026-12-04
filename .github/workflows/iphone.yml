@@ -12,8 +12,10 @@ name: iphone
 # - Run by hand with `friends`: main built, and sent to the public group too.
 # - Every six hours: App Review looked at again, so a release that waited for the one
 #   before it to be approved goes then.
-# - A pull request that changes how it's built: the build archived and signed, and
-#   nothing uploaded.
+#
+# Pull requests don't run it: they never wait on macOS runners (ci.yml). A change to how
+# the app is built shows in the next push to main's TestFlight build, and the app's own
+# checks run in the nightly full run (full.yml).
 #
 # Without the secrets ios/RELEASING.md's setup gives, it says so and does nothing.
 # The public group also needs LOOM_BETA_REVIEW, and is left out without it.
@@ -33,15 +35,6 @@ on:
       - "scripts/ios.calx"
       - "scripts/appstore.calx"
       - ".calx-version"
-      - ".github/workflows/iphone.yml"
-  pull_request:
-    paths:
-      - "ios/project.yml"
-      - "ios/signing.yml"
-      - "ios/Loom/Info.plist"
-      - "ios/Loom/Loom.entitlements"
-      - "scripts/ios.calx"
-      - "scripts/appstore.calx"
       - ".github/workflows/iphone.yml"
   schedule:
     - cron: "41 */6 * * *"
@@ -109,7 +102,6 @@ jobs:
               else
                 build=true; upload=true
               fi ;;
-            pull_request) build=true ;;
             schedule) review=true ;;
             workflow_dispatch)
               case "$WHAT" in
