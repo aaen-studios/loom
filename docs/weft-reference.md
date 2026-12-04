@@ -114,6 +114,8 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - `label` and `value`: a pie's or donut's names and numbers; a heatmap's `x`, `y` and `value`.
 - `colors` (tokens or colours, in order), `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `right`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal={{"value": 250, "label": "SLO"}}`, `labels`.
 - As wide as its place, and as tall as its class says (200 px otherwise; 32 for a sparkline). Up to 12 series and 2,000 points: sum bigger data first.
+- `pick="sales.region"` (a `<data>`'s name and the field along x): pressing a bar, a slice or a point filters that data by its x for every chart, table and figure that shows it, as a `segmented` filter does, for that device alone. The chart itself keeps every bar, the picked one marked and the rest faded; pressing it again lets go. With logic, `onPick={(p) => …}` hears `{x, series, value, row}`, and `picked={state.region}` marks one.
+- `brush` on a `line`, `area`, `bar` or `scatter` chart with numbers or dates along x: dragging across it (pinching on the iPhone) picks a range, and the chart zooms to it, its ticks worked out again, with a Reset. `brush="visits.day"` also filters the rest of the view to the range. With logic, `onBrush={(r) => …}` hears `{from, to}`, or null for Reset, and `range={state.range}` shows the Reset. See `gallery sales-explorer`.
 
 ## Drawings
 
@@ -137,6 +139,10 @@ Parts and `g`s move as boxes do, about their own middle (or `origin-…`): `anim
 - `draw` (0 to 1) on a shape with a stroke draws that much of it.
 
 Fills take tokens, colours and gradients with any stops: `{"linear": [x1, y1, x2, y2], "stops": [[0, "accent"], [1, "transparent"]]}`, `{"radial": [cx, cy, r], …}`, `{"conic": [cx, cy, angle], …}`. Any command but `image` and `tiles`, which take only `alpha`, takes `alpha`, `blur`, `shadow` (`{"x", "y", "blur", "color"}`, a glow with no offset) and `blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus`, `difference`). With logic, `draw={…}` is an expression, or a function that draws by calls, `draw={(g) => { g.fill("accent").circle(40, 40, 12); g.group({ blur: 2, blend: "screen" }, (l) => l.rect(0, 0, 20, 20)) }}`: `g` has each command as a call, `rect(x, y, w, h, r?)`, `circle(cx, cy, r)`, `dots(xyr, fills?)`, `pixels(x, y, w, h, cols, rows, palette, cells)`, `image(file, x, y, w, h)`, `tiles(file, {tw, th, cols, rows, cells})`…, with an object of fields last (`g.image("sprites/hero.png", x, y, 32, 32, {sx: frame * 16, sw: 16, sh: 16, flip: "x", smooth: false})`), and `fill`, `stroke`, `width`, `alpha`, `blur`, `shadow`, `blend`, which hold for what's drawn after. `onPress` gets `{x, y}`, and the pointer handlers get the `viewBox`'s space. At most 20,000 commands, 50,000 shapes in `dots` and `rects`, and 262,144 cells (256 × 256 a command) in `pixels` and `tiles`. See `gallery platformer`.
+
+### zoom
+
+`zoom` on a `canvas`, an `svg` or an `img` lets your person zoom and pan it, in the app alone: pinch, Ctrl or ⌘ with the wheel, or a double press zooms about the pointer, and a drag pans while it's zoomed in (two fingers or the wheel when its logic hears drags). `zoom="1 8"` is the least and most scale, `1 4` unless it says (the least 0.1 to 1, the most up to 20). Pointer values stay in the `viewBox`. With logic, `onZoom={(v) => …}` hears the part on show, `{x, y, w, h}` in the `viewBox` (fractions of a picture), at most once a frame. For floor plans, big diagrams, maps, a pixel-art editor zoomed in, a photo.
 
 ### particles
 
@@ -245,7 +251,8 @@ Your person can give a view their files: a photo, a receipt, their bank's CSV.
 What needs no script:
 
 - `tabs`, `details`, `tooltip`, `scroll`, and `hover:` and `pressed:` styles.
-- Filters: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the data `name` for every chart, table and figure that shows it. An empty option, or `All`, shows every row; a search keeps rows whose field has its words.
+- Filters: a `select`, `segmented` or `input type="search"` with `filter="name.field"` filters the data `name` for every chart, table and figure that shows it. An empty option, or `All`, shows every row; a search keeps rows whose field has its words. A chart's `pick` and `brush="name.field"` filter the same way, by a bar pressed or a range dragged ([charts](#charts)).
+- `zoom` on a canvas, an svg or a picture ([zoom](#zoom)).
 - `sort` on a table sorts by the column clicked.
 - A button or form with an `action` ([actions](#actions)).
 

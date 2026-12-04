@@ -1987,6 +1987,13 @@ fn one_app_sees_a_view_filtered() {
     assert(all.contains("\"US\"") and all.contains("\"filter\":\"s.r\""), all)
     let eu = "{at(seen(m.view, Obj.new().s("s.r", String("EU")).done(), Json.Null, Json.Null).view, "tree")}"
     assert(not eu.contains("\"text\":\"US\""), eu)
+    // A chart's pick and a brush's range filter it as a select does.
+    let charts = String(#"<view><data name="v" rows={[{"day": 1, "n": 4, "r": "EU"}, {"day": 2, "n": 6, "r": "US"}, {"day": 3, "n": 5, "r": "EU"}]} /><chart type="bar" data="v" x="r" y="n" pick="v.r" /><chart type="line" data="v" x="day" y="n" brush="v.day" /><table data="v" columns="day n" /></view>"#)
+    let c = made(Obj.new().s("source", charts).done(), String("v2"), 0, Json.Null)
+    let ranged = "{at(seen(c.view.copy(), Obj.new().j("v.day", Obj.new().i("from", 2).i("to", 3).done()).done(), Json.Null, Json.Null).view, "tree")}"
+    assert(ranged.contains("\"range\":\{\"from\":2,\"to\":3\}") and not ranged.contains("\"text\":\"4\""), ranged)
+    let picked = "{at(seen(c.view, Obj.new().s("v.r", String("US")).done(), Json.Null, Json.Null).view, "tree")}"
+    assert(picked.contains("\"picked\":1") and picked.contains("\"text\":\"6\"") and not picked.contains("\"text\":\"5\""), picked)
 }
 
 @test

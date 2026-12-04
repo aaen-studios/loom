@@ -270,7 +270,7 @@ function view() {
   // What the person presses (a click, a pointer going down or up, a key, a drag let go) may
   // act as theirs; a move, a hover or a wheel may not.
   const Fragment = Symbol("fragment");
-  const PRESSES = new Set(["onClick", "onPress", "onSubmit", "onPointerDown", "onPointerUp", "onKeyDown", "onSort", "onDrop"]);
+  const PRESSES = new Set(["onClick", "onPress", "onSubmit", "onPointerDown", "onPointerUp", "onKeyDown", "onPick", "onBrush", "onSort", "onDrop"]);
   function kidsOf(list, out) {
     for (const k of list) {
       if (k === null || k === undefined || typeof k === "boolean" || k === "") continue;
@@ -379,6 +379,24 @@ function view() {
           const rows = Array.isArray(p.data) ? p.data : [];
           const rowOf = (r) => rows.find((x, i) => (x && typeof x === "object" && x.id !== undefined ? x.id : i) === r) ?? r ?? null;
           fn = k === "onEdit" ? (e) => v(rowOf(e && e.row), e && e.field, e && e.value) : (e) => v(rowOf(e && e.row));
+        }
+        // A chart's onPick hears {x, series, value, row}: the instance sends the x
+        // pressed, as the data has it, and its series' name, and the row is found here.
+        if (type === "chart" && k === "onPick") {
+          const rows = Array.isArray(p.data) ? p.data : [];
+          const same = (a, b) => a === b || (a !== null && a !== undefined && b !== null && b !== undefined && String(a) === String(b));
+          const round = p.type === "pie" || p.type === "donut";
+          const ys = String(p.y ?? "").split(/\s+/).filter(Boolean);
+          fn = (e) => {
+            const x = e && e.x !== undefined ? e.x : null;
+            const series = e && typeof e.series === "string" ? e.series : null;
+            // A list of numbers is a series along x, by place.
+            if (rows.length && typeof rows[0] === "number") return v({ x, series, value: rows[x] ?? null, row: null });
+            const xf = round ? p.label : p.x;
+            const row = rows.find((r) => r && typeof r === "object" && same(r[xf], x) && (!p.series || series === null || same(r[p.series], series))) ?? null;
+            const field = round ? p.value : (p.series ? ys[0] : (series !== null && ys.includes(series) ? series : ys[0]));
+            v({ x, series, value: row && field ? (row[field] ?? null) : null, row });
+          };
         }
         handlers.set(id, { fn, press: PRESSES.has(k) || k === "onEdit" || k === "onDelete" });
         a[k] = { $h: id };
@@ -943,7 +961,7 @@ pub fn held_session(h: Json) -> u32 {
     return u32.wrap(int_at(h, "session") ?? 0)
 }
 
-// The handlers of pointer moves, hovers and wheels in a view's tree
+// The handlers of pointer moves, hovers, wheels and zooms in a view's tree
 // (docs/weft-ir.md, "Input"), which may come as often as a frame.
 pub fn fast_of(tree: Json) -> List<String> {
     var out = List<String>()
@@ -961,6 +979,7 @@ fn gather_fast(n: Json, out: mut List<String>) {
                     }
                 }
             }
+            if let s = (n.get(String("on_zoom")) ?? Json.Null).as_str() { out.push(s) }
             for (k, v) in m {
                 if k == "c" or k == "rows" or k == "cells" { gather_fast(v.copy(), mut out) }
             }
@@ -1027,6 +1046,9 @@ fn pointer_moves_come_sixty_a_second() {
     let tree = read(String(#"{"t": "box", "c": [{"t": "draw", "ptr": {"down": "h0", "move": "h1"}}, {"t": "box", "ptr": {"hover": "h2", "wheel": "h3", "up": "h4"}}]}"#)) ?? Json.Null
     let fast = fast_of(tree)
     assert(fast.len() == 3 and fast.contains(String("h1")) and fast.contains(String("h2")) and fast.contains(String("h3")), "{fast}")
+    // A zoom's onZoom comes as often as a move.
+    let zoomed = fast_of(read(String(#"{"t": "box", "c": [{"t": "img", "zoom": [1, 4], "on_zoom": "h5"}]}"#)) ?? Json.Null)
+    assert(zoomed.len() == 1 and zoomed.contains(String("h5")), "{zoomed}")
     var l = live(String("k"), String("u"), String("a"), String("c"), String("m"), String("v"), Json.Null)
     l.fast = fast
     var moves = 0

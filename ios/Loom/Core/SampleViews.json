@@ -13688,8 +13688,8 @@
            ],
            [
             "L",
-            152.387,
-            83.066
+            159.078,
+            86.89
            ]
           ],
           "stroke": "@ink",
@@ -13706,8 +13706,8 @@
            ],
            [
             "L",
-            70.249,
-            79.863
+            190.959,
+            81.337
            ]
           ],
           "stroke": "@ink",
@@ -13719,13 +13719,13 @@
           "d": [
            [
             "M",
-            146.444,
-            122.679
+            138.754,
+            114.272
            ],
            [
             "L",
-            47.781,
-            166.606
+            86.23,
+            208.64
            ]
           ],
           "stroke": "@accent",
@@ -15806,7 +15806,7 @@
           },
           "runs": [
            {
-            "text": "11"
+            "text": "10"
            }
           ]
          },
@@ -15860,7 +15860,7 @@
           },
           "runs": [
            {
-            "text": "8"
+            "text": "51"
            }
           ]
          },
@@ -15914,7 +15914,7 @@
           },
           "runs": [
            {
-            "text": "17"
+            "text": "24"
            }
           ]
          },
@@ -15940,7 +15940,7 @@
    },
    "state": {
     "until": 1796468400000,
-    "now": 1796341902535
+    "now": 1796342915849
    }
   }
  },
@@ -67971,7 +67971,7 @@
     "phase": "idle",
     "round": 1,
     "ends": 0,
-    "now": 1796341905870,
+    "now": 1796342919282,
     "plan": false
    }
   }
@@ -74636,6 +74636,1710 @@
    "id": "view_1",
    "rev": 0,
    "source": "<view title=\"Dinner on Saturday\">\n  <form action=\"reply\" class=\"gap-3 p-4 rounded-card bg-raised\">\n    <h3>Dinner on Saturday</h3>\n    <label>Email<input type=\"email\" name=\"Email\" placeholder=\"you@example.com\" required /></label>\n    <label>Phone<input type=\"tel\" name=\"Phone\" placeholder=\"+47 912 34 567\" /></label>\n    <label>Coming\n      <radio name=\"Coming\" required error=\"Say if you're coming\"><option>Yes</option><option>No</option><option>Not sure yet</option></radio>\n    </label>\n    <label>Food\n      <select name=\"Food\" multiple><option>Vegetarian</option><option>Nut allergy</option><option>Gluten free</option></select>\n    </label>\n    <button type=\"submit\" variant=\"primary\" class=\"self-end\">Send</button>\n  </form>\n</view>\n"
+  }
+ },
+ {
+  "name": "sales-explorer",
+  "view": {
+   "v": 1,
+   "title": "Sales explorer",
+   "width": "fill",
+   "actions": [],
+   "logic": false,
+   "tree": {
+    "t": "box",
+    "id": "n0",
+    "s": {
+     "size": 14,
+     "lh": 1.55,
+     "fg": "@ink",
+     "display": "flex",
+     "dir": "col",
+     "gap": [
+      12,
+      12
+     ]
+    },
+    "c": [
+     {
+      "t": "box",
+      "id": "n1",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        16,
+        16
+       ]
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n2",
+        "s": {
+         "display": "flex",
+         "dir": "row",
+         "wrap": true,
+         "align": "center",
+         "gap": [
+          12,
+          12
+         ]
+        },
+        "c": [
+         {
+          "t": "text",
+          "id": "n3",
+          "s": {
+           "size": 22,
+           "weight": 600,
+           "lh": 1.375
+          },
+          "runs": [
+           {
+            "text": "November sales"
+           }
+          ],
+          "heading": 2
+         },
+         {
+          "t": "box",
+          "id": "n4",
+          "s": {
+           "grow": 1,
+           "shrink": 1,
+           "basis": 0
+          },
+          "c": []
+         },
+         {
+          "t": "select",
+          "id": "n5",
+          "s": {},
+          "style": "segmented",
+          "options": [
+           {
+            "value": "All",
+            "label": "All"
+           },
+           {
+            "value": "Web",
+            "label": "Web"
+           },
+           {
+            "value": "Shop",
+            "label": "Shop"
+           }
+          ],
+          "value": "All",
+          "filter": "sales.channel"
+         }
+        ]
+       },
+       {
+        "t": "box",
+        "id": "n6",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          12,
+          12
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n7",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "gap": [
+            4,
+            4
+           ],
+           "p": [
+            16,
+            16,
+            16,
+            16
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n8",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "center",
+             "fg": "@ink-3",
+             "size": 13,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n9",
+              "s": {
+               "overflow": "hidden",
+               "clamp": 1,
+               "ws": "nowrap"
+              },
+              "runs": [
+               {
+                "text": "Revenue"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n10",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "end",
+             "justify": "between",
+             "gap": [
+              12,
+              12
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n11",
+              "s": {
+               "size": 22,
+               "weight": 600,
+               "lh": 1.25,
+               "num": "tabular"
+              },
+              "runs": [
+               {
+                "text": "1.6M kr"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n12",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "gap": [
+            4,
+            4
+           ],
+           "p": [
+            16,
+            16,
+            16,
+            16
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n13",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "center",
+             "fg": "@ink-3",
+             "size": 13,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n14",
+              "s": {
+               "overflow": "hidden",
+               "clamp": 1,
+               "ws": "nowrap"
+              },
+              "runs": [
+               {
+                "text": "Orders"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n15",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "end",
+             "justify": "between",
+             "gap": [
+              12,
+              12
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n16",
+              "s": {
+               "size": 22,
+               "weight": 600,
+               "lh": 1.25,
+               "num": "tabular"
+              },
+              "runs": [
+               {
+                "text": "48"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n17",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "gap": [
+            4,
+            4
+           ],
+           "p": [
+            16,
+            16,
+            16,
+            16
+           ],
+           "r": [
+            10,
+            10,
+            10,
+            10
+           ],
+           "bg": "@raised"
+          },
+          "c": [
+           {
+            "t": "box",
+            "id": "n18",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "center",
+             "fg": "@ink-3",
+             "size": 13,
+             "lh": 1.45,
+             "gap": [
+              6,
+              6
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n19",
+              "s": {
+               "overflow": "hidden",
+               "clamp": 1,
+               "ws": "nowrap"
+              },
+              "runs": [
+               {
+                "text": "Average"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "t": "box",
+            "id": "n20",
+            "s": {
+             "display": "flex",
+             "dir": "row",
+             "align": "end",
+             "justify": "between",
+             "gap": [
+              12,
+              12
+             ]
+            },
+            "c": [
+             {
+              "t": "text",
+              "id": "n21",
+              "s": {
+               "size": 22,
+               "weight": 600,
+               "lh": 1.25,
+               "num": "tabular"
+              },
+              "runs": [
+               {
+                "text": "32.7k kr"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "chart",
+        "id": "n22",
+        "kind": "bar",
+        "series": [
+         {
+          "name": "Web",
+          "color": "@chart-1",
+          "mark": "bar",
+          "bars": [
+           [
+            0.0467,
+            0.2867,
+            0,
+            0.6137
+           ],
+           [
+            0.38,
+            0.62,
+            0,
+            0.4915
+           ],
+           [
+            0.7133,
+            0.9533,
+            0,
+            0.636
+           ]
+          ]
+         },
+         {
+          "name": "Shop",
+          "color": "@chart-2",
+          "mark": "bar",
+          "bars": [
+           [
+            0.0467,
+            0.2867,
+            0.6137,
+            0.9126
+           ],
+           [
+            0.38,
+            0.62,
+            0.4915,
+            0.7436
+           ],
+           [
+            0.7133,
+            0.9533,
+            0.636,
+            0.9603
+           ]
+          ]
+         }
+        ],
+        "x": {
+         "ticks": [
+          {
+           "at": 0.1667,
+           "label": "Nordics"
+          },
+          {
+           "at": 0.5,
+           "label": "UK"
+          },
+          {
+           "at": 0.8333,
+           "label": "DACH"
+          }
+         ]
+        },
+        "y": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "0"
+          },
+          {
+           "at": 0.3333,
+           "label": "200k"
+          },
+          {
+           "at": 0.6667,
+           "label": "400k"
+          },
+          {
+           "at": 1,
+           "label": "600k"
+          }
+         ]
+        },
+        "legend": "top",
+        "legend_items": [
+         {
+          "name": "Web",
+          "color": "@chart-1"
+         },
+         {
+          "name": "Shop",
+          "color": "@chart-2"
+         }
+        ],
+        "grid": "y",
+        "tips": [
+         {
+          "at": 0.1667,
+          "title": "Nordics",
+          "values": [
+           "368.2k",
+           "179.4k"
+          ]
+         },
+         {
+          "at": 0.5,
+          "title": "UK",
+          "values": [
+           "294.9k",
+           "151.3k"
+          ]
+         },
+         {
+          "at": 0.8333,
+          "title": "DACH",
+          "values": [
+           "381.6k",
+           "194.6k"
+          ]
+         }
+        ],
+        "keys": [
+         "Nordics",
+         "UK",
+         "DACH"
+        ],
+        "pick": {
+         "filter": "sales.region"
+        },
+        "s": {
+         "h": 176,
+         "w": "full"
+        }
+       },
+       {
+        "t": "chart",
+        "id": "c1",
+        "kind": "area",
+        "series": [
+         {
+          "name": "Nordics",
+          "color": "@chart-1",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.1828,
+            0
+           ],
+           [
+            0.1429,
+            0.2273,
+            0
+           ],
+           [
+            0.2857,
+            0.2148,
+            0
+           ],
+           [
+            0.4286,
+            0.2308,
+            0
+           ],
+           [
+            0.5714,
+            0.2183,
+            0
+           ],
+           [
+            0.7143,
+            0.2628,
+            0
+           ],
+           [
+            0.8571,
+            0.2503,
+            0
+           ],
+           [
+            1,
+            0.2378,
+            0
+           ]
+          ]
+         },
+         {
+          "name": "UK",
+          "color": "@chart-2",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.3292,
+            0.1828
+           ],
+           [
+            0.1429,
+            0.3677,
+            0.2273
+           ],
+           [
+            0.2857,
+            0.4062,
+            0.2148
+           ],
+           [
+            0.4286,
+            0.4162,
+            0.2308
+           ],
+           [
+            0.5714,
+            0.3977,
+            0.2183
+           ],
+           [
+            0.7143,
+            0.4647,
+            0.2628
+           ],
+           [
+            0.8571,
+            0.4462,
+            0.2503
+           ],
+           [
+            1,
+            0.4847,
+            0.2378
+           ]
+          ]
+         },
+         {
+          "name": "DACH",
+          "color": "@chart-3",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.5105,
+            0.3292
+           ],
+           [
+            0.1429,
+            0.5495,
+            0.3677
+           ],
+           [
+            0.2857,
+            0.617,
+            0.4062
+           ],
+           [
+            0.4286,
+            0.6275,
+            0.4162
+           ],
+           [
+            0.5714,
+            0.6665,
+            0.3977
+           ],
+           [
+            0.7143,
+            0.734,
+            0.4647
+           ],
+           [
+            0.8571,
+            0.7445,
+            0.4462
+           ],
+           [
+            1,
+            0.7835,
+            0.4847
+           ]
+          ]
+         }
+        ],
+        "x": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "3 Nov"
+          },
+          {
+           "at": 0.1429,
+           "label": "6 Nov"
+          },
+          {
+           "at": 0.2857,
+           "label": "9 Nov"
+          },
+          {
+           "at": 0.4286,
+           "label": "12 Nov"
+          },
+          {
+           "at": 0.5714,
+           "label": "15 Nov"
+          },
+          {
+           "at": 0.7143,
+           "label": "18 Nov"
+          },
+          {
+           "at": 0.8571,
+           "label": "21 Nov"
+          },
+          {
+           "at": 1,
+           "label": "24 Nov"
+          }
+         ]
+        },
+        "y": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "0"
+          },
+          {
+           "at": 0.3333,
+           "label": "100k"
+          },
+          {
+           "at": 0.6667,
+           "label": "200k"
+          },
+          {
+           "at": 1,
+           "label": "300k"
+          }
+         ]
+        },
+        "legend": "top",
+        "legend_items": [
+         {
+          "name": "Nordics",
+          "color": "@chart-1"
+         },
+         {
+          "name": "UK",
+          "color": "@chart-2"
+         },
+         {
+          "name": "DACH",
+          "color": "@chart-3"
+         }
+        ],
+        "grid": "y",
+        "tips": [
+         {
+          "at": 0,
+          "title": "3 Nov",
+          "values": [
+           "54.9k",
+           "43.9k",
+           "54.4k"
+          ]
+         },
+         {
+          "at": 0.1429,
+          "title": "6 Nov",
+          "values": [
+           "68.2k",
+           "42.1k",
+           "54.6k"
+          ]
+         },
+         {
+          "at": 0.2857,
+          "title": "9 Nov",
+          "values": [
+           "64.5k",
+           "57.4k",
+           "63.3k"
+          ]
+         },
+         {
+          "at": 0.4286,
+          "title": "12 Nov",
+          "values": [
+           "69.3k",
+           "55.6k",
+           "63.4k"
+          ]
+         },
+         {
+          "at": 0.5714,
+          "title": "15 Nov",
+          "values": [
+           "65.5k",
+           "53.8k",
+           "80.7k"
+          ]
+         },
+         {
+          "at": 0.7143,
+          "title": "18 Nov",
+          "values": [
+           "78.9k",
+           "60.6k",
+           "80.8k"
+          ]
+         },
+         {
+          "at": 0.8571,
+          "title": "21 Nov",
+          "values": [
+           "75.1k",
+           "58.8k",
+           "89.5k"
+          ]
+         },
+         {
+          "at": 1,
+          "title": "24 Nov",
+          "values": [
+           "71.4k",
+           "74.1k",
+           "89.7k"
+          ]
+         }
+        ],
+        "keys": [
+         "2026-11-03",
+         "2026-11-06",
+         "2026-11-09",
+         "2026-11-12",
+         "2026-11-15",
+         "2026-11-18",
+         "2026-11-21",
+         "2026-11-24"
+        ],
+        "brush": {
+         "filter": "sales.day"
+        },
+        "s": {
+         "h": 192,
+         "w": "full"
+        }
+       },
+       {
+        "t": "table",
+        "id": "t0",
+        "s": {
+         "w": "full",
+         "size": 13,
+         "lh": 1.45
+        },
+        "cols": 4,
+        "rows": [
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n25",
+              "runs": [
+               {
+                "text": "day"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            },
+            "sort": "day"
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n26",
+              "runs": [
+               {
+                "text": "region"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            },
+            "sort": "region"
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n27",
+              "runs": [
+               {
+                "text": "channel"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            },
+            "sort": "channel"
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n28",
+              "runs": [
+               {
+                "text": "total"
+               }
+              ]
+             }
+            ],
+            "head": true,
+            "s": {
+             "fg": "@ink-2",
+             "weight": 500,
+             "talign": "left",
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            },
+            "sort": "total"
+           }
+          ],
+          "head": true
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n29",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n30",
+              "runs": [
+               {
+                "text": "Nordics"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n31",
+              "runs": [
+               {
+                "text": "Web"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n32",
+              "runs": [
+               {
+                "text": "50100"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n33",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n34",
+              "runs": [
+               {
+                "text": "Nordics"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n35",
+              "runs": [
+               {
+                "text": "Shop"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n36",
+              "runs": [
+               {
+                "text": "21250"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n37",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n38",
+              "runs": [
+               {
+                "text": "UK"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n39",
+              "runs": [
+               {
+                "text": "Web"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n40",
+              "runs": [
+               {
+                "text": "51900"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n41",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n42",
+              "runs": [
+               {
+                "text": "UK"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n43",
+              "runs": [
+               {
+                "text": "Shop"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n44",
+              "runs": [
+               {
+                "text": "22150"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n45",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n46",
+              "runs": [
+               {
+                "text": "DACH"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n47",
+              "runs": [
+               {
+                "text": "Web"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n48",
+              "runs": [
+               {
+                "text": "56600"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         },
+         {
+          "cells": [
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n49",
+              "runs": [
+               {
+                "text": "2026-11-24"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n50",
+              "runs": [
+               {
+                "text": "DACH"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n51",
+              "runs": [
+               {
+                "text": "Shop"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           },
+           {
+            "c": [
+             {
+              "t": "text",
+              "id": "n52",
+              "runs": [
+               {
+                "text": "33050"
+               }
+              ]
+             }
+            ],
+            "s": {
+             "p": [
+              8,
+              12,
+              8,
+              12
+             ],
+             "bw": [
+              0,
+              0,
+              1,
+              0
+             ],
+             "bc": "@line"
+            }
+           }
+          ]
+         }
+        ],
+        "mins": [
+         104,
+         79,
+         89,
+         69
+        ],
+        "scroll": "x"
+       }
+      ]
+     }
+    ]
+   },
+   "id": "view_1",
+   "rev": 0,
+   "source": "<view title=\"Sales explorer\">\n  <data name=\"sales\" rows={[\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 33400},\n    {\"day\": \"2026-11-03\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21450},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 26100},\n    {\"day\": \"2026-11-03\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38800},\n    {\"day\": \"2026-11-03\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15600},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 48000},\n    {\"day\": \"2026-11-06\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 20200},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 24900},\n    {\"day\": \"2026-11-06\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 17200},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 38900},\n    {\"day\": \"2026-11-06\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 15650},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 45500},\n    {\"day\": \"2026-11-09\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 18950},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 40800},\n    {\"day\": \"2026-11-09\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16600},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39000},\n    {\"day\": \"2026-11-09\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24250},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 43000},\n    {\"day\": \"2026-11-12\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 26250},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 39600},\n    {\"day\": \"2026-11-12\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 16000},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 39100},\n    {\"day\": \"2026-11-12\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24300},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 40500},\n    {\"day\": \"2026-11-15\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 25000},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 38400},\n    {\"day\": \"2026-11-15\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 15400},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56300},\n    {\"day\": \"2026-11-15\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24350},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 55100},\n    {\"day\": \"2026-11-18\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 23750},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 37200},\n    {\"day\": \"2026-11-18\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 23350},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56400},\n    {\"day\": \"2026-11-18\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 24400},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 52600},\n    {\"day\": \"2026-11-21\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 22500},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 36000},\n    {\"day\": \"2026-11-21\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22750},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56500},\n    {\"day\": \"2026-11-21\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33000},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Web\", \"total\": 50100},\n    {\"day\": \"2026-11-24\", \"region\": \"Nordics\", \"channel\": \"Shop\", \"total\": 21250},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Web\", \"total\": 51900},\n    {\"day\": \"2026-11-24\", \"region\": \"UK\", \"channel\": \"Shop\", \"total\": 22150},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Web\", \"total\": 56600},\n    {\"day\": \"2026-11-24\", \"region\": \"DACH\", \"channel\": \"Shop\", \"total\": 33050}\n  ]} />\n  <col class=\"gap-4\">\n    <row class=\"items-center gap-3 flex-wrap\">\n      <h2>November sales</h2><spacer />\n      <segmented filter=\"sales.channel\" value=\"All\"><option>All</option><option>Web</option><option>Shop</option></segmented>\n    </row>\n    <grid class=\"grid-cols-3 gap-3\">\n      <Stat label=\"Revenue\" sum=\"sales.total\" format=\"compact\" unit=\"kr\" />\n      <Stat label=\"Orders\" count=\"sales\" />\n      <Stat label=\"Average\" avg=\"sales.total\" format=\"compact\" unit=\"kr\" />\n    </grid>\n    <chart class=\"h-44\" type=\"bar\" data=\"sales\" x=\"region\" y=\"total\" series=\"channel\" stacked pick=\"sales.region\" format=\"compact\" />\n    <chart class=\"h-48\" type=\"area\" data=\"sales\" x=\"day\" y=\"total\" series=\"region\" stacked brush=\"sales.day\" format=\"compact\" />\n    <table data=\"sales\" columns=\"day region channel total\" order=\"-day\" limit=\"6\" sort class=\"text-sm\" />\n  </col>\n</view>\n"
   }
  },
  {
@@ -82638,9 +84342,9 @@
     "wx_place": "Voss",
     "wx": [
      {
-      "time": "2026-12-04T00:00:00+01:00",
+      "time": "2026-12-04T01:00:00+01:00",
       "day": "Friday",
-      "hour": 0,
+      "hour": 1,
       "temp": -4.0,
       "feels": -9.2,
       "precip": 0.0,
@@ -82653,26 +84357,11 @@
       "now": true
      },
      {
-      "time": "2026-12-04T01:00:00+01:00",
-      "day": "Friday",
-      "hour": 1,
-      "temp": -5.0,
-      "feels": -10.4,
-      "precip": 0.0,
-      "snow": 0.0,
-      "wind": 4.0,
-      "gust": 7.5,
-      "cloud": 40,
-      "symbol": "clearsky_night",
-      "icon": "moon",
-      "now": false
-     },
-     {
       "time": "2026-12-04T02:00:00+01:00",
       "day": "Friday",
       "hour": 2,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82686,8 +84375,8 @@
       "time": "2026-12-04T03:00:00+01:00",
       "day": "Friday",
       "hour": 3,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82701,8 +84390,8 @@
       "time": "2026-12-04T04:00:00+01:00",
       "day": "Friday",
       "hour": 4,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82716,8 +84405,8 @@
       "time": "2026-12-04T05:00:00+01:00",
       "day": "Friday",
       "hour": 5,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82731,8 +84420,8 @@
       "time": "2026-12-04T06:00:00+01:00",
       "day": "Friday",
       "hour": 6,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82746,8 +84435,8 @@
       "time": "2026-12-04T07:00:00+01:00",
       "day": "Friday",
       "hour": 7,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82761,8 +84450,8 @@
       "time": "2026-12-04T08:00:00+01:00",
       "day": "Friday",
       "hour": 8,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82776,8 +84465,8 @@
       "time": "2026-12-04T09:00:00+01:00",
       "day": "Friday",
       "hour": 9,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82791,8 +84480,8 @@
       "time": "2026-12-04T10:00:00+01:00",
       "day": "Friday",
       "hour": 10,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82806,8 +84495,8 @@
       "time": "2026-12-04T11:00:00+01:00",
       "day": "Friday",
       "hour": 11,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82821,8 +84510,8 @@
       "time": "2026-12-04T12:00:00+01:00",
       "day": "Friday",
       "hour": 12,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82836,8 +84525,8 @@
       "time": "2026-12-04T13:00:00+01:00",
       "day": "Friday",
       "hour": 13,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82851,8 +84540,8 @@
       "time": "2026-12-04T14:00:00+01:00",
       "day": "Friday",
       "hour": 14,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82866,8 +84555,8 @@
       "time": "2026-12-04T15:00:00+01:00",
       "day": "Friday",
       "hour": 15,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82881,8 +84570,8 @@
       "time": "2026-12-04T16:00:00+01:00",
       "day": "Friday",
       "hour": 16,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82896,8 +84585,8 @@
       "time": "2026-12-04T17:00:00+01:00",
       "day": "Friday",
       "hour": 17,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82911,8 +84600,8 @@
       "time": "2026-12-04T18:00:00+01:00",
       "day": "Friday",
       "hour": 18,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82926,8 +84615,8 @@
       "time": "2026-12-04T19:00:00+01:00",
       "day": "Friday",
       "hour": 19,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82941,8 +84630,8 @@
       "time": "2026-12-04T20:00:00+01:00",
       "day": "Friday",
       "hour": 20,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82956,8 +84645,8 @@
       "time": "2026-12-04T21:00:00+01:00",
       "day": "Friday",
       "hour": 21,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -82971,8 +84660,8 @@
       "time": "2026-12-04T22:00:00+01:00",
       "day": "Friday",
       "hour": 22,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -82986,8 +84675,8 @@
       "time": "2026-12-04T23:00:00+01:00",
       "day": "Friday",
       "hour": 23,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83001,8 +84690,8 @@
       "time": "2026-12-05T00:00:00+01:00",
       "day": "Saturday",
       "hour": 0,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83016,8 +84705,8 @@
       "time": "2026-12-05T01:00:00+01:00",
       "day": "Saturday",
       "hour": 1,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83031,8 +84720,8 @@
       "time": "2026-12-05T02:00:00+01:00",
       "day": "Saturday",
       "hour": 2,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83046,8 +84735,8 @@
       "time": "2026-12-05T03:00:00+01:00",
       "day": "Saturday",
       "hour": 3,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83061,8 +84750,8 @@
       "time": "2026-12-05T04:00:00+01:00",
       "day": "Saturday",
       "hour": 4,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83076,8 +84765,8 @@
       "time": "2026-12-05T05:00:00+01:00",
       "day": "Saturday",
       "hour": 5,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83091,8 +84780,8 @@
       "time": "2026-12-05T06:00:00+01:00",
       "day": "Saturday",
       "hour": 6,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83106,8 +84795,8 @@
       "time": "2026-12-05T07:00:00+01:00",
       "day": "Saturday",
       "hour": 7,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83121,8 +84810,8 @@
       "time": "2026-12-05T08:00:00+01:00",
       "day": "Saturday",
       "hour": 8,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83136,8 +84825,8 @@
       "time": "2026-12-05T09:00:00+01:00",
       "day": "Saturday",
       "hour": 9,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83151,8 +84840,8 @@
       "time": "2026-12-05T10:00:00+01:00",
       "day": "Saturday",
       "hour": 10,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83166,8 +84855,8 @@
       "time": "2026-12-05T11:00:00+01:00",
       "day": "Saturday",
       "hour": 11,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83181,8 +84870,8 @@
       "time": "2026-12-05T12:00:00+01:00",
       "day": "Saturday",
       "hour": 12,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83196,8 +84885,8 @@
       "time": "2026-12-05T13:00:00+01:00",
       "day": "Saturday",
       "hour": 13,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83211,8 +84900,8 @@
       "time": "2026-12-05T14:00:00+01:00",
       "day": "Saturday",
       "hour": 14,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83226,8 +84915,8 @@
       "time": "2026-12-05T15:00:00+01:00",
       "day": "Saturday",
       "hour": 15,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83241,8 +84930,8 @@
       "time": "2026-12-05T16:00:00+01:00",
       "day": "Saturday",
       "hour": 16,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83256,8 +84945,8 @@
       "time": "2026-12-05T17:00:00+01:00",
       "day": "Saturday",
       "hour": 17,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83271,8 +84960,8 @@
       "time": "2026-12-05T18:00:00+01:00",
       "day": "Saturday",
       "hour": 18,
-      "temp": -6.0,
-      "feels": -11.7,
+      "temp": -5.0,
+      "feels": -10.4,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83286,8 +84975,8 @@
       "time": "2026-12-05T19:00:00+01:00",
       "day": "Saturday",
       "hour": 19,
-      "temp": -7.0,
-      "feels": -12.9,
+      "temp": -6.0,
+      "feels": -11.7,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83301,8 +84990,8 @@
       "time": "2026-12-05T20:00:00+01:00",
       "day": "Saturday",
       "hour": 20,
-      "temp": -8.0,
-      "feels": -14.1,
+      "temp": -7.0,
+      "feels": -12.9,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83316,8 +85005,8 @@
       "time": "2026-12-05T21:00:00+01:00",
       "day": "Saturday",
       "hour": 21,
-      "temp": -4.0,
-      "feels": -9.2,
+      "temp": -8.0,
+      "feels": -14.1,
       "precip": 1.6,
       "snow": 1.6,
       "wind": 4.0,
@@ -83331,8 +85020,8 @@
       "time": "2026-12-05T22:00:00+01:00",
       "day": "Saturday",
       "hour": 22,
-      "temp": -5.0,
-      "feels": -10.4,
+      "temp": -4.0,
+      "feels": -9.2,
       "precip": 0.0,
       "snow": 0.0,
       "wind": 4.0,
@@ -83346,6 +85035,21 @@
       "time": "2026-12-05T23:00:00+01:00",
       "day": "Saturday",
       "hour": 23,
+      "temp": -5.0,
+      "feels": -10.4,
+      "precip": 0.0,
+      "snow": 0.0,
+      "wind": 4.0,
+      "gust": 7.5,
+      "cloud": 40,
+      "symbol": "clearsky_night",
+      "icon": "moon",
+      "now": false
+     },
+     {
+      "time": "2026-12-06T00:00:00+01:00",
+      "day": "Sunday",
+      "hour": 0,
       "temp": -6.0,
       "feels": -11.7,
       "precip": 0.0,
@@ -83590,7 +85294,7 @@
               },
               "runs": [
                {
-                "text": "03"
+                "text": "04"
                }
               ]
              },
@@ -83699,7 +85403,7 @@
               },
               "runs": [
                {
-                "text": "06"
+                "text": "07"
                }
               ]
              },
@@ -83808,7 +85512,7 @@
               },
               "runs": [
                {
-                "text": "09"
+                "text": "10"
                }
               ]
              },
@@ -83927,7 +85631,7 @@
               },
               "runs": [
                {
-                "text": "12"
+                "text": "13"
                }
               ]
              },

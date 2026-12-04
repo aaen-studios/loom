@@ -27,6 +27,10 @@
 //     what it heard: a pointer's {x, y, id, kind, buttons, shift, alt, ctrl, meta}, a
 //     wheel's {x, y, dx, dy, …}, a key's {key, code, shift, alt, ctrl, meta, repeat}, or
 //     null when a hover leaves. Moves, hovers and wheels come at most once a frame.
+//     A chart's pick or brush comes as {filter: "name.field"} (its own id for its own
+//     brush), for the page's view.filter, or {handler}, with the x pressed ({x, series}
+//     for a handler), the range brushed ({from, to}), or null to let go. A drawing's or a
+//     picture's `on_zoom` comes as {handler} with the part on show, {x, y, w, h}.
 //     A range being dragged keeps its drag through the view drawn again.
 //     opts.drums  where loom's drums are (design/sounds/weft/): a folder's address, or
 //       {kick: url, …}. Without it a view's drums are silent.
@@ -898,7 +902,130 @@
     i.addEventListener("error", placeholder, { once: true });
     el.appendChild(i);
     if (i.alt) el.setAttribute("role", "img");
+    // Zoomed, drawn bigger and moved in its box, the part on show in it.
+    if (Array.isArray(n.zoom)) {
+      el.style.overflow = "hidden";
+      i.style.transformOrigin = "0 0";
+      zoomable(el, n, cx, null, false, (z) => {
+        i.style.transform = `translate(${-z.x * z.s * 100}%, ${-z.y * z.s * 100}%) scale(${z.s})`;
+      });
+    }
     return el;
+  }
+
+  // ---- Zoom (docs/weft-ir.md, "Zoom"): a drawing or a picture zoomed and panned here
+  // alone, as desktop/src/weft/zoom.rs works it out.
+
+  // A zoom kept in the whole: zoomed in, the part on show stays inside it; zoomed out,
+  // the whole sits in the middle.
+  function zoomKept(z) {
+    const s = Math.min(Math.max(z.s, z.min), z.max);
+    const side = 1 / s;
+    const keep = (v) => (side <= 1 ? Math.min(Math.max(v, 0), 1 - side) : (1 - side) / 2);
+    return { ...z, s, x: keep(z.x), y: keep(z.y) };
+  }
+
+  // Zoomed by `by` about `at`, fractions of its box, which stays where it is.
+  function zoomAbout(z, at, by) {
+    if (!isFinite(by) || by <= 0) return z;
+    const s = Math.min(Math.max(z.s * by, z.min), z.max);
+    const px = z.x + at[0] / z.s, py = z.y + at[1] / z.s;
+    return zoomKept({ ...z, s, x: px - at[0] / s, y: py - at[1] / s });
+  }
+
+  const zoomShown = (z, vb) => [vb[0] + z.x * vb[2], vb[1] + z.y * vb[3], vb[2] / z.s, vb[3] / z.s];
+
+  // `el`, drawn as node `n`, zoomed by the person: Ctrl or ⌘ with the wheel, or a pinch,
+  // zooms about the pointer; a double press zooms in, then back; a drag pans while it's
+  // zoomed in, unless its logic hears the pointer's drags, and the wheel pans then too.
+  // `vb` is a drawing's space, fitted in its box unless `fill`; a picture has none.
+  // `show(z)` draws it so. Its logic's `on_zoom` hears the part on show, at most once a
+  // frame.
+  function zoomable(el, n, cx, vb, fill, show) {
+    const min = Math.min(Math.max(+n.zoom[0] || 1, 0.1), 1), max = Math.max(+n.zoom[1] || 4, min);
+    const zooms = (cx.state.zooms = cx.state.zooms || {});
+    let z = zooms[n.id];
+    if (!z || z.min !== min || z.max !== max) z = zooms[n.id] = zoomKept({ s: 1, x: 0, y: 0, min, max });
+    const whole = vb || [0, 0, 1, 1];
+    const fitted = vb && !fill ? vb : null;
+    // The box's size the whole takes, and where it starts in it.
+    const area = () => {
+      const r = el.getBoundingClientRect();
+      if (!fitted) return { x: r.left, y: r.top, w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
+      const k = Math.max(Math.min(r.width / Math.max(fitted[2], 1e-6), r.height / Math.max(fitted[3], 1e-6)), 1e-6);
+      const w = fitted[2] * k, h = fitted[3] * k;
+      return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w, h };
+    };
+    const frac = (e) => {
+      const a = area();
+      return [(e.clientX - a.x) / a.w, (e.clientY - a.y) / a.h];
+    };
+    let due = 0;
+    const set = (next) => {
+      z = zooms[n.id] = next;
+      if (vb) el.__weftVb = zoomShown(z, vb);
+      show(z);
+      touch();
+      if (typeof n.on_zoom === "string" && n.on_zoom && !due) {
+        due = requestAnimationFrame(() => {
+          due = 0;
+          const v = zoomShown(z, whole).map(round2);
+          emit(cx, { handler: n.on_zoom }, { x: v[0], y: v[1], w: v[2], h: v[3] }, n.id);
+        });
+      }
+    };
+    if (vb) el.__weftVb = zoomShown(z, vb);
+    show(z);
+    const drags = !!(n.ptr && (n.ptr.down || n.ptr.move || n.ptr.up));
+    // Zoomed in, a finger's drag pans it, not the page.
+    const touch = () => (el.style.touchAction = drags || z.s > 1.001 ? "none" : "pan-y");
+    el.addEventListener("wheel", (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        set(zoomAbout(z, frac(e), Math.exp(e.deltaY * -0.004)));
+      } else if (z.s > 1.001) {
+        e.preventDefault();
+        const a = area();
+        set(zoomKept({ ...z, x: z.x + e.deltaX / a.w / z.s, y: z.y + e.deltaY / a.h / z.s }));
+      }
+    }, { passive: false });
+    el.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      set(z.s > 1.001 ? zoomKept({ ...z, s: 1 }) : zoomAbout(z, frac(e), 2));
+    });
+    // Fingers down on it, for a pinch, and the drag that pans.
+    const down = new Map();
+    let pinch = null;
+    el.addEventListener("pointerdown", (e) => {
+      down.set(e.pointerId, [e.clientX, e.clientY]);
+      if (down.size === 2) {
+        const [a, b] = [...down.values()];
+        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z, at: frac({ clientX: (a[0] + b[0]) / 2, clientY: (a[1] + b[1]) / 2 }) };
+      }
+      if (down.size === 2 || (z.s > 1.001 && !drags)) {
+        e.stopPropagation();
+        el.setPointerCapture(e.pointerId);
+      }
+    });
+    el.addEventListener("pointermove", (e) => {
+      const was = down.get(e.pointerId);
+      if (!was) return;
+      down.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pinch && down.size === 2) {
+        const [a, b] = [...down.values()];
+        set(zoomAbout(pinch.z, pinch.at, (Math.hypot(a[0] - b[0], a[1] - b[1]) || 1) / pinch.d));
+      } else if (down.size === 1 && z.s > 1.001 && !drags) {
+        const a = area();
+        set(zoomKept({ ...z, x: z.x - (e.clientX - was[0]) / a.w / z.s, y: z.y - (e.clientY - was[1]) / a.h / z.s }));
+      }
+    });
+    const up = (e) => {
+      down.delete(e.pointerId);
+      if (down.size < 2) pinch = null;
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    touch();
   }
 
   function icon(n, s, cx) {
@@ -928,6 +1055,14 @@
       // Its groups that moved are gone: each starts again if it comes back.
       if (cx.state.drawn) forgetGroups(cx.state.drawn, n.id, new Set());
       el.appendChild(drawing(n.ops, vb, n.fit === "fill", cx));
+    }
+    // Zoomed, drawn with its viewBox narrowed to the part on show.
+    if (Array.isArray(n.zoom)) {
+      el.style.overflow = "hidden";
+      zoomable(el, n, cx, vb, n.fit === "fill", (z) => {
+        const svg = el.querySelector("svg");
+        if (svg) svg.setAttribute("viewBox", zoomShown(z, vb).join(" "));
+      });
     }
     return el;
   }
@@ -1592,7 +1727,7 @@
       const same = last && last.length === f.ops.length && f.ops.every((o, i) => o.op === last[i].op && apart(o) === apart(last[i]) && (o.op === "path" || o.op === "push" || o.op === "pop" || o === last[i]));
       if (!same) {
         els = [];
-        el.replaceChildren(drawing(f.ops, vb, n.fit === "fill", cx, els));
+        el.replaceChildren(drawing(f.ops, el.__weftVb || vb, n.fit === "fill", cx, els));
       } else {
         f.ops.forEach((o, i) => {
           const e = els[i];
@@ -2722,6 +2857,58 @@
         redraw();
       }
     });
+    // A press picks the bar, slice or point under it; a drag across one that brushes
+    // shows its band, and picks the range it holds once it's let go.
+    if (n.pick || n.brush) {
+      surface.style.cursor = "pointer";
+      const bands = (cx.state.bands = cx.state.bands || {});
+      surface.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const band = { from: chartFrac(n, surface, e)[0], x: e.clientX, moved: false };
+        const move = (m) => {
+          band.moved = band.moved || Math.abs(m.clientX - band.x) > 4;
+          if (band.moved && n.brush) {
+            bands[n.id] = [band.from, chartFrac(n, surface, m)[0]];
+            redraw();
+          }
+        };
+        const up = (u) => {
+          document.removeEventListener("mousemove", move);
+          document.removeEventListener("mouseup", up);
+          const [fx, fy] = chartFrac(n, surface, u);
+          delete bands[n.id];
+          if (band.moved && n.brush) {
+            redraw();
+            const t = bandTips(n, band.from, fx);
+            if (t) chartSend(cx, n, n.brush, { from: n.keys[t[0]], to: n.keys[t[1]] });
+          } else if (n.pick) {
+            const p = pickAt(n, fx, fy);
+            const keys = Array.isArray(n.keys) ? n.keys : [];
+            if (!p || keys[p[0]] === undefined || keys[p[0]] === null) return;
+            const name = p[1] !== null && n.series && n.series[p[1]] ? n.series[p[1]].name : null;
+            if (typeof n.pick.on === "string") chartSend(cx, n, n.pick, { x: keys[p[0]], series: name ?? null });
+            else chartSend(cx, n, n.pick, n.picked === p[0] ? null : keys[p[0]]);
+          }
+        };
+        document.addEventListener("mousemove", move);
+        document.addEventListener("mouseup", up);
+      });
+    }
+    // Zoomed to a brush's range: a quiet Reset at its top right lets it go.
+    if (n.brush && n.range && typeof n.range === "object") {
+      el.style.position = "relative";
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "weft-b";
+      reset.textContent = "Reset";
+      reset.style.cssText = "position:absolute;top:0;right:0;z-index:1;height:24px;padding:0 9px;border-radius:6px;background:var(--raised);color:var(--ink-2);font-size:12px;font-weight:500;line-height:24px";
+      reset.addEventListener("click", (e) => {
+        e.stopPropagation();
+        chartSend(cx, n, n.brush, null);
+      });
+      el.appendChild(reset);
+    }
     cx.after.push(() => {
       redraw();
       if (typeof ResizeObserver === "function") {
@@ -2757,15 +2944,24 @@
     return { x: left, y: top, w: Math.max(1, W - left - 6), h: Math.max(1, H - top - bottom) };
   }
 
-  function hit(ch, surface, e) {
-    const tips = Array.isArray(ch.tips) ? ch.tips : [];
-    if (!tips.length) return null;
+  // Where the event `e` is on a chart drawn in `surface`, as fractions of its plot from
+  // its bottom left, or for a pie from its middle, in its radius.
+  function chartFrac(ch, surface, e) {
     const r = surface.getBoundingClientRect();
     const P = plotBox(ch, r.width, r.height, getComputedStyle(surface).fontFamily);
     const x = e.clientX - r.left, y = e.clientY - r.top;
     if (ch.kind === "pie" || ch.kind === "donut") {
       const rad = Math.max(1, Math.min(P.w, P.h) / 2 - 2);
-      const fx = (x - (P.x + P.w / 2)) / rad, fy = (y - (P.y + P.h / 2)) / rad;
+      return [(x - (P.x + P.w / 2)) / rad, (y - (P.y + P.h / 2)) / rad];
+    }
+    return [(x - P.x) / P.w, 1 - (y - P.y) / P.h];
+  }
+
+  // Which tip is at `(fx, fy)`, as chartFrac gives them.
+  function tipAt(ch, fx, fy) {
+    const tips = Array.isArray(ch.tips) ? ch.tips : [];
+    if (!tips.length) return null;
+    if (ch.kind === "pie" || ch.kind === "donut") {
       const d = Math.hypot(fx, fy);
       if (d > 1 || d < (ch.hole || 0)) return null;
       const turn = (((Math.atan2(fx, -fy) / (2 * Math.PI)) % 1) + 1) % 1;
@@ -2773,7 +2969,6 @@
       const k = sl.findIndex((s) => turn >= s[0] && turn < s[1]);
       return k < 0 ? null : k;
     }
-    const fx = (x - P.x) / P.w, fy = 1 - (y - P.y) / P.h;
     if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
     // Bars across are found by their rows, how far up; the rest by how far across.
     const along = ch.kind === "hbar" ? fy : fx;
@@ -2782,6 +2977,65 @@
       if (t && typeof t.at === "number" && Math.abs(t.at - along) < d) (d = Math.abs(t.at - along)), (best = i);
     });
     return best;
+  }
+
+  function hit(ch, surface, e) {
+    const [fx, fy] = chartFrac(ch, surface, e);
+    return tipAt(ch, fx, fy);
+  }
+
+  // The tip a bar is at: the one nearest its middle along x (for bars across, up).
+  function tipOfBar(ch, q) {
+    const mid = ch.kind === "hbar" ? (q[2] + q[3]) / 2 : (q[0] + q[1]) / 2;
+    let best = null, d = Infinity;
+    (ch.tips || []).forEach((t, i) => {
+      if (t && typeof t.at === "number" && Math.abs(t.at - mid) < d) (d = Math.abs(t.at - mid)), (best = i);
+    });
+    return best;
+  }
+
+  // What a press at `(fx, fy)` picks: [tip, series of the bar under it or the point
+  // nearest it], or null.
+  function pickAt(ch, fx, fy) {
+    if (ch.kind === "pie" || ch.kind === "donut") {
+      const k = tipAt(ch, fx, fy);
+      return k === null ? null : [k, null];
+    }
+    const across = ch.kind === "hbar";
+    const series = Array.isArray(ch.series) ? ch.series : [];
+    for (let si = 0; si < series.length; si++) {
+      for (const q of (series[si] && series[si].bars) || []) {
+        const [along, up] = across ? [fy, fx] : [fx, fy];
+        const [a0, a1, v0, v1] = across ? [q[2], q[3], q[0], q[1]] : [q[0], q[1], q[2], q[3]];
+        if (along >= a0 && along <= a1 && up >= Math.min(v0, v1) - 0.02 && up <= Math.max(v0, v1) + 0.02) {
+          const k = tipOfBar(ch, q);
+          return k === null ? null : [k, si];
+        }
+      }
+    }
+    const k = tipAt(ch, fx, fy);
+    if (k === null || typeof ch.tips[k].at !== "number") return null;
+    const at = ch.tips[k].at;
+    let best = null, d = Infinity;
+    series.forEach((s, i) => {
+      const q = ((s && s.points) || []).find((p) => Math.abs(p[0] - at) < 0.0001);
+      if (q && Math.abs(q[1] - fy) < d) (d = Math.abs(q[1] - fy)), (best = i);
+    });
+    return [k, best];
+  }
+
+  // The first and last tips inside a brush from `a` to `b`, fractions across the plot.
+  function bandTips(ch, a, b) {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const inside = (ch.tips || []).map((t, i) => (t && typeof t.at === "number" && t.at >= lo - 0.0001 && t.at <= hi + 0.0001 ? i : -1)).filter((i) => i >= 0);
+    return inside.length ? [inside[0], inside[inside.length - 1]] : null;
+  }
+
+  // A chart's pick or brush, gone where `to` says: its filter ({filter: "name.field"},
+  // or its own id for its own brush), for the page's view.filter, or its logic's handler.
+  function chartSend(cx, ch, to, value) {
+    if (typeof to.on === "string") emit(cx, { handler: to.on }, value, ch.id);
+    else emit(cx, { filter: typeof to.filter === "string" ? to.filter : ch.id }, value, ch.id);
   }
 
   // A line through points, curved through them when smooth (Catmull-Rom).
@@ -2813,6 +3067,11 @@
     const series = (Array.isArray(ch.series) ? ch.series : []).slice(0, 12);
     const scol = (i) => color(series[i] && series[i].color) || tokenVar(`chart-${(i % 8) + 1}`);
     const hover = ch.id in cx.state.hover ? cx.state.hover[ch.id] : null;
+    // The tip picked, its words in ink, and the rest faded beside it.
+    const picked = Number.isInteger(ch.picked) && Array.isArray(ch.tips) && ch.picked < ch.tips.length ? ch.picked : null;
+    const pickedAt = picked !== null && ch.tips[picked] && typeof ch.tips[picked].at === "number" ? ch.tips[picked].at : null;
+    const lit = (at) => pickedAt !== null && Math.abs(pickedAt - at) < 0.0001;
+    const faded = (on) => (picked !== null && !on ? ";fill-opacity:.28" : "");
     const round = ch.kind === "pie" || ch.kind === "donut";
     const add = (tag, attrs, style) => {
       const e = svgEl(tag, attrs);
@@ -2828,7 +3087,7 @@
     if (!round && ch.kind !== "sparkline") {
       if (ch.grid === "y" || ch.grid === "both") for (const [at] of a.y) add("rect", { x: P.x, y: fy(at), width: P.w, height: 1 }, "fill:var(--line);fill-opacity:.8");
       if (ch.grid === "x" || ch.grid === "both") for (const [at] of a.x) add("rect", { x: fx(at), y: P.y, width: 1, height: P.h }, "fill:var(--line);fill-opacity:.8");
-      if (a.yl) for (const [at, label] of a.y) words(label, P.x - 8, fy(at), "end", "var(--ink-3)");
+      if (a.yl) for (const [at, label] of a.y) words(label, P.x - 8, fy(at), "end", ch.kind === "hbar" && lit(at) ? "var(--ink)" : "var(--ink-3)", ch.kind === "hbar" && lit(at) ? 600 : 400);
       if (a.xl && a.x.length) {
         // Where each tick's words would sit. Every one is drawn where they fit; where they'd run
         // together, every second, third and so on, the fewest skipped that clear each other,
@@ -2847,7 +3106,7 @@
         };
         let shown = null;
         for (let k = 1; !shown && k <= spans.length; k++) shown = pick(k);
-        for (const t of shown || [spans[0]]) words(t.label, fx(t.at), P.y + P.h + 12, t.anchor, "var(--ink-3)");
+        for (const t of shown || [spans[0]]) words(t.label, fx(t.at), P.y + P.h + 12, t.anchor, ch.kind !== "hbar" && lit(t.at) ? "var(--ink)" : "var(--ink-3)", ch.kind !== "hbar" && lit(t.at) ? 600 : 400);
       }
     }
     series.forEach((s, i) => {
@@ -2873,14 +3132,14 @@
           if (ch.kind === "hbar") {
             // A bar across, its right end rounded.
             const rr = Math.max(0, Math.min(h / 4, 3, w));
-            add("path", { d: `M${l} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot - rr}Q${l + w} ${bot} ${l + w - rr} ${bot}L${l} ${bot}Z` }, `fill:${c}`);
+            add("path", { d: `M${l} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot - rr}Q${l + w} ${bot} ${l + w - rr} ${bot}L${l} ${bot}Z` }, `fill:${c}${faded(tipOfBar(ch, q) === picked)}`);
             continue;
           }
           const rr = Math.max(0, Math.min((r - l) / 4, 3, h));
-          add("path", { d: `M${l} ${bot}L${l} ${top + rr}Q${l} ${top} ${l + rr} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot}Z` }, `fill:${c}`);
+          add("path", { d: `M${l} ${bot}L${l} ${top + rr}Q${l} ${top} ${l + rr} ${top}L${l + w - rr} ${top}Q${l + w} ${top} ${l + w} ${top + rr}L${l + w} ${bot}Z` }, `fill:${c}${faded(tipOfBar(ch, q) === picked)}`);
         }
       } else if (s.mark === "dot") {
-        for (const q of rows("points")) add("circle", { cx: fx(+q[0] || 0), cy: fy(+q[1] || 0), r: q[2] > 0 ? q[2] : 3.5 }, `fill:${c};fill-opacity:.85`);
+        for (const q of rows("points")) add("circle", { cx: fx(+q[0] || 0), cy: fy(+q[1] || 0), r: q[2] > 0 ? q[2] : 3.5 }, `fill:${c};fill-opacity:${picked !== null && !lit(+q[0]) ? 0.24 : 0.85}`);
       } else if (s.mark === "slices") {
         const cxp = P.x + P.w / 2, cyp = P.y + P.h / 2;
         const r = Math.max(1, Math.min(P.w, P.h) / 2 - 2);
@@ -2890,7 +3149,7 @@
         rows("slices").forEach((sl, k) => {
           const from = +sl[0] || 0, to = Math.min(+sl[1] || 0, from + 0.99999);
           if (to <= from) return;
-          const ro = r + (hover === k ? 3 : 0);
+          const ro = r + (hover === k || picked === k ? 3 : 0);
           const big = to - from > 0.5 ? 1 : 0;
           const [ax, ay] = pt(ro, from), [bx, by] = pt(ro, to);
           let d = `M${ax} ${ay}A${ro} ${ro} 0 ${big} 1 ${bx} ${by}`;
@@ -2898,7 +3157,7 @@
             const [cx2, cy2] = pt(r * hole, to), [dx, dy] = pt(r * hole, from);
             d += `L${cx2} ${cy2}A${r * hole} ${r * hole} 0 ${big} 0 ${dx} ${dy}Z`;
           } else d += `L${cxp} ${cyp}Z`;
-          add("path", { d }, `fill:${color(colors[k]) || scol(k)}`);
+          add("path", { d }, `fill:${color(colors[k]) || scol(k)}${faded(picked === k)}`);
         });
         rows("slices").forEach((sl) => {
           const [ax, ay] = pt(r * hole, +sl[0] || 0), [bx, by] = pt(r + 3, +sl[0] || 0);
@@ -2915,6 +3174,33 @@
       }
     });
     const across = ch.kind === "hbar";
+    // The point picked on a line: a line down at its x, and each line's point there.
+    if (pickedAt !== null && !round && !across && series.some((s) => s && (s.mark === "line" || s.mark === "area"))) {
+      add("rect", { x: fx(pickedAt), y: P.y, width: 1, height: P.h }, "fill:var(--ink-3);fill-opacity:.6");
+      series.forEach((s, i) => {
+        if (!s || (s.mark !== "line" && s.mark !== "area")) return;
+        const q = (Array.isArray(s.points) ? s.points : []).find((p) => Array.isArray(p) && Math.abs(p[0] - pickedAt) < 0.0001);
+        if (q) add("circle", { cx: fx(q[0]), cy: fy(q[1]), r: 4 }, `fill:${scol(i)};stroke:var(--bg);stroke-width:2`);
+      });
+    }
+    // A brush being dragged: a band across the plot, and the tips it holds, first and
+    // last, in a box at its top.
+    const band = cx.state.bands && cx.state.bands[ch.id];
+    if (band && !round) {
+      const l = fx(Math.min(Math.max(Math.min(band[0], band[1]), 0), 1)), r = fx(Math.min(Math.max(Math.max(band[0], band[1]), 0), 1));
+      add("rect", { x: l, y: P.y, width: Math.max(1, r - l), height: P.h }, "fill:var(--ink);fill-opacity:.07");
+      add("rect", { x: l, y: P.y, width: 1, height: P.h }, "fill:var(--ink-3)");
+      add("rect", { x: r, y: P.y, width: 1, height: P.h }, "fill:var(--ink-3)");
+      const t = bandTips(ch, band[0], band[1]);
+      if (t) {
+        const label = t[0] === t[1] ? ch.tips[t[0]].title : `${ch.tips[t[0]].title} – ${ch.tips[t[1]].title}`;
+        const bw = textWidth(label, 12, family, 600) + 20;
+        const mid = Math.min(Math.max((l + r) / 2, bw / 2), W - bw / 2);
+        add("rect", { x: mid - bw / 2 + 0.5, y: P.y + 4.5, width: bw - 1, height: 25, rx: 8 }, "fill:var(--raised);stroke:var(--line);stroke-width:1");
+        const e = add("text", { x: mid, y: P.y + 17, "text-anchor": "middle", "dominant-baseline": "central" }, "font-size:12px;font-weight:600;fill:var(--ink)");
+        e.textContent = label;
+      }
+    }
     if (ch.goal && typeof ch.goal.at === "number") {
       if (across) {
         // Down a chart of bars across, its words at the top, on the side with room.
@@ -3976,7 +4262,8 @@
     const r = el.getBoundingClientRect();
     let x = e.clientX - r.left, y = e.clientY - r.top;
     if (n.t === "draw" && Array.isArray(n.vb) && n.vb.length === 4) {
-      const [vx, vy, vw, vh] = n.vb.map(Number);
+      // Zoomed, in the part of its drawing on show.
+      const [vx, vy, vw, vh] = (Array.isArray(el.__weftVb) ? el.__weftVb : n.vb).map(Number);
       const w = Math.max(r.width, 1e-6), h = Math.max(r.height, 1e-6);
       if (n.fit === "fill") {
         x = vx + (x / w) * vw;
