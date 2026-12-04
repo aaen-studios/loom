@@ -61,6 +61,8 @@ mod t3_view;
 #[path = "emoji_ui.rs"]
 mod emoji_ui;
 use emoji_ui::{Greeting, RowKey};
+#[path = "bug_view.rs"]
+mod bug_view;
 #[path = "computer_ui.rs"]
 mod computer_ui;
 #[path = "draft_view.rs"]
@@ -21058,6 +21060,24 @@ ACTA_KEY=secret:ACTA_KEY",
                 .into_any_element(),
             );
         }
+        // Whether agents offer to report a bug they find in loom itself.
+        let report_bugs = d.report_bugs;
+        let report = self
+            .switch("default-report-bugs", report_bugs)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let f = this.model.set_report_bugs_default(!report_bugs);
+                this.send(f);
+                cx.notify();
+            }));
+        way_rows.push(
+            self.row(
+                None,
+                "Offer to report loom bugs",
+                None,
+                Some(report.into_any_element()),
+            )
+            .into_any_element(),
+        );
         let ways = self.group(Some("How they work"), way_rows);
         let instructions = self.group(
             Some("Instructions"),
@@ -26212,6 +26232,7 @@ fn card_view(
         }
         CardBody::Form { .. } => form_card(p, card, key, tint, show, secrets, this),
         CardBody::Draft(_) => draft_view::card(p, card, key, scale, this),
+        CardBody::LoomBug(_) => bug_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
         CardBody::RunFailed(f) => run_failed_view::card(p, &card.title, f, scale, this),
         CardBody::Routine(c) => routine_card_view::card(p, card, c, key, tint, scale, this),
@@ -28103,6 +28124,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::Routine(_)
         | CardBody::ShopInstall(_)
         | CardBody::ShopPublish(_)
+        | CardBody::LoomBug(_)
         | CardBody::Form { .. } => {}
     }
     // A table has columns to fit, and takes the reply's room.
@@ -33665,6 +33687,8 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     // The newest Weft its views are drawn in (docs/weft.md, "Weft"), which the core tells the
     // instance, so a view comes as itself rather than its picture.
     config["weft"] = crate::weft::VERSION.into();
+    // The app's own version, which the core says in its hello, for bug reports.
+    config["app"] = crate::VERSION.into();
     if !dir.is_empty() {
         config["update"] = "".into();
         if let Some(server) = server {

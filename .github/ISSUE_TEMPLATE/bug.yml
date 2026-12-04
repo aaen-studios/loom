@@ -37,6 +37,7 @@ body:
       options:
         - Windows app
         - Mac app
+        - Linux app
         - iPhone app
         - Server on Linux
         - Server in Docker

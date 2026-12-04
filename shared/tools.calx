@@ -145,6 +145,10 @@ pub fn all() -> List<Json> {
         tool("t3_answer", "Answers a T3 Code thread that waits on your person: its question, with one of its choices, or its approval, accept or decline, as their T3 server takes it. Its card in the chat shows what it waits on. Use T3's own tools (t3_thread_launch, t3_thread_send) to start a thread or send it work; this is for what T3's tools can't answer, approvals, and for questions on a card. The result says whether T3 took it, or that your person approves in T3 itself.", object(Obj.new().j("thread", text_arg("The thread's id, its threadId.")).j("answer", text_arg("For a question: the choice, as the card or t3_pending_request gives it.")).j("decision", text_arg("For an approval: accept or decline.")).j("request", text_arg("The request's id, when you know it. The one the card shows if left out.")), ["thread"])),
         tool("list_commands", "loom's commands, which run_command runs. With no name or filter, every command's name. With name, that command's args, what it does, and whether it runs at once or asks your person first; with filter, the commands whose name, args or what they do have those words, the same way.", object(Obj.new().j("name", text_arg("A command's name, such as routine.put.")).j("filter", text_arg("Words to find commands by, such as \"routine webhook\".")), List<str>())),
         tool("run_command", "Runs one of loom's commands, as your person's app does, with their rights: almost anything the app can do, such as conversations, agents, routines, tasks, skills, plugins, MCP servers, agent programs, people, invites and devices. list_commands gives their names and args. Reading and everyday changes run at once. What deletes, removes, installs, reaches outside, gives an agent more, or moves the instance asks your person first, every time; their password, their account and their secrets' values stay theirs.", object(Obj.new().j("name", text_arg("The command, such as conversation.create.")).j("args", Obj.new().s("type", String("object")).s("description", String("Its args, by name, as list_commands gives them.")).done()), ["name"])),
+        hinted(tool("loom_status", "Loom's own state, for when loom itself seems to misbehave: the server's loom version and platform, your person's devices with their apps' versions, whether each is online and when it was last, your program, model and permission mode, the secrets you may use by name (never a value), your MCP servers and how each stands (connected, failing and why, needs a sign-in, or untested), and your person's routines with how their last runs went. It only reads.", object(Obj.new(), List<str>())), true),
+        hinted(tool("recent_problems", "Your person's recent failures in loom, newest first: actions that failed or were refused, turns that failed or hit a limit, routine runs that failed, and Code Mode calls that failed, each with when, which agent and why. Secrets are hidden, and no messages are in it. For when loom itself seems to misbehave, before you report it.", object(Obj.new().j("hours", Obj.new().s("type", String("integer")).s("description", String("How far back to look, 1 to 168 hours. 24 if left out.")).done()).j("most", Obj.new().s("type", String("integer")).s("description", String("How many to give, 1 to 50. 20 if left out.")).done()), List<str>())), true),
+        outward(tool("find_loom_issues", "Searches loom's own issues on GitHub (aaen-studios/loom) for words: the open ones and those closed in the last 180 days, each with its number, title, state and page, and the day a closed one closed, which can mean a newer loom fixed it. Look here before you offer a report with report_loom_bug.", object(Obj.new().j("query", text_arg("The words to find, such as steps template long meta.")), ["query"]))),
+        tool("report_loom_bug", "Offers your person a report of a bug in loom itself, on a card at the end of your reply: they read it, edit it and file it on GitHub from their own account, or say not now. Nothing is sent unless they do. Only for a bug you're fairly sure is loom's, not in their code or another service. Look for it first with find_loom_issues, and gather loom_status and recent_problems. Never put in secrets, tokens, private messages or personal data. Never for a security problem, which is reported privately.", object(Obj.new().j("title", text_arg("What goes wrong, in a short line, such as Steps template: a long meta squeezes the title.")).j("body", text_arg("The report, in Markdown: what happens, then ## Steps (how to make it happen), ## Expected, and what loom_status and recent_problems showed that bears on it. Loom adds its version and platform.")).j("similar", Obj.new().s("type", String("integer")).s("description", String("The number of an issue find_loom_issues found that looks like the same bug: the card offers to add to it instead.")).done()).j("similar_title", text_arg("That issue's title.")), ["title", "body"])),
         tool("move_instance", "Moves this whole instance to a new place: a server or a computer where loom receive is running, which printed a move code. Everything goes, and your person's apps follow. Your person is asked first, and only the instance's owner can move it.", object(Obj.new().j("to", text_arg("The new place's address, starting with https:// or http://.")).j("code", text_arg("The move code loom receive printed there, starting loom-move-.")), ["to", "code"])),
     ]
 }
@@ -395,6 +399,35 @@ fn hinted(t: Json, read_only: bool) -> Json {
     return o.j("annotations", hints).done()
 }
 
+// The same for a tool that only reads, but reads from outside loom, as
+// find_loom_issues reads GitHub.
+fn outward(t: Json) -> Json {
+    let hints = Obj.new().b("readOnlyHint", true).b("destructiveHint", false).b("idempotentHint", true).b("openWorldHint", true).done()
+    var o = Obj.new()
+    if let Json.Object(m) = t {
+        o.m = m.copy()
+    }
+    return o.j("annotations", hints).done()
+}
+
+@test
+fn loom_looks_at_itself_with_tools_that_only_read() {
+    var seen = 0
+    for t in all() {
+        let name = str_at(t.copy(), "name") ?? String()
+        if name == "loom_status" or name == "recent_problems" or name == "find_loom_issues" {
+            seen += 1
+            assert(at(at(t.copy(), "annotations"), "readOnlyHint") == Json.Bool(true), name)
+            assert((at(at(t.copy(), "annotations"), "openWorldHint") == Json.Bool(true)) == (name == "find_loom_issues"), name)
+        }
+        if name == "report_loom_bug" {
+            seen += 1
+            assert("{at(at(t, "inputSchema"), "required")}" == #"["title","body"]"#)
+        }
+    }
+    assert(seen == 4)
+}
+
 @test
 fn code_mode_has_two_tools() {
     let tools = code_tools()
@@ -421,7 +454,7 @@ fn code_mode_keeps_the_app_tools_direct() {
 @test
 fn every_tool_has_a_schema() {
     let tools = all()
-    assert(tools.len() == 79)
+    assert(tools.len() == 83)
     for t in tools {
         assert("{t}".contains("\"inputSchema\":\{\"type\":\"object\""))
     }

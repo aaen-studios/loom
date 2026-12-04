@@ -206,6 +206,7 @@ pub struct Conn {
     pub updater: Updater?    // looks for new releases of the app; none in tests and dev builds
     pub tz: String?          // the system's time zone, an IANA name, as the app found it
     pub locale: String?      // the language the person writes in, BCP 47, as the app found it
+    pub app: String?         // the app's own version, such as 0.7.0, which hello says
     pub weft: i64            // the newest Weft its app draws views in, which hello says; 0 for an app that draws none
     pub wakers_to: Sender<Waker>?    // where the loop's Waker goes, for the app's sends to wake it
     net: Net?             // what the loop waits on, once the app has its Waker
@@ -295,6 +296,7 @@ impl Conn {
             updater: none,
             tz: none,
             locale: none,
+            app: none,
             weft: 0,
             wakers_to: none,
             net: none,
@@ -601,7 +603,7 @@ impl Conn {
         // A connection that died without a close, as a sleeping laptop's does, ends
         // after 45 s with nothing from the instance, and the core reconnects.
         let ws = open(url, ping_interval_ms: APP_QUIET_MS, ping_timeout_ms: APP_WAIT_MS)
-        var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).maybe("locale", self.locale.copy()).done())
+        var said = Obj.new().s("t", String("hello")).s("token", token).j("versions", versions()).i("after", after).j("device", Obj.new().b("active", self.active).s("front", self.front.copy()).maybe("tz", self.tz.copy()).maybe("locale", self.locale.copy()).maybe("app", self.app.copy()).done())
         // It passes view.frame on to the app, which applies it (protocol.md, "Views").
         if self.weft > 0 { said = said.i("weft", self.weft).b("view_frames", true) }
         let hello = said.done()

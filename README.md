@@ -85,12 +85,13 @@ Releases are signed. The apps check for one while they're open, and one click up
 - [In the chat](site/docs/chat.md), [Settings](site/docs/settings.md) and [the agent's browser](site/docs/browser.md).
 - [Secrets](site/docs/secrets.md) and [permissions, rules and sandboxes](site/docs/permissions.md).
 - [This PC and your servers](site/docs/devices.md): letting agents run commands on your machines.
+- [Reporting a bug](site/docs/reporting-bugs.md): what to put in, what to leave out, and the report an agent drafts.
 - [Weft](docs/weft-spec.md): the language views are written in.
 
 ## Questions, bugs and ideas
 
 - Questions: [Discussions](https://github.com/aaen-studios/loom/discussions).
-- Bugs and ideas: [Issues](https://github.com/aaen-studios/loom/issues/new/choose).
+- Bugs and ideas: [Issues](https://github.com/aaen-studios/loom/issues/new/choose). [Reporting a bug](site/docs/reporting-bugs.md) says what to put in.
 - Security problems: report them privately, as [SECURITY.md](SECURITY.md) says.
 
 ## Contributing

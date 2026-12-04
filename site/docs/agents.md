@@ -48,6 +48,7 @@ The **Defaults** page, under Agents in Settings, sets what every agent of yours 
 - **Backup program**: what takes a turn over when an agent's own program runs out of usage or doesn't start ([In the chat](chat.md#a-backup-program)).
 - **Permission**: Asks first, Asks when it's risky, or Doesn't ask, for agents without a mode of their own. It's Asks first until you change it.
 - **A message while it answers**: waits its turn, or steers at once.
+- **Offer to report loom bugs**: whether agents offer a report when they hit a bug in loom itself ([Reporting a bug](reporting-bugs.md)). On until you turn it off.
 - **Model and effort** for each program, for agents that don't pick their own. A program's models show here once an agent on it has started.
 - **Group chats**: the program that picks who answers in a group chat, Claude unless you pick another, and its model, Claude Haiku 5.5 to begin with ([In the chat](chat.md#group-chats)).
 - **Instructions**: what every agent follows, told to each beside About you, under their own heading. Choose **Save** to keep them.

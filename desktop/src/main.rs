@@ -513,7 +513,9 @@ gpui_kit::assets::icon_assets!(
         // A video's full screen (weft/draw/players.rs).
         Fullscreen,
         // A view's colour, picked from the screen (weft/draw/colour.rs).
-        Pipette
+        Pipette,
+        // A bug in loom an agent offers to report (bug_view.rs).
+        Bug
     ]
 );
 

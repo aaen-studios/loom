@@ -31,6 +31,9 @@ module server.defaults
 //   message"), for an agent with no `suggest` of its own; off at first, since a
 //   suggestion is a model call over the whole context (it more than doubles a short
 //   turn's tokens).
+// - `report_bugs`: whether agents offer to report a bug they hit in loom itself, on
+//   a card the person files on GitHub (docs/agents-that-do-things.md, "Diagnosis and bug reports"); on
+//   until the person says Don't ask again on one, or turns it off in Settings.
 //
 // The instance does the rest, with the store. What's here only reads and
 // checks JSON.
@@ -48,11 +51,11 @@ pub const WORKER_BUDGET: i64 = 1000000
 pub const WORKER_BUDGET_LEAST: i64 = 10000
 pub const WORKER_BUDGET_MOST: i64 = 1000000000
 
-const FIELDS: str = "brain backup config permission instructions busy workers worker_budget router_brain router_model computer_system new_topic suggest"
+const FIELDS: str = "brain backup config permission instructions busy workers worker_budget router_brain router_model computer_system new_topic suggest report_bugs"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).b("report_bugs", true).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -182,6 +185,11 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         let on = if v == Json.Null { false } else if let b = v.as_bool() { b } else { fail "suggest is true or false." }
         o.m.insert(String("suggest"), Json.Bool(on))
     }
+    if has(args.copy(), "report_bugs") {
+        let v = at(args.copy(), "report_bugs")
+        let on = if v == Json.Null { true } else if let b = v.as_bool() { b } else { fail "report_bugs is true or false." }
+        o.m.insert(String("report_bugs"), Json.Bool(on))
+    }
     if has(args.copy(), "config") {
         let changes = at(args.copy(), "config")
         var config = LinkedMap<String, Json>()
@@ -283,6 +291,12 @@ pub fn budget_of(agent: Json, defaults: Json) -> i64 {
         if let n = budget_given(mine, WORKER_BUDGET) { return n }
     }
     return budget_given(at(defaults, "worker_budget"), WORKER_BUDGET) ?? WORKER_BUDGET
+}
+
+// Whether agents offer to report a bug in loom, as the person's defaults say:
+// they do until the person says not to.
+pub fn reports_bugs(defaults: Json) -> bool {
+    return bool_at(defaults, "report_bugs") ?? true
 }
 
 // Whether the agent's program suggests the person's next message: its own
@@ -467,4 +481,13 @@ fn the_router_runs_on_haiku_until_the_person_picks() {
     assert(str_at(d.copy(), "router_brain") == some(String("codex")) and str_at(d.copy(), "router_model") == some(String("gpt-5-mini")))
     let back = apply(d, Obj.new().j("router_brain", Json.Null).j("router_model", Json.Null).done())!
     assert(str_at(back.copy(), "router_brain") == some(String()) and str_at(back, "router_model") == some(String("haiku")))
+}
+
+@test
+fn offering_bug_reports_is_on_until_turned_off() {
+    assert(reports_bugs(blank()) and reports_bugs(Obj.new().done()))
+    let off = apply(blank(), Obj.new().b("report_bugs", false).done())!
+    assert(not reports_bugs(off.copy()) and not reports_bugs(filled(off.copy())))
+    assert(reports_bugs(apply(off, Obj.new().j("report_bugs", Json.Null).done())!))
+    assert(refused(Obj.new().s("report_bugs", String("no")).done()))
 }

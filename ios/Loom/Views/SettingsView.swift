@@ -163,6 +163,9 @@ struct SettingsView: View {
                         Toggle(isOn: Binding(get: { model.suggestDefault }, set: { session.send(model.setSuggestDefault($0)) })) {
                             Text("Suggest my next message").font(Fonts.body).foregroundStyle(P.ink)
                         }
+                        Toggle(isOn: Binding(get: { model.reportBugsDefault }, set: { session.send(model.setReportBugsDefault($0)) })) {
+                            Text("Offer to report loom bugs").font(Fonts.body).foregroundStyle(P.ink)
+                        }
                         NavigationLink {
                             EmojiSettingsView()
                         } label: {

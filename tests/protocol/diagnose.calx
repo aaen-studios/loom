@@ -1,0 +1,188 @@
+module tests.protocol.diagnose
+
+// Loom looking at itself (docs/agents-that-do-things.md, "Diagnosis and bug reports"). An agent's
+// session is told once how to report a bug in loom. loom_status says loom's
+// version, the person's devices and the agent's permission mode, with its
+// person's secrets by name and never a value. recent_problems lists a turn that
+// failed, with a secret in its error hidden. find_loom_issues searches loom's
+// issues on GitHub (tests/fake_outside), leaving out pull requests and issues
+// closed long ago. report_loom_bug puts a `loom_bug` card at the end of the
+// reply, and the same title again in the session is refused. Done keeps the
+// person's edits, Report on GitHub gives the new-issue page's address with the
+// edited title, and a card answered once isn't answered again. Don't ask again
+// turns offers off: the next report is refused, and a new session isn't told.
+// An agent can't answer a card itself.
+//
+//     calx tests/protocol/diagnose.calx
+import std.json.{Json}
+import std.process.{exit}
+import std.url.{encode}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check, fake_outside}
+
+// A key the person keeps, which no answer may show.
+const KEY: str = "ghp_dIaGnOsEkEy0123456789"
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// The loom_bug card a reply ends with, or null.
+fn bug_in(message: Json) -> Json {
+    var found = Json.Null
+    if let Json.Array(blocks) = at(message, "blocks") {
+        for b in blocks {
+            let c = at(b, "card")
+            if str_at(c.copy(), "type") == some(String("loom_bug")) { found = c }
+        }
+    }
+    return found
+}
+
+// The card `id` once a message.updated has it in `state`.
+fn updated(app: mut Session, mark: usize, id: String, state: str) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let c = bug_in(at(f, "message"))
+            if str_at(c.copy(), "id") == some(id.copy()) and str_at(c.copy(), "state") == some(String(state)) { return c }
+        }
+        _ = try app.until("event", "message.updated")
+    }
+}
+
+fn answer(app: mut Session, q: str, message: String, card: String, what: str, extra: own Obj) -> Json ! Error {
+    return try app.cmd(q, "bug.answer", extra.s("message", message).s("card", card).s("answer", String(what)).done())
+}
+
+fn report(title: str, body: str, similar: i64) -> String {
+    var o = Obj.new().s("title", String(title)).s("body", String(body))
+    if similar > 0 { o = o.i("similar", similar).s("similar_title", String("Steps template: a long meta squeezes the title")) }
+    return "/mcp report_loom_bug {o.done()}"
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let put = try app.cmd("q_3", "secret.put", Obj.new().s("name", String("GITHUB_TOKEN")).s("kind", String("key")).s("value", String(KEY)).done())
+    try check(bool_at(put, "ok") == some(true), "the person keeps a key")
+
+    // Told once a session how to report a bug in loom.
+    let told = reply_text(try say(mut app, chat.copy(), "m_1", String("/context")))
+    try check(told.contains("find_loom_issues") and told.contains("report_loom_bug") and told.contains("security/advisories/new"), "a session is told how to report a bug in loom")
+    let again = reply_text(try say(mut app, chat.copy(), "m_2", String("/context")))
+    try check(not again.contains("report_loom_bug"), "once")
+
+    // A turn that fails, with the key in what the program said.
+    let failed = try say(mut app, chat.copy(), "m_3", "/fail the API refused {KEY}")
+    try check("{failed}".contains("run_failed"), "a turn fails")
+
+    // loom_status: loom's version, the devices, the agent's mode, secrets by name.
+    let status = reply_text(try say(mut app, chat.copy(), "m_4", String("/mcp loom_status")))
+    try check(status.starts_with("loom_status: ") and status.contains("\"version\":\"") and status.contains("\"platform\":\""), "loom_status says loom's version and platform")
+    try check(status.contains("\"devices\":[\{\"name\":") and status.contains("\"online\":true"), "and the person's devices, online or not")
+    try check(status.contains("\"permission\":\"auto\"") and status.contains("\"program\":"), "and the agent's program and permission mode")
+    try check(status.contains("GITHUB_TOKEN") and not status.contains(KEY), "and its person's secrets by name, never a value")
+
+    // recent_problems: the failed turn, the key hidden.
+    let problems = reply_text(try say(mut app, chat.copy(), "m_5", String(#"/mcp recent_problems {"hours": 2}"#)))
+    try check(problems.contains("\"kind\":\"turn\"") and problems.contains("\"status\":\"failed\"") and problems.contains("\"agent\":\"Main\""), "recent_problems lists the failed turn, by its agent's name")
+    try check(not problems.contains(KEY) and not problems.contains("dIaGnOsE"), "with the key hidden")
+
+    // find_loom_issues: loom's issues, open and recently closed, no pull requests.
+    let found = reply_text(try say(mut app, chat.copy(), "m_6", String(#"/mcp find_loom_issues {"query": "steps template repo:other/repo"}"#)))
+    try check(found.contains("\"number\":588") and found.contains("\"state\":\"open\"") and found.contains("https://github.com/aaen-studios/loom/issues/588"), "find_loom_issues finds an open issue in loom's repository")
+    try check(not found.contains("\"number\":590") and not found.contains("\"number\":12,"), "but no pull request, nor an issue closed long ago")
+    let nothing = reply_text(try say(mut app, chat.copy(), "m_7", String(#"/mcp find_loom_issues {"query": "weather"}"#)))
+    try check(nothing.contains("\"issues\":[]") and nothing.contains("No open issue"), "and says so when nothing matches")
+
+    // report_loom_bug: a card at the end of the reply.
+    let reported = try say(mut app, chat.copy(), "m_8", report("Steps template: a long meta squeezes the title", "A long meta crushes the title.\n\n## Steps\nShow a Steps view with a long meta.\n\n## Expected\nThe title wraps.", 588))
+    let card = bug_in(reported.copy())
+    let message = str_at(reported.copy(), "id") ?? String()
+    let id = str_at(card.copy(), "id") ?? String()
+    try check(str_at(card.copy(), "state") == some(String("draft")) and str_at(card.copy(), "repo") == some(String("aaen-studios/loom")) and (str_at(card.copy(), "version") ?? String()).len() > 0 and (str_at(card.copy(), "where") ?? String()).len() > 0, "report_loom_bug puts a card in the reply, with loom's version and where")
+    try check(int_at(at(card.copy(), "similar"), "number") == some(588) and str_at(at(card.copy(), "similar"), "url") == some(String("https://github.com/aaen-studios/loom/issues/588")), "and the similar issue")
+    try check(reply_text(reported).contains("nothing has been sent"), "and the agent hears nothing was sent")
+    let twice = reply_text(try say(mut app, chat.copy(), "m_9", report("steps template:  a long META squeezes the title", "Again.", 0)))
+    try check(twice.contains("report_loom_bug failed") and twice.contains("already"), "the same report again in the session is refused")
+
+    // The agent can't answer it itself.
+    let itself = reply_text(try say(mut app, chat.copy(), "m_10", "/mcp run_command {Obj.new().s("name", String("bug.answer")).j("args", Obj.new().s("message", message.copy()).s("card", id.copy()).s("answer", String("report")).done()).done()}"))
+    try check(itself.contains("run_command failed") and itself.contains("Only your person"), "an agent can't answer the card")
+
+    // Done keeps the edits.
+    var mark = app.frames.len()
+    let kept = try answer(mut app, "q_4", message.copy(), id.copy(), "keep", Obj.new().s("title", String("Steps: a long meta squeezes the title")).s("body", "A long meta crushes the title. {KEY}\n\n## Steps\nShow it."))
+    let after_keep = at(at(kept, "value"), "card")
+    try check(str_at(after_keep.copy(), "title") == some(String("Steps: a long meta squeezes the title")) and str_at(after_keep.copy(), "state") == some(String("draft")), "Done keeps the person's edits")
+    try check(not "{after_keep}".contains(KEY), "with a key of theirs hidden")
+    let shown = try updated(mut app, mark, id.copy(), "draft")
+    try check(str_at(shown, "title") == some(String("Steps: a long meta squeezes the title")), "and every device is told")
+
+    // Report on GitHub: the new-issue page with the edited title.
+    mark = app.frames.len()
+    let opened = at(try answer(mut app, "q_5", message.copy(), id.copy(), "report", Obj.new()), "value")
+    let link = str_at(opened.copy(), "link") ?? String()
+    try check(link.starts_with("https://github.com/aaen-studios/loom/issues/new?template=bug.yml&title={encode("Steps: a long meta squeezes the title", safe: "")}"), "Report on GitHub gives GitHub's new-issue page with the edited title")
+    try check(link.contains("&what=") and link.contains("&steps=Show%20it.") and link.contains("&version="), "with the form's fields filled in")
+    _ = try updated(mut app, mark, id.copy(), "reported")
+    let twice_answered = try answer(mut app, "q_6", message.copy(), id.copy(), "report", Obj.new())
+    try check(str_at(at(twice_answered, "error"), "code") == some(String("not_now")), "a card answered once isn't answered again")
+
+    // Don't ask again: offers stop.
+    let second = try say(mut app, chat.copy(), "m_11", report("Routines: a paused one still runs", "It ran.", 0))
+    let never = try answer(mut app, "q_7", str_at(second.copy(), "id") ?? String(), str_at(bug_in(second), "id") ?? String(), "never", Obj.new())
+    try check(str_at(at(at(never, "value"), "card"), "state") == some(String("never")), "Don't ask again closes the card")
+    let defaults = at(at(try app.cmd("q_8", "defaults.get", Obj.new().done()), "value"), "defaults")
+    try check(bool_at(defaults, "report_bugs") == some(false), "and turns offers off in the person's defaults")
+    let refused = reply_text(try say(mut app, chat.copy(), "m_12", report("Another one", "Body.", 0)))
+    try check(refused.contains("report_loom_bug failed") and refused.contains("turned off offers"), "the next report is refused")
+    let fresh = try app.cmd("q_9", "conversation.create", Obj.new().s("agent", agent).done())
+    let other = str_at(at(fresh, "value"), "conversation") ?? String()
+    let untold = reply_text(try say(mut app, other, "m_13", String("/context")))
+    try check(not untold.contains("report_loom_bug"), "and a new session isn't told how to report")
+    app.close()
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try fake_outside()
+    var fake_server = fake_child
+    let inst = match Instance.start_with([String("--test-outside"), fake.copy()]) {
+        ok(x) => x,
+        err(e) => {
+            fake_server.kill()
+            _ = fake_server.wait()
+            fail "{e}"
+        },
+    }
+    var failure: String? = none
+    match run(inst.copy()) {
+        ok => {},
+        err(e) => failure = some("{e}"),
+    }
+    inst.stop()
+    fake_server.kill()
+    _ = fake_server.wait()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ndiagnose: all good")
+}
