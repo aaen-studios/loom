@@ -130,10 +130,11 @@ jobs:
 
   # The Linux app, for x86_64: loom-linux-x86_64.AppImage, which people download and the
   # app updates itself from, and loom-linux-x86_64.tar.gz (scripts/linux.calx). Built on
-  # the oldest Ubuntu GitHub has, so the glibc it needs is old, and started under Xvfb
-  # and weston before it goes in the release (tests/setup/linux.calx).
+  # Ubuntu 24.04, whose PipeWire the screenshots' bindings (xcap) need, so it runs where
+  # glibc is 2.39 or newer, and started under Xvfb and sway before it goes in the
+  # release (tests/setup/linux.calx).
   desktop-linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 

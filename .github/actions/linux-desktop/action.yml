@@ -3,7 +3,7 @@ description: >
   What building, packing and starting the Linux app needs on Ubuntu: the headers GPUI
   and the app's crates build against (xkbcommon, Wayland, X11 and xcb, fontconfig and
   FreeType, Vulkan, ALSA, PipeWire, GBM), clang for their bindings, patchelf for the
-  AppImage (scripts/linux.calx), and Xvfb, weston, ImageMagick, x11-utils and Mesa's
+  AppImage (scripts/linux.calx), and Xvfb, sway, ImageMagick, x11-utils and Mesa's
   software Vulkan to start it with no screen (tests/setup/linux.calx).
 
 runs:
@@ -18,4 +18,4 @@ runs:
           libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxrandr-dev libxi-dev \
           libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libssl-dev libdbus-1-dev \
           libpipewire-0.3-dev libspa-0.2-dev libgbm-dev libegl-dev libdrm-dev \
-          patchelf xvfb weston imagemagick x11-utils mesa-vulkan-drivers libvulkan1
+          patchelf xvfb sway imagemagick x11-utils mesa-vulkan-drivers libvulkan1
