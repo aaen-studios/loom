@@ -31,6 +31,7 @@ pub mod routine_card;
 pub mod routine_off;
 pub mod run_failed;
 pub mod spool_card;
+pub mod star;
 pub mod t3;
 pub mod vault;
 pub mod voice;
@@ -7891,6 +7892,9 @@ pub struct Model {
     pub adding: Option<(String, i64)>,
     /// What's new: the releases the person hasn't seen, and the popup (model/whatsnew.rs).
     pub whatsnew: whatsnew::WhatsNew,
+    /// The star card: whether the instance says it may come up, and whether it's up here
+    /// (model/star.rs).
+    pub star: star::Star,
     /// While it waits: the apps signed in to the account that can say yes, the one that
     /// made the code first, each with its name and whether it's connected now.
     pub ask_on: Vec<(String, bool)>,
@@ -9308,11 +9312,14 @@ impl Model {
                 self.me = s(f, "device");
                 self.has_password = f.get("has_password").and_then(Value::as_bool);
                 self.whatsnew_welcome(f);
+                self.star_said(f);
                 // An update under way, to an owner or admin; none once it's done.
                 self.server_update = f.get("update").map(ServerUpdate::of);
             }
             // Release notes the instance read after this connection's welcome.
             "whatsnew" => self.whatsnew_came(f),
+            // How the star card stands, told to the desktop apps as it changes.
+            "star" => self.star_said(f),
             "core.server" => {
                 self.version = Some(ServerVersion {
                     loom: s(f, "loom"),

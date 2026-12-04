@@ -1,0 +1,208 @@
+module tests.protocol.star
+
+// The star card (docs/updates.md, "Asking for a star"): the person signs in on a Windows PC,
+// a Mac, an iPhone and the command line. Only the desktop apps' days of use count, each
+// day once, and on the third the card is due on both desktop apps and on nothing else.
+// Shown on the PC, it's up there and opens nowhere else, still after a restart; Not now
+// closes it everywhere and asks once more two weeks later, and never a third time; Star
+// on GitHub and Don't ask again end it. Days that passed are written into the instance's
+// database, as the clock can't be moved.
+//
+//     calx tests/protocol/star.calx
+import std.json.{Json}
+import std.process.{exit}
+import std.sqlite.{Database, Value}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, device, post_json}
+import server.store.{now}
+import tests.kit.{Instance, check}
+
+const DAY: i64 = 86400000
+
+// Signs in to the owner's account as a device of `kind`, and gives its token.
+fn login(base: String, name: str, kind: str) -> String ! Error {
+    let (status, body) = try post_json(base, "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", device(name, kind, "Europe/Oslo")).done())
+    if status != 200 { fail "signing in as {kind} failed: {body}" }
+    return str_at(body, "token") ?? String()
+}
+
+// What the session's welcome said of the card: due, open or "".
+fn welcomed(app: Session) -> String {
+    for f in app.frames {
+        if str_at(f.copy(), "t") == some(String("welcome")) { return str_at(f, "star") ?? String() }
+    }
+    return String("no welcome")
+}
+
+// The kit's check, for words made at run time.
+fn checked(passed: bool, what: String) ! Error {
+    if not passed { fail "failed: {what}" }
+    println("ok    {what}")
+}
+
+// Whether any `star` frame came to the session among what it read.
+fn told(app: Session) -> bool {
+    for f in app.frames {
+        if str_at(f, "t") == some(String("star")) { return true }
+    }
+    return false
+}
+
+// The next `star` frame's state.
+fn next_star(app: mut Session) -> String ! Error {
+    return str_at(try app.until("star", ""), "star") ?? String()
+}
+
+// Once the answer to a command comes, the instance has taken all the session sent before it.
+fn settle(app: mut Session, id: str) ! Error {
+    _ = try app.cmd(id, "device.list", Obj.new().done())
+}
+
+fn sql(data: String, query: str, params: List<Value>) ! Error {
+    let db = try Database.open("{data}/loom.db")
+    _ = try db.execute(String(query), params)
+}
+
+fn int_of(v: Value) -> i64 {
+    if let Value.Int(x) = v { return x }
+    return -1
+}
+
+// The person's days of use, asks and answer, as the instance keeps them.
+fn kept(data: String) -> (i64, i64, String) ! Error {
+    let db = try Database.open("{data}/loom.db")
+    let r = try db.query_one(String("SELECT days, asks, answer FROM star"), []) else return (0, 0, String())
+    let said = if let Value.Text(a) = r[2].copy() { a } else { String() }
+    return (int_of(r[0].copy()), int_of(r[1].copy()), said)
+}
+
+// A fresh connection of the device with `token`, and what its welcome said of the card.
+fn fresh_welcome(i: Instance, token: String) -> String ! Error {
+    let app = try Session.connect(i.base.copy(), token, 0)
+    let said = welcomed(app)
+    app.close()
+    return said
+}
+
+fn answer_star(app: mut Session, id: str, given: str) -> Json ! Error {
+    return try app.cmd(id, "star.answer", Obj.new().s("answer", String(given)).done())
+}
+
+fn before(i: Instance) -> (String, String, String) ! Error {
+    let desk = try login(i.base.copy(), "Desk PC", "windows")
+    let mac = try login(i.base.copy(), "MacBook", "macos")
+    let phone = try login(i.base.copy(), "iPhone", "ios")
+
+    // --- Days of use: the desktop apps', each day once ---
+    var d = try Session.connect_in_use(i.base.copy(), desk.copy(), 0)
+    try check(welcomed(d) == "", "a new person's desktop app isn't asked")
+    try check((try kept(i.data.copy())).0 == 1, "a desktop app in use as it connects counts a day of use")
+    var p = try Session.connect_in_use(i.base.copy(), phone.copy(), 0)
+    try settle(mut p, "q_1")
+    try check(welcomed(p) == "" and (try kept(i.data.copy())).0 == 1, "the iPhone in use counts no day")
+    var cli = try Session.connect_in_use(i.base.copy(), i.token.copy(), 0)
+    try settle(mut cli, "q_2")
+    try check(welcomed(cli) == "" and (try kept(i.data.copy())).0 == 1, "nor does the command line")
+    try d.send(Obj.new().s("t", String("device")).b("active", false).done())
+    try d.send(Obj.new().s("t", String("device")).b("active", true).done())
+    try settle(mut d, "q_3")
+    try check((try kept(i.data.copy())).0 == 1, "using it again the same day doesn't count again")
+
+    // --- Two days of use before today: the third makes it due on the desktop apps ---
+    try sql(i.data.copy(), "UPDATE star SET days = 2, day = '2026-01-01'", [])
+    var m = try Session.connect(i.base.copy(), mac.copy(), 0)
+    try check(welcomed(m) == "", "after two days of use it doesn't ask yet")
+    try d.send(Obj.new().s("t", String("device")).b("active", true).done())
+    try check(try next_star(mut d) == "due", "the third day of use makes it due on the desktop app in use")
+    try check(try next_star(mut m) == "due", "and on the person's other desktop app")
+    try check((try kept(i.data.copy())).0 == 3, "three days of use are kept")
+    try settle(mut p, "q_4")
+    try settle(mut cli, "q_5")
+    try check(not told(p) and not told(cli), "the iPhone and the command line aren't told")
+    try check(try fresh_welcome(i.copy(), phone.copy()) == "", "never in the iPhone's welcome")
+    try check(try fresh_welcome(i.copy(), i.token.copy()) == "", "nor the command line's")
+    try check(try fresh_welcome(i.copy(), desk.copy()) == "due", "a desktop app connecting gets it in its welcome")
+
+    // --- Shown on the PC: up there, and opening nowhere else ---
+    let shown = try d.cmd("q_6", "star.shown", Obj.new().done())
+    try check(str_at(at(shown, "value"), "star") == some(String("open")), "shown, it's open")
+    try check(try next_star(mut m) == "open", "the Mac hears it's up on another device, so it doesn't open it")
+    try check((try kept(i.data.copy())).1 == 1, "and it counts as one ask")
+    try check(try fresh_welcome(i.copy(), mac.copy()) == "open", "a desktop app connecting now doesn't open it")
+    d.close()
+    m.close()
+    p.close()
+    cli.close()
+    return (desk, mac, phone)
+}
+
+fn after(i: Instance, desk: String, mac: String, phone: String) ! Error {
+    // --- Kept across a restart ---
+    try check(try fresh_welcome(i.copy(), mac.copy()) == "open", "after a restart it's still up on the PC and opens nowhere else")
+    var m = try Session.connect(i.base.copy(), mac.copy(), 0)
+    var d = try Session.connect(i.base.copy(), desk.copy(), 0)
+
+    // --- Not now: closed everywhere, asked once more two weeks later, never a third time ---
+    let later = try answer_star(mut d, "q_7", "later")
+    try check(str_at(at(later, "value"), "star") == some(String()), "Not now closes it")
+    try check(try next_star(mut m) == "", "on every desktop app")
+    try check(try fresh_welcome(i.copy(), desk.copy()) == "", "and it isn't due again right after")
+    try sql(i.data.copy(), "UPDATE star SET at = ?", [Value.Int(now() - 13 * DAY)])
+    try check(try fresh_welcome(i.copy(), desk.copy()) == "", "nor after 13 days")
+    try sql(i.data.copy(), "UPDATE star SET at = ?", [Value.Int(now() - 15 * DAY)])
+    try check(try fresh_welcome(i.copy(), desk.copy()) == "due", "about two weeks after Not now it asks once more")
+    _ = try d.cmd("q_8", "star.shown", Obj.new().done())
+    try check(try next_star(mut m) == "open", "shown the second time, it's up on the PC")
+    _ = try answer_star(mut d, "q_9", "later")
+    try check(try next_star(mut m) == "", "and Not now closes it again")
+    try sql(i.data.copy(), "UPDATE star SET at = ?", [Value.Int(now() - 60 * DAY)])
+    try check(try fresh_welcome(i.copy(), desk.copy()) == "", "Not now the second time is the last of it")
+    try check((try kept(i.data.copy())).1 == 2, "after two asks")
+
+    // --- Don't ask again and Star on GitHub end it ---
+    for given in ["never", "star"] {
+        let first = given == "never"
+        try sql(i.data.copy(), "UPDATE star SET asks = 0, at = 0, answer = ''", [])
+        try checked(try fresh_welcome(i.copy(), desk.copy()) == "due", "due again before {given}")
+        _ = try answer_star(mut d, if first { "q_10" } else { "q_11" }, given)
+        try checked(try next_star(mut m) == "", "{given} closes it on every desktop app")
+        try checked((try kept(i.data.copy())).2 == given, "{given} is kept")
+        try sql(i.data.copy(), "UPDATE star SET at = ?", [Value.Int(now() - 400 * DAY)])
+        try checked(try fresh_welcome(i.copy(), desk.copy()) == "", "after {given} it never asks again")
+        _ = try answer_star(mut d, if first { "q_12" } else { "q_13" }, "later")
+        try checked(try next_star(mut m) == "", "a Not now from another device after {given} leaves it closed")
+        try sql(i.data.copy(), "UPDATE star SET at = ?", [Value.Int(now() - 400 * DAY)])
+        try checked(try fresh_welcome(i.copy(), desk.copy()) == "" and (try kept(i.data.copy())).2 == given, "and doesn't bring it back after {given}")
+    }
+    try check(try fresh_welcome(i.copy(), phone) == "", "and never on the iPhone")
+    let bad = try answer_star(mut d, "q_14", "maybe")
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_answer")), "an answer that isn't one of the card's is refused")
+    d.close()
+    m.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    var failure: String? = none
+    var devices = (String(), String(), String())
+    match before(inst.copy()) {
+        ok(t) => devices = t,
+        err(e) => failure = some("{e}"),
+    }
+    if failure != none {
+        inst.stop()
+    } else {
+        let (desk, mac, phone) = devices
+        let back = try inst.restart()
+        match after(back.copy(), desk, mac, phone) {
+            ok => {},
+            err(e) => failure = some("{e}"),
+        }
+        back.stop()
+    }
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nstar: all good")
+}
