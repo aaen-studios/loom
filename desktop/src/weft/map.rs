@@ -416,7 +416,7 @@ fn feature(b: &[u8], keys: &[String], vals: &[Option<Val>], extent: f32) -> Opti
             _ => p.skip(w)?,
         }
     }
-    for kv in tags.chunks_exact(2) {
+    for kv in tags.as_chunks::<2>().0 {
         let (Some(key), Some(Some(v))) = (keys.get(kv[0] as usize), vals.get(kv[1] as usize))
         else {
             continue;
@@ -1707,7 +1707,7 @@ mod tests {
             let (x, y) = world(lat, lon);
             let (sx, sy) = wide.screen(x, y, b);
             assert!(
-                sx >= 59.0 && sx <= 541.0 && sy >= 47.0 && sy <= 265.0,
+                (59.0..=541.0).contains(&sx) && (47.0..=265.0).contains(&sy),
                 "{sx} {sy}"
             );
         }

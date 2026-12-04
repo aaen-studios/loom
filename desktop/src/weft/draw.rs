@@ -226,6 +226,8 @@ type Pick = Rc<dyn Fn(usize, &mut App)>;
 
 /// What a right click on a view does: its menu, with its message's (app.rs, `ctx_menu`).
 pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+/// A press on a map let go at a point in the window, as `Ui::map` hears it.
+type LetGo = Rc<dyn Fn(f32, f32, &mut Window, &mut App)>;
 
 /// Files given to a field, as the view gets them, and each picture's own file here
 /// by its SHA-256.
@@ -4473,7 +4475,7 @@ impl Draw {
         // A press let go: on a marker, its pick or its own action; on nothing, a double
         // press zooms in about it. Heard from the window while a drag is held, and from
         // the map itself for a press let go before the map is painted again.
-        let release: Rc<dyn Fn(f32, f32, &mut Window, &mut App)> = {
+        let release: LetGo = {
             let (cam_u, hits_u, act_u, m_u, id_u, room_u) = (
                 cam.clone(),
                 hits.clone(),
