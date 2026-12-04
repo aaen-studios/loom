@@ -574,27 +574,54 @@ impl Loom {
             |p, v| p.auto_update = v,
             cx,
         ));
-        let _ = p;
         // Twemoji's licence asks for its name, the licence and a link (design/twemoji).
         let twemoji = self
             .button("credit-twemoji", "Licence", false)
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.open_url("https://creativecommons.org/licenses/by/4.0/");
             }));
-        let credits = vec![self
-            .row(
+        // loom on GitHub, a plain link (PLAN.md, "Asking for a star").
+        let star = div()
+            .min_h(px(control::ROW))
+            .flex()
+            .items_center()
+            .px(px(space::L))
+            .child(
+                div()
+                    .id("about-star")
+                    .role(Role::Link)
+                    .aria_label("Star loom on GitHub")
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .text_size(px(size::BODY))
+                    .text_color(p.ink)
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .border_b_1()
+                            .border_color(p.line_strong)
+                            .child("Star loom on GitHub"),
+                    )
+                    .child(Icon::new(Ico::ArrowUpRight).small().text_color(p.ink_3))
+                    .on_click(|_, _, cx| cx.open_url(crate::model::star::REPO)),
+            );
+        let about = vec![
+            star.into_any_element(),
+            self.row(
                 None,
                 "Emoji by Twemoji",
                 Some("© Twitter, Jason Sofonia and Justine De Caires, CC-BY 4.0, github.com/jdecked/twemoji".into()),
                 Some(twemoji.into_any_element()),
             )
-            .into_any_element()];
+            .into_any_element(),
+        ];
         let groups = vec![
             self.group(Some("This computer"), computer),
             self.group(Some("Notifications"), notify),
             self.group(Some("Sounds"), sounds),
             self.group(Some("Updates"), updates),
-            self.group(Some("Credits"), credits),
+            self.group(Some("About"), about),
         ];
         self.settings_page("app-prefs-page", "App & notifications", None, groups)
     }

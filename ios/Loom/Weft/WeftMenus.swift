@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 // A view's menus and sheets (docs/weft-spec.md, "Menus and sheets"), drawn with the
 // system's own pieces: a node's menu is a `Menu` from its press, or a `.contextMenu` from
@@ -25,6 +27,36 @@ extension WNode {
         if case .sheet = kind { return true }
         return false
     }
+}
+
+/// Words in a view the person can copy, as they copy a message's (docs/weft-spec.md,
+/// "Selecting and copying"): a long press lifts them with Copy, then the view's own items,
+/// as a node's context menu ends with them. Nothing when `words` is empty, as for a
+/// control's words.
+struct WCopyable: ViewModifier {
+    let words: String
+    @Environment(\.weftViewMenu) private var viewMenu
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if words.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { weftCopy(words) }
+                if let viewMenu {
+                    Divider()
+                    viewMenu.items()
+                }
+            }
+        }
+    }
+}
+
+/// Puts `words` on the clipboard as plain text and nothing else: no rich text, no styling,
+/// whatever the words looked like. Every copy of a view's words goes through here: a long
+/// press's Copy, a `copy` action and a script's `copy`.
+@MainActor func weftCopy(_ words: String) {
+    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: words]])
 }
 
 /// A node with a menu.
