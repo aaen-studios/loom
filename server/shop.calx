@@ -151,6 +151,42 @@ pub fn link_state_job(key: String, base: String, k: Ed25519Key, code: String) ->
     return get_job(key, "{base}/api/link/{enc(code)}?key={enc(package.key_text(k.public_key()))}")
 }
 
+// --- Linking: what's left, and why it ended ---
+
+// Why a loom can't be linked while the shop has no way to sign in on.
+pub const SIGN_IN_CLOSED: str = "The shop's sign-in on loom.rip isn't open yet, so this loom can't be linked. Try again later."
+
+// What's left of a link the loom waits on, as the person and the agent read
+// it: `step` as the shop gives it (shop/README.md, GET /api/link/CODE), with
+// `handle`, who has its page open, and whether the shop can sign anyone in.
+pub fn step_words(step: String, handle: String, sign_in: bool) -> String {
+    if step == "confirm" { return "Signed in on loom.rip as {handle}. Press Link there." }
+    if step == "banned" { return "{handle} can't publish in the shop. Sign in on loom.rip with another account." }
+    if not sign_in { return String(SIGN_IN_CLOSED) }
+    return String("Sign in on loom.rip, then press Link for this loom's code.")
+}
+
+// Why a link ended without linking: the shop's `state` for its code.
+pub fn ended_words(state: String) -> String {
+    if state == "refused" { return String("This loom's code was refused on loom.rip, so it isn't linked.") }
+    return String("The code ran out before Link was pressed on loom.rip.")
+}
+
+// Why a publish was refused for who sent it, by the shop's `code`: the key
+// isn't linked to an account (it was taken off on loom.rip), or its account
+// is banned. "" for a refusal of what was sent.
+pub fn refused_words(code: String, problems: String) -> String {
+    if code == "not_linked" { return String("This loom isn't linked to the shop anymore: it was taken off on loom.rip. Link it again.") }
+    if code == "banned" { return problems.copy() }
+    return String()
+}
+
+// A link as the apps and cards show it while it waits: its code, the page
+// on loom.rip to say yes on, the step that's left and its words.
+pub fn linking_json(code: String, shown: String, page: String, step: String, handle: String, sign_in: bool) -> Json {
+    return Obj.new().s("code", code).s("shown", shown).s("url", page).s("step", step.copy()).s("handle", handle.copy()).s("said", step_words(step, handle, sign_in)).done()
+}
+
 pub fn unlink_job(key: String, base: String, k: Ed25519Key, now: i64) -> Job {
     let pub_key = package.key_text(k.public_key())
     let sig = base64(k.sign("loom-shop-unlink/1\n{pub_key}\n{now}\n".to_bytes()))
@@ -472,12 +508,14 @@ pub fn install_card(call: String, pkg: Json, preview: Json, state: str, said: St
 
 // The card publish_component puts in the agent's reply: the package as it
 // will be (`summary`), its first two examples drawn (`previews`), and Edit…
-// or Publish (`shop.publish_answer`). `state` is `asking`, `publishing`,
-// `published` (live), `review` (waiting for the shop's review), `failed` or
-// `declined`.
-pub fn publish_card(call: String, sum: Json, previews: List<Json>, state: str, said: String) -> Json {
+// or Publish (`shop.publish_answer`). `state` is `asking`, `linking`,
+// `publishing`, `published` (live), `review` (waiting for the shop's
+// review), `failed` or `declined`. `link` is true while the loom isn't linked
+// to the shop: Publish is Link and publish, which links it first (`linking`,
+// with `linking` the code and the step left) and then publishes.
+pub fn publish_card(call: String, sum: Json, previews: List<Json>, link: bool) -> Json {
     let name = str_at(sum.copy(), "name") ?? String()
-    return Obj.new().s("id", "shop_publish_{call}").s("type", String("shop_publish")).s("title", "Publish {name}").s("call", call).j("package", sum).j("previews", Json.Array(previews.copy())).s("state", String(state)).s("said", said).done()
+    return Obj.new().s("id", "shop_publish_{call}").s("type", String("shop_publish")).s("title", "Publish {name}").s("call", call).j("package", sum).j("previews", Json.Array(previews.copy())).s("state", String("asking")).s("said", String()).b("link", link).done()
 }
 
 // --- Tests ---
@@ -550,4 +588,18 @@ fn updates_take_only_what_asks_for_nothing_more() {
     assert(not takes_by_itself(had, String("1.3.0"), more_caps))
     let list = Json.Array([Obj.new().s("name", String("acme/cards")).s("version", String("*")).done()])
     assert(taken_down(list.copy(), String("acme/cards"), String("1.0.0")) and not taken_down(list, String("acme/other"), String("1.0.0")))
+}
+
+@test
+fn a_link_says_whats_left_and_why_it_ended() {
+    assert(step_words(String("sign_in"), String(), true).contains("Sign in on loom.rip"))
+    assert(step_words(String("sign_in"), String(), false) == SIGN_IN_CLOSED)
+    assert(step_words(String("confirm"), String("ada"), true) == "Signed in on loom.rip as ada. Press Link there.")
+    assert(step_words(String("banned"), String("ada"), true).starts_with("ada can't publish"))
+    assert(ended_words(String("refused")).contains("refused") and ended_words(String("expired")).contains("ran out"))
+    assert(refused_words(String("not_linked"), String()).contains("Link it again") and refused_words(String("banned"), String("ada can't publish in the shop.")) == "ada can't publish in the shop." and refused_words(String(), String("x")) == "")
+    let l = linking_json(String("KQ4M7TXD"), String("KQ4M-7TXD"), String("https://loom.rip/shop/link?code=KQ4M7TXD"), String("confirm"), String("ada"), true)
+    assert(str_at(l.copy(), "shown") == some(String("KQ4M-7TXD")) and str_at(l.copy(), "url") == some(String("https://loom.rip/shop/link?code=KQ4M7TXD")) and str_at(l, "said") == some(String("Signed in on loom.rip as ada. Press Link there.")))
+    let card = publish_card(String("sp_1"), Obj.new().s("name", String("you/cards")).done(), List<Json>(), true)
+    assert(bool_of(card.copy(), "link") and str_at(card, "state") == some(String("asking")))
 }

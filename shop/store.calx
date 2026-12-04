@@ -443,10 +443,17 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO links (code, key, label, created) VALUES (?, ?, ?, ?)"), [t(code), t(key), t(label), Value.Int(at)])
     }
 
-    // A link code: {code, key, label, created, author, answer}.
+    // A link code: {code, key, label, created, author, answer}. `author` is
+    // who answered it, or while it waits, who last opened its page signed in.
     pub fn link(self, code: String) -> Json? ! SqliteError {
         let r = try self.db.query_one(String("SELECT code, key, label, created, author, answer FROM links WHERE code = ?"), [t(code)]) else return none
         return some(Obj.new().s("code", text(r[0].copy())).s("key", text(r[1].copy())).s("label", text(r[2].copy())).i("created", int(r[3].copy())).s("author", text(r[4].copy())).s("answer", text(r[5].copy())).done())
+    }
+
+    // Who signed in has the code's page open, while it waits: its `author`
+    // until it's answered, so the loom can say what's left to do.
+    pub fn see_link(self, code: String, author: String) ! SqliteError {
+        _ = try self.db.execute(String("UPDATE links SET author = ? WHERE code = ? AND answer = ''"), [t(author), t(code)])
     }
 
     // Answers a code that hasn't been answered; whether it was waiting.
