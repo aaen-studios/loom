@@ -143,6 +143,7 @@ Each element maps to one native widget or to a box with a style. HTML's names wo
 | `canvas` | Free drawing from a list of commands, or from logic ([Canvas](#canvas)) |
 | `particles` | Particles the app throws and moves itself: confetti, snow, sparks ([Particles](#particles)) |
 | `chart` | A chart from data ([Charts](#charts)) |
+| `map` | A map with markers, a route and an area ([Maps](#maps)) |
 | `data` | Binds a name to the person's data ([Live data](#live-data)) |
 | `component`, `slot` | Defines a component in the view, and where its children go ([Components](#components-and-templates)) |
 | `script` | The view's logic ([Logic](#logic)) |
@@ -384,6 +385,33 @@ A `chart` draws data natively: the agent gives the numbers, and loom picks the c
 - **Hover** (a touch on the iPhone) shows the nearest point's values in a small tip, as one quiet box with each series' colour, and a line down at its x. Bars across have a line along the row, and the tip goes under the row where it fits, else over it, else beside the bars' end, so it never covers the bar it's for.
 - **A chart is as wide as its place** and as tall as its class says (`h-48`), 200 px otherwise. A `sparkline` is 32 px tall by default.
 - **Up to 12 series and 2,000 points**; past that the instance refuses it and says to sum the data first.
+
+## Maps
+
+A `map` shows places: markers with labels, a route between them and an area. The agent gives where they are, and loom draws the map, in its grey look, dark in the dark.
+
+```html
+<map markers={[
+  {"lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed"},
+  {"place": "Nusfjord", "title": "Lunch", "icon": "utensils", "tone": "apricot"},
+  {"lat": 68.2342, "lon": 14.5683, "title": "Svolvær", "icon": "ship"}
+]} route={[[67.9326, 13.0885], [68.0364, 13.3483], [68.2342, 14.5683]]} />
+```
+
+| Attribute | |
+|---|---|
+| `markers` | Each `{lat, lon}` or `{place}`, with `title` (or `name`), `icon` (Lucide's names), `tone` (a colour, `accent` otherwise), and without logic `action` (`reply`, `agent`, `open` or `copy`) and `value` (the title otherwise). 500 at most |
+| `data` | The markers from a `<data>`'s rows instead ([Live data](#live-data)): each row with `lat` and `lon`, or `place`, and the same fields |
+| `route` | A line through points, each `[lat, lon]`, in the agent's colour |
+| `area` | A shape through points, each `[lat, lon]`, filled faintly in the agent's colour |
+| `place`, `lat`, `lon`, `zoom` | Where it's centred, and how near (0, the world, to 18). Without them it fits its markers, route and area |
+| `onPick` | With logic, the handler a press on a marker goes to, with the marker as it was given |
+
+- **A place by name** (`"place": "Nusfjord"`) is found by the instance with Open-Meteo's geocoding, and kept, so each is asked for once. The map is drawn as a grey box until its places are found. A marker whose place isn't anywhere is left out. A view's maps find 20 places by name at most; give the others `lat` and `lon`.
+- **Labels** stand over their spots, each with its icon in its tone, pointing at a small square on the spot. A map with more than 12 markers shows only the squares, and a press on one shows its label.
+- **The person moves it**: a drag pans; Ctrl or ⌘ with the wheel, or a pinch, zooms; a double press zooms in. The wheel alone scrolls the chat past it.
+- **The tiles** are Protomaps' vector tiles of OpenStreetMap, which the desktop and the web draw themselves: the desktop's come through the instance, which keeps them ([protocol.md, "Map tiles"](../protocol/protocol.md#map-tiles)), and a web page fetches them from `tiles.loom.rip`. The iPhone draws the system's map, muted, with the same labels, route and squares. Every map says `Protomaps © OpenStreetMap` in its bottom-left corner, linked, and the iPhone's has the system map's own credit.
+- **A map is as wide as its place** and 288 px tall, or as its classes say (`h-64`). A map makes a view Weft 2.
 
 ## Interaction without logic
 

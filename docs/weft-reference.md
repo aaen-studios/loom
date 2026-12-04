@@ -115,6 +115,17 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - `colors` (tokens or colours, in order), `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `right`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal={{"value": 250, "label": "SLO"}}`, `labels`.
 - As wide as its place, and as tall as its class says (200 px otherwise; 32 for a sparkline). Up to 12 series and 2,000 points: sum bigger data first.
 
+## Maps
+
+`<map markers={[{"lat": 67.9326, "lon": 13.0885, "title": "Reine", "icon": "bed"}, {"place": "Nusfjord", "title": "Lunch", "icon": "utensils", "tone": "apricot"}]} route={[[67.9326, 13.0885], [68.0364, 13.3483]]} />`: give where things are, and loom draws the map, its labels and the route, light and dark.
+
+- `markers`: each `{lat, lon}` or `{place: "Nusfjord"}` (found by name, 20 places a view at most), with `title`, `icon` (Lucide's names), `tone` (a colour), and without logic `action` (`reply`, `agent`, `open`, `copy`) and `value`. Or `data="stops"`, a `<data>`'s rows with the same fields.
+- `route`: a line through `[lat, lon]` points; `area`: a faint shape through them. Both in your colour.
+- `place`, or `lat`, `lon` and `zoom` (0 to 18), centre it; without them it fits everything on it.
+- `onPick={(m) => …}` in a view with logic hears a marker pressed, as you gave it.
+- Each label shows with up to 12 markers; with more, a press shows one. The person drags it, zooms it with Ctrl or ⌘ and the wheel or a pinch, and double presses to zoom in.
+- As wide as its place and 288 px tall, or as its class says. Up to 500 markers and 2,000 points in a route or an area.
+
 ## Drawings
 
 ### svg
@@ -412,4 +423,4 @@ Lines, a total and who paid. `lines` (each `{qty, label, amount}`), `total`, `ti
 
 ## Limits
 
-A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each; 20 reminders a view; 30 fetches a minute a view; 20 tools named a view, called 30 times a minute.
+A view's source 200 KB; 5,000 nodes, 64 deep; 30 pictures; a chart 12 series and 2,000 points; a map 500 markers, 2,000 points in a route or an area, and 20 places found by name a view; a drawing 20,000 commands, 50,000 shapes in batches and 262,144 cells; 2,000 particles alive; 8 `audio` and `video`, 64 MB each; a bound table 10,000 rows; an address 1 MB, read in 5 s; 12 views in a reply; an export 4,096 pixels a side; files 10 at a time, 25 MB each; 20 reminders a view; 30 fetches a minute a view; 20 tools named a view, called 30 times a minute.

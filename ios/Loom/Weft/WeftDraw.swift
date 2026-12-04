@@ -342,6 +342,9 @@ struct WCtx {
             s.h = .px(320)
             s.r = [10, 10, 10, 10]
             s.bg = .color(.token("raised-2", 1))
+        case .map:
+            // Its rounded corners clip it.
+            s.overflow = "hidden"
         case .media:
             s.w = .full
         case .img(let i):
@@ -1024,6 +1027,10 @@ struct WContent: View {
         case .media(let m):
             WeftLeafLayout(least: 0, flexible: true) {
                 WMediaView(node: node, media: m, s: s, ctx: ctx)
+            }
+        case .map(let m):
+            WeftLeafLayout(least: 0, flexible: true) {
+                WMapView(node: node, map: m, ctx: ctx)
             }
         case .web, .other, .sheet:
             WBoxView(node: node, s: s, ctx: ctx)
