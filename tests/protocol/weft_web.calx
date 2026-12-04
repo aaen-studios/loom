@@ -10,7 +10,8 @@ module tests.protocol.weft_web
 // and a colour its keyframes ease goes back to its own when they end (LOO-628);
 // and a video's and a sound's players are drawn, keep their elements when
 // drawn again, and where nothing sounds a sound's file isn't fetched
-// (LOO-637, LOO-694).
+// (LOO-637, LOO-694); a canvas's tile map is drawn from its sheet (LOO-740); and
+// the lint leaves out a map's own labels and credit (LOO-741).
 //
 // It uses the browser loom would (server/browser.calx, `find`), and without
 // one it's skipped, and says so.
@@ -87,8 +88,8 @@ impl Tab {
 // 20 ms later with a new tree, whole or as a frame (window.useFrame), and a
 // chart's tip checks.
 const PAGE: str = ##"
-<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d,#s{width:340px;padding:16px}#s{position:fixed;right:0;top:0;background:#fff}</style>
-<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><div id="s"></div><script>
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font-family:system-ui}#v,#c,#d,#s,#t,#g{width:340px;padding:16px}#s{position:fixed;right:0;top:0;background:#fff}</style>
+<script>WEFT</script></head><body><div id="v"></div><div id="c"></div><div id="m"></div><div id="p"></div><div id="d"></div><div id="s"></div><div id="t"></div><div id="g"></div><script>
 window.sent = []; window.useFrame = false;
 let rev = 0;
 const root = document.getElementById("v");
@@ -164,6 +165,34 @@ window.sorted = () => weft.render({ id: "view_s", rev: 1, tree: { t: "box", id: 
   document.getElementById("s"), { onPress(press, value, id) { window.dragSent.push([press, value, id]); return true; } });
 window.middleOf = (id, dy) => { const r = document.querySelector(`#s [data-weft="${id}"]`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + (dy || 0)]; };
 window.dragNow = () => JSON.stringify({ lifted: !!document.querySelector("#s [data-weft-lifted]"), b: document.querySelector('#s [data-weft="kb"]').style.transform, lit: document.querySelector('#s [data-weft="n2"]').hasAttribute("data-weft-lit"), faded: document.querySelector('#s [data-weft="n3"]').style.opacity });
+// A canvas's tile map over a sheet of two 8 px tiles, red then blue, as the person's
+// file "c…c": each cell of what's drawn, "r", "b" or "-" for none, once it's drawn.
+window.tiled = async (view) => {
+  const sheet = document.createElement("canvas");
+  sheet.width = 16; sheet.height = 8;
+  const sg = sheet.getContext("2d");
+  sg.fillStyle = "#ff0000"; sg.fillRect(0, 0, 8, 8);
+  sg.fillStyle = "#0000ff"; sg.fillRect(8, 0, 8, 8);
+  weft.render(view, document.getElementById("t"), { files: { ["c".repeat(64)]: sheet.toDataURL("image/png") } });
+  const at = document.querySelector("#t svg image");
+  for (let i = 0; i < 100 && at && !at.getAttribute("href"); i++) await new Promise((r) => setTimeout(r, 20));
+  const href = at && at.getAttribute("href");
+  if (!href) return "not drawn";
+  const im = new Image();
+  im.src = href;
+  await im.decode();
+  const c = document.createElement("canvas");
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext("2d");
+  g.drawImage(im, 0, 0);
+  return [4, 12, 20].map((x) => { const p = g.getImageData(x, 4, 1, 1).data; return p[3] < 128 ? "-" : p[0] > 128 ? "r" : p[2] > 128 ? "b" : "?"; }).join("");
+};
+// A map's lint, its tiles from nowhere: what it finds, by kind and words.
+window.mapLint = (view) => {
+  const root = document.getElementById("g");
+  weft.render(view, root, { tiles: "http://127.0.0.1:9/{z}/{x}/{y}.mvt" });
+  return weft.lint(root).map((f) => f.kind + ": " + f.text);
+};
 </script></body></html>
 "##
 
@@ -305,6 +334,21 @@ fn run(tab: mut Tab) ! Error {
         k += 1
     }
 
+    // --- A canvas's tile map, as a script's g.tiles(…) gives it (LOO-740) ---
+    let t = build(String(TILES), Json.Null, Json.Null)
+    try see(t.problems.len() == 0, "the tile map builds: {t.problems}")
+    let cells = try tab.eval("tiled({t.view})")
+    if cells != Json.Str(String("br-")) { eprintln("it drew: {cells}") }
+    try see(cells == Json.Str(String("br-")), "a canvas's tiles are drawn from their sheet, each cell its tile and -1 none")
+
+    // --- A plain map's own labels and credit aren't the agent's (LOO-741) ---
+    let m = build(String(MAP), Json.Null, Json.Null)
+    try see(m.problems.len() == 0, "the map builds: {m.problems}")
+    let found = try tab.eval("mapLint({m.view})")
+    let small = "{found}"
+    if not small.starts_with(#"["small: \"Fine print\""#) or found.at(1) != none { eprintln("the lint found: {found}") }
+    try see(small.starts_with(#"["small: \"Fine print\""#) and found.at(1) == none, "the lint leaves out a map's marker labels and credit, and finds the agent's own small text")
+
     // --- A drawing's stroke draws in, and again when its part comes back ---
     // A headless page may not paint, so its frames come on a timer; and the system
     // may ask for less motion (Windows' CI does), which holds drawings still.
@@ -330,6 +374,11 @@ fn run(tab: mut Tab) ! Error {
     if "{flashed}" != #"[[100,"rgb(255, 0, 0)"]]"# { eprintln("flashed: {flashed}") }
     try see("{flashed}" == #"[[100,"rgb(255, 0, 0)"]]"#, "a stroke its keyframes eased is its own colour again once they end")
 }
+
+// A canvas's tile map of three cells, blue, red and none, from the person's file
+// "c…c"; and a road trip's map, with words of the agent's too small under it.
+const TILES: str = ##"<view id="tiles"><canvas viewBox="0 0 24 8" draw={[{"op": "tiles", "file": "loom:file/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "tw": 8, "th": 8, "cols": 3, "rows": 1, "cells": [[1, 0, -1]]}]} /></view>"##
+const MAP: str = ##"<view id="trip"><map markers={[{"lat": 59.91, "lon": 10.75, "title": "Oslo"}, {"lat": 60.39, "lon": 5.32, "title": "Bergen"}, {"lat": 63.43, "lon": 10.39, "title": "Trondheim"}]} route={[[59.91, 10.75], [60.39, 5.32], [63.43, 10.39]]} /><p class="text-[9px]">Fine print</p></view>"##
 
 // A drawing that draws in, the same with nothing moving, and one whose stroke
 // flashes green and back.
