@@ -39,6 +39,8 @@ pub const SCRIPT: str = ###"
 //       calling opts.live.act(command, live) with "live.run", "live.renew", "live.pause",
 //       "live.resume" or "live.stop". `view.live.updating` true says "updating…" (the
 //       `live` frame). Without it, as in pictures and exports, a live view has no line.
+//     opts.tiles  where a map's tiles are, as "https://…/{z}/{x}/{y}.mvt", fetched without
+//       credentials. tiles.loom.rip's otherwise.
 //   weft.frame(root, frame)  draws a view.frame over the view drawn in `root`: its whole
 //     tree, or its changes (`ops`) to the tree at `base`. False when it was left, as one
 //     older than what's drawn or changes to a tree it doesn't have.
@@ -2592,7 +2594,600 @@ pub const SCRIPT: str = ###"
     return el;
   }
 
-  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, sheet, media };
+  // ---- Maps (docs/weft-ir.md, "Maps"): the basemap's vector tiles drawn into a canvas in
+  // Protomaps' grayscale flavour, or its dark one in the dark, each tile once at its zoom
+  // and kept; the view's area, route and markers over them. Panning and zooming are the
+  // page's: a drag, Ctrl or ⌘ with the wheel or a pinch, a double press. The world is 512
+  // pixels wide at zoom 0, as Protomaps' styles have it. opts.tiles is where the tiles
+  // are, `{z}/{x}/{y}` filled in; loom.rip's otherwise.
+
+  const TILES = "https://tiles.loom.rip/v4/{z}/{x}/{y}.mvt";
+  const TILE_ZOOM_MOST = 15;
+  const MAP_ZOOM_MOST = 18;
+  const MAP_PAD = [48, 60, 24, 60];
+  const FLAVORS = {
+    light: { background: "#a3a3a3", earth: "#cccccc", park: "#c2c2c2", wood: "#c2c2c2", scrub: "#c2c2c2", glacier: "#d2d2d2", sand: "#d2d2d2", zoo: "#c7c7c7", hospital: "#d0d0d0", industrial: "#c6c6c6", school: "#d0d0d0", beach: "#d2d2d2", aerodrome: "#c9c9c9", pedestrian: "#c4c4c4", pier: "#b8b8b8", water: "#a3a3a3", buildings: "#e0e0e0", other: "#e0e0e0", minor: "#ebebeb", link: "#ebebeb", major: "#ebebeb", highway: "#ebebeb", casing: "#cccccc", railway: "#f5f5f5", boundaries: "#5c5c5c", label: "#474747", halo: "#cccccc", landcover: {} },
+    dark: { background: "#34373d", earth: "#1f1f1f", park: "#192a24", wood: "#202121", scrub: "#222323", glacier: "#1c1c1c", sand: "#212123", zoo: "#222323", hospital: "#252424", industrial: "#222222", school: "#262323", beach: "#28282a", aerodrome: "#1e1e1e", pedestrian: "#1e1e1e", pier: "#333333", water: "#31353f", buildings: "#111111", other: "#333333", minor: "#3d3d3d", link: "#3d3d3d", major: "#3d3d3d", highway: "#474747", casing: "#1f1f1f", railway: "#000000", boundaries: "#5b6374", label: "#7a7a7a", halo: "#212121", landcover: { grassland: "#1e291f", barren: "#262624", urban_area: "#1c1c1c", farmland: "#1f2420", glacier: "#2b2b2b", scrub: "#22241e", forest: "#1c2925" } },
+  };
+  const MAP_TILES = { files: new Map(), pics: new Map(), order: [] };
+
+  function worldOf(lat, lon) {
+    const la = (Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI) / 180;
+    return [(lon + 180) / 360, (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2];
+  }
+
+  function worldPx(zoom) {
+    return 512 * Math.pow(2, zoom);
+  }
+
+  // Where a map starts in a box w × h: its `fit` with room round it, or its centre and zoom.
+  function mapStart(n, w, h) {
+    const cam = { x: 0.5, y: 0.5, zoom: typeof n.zoom === "number" ? n.zoom : 1, moved: false };
+    if (Array.isArray(n.center)) [cam.x, cam.y] = worldOf(n.center[0], n.center[1]);
+    if (Array.isArray(n.fit) && n.fit.length === 4) {
+      const [x0, y1] = worldOf(n.fit[0], n.fit[1]);
+      const [x1, y0] = worldOf(n.fit[2], n.fit[3]);
+      const rw = Math.max(32, w - 2 * MAP_PAD[1]), rh = Math.max(32, h - MAP_PAD[0] - MAP_PAD[2]);
+      let zoom = 12;
+      if (x1 - x0 > 1e-9 || y1 - y0 > 1e-9) zoom = Math.max(0, Math.min(12, Math.log2(rw / (512 * Math.max(x1 - x0, 1e-9))), Math.log2(rh / (512 * Math.max(y1 - y0, 1e-9)))));
+      cam.zoom = zoom;
+      cam.x = (x0 + x1) / 2;
+      cam.y = Math.max(0, Math.min(1, (y0 + y1) / 2 - (MAP_PAD[0] - MAP_PAD[2]) / 2 / worldPx(zoom)));
+    }
+    return cam;
+  }
+
+  // A vector tile's layers (Mapbox Vector Tile 2.1): each feature's kind of shape, what of
+  // its properties the styles read, and its parts in the tile's units, 0 to 1.
+  function mvt(buf) {
+    const b = new Uint8Array(buf);
+    const pb = (from, to) => ({ i: from, end: to });
+    const varint = (p) => {
+      let out = 0, mul = 1;
+      for (let k = 0; k < 10; k++) {
+        if (p.i >= p.end) throw new Error("short");
+        const byte = b[p.i++];
+        out += (byte & 0x7f) * mul;
+        if (!(byte & 0x80)) return out;
+        mul *= 128;
+      }
+      throw new Error("varint");
+    };
+    const skip = (p, w) => {
+      if (w === 0) varint(p);
+      else if (w === 1) p.i += 8;
+      else if (w === 2) p.i += varint(p);
+      else if (w === 5) p.i += 4;
+      else throw new Error("wire");
+    };
+    const sub = (p) => {
+      const n = varint(p);
+      const s = pb(p.i, p.i + n);
+      p.i += n;
+      return s;
+    };
+    const text = (s) => new TextDecoder().decode(b.subarray(s.i, s.end));
+    const packed = (s) => {
+      const out = [];
+      while (s.i < s.end) out.push(varint(s));
+      return out;
+    };
+    const zz = (n) => (n % 2 ? -(n + 1) / 2 : n / 2);
+    const value = (s) => {
+      let v = null;
+      const dv = new DataView(b.buffer, b.byteOffset);
+      while (s.i < s.end) {
+        const k = varint(s), f = Math.floor(k / 8), w = k & 7;
+        if (f === 1 && w === 2) v = text(sub(s));
+        else if (f === 2 && w === 5) { v = dv.getFloat32(s.i, true); s.i += 4; }
+        else if (f === 3 && w === 1) { v = dv.getFloat64(s.i, true); s.i += 8; }
+        else if ((f === 4 || f === 5) && w === 0) v = varint(s);
+        else if (f === 6 && w === 0) v = zz(varint(s));
+        else if (f === 7 && w === 0) v = !!varint(s);
+        else skip(s, w);
+      }
+      return v;
+    };
+    const layers = {};
+    const top = pb(0, b.length);
+    while (top.i < top.end) {
+      const k = varint(top), f = Math.floor(k / 8), w = k & 7;
+      if (f !== 3 || w !== 2) { skip(top, w); continue; }
+      const l = sub(top);
+      let name = "", extent = 4096;
+      const keys = [], vals = [], raw = [];
+      while (l.i < l.end) {
+        const k2 = varint(l), f2 = Math.floor(k2 / 8), w2 = k2 & 7;
+        if (f2 === 1 && w2 === 2) name = text(sub(l));
+        else if (f2 === 2 && w2 === 2) raw.push(sub(l));
+        else if (f2 === 3 && w2 === 2) keys.push(text(sub(l)));
+        else if (f2 === 4 && w2 === 2) vals.push(value(sub(l)));
+        else if (f2 === 5 && w2 === 0) extent = varint(l) || 4096;
+        else skip(l, w2);
+      }
+      const feats = layers[name] || (layers[name] = []);
+      for (const r of raw) {
+        const ft = { shape: 0, props: {}, parts: [] };
+        let tags = [], geom = [];
+        while (r.i < r.end) {
+          const k3 = varint(r), f3 = Math.floor(k3 / 8), w3 = k3 & 7;
+          if (f3 === 2 && w3 === 2) tags = packed(sub(r));
+          else if (f3 === 3 && w3 === 0) ft.shape = varint(r);
+          else if (f3 === 4 && w3 === 2) geom = packed(sub(r));
+          else skip(r, w3);
+        }
+        for (let t = 0; t + 1 < tags.length; t += 2) if (keys[tags[t]] !== undefined) ft.props[keys[tags[t]]] = vals[tags[t + 1]];
+        let x = 0, y = 0, part = [];
+        for (let g = 0; g < geom.length; ) {
+          const c = geom[g++], id = c & 7, count = c >> 3;
+          if (id === 1 || id === 2) {
+            for (let m = 0; m < count && g + 1 < geom.length; m++) {
+              x += zz(geom[g++]);
+              y += zz(geom[g++]);
+              if (ft.shape === 1) ft.parts.push([[x / extent, y / extent]]);
+              else {
+                if (id === 1 && part.length) { ft.parts.push(part); part = []; }
+                part.push([x / extent, y / extent]);
+              }
+            }
+          } else if (id === 7) {
+            if (part.length) part.push(part[0]);
+            ft.parts.push(part);
+            part = [];
+          } else break;
+        }
+        if (part.length) ft.parts.push(part);
+        feats.push(ft);
+      }
+    }
+    return layers;
+  }
+
+  // MapLibre's exponential interpolation of [zoom, value] stops at z.
+  function interp(z, base, stops) {
+    if (z <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i++) {
+      const [z0, v0] = stops[i - 1], [z1, v1] = stops[i];
+      if (z <= z1) {
+        const t = base === 1 ? (z - z0) / (z1 - z0) : (Math.pow(base, z - z0) - 1) / (Math.pow(base, z1 - z0) - 1);
+        return v0 + (v1 - v0) * t;
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+
+  // A tile drawn `side` pixels square in a flavour, at k pixels a CSS pixel, with the
+  // names of its places for the map to place.
+  function drawTile(layers, z, side, k, fl) {
+    const c = document.createElement("canvas");
+    c.width = c.height = side;
+    const g = c.getContext("2d");
+    g.fillStyle = fl.background;
+    g.fillRect(0, 0, side, side);
+    const of = (name) => layers[name] || [];
+    const path = (f, closed) => {
+      g.beginPath();
+      for (const part of f.parts) {
+        if (!part.length) continue;
+        g.moveTo(part[0][0] * side, part[0][1] * side);
+        for (let i = 1; i < part.length; i++) g.lineTo(part[i][0] * side, part[i][1] * side);
+        if (closed) g.closePath();
+      }
+    };
+    const fill = (f, col, a) => {
+      if (f.shape !== 3) return;
+      path(f, true);
+      g.globalAlpha = a;
+      g.fillStyle = col;
+      g.fill("nonzero");
+      g.globalAlpha = 1;
+    };
+    const stroke = (f, col, a, w, dash) => {
+      if (f.shape !== 2 || w <= 0.05) return;
+      path(f, false);
+      g.globalAlpha = a;
+      g.strokeStyle = col;
+      g.lineWidth = w;
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      g.setLineDash(dash || []);
+      g.stroke();
+      g.setLineDash([]);
+      g.globalAlpha = 1;
+    };
+    for (const f of of("earth")) fill(f, fl.earth, 1);
+    if (z <= 7) for (const f of of("landcover")) if (fl.landcover[f.props.kind]) fill(f, fl.landcover[f.props.kind], interp(z, 1, [[5, 1], [7, 0]]));
+    const park = interp(z, 1, [[6, 0], [11, 1]]);
+    const USE = { national_park: ["park", park], park: ["park", park], cemetery: ["park", park], protected_area: ["park", park], nature_reserve: ["park", park], forest: ["park", park], golf_course: ["park", park], wood: ["wood", park], scrub: ["scrub", park], grassland: ["scrub", park], grass: ["scrub", park], glacier: ["glacier", park], sand: ["sand", park], military: ["zoo", park], naval_base: ["zoo", park], airfield: ["zoo", park], allotments: ["park", 0.7], village_green: ["park", 0.7], playground: ["park", 0.7], hospital: ["hospital", 1], industrial: ["industrial", 1], school: ["school", 1], university: ["school", 1], college: ["school", 1], beach: ["beach", 1], zoo: ["zoo", 1], aerodrome: ["aerodrome", 1], pedestrian: ["pedestrian", 1], dam: ["pedestrian", 1], pier: ["pier", 1] };
+    for (const f of of("landuse")) {
+      const u = USE[f.props.kind];
+      if (u) fill(f, fl[u[0]], u[1]);
+    }
+    for (const f of of("water")) {
+      fill(f, fl.water, 1);
+      if (f.props.kind === "river" && z >= 9) stroke(f, fl.water, 1, interp(z, 1.6, [[9, 0], [9.5, 1], [18, 12]]) * k);
+      else if (f.props.kind === "stream" && z >= 14) stroke(f, fl.water, 1, 0.5 * k);
+    }
+    if (z >= 14) for (const f of of("buildings")) fill(f, fl.buildings, 0.5);
+    const HIGHWAY = [[3, 0], [6, 1.1], [12, 1.6], [15, 5], [18, 15]];
+    const MAJOR = [[6, 0], [12, 1.6], [15, 3], [18, 13]];
+    const roads = of("roads");
+    if (z < 12) {
+      for (const f of roads) {
+        if (f.props.is_link) continue;
+        const kind = f.props.kind;
+        const base = kind === "highway" ? interp(z, 1.6, HIGHWAY) : kind === "major_road" && z >= 9 ? interp(z, 1.6, MAJOR) : -1;
+        if (base < 0) continue;
+        stroke(f, fl.casing, 1, (base + 2 * interp(z, 1.6, [[7, 0], [7.5, 1]])) * k);
+      }
+    }
+    for (const f of roads) {
+      const kind = f.props.kind;
+      let col, w, dash = null, a = 1;
+      if (f.props.is_link) { col = fl.link; w = interp(z, 1.6, [[13, 0], [13.5, 1], [18, 11]]); }
+      else if ((kind === "other" || kind === "path") && f.props.kind_detail !== "pier") { col = fl.other; w = interp(z, 1.6, [[14, 0.5], [20, 12]]); }
+      else if (kind === "minor_road") { col = fl.minor; w = interp(z, 1.6, [[11, 0], [12.5, 0.5], [15, 2], [18, 11]]); }
+      else if (kind === "major_road") { col = fl.major; w = interp(z, 1.6, MAJOR); }
+      else if (kind === "highway") { col = fl.highway; w = interp(z, 1.6, HIGHWAY); }
+      else if (kind === "rail") { col = fl.railway; w = interp(z, 1.6, [[3, 0], [6, 0.15], [18, 9]]); dash = [0.3 * w * k, 0.75 * w * k]; a = 0.5; }
+      else continue;
+      if (f.props.is_tunnel) a *= 0.6;
+      stroke(f, col, a, w * k, dash && dash.every((d) => d > 0.05) ? dash : null);
+    }
+    for (const f of of("boundaries")) stroke(f, fl.boundaries, 1, ((+f.props.kind_detail || 0) <= 2 ? 0.7 : 0.4) * k, z >= 4 ? [2 * k, 1 * k] : null);
+    const labels = [];
+    for (const f of of("places")) {
+      const p = f.props, name = p.name;
+      if (!name || f.shape !== 1) continue;
+      const shows = p.kind === "locality" || (p.kind === "country" && z <= 5) || (p.kind === "region" && z >= 4 && z <= 7);
+      if (!shows || (+p.min_zoom || 0) > z + 1) continue;
+      const [x, y] = f.parts[0][0];
+      if (x < 0 || x >= 1 || y < 0 || y >= 1) continue;
+      const rank = (+p.population_rank || 0) + (p.kind === "country" ? 100 : 0);
+      labels.push({ x, y, text: String(name), rank, min: +p.min_zoom || 0, big: p.kind !== "locality" || rank >= 11 });
+    }
+    labels.sort((a, b) => b.rank - a.rank);
+    return { canvas: c, labels };
+  }
+
+  // A tile's file, fetched once: its bytes inflated, or null when it can't be had.
+  function tileFile(url) {
+    let f = MAP_TILES.files.get(url);
+    if (f) return f;
+    f = fetch(url, { credentials: "omit" })
+      .then((r) => (r.status === 204 || r.status === 404 ? new ArrayBuffer(0) : r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((buf) => {
+        const b = new Uint8Array(buf);
+        if (b.length > 2 && b[0] === 0x1f && b[1] === 0x8b && typeof DecompressionStream === "function") return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+        return buf;
+      })
+      .catch(() => {
+        // Asked for again after a while.
+        setTimeout(() => MAP_TILES.files.delete(url), 30000);
+        return null;
+      });
+    MAP_TILES.files.set(url, f);
+    return f;
+  }
+
+  // A tile's picture, drawn once, or null while it comes; `then` when it has come.
+  function tilePic(tmpl, z, x, y, side, k, dark, then) {
+    const key = `${z}/${x}/${y}/${side}/${dark ? 1 : 0}`;
+    const had = MAP_TILES.pics.get(key);
+    if (had) return had.ready ? had : null;
+    const pic = { ready: false, canvas: null, labels: [] };
+    MAP_TILES.pics.set(key, pic);
+    MAP_TILES.order.push(key);
+    while (MAP_TILES.order.length > 64) MAP_TILES.pics.delete(MAP_TILES.order.shift());
+    const url = tmpl.replace("{z}", z).replace("{x}", x).replace("{y}", y);
+    tileFile(url).then((buf) => {
+      if (!buf) {
+        MAP_TILES.pics.delete(key);
+        return;
+      }
+      try {
+        const drawn = drawTile(mvt(buf), z, side, k, FLAVORS[dark ? "dark" : "light"]);
+        pic.canvas = drawn.canvas;
+        pic.labels = drawn.labels;
+        pic.ready = true;
+      } catch (e) {
+        MAP_TILES.pics.delete(key);
+        return;
+      }
+      then();
+    });
+    return null;
+  }
+
+  function map(n, s, cx) {
+    const el = div();
+    el.style.position = "relative";
+    el.style.overflow = "hidden";
+    el.style.touchAction = "none";
+    el.style.cursor = "grab";
+    el.style.userSelect = "none";
+    if (s.w === undefined) el.style.width = "100%";
+    if (s.h === undefined) el.style.height = "288px";
+    apply(el, decls(s, cx));
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
+    el.appendChild(canvas);
+    const pins = div();
+    pins.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    el.appendChild(pins);
+    // Its credit: plain words over a fade from the view's background, each linked.
+    const credit = div();
+    credit.style.cssText = "position:absolute;left:0;right:0;bottom:0;height:30px;display:flex;align-items:flex-end;gap:3px;padding:0 0 5px 8px;font-size:10.5px;line-height:13px;color:var(--ink-3);background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--bg) 78%,transparent));pointer-events:none";
+    for (const [words, href] of [["Protomaps", "https://github.com/protomaps/basemaps"], ["© OpenStreetMap", "https://www.openstreetmap.org/copyright"]]) {
+      const a = document.createElement("a");
+      a.textContent = words;
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.style.cssText = "color:inherit;text-decoration:none;pointer-events:auto;cursor:pointer";
+      a.addEventListener("pointerdown", (e) => e.stopPropagation());
+      credit.appendChild(a);
+    }
+    el.appendChild(credit);
+    const maps = cx.state.maps || (cx.state.maps = new Map());
+    const frame = JSON.stringify([n.center, n.zoom, n.fit]);
+    let st = maps.get(n.id);
+    if (!st || (!st.cam.moved && st.frame !== frame)) {
+      st = { frame, cam: null, size: null, shown: null };
+      maps.set(n.id, st);
+    }
+    const markers = Array.isArray(n.markers) ? n.markers.filter((m) => m && typeof m.lat === "number" && typeof m.lon === "number") : [];
+    const tmpl = typeof cx.opts.tiles === "string" && /\{z\}/.test(cx.opts.tiles) ? cx.opts.tiles : TILES;
+    const dark = cx.dark;
+    const fl = FLAVORS[dark ? "dark" : "light"];
+    let queued = false;
+    const paint = () => {
+      queued = false;
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      if (!st.cam || (!st.cam.moved && (st.size || "") !== `${w}x${h}`)) {
+        st.cam = mapStart(n, w, h);
+        st.size = `${w}x${h}`;
+      }
+      const cam = st.cam;
+      const k = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+      if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) {
+        canvas.width = Math.round(w * k);
+        canvas.height = Math.round(h * k);
+      }
+      const g = canvas.getContext("2d");
+      g.setTransform(k, 0, 0, k, 0, 0);
+      g.fillStyle = fl.background;
+      g.fillRect(0, 0, w, h);
+      if (!Array.isArray(n.center) && !Array.isArray(n.fit)) return;
+      const scr = (x, y) => [w / 2 + (x - cam.x) * worldPx(cam.zoom), h / 2 + (y - cam.y) * worldPx(cam.zoom)];
+      const near = (x) => (x - cam.x > 0.5 ? x - 1 : x - cam.x < -0.5 ? x + 1 : x);
+      const tz = Math.max(0, Math.min(TILE_ZOOM_MOST, Math.round(cam.zoom)));
+      const count = Math.pow(2, tz);
+      const tilePx = worldPx(cam.zoom) / count;
+      const over = Math.max(0, Math.min(2, Math.round(cam.zoom) - tz));
+      const side = Math.min(2048, Math.round(512 * k * Math.pow(2, over)));
+      const x0 = cam.x - w / 2 / worldPx(cam.zoom), x1 = cam.x + w / 2 / worldPx(cam.zoom);
+      const y0 = cam.y - h / 2 / worldPx(cam.zoom), y1 = cam.y + h / 2 / worldPx(cam.zoom);
+      const names = [];
+      for (let ty = Math.max(0, Math.floor(y0 * count)); ty <= Math.min(count - 1, Math.floor(y1 * count)); ty++) {
+        for (let tx = Math.floor(x0 * count); tx <= Math.floor(x1 * count); tx++) {
+          const [sx, sy] = scr(tx / count, ty / count);
+          const wx = ((tx % count) + count) % count;
+          const pic = tilePic(tmpl, tz, wx, ty, side, k * Math.pow(2, over), dark, () => { if (!queued) { queued = true; requestAnimationFrame(paint); } });
+          if (pic) {
+            g.drawImage(pic.canvas, sx, sy, tilePx, tilePx);
+            for (const l of pic.labels) names.push([sx + l.x * tilePx, sy + l.y * tilePx, l]);
+          } else {
+            // Its nearest parent drawn already, the part of it that's this tile's.
+            for (let up = 1; up <= Math.min(tz, 6); up++) {
+              const pz = tz - up, n2 = Math.pow(2, up);
+              const ppic = MAP_TILES.pics.get(`${pz}/${Math.floor(wx / n2)}/${Math.floor(ty / n2)}/${side}/${dark ? 1 : 0}`);
+              if (ppic && ppic.ready) {
+                const sub = ppic.canvas.width / n2;
+                g.drawImage(ppic.canvas, (wx % n2) * sub, (ty % n2) * sub, sub, sub, sx, sy, tilePx, tilePx);
+                break;
+              }
+            }
+          }
+        }
+      }
+      // The area, then the route, in the agent's colour.
+      const accent = getComputedStyle(el).getPropertyValue("--weft-accent").trim() || "#7cc8f0";
+      const line = (pts) => pts.map((p) => { const [x, y] = worldOf(p[0], p[1]); return scr(near(x), y); });
+      if (Array.isArray(n.area) && n.area.length >= 3) {
+        const pts = line(n.area);
+        g.beginPath();
+        pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+        g.closePath();
+        g.globalAlpha = 0.16;
+        g.fillStyle = accent;
+        g.fill();
+        g.globalAlpha = 0.7;
+        g.strokeStyle = accent;
+        g.lineWidth = 1.5;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      if (Array.isArray(n.route) && n.route.length >= 2) {
+        const pts = line(n.route);
+        g.beginPath();
+        pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+        g.globalAlpha = 0.9;
+        g.strokeStyle = accent;
+        g.lineWidth = 2;
+        g.lineJoin = "round";
+        g.lineCap = "round";
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      // The markers, placed; then the places' names where nothing is yet.
+      pins.textContent = "";
+      const taken = [];
+      const titles = new Set(markers.map((m) => String(m.title || "").toLowerCase()));
+      markers.forEach((m, i) => {
+        const [x, y] = worldOf(m.lat, m.lon);
+        const [sx, sy] = scr(near(x), y);
+        const tone = color(m.color || "@accent") || "var(--weft-accent)";
+        const dot = div();
+        dot.style.cssText = `position:absolute;left:${sx - 3.5}px;top:${sy - 3.5}px;width:7px;height:7px;border-radius:2px;background:${tone};border:1px solid var(--bg);box-sizing:border-box;box-shadow:0 1px 2px rgba(0,0,0,.25)`;
+        dot.dataset.i = String(i);
+        taken.push([sx - 8, sy - 8, 16, 16]);
+        pins.appendChild(dot);
+        const labelled = (n.labels !== false || st.shown === i) && typeof m.title === "string" && m.title;
+        if (!labelled) return;
+        const lab = div();
+        lab.style.cssText = `position:absolute;left:${sx}px;top:${sy - 11}px;transform:translate(-50%,-100%);display:flex;align-items:center;gap:4px;height:22px;padding:0 8px;box-sizing:border-box;border-radius:7px;background:var(--bg);border:1px solid var(--line-strong);color:var(--ink);font-size:11.5px;font-weight:500;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,${dark ? 0.5 : 0.14})`;
+        if (Array.isArray(m.ops)) {
+          const ic = drawing(m.ops, [0, 0, 24, 24], false, cx);
+          ic.setAttribute("aria-hidden", "true");
+          ic.style.cssText = `width:12px;height:12px;flex:none;color:${tone}`;
+          lab.appendChild(ic);
+        }
+        lab.appendChild(document.createTextNode(m.title));
+        const tail = div();
+        tail.style.cssText = "position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;transform:rotate(45deg);background:var(--bg);border-right:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)";
+        lab.appendChild(tail);
+        lab.dataset.i = String(i);
+        pins.appendChild(lab);
+        const r = lab.getBoundingClientRect(), o = el.getBoundingClientRect();
+        taken.push([r.left - o.left, r.top - o.top, r.width, r.height]);
+      });
+      names.sort((a, b) => b[2].rank - a[2].rank);
+      let drawn = 0;
+      for (const [x, y, l] of names) {
+        if (drawn >= 40 || l.min > cam.zoom + 1 || titles.has(l.text.toLowerCase())) continue;
+        const size = l.big ? 12 : 11;
+        g.font = `400 ${size}px ${getComputedStyle(el).fontFamily}`;
+        const tw = g.measureText(l.text).width;
+        const box = [x - tw / 2 - 3, y - size * 0.8, tw + 6, size * 1.6];
+        if (box[0] < 0 || box[1] < 0 || box[0] + box[2] > w || box[1] + box[3] > h) continue;
+        if (taken.some((t) => box[0] < t[0] + t[2] && t[0] < box[0] + box[2] && box[1] < t[1] + t[3] && t[1] < box[1] + box[3])) continue;
+        taken.push(box);
+        drawn++;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.lineWidth = 2;
+        g.strokeStyle = fl.halo;
+        g.strokeText(l.text, x, y);
+        g.fillStyle = fl.label;
+        g.fillText(l.text, x, y);
+      }
+    };
+    const redraw = () => {
+      if (!queued) {
+        queued = true;
+        requestAnimationFrame(paint);
+      }
+    };
+    // What's under a press: a marker's label or point, the last drawn first.
+    const hit = (px, py) => {
+      for (const k of Array.from(pins.children).reverse()) {
+        const r = k.getBoundingClientRect();
+        if (px >= r.left - 4 && px <= r.right + 4 && py >= r.top - 4 && py <= r.bottom + 4) return +k.dataset.i;
+      }
+      return -1;
+    };
+    const pointers = new Map();
+    let drag = null, lastPress = null, pinch = null;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pointers.size === 2) {
+        const [a, b] = Array.from(pointers.values());
+        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: st.cam && st.cam.zoom };
+        drag = null;
+        return;
+      }
+      if (st.cam) drag = { x: e.clientX, y: e.clientY, cx: st.cam.x, cy: st.cam.y, moved: false };
+      el.style.cursor = "grabbing";
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId) || !st.cam) return;
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pinch && pointers.size === 2) {
+        const [a, b] = Array.from(pointers.values());
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch.d > 0) zoomAt(pinch.zoom + Math.log2(d / pinch.d) - st.cam.zoom, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        return;
+      }
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.max(Math.abs(dx), Math.abs(dy)) < 3) return;
+      drag.moved = true;
+      st.cam.x = (((drag.cx - dx / worldPx(st.cam.zoom)) % 1) + 1) % 1;
+      st.cam.y = Math.max(0, Math.min(1, drag.cy - dy / worldPx(st.cam.zoom)));
+      st.cam.moved = true;
+      redraw();
+    });
+    const up = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      el.style.cursor = "grab";
+      if (pinch) {
+        if (pointers.size < 2) pinch = null;
+        return;
+      }
+      const d = drag;
+      drag = null;
+      if (!d || d.moved || e.type === "pointercancel") return;
+      const i = hit(e.clientX, e.clientY);
+      if (i >= 0) {
+        const m = markers[i];
+        if (n.labels === false) st.shown = st.shown === i ? null : i;
+        if (typeof n.on === "string") emit(cx, { handler: n.on }, m.value !== undefined ? m.value : { title: m.title, lat: m.lat, lon: m.lon }, n.id);
+        else if (m.press && typeof m.press === "object") emit(cx, m.press, m.press.value, n.id);
+        lastPress = null;
+        redraw();
+        return;
+      }
+      const now = performance.now();
+      if (lastPress && now - lastPress.t < 400 && Math.abs(lastPress.x - e.clientX) < 8 && Math.abs(lastPress.y - e.clientY) < 8) {
+        zoomAt(1, e.clientX, e.clientY);
+        lastPress = null;
+      } else {
+        lastPress = { t: now, x: e.clientX, y: e.clientY };
+        if (st.shown !== null) { st.shown = null; redraw(); }
+      }
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    const zoomAt = (by, clientX, clientY) => {
+      if (!st.cam) return;
+      const r = el.getBoundingClientRect();
+      const sx = clientX - r.left - r.width / 2, sy = clientY - r.top - r.height / 2;
+      const px = st.cam.x + sx / worldPx(st.cam.zoom), py = st.cam.y + sy / worldPx(st.cam.zoom);
+      const z = Math.max(0, Math.min(MAP_ZOOM_MOST, st.cam.zoom + by));
+      const k = worldPx(st.cam.zoom) / worldPx(z);
+      st.cam.x = (((px - (px - st.cam.x) * k) % 1) + 1) % 1;
+      st.cam.y = Math.max(0, Math.min(1, py - (py - st.cam.y) * k));
+      st.cam.zoom = z;
+      st.cam.moved = true;
+      redraw();
+    };
+    // Ctrl or ⌘ with the wheel, or a pinch on a trackpad, zooms; the wheel alone scrolls.
+    el.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dy = e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY;
+      zoomAt(-dy / 120, e.clientX, e.clientY);
+    }, { passive: false });
+    cx.after.push(() => {
+      paint();
+      if (typeof ResizeObserver === "function") {
+        if (st.watch) st.watch.disconnect();
+        st.watch = new ResizeObserver(() => redraw());
+        st.watch.observe(el);
+      }
+    });
+    return el;
+  }
+
+  const KINDS = { box, text, img, icon, draw, chart, table, input, select, toggle, tabs, details, progress, ring, md, code, web, particles, sheet, media, map };
 
   // ---- Markdown, the small part of it a view's `md` needs.
 

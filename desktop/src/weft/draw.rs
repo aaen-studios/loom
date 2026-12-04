@@ -4470,6 +4470,73 @@ impl Draw {
             scale: s,
         };
         let theme = self.t;
+        // A press let go: on a marker, its pick or its own action; on nothing, a double
+        // press zooms in about it. Heard from the window while a drag is held, and from
+        // the map itself for a press let go before the map is painted again.
+        let release: Rc<dyn Fn(f32, f32, &mut Window, &mut App)> = {
+            let (cam_u, hits_u, act_u, m_u, id_u, room_u) = (
+                cam.clone(),
+                hits.clone(),
+                self.on_act.clone(),
+                m.clone(),
+                n.id.clone(),
+                room.clone(),
+            );
+            Rc::new(move |x, y, window, cx| {
+                let mut c = cam_u.get();
+                let Some(d) = c.drag.take() else {
+                    return;
+                };
+                if !d.moved {
+                    match super::map::hit(&hits_u.borrow(), x, y) {
+                        Some(i) => {
+                            if let Some(mk) = m_u.markers.get(i) {
+                                if !m_u.labels {
+                                    c.shown = if c.shown == Some(i) { None } else { Some(i) };
+                                }
+                                let sent = match (&m_u.on, &mk.press) {
+                                    (Some(h), _) => {
+                                        let v = if mk.value.is_null() {
+                                            json!({"title": mk.title, "lat": mk.lat, "lon": mk.lon})
+                                        } else {
+                                            mk.value.clone()
+                                        };
+                                        Some(Act::event(&id_u, h, v))
+                                    }
+                                    (None, Some(Press::Action { action, value, .. })) => {
+                                        Some(Act::action(action, value.clone(), &id_u))
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(a) = sent {
+                                    act_u(a, cx);
+                                }
+                            }
+                            c.last_press = None;
+                        }
+                        None => {
+                            // A double press zooms in about where it was.
+                            let now = Instant::now();
+                            let double = c.last_press.is_some_and(|(t, px_, py_)| {
+                                now.duration_since(t) < Duration::from_millis(400)
+                                    && (px_ - x).abs() < 8.0
+                                    && (py_ - y).abs() < 8.0
+                            });
+                            if double {
+                                c = c.zoomed(1.0, x, y, room_u.get());
+                                c.last_press = None;
+                            } else {
+                                c.last_press = Some((now, x, y));
+                                c.shown = None;
+                            }
+                        }
+                    }
+                }
+                cam_u.set(c);
+                window.refresh();
+            })
+        };
+        let release1 = release.clone();
         let (m1, cam1, hits1, act1, room1) = (
             m.clone(),
             cam.clone(),
@@ -4478,7 +4545,7 @@ impl Draw {
             room.clone(),
         );
         let id = n.id.clone();
-        let (room0, id0) = (room.clone(), id.clone());
+        let room0 = room.clone();
         let picture = canvas(
             move |b, _, _| room0.set(b),
             move |b, _, window, cx| {
@@ -4496,10 +4563,12 @@ impl Draw {
                     window.paint_quad(fill(b, p.raised_2).corner_radii(px(radius)));
                     return;
                 }
-                let (h, wanted, coming) = super::map::paint(&m1, &c, b, radius, look, theme, window, cx);
+                let (h, wanted, coming) =
+                    super::map::paint(&m1, &c, b, radius, look, theme, window, cx);
                 *hits1.borrow_mut() = h;
                 if !wanted.is_empty() {
-                    let list: Vec<Value> = wanted.iter().map(|(z, x, y)| json!([z, x, y])).collect();
+                    let list: Vec<Value> =
+                        wanted.iter().map(|(z, x, y)| json!([z, x, y])).collect();
                     let act = act1.clone();
                     cx.defer(move |cx| act(Act::action("tiles", Value::Array(list), ""), cx));
                 }
@@ -4534,57 +4603,12 @@ impl Draw {
                     cam_m.set(c.kept());
                     window.refresh();
                 });
-                let (cam_u, hits_u, act_u, m_u, id_u, room_u) = (cam1.clone(), hits1.clone(), act1.clone(), m1.clone(), id0.clone(), room1.clone());
+                let let_go = release1.clone();
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
                         return;
                     }
-                    let mut c = cam_u.get();
-                    let Some(d) = c.drag.take() else {
-                        return;
-                    };
-                    let (x, y) = (e.position.x.f(), e.position.y.f());
-                    if !d.moved {
-                        match super::map::hit(&hits_u.borrow(), x, y) {
-                            Some(i) => {
-                                if let Some(mk) = m_u.markers.get(i) {
-                                    if !m_u.labels {
-                                        c.shown = if c.shown == Some(i) { None } else { Some(i) };
-                                    }
-                                    let sent = match (&m_u.on, &mk.press) {
-                                        (Some(h), _) => {
-                                            let v = if mk.value.is_null() {
-                                                json!({"title": mk.title, "lat": mk.lat, "lon": mk.lon})
-                                            } else {
-                                                mk.value.clone()
-                                            };
-                                            Some(Act::event(&id_u, h, v))
-                                        }
-                                        (None, Some(Press::Action { action, value, .. })) => Some(Act::action(action, value.clone(), &id_u)),
-                                        _ => None,
-                                    };
-                                    if let Some(a) = sent {
-                                        act_u(a, cx);
-                                    }
-                                }
-                                c.last_press = None;
-                            }
-                            None => {
-                                // A double press zooms in about where it was.
-                                let now = Instant::now();
-                                let double = c.last_press.is_some_and(|(t, px_, py_)| now.duration_since(t) < Duration::from_millis(400) && (px_ - x).abs() < 8.0 && (py_ - y).abs() < 8.0);
-                                if double {
-                                    c = c.zoomed(1.0, x, y, room_u.get());
-                                    c.last_press = None;
-                                } else {
-                                    c.last_press = Some((now, x, y));
-                                    c.shown = None;
-                                }
-                            }
-                        }
-                    }
-                    cam_u.set(c);
-                    window.refresh();
+                    let_go(e.position.x.f(), e.position.y.f(), window, cx);
                 });
             },
         )
@@ -4649,6 +4673,9 @@ impl Draw {
                 });
                 cam_d.set(c);
                 window.refresh();
+            })
+            .on_mouse_up(MouseButton::Left, move |e, window, cx| {
+                release(e.position.x.f(), e.position.y.f(), window, cx)
             })
             .on_scroll(move |e, window, cx| {
                 // Ctrl or ⌘ with the wheel, or a pinch, zooms about the pointer; the

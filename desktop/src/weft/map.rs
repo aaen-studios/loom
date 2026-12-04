@@ -1353,12 +1353,21 @@ pub fn paint(
         );
         boxes.push((i, sx, sy, label, if labelled { 1.0 } else { 0.0 }));
     }
-    // The places' names, most important first, each where nothing is yet.
+    // The places' names, most important first, each where nothing is yet: not on a
+    // marker's label or its spot, and not a marker's own name again.
     let mut taken: Vec<Bounds<Pixels>> = boxes
         .iter()
         .filter(|bx| bx.4 > 0.0)
         .map(|bx| bx.3)
         .collect();
+    for bx in &boxes {
+        taken.push(Bounds::new(
+            point(px(bx.1 - 8.0 * s), px(bx.2 - 8.0 * s)),
+            size(px(16.0 * s), px(16.0 * s)),
+        ));
+    }
+    let titles: std::collections::HashSet<String> =
+        m.markers.iter().map(|mk| mk.title.to_lowercase()).collect();
     window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
         let mut drawn = 0;
         names.sort_by(|a, b| {
@@ -1367,7 +1376,8 @@ pub fn paint(
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         for (x, y, l) in names {
-            if drawn >= 40 || l.min_zoom > cam.zoom + 1.0 {
+            if drawn >= 40 || l.min_zoom > cam.zoom + 1.0 || titles.contains(&l.text.to_lowercase())
+            {
                 continue;
             }
             let size_ = if l.big { 12.0 } else { 11.0 } * s;
