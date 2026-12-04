@@ -358,8 +358,40 @@ pub(super) fn publish_card(
             },
         )
     };
+    let open = |url: String| {
+        card_button(
+            p,
+            format!("shop-publish-open-{key}"),
+            "Open loom.rip",
+            false,
+        )
+        .on_click(move |_, _, cx| cx.open_url(&url))
+    };
     let (words, buttons): (Div, Vec<AnyElement>) = match c.state.as_str() {
+        "asking" if c.sending && c.link => {
+            (div().text_color(p.ink_3).child("Linking…"), Vec::new())
+        }
         "asking" if c.sending => (div().text_color(p.ink_3).child("Publishing…"), Vec::new()),
+        // Not linked: Link and publish, or Try again with why the last link didn't finish.
+        "asking" if c.link && !c.said.is_empty() => (
+            div().text_color(p.bad).child(c.said.clone()),
+            vec![answer("Try again", "publish", true).into_any_element()],
+        ),
+        "asking" if c.link => (
+            div()
+                .text_color(p.ink_3)
+                .child("This loom isn't linked to the shop yet"),
+            vec![
+                edit.into_any_element(),
+                answer("Link and publish", "publish", true).into_any_element(),
+            ],
+        ),
+        "linking" => (
+            div()
+                .text_color(p.ink_3)
+                .child("Publishes once this loom is linked"),
+            vec![answer("Cancel", "cancel", false).into_any_element()],
+        ),
         "asking" => (
             div()
                 .text_color(p.ink_3)
@@ -413,6 +445,73 @@ pub(super) fn publish_card(
             .text_color(p.bad)
             .child(c.refused.clone())
     });
+    // While it links: signing in on loom.rip, pressing Link there for the code, and
+    // publishing, each done, the one now with Open loom.rip, or still to come.
+    let steps = c
+        .linking
+        .as_ref()
+        .filter(|_| c.state == "linking")
+        .map(|l| {
+            let signed_in = l.signed_in();
+            let sign_in = if signed_in {
+                link_step(
+                    p,
+                    Step::Done,
+                    div().child(format!("Signed in on loom.rip as {}", l.handle)),
+                    scale,
+                )
+            } else {
+                link_step(p, Step::Now, div().child(l.said.clone()), scale)
+                    .child(open(l.url.clone()))
+            };
+            let press = if l.step == "banned" {
+                link_step(p, Step::Failed, div().child(l.said.clone()), scale)
+                    .child(open(l.url.clone()))
+            } else if signed_in {
+                link_step(
+                    p,
+                    Step::Now,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .child("Press Link there for")
+                        .child(code_chip(p, &l.shown, scale)),
+                    scale,
+                )
+                .child(open(l.url.clone()))
+            } else {
+                link_step(
+                    p,
+                    Step::Later,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .child("Press Link for")
+                        .child(code_chip(p, &l.shown, scale)),
+                    scale,
+                )
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS + 2.0))
+                .px(px(space::M))
+                .py(px(space::S + 2.0))
+                .rounded(px(radius::ROW + 2.0))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.bg)
+                .child(sign_in)
+                .child(press)
+                .child(link_step(
+                    p,
+                    Step::Later,
+                    div().child(format!("Publish {short}")),
+                    scale,
+                ))
+        });
     div().max_w(px(PUBLISH_CARD_W)).child(
         div()
             .id(SharedString::from(format!("shop-publish-card-{key}")))
@@ -435,10 +534,75 @@ pub(super) fn publish_card(
             })
             .child(previews)
             .child(facts)
+            .children(steps)
             .child(foot)
             .children(why)
             .children(refused),
     )
+}
+
+/// Where a link's step is: done, the one now, one that went wrong, or still to come.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Done,
+    Now,
+    Failed,
+    Later,
+}
+
+/// One step of a link on a publish card: its dot, then what it is, filling the row.
+fn link_step(p: Palette, step: Step, what: Div, scale: f32) -> Div {
+    let dot = div()
+        .size(px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border(px(1.5))
+        .border_color(match step {
+            Step::Done => p.ok,
+            Step::Now => p.ink,
+            Step::Failed => p.bad,
+            Step::Later => p.line_strong,
+        })
+        .when(step == Step::Done, |d| {
+            d.bg(p.ok)
+                .text_color(p.button_ink)
+                .child(Icon::new(Ico::Check).xsmall())
+        })
+        .when(step == Step::Now, |d| {
+            d.child(div().size(px(6.0)).rounded_full().bg(p.ink))
+        });
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .min_h(px(24.0))
+        .text_size(px(size::SMALL * scale))
+        .text_color(match step {
+            Step::Done => p.ink_2,
+            Step::Now => p.ink,
+            Step::Failed => p.bad,
+            Step::Later => p.ink_3,
+        })
+        .when(step == Step::Now, |d| d.font_weight(FontWeight::MEDIUM))
+        .child(dot)
+        .child(what.flex_1().min_w_0())
+}
+
+/// A link code as loom.rip shows it, in mono on a chip.
+fn code_chip(p: Palette, shown: &str, scale: f32) -> Div {
+    div()
+        .flex_none()
+        .px(px(space::S))
+        .py(px(2.0))
+        .rounded(px(radius::ROW))
+        .bg(p.active)
+        .font_family(crate::prefs::mono_font())
+        .text_size(px(size::SMALL * scale))
+        .text_color(p.ink)
+        .child(shown.to_string())
 }
 
 /// The accent a package's examples are drawn with outside a chat, where no agent's

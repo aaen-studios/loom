@@ -247,9 +247,16 @@ struct ShopPublishCard: Equatable, Sendable {
     var onlyDraws: Bool
     var examples: [ShopExample]
     var previews: [ShopExample]
+    /// This loom isn't linked to the shop: Publish is Link and publish, and the card's
+    /// `said` is why the last link didn't finish.
+    var link: Bool
+    /// While it's `linking`: the link it waits on.
+    var linking: ShopLinking?
 
     init(_ c: JSON) {
         let p = c["package"]
+        link = c["link"].bool ?? false
+        linking = ShopLinking(c["linking"])
         name = p["name"].text
         version = p["version"].text
         license = p["license"].text
@@ -272,6 +279,29 @@ struct ShopPublishCard: Equatable, Sendable {
     var line: String {
         [name, version, license].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+}
+
+/// A link a publish card waits on: its code as loom.rip shows it, loom.rip's page for it,
+/// the step left (`sign_in`, `confirm` or `banned`), who has the page open, and the step
+/// in the instance's words.
+struct ShopLinking: Equatable, Sendable {
+    var shown: String
+    var url: String
+    var step: String
+    var handle: String
+    var said: String
+
+    init?(_ l: JSON) {
+        guard l["url"].string != nil else { return nil }
+        shown = l["shown"].text
+        url = l["url"].text
+        step = l["step"].text
+        handle = l["handle"].text
+        said = l["said"].text
+    }
+
+    /// Whether someone has signed in on loom.rip and has the code's page open.
+    var signedIn: Bool { step == "confirm" || step == "banned" }
 }
 
 /// What Edit…'s form sends as `shop.publish_answer`'s `package`, as `shop.prepare` takes
@@ -383,11 +413,21 @@ extension Model {
     }
 
     /// Publish or Not now, on a shop_publish card in reply `message`, as the card holds it.
+    /// Before this loom is linked, Publish is Link and publish: the answer has loom.rip's
+    /// page, which opens in the browser.
     func shopPublishAnswer(message: String, card: String, publish: Bool) -> JSON {
         shop.answering.insert(card)
         shop.answerErrors[card] = nil
         return ["t": "cmd", "id": JSON("\(shopAnswerId)\(card)"), "name": "shop.publish_answer",
                 "args": ["message": JSON(message), "card": JSON(card), "answer": JSON(publish ? "publish" : "not_now")]]
+    }
+
+    /// Cancel, on a shop_publish card waiting for its link: it asks again.
+    func shopPublishCancel(message: String, card: String) -> JSON {
+        shop.answering.insert(card)
+        shop.answerErrors[card] = nil
+        return ["t": "cmd", "id": JSON("\(shopAnswerId)\(card)"), "name": "shop.publish_answer",
+                "args": ["message": JSON(message), "card": JSON(card), "answer": "cancel"]]
     }
 
     /// Edit…, on a shop_publish card: its form opens, and the person's saved components
@@ -536,7 +576,12 @@ extension Model {
         }
         if let card = after(shopAnswerId) {
             shop.answering.remove(card)
-            if let error { shop.answerErrors[card] = error }
+            if let error {
+                shop.answerErrors[card] = error
+            } else if let page = v["url"].string, let url = URL(string: page) {
+                // Link and publish: loom.rip opens where the person signs in and says yes.
+                toBrowse = url
+            }
             return true
         }
         if let card = after(shopEditId) {
@@ -545,7 +590,9 @@ extension Model {
                 shop.edit?.sending = false
                 shop.edit?.error = error
             } else {
-                // The card follows the publish, as edited; the form's done.
+                // The card follows the publish, as edited, linking this loom first when
+                // it isn't; the form's done.
+                if let page = v["url"].string, let url = URL(string: page) { toBrowse = url }
                 shop.edit = nil
             }
             return true

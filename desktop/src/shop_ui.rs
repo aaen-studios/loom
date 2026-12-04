@@ -1358,18 +1358,19 @@ impl Loom {
                     .text_size(px(size::SMALL))
                     .text_color(p.ink)
                     .child(self.model.shop.code.clone());
-                foot.child(code)
-                    .child(quiet(
-                        "Say yes on loom.rip to link this loom to your account.".into(),
-                    ))
-                    .child(cancel)
-                    .child(
-                        self.small_button("publish-open-again", "Open again", false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model.publish_link_again();
-                                cx.notify();
-                            })),
-                    )
+                // What's left, as the instance says it: sign in, or press Link there.
+                let left = if self.model.shop.left.is_empty() {
+                    "Sign in on loom.rip, then press Link for this loom's code.".to_string()
+                } else {
+                    self.model.shop.left.clone()
+                };
+                foot.child(code).child(quiet(left)).child(cancel).child(
+                    self.small_button("publish-open-again", "Open again", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.publish_link_again();
+                            cx.notify();
+                        })),
+                )
             }
             Stage::Sending => foot.child(quiet("Publishing…".into())).child(cancel),
             Stage::Done { line, .. } => foot
