@@ -393,11 +393,81 @@ fn notarize(args: List<String>) ! Error {
     println("notarized {target}, its ticket stapled")
 }
 
+const PEM_BEGIN: str = "-----BEGIN PRIVATE KEY-----"
+const PEM_END: str = "-----END PRIVATE KEY-----"
+
+/// The .p8 key in APPLE_API_KEY, `given`, as notarytool reads one: its base64 between the
+/// BEGIN and END lines, 64 characters to a line. A secret pasted where gh asks for it can
+/// come with its lines joined, with CRLFs, or base64 again, which notarytool refuses as
+/// "invalidPEMDocument". A failure says how the secret looks, never what it holds.
+fn pem_of(given: String) -> String ! Error {
+    var text = given.replace("\r", "").replace("\\n", "\n").trim().copy()
+    if not text.contains(PEM_BEGIN) {
+        // The whole .p8, base64 again.
+        if let decoded = bytes.from_base64(text.replace("\n", "").replace(" ", "")) {
+            let inner = String.from_utf8(decoded) ?? String()
+            if inner.contains(PEM_BEGIN) { text = inner.replace("\r", "").trim().copy() }
+        }
+    }
+    var body = text.copy()
+    if text.contains(PEM_BEGIN) {
+        let start = (text.find(PEM_BEGIN) ?? 0) + PEM_BEGIN.len()
+        let end = text.find(PEM_END) else {
+            fail "APPLE_API_KEY has its BEGIN line but no END line ({shape(given)}): set it again from the .p8 file, as `gh secret set APPLE_API_KEY < AuthKey_ID.p8`"
+        }
+        body = text[start..end].copy()
+    }
+    body = body.replace("\n", "").replace(" ", "").replace("\t", "")
+    if body.is_empty() or bytes.from_base64(body.copy()) == none {
+        fail "APPLE_API_KEY isn't a .p8 key ({shape(given)}): set it again from the .p8 file, as `gh secret set APPLE_API_KEY < AuthKey_ID.p8`"
+    }
+    var lines = [String(PEM_BEGIN)].to_list()
+    var at = 0usize
+    while at < body.len() {
+        let to = if at + 64 < body.len() { at + 64 } else { body.len() }
+        lines.push(body[at..to].copy())
+        at = to
+    }
+    lines.push(String(PEM_END))
+    return "{lines.join("\n")}\n"
+}
+
+@test
+fn reads_the_api_key_however_it_was_pasted() {
+    let raw: List<u8> = [7; 138]
+    let body = bytes.base64(raw)
+    let pem = "{PEM_BEGIN}\n{body[..64]}\n{body[64..128]}\n{body[128..]}\n{PEM_END}\n"
+    assert(pem_of(pem.copy())! == pem)
+    assert(pem_of(pem.replace("\n", "\r\n"))! == pem)
+    assert(pem_of(pem.replace("\n", " "))! == pem)
+    assert(pem_of(pem.replace("\n", ""))! == pem)
+    assert(pem_of(pem.replace("\n", "\\n"))! == pem)
+    assert(pem_of(bytes.base64(pem.to_bytes()))! == pem)
+    assert(pem_of(body.copy())! == pem)
+    match pem_of(String(PEM_BEGIN)) {
+        ok(_) => panic("a BEGIN line alone was taken"),
+        err(e) => assert("{e}".contains("27 characters on 1 lines, has the BEGIN line, hasn't the END line")),
+    }
+    match pem_of(String()) {
+        ok(_) => panic("nothing was taken"),
+        err(_) => {},
+    }
+}
+
+/// How the secret `given` looks, without what it holds: its size, its lines, and whether
+/// it has a .p8's BEGIN and END lines, which are the same in every key.
+fn shape(given: String) -> String {
+    let lines = given.replace("\r", "").trim().lines().len()
+    let begins = if given.contains(PEM_BEGIN) { "has" } else { "hasn't" }
+    let ends = if given.contains(PEM_END) { "has" } else { "hasn't" }
+    return "{given.len()} characters on {lines} lines, {begins} the BEGIN line, {ends} the END line"
+}
+
 /// Sends `target` to the notary service with the key, in a file in `dir`, and waits for
 /// its answer: fails with Apple's log unless it's Accepted.
 fn submit(target: String, dir: String, key: String, key_id: String, issuer: String) ! Error {
     let key_file = "{dir}/key.p8"
-    try fs.write_text(key_file.copy(), key)
+    try fs.write_text(key_file.copy(), try pem_of(key))
     try fs.set_mode(key_file.copy(), 0o600)
     var upload = target.copy()
     if target.ends_with(".app") {
