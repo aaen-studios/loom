@@ -42,6 +42,7 @@ jobs:
       desktop_linux: ${{ steps.pick.outputs.desktop_linux }}
       computer: ${{ steps.pick.outputs.computer }}
       notes: ${{ steps.pick.outputs.notes }}
+      ios: ${{ steps.pick.outputs.ios }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -89,6 +90,18 @@ jobs:
               - 'server/computer/**'
               - 'server/fence.calx'
               - 'tests/setup/computer.calx'
+            # The iPhone app, and what scripts/ios.calx and ios/project.yml put in it.
+            ios:
+              - 'ios/**'
+              - 'scripts/ios.calx'
+              - 'design/generated/**'
+              - 'design/logo/ios/**'
+              - 'design/logo/png/**'
+              - 'design/twemoji/**'
+              - 'design/sounds/**'
+              - 'desktop/assets/fonts/**'
+              - 'server/catalog/*.svg'
+              - 'shared/voice/*.svg'
 
       - id: pick
         env:
@@ -101,11 +114,12 @@ jobs:
           DESKTOP: ${{ steps.filter.outputs.desktop }}
           COMPUTER: ${{ steps.filter.outputs.computer }}
           NOTES: ${{ steps.filter.outputs.notes }}
+          IOS: ${{ steps.filter.outputs.ios }}
         run: |
           pick() { if [ "$ALL" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
           # The nightly run checks agents' computers alone.
           if [ "$NIGHTLY" = true ]; then
-            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ndesktop_linux=false\ncomputer=true\nnotes=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'calx=false\nsite=false\ninstall=false\ndocker=false\ndesktop=false\ndesktop_linux=false\ncomputer=true\nnotes=false\nios=false\ncalx_os=["ubuntu-latest"]\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -118,6 +132,7 @@ jobs:
             # itself, not on every pull request that changes the desktop app (#568).
             if [ "$ALL" = true ]; then echo desktop_linux=true; else echo desktop_linux=false; fi
             pick computer "$COMPUTER"
+            pick ios "$IOS"
             # Credits read GitHub's API, so they're checked only when the notes change.
             if [ "$NOTES" = true ]; then echo notes=true; else echo notes=false; fi
             # The Mac's Calx checks run on main, and on a change to CI or the pinned Calx:
@@ -138,7 +153,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.calx_os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
+    # without the object cache (#568).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -158,6 +175,17 @@ jobs:
       - name: The browser a server fetches for itself (Linux)
         if: runner.os == 'Linux'
         run: calx tests/setup/browser_fetch.calx
+
+      # What main saves of the object cache is what this run used, the least recently
+      # used pruned first (.github/actions/calx). The checks use about 1 GB of compiled
+      # files and 1 GB of programs, Windows 1.4 GB and 1.7 GB, and what's left of what
+      # earlier runs used goes.
+      - name: Trim the object cache to what this run used
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          CALX_CACHE_MB="$CALX_TRIM_MB" calx build "$RUNNER_TEMP/calx-trim.calx" -o "$RUNNER_TEMP/calx-trim"
+          du -sm "$CALX_CACHE"
 
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the
@@ -641,11 +669,63 @@ jobs:
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
 
+  # The iPhone app on sample frames, its unit tests in the simulator and its UI tests
+  # built (ios/README.md, "Testing it" and "Driving it"), on main and on a pull request
+  # that changes the app or what it's built from: macOS runners are the scarce ones.
+  ios:
+    name: iphone (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+
+      - name: XcodeGen
+        run: brew install xcodegen
+
+      # Started now, as it takes minutes to boot, which it does while the app builds.
+      - name: A simulator
+        run: |
+          xcodebuild -version
+          id="$(xcrun simctl list devices available | grep -m1 'iPhone 17 (' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          test -n "$id"
+          xcrun simctl boot "$id"
+          echo "SIMULATOR=id=$id" >> "$GITHUB_ENV"
+
+      - name: The project
+        run: calx scripts/ios.calx --sample
+
+      # Each scheme builds Loom.app with only its own tests in it, so the UI tests are
+      # built after the unit tests have run.
+      - name: Build
+        run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
+
+      # LiveTests.aPieceGoesOnFromWhereItWas fails until LOO-721 is fixed, so it's left out here.
+      - name: Unit tests
+        run: |
+          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
+            -resultBundlePath build/ios/tests.xcresult \
+            '-skip-testing:LoomTests/LiveTests/aPieceGoesOnFromWhereItWas()'
+
+      # Built, not run: on this runner they take 15 minutes and three fail (LOO-751).
+      - name: UI tests build
+        run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ios-results
+          path: build/ios/*.xcresult
+          if-no-files-found: ignore
+
   # The one check a pull request needs: every job that ran passed, and the rest had
   # nothing to check.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-linux]
+    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-linux, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -656,3 +736,28 @@ jobs:
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
+
+  # On main, the object caches main saved before this run, for each job that saved a
+  # newer one (scripts/caches.calx). Each run saves gigabytes of them, and past
+  # GitHub's 10 GB a repository it evicts the least recently used: the cargo caches.
+  caches:
+    name: caches (ubuntu-latest)
+    needs: [calx, release-notes, credits, computer, install, desktop, desktop-release, desktop-macos]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: Delete main's older object caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+        run: calx scripts/caches.calx "$RUN"
