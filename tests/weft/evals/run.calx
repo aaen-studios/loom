@@ -277,6 +277,8 @@ fn walk(n: Json, kinds: mut List<String>, words: mut String) {
             if let op = str_at(n.copy(), "op") { kinds.push("op:{op}") }
             if str_at(n.copy(), "op") == some(String("image")) and at(n.copy(), "src") != Json.Null { kinds.push(String("sprite")) }
             if str_at(at(n.copy(), "anim"), "name") == some(String("draw")) { kinds.push(String("drawin")) }
+            // A path drawn only partway, as a script draws one in frame by frame.
+            if str_at(n.copy(), "op") == some(String("path")) and at(n.copy(), "draw") != Json.Null { kinds.push(String("drawin")) }
             if at(n.copy(), "press") != Json.Null { kinds.push(String("button")) }
             if str_at(at(n.copy(), "press"), "action") == some(String("copy")) { kinds.push(String("copy")) }
             // A table's head cell that sorts it.
@@ -396,6 +398,8 @@ fn has_kind(want: String, kinds: List<String>, source: String) -> bool {
     if (want == "export" or want == "copy") and (source.contains("act(\"{want}\"") or source.contains("act('{want}'")) { return true }
     if want == "weather" and source.contains("source=\"weather\"") { return true }
     if want == "remind" and (source.contains("act(\"remind\"") or source.contains("act('remind'")) { return true }
+    // A script's strokes may draw in only once it runs, after the tree that was shown.
+    if want == "drawin" and source.contains("animate-draw") { return true }
     // A script on the person's clock and in their language, as only its source says.
     if want == "locale" { return kinds.contains(String("logic")) and (source.contains("toLocale") or source.contains("Intl.") or source.contains("timeZone")) }
     if want.starts_with("chart:") or want.starts_with("input:") or want.starts_with("op:") or want.starts_with("scheme:") or want.starts_with("select:") or want.starts_with("media:") { return kinds.contains(want.copy()) }
@@ -1063,6 +1067,8 @@ fn a_tree_says_its_menus_fields_drags_maps_and_zooms() {
         assert(not any_kind(String(not_there), views.copy()))
     }
     // A map's zoom isn't a drawing's, a particle's drag isn't a drag, and a drop of files isn't one of things dragged.
+    let partway: List<Json> = [json.parse(#"{"id": "u", "tree": {"t": "draw", "id": "n0", "ops": [{"op": "path", "d": [["M", 0, 0], ["L", 9, 0]], "draw": 0.4}]}}"#)!]
+    assert(any_kind(String("drawin"), partway))
     let plain: List<Json> = [json.parse(#"{"id": "w", "tree": {"t": "box", "id": "n0", "drop": {"accept": "image/*"}, "fx": {"particles": {"emit": {"drag": [0.5, 0.5]}}}, "c": [{"t": "map", "id": "n1", "zoom": 7}]}}"#)!]
     for not_there in ["zoom", "drag", "drop", "marker"] {
         assert(not any_kind(String(not_there), plain.copy()))
@@ -1073,6 +1079,7 @@ fn a_tree_says_its_menus_fields_drags_maps_and_zooms() {
 fn a_source_says_it_reminds_and_reads_the_clock() {
     let script = [String("logic")].to_list()
     assert(has_kind(String("remind"), List<String>(), String(#"<view><button onClick={() => act("remind", {in: "3m", text: "Tea"})}>Green</button></view>"#)))
+    assert(has_kind(String("drawin"), List<String>(), String(#"<view><script>export default function View() { return <svg>{state.n > 0 && <path class="animate-draw" d="M0 0 H9" />}</svg> }</script></view>"#)))
     assert(has_kind(String("locale"), script.copy(), String("<view><script>const t = new Date().toLocaleTimeString()</script></view>")))
     assert(has_kind(String("locale"), script.copy(), String(#"<view><script>new Intl.DateTimeFormat(undefined, {timeZone: "Asia/Tokyo"})</script></view>"#)))
     assert(not has_kind(String("locale"), List<String>(), String("<view><text>toLocale</text></view>")))

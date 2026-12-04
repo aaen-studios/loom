@@ -409,7 +409,7 @@ warnings = 2
 
 [[ask]]
 name = "tools-chores"
-ask = "Show my chores from Acta as a list I can tick off, and ticking one marks it done there. They're on the board home/chores; use acta.list_tasks and acta.update_task."
+ask = "I'm giving you an Acta server next, with my chores on the board home/chores. Build the view for it now, without looking them up: it reads them with acta.list_tasks when it opens, and marks one done with acta.update_task when I tick it."
 kinds = ["tool"]
 warnings = 2
 
@@ -425,7 +425,7 @@ kinds = ["draw", "drawin"]
 
 [[ask]]
 name = "sprites-island"
-ask = "a tiny game scene: make a tile sheet of grass, sand, water and a tree as a PNG, lay out a small island with it as a tile map, and put a little character from a sprite sheet on the beach"
+ask = "a tiny game scene: make a small PNG of five 16 px tiles (grass, sand, water, a tree and a little person), lay out an island with it as a tile map, and stand the person on the beach as a sprite"
 kinds = ["op:tiles", "sprite"]
 warnings = 2
 
@@ -489,6 +489,6 @@ warnings = 2
 
 [[ask]]
 name = "zoom-island-map"
-ask = "draw a detailed map of a made-up island, with its towns, rivers and roads, that I can zoom into and pan around"
+ask = "draw a map of a made-up island, with a few towns and the roads between them, that I can zoom into and pan around"
 kinds = ["draw", "zoom"]
 warnings = 2
