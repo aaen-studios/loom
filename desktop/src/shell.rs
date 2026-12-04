@@ -665,9 +665,9 @@ pub fn apply_update(setup: &std::path::Path, background: bool) -> std::io::Resul
 }
 
 /// Hands the update at `dmg`, the new release's disk image that the core downloaded and
-/// checked against the signed manifest, to the new loom in it, for the app to quit
-/// after: the new loom puts itself in this one's place, starts, and puts this one back
-/// if it doesn't (swap.rs).
+/// checked against the signed manifest, to the new loom in it, once it's signed as this
+/// one is, for the app to quit after: the new loom puts itself in this one's place,
+/// starts, and puts this one back if it doesn't (swap.rs).
 #[cfg(target_os = "macos")]
 pub fn apply_update(dmg: &std::path::Path, background: bool) -> std::io::Result<()> {
     let bundle = crate::mac::bundle()
@@ -675,7 +675,7 @@ pub fn apply_update(dmg: &std::path::Path, background: bool) -> std::io::Result<
     if let Some(why) = crate::mac::cant_update(&bundle) {
         return Err(std::io::Error::other(why));
     }
-    let staged = crate::swap::stage(dmg)?;
+    let staged = crate::swap::stage(dmg, &bundle)?;
     crate::swap::hand_over(&staged, &bundle, background)
 }
 

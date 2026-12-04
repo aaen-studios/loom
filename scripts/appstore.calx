@@ -15,10 +15,23 @@ module scripts.appstore
 //         CI: waits until App Store Connect has processed that build, then gives it to
 //         every internal TestFlight group that doesn't get every build by itself, with
 //         TEXT as What to Test
-//     calx scripts/appstore.calx submit [VERSION]
-//         CI: sends the newest release, or VERSION, to App Review, one at a time
+//     calx scripts/appstore.calx submit [VERSION [BUILD]]
+//         CI: sends the newest release, or VERSION (its build BUILD, or its newest),
+//         to App Review, one at a time
+//     calx scripts/appstore.calx beta [VERSION BUILD] [--notes TEXT]
+//         CI: TestFlight's public group, Friends, with its link on, its test
+//         information, and that build, or the newest, sent to Beta App Review
 //     calx scripts/appstore.calx status
-//         what's on the App Store, in review, and the newest builds
+//         what's on the App Store, in review, the newest builds, and Friends' link
+//     calx scripts/appstore.calx key <FILE>
+//         CI: APPLE_API_KEY written to FILE (mode 600) as a .p8 in PEM's own lines,
+//         which xcodebuild and notarytool take, however the secret's lines were kept
+//
+// `beta` also takes LOOM_BETA_REVIEW, a JSON object with what Beta App Review needs
+// that only Elliot has, kept as a secret (ios/RELEASING.md, "TestFlight's public
+// link"): `first_name`, `last_name`, `email` and `phone` to contact, `feedback_email`
+// for testers, and `demo_server`, `demo_user` and `demo_password`, an account on an
+// instance for the reviewer to sign in to.
 //
 // The key is an App Store Connect team key with the Admin role: the .p8 file for
 // `setup`, and APPLE_API_KEY (its text), APPLE_API_KEY_ID and APPLE_API_ISSUER_ID in the
@@ -44,7 +57,7 @@ import std.process.{Command, exit}
 import std.thread.{sleep}
 import std.time.{Timestamp}
 import std.url
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, merge, str_at}
 import shared.release.{newer}
 
 const API: str = "https://api.appstoreconnect.apple.com"
@@ -266,6 +279,39 @@ fn body(kind: str, attributes: Json, relationships: Json) -> Json {
 /// The same, changing the item `id`.
 fn change(kind: str, id: String, attributes: Json) -> Json {
     return Obj.new().j("data", Obj.new().s("type", String(kind)).s("id", id).j("attributes", attributes).done()).done()
+}
+
+// MARK: The key as a file
+
+const PEM_BEGIN: str = "-----BEGIN PRIVATE KEY-----"
+const PEM_END: str = "-----END PRIVATE KEY-----"
+
+/// A .p8 key in PEM's own lines: its BEGIN line, the base64 64 characters a line, and its
+/// END line, whatever lines it came in, such as all on one, which Apple's CryptoKit
+/// refuses. none if it isn't a P-256 key.
+pub fn pem_lines(given: String) -> String? {
+    let start = given.find(PEM_BEGIN) else return none
+    let rest = given[start + PEM_BEGIN.len()..given.len()]
+    let end = rest.find(PEM_END) else return none
+    let b64 = rest[0..end].replace(" ", "").replace("\n", "").replace("\r", "").replace("\t", "")
+    var out = "{PEM_BEGIN}\n"
+    var i: usize = 0
+    while i < b64.len() {
+        let j = if i + 64 < b64.len() { i + 64 } else { b64.len() }
+        out = "{out}{b64[i..j]}\n"
+        i = j
+    }
+    out = "{out}{PEM_END}\n"
+    if P256Key.from_pem(out.copy()) == none { return none }
+    return some(out)
+}
+
+fn write_key(path: String) ! Error {
+    let given = env.variable(String("APPLE_API_KEY")) ?? String()
+    let pem = pem_lines(given) else { fail "APPLE_API_KEY isn't an App Store Connect API key (a .p8 file's text)" }
+    try fs.write_text(path.copy(), String())
+    if env.os() != "windows" { try fs.set_mode(path.copy(), 0o600) }
+    try fs.write_text(path, pem)
 }
 
 // MARK: Bundle IDs, certificates and profiles
@@ -679,11 +725,11 @@ fn submission_of(api: mut Api, app: String, v: Version) -> String? ! Error {
     return none
 }
 
-fn submit(given: String?) ! Error {
+fn submit(given: String?, number: String) ! Error {
     let target = if let v = given { v.copy() } else { try newest_tag() }
     var api = try Api.from_env()
     let app = try app_id(mut api)
-    let b = match find_release_build(mut api, app.copy(), target.copy()) {
+    let b = match find_release_build(mut api, app.copy(), target.copy(), number) {
         ok(found) => found,
         err(e) => {
             println("{e}")
@@ -762,10 +808,14 @@ fn submit(given: String?) ! Error {
     println("sent {target} to App Review")
 }
 
-/// The newest processed build of `version` that may go to the App Store, or why there
-/// isn't one yet.
-fn find_release_build(api: mut Api, app: String, version: String) -> Json ! String {
-    let found = match api.all("/v1/builds?filter[app]={app}&filter[preReleaseVersion.version]={version}&filter[processingState]=VALID&sort=-uploadedDate&limit=20") {
+/// The newest processed build of `version` that may go out of internal testing, or the
+/// build `number` of it when that isn't "", or why there isn't one yet. With `version`
+/// "", the newest of any version.
+fn find_release_build(api: mut Api, app: String, version: String, number: String) -> Json ! String {
+    var query = "/v1/builds?filter[app]={app}&filter[processingState]=VALID&sort=-uploadedDate&limit=20"
+    if version.len() > 0 { query = "{query}&filter[preReleaseVersion.version]={version}" }
+    if number.len() > 0 { query = "{query}&filter[version]={number}" }
+    let found = match api.all(query) {
         ok(list) => list,
         err(e) => fail "{e}",
     }
@@ -774,7 +824,8 @@ fn find_release_build(api: mut Api, app: String, version: String) -> Json ! Stri
         let expired = (at(at(b.copy(), "attributes"), "expired").as_bool()) ?? false
         if not internal and not expired { return b.copy() }
     }
-    fail "{version} has no processed build for the App Store yet: the next run looks again"
+    let which = if number.len() > 0 { " {number}" } else { String() }
+    fail "{if version.len() > 0 { version.copy() } else { String("the app") }} has no processed build{which} for outside testers yet: the next run looks again"
 }
 
 /// The App Store page's words, from ios/store/ (its README), for every language the
@@ -857,6 +908,128 @@ fn unmark(line: String) -> String {
     return s
 }
 
+// MARK: TestFlight's public link
+
+/// The public group's name, and how many people its link takes.
+const FRIENDS: str = "Friends"
+const FRIENDS_LIMIT: i64 = 100
+const PRIVACY_URL: str = "https://github.com/aaen-studios/loom/blob/main/site/docs/privacy.md"
+
+/// What Beta App Review needs that only Elliot has, from LOOM_BETA_REVIEW.
+struct Review {
+    first_name: String
+    last_name: String
+    email: String
+    phone: String
+    feedback_email: String
+    demo_server: String
+    demo_user: String
+    demo_password: String
+}
+
+/// LOOM_BETA_REVIEW read, or what's missing from it.
+fn trimmed_at(j: Json, k: str) -> String {
+    return (str_at(j, k) ?? String()).trim()
+}
+
+fn review_from(text: String) -> Review ! String {
+    if text.trim().len() == 0 { fail "LOOM_BETA_REVIEW isn't set: Beta App Review needs a contact and a demo account (ios/RELEASING.md, \"TestFlight's public link\")" }
+    let j = match parse(text) {
+        ok(v) => v,
+        err(_) => fail "LOOM_BETA_REVIEW isn't a JSON object",
+    }
+    var missing = List<String>()
+    for k in ["first_name", "last_name", "email", "phone", "feedback_email", "demo_server", "demo_user", "demo_password"] {
+        if (str_at(j.copy(), k) ?? String()).trim().len() == 0 { missing.push(String(k)) }
+    }
+    if missing.len() > 0 { fail "LOOM_BETA_REVIEW has no {missing.join(", ")}" }
+    return Review { first_name: trimmed_at(j.copy(), "first_name"), last_name: trimmed_at(j.copy(), "last_name"), email: trimmed_at(j.copy(), "email"), phone: trimmed_at(j.copy(), "phone"), feedback_email: trimmed_at(j.copy(), "feedback_email"), demo_server: trimmed_at(j.copy(), "demo_server"), demo_user: trimmed_at(j.copy(), "demo_user"), demo_password: trimmed_at(j, "demo_password") }
+}
+
+/// The note for the reviewer: how to sign in to the demo instance.
+fn review_notes(r: Review) -> String {
+    return "loom needs a loom instance to sign in to, which people run themselves. This one is for review.\n\nTo sign in: open the app, choose Sign in with a password, and enter\nServer: {r.demo_server}\nUsername: {r.demo_user}\nPassword: the one in the demo account's password field.\n\nThen open an agent from the list and write to it."
+}
+
+/// The text of `file` in ios/store/, trimmed.
+fn store_text(file: str) -> String ! Error {
+    return ((try fs.read_text("{STORE}/{file}")) ?? String()).trim()
+}
+
+fn beta(version: String, number: String, notes: String) ! Error {
+    let review = match review_from(env.variable(String("LOOM_BETA_REVIEW")) ?? String()) {
+        ok(r) => r,
+        err(e) => fail e,
+    }
+    var api = try Api.from_env()
+    let app = try app_id(mut api)
+
+    // The test information: what testers read, and how they send feedback.
+    let info = Obj.new().s("description", try store_text("beta-description.txt")).s("feedbackEmail", review.feedback_email.copy()).s("marketingUrl", try store_text("marketing-url.txt")).s("privacyPolicyUrl", String(PRIVACY_URL)).done()
+    var localized = false
+    for l in try api.all("/v1/apps/{app}/betaAppLocalizations") {
+        if attr(l.copy(), "locale") == "en-US" {
+            _ = try api.must("PATCH", "/v1/betaAppLocalizations/{id_of(l.copy())}", some(change("betaAppLocalizations", id_of(l), info.copy())))
+            localized = true
+        }
+    }
+    if not localized {
+        _ = try api.must("POST", String("/v1/betaAppLocalizations"), some(body("betaAppLocalizations", merge(Obj.new().s("locale", String("en-US")).done(), info), Obj.new().j("app", one("apps", app.copy())).done())))
+    }
+    // What Beta App Review needs: a contact, and an account to sign in with.
+    let detail = id_of(at(try api.get("/v1/apps/{app}/betaAppReviewDetail"), "data"))
+    let reviewing = Obj.new().s("contactFirstName", review.first_name.copy()).s("contactLastName", review.last_name.copy()).s("contactEmail", review.email.copy()).s("contactPhone", review.phone.copy()).b("demoAccountRequired", true).s("demoAccountName", review.demo_user.copy()).s("demoAccountPassword", review.demo_password.copy()).s("notes", review_notes(review.copy())).done()
+    _ = try api.must("PATCH", "/v1/betaAppReviewDetails/{detail}", some(change("betaAppReviewDetails", detail, reviewing)))
+    println("the test information and Beta App Review's details are set")
+
+    // The public group, with its link on.
+    var group = Json.Null
+    for g in try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=false&limit=200") {
+        if attr(g.copy(), "name") == FRIENDS { group = g.copy() }
+    }
+    let linked = Obj.new().b("publicLinkEnabled", true).b("publicLinkLimitEnabled", true).i("publicLinkLimit", FRIENDS_LIMIT).b("feedbackEnabled", true).done()
+    if group == Json.Null {
+        group = at(try api.must("POST", String("/v1/betaGroups"), some(body("betaGroups", merge(Obj.new().s("name", String(FRIENDS)).done(), linked), Obj.new().j("app", one("apps", app.copy())).done()))), "data")
+        println("made the group {FRIENDS}, its public link taking {FRIENDS_LIMIT} people")
+    } else if (at(at(group.copy(), "attributes"), "publicLinkEnabled").as_bool() ?? false) == false {
+        group = at(try api.must("PATCH", "/v1/betaGroups/{id_of(group.copy())}", some(change("betaGroups", id_of(group.copy()), linked))), "data")
+    }
+    let gid = id_of(group.copy())
+
+    // The build: its What to Test, in the group, and sent to Beta App Review.
+    let b = match find_release_build(mut api, app.copy(), version.copy(), number.copy()) {
+        ok(found) => found,
+        err(e) => fail e,
+    }
+    let build_id = id_of(b.copy())
+    let what = try store_text("what-to-test.txt")
+    try what_to_test(mut api, build_id.copy(), if notes.len() > 0 { "{what}\n\nIn this build: {notes}" } else { what })
+    let added = try api.call("POST", "/v1/betaGroups/{gid}/relationships/builds", some(Obj.new().j("data", Json.Array([Obj.new().s("type", String("builds")).s("id", build_id.copy()).done()])).done()))
+    if not added.ok() { fail "couldn't give the build to {FRIENDS}, App Store Connect says {added.why()}" }
+    let shown = "{attr(at(try api.get("/v1/builds/{build_id}?include=preReleaseVersion"), "data"), "version")}"
+    let sub = try api.call("GET", "/v1/builds/{build_id}/betaAppReviewSubmission", none)
+    let state = if sub.ok() { attr(at(sub.json, "data"), "betaReviewState") } else { String() }
+    if state.len() == 0 {
+        let r = try api.call("POST", String("/v1/betaAppReviewSubmissions"), some(body("betaAppReviewSubmissions", Json.Null, Obj.new().j("build", one("builds", build_id.copy())).done())))
+        if not r.ok() { fail "build {shown} can't go to Beta App Review yet, App Store Connect says {r.why()}" }
+        println("sent build {shown} to Beta App Review")
+    } else {
+        println("build {shown} is {state} in Beta App Review")
+    }
+    try friends_link(mut api, app)
+}
+
+/// Says the Friends group's public link, and whether it takes people yet.
+fn friends_link(api: mut Api, app: String) ! Error {
+    for g in try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=false&limit=200") {
+        if attr(g.copy(), "name") != FRIENDS { continue }
+        let link = attr(g.copy(), "publicLink")
+        println("{FRIENDS}: {if link.len() > 0 { link } else { String("no public link yet") }}")
+        return
+    }
+    println("{FRIENDS}: no such group yet (calx scripts/appstore.calx beta makes it)")
+}
+
 // MARK: Status
 
 fn status() ! Error {
@@ -865,19 +1038,37 @@ fn status() ! Error {
     for v in try versions(mut api, app.copy()) {
         println("version {v.version}: {v.state}")
     }
-    let builds = try api.all("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5&include=preReleaseVersion")
+    let builds = try api.all("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5&include=buildBetaDetail")
     var shown = 0
     for b in builds {
         if shown >= 5 { break }
         shown += 1
-        println("build {attr(b.copy(), "version")}: {attr(b.copy(), "processingState")}, uploaded {attr(b, "uploadedDate")}")
+        let detail = try api.call("GET", "/v1/builds/{id_of(b.copy())}/buildBetaDetail", none)
+        let outside = if detail.ok() { attr(at(detail.json, "data"), "externalBuildState") } else { String() }
+        println("build {attr(b.copy(), "version")}: {attr(b.copy(), "processingState")}, uploaded {attr(b.copy(), "uploadedDate")}{if outside.len() > 0 { ", outside testers {outside}" } else { String() }}")
     }
+    try friends_link(mut api, app)
+}
+
+/// The words of `a` after the command that aren't flags or a flag's value.
+fn positional(a: List<String>) -> List<String> {
+    var out = List<String>()
+    var i: usize = 1
+    while i < a.len() {
+        if a[i].starts_with("--") {
+            i += 2
+            continue
+        }
+        out.push(a[i].copy())
+        i += 1
+    }
+    return out
 }
 
 fn main() ! Error {
     let a = args()
     if a.len() == 0 {
-        eprintln("usage: calx scripts/appstore.calx setup|sign|wait|submit|status (see the top of scripts/appstore.calx)")
+        eprintln("usage: calx scripts/appstore.calx setup|sign|wait|submit|beta|status (see the top of scripts/appstore.calx)")
         exit(2)
     }
     let what = a[0].copy()
@@ -890,7 +1081,14 @@ fn main() ! Error {
         if a.len() < 3 { fail "wait takes the version and the build number" }
         try wait(a[1].copy(), a[2].copy(), value_of(a.copy(), "--notes") ?? String())
     } else if what == "submit" {
-        try submit(if a.len() > 1 { some(a[1].copy()) } else { none })
+        let p = positional(a.copy())
+        try submit(if p.len() > 0 { some(p[0].copy()) } else { none }, if p.len() > 1 { p[1].copy() } else { String() })
+    } else if what == "beta" {
+        let p = positional(a.copy())
+        try beta(if p.len() > 0 { p[0].copy() } else { String() }, if p.len() > 1 { p[1].copy() } else { String() }, value_of(a.copy(), "--notes") ?? String())
+    } else if what == "key" {
+        if a.len() < 2 { fail "key takes the file to write the key to" }
+        try write_key(a[1].copy())
     } else if what == "status" {
         try status()
     } else {
@@ -985,4 +1183,42 @@ fn export_options_name_each_profile() {
     let p = export_options(String("TEAM123456"), [(String("no.aaenz.loom"), String("loom CI no.aaenz.loom"))], true)
     assert(p.contains("<string>TEAM123456</string>") and p.contains("<key>no.aaenz.loom</key>\n\t\t<string>loom CI no.aaenz.loom</string>"))
     assert(p.contains("<key>testFlightInternalTestingOnly</key>\n\t<true/>"))
+}
+
+@test
+fn beta_review_needs_every_field_and_says_which_are_missing() {
+    let whole = String(#"{"first_name":"A","last_name":"B","email":"a@example.com","phone":"+47 000","feedback_email":"f@example.com","demo_server":"https://demo.example.com","demo_user":"review","demo_password":"pw"}"#)
+    match review_from(whole) {
+        ok(r) => assert(r.demo_user == "review" and review_notes(r).contains("Server: https://demo.example.com") and not review_notes(r.copy()).contains("pw")),
+        err(e) => panic(e),
+    }
+    match review_from(String(#"{"first_name":"A","phone":" "}"#)) {
+        ok(_) => panic("took a review without its contact"),
+        err(e) => assert(e.contains("last_name") and e.contains("phone") and e.contains("demo_password")),
+    }
+    match review_from(String()) {
+        ok(_) => panic("took no review"),
+        err(e) => assert(e.contains("isn't set")),
+    }
+}
+
+@test
+fn only_words_that_arent_flags_are_positional() {
+    let p = positional([String("beta"), String("0.7.2"), String("--notes"), String("A fix"), String("58.1")].to_list())
+    assert(p.len() == 2 and p[0] == "0.7.2" and p[1] == "58.1")
+}
+
+@test
+fn a_key_on_one_line_is_written_in_pems_own_lines() {
+    let pem = P256Key.generate().pem()
+    // The key as the secret came: everything on one line, as a pasted .p8 can be.
+    let flat = pem.replace("\n", "").replace("\r", "")
+    let lines = pem_lines(flat) ?? String()
+    let rows = lines.trim().split("\n")
+    assert(rows.len() >= 3 and rows[0] == PEM_BEGIN and rows[rows.len() - 1] == PEM_END)
+    for k in 1..rows.len() - 1 { assert(rows[k].len() <= 64) }
+    assert(P256Key.from_pem(lines.copy()) != none and lines.ends_with("\n"))
+    // CRLFs and the lines it already had give the same.
+    assert(pem_lines(pem.replace("\n", "\r\n")) == some(lines.copy()))
+    assert(pem_lines(String("not a key")) == none)
 }

@@ -7,6 +7,8 @@ The iPhone app's page on the App Store, in English, one file each. `calx scripts
 | [`description.txt`](description.txt) | Description | 4000 characters |
 | [`keywords.txt`](keywords.txt) | Keywords, separated by commas | 100 characters |
 | `promotional.txt` | Promotional Text, which can change without a review | 170 characters |
+| [`beta-description.txt`](beta-description.txt) | TestFlight's Beta App Description, for outside testers (`appstore.calx beta`) | 4000 characters |
+| [`what-to-test.txt`](what-to-test.txt) | What to Test on each build outside testers get, with the commit after it | 4000 characters |
 | [`support-url.txt`](support-url.txt) | Support URL | |
 | [`marketing-url.txt`](marketing-url.txt) | Marketing URL | |
 

@@ -1,0 +1,1 @@
+Sign in, open an agent and write to it. Try the views in its replies, answering its questions, dictation, and Settings. Send feedback with a screenshot from TestFlight: take a screenshot in loom and choose Share Beta Feedback.
