@@ -35,6 +35,8 @@ For the desktop app, CI also runs `cargo fmt --check`, `cargo clippy --locked --
 | [`desktop/`](desktop/) | The GPUI app for Windows and macOS, and its installer in `desktop/setup/` |
 | [`ios/`](ios/) | The iPhone app |
 | [`push/`](push/) | The opt-in push relay |
+| [`shop/`](shop/) | The component shop's server, on loom.rip |
+| [`stats/`](stats/) | loom.rip's download counts, and the receiver of opt-in usage counts |
 | [`design/`](design/) | Design tokens, generated into Rust, Swift and CSS, and the logo |
 | [`docs/`](docs/) | How loom works, Weft, and the guides agents read on views and pages |
 | [`site/`](site/) | loom.rip, and the user guides in `site/docs/` |

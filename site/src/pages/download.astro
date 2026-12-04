@@ -8,7 +8,7 @@
 import Base from '../layouts/Base.astro';
 import Command from '../components/Command.astro';
 import { carries, latest, sizeOf, day } from '../lib/releases.mjs';
-import { DOCKER, GITHUB, GUIDES, INSTALL, LATEST, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
+import { DOCKER, DOWNLOAD, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
 
 const release = await latest();
 const version = release?.version;
@@ -42,7 +42,7 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 					<p>Runs your agents on this computer, or signs in to loom on your servers. It installs for you alone, with no administrator, and keeps itself up to date.</p>
 				</div>
 				<div class="app-get">
-					<a class="btn btn-primary" href={`${LATEST}/${WINDOWS_APP}`} download>
+					<a class="btn btn-primary" href={`${DOWNLOAD}/${WINDOWS_APP}`} download>
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 						Download for Windows
 					</a>
@@ -58,7 +58,7 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 							<p class="first">The first time, macOS won't open it: choose Open Anyway in System Settings → Privacy & Security.</p>
 						</div>
 						<div class="app-get">
-							<a class="btn btn-quiet" href={`${LATEST}/${MAC_APP}`} download>
+							<a class="btn btn-quiet" href={`${DOWNLOAD}/${MAC_APP}`} download>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 								Download for Mac
 							</a>
@@ -75,7 +75,7 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 							<p>Runs your agents on this computer, or signs in to loom on your servers. An AppImage, on Wayland or X11: make it executable, open it, and it keeps itself up to date.</p>
 						</div>
 						<div class="app-get">
-							<a class="btn btn-quiet" href={`${LATEST}/${LINUX_APP}`} download>
+							<a class="btn btn-quiet" href={`${DOWNLOAD}/${LINUX_APP}`} download>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 								Download for Linux
 							</a>
@@ -105,7 +105,7 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 						{
 							programs.map((p) => (
 								<li>
-									<a href={`${LATEST}/${p.file}`} download>
+									<a href={`${DOWNLOAD}/${p.file}`} download>
 										<span class="os">{p.name}</span>
 										<span class="detail">{p.detail}</span>
 										<span class="size">{sizeOf(release, p.file)}</span>
