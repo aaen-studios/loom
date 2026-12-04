@@ -2728,6 +2728,8 @@
     el.append(svg, mid);
     el.setAttribute("role", "progressbar");
     el.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+    // The room inside its stroke, which the lint holds what's in its middle to.
+    el.setAttribute("data-weft-inside", String(Math.max(0, size - 2 * w)));
     return el;
   }
 
@@ -6695,6 +6697,7 @@
         add("overflow", far.getAttribute("data-weft"), `The view is ${Math.round(wide)}px wide but has ${Math.round(room)}px${past}. Make it narrower, or let it wrap or shrink.`);
       }
       overflow(els, add);
+      rings(view, add);
       textChecks(view, els, add, resolveColor);
       crowding(els, add);
     } finally {
@@ -6785,6 +6788,24 @@
     }
   }
 
+
+  // What's in a ring's middle wider than the circle inside its stroke: its words run into
+  // the ring, or past it, on every app. Measured by what it draws, so a box as wide as
+  // the ring with short words in it is fine.
+  function rings(view, add) {
+    for (const ring of view.querySelectorAll("[data-weft-kind=ring][data-weft-inside]")) {
+      const inside = +ring.getAttribute("data-weft-inside");
+      const mid = ring.lastElementChild;
+      if (!mid || !(inside > 0)) continue;
+      for (const k of mid.children) {
+        if (!k.hasAttribute("data-weft")) continue;
+        const r = document.createRange();
+        r.selectNodeContents(k);
+        const wide = r.getBoundingClientRect().width;
+        if (wide > inside + 1) add("overflow", k.getAttribute("data-weft"), `${named(k)} is ${Math.round(wide)}px wide, but ring ${ring.getAttribute("data-weft")} has ${Math.round(inside)}px inside its stroke, so it runs into the ring. Make its words smaller or fewer, or the ring bigger (size, or w- and h- classes).`);
+      }
+    }
+  }
 
   // The colour behind a point of an element: its backgrounds, nearest last, laid over
   // the page's.
