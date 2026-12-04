@@ -2,6 +2,7 @@
 //
 //     calx scripts/ios.calx            the core for a phone and the simulator, then the project
 //     calx scripts/ios.calx --sim      the core for the simulator alone, which builds faster
+//     calx scripts/ios.calx --device   the core for a phone alone, for an archive (CI's iphone.yml)
 //     calx scripts/ios.calx --sample   no core: the project alone, with the app on sample frames
 //
 // Run it from the repository's root, on a Mac with Xcode and XcodeGen. It:
@@ -20,6 +21,9 @@
 // 7. runs `xcodegen` in ios/, with LOOM_CORE=YES so ios/core.yml links it.
 //
 // --sample does only the last four.
+//
+// With LOOM_SIGNING=YES and the team's ID in LOOM_TEAM, the project signs its Release
+// build for the App Store (ios/signing.yml), as CI does (ios/RELEASING.md).
 //
 // CALX names the compiler to build with, `calx` otherwise.
 import std.env
@@ -137,8 +141,11 @@ fn main() ! Error {
     let sample = has("--sample")
     if not sample {
         let sim_only = has("--sim")
+        let device_only = has("--device")
         let release = not has("--debug")
-        try core("aarch64-ios-sim", "iphonesimulator", release)
+        if not device_only {
+            try core("aarch64-ios-sim", "iphonesimulator", release)
+        }
         if not sim_only {
             try core("aarch64-ios", "iphoneos", release)
         }
@@ -148,7 +155,9 @@ fn main() ! Error {
             try fs.remove_dir_all(framework.copy())
         }
         var x = Command.new(String("xcodebuild")).arg(String("-create-xcframework"))
-        x = x.arg(String("-library")).arg("{OUT}/iphonesimulator/libloomcore.a").arg(String("-headers")).arg("{OUT}/iphonesimulator/include")
+        if not device_only {
+            x = x.arg(String("-library")).arg("{OUT}/iphonesimulator/libloomcore.a").arg(String("-headers")).arg("{OUT}/iphonesimulator/include")
+        }
         if not sim_only {
             x = x.arg(String("-library")).arg("{OUT}/iphoneos/libloomcore.a").arg(String("-headers")).arg("{OUT}/iphoneos/include")
         }
@@ -160,6 +169,14 @@ fn main() ! Error {
     try marks()
     var gen = Command.new(String("xcodegen")).arg(String("--quiet")).dir(String("ios"))
     gen = gen.env(String("LOOM_CORE"), String(if sample { "NO" } else { "YES" }))
+    // Signed for the App Store only when asked, with the team it's signed for.
+    let signing = (env.variable(String("LOOM_SIGNING")) ?? String()) == "YES"
+    let team = env.variable(String("LOOM_TEAM")) ?? String()
+    if signing and team.len() == 0 {
+        eprintln("LOOM_SIGNING=YES needs the team's ID in LOOM_TEAM")
+        exit(2)
+    }
+    gen = gen.env(String("LOOM_SIGNING"), String(if signing { "YES" } else { "NO" })).env(String("LOOM_TEAM"), team)
     try gen.run()
     println("made ios/Loom.xcodeproj{if sample { ", on sample frames" } else { "" }}")
 }

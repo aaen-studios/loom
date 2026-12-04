@@ -1,0 +1,1 @@
+ai,agents,self-hosted,assistant,chat,automation,mcp,acp,open source,homelab,routines

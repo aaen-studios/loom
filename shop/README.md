@@ -23,7 +23,7 @@ loom-shop version
 - **`author`** makes an author or changes one; `--admin` is Elliot's account, which sees the admin area. **`add-key`** lets an Ed25519 public key (base64) publish as an author, as linking an instance does.
 - **`queue`**, **`approve`**, **`reject`**, **`take-down`**, **`reports`**, **`ban`**, **`verify`** and **`unlist`** are the admin area's decisions from the command line, each kept in the audit log as `cli`.
 - `DIR` is `loom-shop-data` in the current folder unless `--data` says otherwise. It holds `shop.db` (SQLite), `archives/AUTHOR/NAME/VERSION.tar.zst` and `shop.key`, and the secrets that turn signing in on, which aren't in git:
-  - `github.json`, `{"client_id", "client_secret"}`: a GitHub OAuth app whose callback is `SITE/shop/auth/github/done`. It asks for no scopes.
+  - `github.json`, `{"client_id", "client_secret"}`: a GitHub OAuth app whose callback is `SITE/shop/auth/github/done`. It asks for no scopes: GitHub's sign-in only says who the account is (its id, login, name and picture).
   - `mail.json`, `{"url", "key", "from"}`: a mail service that takes `{from, to, subject, text}` as JSON at `url` with `Authorization: Bearer KEY`, as [Resend's](https://resend.com/docs/api-reference/emails/send-email) `https://api.resend.com/emails` does. `from` is the address sign-in links come from, such as `loom <shop@loom.rip>`.
 
   Without a file, that way to sign in is off, and the sign-in page doesn't offer it.
@@ -43,10 +43,10 @@ Errors are `{"error": {"code", "message"}}`.
 | `GET /api/packages/AUTHOR/NAME/VERSION/files/pictures/FILE` | One of its pictures |
 | `GET /api/removed` | `{list, at, signature}`: what's been taken down, `list` the JSON text of each `{name, version}` (`*` for a whole package), signed by the shop over `loom-weft-removed/1\nAT\nLIST\n` |
 | `GET /api/authors/HANDLE` | `{handle, name, picture, verified, packages}` |
-| `POST /api/publish` | The archive, with `X-Loom-Key` (the author's public key) and `X-Loom-Signature` (its signature of the version). `{state, why, problems}`: `live`, `review` (and why), or 422 `refused` with the problems to fix. 20 an hour for a key |
+| `POST /api/publish` | The archive, with `X-Loom-Key` (the author's public key) and `X-Loom-Signature` (its signature of the version). `{state, why, problems}`: `live`, `review` (and why), or 422 `refused` with the problems to fix, and `code` for a refusal of who sent it: `not_linked` (no account publishes with the key, as when the loom was removed on the account page) or `banned`. 20 an hour for a key |
 | `POST /api/report` | `{name, version?, reason}`. 10 an hour from an address |
-| `POST /api/link` | `{key, label}` from a loom: its publishing key and its name. `{state: "waiting", code, shown, url, expires}`, the code to show as `shown` and the page to open, or `{state: "linked", author}` when the key is linked already. 20 an hour from an address |
-| `GET /api/link/CODE?key=KEY` | For the loom that asked: `{state}`, `waiting`, `linked` (with `author`), `refused` or `expired` (after 15 minutes) |
+| `POST /api/link` | `{key, label}` from a loom: its publishing key and its name. `{state: "waiting", code, shown, url, expires, step: "sign_in", sign_in}`, the code to show as `shown`, the page to open, and whether anyone can sign in to say yes (`sign_in` is false with no `github.json` and no `mail.json`), or `{state: "linked", author}` when the key is linked already. 20 an hour from an address |
+| `GET /api/link/CODE?key=KEY` | For the loom that asked: `{state}`, `waiting`, `linked` (with `author`), `refused` or `expired` (after 15 minutes). Waiting, `step` is what's left: `sign_in` (no one signed in has opened its page yet), `confirm` (`handle` has it open and hasn't pressed Link) or `banned` (`handle` can't publish); and `sign_in`, as above |
 | `POST /api/unlink` | From a loom, with `X-Loom-Key`, `X-Loom-At` (now, in ms) and `X-Loom-Signature` over `loom-shop-unlink/1\nKEY\nAT\n`: `{unlinked}` |
 
 On loom.rip, the same API is at `/shop/api`, and these are for its pages. They go by the session's cookie, and those that change something take JSON from loom.rip's own pages only (`Origin`):
@@ -83,7 +83,7 @@ The admin area, `loom.rip/shop/admin`, is for authors marked `--admin`; anyone e
 | `POST /shop/api/admin/verify` | `{handle, verified}` |
 | `POST /shop/api/admin/close-report` | `{id, outcome}` |
 
-`tests/protocol/shop.calx` runs it: an author's first package waiting, approved, found, installed with both signatures checked, a later version live at once, a takedown and a report; then, against a GitHub and a mail service it serves itself, a loom asking for a link code and waiting on it, an email's link sent, GitHub's sign-in sent off with its state and refused without it, and a loom unlinking itself; and the admin API as an author made an admin: the queue, a waiting version opened, a rejection, an approval, a takedown, a ban, a report closed and the log.
+`tests/protocol/shop.calx` runs it: an author's first package waiting, approved, found, installed with both signatures checked, a later version live at once, a takedown and a report; then, against a GitHub and a mail service it serves itself, a loom asking for a link code and hearing each step left, an email's link sent, GitHub's sign-in sent off with its state, refused without it, turned down on GitHub's page or with a bad code, and coming back signed in to a loom's code page, where Link links it, and a loom unlinking itself; the admin API as an author made an admin: the queue, a waiting version opened, a rejection, an approval, a takedown, a ban, a report closed and the log; and last, the same shop without `github.json` and `mail.json`, which says no one can sign in.
 
 ## Running it on loom.rip
 
@@ -92,7 +92,7 @@ loom.rip is served by Caddy on the VPS, behind a Cloudflare tunnel. The shop run
 1. **The program.** `loom-shop-linux` from the release, as `/usr/local/bin/loom-shop`, and a user for it: `useradd --system --home-dir /var/lib/loom-shop --create-home loom-shop`.
 2. **Its key.** Copy the seed loom is built to trust to `/var/lib/loom-shop/shop.key` (owned by `loom-shop`, mode 600). `loom-shop key --data /var/lib/loom-shop` then prints the public key, which must be the one in `SHOP_KEYS`.
 3. **Elliot as admin.** `sudo -u loom-shop loom-shop author ellipog --github ellipog --admin --verified --data /var/lib/loom-shop`. Signing in with GitHub as `ellipog` then claims it.
-4. **Signing in.** A GitHub OAuth app (github.com › Settings › Developer settings › OAuth Apps) with the homepage `https://loom.rip/shop` and the callback `https://loom.rip/shop/auth/github/done`, its ID and a new secret in `/var/lib/loom-shop/github.json`; and a mail service's key in `mail.json`, with `loom.rip` verified as a sender there. Both owned by `loom-shop`, mode 600.
+4. **Signing in.** A GitHub OAuth app, owned by the aaen-studios organization (github.com/organizations/aaen-studios/settings/applications › New OAuth app): name `loom shop`, homepage `https://loom.rip/shop`, callback `https://loom.rip/shop/auth/github/done`, device flow off. It asks for no scopes. Its client ID and a new client secret go in `/var/lib/loom-shop/github.json` as `{"client_id": "…", "client_secret": "…"}`, never in git; and a mail service's key in `mail.json`, with `loom.rip` verified as a sender there. Both owned by `loom-shop`, mode 600, and read when the shop starts, so `systemctl restart loom-shop` after writing one. `https://loom.rip/shop/api/me` then says `"github": true` (and `"email": true`).
 5. **The service**, `/etc/systemd/system/loom-shop.service`:
 
    ```ini

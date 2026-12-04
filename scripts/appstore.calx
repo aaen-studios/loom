@@ -1,0 +1,988 @@
+module scripts.appstore
+
+// The iPhone app on TestFlight and the App Store (ios/RELEASING.md), through the App
+// Store Connect API:
+//
+//     calx scripts/appstore.calx setup AuthKey_<ID>.p8 --issuer <ISSUER> [--repo OWNER/NAME]
+//         once, on Elliot's computer: registers the app's bundle ID with push, makes
+//         loom's distribution certificate, and gives CI its secrets with `gh secret set`
+//     calx scripts/appstore.calx sign <DIR> [--internal]
+//         CI, on a Mac: the App Store profile for each of the app's bundle IDs, made
+//         when there's no good one and installed, and DIR/ExportOptions.plist, which
+//         uploads the build (TestFlight's internal testers only, with --internal);
+//         DIR/team holds the team's ID
+//     calx scripts/appstore.calx wait <VERSION> <BUILD> [--notes TEXT]
+//         CI: waits until App Store Connect has processed that build, then gives it to
+//         every internal TestFlight group that doesn't get every build by itself, with
+//         TEXT as What to Test
+//     calx scripts/appstore.calx submit [VERSION]
+//         CI: sends the newest release, or VERSION, to App Review, one at a time
+//     calx scripts/appstore.calx status
+//         what's on the App Store, in review, and the newest builds
+//
+// The key is an App Store Connect team key with the Admin role: the .p8 file for
+// `setup`, and APPLE_API_KEY (its text), APPLE_API_KEY_ID and APPLE_API_ISSUER_ID in the
+// environment for the rest. `sign` also takes LOOM_IOS_CERT_ID, the certificate
+// `setup` made.
+//
+// One review at a time (`submit`): a release goes to review once its build is
+// processed and nothing older is waiting. A newer release takes the place of one
+// that's waiting for review or in review, which is cancelled. An approved release
+// goes out on its own, and CI's next look sends the newest release after it. A
+// rejected release stays as it is until a newer one comes.
+//
+// Run it from the repository's root. `setup` needs openssl and a signed-in gh.
+import std.bytes.{base64, base64_url, from_base64, from_base64_url, hex}
+import std.crypto.{P256Key, random_bytes}
+import std.env
+import std.env.{args}
+import std.fs
+import std.http
+import std.http.{Header}
+import std.json.{Json, parse}
+import std.process.{Command, exit}
+import std.thread.{sleep}
+import std.time.{Timestamp}
+import std.url
+import shared.obj.{Obj, at, str_at}
+import shared.release.{newer}
+
+const API: str = "https://api.appstoreconnect.apple.com"
+const REPO: str = "aaen-studios/loom"
+/// The app's bundle ID, and the start of each of its extensions'.
+const APP: str = "no.aaenz.loom"
+/// The profiles `sign` makes are named this and the bundle ID, as ios/signing.yml
+/// names them.
+const PROFILE: str = "loom CI "
+/// A profile is made again when it expires sooner than this.
+const PROFILE_DAYS: i64 = 30
+/// How long `wait` waits for App Store Connect to process a build, and `submit` for a
+/// cancelled review to end.
+const WAIT_S: i64 = 3600
+const CANCEL_S: i64 = 600
+/// Apple's limit for What's New and What to Test.
+const NOTES_MAX: usize = 4000
+/// Where the App Store page's words are kept, one file each (ios/store/README.md).
+const STORE: str = "ios/store"
+
+/// One of the app's bundle IDs: the app, and later its extensions.
+struct Target {
+    bundle: String
+    name: String
+    push: bool
+}
+
+fn targets() -> List<Target> {
+    return [Target { bundle: String(APP), name: String("loom"), push: true }]
+}
+
+fn now_s() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms / 1000
+}
+
+fn wait_s(s: u64) {
+    unsafe { sleep(s * 1000000000) }
+}
+
+// MARK: The API
+
+/// What App Store Connect answered.
+struct Reply {
+    status: u32
+    json: Json
+}
+
+impl Reply {
+    fn ok(self) -> bool {
+        return self.status >= 200 and self.status < 300
+    }
+
+    /// Its errors, one line each, as App Store Connect words them.
+    fn why(self) -> String {
+        var lines = List<String>()
+        if let Json.Array(errors) = at(self.json.copy(), "errors") {
+            for e in errors {
+                let title = str_at(e.copy(), "title") ?? String()
+                let detail = str_at(e.copy(), "detail") ?? String()
+                lines.push(if detail.len() > 0 and detail != title { "{title}: {detail}" } else { title })
+                // What's missing for a review, as a list of its own.
+                if let Json.Object(meta) = at(e.copy(), "meta") {
+                    for (_, list) in meta {
+                        if let Json.Array(more) = list {
+                            for m in more {
+                                let d = str_at(m.copy(), "detail") ?? str_at(m.copy(), "title") ?? String()
+                                if d.len() > 0 { lines.push("  - {d}") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if lines.len() == 0 { return "status {self.status}" }
+        return "status {self.status}: {lines.join("\n")}"
+    }
+}
+
+/// The API, with a key: each request carries a token signed with it (ES256), made
+/// again every ten minutes, as Apple takes one for twenty at most.
+struct Api {
+    key: P256Key
+    key_id: String
+    issuer: String
+    token: String
+    made: i64
+}
+
+impl Api {
+    fn new(pem: String, key_id: String, issuer: String) -> Api ! Error {
+        let key = P256Key.from_pem(pem) else { fail "the key isn't an App Store Connect API key (a .p8 file)" }
+        if key_id.len() == 0 or issuer.len() == 0 { fail "the key needs its key ID and its issuer ID" }
+        return Api { key: key, key_id: key_id.copy(), issuer: issuer.copy(), token: String(), made: 0 }
+    }
+
+    /// The key from APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER_ID.
+    fn from_env() -> Api ! Error {
+        let pem = env.variable(String("APPLE_API_KEY")) ?? String()
+        if pem.len() == 0 { fail "APPLE_API_KEY isn't set: CI has it as a secret (ios/RELEASING.md)" }
+        return try Api.new(pem, env.variable(String("APPLE_API_KEY_ID")) ?? String(), env.variable(String("APPLE_API_ISSUER_ID")) ?? String())
+    }
+
+    fn bearer(mut self) -> String {
+        let t = now_s()
+        if self.token.len() == 0 or t - self.made > 600 {
+            self.token = token(self.key.copy(), self.key_id.copy(), self.issuer.copy(), t)
+            self.made = t
+        }
+        return self.token.copy()
+    }
+
+    /// One request, tried again a few times when Apple is busy or the network drops.
+    fn call(mut self, method: str, path: String, payload: Json?) -> Reply ! Error {
+        let address = if path.starts_with("https://") { path.copy() } else { "{API}{path}" }
+        var bytes = List<u8>()
+        let sending = payload != none
+        if let b = payload { bytes = "{b}".to_bytes() }
+        var tries: u64 = 0
+        loop {
+            tries += 1
+            var headers = List<Header>()
+            headers.push(Header { name: String("Authorization"), value: "Bearer {self.bearer()}" })
+            if sending { headers.push(Header { name: String("Content-Type"), value: String("application/json") }) }
+            var req = http.request(String(method), address.copy(), headers, bytes.copy(), 120000, 64 << 20)
+            match req.wait() {
+                ok(r) => {
+                    if (r.status == 429 or r.status >= 500) and tries < 5 {
+                        eprintln("appstore: {method} {address} answered {r.status}, trying again")
+                        wait_s(tries * 10)
+                        continue
+                    }
+                    let text = String.from_utf8(r.body.copy()) ?? String()
+                    let j = if text.len() == 0 {
+                        Json.Null
+                    } else {
+                        match parse(text) {
+                            ok(parsed) => parsed,
+                            err(_) => Json.Null,
+                        }
+                    }
+                    return Reply { status: r.status, json: j }
+                },
+                err(e) => {
+                    if tries < 5 {
+                        eprintln("appstore: {method} {address}: {e}, trying again")
+                        wait_s(tries * 10)
+                        continue
+                    }
+                    fail "{method} {address}: {e}"
+                },
+            }
+        }
+    }
+
+    /// A request that has to work: its JSON, or why it didn't.
+    fn must(mut self, method: str, path: String, payload: Json?) -> Json ! Error {
+        let r = try self.call(method, path.copy(), payload)
+        if not r.ok() { fail "{method} {path} failed, App Store Connect says {r.why()}" }
+        return r.json
+    }
+
+    fn get(mut self, path: String) -> Json ! Error {
+        return try self.must("GET", path, none)
+    }
+
+    /// Every item of a list, following its pages.
+    fn all(mut self, path: String) -> List<Json> ! Error {
+        var out = List<Json>()
+        var next = path.copy()
+        loop {
+            let page = try self.get(next.copy())
+            for d in items(page.copy()) { out.push(d.copy()) }
+            let more = str_at(at(page, "links"), "next") else break
+            next = more
+        }
+        return out
+    }
+}
+
+/// The API's token (a JWT): ES256, naming the key and its issuer, made at `now` (Unix
+/// seconds) and good for 19 minutes, inside the 20 Apple takes.
+fn token(key: P256Key, key_id: String, issuer: String, now: i64) -> String {
+    let head = Obj.new().s("alg", String("ES256")).s("kid", key_id).s("typ", String("JWT")).done()
+    let claims = Obj.new().s("iss", issuer).i("iat", now).i("exp", now + 1140).s("aud", String("appstoreconnect-v1")).done()
+    let signing = "{base64_url("{head}".to_bytes())}.{base64_url("{claims}".to_bytes())}"
+    return "{signing}.{base64_url(key.sign(signing.to_bytes()))}"
+}
+
+/// A reply's `data`, as a list whether it's one item or many.
+fn items(j: Json) -> List<Json> {
+    return match at(j, "data") {
+        Json.Array(list) => list,
+        Json.Null => List<Json>(),
+        other => [other],
+    }
+}
+
+fn id_of(j: Json) -> String {
+    return str_at(j, "id") ?? String()
+}
+
+fn attr(j: Json, key: str) -> String {
+    return str_at(at(j, "attributes"), key) ?? String()
+}
+
+/// A relationship to one item, as the API writes it.
+fn one(kind: str, id: String) -> Json {
+    return Obj.new().j("data", Obj.new().s("type", String(kind)).s("id", id).done()).done()
+}
+
+/// A request's body: one item of `kind`, with its attributes and relationships.
+fn body(kind: str, attributes: Json, relationships: Json) -> Json {
+    var d = Obj.new().s("type", String(kind))
+    if attributes != Json.Null { d = d.j("attributes", attributes) }
+    if relationships != Json.Null { d = d.j("relationships", relationships) }
+    return Obj.new().j("data", d.done()).done()
+}
+
+/// The same, changing the item `id`.
+fn change(kind: str, id: String, attributes: Json) -> Json {
+    return Obj.new().j("data", Obj.new().s("type", String(kind)).s("id", id).j("attributes", attributes).done()).done()
+}
+
+// MARK: Bundle IDs, certificates and profiles
+
+/// A bundle ID as App Store Connect has it: its own ID there, and the team's.
+struct Bundle {
+    id: String
+    team: String
+}
+
+/// The bundle ID `t`, registered if it isn't, with push turned on when it takes it.
+fn bundle(api: mut Api, t: Target) -> Bundle ! Error {
+    let found = try api.all("/v1/bundleIds?filter[identifier]={t.bundle}&include=bundleIdCapabilities&limit=200")
+    var b = Json.Null
+    for f in found {
+        if attr(f.copy(), "identifier") == t.bundle { b = f.copy() }
+    }
+    if b == Json.Null {
+        let made = try api.must("POST", String("/v1/bundleIds"), some(body("bundleIds", Obj.new().s("identifier", t.bundle.copy()).s("name", t.name.copy()).s("platform", String("IOS")).done(), Json.Null)))
+        b = at(made, "data")
+        println("registered the bundle ID {t.bundle}")
+    }
+    let id = id_of(b.copy())
+    if t.push {
+        let caps = try api.all("/v1/bundleIds/{id}/bundleIdCapabilities")
+        var has = false
+        for c in caps {
+            if attr(c, "capabilityType") == "PUSH_NOTIFICATIONS" { has = true }
+        }
+        if not has {
+            let rel = Obj.new().j("bundleId", one("bundleIds", id.copy())).done()
+            _ = try api.must("POST", String("/v1/bundleIdCapabilities"), some(body("bundleIdCapabilities", Obj.new().s("capabilityType", String("PUSH_NOTIFICATIONS")).done(), rel)))
+            println("turned on push notifications for {t.bundle}")
+        }
+    }
+    return Bundle { id: id, team: attr(b, "seedId") }
+}
+
+/// A profile, as `sign` installs it.
+struct Profile {
+    name: String
+    uuid: String
+    content: List<u8>
+}
+
+/// The App Store profile for bundle `b` and certificate `cert`, named PROFILE and the
+/// bundle ID: the one there is when it's active, for them, and good for a while yet,
+/// and a new one otherwise, with the old one deleted.
+fn profile(api: mut Api, t: Target, b: Bundle, cert: String) -> Profile ! Error {
+    let name = "{PROFILE}{t.bundle}"
+    let found = try api.all("/v1/profiles?filter[name]={url.encode(name.copy(), "")}&include=bundleId,certificates&limit=200")
+    let soon = now_s() + PROFILE_DAYS * 86400
+    for p in found {
+        if attr(p.copy(), "name") != name { continue }
+        let rels = at(p.copy(), "relationships")
+        let for_bundle = str_at(at(at(rels.copy(), "bundleId"), "data"), "id") ?? String()
+        var for_cert = false
+        if let Json.Array(certs) = at(at(rels, "certificates"), "data") {
+            for c in certs {
+                if id_of(c) == cert { for_cert = true }
+            }
+        }
+        let expires = Timestamp.parse_iso(attr(p.copy(), "expirationDate"))
+        let lasting = if let e = expires { e.unix_ms / 1000 > soon } else { false }
+        let good = attr(p.copy(), "profileState") == "ACTIVE" and attr(p.copy(), "profileType") == "IOS_APP_STORE" and for_bundle == b.id and for_cert and lasting
+        if good {
+            let content = from_base64(attr(p.copy(), "profileContent")) ?? List<u8>()
+            if content.len() > 0 { return Profile { name: name, uuid: attr(p, "uuid"), content: content } }
+        }
+        _ = try api.must("DELETE", "/v1/profiles/{id_of(p)}", none)
+        println("deleted the old profile {name}")
+    }
+    let rel = Obj.new().j("bundleId", one("bundleIds", b.id.copy())).j("certificates", Obj.new().j("data", Json.Array([Obj.new().s("type", String("certificates")).s("id", cert).done()])).done()).done()
+    let made = at(try api.must("POST", String("/v1/profiles"), some(body("profiles", Obj.new().s("name", name.copy()).s("profileType", String("IOS_APP_STORE")).done(), rel))), "data")
+    println("made the profile {name}")
+    let content = from_base64(attr(made.copy(), "profileContent")) else { fail "App Store Connect gave the profile {name} without its content" }
+    return Profile { name: name, uuid: attr(made, "uuid"), content: content }
+}
+
+/// The export options `xcodebuild -exportArchive` signs and uploads with: App Store
+/// Connect's, signed by hand with each target's profile, the build number kept as CI
+/// set it, and for TestFlight's internal testers only with `internal`.
+fn export_options(team: String, profiles: List<(String, String)>, internal: bool) -> String {
+    var p = String()
+    for (bundle_id, name) in profiles {
+        p = "{p}\t\t<key>{bundle_id}</key>\n\t\t<string>{name}</string>\n"
+    }
+    let only = if internal { "<true/>" } else { "<false/>" }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>method</key>\n\t<string>app-store-connect</string>\n\t<key>destination</key>\n\t<string>upload</string>\n\t<key>teamID</key>\n\t<string>{team}</string>\n\t<key>signingStyle</key>\n\t<string>manual</string>\n\t<key>signingCertificate</key>\n\t<string>Apple Distribution</string>\n\t<key>provisioningProfiles</key>\n\t<dict>\n{p}\t</dict>\n\t<key>manageAppVersionAndBuildNumber</key>\n\t<false/>\n\t<key>uploadSymbols</key>\n\t<true/>\n\t<key>testFlightInternalTestingOnly</key>\n\t{only}\n</dict>\n</plist>\n"
+}
+
+fn sign(dir: String, internal: bool) ! Error {
+    var api = try Api.from_env()
+    let cert = env.variable(String("LOOM_IOS_CERT_ID")) ?? String()
+    if cert.len() == 0 { fail "LOOM_IOS_CERT_ID isn't set: CI has it as a secret, from setup (ios/RELEASING.md)" }
+    let c = try api.call("GET", "/v1/certificates/{cert}", none)
+    if not c.ok() { fail "the distribution certificate in LOOM_IOS_CERT_ID isn't on App Store Connect any more ({c.why()}). Run setup again (ios/RELEASING.md)." }
+    let expires = Timestamp.parse_iso(attr(at(c.json, "data"), "expirationDate"))
+    if let e = expires {
+        let days = (e.unix_ms / 1000 - now_s()) / 86400
+        if days < 0 { fail "the distribution certificate has expired. Run setup again (ios/RELEASING.md)." }
+        if days < 30 { println("::warning::loom's distribution certificate expires in {days} days. Run setup again before then (ios/RELEASING.md).") }
+    }
+    let home = env.variable(String("HOME")) ?? String()
+    if home.len() == 0 { fail "HOME isn't set" }
+    // Xcode 16 and newer read profiles from the first, older ones from the second.
+    let places = ["{home}/Library/Developer/Xcode/UserData/Provisioning Profiles", "{home}/Library/MobileDevice/Provisioning Profiles"]
+    for place in places { try fs.make_dir_all(place.copy()) }
+    try fs.make_dir_all(dir.copy())
+    var team = String()
+    var named = List<(String, String)>()
+    for t in targets() {
+        let b = try bundle(mut api, t.copy())
+        team = b.team.copy()
+        let p = try profile(mut api, t.copy(), b, cert.copy())
+        for place in places { try fs.write("{place}/{p.uuid}.mobileprovision", p.content.copy()) }
+        named.push((t.bundle.copy(), p.name.copy()))
+        println("installed {p.name}")
+    }
+    if team.len() == 0 { fail "App Store Connect didn't say the team's ID" }
+    try fs.write_text("{dir}/ExportOptions.plist", export_options(team.copy(), named, internal))
+    try fs.write_text("{dir}/team", team)
+    println("wrote {dir}/ExportOptions.plist")
+}
+
+// MARK: Setup
+
+/// A program's output, failing with what it said when it fails.
+fn run(c: Command, what: String) ! Error {
+    let out = try c.output()
+    if not out.status.success() { fail "{what} failed: {out.error_text()}" }
+}
+
+/// Gives CI the secret `name` with `gh secret set`, from standard input, so it's never
+/// on a command line.
+fn secret(repo: String, name: str, value: List<u8>) ! Error {
+    try run(Command.new(String("gh")).args([String("secret"), String("set"), String(name), String("--repo"), repo.copy()]).input(value), "gh secret set {name}")
+    println("set the secret {name}")
+}
+
+fn value_of(a: List<String>, flag: str) -> String? {
+    for i in 0..a.len() {
+        if a[i] == flag and i + 1 < a.len() { return some(a[i + 1].copy()) }
+    }
+    return none
+}
+
+/// The key ID in a key file's name, AuthKey_<ID>.p8, as Apple names it.
+fn key_id_from(path: String) -> String {
+    let file = path.replace("\\", "/")
+    let base = if let i = file.find_last("/") { file[i + 1..file.len()] } else { file }
+    if base.starts_with("AuthKey_") and base.ends_with(".p8") { return base[8..base.len() - 3] }
+    return String()
+}
+
+fn setup(a: List<String>) ! Error {
+    if a.len() < 2 { fail "setup takes the key's file: setup AuthKey_<ID>.p8 --issuer <ISSUER>" }
+    let path = a[1].copy()
+    let pem = (try fs.read_text(path.copy())) ?? String()
+    let key_id = value_of(a.copy(), "--key-id") ?? key_id_from(path.copy())
+    let issuer = value_of(a.copy(), "--issuer") ?? String()
+    let repo = value_of(a.copy(), "--repo") ?? String(REPO)
+    if key_id.len() == 0 { fail "the key file isn't named AuthKey_<ID>.p8: give its key ID with --key-id" }
+    if issuer.len() == 0 { fail "give the key's issuer ID with --issuer: it's above the keys on App Store Connect's API page" }
+    try run(Command.new(String("gh")).args([String("auth"), String("status")]), String("gh auth status (sign in with gh auth login)"))
+    try run(Command.new(String("openssl")).arg(String("version")), String("openssl version"))
+    var api = try Api.new(pem.copy(), key_id.copy(), issuer.copy())
+
+    // The key works, and whether the app is on App Store Connect yet.
+    let apps = try api.all("/v1/apps?filter[bundleId]={APP}")
+    println("the key works")
+    for t in targets() { _ = try bundle(mut api, t) }
+
+    // loom's distribution certificate: a new key and its request, here, signed by Apple.
+    // Its files go as soon as it's made: the key is kept only in the .p12, as a secret.
+    let tmp = try fs.temp_dir()
+    let (id, p12, password) = match make_certificate(mut api, tmp.copy()) {
+        ok(made) => made,
+        err(e) => {
+            try fs.remove_dir_all(tmp.copy())
+            fail "{e}"
+        },
+    }
+    try fs.remove_dir_all(tmp)
+    try secret(repo.copy(), "APPLE_API_KEY", pem.to_bytes())
+    try secret(repo.copy(), "APPLE_API_KEY_ID", key_id.to_bytes())
+    try secret(repo.copy(), "APPLE_API_ISSUER_ID", issuer.to_bytes())
+    try secret(repo.copy(), "LOOM_IOS_CERT_ID", id.to_bytes())
+    try secret(repo.copy(), "LOOM_IOS_CERT", base64(p12).to_bytes())
+    try secret(repo.copy(), "LOOM_IOS_CERT_PASSWORD", password.to_bytes())
+    println("")
+    if apps.len() == 0 {
+        println("Next: make the app on App Store Connect with the bundle ID {APP} (ios/RELEASING.md, step 3).")
+    } else {
+        println("The app is on App Store Connect. CI can build it now: gh workflow run iphone.yml --repo {repo}")
+    }
+}
+
+/// Makes a key and a certificate request with openssl in `tmp`, has App Store Connect
+/// sign it as an Apple Distribution certificate, and packs the key and certificate as
+/// a .p12 with a random password, which `security import` takes on a Mac. Gives the
+/// certificate's ID, the .p12 and its password.
+fn make_certificate(api: mut Api, tmp: String) -> (String, List<u8>, String) ! Error {
+    let key = "{tmp}/key.pem"
+    let csr = "{tmp}/request.pem"
+    try run(Command.new(String("openssl")).args([String("req"), String("-new"), String("-newkey"), String("rsa:2048"), String("-nodes"), String("-keyout"), key.copy(), String("-subj"), String("/CN=loom CI"), String("-out"), csr.copy()]), String("openssl req"))
+    let request = (try fs.read_text(csr)) ?? String()
+    let r = try api.call("POST", String("/v1/certificates"), some(body("certificates", Obj.new().s("certificateType", String("DISTRIBUTION")).s("csrContent", request).done(), Json.Null)))
+    if not r.ok() {
+        fail "App Store Connect didn't make the certificate, it says {r.why()}\nApple allows only a few distribution certificates. Revoke one that isn't used at https://developer.apple.com/account/resources/certificates/list and run this again."
+    }
+    let d = at(r.json, "data")
+    let der = from_base64(attr(d.copy(), "certificateContent")) else { fail "App Store Connect gave the certificate without its content" }
+    try fs.write("{tmp}/cert.der", der)
+    let password = hex(random_bytes(24))
+    let pass = "{tmp}/password"
+    try fs.write_text(pass.copy(), password.copy())
+    try run(Command.new(String("openssl")).args([String("x509"), String("-inform"), String("DER"), String("-in"), "{tmp}/cert.der", String("-out"), "{tmp}/cert.pem"]), String("openssl x509"))
+    // 3DES and SHA-1, which every macOS keychain takes, where OpenSSL 3's default AES isn't.
+    try run(Command.new(String("openssl")).args([String("pkcs12"), String("-export"), String("-inkey"), key, String("-in"), "{tmp}/cert.pem", String("-name"), String("loom CI"), String("-keypbe"), String("PBE-SHA1-3DES"), String("-certpbe"), String("PBE-SHA1-3DES"), String("-macalg"), String("sha1"), String("-passout"), "file:{pass}", String("-out"), "{tmp}/loom.p12"]), String("openssl pkcs12"))
+    let p12 = try fs.read("{tmp}/loom.p12")
+    println("made the distribution certificate {attr(d.copy(), "name")}, until {attr(d.copy(), "expirationDate")}")
+    return (id_of(d), p12, password)
+}
+
+// MARK: TestFlight
+
+/// The app on App Store Connect: its ID there.
+fn app_id(api: mut Api) -> String ! Error {
+    let apps = try api.all("/v1/apps?filter[bundleId]={APP}")
+    for a in apps {
+        if attr(a.copy(), "bundleId") == APP { return id_of(a) }
+    }
+    fail "the app {APP} isn't on App Store Connect yet: make it there first (ios/RELEASING.md, step 3)"
+}
+
+/// The build `build` of `version`, once App Store Connect has it, or none.
+fn find_build(api: mut Api, app: String, version: String, build: String) -> Json? ! Error {
+    let found = try api.get("/v1/builds?filter[app]={app}&filter[version]={build}&filter[preReleaseVersion.version]={version}&limit=1")
+    let list = items(found)
+    if list.len() == 0 { return none }
+    return some(list[0].copy())
+}
+
+fn wait(version: String, build: String, notes: String) ! Error {
+    var api = try Api.from_env()
+    let app = try app_id(mut api)
+    let start = now_s()
+    var said = String()
+    var b = Json.Null
+    loop {
+        let state = if let found = try find_build(mut api, app.copy(), version.copy(), build.copy()) {
+            b = found.copy()
+            attr(found, "processingState")
+        } else {
+            String("not there yet")
+        }
+        if state != said {
+            println("build {version} ({build}): {state}")
+            said = state.copy()
+        }
+        if state == "VALID" { break }
+        if state == "FAILED" or state == "INVALID" { fail "App Store Connect couldn't process build {version} ({build}): {state}. Its email says why." }
+        if now_s() - start > WAIT_S { fail "build {version} ({build}) still isn't processed after an hour" }
+        wait_s(30)
+    }
+    let build_id = id_of(b.copy())
+    if notes.len() > 0 { try what_to_test(mut api, build_id.copy(), notes) }
+    // Internal groups that don't get every build by themselves get this one.
+    let groups = try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=true")
+    if groups.len() == 0 { println("::warning::TestFlight has no internal group: make one with yourself in it (ios/RELEASING.md, step 4)") }
+    for g in groups {
+        let name = attr(g.copy(), "name")
+        let auto = (at(at(g.copy(), "attributes"), "hasAccessToAllBuilds").as_bool()) ?? false
+        if not auto {
+            let r = try api.call("POST", "/v1/betaGroups/{id_of(g.copy())}/relationships/builds", some(Obj.new().j("data", Json.Array([Obj.new().s("type", String("builds")).s("id", build_id.copy()).done()])).done()))
+            if not r.ok() {
+                println("::warning::couldn't give the build to {name}: {r.why()}")
+                continue
+            }
+        }
+        println("in TestFlight for {name}")
+    }
+}
+
+/// The build's What to Test, in English.
+fn what_to_test(api: mut Api, build: String, notes: String) ! Error {
+    let text = clip(notes, NOTES_MAX)
+    let kept = try api.all("/v1/builds/{build}/betaBuildLocalizations")
+    for l in kept {
+        if attr(l.copy(), "locale") == "en-US" {
+            _ = try api.must("PATCH", "/v1/betaBuildLocalizations/{id_of(l.copy())}", some(change("betaBuildLocalizations", id_of(l), Obj.new().s("whatsNew", text).done())))
+            return
+        }
+    }
+    _ = try api.must("POST", String("/v1/betaBuildLocalizations"), some(body("betaBuildLocalizations", Obj.new().s("locale", String("en-US")).s("whatsNew", text).done(), Obj.new().j("build", one("builds", build)).done())))
+}
+
+/// `text` cut to at most `max` bytes, at a line's end where it can be.
+fn clip(text: String, max: usize) -> String {
+    if text.len() <= max { return text.copy() }
+    // Not inside a character: UTF-8's continuation bytes are 10xxxxxx.
+    let bytes = text.to_bytes()
+    var cut = max
+    while cut > 0 and (bytes[cut] & 0xc0) == 0x80 { cut -= 1 }
+    let head = text[0..cut]
+    if let nl = head.find_last("\n") {
+        if nl > max / 2 { return head[0..nl] }
+    }
+    return head
+}
+
+// MARK: App Review
+
+/// A version on the App Store, and how it stands.
+struct Version {
+    id: String
+    version: String
+    state: String
+}
+
+/// Where a version is: being looked at, approved and on its way out, out, or one that
+/// can still be changed and sent.
+fn in_review(state: String) -> bool {
+    return state == "WAITING_FOR_REVIEW" or state == "IN_REVIEW"
+}
+
+fn approved(state: String) -> bool {
+    return state == "PENDING_DEVELOPER_RELEASE" or state == "PENDING_APPLE_RELEASE" or state == "PROCESSING_FOR_DISTRIBUTION" or state == "ACCEPTED"
+}
+
+fn live(state: String) -> bool {
+    return state == "READY_FOR_DISTRIBUTION" or state == "READY_FOR_SALE"
+}
+
+fn editable(state: String) -> bool {
+    return state == "PREPARE_FOR_SUBMISSION" or state == "DEVELOPER_REJECTED" or state == "REJECTED" or state == "METADATA_REJECTED" or state == "INVALID_BINARY"
+}
+
+/// What `submit` does for `target`, given the app's versions.
+enum Plan {
+    /// Nothing, and why.
+    Nothing(String)
+    /// Cancel the review of this older version, then send `target`.
+    Replace(Version)
+    /// Send `target`, from this version when one can be changed, or a new one.
+    Send(Version?)
+}
+
+fn plan(target: String, list: List<Version>) -> Plan {
+    var editing: Version? = none
+    for v in list {
+        if live(v.state.copy()) and not newer(target.copy(), v.version.copy()) {
+            return Plan.Nothing("{v.version} is on the App Store, so {target} isn't newer")
+        }
+        if v.version == target and (in_review(v.state.copy()) or approved(v.state.copy())) {
+            return Plan.Nothing("{target} is {v.state}")
+        }
+        if v.version == target and v.state == "REJECTED" {
+            return Plan.Nothing("{target} was rejected: answer App Review in App Store Connect, or tag a newer release")
+        }
+        if approved(v.state.copy()) {
+            return Plan.Nothing("{v.version} is approved and on its way out ({v.state}), so {target} goes once it's out")
+        }
+        if in_review(v.state.copy()) and newer(target.copy(), v.version.copy()) {
+            return Plan.Replace(v.copy())
+        }
+        if in_review(v.state.copy()) {
+            return Plan.Nothing("{v.version}, newer than {target}, is {v.state}")
+        }
+        if editable(v.state.copy()) { editing = some(v.copy()) }
+    }
+    return Plan.Send(editing)
+}
+
+fn versions(api: mut Api, app: String) -> List<Version> ! Error {
+    let list = try api.all("/v1/apps/{app}/appStoreVersions?filter[platform]=IOS&limit=50")
+    var out = List<Version>()
+    for v in list {
+        let state = attr(v.copy(), "appVersionState")
+        out.push(Version { id: id_of(v.copy()), version: attr(v.copy(), "versionString"), state: if state.len() > 0 { state } else { attr(v, "appStoreState") } })
+    }
+    return out
+}
+
+/// The newest release: the highest tag v*, with no suffix.
+fn newest_tag() -> String ! Error {
+    let out = try Command.new(String("git")).args([String("tag"), String("--list"), String("v*")]).read()
+    var best = String()
+    for line in out.split("\n") {
+        let t = line.trim()
+        if not t.starts_with("v") or t.contains("-") { continue }
+        let v = t[1..t.len()]
+        if best.len() == 0 or newer(v.copy(), best.copy()) { best = v }
+    }
+    if best.len() == 0 { fail "there's no release tag: fetch the tags, or give the version" }
+    return best
+}
+
+/// The open review submission that holds version `v`, to cancel.
+fn submission_of(api: mut Api, app: String, v: Version) -> String? ! Error {
+    let subs = try api.all("/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES&limit=20")
+    for s in subs {
+        let sid = id_of(s.copy())
+        let its = try api.all("/v1/reviewSubmissions/{sid}/items?include=appStoreVersion")
+        for i in its {
+            let holds = str_at(at(at(at(i, "relationships"), "appStoreVersion"), "data"), "id") ?? String()
+            if holds == v.id { return some(sid) }
+        }
+    }
+    return none
+}
+
+fn submit(given: String?) ! Error {
+    let target = if let v = given { v.copy() } else { try newest_tag() }
+    var api = try Api.from_env()
+    let app = try app_id(mut api)
+    let b = match find_release_build(mut api, app.copy(), target.copy()) {
+        ok(found) => found,
+        err(e) => {
+            println("{e}")
+            return
+        },
+    }
+    var all = try versions(mut api, app.copy())
+    match plan(target.copy(), all.copy()) {
+        Plan.Nothing(why) => {
+            println("nothing to send: {why}")
+            return
+        },
+        Plan.Replace(old) => {
+            let sid = try submission_of(mut api, app.copy(), old.copy()) else { fail "{old.version} is {old.state}, but no open review submission holds it" }
+            println("{target} takes the place of {old.version} in review: cancelling that")
+            _ = try api.must("PATCH", "/v1/reviewSubmissions/{sid}", some(change("reviewSubmissions", sid.copy(), Obj.new().b("canceled", true).done())))
+            let start = now_s()
+            loop {
+                wait_s(15)
+                let s = try api.get("/v1/reviewSubmissions/{sid}")
+                let state = attr(at(s, "data"), "state")
+                if state != "CANCELING" and state != "WAITING_FOR_REVIEW" and state != "IN_REVIEW" { break }
+                if now_s() - start > CANCEL_S { fail "{old.version}'s review is still {state} after ten minutes: the next run tries again" }
+            }
+            all = try versions(mut api, app.copy())
+        },
+        Plan.Send(_) => {},
+    }
+    // The app's first version on the App Store can't have What's New.
+    var first = true
+    for v in all {
+        if live(v.state.copy()) or v.state == "REPLACED_WITH_NEW_VERSION" { first = false }
+    }
+    // Sent from the version that can be changed, renamed, or a new one.
+    let send = match plan(target.copy(), all) {
+        Plan.Send(v) => v,
+        Plan.Nothing(why) => {
+            println("nothing to send: {why}")
+            return
+        },
+        Plan.Replace(v) => { fail "{v.version} is still in review" },
+    }
+    let version = if let v = send {
+        if v.version != target {
+            _ = try api.must("PATCH", "/v1/appStoreVersions/{v.id}", some(change("appStoreVersions", v.id.copy(), Obj.new().s("versionString", target.copy()).done())))
+            println("renamed version {v.version} to {target}")
+        }
+        v.id.copy()
+    } else {
+        let made = try api.must("POST", String("/v1/appStoreVersions"), some(body("appStoreVersions", Obj.new().s("platform", String("IOS")).s("versionString", target.copy()).s("releaseType", String("AFTER_APPROVAL")).done(), Obj.new().j("app", one("apps", app.copy())).done())))
+        println("made version {target}")
+        id_of(at(made, "data"))
+    }
+    _ = try api.must("PATCH", "/v1/appStoreVersions/{version}/relationships/build", some(one("builds", id_of(b.copy()))))
+    println("version {target} has build {attr(b, "version")}")
+    try words(mut api, version.copy(), target.copy(), first)
+
+    // The submission: the one being put together, or a new one, with this version in it.
+    let drafts = try api.all("/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW&limit=5")
+    let sid = if drafts.len() > 0 {
+        id_of(drafts[0].copy())
+    } else {
+        id_of(at(try api.must("POST", String("/v1/reviewSubmissions"), some(body("reviewSubmissions", Obj.new().s("platform", String("IOS")).done(), Obj.new().j("app", one("apps", app.copy())).done()))), "data"))
+    }
+    let held = try api.all("/v1/reviewSubmissions/{sid}/items?include=appStoreVersion")
+    var has = false
+    for i in held {
+        if (str_at(at(at(at(i, "relationships"), "appStoreVersion"), "data"), "id") ?? String()) == version { has = true }
+    }
+    if not has {
+        let r = try api.call("POST", String("/v1/reviewSubmissionItems"), some(body("reviewSubmissionItems", Json.Null, Obj.new().j("reviewSubmission", one("reviewSubmissions", sid.copy())).j("appStoreVersion", one("appStoreVersions", version.copy())).done())))
+        if not r.ok() { fail "{target} can't go to review yet, App Store Connect says {r.why()}" }
+    }
+    let r = try api.call("PATCH", "/v1/reviewSubmissions/{sid}", some(change("reviewSubmissions", sid.copy(), Obj.new().b("submitted", true).done())))
+    if not r.ok() { fail "{target} can't go to review yet, App Store Connect says {r.why()}" }
+    println("sent {target} to App Review")
+}
+
+/// The newest processed build of `version` that may go to the App Store, or why there
+/// isn't one yet.
+fn find_release_build(api: mut Api, app: String, version: String) -> Json ! String {
+    let found = match api.all("/v1/builds?filter[app]={app}&filter[preReleaseVersion.version]={version}&filter[processingState]=VALID&sort=-uploadedDate&limit=20") {
+        ok(list) => list,
+        err(e) => fail "{e}",
+    }
+    for b in found {
+        let internal = (at(at(b.copy(), "attributes"), "buildAudienceType").as_str() ?? String()) == "INTERNAL_ONLY"
+        let expired = (at(at(b.copy(), "attributes"), "expired").as_bool()) ?? false
+        if not internal and not expired { return b.copy() }
+    }
+    fail "{version} has no processed build for the App Store yet: the next run looks again"
+}
+
+/// The App Store page's words, from ios/store/ (its README), for every language the
+/// version has, and What's New from the release's notes, which the first version
+/// can't have.
+fn words(api: mut Api, version: String, target: String, first: bool) ! Error {
+    var a = Obj.new()
+    for (field, file) in [("description", "description.txt"), ("keywords", "keywords.txt"), ("promotionalText", "promotional.txt"), ("supportUrl", "support-url.txt"), ("marketingUrl", "marketing-url.txt")] {
+        let text = (try fs.read_text("{STORE}/{file}")) ?? String()
+        if text.trim().len() > 0 { a = a.s(field, text.trim()) }
+    }
+    if not first {
+        let notes = (try fs.read_text("release-notes/{target}.md")) ?? String()
+        let whats_new = clip(plain_notes(notes), NOTES_MAX)
+        if whats_new.len() > 0 { a = a.s("whatsNew", whats_new) }
+    }
+    let attributes = a.done()
+    let locs = try api.all("/v1/appStoreVersions/{version}/appStoreVersionLocalizations")
+    for l in locs {
+        _ = try api.must("PATCH", "/v1/appStoreVersionLocalizations/{id_of(l.copy())}", some(change("appStoreVersionLocalizations", id_of(l), attributes.copy())))
+    }
+}
+
+/// A release's notes (release-notes/README.md) as plain text, for What's New: the line
+/// under the version, each area's name, and its items with their marks taken out, with
+/// no credits and no Thanks.
+fn plain_notes(md: String) -> String {
+    var out = List<String>()
+    var thanks = false
+    var comment = false
+    for raw in md.split("\n") {
+        let line = raw.trim_end()
+        if comment {
+            if line.contains("-->") { comment = false }
+            continue
+        }
+        if line.trim().starts_with("<!--") {
+            if not line.contains("-->") { comment = true }
+            continue
+        }
+        if line.starts_with("loom ") and out.len() == 0 { continue }
+        if line.starts_with("## ") {
+            thanks = line == "## Thanks"
+            if thanks { continue }
+            if out.len() > 0 and out[out.len() - 1].len() > 0 { out.push(String()) }
+            out.push(line[3..line.len()])
+            continue
+        }
+        if thanks { continue }
+        let t = line.trim()
+        if t.starts_with("Contributed by") or t.starts_with("Reported by") or t.starts_with("Suggested by") { continue }
+        if t.len() == 0 {
+            if out.len() > 0 and out[out.len() - 1].len() > 0 { out.push(String()) }
+            continue
+        }
+        let indent = line.len() - line.trim_start().len()
+        var text = unmark(t.copy())
+        if t.starts_with("- ") {
+            text = "{if indent >= 2 { "    – " } else { "• " }}{unmark(t[2..t.len()])}"
+        }
+        out.push(text)
+    }
+    while out.len() > 0 and out[out.len() - 1].len() == 0 { _ = out.pop() }
+    return out.join("\n")
+}
+
+/// Markdown's marks taken out of a line: bold, italics, code, and links kept as their
+/// words.
+fn unmark(line: String) -> String {
+    var s = line.replace("**", "").replace("`", "")
+    // [words](address) → words
+    loop {
+        let open = s.find("[") else break
+        let after = s[open..s.len()]
+        let mid = after.find("](") else break
+        let rest = after[mid..after.len()]
+        let close = rest.find(")") else break
+        s = "{s[0..open]}{after[1..mid]}{rest[close + 1..rest.len()]}"
+    }
+    return s
+}
+
+// MARK: Status
+
+fn status() ! Error {
+    var api = try Api.from_env()
+    let app = try app_id(mut api)
+    for v in try versions(mut api, app.copy()) {
+        println("version {v.version}: {v.state}")
+    }
+    let builds = try api.all("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5&include=preReleaseVersion")
+    var shown = 0
+    for b in builds {
+        if shown >= 5 { break }
+        shown += 1
+        println("build {attr(b.copy(), "version")}: {attr(b.copy(), "processingState")}, uploaded {attr(b, "uploadedDate")}")
+    }
+}
+
+fn main() ! Error {
+    let a = args()
+    if a.len() == 0 {
+        eprintln("usage: calx scripts/appstore.calx setup|sign|wait|submit|status (see the top of scripts/appstore.calx)")
+        exit(2)
+    }
+    let what = a[0].copy()
+    if what == "setup" {
+        try setup(a)
+    } else if what == "sign" {
+        if a.len() < 2 { fail "sign takes the folder to write ExportOptions.plist to" }
+        try sign(a[1].copy(), a.contains("--internal"))
+    } else if what == "wait" {
+        if a.len() < 3 { fail "wait takes the version and the build number" }
+        try wait(a[1].copy(), a[2].copy(), value_of(a.copy(), "--notes") ?? String())
+    } else if what == "submit" {
+        try submit(if a.len() > 1 { some(a[1].copy()) } else { none })
+    } else if what == "status" {
+        try status()
+    } else {
+        eprintln("appstore: unknown command {what}")
+        exit(2)
+    }
+}
+
+@test
+fn a_token_is_signed_with_the_key_and_says_whose_it_is() {
+    let key = P256Key.generate()
+    let t = token(key.copy(), String("ABC123"), String("issuer-1"), 1000)
+    let parts = t.split(".")
+    assert(parts.len() == 3)
+    let head = String.from_utf8(from_base64_url(parts[0].copy()) ?? List<u8>()) ?? String()
+    let claims = String.from_utf8(from_base64_url(parts[1].copy()) ?? List<u8>()) ?? String()
+    assert(head.contains(#""kid":"ABC123""#) and head.contains(#""alg":"ES256""#))
+    assert(claims.contains(#""iss":"issuer-1""#) and claims.contains(#""exp":2140"#) and claims.contains(#""aud":"appstoreconnect-v1""#))
+    let sig = from_base64_url(parts[2].copy()) ?? List<u8>()
+    assert(key.public_key().verify("{parts[0]}.{parts[1]}".to_bytes(), sig))
+}
+
+@test
+fn a_key_files_name_gives_its_id() {
+    assert(key_id_from(String("/home/me/Downloads/AuthKey_ABC123XYZ.p8")) == "ABC123XYZ")
+    assert(key_id_from(String("key.p8")) == "")
+}
+
+fn ver(version: str, state: str) -> Version {
+    return Version { id: "id-{version}", version: String(version), state: String(state) }
+}
+
+@test
+fn a_new_release_goes_when_nothing_is_in_review() {
+    match plan(String("0.7.1"), [ver("0.7.0", "READY_FOR_DISTRIBUTION")]) {
+        Plan.Send(none) => {},
+        _ => panic("another plan"),
+    }
+    // The first version, which App Store Connect made as 1.0, is renamed.
+    match plan(String("0.7.1"), [ver("1.0", "PREPARE_FOR_SUBMISSION")]) {
+        Plan.Send(some(e)) => assert(e.version == "1.0"),
+        _ => panic("another plan"),
+    }
+}
+
+@test
+fn a_newer_release_takes_the_place_of_one_in_review() {
+    match plan(String("0.7.2"), [ver("0.7.1", "WAITING_FOR_REVIEW"), ver("0.7.0", "READY_FOR_DISTRIBUTION")]) {
+        Plan.Replace(old) => assert(old.version == "0.7.1"),
+        _ => panic("another plan"),
+    }
+    match plan(String("0.7.2"), [ver("0.7.1", "IN_REVIEW")]) {
+        Plan.Replace(_) => {},
+        _ => panic("another plan"),
+    }
+}
+
+@test
+fn one_already_in_review_approved_or_out_is_left_alone() {
+    for (list, says) in [([ver("0.7.1", "WAITING_FOR_REVIEW")], "WAITING_FOR_REVIEW"), ([ver("0.7.1", "PENDING_DEVELOPER_RELEASE")], "PENDING_DEVELOPER_RELEASE"), ([ver("0.7.1", "READY_FOR_DISTRIBUTION")], "on the App Store"), ([ver("0.7.0", "PROCESSING_FOR_DISTRIBUTION")], "goes once it's out"), ([ver("0.7.1", "REJECTED")], "rejected")] {
+        match plan(String("0.7.1"), list.to_list()) {
+            Plan.Nothing(why) => assert(why.contains(says)),
+            _ => panic("another plan"),
+        }
+    }
+}
+
+@test
+fn a_rejected_older_release_is_renamed_and_sent_as_the_newer_one() {
+    match plan(String("0.7.2"), [ver("0.7.1", "REJECTED"), ver("0.7.0", "READY_FOR_DISTRIBUTION")]) {
+        Plan.Send(some(e)) => assert(e.version == "0.7.1"),
+        _ => panic("another plan"),
+    }
+}
+
+@test
+fn notes_read_as_plain_text_without_credits() {
+    let md = String("loom 0.7.1\n\nThe iPhone app is on TestFlight.\n\n## iPhone\n\n- **An update bar.** It says when a newer loom is on the App Store. See [the docs](https://loom.rip).\n  - Shown once for each version.\n  Reported by @someone in #12.\n\n<!-- no credit: @x -->\n\n## Thanks\n\n- @someone\n")
+    let text = plain_notes(md)
+    assert(text == "The iPhone app is on TestFlight.\n\niPhone\n\n• An update bar. It says when a newer loom is on the App Store. See the docs.\n    – Shown once for each version.")
+}
+
+@test
+fn long_notes_are_cut_at_a_line() {
+    let text = clip(String("aaaa\nbbbb\ncccc"), 12)
+    assert(text == "aaaa\nbbbb")
+    assert(clip(String("short"), 12) == "short")
+}
+
+@test
+fn export_options_name_each_profile() {
+    let p = export_options(String("TEAM123456"), [(String("no.aaenz.loom"), String("loom CI no.aaenz.loom"))], true)
+    assert(p.contains("<string>TEAM123456</string>") and p.contains("<key>no.aaenz.loom</key>\n\t\t<string>loom CI no.aaenz.loom</string>"))
+    assert(p.contains("<key>testFlightInternalTestingOnly</key>\n\t<true/>"))
+}

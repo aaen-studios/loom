@@ -354,6 +354,10 @@ pub struct Shop {
     /// the code as loom.rip shows it: KQ4M-7TXD.
     pub linking: Option<String>,
     pub code: String,
+    /// What's left of that link, in the instance's words ("Signed in on loom.rip as
+    /// ada. Press Link there."), and why the last one didn't finish.
+    pub left: String,
+    pub said: String,
     pub publish: Option<Publish>,
     /// Cards' answers on their way, by card id, and what the instance said to one it
     /// refused.
@@ -397,9 +401,43 @@ pub struct PublishCard {
     pub previews: Vec<(String, Option<Arc<View>>)>,
     pub state: String,
     pub said: String,
+    /// This loom isn't linked to the shop: Publish is Link and publish, and `said` is why
+    /// the last link didn't finish.
+    pub link: bool,
+    /// While it's `linking`: the link it waits on.
+    pub linking: Option<Linking>,
     pub message: String,
     pub sending: bool,
     pub refused: String,
+}
+
+/// A link a publish card waits on: its code as loom.rip shows it, loom.rip's page for it,
+/// the step left (`sign_in`, `confirm` or `banned`), who has the page open, and the step
+/// in the instance's words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Linking {
+    pub shown: String,
+    pub url: String,
+    pub step: String,
+    pub handle: String,
+    pub said: String,
+}
+
+impl Linking {
+    pub fn of(v: &Value) -> Option<Linking> {
+        v.is_object().then(|| Linking {
+            shown: s(v, "shown"),
+            url: s(v, "url"),
+            step: s(v, "step"),
+            handle: s(v, "handle"),
+            said: s(v, "said"),
+        })
+    }
+
+    /// Whether someone has signed in on loom.rip and has the code's page open.
+    pub fn signed_in(&self) -> bool {
+        self.step == "confirm" || self.step == "banned"
+    }
 }
 
 /// The `shop_install` card's body.
@@ -434,6 +472,8 @@ pub(super) fn publish_of(v: &Value) -> CardBody {
         previews: examples_of(v.get("previews")),
         state: s(v, "state"),
         said: s(v, "said"),
+        link: v["link"] == true,
+        linking: v.get("linking").and_then(Linking::of),
         package: pkg,
         ..PublishCard::default()
     }))
@@ -690,13 +730,14 @@ impl Model {
 
     /// Publish pressed: what Publish… has goes to the shop, or answers the card it was
     /// opened from. Before this loom is linked it asks for a code first, and loom.rip
-    /// opens to say yes; it goes once the person has.
+    /// opens to say yes; it goes once the person has. A card links it itself, and shows
+    /// the steps left.
     pub fn publish_send(&mut self) -> Vec<Value> {
         let linked = !self.shop.author.is_empty();
         let Some(p) = self.shop.publish.as_mut() else {
             return Vec::new();
         };
-        if !linked {
+        if !linked && p.card.is_none() {
             p.stage = Stage::Linking;
             return vec![json!({"t": "cmd", "id": self.id(LINK), "name": "shop.link"})];
         }
@@ -836,6 +877,8 @@ impl Model {
                 self.shop.author = s(&v, "author");
                 self.shop.linking = v.get("linking").map(|l| s(l, "url"));
                 self.shop.code = v.get("linking").map(|l| s(l, "shown")).unwrap_or_default();
+                self.shop.left = v.get("linking").map(|l| s(l, "said")).unwrap_or_default();
+                self.shop.said = s(&v, "said");
             }
         } else if id.starts_with(LINK) {
             if self.shop.publish.is_none() {
@@ -852,6 +895,7 @@ impl Model {
                     let url = s(&v, "url");
                     self.shop.linking = Some(url.clone());
                     self.shop.code = s(&v, "shown");
+                    self.shop.left = s(&v, "said");
                     self.publish_stage(Stage::Linking);
                     self.to_browse.push(url);
                 }
@@ -895,6 +939,13 @@ impl Model {
                 self.to_send.extend(frames);
                 return true;
             }
+            // A card's edit before this loom is linked: the card links it, and loom.rip
+            // opens where the person says yes.
+            if let Some(url) = v.get("url").and_then(Value::as_str) {
+                self.to_browse.push(url.to_string());
+                self.shop.publish = None;
+                return true;
+            }
             let stage = match error {
                 Some(e) => Stage::Failed(e),
                 // A card's edit is answered at once; the card follows what the shop says.
@@ -923,8 +974,16 @@ impl Model {
             }
         } else if let Some(card) = id.strip_prefix(ANSWER) {
             self.shop.sending.remove(card);
-            if let Some(e) = error {
-                self.shop.refused.insert(card.to_string(), e);
+            match error {
+                Some(e) => {
+                    self.shop.refused.insert(card.to_string(), e);
+                }
+                // Link and publish: loom.rip opens where the person signs in and says yes.
+                None => {
+                    if let Some(url) = v.get("url").and_then(Value::as_str) {
+                        self.to_browse.push(url.to_string());
+                    }
+                }
             }
         }
         true
@@ -944,11 +1003,22 @@ impl Model {
         }
     }
 
-    /// `shop.changed`: the person's packages, what they published, or this loom's link.
+    /// `shop.changed`: the person's packages, what they published, or this loom's link:
+    /// linked, the step left of one it waits on, or why one ended.
     pub(super) fn shop_changed(&mut self, f: &Value) {
+        if let Some(l) = f.get("linking").and_then(Linking::of) {
+            self.shop.linking = Some(l.url);
+            self.shop.code = l.shown;
+            self.shop.left = l.said;
+            return;
+        }
         if let Some(author) = f.get("author").and_then(Value::as_str) {
             self.shop.author = author.to_string();
             self.shop.linking = None;
+            self.shop.left.clear();
+            if !author.is_empty() {
+                self.shop.said.clear();
+            }
             let waiting = self
                 .shop
                 .publish
@@ -962,13 +1032,18 @@ impl Model {
         }
         if let Some(link) = f.get("link").and_then(Value::as_str) {
             self.shop.linking = None;
+            self.shop.left.clear();
+            let said = s(f, "said");
+            self.shop.said = said.clone();
             if let Some(p) = self
                 .shop
                 .publish
                 .as_mut()
                 .filter(|p| p.stage == Stage::Linking)
             {
-                p.stage = Stage::Failed(if link == "refused" {
+                p.stage = Stage::Failed(if !said.is_empty() {
+                    said
+                } else if link == "refused" {
                     "Linking was refused on loom.rip.".into()
                 } else {
                     "The code ran out. Press Publish for a new one.".into()
@@ -1230,5 +1305,65 @@ mod tests {
         };
         assert!(!c.sending);
         assert_eq!(c.refused, "That card's been answered.");
+    }
+
+    #[test]
+    fn a_card_links_this_loom_and_says_whats_left() {
+        let publish = publish_of(
+            &json!({"type": "shop_publish", "call": "sp_2", "package": {"name": "you/trip-cards", "version": "1.0.0"}, "state": "linking", "link": true, "linking": {"code": "KQ4M7TXD", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=KQ4M7TXD", "step": "confirm", "handle": "ada", "said": "Signed in on loom.rip as ada. Press Link there."}}),
+        );
+        let CardBody::ShopPublish(c) = &publish else {
+            panic!("a publish card")
+        };
+        assert!(c.link);
+        let l = c.linking.as_ref().expect("the link it waits on");
+        assert!(l.signed_in());
+        assert_eq!(l.shown, "KQ4M-7TXD");
+        assert_eq!(l.handle, "ada");
+        // Link and publish: loom.rip opens where the person says yes.
+        let mut m = Model::default();
+        let f = m.shop_card_answer("msg_2", "shop_publish_sp_2", "publish", "publish");
+        assert_eq!(f["args"]["answer"], "publish");
+        m.take(&result(&id_of(&f), json!({"state": "waiting", "code": "KQ4M7TXD", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=KQ4M7TXD", "step": "sign_in"})));
+        assert_eq!(m.to_browse, ["https://loom.rip/shop/link?code=KQ4M7TXD"]);
+        // Cancel while it waits.
+        let cancel = m.shop_card_answer("msg_2", "shop_publish_sp_2", "publish", "cancel");
+        assert_eq!(cancel["args"]["answer"], "cancel");
+    }
+
+    #[test]
+    fn publish_shows_the_step_left_and_why_a_link_ended() {
+        let mut m = Model::default();
+        m.publish_open(None);
+        m.shop.publish.as_mut().unwrap().stage = Stage::Linking;
+        m.take(&json!({"t": "event", "kind": "shop.changed", "linking": {"code": "KQ4M7TXD", "shown": "KQ4M-7TXD", "url": "https://loom.rip/shop/link?code=KQ4M7TXD", "step": "confirm", "handle": "ada", "said": "Signed in on loom.rip as ada. Press Link there."}}));
+        assert_eq!(
+            m.shop.left,
+            "Signed in on loom.rip as ada. Press Link there."
+        );
+        assert_eq!(m.shop.code, "KQ4M-7TXD");
+        m.take(&json!({"t": "event", "kind": "shop.changed", "link": "refused", "said": "This loom's code was refused on loom.rip, so it isn't linked."}));
+        assert_eq!(
+            m.shop.publish.as_ref().unwrap().stage,
+            Stage::Failed("This loom's code was refused on loom.rip, so it isn't linked.".into())
+        );
+        assert!(m.shop.left.is_empty());
+        assert!(m.shop.said.contains("refused"));
+    }
+
+    #[test]
+    fn edit_on_a_card_before_linking_lets_the_card_link() {
+        let mut m = Model::default();
+        let pkg = json!({"name": "you/trip-cards", "version": "1.0.0", "license": "MIT", "description": "Trips", "components": ["TripCard"]});
+        m.publish_open(Some(("msg_5".into(), "shop_publish_sp_3".into(), pkg)));
+        let sent = m.publish_send();
+        assert_eq!(
+            s(&sent[0], "name"),
+            "shop.publish_answer",
+            "the card links it, not Publish…"
+        );
+        m.take(&result(&id_of(&sent[0]), json!({"state": "waiting", "url": "https://loom.rip/shop/link?code=abc", "shown": "ABCD-EFGH"})));
+        assert_eq!(m.to_browse, ["https://loom.rip/shop/link?code=abc"]);
+        assert!(m.shop.publish.is_none(), "the card shows the steps left");
     }
 }

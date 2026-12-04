@@ -2152,6 +2152,8 @@ final class Model {
     var me: (user: String, device: String)?
     /// Something to tell the person, once.
     var notice: String?
+    /// What the update bar says: a newer loom on the App Store, or a newer server.
+    var storeBar = StoreBar()
     /// Files for the next message.
     var attachments: [Attachment] = []
     /// Files whose piece in the composer was taken out, kept until the message goes in
@@ -2751,6 +2753,8 @@ final class Model {
                 loggingIn = false
                 me = nil
             }
+        case "core.store":
+            storeBar = StoreBar(f)
         case "core.login":
             loggingIn = false
             if f["waiting"].bool == true {

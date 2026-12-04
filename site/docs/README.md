@@ -20,4 +20,6 @@ Loom is an app for agents that work for you: they answer, remember, run routines
 - [Permissions, rules and sandboxes](permissions.md): permission modes, rules with a what-if, and isolated agents with a network of their own.
 - [This PC and your servers](devices.md): letting agents use this computer, and run commands on servers you own, asking you first.
 
+[Privacy](privacy.md): what the iPhone app and the push relay send, and to whom.
+
 How the apps talk to an instance is in [the protocol](../../protocol/protocol.md).

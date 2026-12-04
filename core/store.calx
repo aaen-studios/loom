@@ -1,0 +1,270 @@
+module core.store
+
+// The iPhone app's updates (PLAN.md, "Updates and versions"). The app updates
+// through the App Store, not loom's releases, so the core asks the App Store which
+// version it has (`itunes.apple.com/lookup`) ten seconds after it starts, then every
+// six hours while the app runs and when it comes back after that long. It tells the
+// app `core.store`: the App Store's version and page while it's newer than the app,
+// and otherwise the server's version while the server runs a newer loom than the
+// app, which the App Store doesn't have yet. The person hides either for that
+// version, with anything older, and it shows again for a newer one. The app draws it,
+// and opens the page.
+import std.http.{Header, Request, get}
+import std.json.{Json, parse}
+import std.net.{Waker}
+import std.time.{Instant, Timestamp}
+import std.url as urls
+import shared.obj.{Obj, at, str_at}
+import shared.release.{newer}
+
+const FIRST_NS: u64 = 10000000000            // 10 s after the start
+const EVERY_NS: u64 = 21600000000000         // then every six hours
+const EVERY_MS: i64 = 21600000
+const LOOKUP: str = "https://itunes.apple.com/lookup"
+
+enum Step {
+    Waiting
+    Looking(Request)
+}
+
+pub struct Store {
+    version: String     // the app's
+    url: String         // the lookup's address, for the app's bundle ID
+    step: Step
+    next: Instant?      // when the wait for the next look began; none for one at once
+    wait: u64
+    looked_ms: i64      // when the last look ended, by the clock, which counts the time the phone slept
+    store: String       // the App Store's version, once a look found it
+    page: String        // and its page there
+    server: String      // the server's, from welcome
+    pub hidden: String  // the version the person hid it for
+    told: String
+    pub waker: Waker?   // the core's loop's, which the lookup wakes as it finishes
+}
+
+/// The lookup's address for `bundle`, in the store of the person's region, the part
+/// of `locale` (BCP 47) after its language, where there is one.
+pub fn lookup_url(bundle: String, locale: String) -> String {
+    var u = "{LOOKUP}?bundleId={urls.encode(bundle, "")}"
+    let parts = locale.replace("_", "-").split("-")
+    for i in 1..parts.len() {
+        let p = parts[i].copy()
+        if p.len() == 2 and p.to_upper_root() == p {
+            u = "{u}&country={p.to_lower_root()}"
+            break
+        }
+    }
+    return u
+}
+
+impl Store {
+    /// For an app at `version` whose lookup is `url` (`lookup_url`).
+    pub fn new(version: own String, lookup: own String) -> Store {
+        return Store { version: version, url: lookup, step: Step.Waiting, next: some(unsafe { Instant.now() }), wait: FIRST_NS, looked_ms: 0, store: String(), page: String(), server: String(), hidden: String(), told: String(), waker: none }
+    }
+
+    /// The server's version, from its welcome.
+    pub fn server_runs(mut self, loom: String) {
+        self.server = loom.copy()
+    }
+
+    /// The app is in front again: a look at once when the last was six hours ago or
+    /// more by the clock, as the loop's own timer doesn't run while the phone sleeps.
+    pub fn wake(mut self) {
+        let t = unsafe { Timestamp.now() }.unix_ms
+        let idle = match self.step {
+            Step.Waiting => true,
+            _ => false,
+        }
+        if idle and self.looked_ms > 0 and t - self.looked_ms >= EVERY_MS { self.next = none }
+    }
+
+    /// Hides what it says now, and anything up to its version, until a newer one:
+    /// gives that version, which the core keeps, or none when it says nothing.
+    pub fn hide(mut self) -> String? {
+        let (shown, _) = self.shown() else return none
+        self.hidden = shown.copy()
+        return some(shown)
+    }
+
+    /// Whether `v` is one to say: newer than the app, and than what was hidden.
+    fn says(self, v: String) -> bool {
+        if v.len() == 0 or not newer(v.copy(), self.version.copy()) { return false }
+        return self.hidden.len() == 0 or newer(v, self.hidden.copy())
+    }
+
+    /// The version it says now, and whether it's the App Store's: the App Store's when
+    /// it's one to say, else the server's when that is.
+    fn shown(self) -> (String, bool)? {
+        if self.says(self.store.copy()) { return some((self.store.copy(), true)) }
+        if self.says(self.server.copy()) { return some((self.server.copy(), false)) }
+        return none
+    }
+
+    /// What the app shows: `core.store` with `version` and `url` for the App Store's
+    /// newer version, or `server` for the server's, or neither.
+    pub fn view(self) -> Json {
+        var f = Obj.new().s("t", String("core.store"))
+        if let (v, store) = self.shown() {
+            f = if store { f.s("version", v).s("url", self.page.copy()) } else { f.s("server", v) }
+        }
+        return f.done()
+    }
+
+    /// The view, when it changed since it was last said.
+    pub fn changed(mut self) -> Json? {
+        let v = self.view()
+        let text = "{v}"
+        if text == self.told { return none }
+        self.told = text
+        return some(v)
+    }
+
+    /// How long until the next look, in ms: 0 for one at once, none while one is under
+    /// way, whose request wakes the loop.
+    pub fn due_ms(self) -> i64? {
+        match self.step {
+            Step.Waiting => {},
+            _ => return none,
+        }
+        let since = self.next else return some(0)
+        let gone = unsafe { Instant.now() }.nanos_since(since)
+        if gone >= self.wait { return some(0) }
+        return some(i64.wrap((self.wait - gone) / 1000000 + 1))
+    }
+
+    /// Moves the look along.
+    pub fn poll(mut self) {
+        match self.step {
+            Step.Waiting => {
+                if let since = self.next {
+                    if unsafe { Instant.now() }.nanos_since(since) < self.wait { return }
+                }
+                let r = get(self.url.copy(), List<Header>(), 30000, 1048576)
+                if let w = self.waker { r.wake_on(w) }
+                self.step = Step.Looking(r)
+            },
+            Step.Looking(r) => {
+                if not r.done() { return }
+                var req = r
+                self.step = Step.Waiting
+                self.next = some(unsafe { Instant.now() })
+                self.wait = EVERY_NS
+                self.looked_ms = unsafe { Timestamp.now() }.unix_ms
+                match req.wait() {
+                    ok(res) => {
+                        if res.status != 200 {
+                            eprintln("loom: the App Store's lookup answered {res.status}")
+                            return
+                        }
+                        self.took(String.from_utf8(res.body.copy()) ?? String())
+                    },
+                    err(e) => eprintln("loom: the App Store's lookup: {e}"),
+                }
+            },
+        }
+    }
+
+    /// The lookup's answer: the App Store's version and page, or none while the app
+    /// isn't on the App Store.
+    pub fn took(mut self, text: String) {
+        let j = match parse(text) {
+            ok(v) => v,
+            err(_) => return,
+        }
+        let first = match at(j, "results") {
+            Json.Array(list) => if list.len() > 0 { list[0].copy() } else { Json.Null },
+            _ => Json.Null,
+        }
+        self.store = str_at(first.copy(), "version") ?? String()
+        self.page = str_at(first, "trackViewUrl") ?? String()
+    }
+}
+
+const FOUND: str = #"{"resultCount":1,"results":[{"version":"0.7.2","trackViewUrl":"https://apps.apple.com/no/app/loom/id1?uo=4","bundleId":"no.aaenz.loom"}]}"#
+
+@test
+fn the_lookup_asks_the_persons_store() {
+    assert(lookup_url(String("no.aaenz.loom"), String("nb-NO")) == "https://itunes.apple.com/lookup?bundleId=no.aaenz.loom&country=no")
+    assert(lookup_url(String("no.aaenz.loom"), String("en")) == "https://itunes.apple.com/lookup?bundleId=no.aaenz.loom")
+    assert(lookup_url(String("no.aaenz.loom"), String("zh-Hant-TW")) == "https://itunes.apple.com/lookup?bundleId=no.aaenz.loom&country=tw")
+}
+
+@test
+fn a_newer_version_on_the_app_store_is_offered_with_its_page() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    assert("{s.view()}" == #"{"t":"core.store"}"#)
+    s.took(String(FOUND))
+    let v = s.view()
+    assert(str_at(v.copy(), "version") == some(String("0.7.2")) and str_at(v, "url") == some(String("https://apps.apple.com/no/app/loom/id1?uo=4")))
+}
+
+@test
+fn the_same_or_an_older_version_says_nothing() {
+    var same = Store.new(String("0.7.2"), String(LOOKUP))
+    same.took(String(FOUND))
+    assert("{same.view()}" == #"{"t":"core.store"}"#)
+    // A TestFlight build is ahead of the App Store.
+    var ahead = Store.new(String("0.7.3"), String(LOOKUP))
+    ahead.took(String(FOUND))
+    assert("{ahead.view()}" == #"{"t":"core.store"}"#)
+    // Not on the App Store yet.
+    var none_yet = Store.new(String("0.7.1"), String(LOOKUP))
+    none_yet.took(String(#"{"resultCount":0,"results":[]}"#))
+    assert("{none_yet.view()}" == #"{"t":"core.store"}"#)
+}
+
+@test
+fn hidden_stays_hidden_until_a_newer_version() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    s.took(String(FOUND))
+    assert(s.hide() == some(String("0.7.2")))
+    assert("{s.view()}" == #"{"t":"core.store"}"#)
+    assert(s.hide() == none)
+    s.took(String(#"{"resultCount":1,"results":[{"version":"0.7.3","trackViewUrl":"https://apps.apple.com/app/id1"}]}"#))
+    assert(str_at(s.view(), "version") == some(String("0.7.3")))
+}
+
+@test
+fn a_newer_server_is_said_when_the_app_store_has_nothing_newer() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    s.server_runs(String("0.7.3"))
+    assert(str_at(s.view(), "server") == some(String("0.7.3")))
+    // The App Store's update comes first, since it brings the app up to date.
+    s.took(String(#"{"resultCount":1,"results":[{"version":"0.7.3","trackViewUrl":"https://apps.apple.com/app/id1"}]}"#))
+    let v = s.view()
+    assert(str_at(v.copy(), "version") == some(String("0.7.3")) and str_at(v, "server") == none)
+    // Hidden, the update hides the warning for the same version too.
+    _ = s.hide()
+    assert("{s.view()}" == #"{"t":"core.store"}"#)
+    // A server that's behind or level says nothing.
+    var level = Store.new(String("0.7.1"), String(LOOKUP))
+    level.server_runs(String("0.7.1"))
+    assert("{level.view()}" == #"{"t":"core.store"}"#)
+}
+
+@test
+fn the_server_warning_shows_while_the_app_stores_update_is_hidden() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    s.took(String(FOUND))
+    _ = s.hide()
+    s.server_runs(String("0.7.3"))
+    assert(str_at(s.view(), "server") == some(String("0.7.3")))
+}
+
+@test
+fn only_a_change_is_said() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    assert(s.changed() != none and s.changed() == none)
+    s.took(String(FOUND))
+    assert(s.changed() != none and s.changed() == none)
+}
+
+@test
+fn hiding_an_update_hides_an_older_servers_warning_too() {
+    var s = Store.new(String("0.7.1"), String(LOOKUP))
+    s.server_runs(String("0.7.2"))
+    s.took(String(#"{"resultCount":1,"results":[{"version":"0.8.0","trackViewUrl":"https://apps.apple.com/app/id1"}]}"#))
+    assert(s.hide() == some(String("0.8.0")))
+    assert("{s.view()}" == #"{"t":"core.store"}"#)
+}
