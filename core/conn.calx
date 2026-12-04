@@ -838,7 +838,13 @@ impl Conn {
             let id = str_at(m.copy(), "id") ?? String()
             // A message the app names is read by its answer, as the cache has it.
             if let message = str_at(m.copy(), "message") {
-                if let ok(some(found)) = self.cache.message(message) { text = voices.answer_of(found) }
+                if let ok(some(found)) = self.cache.message(message) {
+                    let said = match self.cache.said_calls(found.copy()) {
+                        ok(calls) => calls,
+                        err(_) => List<String>(),
+                    }
+                    text = voices.answer_of(found, said)
+                }
             }
             self.voice.speak(text, id, str_at(m.copy(), "engine") ?? String(), str_at(m, "voice") ?? String())
         } else if t == "voice.hush" {
@@ -1231,7 +1237,11 @@ impl Conn {
                 // A reply in the chat in front, read aloud when the person has it so.
                 if self.synced and not self.live.on and voices.reads_aloud(self.voice.settings.copy(), at(f.copy(), "message"), self.active, self.front.copy()) {
                     let message = at(f.copy(), "message")
-                    self.voice.speak(voices.answer_of(message.copy()), str_at(message, "id") ?? String(), String(), String())
+                    let said = match self.cache.said_calls(message.copy()) {
+                        ok(calls) => calls,
+                        err(_) => List<String>(),
+                    }
+                    self.voice.speak(voices.answer_of(message.copy(), said), str_at(message, "id") ?? String(), String(), String())
                     self.voice_out()
                 }
                 // An agent set up a model on the device: the computer the person is at
