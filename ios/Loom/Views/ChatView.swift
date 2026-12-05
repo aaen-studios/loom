@@ -909,45 +909,49 @@ private struct SelectableText: UIViewRepresentable {
     }
 }
 
-/// A swipe right on a message starts a reply to it, as in Messages: the message follows
-/// the finger a little, with the reply arrow showing behind it, and goes back once let go.
+/// A swipe left on a message starts a reply to it: the message follows the finger a
+/// little, with the reply arrow showing behind it on the right, and goes back once let go.
+/// A swipe right is left to the navigation, which goes back with it.
 private struct SwipeToReply: ViewModifier {
     var enabled: Bool
     var reply: () -> Void
-    @State private var dx: CGFloat = 0
+    /// How far left the message has moved, in points.
+    @State private var left: CGFloat = 0
     private let enough: CGFloat = 56
 
     func body(content: Content) -> some View {
         content
-            .offset(x: dx)
-            .background(alignment: .leading) {
-                if dx > 0 {
+            .offset(x: -left)
+            .background(alignment: .trailing) {
+                if left > 0 {
                     Image(systemName: "arrowshape.turn.up.left.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(dx >= enough ? P.ink : P.ink3)
-                        .opacity(Double(min(dx / enough, 1)))
-                        .padding(.leading, 4)
+                        .foregroundStyle(left >= enough ? P.ink : P.ink3)
+                        .opacity(Double(min(left / enough, 1)))
+                        .padding(.trailing, 4)
                 }
             }
             // UIKit's pan, which starts only for a swipe more across than down, to the
-            // right: the chat's own scroll, a collection view of UIKit's, keeps every
-            // other drag, which SwiftUI's drag gesture took from it at times.
+            // left: the chat's own scroll, a collection view of UIKit's, keeps every
+            // other drag, which SwiftUI's drag gesture took from it at times, and the
+            // navigation keeps a swipe right to go back.
             .gesture(AcrossPan(enabled: enabled) { width in
-                let was = dx
-                dx = min(max(width, 0) * 0.6, enough + 16)
-                if was < enough && dx >= enough { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                let was = left
+                left = min(max(-width, 0) * 0.6, enough + 16)
+                if was < enough && left >= enough { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             } ended: {
-                if dx >= enough { reply() }
-                withAnimation(.spring(duration: 0.25)) { dx = 0 }
+                if left >= enough { reply() }
+                withAnimation(.spring(duration: 0.25)) { left = 0 }
             })
     }
 }
 
-/// A pan to the right that starts only when it's more across than down, for a swipe on
-/// a message, and that leaves every other drag to the scroll view it's in.
+/// A pan to the left that starts only when it's more across than down, for a swipe on
+/// a message, and that leaves every other drag to the scroll view it's in and a swipe
+/// right to the navigation's back.
 private struct AcrossPan: UIGestureRecognizerRepresentable {
     var enabled: Bool
-    /// How far across it has come, in points.
+    /// How far across it has come, in points, negative to the left.
     var changed: (CGFloat) -> Void
     var ended: () -> Void
 
@@ -976,7 +980,7 @@ private struct AcrossPan: UIGestureRecognizerRepresentable {
         }
     }
 
-    /// Whether the pan may start: on, and moving right more than one and a half times as
+    /// Whether the pan may start: on, and moving left more than one and a half times as
     /// fast as down or up.
     final class Gate: NSObject, UIGestureRecognizerDelegate {
         var enabled = true
@@ -984,7 +988,7 @@ private struct AcrossPan: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard enabled, let pan = g as? UIPanGestureRecognizer else { return false }
             let v = pan.velocity(in: pan.view)
-            return v.x > 0 && v.x > abs(v.y) * 1.5
+            return v.x < 0 && -v.x > abs(v.y) * 1.5
         }
     }
 }

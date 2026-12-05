@@ -55,7 +55,7 @@ The picking is done by a small, fast model: Claude Haiku 5.5, unless you pick an
 
 ## Replying to a message
 
-Point at a message, yours or an agent's, and choose **Reply** by its corner, or right-click it and choose **Reply**. With the message box empty, ↑ replies to the newest message. On the iPhone, swipe right on a message, or long-press it and choose **Reply**.
+Point at a message, yours or an agent's, and choose **Reply** by its corner, or right-click it and choose **Reply**. With the message box empty, ↑ replies to the newest message. On the iPhone, swipe left on a message, or long-press it and choose **Reply**.
 
 Select words in a message for a small bar with **Copy**, **Quote** and, in an agent's reply, **Ask about this**. These are in the right-click menu too. Quote and Ask about this quote only the words you selected. On the desktop the keyboard selects too: click in a message's words, then Shift with the arrows, Home or End moves the selection's end, on into the next message, Ctrl+A (⌘A) selects the whole message, and Ctrl+C (⌘C) copies. On the iPhone, long-press a message and choose **Select text**; the selection has Quote and Ask about this.
 
