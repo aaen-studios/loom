@@ -5,7 +5,8 @@ module tests.protocol.attach
 // reply as file blocks, kept as the person's; a file the answer names that the agent
 // made that turn, by its whole path, a file:// link or in `code`, goes in by itself,
 // once; and a picture a reply names that's there from before comes with a thumbnail,
-// kept as the person's file, without the picture itself.
+// kept as the person's file, without the picture itself. A file:// link the agent sends
+// is kept only for a file in its folder or the shared one.
 //
 //     calx tests/protocol/attach.calx
 import std.fs
@@ -101,6 +102,13 @@ fn run(i: Instance) ! Error {
     try check(status == 200 and mime == "image/jpeg" and small.width() == 512 and small.height() == 256, "its thumbnail comes after, kept as the person's file, and the picture itself isn't")
     let again = try say(mut app, chat.copy(), "m_7", String("Still `old.png`."))
     try check(str_at(mention(again, "old.png"), "thumb") == some(thumb.copy()), "named again, it has the thumbnail at once")
+
+    // --- A file:// link it sends (LOO-671) ---
+    // The fake agent names each link it sends linked.txt. Only the one in its folder is
+    // kept: not the instance's own database, nor a path on another computer.
+    let data = (try fs.absolute(i.data.copy())).replace("\\", "/")
+    let sent = try say(mut app, chat.copy(), "m_8", "/link {mine}/notes.md\n/link {data}/loom.db\n/link //127.0.0.1/nothing/a.png\nSent.")
+    try check(files_in(sent) == [String("linked.txt")], "a file:// link it sends is kept only for a file in its folders")
     app.close()
 }
 

@@ -31501,8 +31501,8 @@ impl Instance {
     }
 
     // A file in what an agent wrote, kept as the person's: an image block's bytes, an
-    // embedded resource's blob, or a file:// link to a file on this machine. None for
-    // anything else, or a file too big for the person's space.
+    // embedded resource's blob, or a file:// link to a file in the agent's folder or the
+    // shared one. None for anything else, or a file too big for the person's space.
     fn file_from_agent(i: mut Instance, user: String, agent: String, content: Json) -> Json? ! Error {
         let kind = str_at(content, "type") ?? String()
         var data: List<u8>? = none
@@ -31526,14 +31526,24 @@ impl Instance {
             if path.len() > 2 and path.starts_with("/") and path[2..].starts_with(":") { path = path[1..].copy() }
             name = safe_name(str_at(content, "name") ?? path.copy())
             mime = str_at(content, "mimeType") ?? String()
+            // A path on another computer is never looked at, sandbox or not (LOO-671).
+            if remote_path(path.copy()) {
+                eprintln("loom: the agent's file {path} is on another computer, so it wasn't kept")
+                return none
+            }
             // A sandboxed agent's link is read in its sandbox: the instance reads
-            // as its own user, which reads everything.
+            // as its own user, which reads everything. Anyone else's is read only
+            // from its folder or the shared one, as attach_files reads.
             if let p = i.place(user.copy(), i.agent_or_id(user.copy(), agent.copy())) {
                 let b = i.boxes else return none
                 data = b.read(p, path.copy())
                 if data == none { eprintln("loom: the sandboxed agent's file {path} isn't in its sandbox") }
             } else {
-                match fs.read(path.copy()) {
+                let found = handoff_path(path.copy(), i.folder_of(user.copy(), agent.copy()), i.shared_of(user.copy(), agent.copy())) else {
+                    eprintln("loom: the agent's file {path} isn't in its folder or the shared folder, so it wasn't kept")
+                    return none
+                }
+                match fs.read(found) {
                     ok(d) => data = some(d),
                     err(e) => eprintln("loom: the agent's file {path}: {e}"),
                 }
