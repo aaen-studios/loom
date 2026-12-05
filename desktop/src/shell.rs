@@ -1146,15 +1146,7 @@ pub fn add_to_launchers() {
     let Some(program) = std::env::var_os("APPIMAGE").filter(|a| !a.is_empty()) else {
         return;
     };
-    let Some(home) = std::env::var_os("XDG_DATA_HOME")
-        .filter(|d| !d.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(|h| std::path::Path::new(&h).join(".local/share"))
-        })
-    else {
+    let Some(home) = data_home() else {
         return;
     };
     let entry = desktop_entry(&std::path::PathBuf::from(program).to_string_lossy());
@@ -1184,6 +1176,65 @@ pub fn add_to_launchers() {
         Ok(false) => {}
         Err(e) => eprintln!("loom: can't add loom to the launchers: {e}"),
     }
+}
+
+/// Where the person's launcher entries and icons go: `$XDG_DATA_HOME`, or
+/// `~/.local/share`.
+#[cfg(target_os = "linux")]
+fn data_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .map(|h| std::path::Path::new(&h).join(".local/share"))
+        })
+}
+
+/// The program loom's launcher entry starts (`add_to_launchers`), if there's an entry.
+#[cfg(target_os = "linux")]
+pub fn launcher_program() -> Option<std::path::PathBuf> {
+    let file = data_home()?.join("applications/loom.desktop");
+    let entry = std::fs::read_to_string(file).ok()?;
+    entry_program(&entry).map(std::path::PathBuf::from)
+}
+
+/// The program in a loom.desktop's Exec key, undoing `desktop_entry`'s quoting.
+#[cfg(any(target_os = "linux", test))]
+fn entry_program(entry: &str) -> Option<String> {
+    let exec = entry.lines().find_map(|l| l.strip_prefix("Exec=\""))?;
+    let mut program = String::new();
+    let mut chars = exec.chars();
+    loop {
+        match chars.next()? {
+            '"' => break,
+            '%' => match chars.next()? {
+                '%' => program.push('%'),
+                _ => return None,
+            },
+            '\\' => {
+                // Two backslashes in the file are one in the Exec key, which escapes
+                // the next character: a quote, a backtick, a dollar sign, or another
+                // backslash, itself written as two.
+                if chars.next()? != '\\' {
+                    return None;
+                }
+                match chars.next()? {
+                    '\\' => {
+                        if chars.next()? != '\\' {
+                            return None;
+                        }
+                        program.push('\\');
+                    }
+                    c @ ('"' | '`' | '$') => program.push(c),
+                    _ => return None,
+                }
+            }
+            c => program.push(c),
+        }
+    }
+    (!program.is_empty()).then_some(program)
 }
 
 /// loom's icon on Linux, as the AppImage and the tarball carry it.
@@ -1715,6 +1766,28 @@ mod tests {
         assert!(entry.contains("\nStartupWMClass=loom\n"));
         let odd = super::desktop_entry("/home/a/$x 100%/lo\"om");
         assert!(odd.contains("\nExec=\"/home/a/\\\\$x 100%%/lo\\\\\"om\" %u\n"));
+    }
+
+    /// The program an entry starts is read back as it was written, however it's quoted.
+    #[test]
+    fn reads_the_program_a_desktop_entry_starts() {
+        for program in [
+            "/home/a/Applications/loom.AppImage",
+            "/home/a/$x 100%/lo\"om",
+            "/home/a/`b`/c\\d/loom.AppImage",
+        ] {
+            let entry = super::desktop_entry(program);
+            assert_eq!(super::entry_program(&entry).as_deref(), Some(program));
+        }
+        assert_eq!(
+            super::entry_program("[Desktop Entry]\nExec=loom %u\n"),
+            None
+        );
+        assert_eq!(
+            super::entry_program("[Desktop Entry]\nExec=\"\" %u\n"),
+            None
+        );
+        assert_eq!(super::entry_program("[Desktop Entry]\nExec=\"/a/b"), None);
     }
 
     /// The Wayland socket a session names: absolute, or in the runtime folder. Unix
