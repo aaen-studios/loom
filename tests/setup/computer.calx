@@ -20,6 +20,7 @@ module tests.setup.computer
 import std.bytes
 import std.env
 import std.fs
+import std.image.{Image}
 import std.io.{flush}
 import std.json.{Json}
 import std.net.{Net}
@@ -517,13 +518,52 @@ fn firefox_at(rig: mut Rig, across: i64, down: i64) -> (i64, i64) ! Error {
     return ((x + w * across / 1000) * computer.VIEW_WIDTH / sw, (y + h * down / 1000) * computer.VIEW_HEIGHT / sh)
 }
 
+// Where the Continue button of the terms Mozilla's own Firefox puts in front on its
+// first start is, in computer_screenshot's picture, as an agent finds it there: the
+// widest unbroken run of its violet across a row, 40 to 100 pixels, the page behind
+// it dimmed. None where there's no such run.
+fn continue_at(rig: mut Rig) -> (i64, i64)? ! Error {
+    let shot = try rig.call("screenshot", Obj.new().done(), CALL_MS)
+    var jpeg = List<u8>()
+    if let Json.Array(content) = at(shot, "content") {
+        for c in content {
+            if str_at(c.copy(), "type") == some(String("image")) { jpeg = bytes.from_base64(str_at(c, "data") ?? String()) ?? List<u8>() }
+        }
+    }
+    let im = match Image.decode(jpeg) {
+        ok(i) => i,
+        err(_) => return none,
+    }
+    var best: usize = 0
+    var best_x: usize = 0
+    var best_y: usize = 0
+    for y in 0..im.height() {
+        var run: usize = 0
+        for x in 0..im.width() {
+            let c = im.get(x, y)
+            if c.b > 190 and c.r > 80 and c.r < 160 and c.g < 110 {
+                run += 1
+                if run > best {
+                    best = run
+                    best_x = x + 1 - run / 2
+                    best_y = y
+                }
+            } else {
+                run = 0
+            }
+        }
+    }
+    if best < 40 or best > 100 { return none }
+    return some((i64.wrap(best_x), i64.wrap(best_y)))
+}
+
 // Opens a new tab in Firefox, as an agent does: a click below the page's top, for
 // its window to have the keys, then ctrl+t. On its first start Mozilla's own
 // Firefox, as Ubuntu's is, puts its terms in front, which take no keys; an agent
-// clicks Continue, in the middle of its window, as here, only while no new tab opened,
-// since on a new tab's page the middle is a shortcut to a site. A new tab has no
-// title of its own, so its window is titled Firefox's name alone (older ones say
-// New Tab). Gives whether it opened, and the window's titles.
+// clicks Continue where it sees it (continue_at), or the window's middle, as here,
+// only while no new tab opened, since on a new tab's page the middle is a shortcut
+// to a site. A new tab has no title of its own, so its window is titled Firefox's
+// name alone (older ones say New Tab). Gives whether it opened, and the window's titles.
 fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
     var said = String()
     for _ in 0..3 {
@@ -533,7 +573,11 @@ fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
         let (opened, titles) = try window_titled(mut rig, "firefox", String("'Mozilla Firefox'|*'New Tab'*"), 8)
         if opened { return (true, titles) }
         said = titles
-        let (mid_x, mid_y) = try firefox_at(mut rig, 500, 470)
+        var (mid_x, mid_y) = try firefox_at(mut rig, 500, 470)
+        if let (cx, cy) = try continue_at(mut rig) {
+            mid_x = cx
+            mid_y = cy
+        }
         _ = try rig.call("click", Obj.new().i("x", mid_x).i("y", mid_y).i("wait", 1500).done(), CALL_MS)
     }
     return (false, said)
