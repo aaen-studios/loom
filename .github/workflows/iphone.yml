@@ -13,6 +13,9 @@ name: iphone
 # - Every six hours: App Review looked at again, so a release that waited for the one
 #   before it to be approved goes then.
 #
+# The repository variable LOOM_APP_REVIEW set to `off` keeps everything from App
+# Review: a tag still goes to TestFlight and the public group.
+#
 # Pull requests don't run it: they never wait on macOS runners (ci.yml). A change to how
 # the app is built shows in the next push to main's TestFlight build, and the app's own
 # checks run in the nightly full run (full.yml).
@@ -84,6 +87,7 @@ jobs:
           BETA: ${{ secrets.LOOM_BETA_REVIEW }}
           EVENT: ${{ github.event_name }}
           WHAT: ${{ inputs.what }}
+          APP_REVIEW: ${{ vars.LOOM_APP_REVIEW }}
           # Unique and rising for every build: a run that's tried again gets the next.
           NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
         run: |
@@ -113,6 +117,10 @@ jobs:
           if [ "$friends" = true ] && [ -z "$BETA" ]; then
             echo "::warning::LOOM_BETA_REVIEW isn't set, so this build doesn't go to TestFlight's public group (ios/RELEASING.md)."
             friends=false
+          fi
+          if [ "$review" = true ] && [ "$APP_REVIEW" = off ]; then
+            echo "::notice::LOOM_APP_REVIEW is off, so nothing goes to App Review (ios/RELEASING.md)."
+            review=false
           fi
           # Main's builds are the next patch after the newest release, so TestFlight's
           # version is always newer than the App Store's.

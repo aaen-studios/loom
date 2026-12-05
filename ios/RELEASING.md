@@ -9,6 +9,7 @@ CI builds, signs and uploads the iPhone app ([`.github/workflows/iphone.yml`](..
 - **Run by hand with `friends`** (`gh workflow run iphone.yml -f what=friends`), main is built and sent to Friends too.
 - **One review at a time.** A newer tag takes the place of a release that's waiting for review or in review, which is cancelled. While a release is approved and on its way out, the next waits.
 - **Every six hours** CI looks at App Review again, and sends the newest release once nothing is ahead of it. `gh workflow run iphone.yml -f what=review` looks now.
+- **App Review off.** With the repository variable `LOOM_APP_REVIEW` set to `off` (`gh variable set LOOM_APP_REVIEW --body off`), nothing goes to App Review: a tag still goes to the internal testers and Friends. `gh variable delete LOOM_APP_REVIEW` turns it on again, and the next six-hourly look sends the newest release.
 - **Pull requests** don't run it, as they never wait on macOS runners. A change to how the app is built shows in the next TestFlight build from main, and the app's own build and tests run in the nightly full run (`full.yml`), which `gh workflow run full.yml --ref <branch>` starts on a branch.
 
 Each build's number is the workflow's run number and attempt (`57.1`), so it's unique and rising. CI sets it and the version with `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.

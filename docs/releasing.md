@@ -19,6 +19,6 @@ A release is a tag `vX.Y.Z` on a commit of `main` (docs/updates.md, "Updates and
    ```
 
    `release.yml`'s `gate` finds the green run and the release publishes. Tag a commit with no full run and the release runs one itself (`full`), and publishes when it passes; one still running is waited for; one that failed stops the release until it's fixed, or its failed jobs pass when run again, and the release's failed jobs are run again.
-4. **Afterwards.** The iPhone app's build for that tag goes to App Review by itself (ios/RELEASING.md). The Docker image and the computer images are pushed by the same release, once the gate has passed.
+4. **Afterwards.** The iPhone app's build for that tag goes to TestFlight's Friends group and to App Review by itself, or only to Friends while the variable `LOOM_APP_REVIEW` is `off` (ios/RELEASING.md). The Docker image and the computer images are pushed by the same release, once the gate has passed.
 
 A dry run of `release.yml` from the Actions tab builds everything and publishes nothing; it doesn't wait for a full run.
