@@ -1,0 +1,361 @@
+module tests.setup.linux_update
+
+// The Linux app's updates from end to end (desktop/src/swap.rs), as tests/setup/mac.calx
+// tests the Mac's, under sway with wlroots' headless backend, a compositor in memory.
+// From a release build whose version is 0.0.1-dev (LOOM_VERSION=0.0.1-dev cargo build
+// --release) and the AppImage and tarball scripts/linux.calx packed from it. A build from
+// source reads the manifest's address from LOOM_UPDATE and the key from LOOM_UPDATE_KEY,
+// so the test's releases, served from a folder and signed with a test key, are the ones
+// it looks at.
+//
+// Each loom goes where a person would put it, and starts in the background, as at login,
+// with its data in the test's folder and updates put in on their own (prefs.json,
+// auto_update). It stays hidden with no tray, which is when an update goes in. Then:
+//
+// 1. The AppImage, given a release whose loom can't start: the new loom puts itself in
+//    place, starts, ends with an error, and the old one goes back and starts again; with
+//    the broken release still the newest, it isn't put in again on its own.
+// 2. The AppImage, given a release that starts: it stays, running, and the old one is
+//    cleared away.
+// 3. The tarball's loom, given a release that starts: the same.
+//
+// Each release's loom is the same program with its version changed, packed as a release
+// is. The broken one is that AppImage with its AppRun a script that ends with an error
+// unless it's asked to put itself in place. The tarball has no broken release: its swap
+// copies the program it runs as, so a script can't stand in for a broken one, and putting
+// the old one back is the same code as the AppImage's.
+//
+//     calx tests/setup/linux_update.calx PROGRAM APPIMAGE TARBALL TOOLS
+//
+// PROGRAM is the release build, APPIMAGE and TARBALL what scripts/linux.calx packed from
+// it, and TOOLS the folder `calx scripts/linux.calx tools` downloaded into. CI runs it on
+// Linux, with sway installed. Elsewhere it says it was skipped.
+import std.bytes
+import std.crypto.{Ed25519Key}
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.json.{Json}
+import std.process.{Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj}
+import tests.kit.{calx, check}
+
+// A seed for the test key the releases are signed with.
+const SEED: str = "5e7f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7"
+const OLD: str = "0.0.1-dev"
+const BROKEN: str = "0.0.2-dev"
+const NEW: str = "0.0.3-dev"
+// How long each step may take: the first look is 10 s after a start, then the download,
+// the swap, and ten seconds of watching the new loom.
+const STEP_MS: u64 = 120000
+
+fn wait_ms(ms: u64) {
+    unsafe { sleep(ms * 1000000) }
+}
+
+/// `data` with every `from` replaced by `to`, which is as long.
+fn replaced(data: own List<u8>, from: str, to: str) -> List<u8> ! Error {
+    let a = String(from).to_bytes()
+    let b = String(to).to_bytes()
+    var out = data
+    var found = 0
+    var k = 0usize
+    while k + a.len() <= out.len() {
+        var same = true
+        for j in 0usize..a.len() {
+            if out[k + j] != a[j] {
+                same = false
+                break
+            }
+        }
+        if same {
+            for j in 0usize..b.len() {
+                out[k + j] = b[j]
+            }
+            found += 1
+            k += a.len()
+        } else {
+            k += 1
+        }
+    }
+    if found == 0 { fail "the program doesn't hold {from}" }
+    return out
+}
+
+/// What the file at `path` says so far, or nothing.
+fn text_of(path: String) -> String {
+    return match fs.read_text(path) {
+        ok(some(t)) => t,
+        _ => String(),
+    }
+}
+
+/// Waits for the file at `path` to say `text`, up to STEP_MS.
+fn wait_for(path: String, text: String) -> bool {
+    for _ in 0..STEP_MS / 500 {
+        if text_of(path.copy()).contains(text.copy()) { return true }
+        wait_ms(500)
+    }
+    return false
+}
+
+/// The processes whose data folder is `data`: a loom, and an AppImage's runtime.
+fn looms_of(data: String) -> List<String> {
+    let want = "LOOM_DATA={data}"
+    var found = List<String>()
+    let names = match fs.list(String("/proc")) {
+        ok(n) => n,
+        err(_) => List<String>(),
+    }
+    for name in names {
+        if i64.parse(name.copy()) == none { continue }
+        let environ = match fs.read("/proc/{name}/environ") {
+            ok(b) => String.from_utf8(b) ?? String(),
+            err(_) => String(),
+        }
+        if environ.contains(want.copy()) { found.push(name.copy()) }
+    }
+    return found
+}
+
+/// Ends every loom whose data folder is `data`, and makes sure they have.
+fn stop(data: String) {
+    for signal in ["-TERM", "-KILL"] {
+        for pid in looms_of(data.copy()) {
+            match Command.new(String("kill")).args([String(signal), pid.copy()]).stdout(Stdio.Null).stderr(Stdio.Null).status() {
+                ok(_) => {},
+                err(_) => {},
+            }
+        }
+        for _ in 0..75 {
+            if looms_of(data.copy()).len() == 0 { return }
+            wait_ms(200)
+        }
+    }
+}
+
+/// A release of loom `version` in `dir`: the file at `from`, as the manifest's `platform`,
+/// named `name`, signed with `key`, served at `base`.
+fn release(dir: String, version: str, from: String, platform: str, name: str, key: Ed25519Key, base: String) ! Error {
+    let data = try fs.read(from)
+    try fs.write("{dir}/{name}", data.copy())
+    let entry = Obj.new().s("name", String(name)).s("url", "{base}/{name}").s("sha256", bytes.hex(sha256(data.copy()))).i("size", i64.wrap(u64(data.len()))).done()
+    var files = Obj.new().done()
+    if let Json.Object(m) = mut files { m.insert(String(platform), entry) }
+    let manifest = "{Obj.new().s("version", String(version)).s("notes", String("Faster.")).j("files", files).done()}"
+    try fs.write_text("{dir}/manifest.json", manifest.copy())
+    try fs.write_text("{dir}/manifest.json.sig", bytes.base64(key.sign(manifest.to_bytes())))
+}
+
+fn test_key() -> Ed25519Key ! Error {
+    let key = Ed25519Key.from_seed(bytes.from_hex(String(SEED)) ?? List<u8>()) else {
+        fail "the test seed isn't a seed"
+    }
+    return key
+}
+
+/// loom `version`: `program` with its version changed, packed as a release is into `out`.
+fn pack(program: String, version: str, tools: String, out: String) ! Error {
+    try fs.make_dir_all(out.copy())
+    let changed = "{out}/loom"
+    try fs.write(changed.copy(), try replaced(try fs.read(program), OLD, version))
+    try fs.set_mode(changed.copy(), 0o755)
+    try Command.new(calx()).args([String("scripts/linux.calx"), String("pack"), changed, String(version), tools.copy(), out.copy()]).stdout(Stdio.Null).run()
+}
+
+/// The AppImage at `appimage` again, with its AppRun a script that ends with an error
+/// unless it's putting itself in place, packed with the runtime in `tools`, at `out`.
+fn broken(from: String, tools: String, out: String) ! Error {
+    let work = try fs.temp_dir()
+    try Command.new(from).arg(String("--appimage-extract")).dir(work.copy()).stdout(Stdio.Null).run()
+    let app = "{work}/squashfs-root"
+    try fs.remove_file("{app}/AppRun")
+    try fs.write_text("{app}/AppRun", String(#"
+        #!/bin/sh
+        here="$(dirname "$(readlink -f "$0")")"
+        if [ "$1" = "--swap" ]; then exec "$here/usr/bin/loom" "$@"; fi
+        exit 3
+        "#))
+    try fs.set_mode("{app}/AppRun", 0o755)
+    try Command.new("{tools}/appimagetool").args([String("--no-appstream"), String("--runtime-file"), "{tools}/runtime", app, out.copy()]).env(String("ARCH"), String("x86_64")).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).stdout(Stdio.Null).stderr(Stdio.Null).run()
+    try fs.set_mode(out, 0o755)
+    try fs.remove_dir_all(work)
+}
+
+/// The compositor's socket in the runtime folder `run`, waited for up to 15 s.
+fn socket_in(dir: String) -> String? {
+    for _ in 0..150 {
+        let names = match fs.list(dir.copy()) {
+            ok(n) => n,
+            err(_) => List<String>(),
+        }
+        for name in names {
+            if name.starts_with("wayland-") and not name.ends_with(".lock") { return some(name.copy()) }
+        }
+        wait_ms(100)
+    }
+    return none
+}
+
+/// What every loom of the test is started with: the compositor, its home, and the
+/// releases from `base`, signed with `public`.
+struct Session {
+    run: String
+    socket: String
+    home: String
+    base: String
+    public: String
+}
+
+/// Starts the loom at `program` in the background, as at login, with its data in `data`,
+/// on the test's compositor and no session bus, so no tray. What it says, and what the
+/// looms an update starts say, goes in `log`.
+fn start(s: Session, program: String, data: String, log: String) ! Error {
+    _ = try Command.new(String("sh")).args([String(#"exec "$0" --background 2>>"$1""#), program.copy(), log.copy()]).env(String("LOOM_DATA"), data.copy()).env(String("HOME"), s.home.copy()).env_remove(String("XDG_DATA_HOME")).env_remove(String("DISPLAY")).env_remove(String("DBUS_SESSION_BUS_ADDRESS")).env(String("WAYLAND_DISPLAY"), s.socket.copy()).env(String("XDG_RUNTIME_DIR"), s.run.copy()).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).env(String("LOOM_UPDATE"), "{s.base}/manifest.json").env(String("LOOM_UPDATE_KEY"), s.public.copy()).stdout(Stdio.Null).spawn()
+}
+
+/// A loom's data folder, with updates put in on their own.
+fn fresh_data(data: String) ! Error {
+    try fs.make_dir_all(data.copy())
+    try fs.write_text("{data}/prefs.json", String(#"{"auto_update":true}"#))
+}
+
+/// Whether the file at `path` is `want`, byte for byte.
+fn holds(path: String, want: List<u8>) -> bool {
+    return match fs.read(path) {
+        ok(b) => b == want,
+        err(_) => false,
+    }
+}
+
+/// 1 and 2: the AppImage, in ~/Applications.
+fn appimage(s: Session, root: String, program: String, given: String, tools: String, served: String) ! Error {
+    let apps = "{root}/Applications"
+    let target = "{apps}/loom.AppImage"
+    let data = "{root}/data-appimage"
+    let log = "{root}/appimage.log"
+    try fs.make_dir_all(apps.copy())
+    try fs.copy(given.copy(), target.copy())
+    try fs.set_mode(target.copy(), 0o755)
+    let old = try fs.read(target.copy())
+    try fresh_data(data.copy())
+
+    try pack(program.copy(), BROKEN, tools.copy(), "{root}/broken")
+    try broken("{root}/broken/loom-linux-x86_64.AppImage", tools.copy(), "{root}/broken.AppImage")
+    try release(served.copy(), BROKEN, "{root}/broken.AppImage", "linux-desktop", "loom-linux-x86_64.AppImage", try test_key(), s.base.copy())
+    try start(s, target.copy(), data.copy(), log.copy())
+    try check(wait_for("{data}/update.log", String("so the old loom goes back")), "a new AppImage that ends with an error is put back")
+    try check(holds(target.copy(), old.copy()), "the old AppImage is in its place again")
+    var back = false
+    for _ in 0..40 {
+        if looms_of(data.copy()).len() > 0 {
+            back = true
+            break
+        }
+        wait_ms(500)
+    }
+    try check(back, "the old loom is running again")
+    try check(text_of("{data}/update/failed.json").contains("\"version\":\"{BROKEN}\""), "the release that didn't start is kept")
+    try check(wait_for(log.copy(), "loom {BROKEN} didn't start the last time it went in"), "the old loom finds it again, and says it isn't put in on its own")
+    // Long enough for a second try to have put itself in place and failed.
+    wait_ms(20000)
+    try check(text_of("{data}/update.log").split("so the old loom goes back").len() == 2, "it isn't tried again")
+    try check(holds(target.copy(), old) and looms_of(data.copy()).len() > 0, "and the old loom runs on")
+
+    // A release that starts: the old loom, started again, finds it and puts it in. It
+    // looks every ten minutes, so it's started again, as at the next login.
+    try pack(program, NEW, tools, "{root}/new")
+    let fresh = try fs.read("{root}/new/loom-linux-x86_64.AppImage")
+    try release(served, NEW, "{root}/new/loom-linux-x86_64.AppImage", "linux-desktop", "loom-linux-x86_64.AppImage", try test_key(), s.base.copy())
+    stop(data.copy())
+    try start(s, target.copy(), data.copy(), log)
+    try check(wait_for("{data}/update.log", "loom {NEW} started"), "the new AppImage puts itself in place and starts")
+    try check(holds(target, fresh), "the AppImage in its place is loom 0.0.3-dev")
+    try check(looms_of(data.copy()).len() > 0, "and it's running")
+    try check(not fs.exists("{apps}/.loom.AppImage.previous"), "the old AppImage is cleared away")
+    stop(data)
+}
+
+/// 3: the tarball's loom, unpacked into ~/opt.
+fn tarball(s: Session, root: String, given: String, served: String) ! Error {
+    let dir = "{root}/opt"
+    let target = "{dir}/loom/loom"
+    let data = "{root}/data-tarball"
+    let log = "{root}/tarball.log"
+    try fs.make_dir_all(dir.copy())
+    try Command.new(String("tar")).args([String("-xzf"), given.copy(), String("-C"), dir.copy()]).run()
+    try fresh_data(data.copy())
+    try release(served, NEW, "{root}/new/loom-linux-x86_64.tar.gz", "linux-desktop-tarball", "loom-linux-x86_64.tar.gz", try test_key(), s.base.copy())
+    try start(s, target.copy(), data.copy(), log)
+    try check(wait_for("{data}/update.log", "loom {NEW} started"), "the tarball's new loom puts itself in place and starts")
+    let now = try fs.read(target.copy())
+    try check(bytes.find(now, String(NEW).to_bytes()) != none, "the loom in its place is 0.0.3-dev")
+    try check(looms_of(data.copy()).len() > 0, "and it's running")
+    try check(not fs.exists("{dir}/loom/.loom.previous"), "the old loom is cleared away")
+    stop(data)
+}
+
+fn run(root: String, program: String, appimage_file: String, tarball_file: String, tools: String) ! Error {
+    let public = bytes.hex((try test_key()).public_key().bytes())
+    // sway, headless: one output, no input devices, drawn on the CPU, no Xwayland.
+    let rundir = "{root}/run"
+    try fs.make_dir_all(rundir.copy())
+    try fs.set_mode(rundir.copy(), 0o700)
+    let config = "{root}/sway.conf"
+    try fs.write_text(config.copy(), String("xwayland disable\noutput HEADLESS-1 resolution 1280x800\n"))
+    let sway = try Command.new(String("sway")).args([String("--config"), config]).env(String("XDG_RUNTIME_DIR"), rundir.copy()).env(String("WLR_BACKENDS"), String("headless")).env(String("WLR_HEADLESS_OUTPUTS"), String("1")).env(String("WLR_LIBINPUT_NO_DEVICES"), String("1")).env(String("WLR_RENDERER"), String("pixman")).env_remove(String("WAYLAND_DISPLAY")).env_remove(String("DISPLAY")).stdout(Stdio.Null).stderr(Stdio.Null).own_group().ends_with_this().spawn()
+    let socket = socket_in(rundir.copy()) else {
+        fail "sway didn't start"
+    }
+    // The releases, served from a folder. calx serve's first line says where:
+    // "Serving HTTP on 127.0.0.1 port N (http://127.0.0.1:N/) ...".
+    let served = "{root}/release"
+    try fs.make_dir_all(served.copy())
+    var server = try Command.new(calx()).args([String("serve"), served.copy(), String("--port"), String("0")]).stdout(Stdio.Pipe).stderr(Stdio.Null).own_group().ends_with_this().spawn()
+    let line = server.wait_for_line(String("http://"), 30000) else {
+        fail "calx serve didn't say where it is"
+    }
+    let from = line[line.find("http://") ?? 0..].copy()
+    var base = from[..from.find(")") ?? from.len()].trim().copy()
+    while base.ends_with("/") { base = base[..base.len() - 1].copy() }
+    try fs.make_dir_all("{root}/home")
+    let s = Session { run: rundir, socket: socket, home: "{root}/home", base: base, public: public }
+    try appimage(s, root.copy(), program, appimage_file, tools, served.copy())
+    try tarball(s, root, tarball_file, served)
+    server.kill()
+    _ = server.wait()
+    sway.kill_tree()
+    _ = sway.wait_timeout(10000)
+}
+
+fn main() ! Error {
+    if env.os() != "linux" {
+        println("skipped: the Linux app's updates are for Linux")
+        return
+    }
+    let args = env.args()
+    if args.len() != 4 {
+        eprintln("usage: calx tests/setup/linux_update.calx PROGRAM APPIMAGE TARBALL TOOLS")
+        exit(2)
+    }
+    let program = try fs.absolute(args[0].copy())
+    let appimage_file = try fs.absolute(args[1].copy())
+    let tarball_file = try fs.absolute(args[2].copy())
+    let tools = try fs.absolute(args[3].copy())
+    let root = try fs.temp_dir()
+    match run(root.copy(), program, appimage_file, tarball_file, tools) {
+        ok => {},
+        err(e) => {
+            stop("{root}/data-appimage")
+            stop("{root}/data-tarball")
+            for name in ["data-appimage/update.log", "appimage.log", "data-tarball/update.log", "tarball.log"] {
+                eprintln("{name}:\n{text_of("{root}/{name}")}")
+            }
+            try fs.remove_dir_all(root)
+            fail "{e}"
+        },
+    }
+    try fs.remove_dir_all(root)
+    println("the Linux app updates itself, as an AppImage and from the tarball, and puts the old one back when the new one can't start")
+}
