@@ -200,26 +200,41 @@ final class ChatScrollUITests: XCTestCase {
         app.launchArguments = ["-sample", "-open", "a_1"]
         if let dir = meterDir { app.launchEnvironment["LOOM_METER"] = dir }
         app.launch()
-        let card = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Add your Fiken token")).firstMatch
+        let card = words(app, "Add your Fiken token")
         XCTAssertTrue(onScreen(card, timeout: 20), "the ask card at the chat's end")
         Thread.sleep(forTimeInterval: 1)
-        let rest = card.frame.minY
-        dragDown(app)
-        Thread.sleep(forTimeInterval: 2)
-        let once = card.frame.minY
-        shot(app, "dragged once")
-        // The second drag takes the card out of sight, where a list that draws only what's
-        // in sight has none of it: the message over it is watched instead.
-        let asked = words(app, "Which of this month's invoices")
-        XCTAssertTrue(onScreen(asked), "the person's message over the card is in sight")
-        let before = asked.frame.minY
-        dragDown(app)
-        Thread.sleep(forTimeInterval: 2)
-        let twice = asked.frame.minY
-        shot(app, "dragged twice")
-        sample("drag: card at rest \(Int(rest)), once \(Int(once)); message over it \(Int(before)), then \(Int(twice))")
-        XCTAssertGreaterThan(once, rest + 150, "the first drag moved the chat")
-        XCTAssertGreaterThan(twice, before + 150, "and the second moved it on")
+        // Each drag watches the highest words in sight. A drag let go while the finger still
+        // moves leaves the chat coasting on, as far again as half the drag, and whether the
+        // simulator's touches end that way changes from run to run (LOO-809): the words
+        // nearest the composer would go out of sight, where the list draws none of them.
+        var moves: [String] = []
+        for drag in ["once", "twice"] {
+            guard let highest = highestWords(app) else {
+                shot(app, "nothing in sight before dragging \(drag)")
+                return XCTFail("a message's words are in sight before dragging \(drag)")
+            }
+            let (label, before) = highest
+            dragDown(app)
+            Thread.sleep(forTimeInterval: 2)
+            let watched = app.staticTexts[label].firstMatch
+            shot(app, "dragged \(drag)")
+            XCTAssertTrue(watched.exists, "\"\(label.prefix(30))\" is still in sight after dragging \(drag)")
+            let after = watched.frame.minY
+            moves.append("\"\(label.prefix(30))\" \(Int(before)) to \(Int(after))")
+            XCTAssertGreaterThan(after, before + 150, "dragging \(drag) moved the chat, and it stayed where it was let go")
+        }
+        sample("drag: \(moves.joined(separator: ", then "))")
+    }
+
+    /// The highest of a message's words in sight, between the header and the composer, and
+    /// where they are: what a drag down the chat keeps in sight longest.
+    private func highestWords(_ app: XCUIApplication) -> (String, CGFloat)? {
+        let bottom = composerTop(app) - 20
+        // The chat's rows come top to bottom, so the first is the highest.
+        let highest = app.staticTexts.allElementsBoundByIndex.first { t in
+            t.label.count > 25 && t.frame.minY > 150 && t.frame.maxY < bottom && t.isHittable
+        }
+        return highest.map { ($0.label, $0.frame.minY) }
     }
 
     // MARK: The meter
