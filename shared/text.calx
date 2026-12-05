@@ -1,0 +1,36 @@
+module shared.text
+
+// Words for people, from text anyone may have written: an agent's step line, a
+// model's or an app's name. A slice of a String is by bytes, so `s[..1]` cuts a
+// letter such as Å or an emoji apart and panics; these go by runes.
+
+// `text` with its first rune in capitals: "åpner" is "Åpner", "ßig" "SSig".
+pub fn capitalized(text: String) -> String {
+    var out = String()
+    var first = true
+    for r in text.runes() {
+        if first {
+            var one = String()
+            one.push(r)
+            out.push_str(one.to_upper_root())
+            first = false
+        } else {
+            out.push(r)
+        }
+    }
+    return out
+}
+
+@test
+fn the_first_rune_goes_to_capitals_whatever_its_length() {
+    assert(capitalized(String()) == "")
+    assert(capitalized(String("check the board")) == "Check the board")
+    assert(capitalized(String("åpner Bolig-appen")) == "Åpner Bolig-appen")
+    assert(capitalized(String("Åpner Bolig-appen")) == "Åpner Bolig-appen")
+    assert(capitalized(String("ønsker")) == "Ønsker")
+    assert(capitalized(String("élan")) == "Élan")
+    assert(capitalized(String("ß")) == "SS")
+    assert(capitalized(String("東京へ")) == "東京へ")
+    assert(capitalized(String("😀 done")) == "😀 done")
+    assert(capitalized(String("x")) == "X")
+}

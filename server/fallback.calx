@@ -9,6 +9,7 @@ module server.fallback
 // JSON, and words loom's own line.
 import std.json.{Json}
 import shared.obj.{Obj, at, merge, str_at}
+import shared.text.{capitalized}
 
 // What the program said of a fallback: the models by id, as it named them,
 // and whether the session carries on there (rather than only that answer).
@@ -94,7 +95,7 @@ pub fn tidy(id: String) -> String {
             words.push(number.join("."))
             number = List<String>()
         }
-        words.push(capital(p.copy()))
+        words.push(capitalized(p.copy()))
     }
     if number.len() > 0 { words.push(number.join(".")) }
     if words.len() == 0 { return id.copy() }
@@ -107,13 +108,6 @@ fn digits(s: String) -> bool {
         if r < '0' or r > '9' { return false }
     }
     return true
-}
-
-fn capital(s: String) -> String {
-    if s.len() == 0 { return s.copy() }
-    var out = s[..1].to_upper_root()
-    out.push_str(s[1..].copy())
-    return out
 }
 
 // What model `value` is called in a session's configOptions: its option's
