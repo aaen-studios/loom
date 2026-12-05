@@ -2122,6 +2122,9 @@ final class Model {
     var space = SpaceState()
     /// Usage counts: what the owner said, the last report and the next (Model/Counts.swift).
     var counts = CountsState()
+    /// Commands this server answered `unknown_command` for: an older server, whose
+    /// optional settings leave out what needs them (Model/Older.swift).
+    var lacking: Set<String> = []
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
@@ -2217,6 +2220,9 @@ final class Model {
     /// Whether agents offer to report bugs they find in loom itself (`defaults.get`'s
     /// `report_bugs`), on until the person turns it off (LoomBug.swift).
     var reportBugsDefault = true
+    /// Whether the server's defaults have `report_bugs` at all: a server older than 0.7.1
+    /// has no bug reports, so Settings leaves the toggle out.
+    var reportBugsHere = false
     /// The open routine's runs, newest first, and which routine they're for; and when the
     /// schedule on its page would run next (`routine.next`), for which schedule, and the
     /// command that asked.
@@ -2818,6 +2824,7 @@ final class Model {
             }
         case "welcome":
             me = (f["user"].text, f["device"].text)
+            olderWelcome()
             hasPassword = f["has_password"].bool
             whatsNewWelcome(f)
             countsWelcome(f)

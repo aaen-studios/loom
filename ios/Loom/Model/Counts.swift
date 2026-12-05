@@ -70,6 +70,8 @@ private func lowerYesterday(_ when: String) -> String {
 /// The question, word for word, wherever it's asked.
 let countsQuestion = "Help improve loom by sending anonymous daily counts?"
 private let countsGet = "app.counts"
+/// The command, which a server older than 0.7.1 doesn't have.
+let countsCommand = "instance.counts"
 
 extension Model {
     /// What `welcome` says: whether the owner still has to be asked.
@@ -90,14 +92,14 @@ extension Model {
 
     /// Asks how usage counts stand.
     func loadCounts() -> JSON {
-        ["t": "cmd", "id": JSON(id(countsGet)), "name": "instance.counts", "args": [:]]
+        ["t": "cmd", "id": JSON(id(countsGet)), "name": JSON(countsCommand), "args": [:]]
     }
 
     /// The owner's yes or no. It shows at once, and the question goes.
     func setCounts(_ on: Bool) -> JSON {
         counts.on = on
         counts.ask = false
-        return ["t": "cmd", "id": JSON(id(countsGet)), "name": "instance.counts", "args": ["on": JSON(on)]]
+        return ["t": "cmd", "id": JSON(id(countsGet)), "name": JSON(countsCommand), "args": ["on": JSON(on)]]
     }
 
     func countsFrame(_ f: JSON) -> Bool {
@@ -108,11 +110,16 @@ extension Model {
 
     func countsResult(_ f: JSON) -> Bool {
         guard f["id"].text.hasPrefix(countsGet) else { return false }
-        if f["error"].isNull {
+        if lacksCommand(countsCommand, f) {
+            // An older server: Settings leaves Usage counts out, quietly.
+        } else if f["error"].isNull {
             countsCame(f["value"])
         } else {
             notice = f["error"]["message"].text
         }
         return true
     }
+
+    /// Whether Settings shows Usage counts: not on a server without them.
+    var showsCounts: Bool { hasCommand(countsCommand) }
 }

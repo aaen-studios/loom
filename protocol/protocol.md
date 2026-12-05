@@ -1643,6 +1643,10 @@ WebSocket close codes:
 | 4004 | The instance moved. A [`moved`](#moved) frame came just before | Checks it, and connects at the new address |
 | 4005 | Over Noise: the handshake failed, or a message didn't open | Checks the Noise key it has, and reconnects |
 
+### A newer app, an older server
+
+An app often updates before the server it reaches, and asks for commands that server doesn't have yet, which it refuses with `unknown_command`. For a part of a screen that's optional, the app notes the command, says nothing, and leaves that part out until it connects again, since the server may have been updated in between (`desktop/src/model/older.rs`, `ios/Loom/Model/Older.swift`). Any other refusal is said as always. A setting the server doesn't keep is left out the same way, where its field is missing from the answer. Today that's This server's Usage counts (`instance.counts`, from 0.7.1) and Offer to report loom bugs (`defaults.get`'s `report_bugs`, from 0.7.1).
+
 ## Over Noise
 
 A phone reaches an instance in the desktop app ([docs/accounts.md: Reaching an instance in a desktop app](../docs/accounts.md#connecting-devices)) without TLS, so the connection is encrypted end to end with a [Noise](https://noiseprotocol.org/noise.html) handshake against the instance's Noise key. The instance itself listens only on 127.0.0.1. Once the owner turns phones on (`instance.phones`), a bridge listens on every address too, on port 47420 if it's free and on the same port after that, and takes only one route there:

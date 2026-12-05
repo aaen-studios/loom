@@ -5353,7 +5353,9 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(g) = self.storage_group(cx) {
             groups.push(g);
         }
-        groups.push(self.counts_group(cx));
+        if self.model.shows_counts() {
+            groups.push(self.counts_group(cx));
+        }
         groups.push(self.scripts_group(cx));
         let popup = (self.model.space_open).then(|| self.space_popup(cx));
         self.settings_page("server-page", "This server", None, groups)
@@ -21098,24 +21100,27 @@ ACTA_KEY=secret:ACTA_KEY",
                 .into_any_element(),
             );
         }
-        // Whether agents offer to report a bug they find in loom itself.
-        let report_bugs = d.report_bugs;
-        let report = self
-            .switch("default-report-bugs", report_bugs)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let f = this.model.set_report_bugs_default(!report_bugs);
-                this.send(f);
-                cx.notify();
-            }));
-        way_rows.push(
-            self.row(
-                None,
-                "Offer to report loom bugs",
-                None,
-                Some(report.into_any_element()),
-            )
-            .into_any_element(),
-        );
+        // Whether agents offer to report a bug they find in loom itself, on a server
+        // that has bug reports.
+        if d.has_report_bugs {
+            let report_bugs = d.report_bugs;
+            let report = self
+                .switch("default-report-bugs", report_bugs)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let f = this.model.set_report_bugs_default(!report_bugs);
+                    this.send(f);
+                    cx.notify();
+                }));
+            way_rows.push(
+                self.row(
+                    None,
+                    "Offer to report loom bugs",
+                    None,
+                    Some(report.into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
         let ways = self.group(Some("How they work"), way_rows);
         let instructions = self.group(
             Some("Instructions"),
