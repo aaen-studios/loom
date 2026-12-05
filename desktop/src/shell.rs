@@ -1354,9 +1354,111 @@ pub fn window_place(hwnd: isize) -> Option<crate::place::Place> {
     crate::mac::window_place(hwnd)
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+/// Where the window is on Linux, as GPUI last said (`note_place`).
+#[cfg(target_os = "linux")]
 pub fn window_place(_hwnd: isize) -> Option<crate::place::Place> {
-    None
+    SEEN_PLACE.lock().ok()?.as_ref().copied()
+}
+
+/// The window's place on Linux, as `note_place` last read it.
+#[cfg(target_os = "linux")]
+static SEEN_PLACE: std::sync::Mutex<Option<crate::place::Place>> = std::sync::Mutex::new(None);
+
+/// Reads where the window is on Linux, as its bounds change, for `window_place`.
+#[cfg(target_os = "linux")]
+pub fn note_place(window: &gpui_kit::Window, cx: &gpui_kit::App) {
+    let tiled = match window.window_decorations() {
+        gpui_kit::Decorations::Client { tiling } => tiling.is_tiled(),
+        gpui_kit::Decorations::Server => false,
+    };
+    let screen = window.display(cx).map(|d| d.bounds());
+    if let Some(p) = place_of(window.window_bounds(), window.bounds(), screen, tiled) {
+        if let Ok(mut seen) = SEEN_PLACE.lock() {
+            *seen = Some(p);
+        }
+    }
+}
+
+/// The place kept for a window on Linux, in GPUI's logical pixels, from the bounds GPUI
+/// keeps for it (`kept`, its size before it was maximized), where it is now (`now`), and
+/// the screen it's on: its size, its place on X11 (Wayland doesn't tell a window where it
+/// is, so that's 0, 0), and whether it's maximized. Maximized only if it fills most of
+/// its screen too: Hyprland says a floating window it resized is maximized. None for one
+/// full screen, or tiled by a compositor that says so through client-side decorations,
+/// whose size is the layout's rather than the person's; Hyprland gives loom server-side
+/// ones, so there a tiled window's size is kept, which only a floating one uses.
+#[cfg(any(target_os = "linux", test))]
+fn place_of(
+    kept: gpui_kit::WindowBounds,
+    now: gpui_kit::Bounds<gpui_kit::Pixels>,
+    screen: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    tiled: bool,
+) -> Option<crate::place::Place> {
+    let fills = screen.is_some_and(|s| {
+        now.size.width >= s.size.width * 0.9 && now.size.height >= s.size.height * 0.9
+    });
+    let (b, maximized) = match kept {
+        gpui_kit::WindowBounds::Fullscreen(_) => return None,
+        gpui_kit::WindowBounds::Maximized(b) if fills => (b, true),
+        _ if tiled => return None,
+        _ => (now, false),
+    };
+    let n = |p: gpui_kit::Pixels| f32::from(p).round() as i32;
+    Some(crate::place::Place {
+        normal: crate::place::Rect {
+            left: n(b.origin.x),
+            top: n(b.origin.y),
+            right: n(b.origin.x + b.size.width),
+            bottom: n(b.origin.y + b.size.height),
+        },
+        maximized,
+    })
+}
+
+/// The bounds the window opens with on Linux: where it was (`place_of`), kept on the
+/// screens there are now (`screens`, the main one first, in logical pixels), maximized if
+/// it was, or `default` the first time. On Wayland the compositor places it and only its
+/// size counts, and a tiling compositor gives a tiled window the layout's size.
+#[cfg(any(target_os = "linux", test))]
+pub fn opening_bounds(
+    kept: Option<crate::place::Place>,
+    default: gpui_kit::Bounds<gpui_kit::Pixels>,
+    screens: &[crate::place::Rect],
+) -> gpui_kit::WindowBounds {
+    use gpui_kit::{point, px, size, Bounds, WindowBounds};
+    let Some(p) = kept else {
+        return WindowBounds::Windowed(default);
+    };
+    let r = p.fit(screens).normal;
+    let b = Bounds {
+        origin: point(px(r.left as f32), px(r.top as f32)),
+        size: size(px(r.width() as f32), px(r.height() as f32)),
+    };
+    if p.maximized {
+        WindowBounds::Maximized(b)
+    } else {
+        WindowBounds::Windowed(b)
+    }
+}
+
+/// The screens on Linux, the main one first, in logical pixels, for `opening_bounds`.
+#[cfg(target_os = "linux")]
+pub fn screens_of(cx: &gpui_kit::App) -> Vec<crate::place::Rect> {
+    let n = |p: gpui_kit::Pixels| f32::from(p).round() as i32;
+    let main = cx.primary_display().map(|d| d.id());
+    let mut all: Vec<_> = cx.displays();
+    all.sort_by_key(|d| Some(d.id()) != main);
+    all.iter()
+        .map(|d| {
+            let b = d.bounds();
+            crate::place::Rect {
+                left: n(b.origin.x),
+                top: n(b.origin.y),
+                right: n(b.origin.x + b.size.width),
+                bottom: n(b.origin.y + b.size.height),
+            }
+        })
+        .collect()
 }
 
 /// The screens' work areas, the main one first, in the workspace coordinates the
@@ -1952,6 +2054,98 @@ mod tests {
             None
         );
         assert_eq!(super::entry_program("[Desktop Entry]\nExec=\"/a/b"), None);
+    }
+
+    /// On Linux the window's place is kept in GPUI's logical pixels: where it is and its
+    /// size, maximized only when it fills its screen (Hyprland calls a floating window it
+    /// resized maximized), with its size from before; nothing while it's full screen or
+    /// tiled (LOO-748).
+    #[test]
+    fn the_linux_window_keeps_its_size_and_place() {
+        use crate::place::{Place, Rect};
+        use gpui_kit::{point, px, size, Bounds, WindowBounds};
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        };
+        let screen = Some(b(0., 0., 2560., 1440.));
+        let floating = b(120., 80., 900., 650.4);
+        let kept = Place {
+            normal: Rect {
+                left: 120,
+                top: 80,
+                right: 1020,
+                bottom: 730,
+            },
+            maximized: false,
+        };
+        let place = |k, now, tiled| super::place_of(k, now, screen, tiled);
+        assert_eq!(
+            place(WindowBounds::Windowed(floating), floating, false),
+            Some(kept)
+        );
+        // Hyprland's "maximized" floating window is kept at its size now.
+        assert_eq!(
+            place(
+                WindowBounds::Maximized(b(0., 0., 1120., 760.)),
+                floating,
+                false
+            ),
+            Some(kept)
+        );
+        // Really maximized: the size from before, and maximized.
+        let full = b(0., 0., 2560., 1400.);
+        assert_eq!(
+            place(WindowBounds::Maximized(floating), full, false),
+            Some(Place {
+                maximized: true,
+                ..kept
+            })
+        );
+        assert_eq!(place(WindowBounds::Fullscreen(floating), full, false), None);
+        assert_eq!(place(WindowBounds::Windowed(full), full, true), None);
+        // Opened again where it was, maximized if it was, or as it opens the first time.
+        let screens = [Rect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        }];
+        let default = b(700., 340., 1120., 760.);
+        let at = b(120., 80., 900., 650.);
+        assert_eq!(
+            super::opening_bounds(Some(kept), default, &screens),
+            WindowBounds::Windowed(at)
+        );
+        assert_eq!(
+            super::opening_bounds(
+                Some(Place {
+                    maximized: true,
+                    ..kept
+                }),
+                default,
+                &screens
+            ),
+            WindowBounds::Maximized(at)
+        );
+        assert_eq!(
+            super::opening_bounds(None, default, &screens),
+            WindowBounds::Windowed(default)
+        );
+        // Off every screen now, as a monitor unplugged: back on one, centred.
+        let gone = Place {
+            normal: Rect {
+                left: 3000,
+                top: 80,
+                right: 3900,
+                bottom: 730,
+            },
+            maximized: false,
+        };
+        assert_eq!(
+            super::opening_bounds(Some(gone), default, &screens),
+            WindowBounds::Windowed(b(830., 395., 900., 650.))
+        );
     }
 
     /// The Wayland socket a session names: absolute, or in the runtime folder. Unix

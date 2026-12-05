@@ -1,7 +1,11 @@
 //! Where the window was: loom opens where it was closed, the same size, maximized if
 //! it was. The place is the window's normal rectangle as Windows keeps it (in physical
 //! pixels, in workspace coordinates), kept in window.json in the data folder each time
-//! the window moves or resizes, so a crash or an update keeps it too.
+//! the window moves or resizes, so a crash or an update keeps it too. On Linux it's in
+//! GPUI's logical pixels, and the window opens with it (`shell::opening_bounds`): on X11
+//! where it was and the same size, and on Wayland, where the compositor places windows,
+//! the same size; a tiling compositor such as Hyprland gives a tiled window the layout's
+//! size, and the size it had floating stays kept (`shell::place_of`).
 
 use serde_json::{json, Value};
 
@@ -24,7 +28,6 @@ impl Rect {
     }
 
     /// How much of `self` and `other` overlap, as an area.
-    #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
     fn overlap(&self, other: &Rect) -> i64 {
         let w = (self.right.min(other.right) - self.left.max(other.left)).max(0);
         let h = (self.bottom.min(other.bottom) - self.top.max(other.top)).max(0);
@@ -43,7 +46,6 @@ pub struct Place {
 const SMALLEST: (i32, i32) = (320, 240);
 /// How much of the window's top edge, where it's dragged from, has to be on a screen
 /// for it to stay where it was.
-#[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
 const GRIP: (i32, i32) = (120, 32);
 
 fn file(dir: &str) -> std::path::PathBuf {
@@ -96,7 +98,6 @@ impl Place {
     /// first). If enough of the window's top edge is on one, it stays where it was;
     /// otherwise, as when a monitor was unplugged, it's centered on the screen it
     /// overlapped most, or the main one, made to fit.
-    #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
     pub fn fit(self, screens: &[Rect]) -> Place {
         let Some(main) = screens.first() else {
             return self;
