@@ -4,15 +4,14 @@ CI builds, signs and uploads the iPhone app ([`.github/workflows/iphone.yml`](..
 
 ## What CI does
 
-- **A push to main** that changes the app (its code, the core, the server or the design) uploads a build for TestFlight's internal testers, who get it without a review. Its version is the next patch after the newest release: 0.7.1 while v0.7.0 is the newest tag, so TestFlight is always ahead of the App Store.
-- **A tag `vX.Y.Z`** uploads that release's build, which goes to the internal testers and to TestFlight's public group, Friends ([below](#testflights-public-link)). Once App Store Connect has processed it, CI sends that build to App Review with What's New from `release-notes/X.Y.Z.md` and the page's words from [`store/`](store/README.md). An approved release goes out on its own.
-- **Run by hand with `friends`** (`gh workflow run iphone.yml -f what=friends`), main is built and sent to Friends too.
+- **A push to main** that changes the app (its code, the core, the server or the design) builds and signs it as for the App Store, and uploads nothing. `gh workflow run iphone.yml` does the same by hand.
+- **A tag `vX.Y.Z`** is the only thing that uploads. That release's build goes to the internal testers, who get it without a review, and to TestFlight's public group, Friends ([below](#testflights-public-link)). Once App Store Connect has processed it, CI sends that build to App Review with What's New from `release-notes/X.Y.Z.md` and the page's words from [`store/`](store/README.md). An approved release goes out on its own.
 - **One review at a time.** A newer tag takes the place of a release that's waiting for review or in review, which is cancelled. While a release is approved and on its way out, the next waits.
 - **Every six hours** CI looks at App Review again, and sends the newest release once nothing is ahead of it. `gh workflow run iphone.yml -f what=review` looks now.
 - **App Review off.** With the repository variable `LOOM_APP_REVIEW` set to `off` (`gh variable set LOOM_APP_REVIEW --body off`), nothing goes to App Review: a tag still goes to the internal testers and Friends. `gh variable delete LOOM_APP_REVIEW` turns it on again, and the next six-hourly look sends the newest release.
-- **Pull requests** don't run it, as they never wait on macOS runners. A change to how the app is built shows in the next TestFlight build from main, and the app's own build and tests run in the nightly full run (`full.yml`), which `gh workflow run full.yml --ref <branch>` starts on a branch.
+- **Pull requests** don't run it, as they never wait on macOS runners. A change to how the app is built shows in the next build from main, and the app's own build and tests run in the nightly full run (`full.yml`), which `gh workflow run full.yml --ref <branch>` starts on a branch.
 
-Each build's number is the workflow's run number and attempt (`57.1`), so it's unique and rising. CI sets it and the version with `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.
+Each build's number is the workflow's run number and attempt (`57.1`), so it's unique and rising. CI sets it and the version with `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`. A tag's run says the number its release got (`loom 0.7.3 for the iPhone is build 57.1.`), and since only tags upload, each version on TestFlight has that one build, or one more for each time its run was tried again.
 
 ### Signing
 
@@ -61,7 +60,7 @@ Once, by Elliot. Steps 1 to 4 take about ten minutes.
 
 4. **TestFlight.** In the app, open **TestFlight**, choose **+** beside **Internal Testing**, name the group `loom`, keep **Enable automatic distribution** on, and choose **Create**. Under **Testers**, choose **+** and add yourself. On your iPhone, install [TestFlight](https://apps.apple.com/app/testflight/id899247664) and open the email invite with that Apple Account.
 
-5. **The first build.** `gh workflow run iphone.yml --repo aaen-studios/loom`, or push to main. About 25 minutes later TestFlight on your phone offers loom. `gh run list --workflow iphone.yml --repo aaen-studios/loom` shows how it's going.
+5. **The first build.** Tag a release (docs/releasing.md). About 25 minutes later TestFlight on your phone offers loom. `gh run list --workflow iphone.yml --repo aaen-studios/loom` shows how it's going.
 
 6. **Push from your instance.** At [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/add), name a key `loom push`, check **Apple Push Notifications service (APNs)**, choose **Configure**: Environment **Sandbox & Production**, Key Restriction **Team Scoped (All Topics)**, **Save**, **Continue**, **Register**, then **Download**. Your Team ID is under [Membership details](https://developer.apple.com/account#MembershipDetailsCard). Copy the file to your server, and there:
 
@@ -74,7 +73,7 @@ Once, by Elliot. Steps 1 to 4 take about ten minutes.
 
 ## TestFlight's public link
 
-`calx scripts/appstore.calx beta` keeps an external TestFlight group, **Friends**, whose public link (`https://testflight.apple.com/join/…`) takes up to 100 people. It sets the test information from [`store/`](store/README.md) (`beta-description.txt`, `what-to-test.txt`, the marketing address, and the privacy policy), puts a build in the group, and sends it to Beta App Review. Apple reviews the first build of each version, usually within a day; the link takes people once a build is approved. CI runs it for each tag and for `gh workflow run iphone.yml -f what=friends`, and `calx scripts/appstore.calx status` says the link and how each build stands. The internal group gets every build as before.
+`calx scripts/appstore.calx beta` keeps an external TestFlight group, **Friends**, whose public link (`https://testflight.apple.com/join/…`) takes up to 100 people. It sets the test information from [`store/`](store/README.md) (`beta-description.txt`, `what-to-test.txt`, the marketing address, and the privacy policy), puts a build in the group, and sends it to Beta App Review. Apple reviews the first build of each version, usually within a day; the link takes people once a build is approved. CI runs it for each tag, and `calx scripts/appstore.calx status` says the link and how each build stands. The internal group gets every tag's build too.
 
 Beta App Review needs a person to contact and an account to sign in with, which only Elliot has. They're kept in the secret `LOOM_BETA_REVIEW`, never in the repository. Once:
 

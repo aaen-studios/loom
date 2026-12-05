@@ -5,7 +5,7 @@
 - **For yourself, no App Store needed.** With Apple's developer account (about $99, ~1,050 kr a year) you can install from Xcode (it lasts a year), or use TestFlight internal testing (up to 100 people, no review, builds last 90 days). TestFlight is easiest.
 - **On the App Store later.** Self-hosted is a well-known category (Home Assistant, Jellyfin, Nextcloud). Apple wants a demo server and account for review, a privacy policy, account deletion in the app, and a way to report AI responses.
 - **The Xcode project** is generated from `ios/project.yml` with XcodeGen, so merges stay readable.
-- **CI ships it** ([ios/RELEASING.md](../ios/RELEASING.md)). Each push to main that changes the app uploads a build for TestFlight's internal testers, as the next patch after the newest release. Each tag sends its release to App Review, one review at a time: a newer tag takes the place of one waiting for review or in review, and once one is approved, CI sends the newest tag after it. The Release build is signed by hand with loom's own distribution certificate, a CI secret, and profiles CI makes through the App Store Connect API, with no Mac and no fastlane.
+- **CI ships it** ([ios/RELEASING.md](../ios/RELEASING.md)). Each push to main that changes the app builds and signs it, and uploads nothing. Only a tag uploads: its build goes to TestFlight's internal testers and its public group, and to App Review, one review at a time: a newer tag takes the place of one waiting for review or in review, and once one is approved, CI sends the newest tag after it. The Release build is signed by hand with loom's own distribution certificate, a CI secret, and profiles CI makes through the App Store Connect API, with no Mac and no fastlane.
 
 ## Desktop on GPUI: what to know
 
