@@ -260,6 +260,28 @@ pub fn listed(name: String, filter: String) -> (String, bool) {
 // commands, so a new one is here or in COMMANDS from its first day.
 const UNLISTED: [str; 40] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "app.close", "app.open", "app.save", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
 
+// The commands that only read. What reads decides a rule's `effect` and what a
+// permission mode lets through at once, so it's said here, by name: a new command
+// changes something until it's added here, whatever it's called.
+const READS: [str; 34] = ["messages.list", "messages.search", "agent.revisions", "activity.list", "memory.list", "table.list", "profile.get", "voice.get", "defaults.get", "rule.list", "routine.list", "routine.next", "routine.calendar", "routine.runs", "code.stats", "flow.list", "watch.list", "task.list", "queue.list", "skill.list", "skill.get", "app.list", "plugin.list", "plugin.get", "plugin.revisions", "mcp.list", "secret.list", "acp.list", "user.list", "invite.list", "device.list", "card.get", "emoji.list", "group.list"]
+
+// Whether the command `name` only reads.
+pub fn only_reads(name: String) -> bool {
+    for r in READS {
+        if name == r { return true }
+    }
+    return false
+}
+
+@test
+fn what_only_reads_is_said_by_name() {
+    for r in READS { assert(known(String(r))) }
+    assert(only_reads(String("messages.list")) and only_reads(String("routine.runs")))
+    assert(not only_reads(String("conversation.delete")) and not only_reads(String("message.pin")))
+    // A command isn't a read for being named like one.
+    assert(not only_reads(String("thing.list")))
+}
+
 // Whether the instance has the command `name`, listed or not.
 pub fn known(name: String) -> bool {
     for c in COMMANDS {

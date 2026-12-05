@@ -2756,8 +2756,7 @@ fn starter_of(by: String) -> str {
 
 fn tool_reads(name: String, args: Json) -> bool {
     if name == "run_command" {
-        let command = str_at(args, "name") ?? String()
-        return command.ends_with(".list") or command.ends_with(".get") or command.ends_with(".search") or command.ends_with(".revisions") or command == "routine.runs" or command == "code.stats" or command == "routine.next" or command == "routine.calendar"
+        return commands.only_reads(str_at(args, "name") ?? String())
     }
     let reads = ["search_components", "read_component", "list_agents", "list_acp_agents", "voice_settings", "search_messages", "list_skills", "read_skill", "list_devices", "recall", "list_routines", "status_since", "list_plugins", "read_plugin", "browser_snapshot", "browser_screenshot", "computer_screenshot", "computer_read_file", "html_preview", "preview_view", "weft_guide", "read_view", "list_tables", "query_rows", "list_commands", "list_secrets", "check_access", "loom_status", "recent_problems", "find_loom_issues"]
     for r in reads {
