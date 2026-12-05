@@ -19,6 +19,7 @@ module server.live
 //   webhook) rather than on a clock, or both.
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import shared.text.{capitalized}
 
 // How often it may update, in minutes: a script from every minute, the agent
 // from every 5, as routines are.
@@ -432,7 +433,7 @@ pub fn runs_words(live: Json, agent: String, on: String) -> String {
     let who = if kind == "agent" { agent.copy() } else { String("A script") }
     let clock = if every == 1 { String("every minute") } else if every > 0 { "every {every} min" } else { String() }
     if on.len() > 0 {
-        let first = "{on[..1].to_upper_root()}{on[1..]}"
+        let first = capitalized(on)
         if clock.len() == 0 { return first }
         return "{first} · {clock} if not"
     }
@@ -569,6 +570,7 @@ fn says_how_it_runs_and_ends() {
     let live = parse(#"{"kind":"script","every":5,"reply":true,"state":"live"}"#)!
     assert(runs_words(live.copy(), String("Casper"), String()) == "A script, every 5 min")
     assert(runs_words(live.copy(), String("Casper"), String("when the thread th_9 finishes")) == "When the thread th_9 finishes · every 5 min if not")
+    assert(runs_words(live.copy(), String("Casper"), String("år og dag etter tråden th_9")) == "År og dag etter tråden th_9 · every 5 min if not")
     assert(ends_words(live, String("22:00")) == "until your next message")
     assert(ends_words(parse(#"{"updates":12,"count":2}"#)!, String()) == "for 10 more updates")
     assert(ends_words(parse(#"{"until":5}"#)!, String("22:00")) == "until 22:00")

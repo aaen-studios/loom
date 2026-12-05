@@ -10,6 +10,7 @@ module server.drafts
 // in the reply and does the sending.
 import std.json.{Json, parse}
 import shared.obj.{Obj, at, int_at, merge, str_at}
+import shared.text.{capitalized}
 import shared.badge
 import server.catalog
 
@@ -616,7 +617,7 @@ pub fn app_name(toolkit: String) -> String {
     if toolkit == "discord" { return String("Discord") }
     if toolkit == "github" { return String("GitHub") }
     if toolkit.len() == 0 { return String() }
-    return "{toolkit[..1].to_upper_root()}{toolkit[1..]}"
+    return capitalized(toolkit)
 }
 
 // The tool that says who an account of `toolkit` is, and what it's given:

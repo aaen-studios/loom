@@ -49,6 +49,7 @@ import std.json.{Json, parse, pretty}
 import std.regex.{Regex}
 import shared.obj.{Obj, at, bool_at, str_at}
 import shared.badge
+import shared.text.{capitalized}
 
 const LINES_MOST: usize = 6
 const VALUE_MOST: usize = 120
@@ -141,23 +142,6 @@ fn capital(word: String) -> bool {
         if small == c { return true }
     }
     return false
-}
-
-// `text` with its first rune in capitals.
-fn capitalized(text: String) -> String {
-    var out = String()
-    var first = true
-    for r in text.runes() {
-        if first {
-            var one = String()
-            one.push(r)
-            out.push_str(one.to_upper_root())
-            first = false
-        } else {
-            out.push(r)
-        }
-    }
-    return out
 }
 
 // `text` with its first rune small, unless its first word stays in capitals.

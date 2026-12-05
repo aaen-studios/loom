@@ -13,6 +13,7 @@ module server.steps
 // and keep nothing waiting.
 import std.json.{Json}
 import shared.obj.{Obj, at, str_at}
+import shared.text.{capitalized}
 
 pub struct Words {
     pub doing: String
@@ -169,10 +170,10 @@ fn as_line(line: String) -> Words {
         if let base = third_person(low.copy()) { return both(base, rest.copy()) }
         if low.ends_with("ing") and low.len() >= 5 {
             let tail = if rest.len() > 0 { " {rest}" } else { String() }
-            return Words { doing: capital(l.copy()), did: cut("{capital(past_of_ing(low))}{tail}"), said: false, icon: String() }
+            return Words { doing: capitalized(l.copy()), did: cut("{capitalized(past_of_ing(low))}{tail}"), said: false, icon: String() }
         }
     }
-    return Words { doing: capital(l.copy()), did: capital(l), said: false, icon: String() }
+    return Words { doing: capitalized(l.copy()), did: capitalized(l), said: false, icon: String() }
 }
 
 // A verb loom knows from its -s form: "lists" is "list", "fetches" "fetch",
@@ -487,12 +488,7 @@ fn conjugated(order: String) -> Words {
 
 fn both(verb: String, tail: String) -> Words {
     let rest = if tail.len() > 0 { " {tail}" } else { String() }
-    return Words { doing: cut("{capital(ing(verb.copy()))}{rest}"), did: cut("{capital(past(verb))}{rest}"), said: false, icon: String() }
-}
-
-fn capital(word: String) -> String {
-    if word.len() == 0 { return word.copy() }
-    return "{word[..1].to_upper_root()}{word[1..]}"
+    return Words { doing: cut("{capitalized(ing(verb.copy()))}{rest}"), did: cut("{capitalized(past(verb))}{rest}"), said: false, icon: String() }
 }
 
 // `words` cut at MOST bytes, at a word, with "…".
@@ -566,7 +562,7 @@ fn past(v: String) -> String {
 // A verb from its -ing form, where it's one loom knows: "checking" is "check",
 // "making" "make", "running" "run".
 fn from_ing(word: String) -> String? {
-    if not word.ends_with("ing") or word.len() < 5 { return none }
+    if not word.ends_with("ing") or word.len() < 5 or not letters(word.copy()) { return none }
     let stem = word[..word.len() - 3].copy()
     if is_verb(stem.copy()) { return some(stem) }
     let e = "{stem}e"
@@ -707,4 +703,26 @@ fn long_words_are_cut_at_a_word() {
     assert(w.doing.len() <= MOST + 3)
     assert(w.doing.ends_with("…"))
     assert(not w.doing.contains("  "))
+}
+
+// A step line that starts with a letter of more than one byte, as an agent
+// writing Norwegian does, or an emoji, is shown as it is: the first letter goes
+// to capitals by its rune, and nothing cuts one apart (#621).
+@test
+fn a_line_may_start_with_any_letter() {
+    let doing = |line: str| words(String(), String("mcp__loom__show_view"), String(), String("other"), Obj.new().s("doing", String(line)).done())
+    assert(doing("Åpner Bolig-appen").doing == "Åpner Bolig-appen")
+    assert(doing("åpner Bolig-appen").did == "Åpner Bolig-appen")
+    assert(doing("øker prisen").doing == "Øker prisen")
+    assert(doing("École").doing == "École")
+    assert(doing("ßig").doing == "SSig")
+    assert(doing("東京の天気を確認").doing == "東京の天気を確認")
+    assert(doing("😀 Opening the app").doing == "😀 Opening the app")
+    assert(doing("Ä").doing == "Ä")
+    // A word ending -ing whose stem ends in a rune of repeated bytes (ぁ is E3 81 81).
+    assert(doing("ぁing it").doing == "ぁing it")
+    let s = words(String("I'm ぁing the board."), String(), String(), String("other"), Json.Null)
+    assert(s.doing.len() > 0)
+    let t = words(String(), String("Åpne Bolig-appen"), String(), String("other"), Json.Null)
+    assert(t.doing.len() > 0)
 }

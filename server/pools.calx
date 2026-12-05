@@ -27,6 +27,7 @@ import std.http.{Header, get}
 import std.json.{Json, parse}
 import std.thread.{Task}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.text.{capitalized}
 
 // The kinds of pool loom reads.
 pub const KINDS: [str; 1] = ["cliproxyapi"]
@@ -292,7 +293,7 @@ pub fn model_label(model: String) -> String {
         none => bare.copy(),
     }
     if word.len() == 0 { return model.copy() }
-    return "{word[..1].to_upper_root()}{word[1..]}"
+    return capitalized(word)
 }
 
 // A header's value as text, whether the proxy gave it as text or a list of them.
@@ -322,7 +323,7 @@ pub fn window_label(window: String) -> String {
     } else {
         span.copy()
     }
-    if rest.len() > 0 { label = "{label} · {rest[..1].to_upper_root()}{rest[1..]}" }
+    if rest.len() > 0 { label = "{label} · {capitalized(rest)}" }
     return label
 }
 
