@@ -32139,7 +32139,7 @@ fn set_composer_placeholder(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if composer.read(cx).placeholder().as_ref() != placeholder.as_str() {
+    if *composer.read(cx).presentation().placeholder() != placeholder {
         composer.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
     }
 }
@@ -32160,7 +32160,7 @@ mod placeholder_tests {
         let composer = cx
             .update(|window, cx| cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply")));
         let says = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| composer.read(cx).placeholder().to_string())
+            cx.update(|_, cx| composer.read(cx).presentation().placeholder().to_string())
         };
         cx.update(|window, cx| set_composer_placeholder(&composer, String::new(), window, cx));
         assert_eq!(says(cx), "", "while the suggestion shows");
