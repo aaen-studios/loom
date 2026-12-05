@@ -270,8 +270,10 @@ pub fn write_program(path: String, data: List<u8>) ! Error {
 /// a public one, as a server has besides its main one. Each is `host:port`.
 pub struct Fenced {
     pub net: Net    // holds the listener
+    pub port: u16    // where it listens
     pub closed: List<String>    // the server's loopback and own addresses, its networks, and a cloud's metadata
     pub open: List<String>    // the internet, by address and by name
+    pub tailnet: String    // a name for the dummy interface's tailnet address, TAILNET_NAME, or "" without it
     dummy: bool
 }
 
@@ -281,12 +283,19 @@ pub struct Fenced {
 const DUMMY: str = "loomfence0"
 const DUMMY_ADDRESSES: str = "100.100.7.1 192.168.250.7 10.250.7.1 172.31.250.7 198.51.100.7"
 
+/// A name for its tailnet address, as MagicDNS gives one, in /etc/hosts while
+/// the dummy interface is there: its line, and what takes it out again.
+pub const TAILNET_NAME: str = "loomfence-tailnet.test"
+const TAILNET_LINE: str = "100.100.7.1 loomfence-tailnet.test"
+const TAILNET_UNLINE: str = #"/^100\.100\.7\.1 loomfence-tailnet\.test$/d"#
+
 /// Sets up what `Fenced` says, before any sandbox or computer is made, since their
 /// fence names the server's addresses as they are when each starts. The dummy
-/// interface takes `sudo -n`, so it's added only in CI (CI=true) or with
-/// LOOM_FENCE_DUMMY=1, and left out, saying so, where sudo asks.
+/// interface and its name take `sudo -n`, so they're added only in CI (CI=true) or
+/// with LOOM_FENCE_DUMMY=1, and left out, saying so, where sudo asks.
 pub fn fenced() -> Fenced ! Error {
     var dummy = false
+    var tailnet = String()
     if env.variable(String("CI")) == some(String("true")) or env.variable(String("LOOM_FENCE_DUMMY")) == some(String("1")) {
         dummy = sudo_ip([String("link"), String("add"), String(DUMMY), String("type"), String("dummy")])
         if dummy {
@@ -296,6 +305,13 @@ pub fn fenced() -> Fenced ! Error {
             if not sudo_ip([String("link"), String("set"), String(DUMMY), String("up")]) { dummy = false }
         }
         if not dummy { println("      no dummy interface for the fence's test: sudo -n ip didn't work here") }
+        if dummy {
+            if name_tailnet() {
+                tailnet = String(TAILNET_NAME)
+            } else {
+                println("      no name for the dummy interface's tailnet address: sudo -n tee -a /etc/hosts didn't work here")
+            }
+        }
     }
     let net = try Net.new()
     let port = try net.listen(String("0.0.0.0"), 0)
@@ -309,7 +325,7 @@ pub fn fenced() -> Fenced ! Error {
         }
     }
     let open: List<String> = [String("1.1.1.1:443"), String("github.com:443")]
-    return Fenced { net: net, closed: closed, open: open, dummy: dummy }
+    return Fenced { net: net, port: port, closed: closed, open: open, tailnet: tailnet, dummy: dummy }
 }
 
 fn sudo_ip(args: List<String>) -> bool {
@@ -321,9 +337,31 @@ fn sudo_ip(args: List<String>) -> bool {
     }
 }
 
+/// Adds TAILNET_LINE to /etc/hosts, unless it's there. Whether it's there now.
+fn name_tailnet() -> bool {
+    let hosts = match fs.read_text(String("/etc/hosts")) {
+        ok(some(t)) => t,
+        _ => String(),
+    }
+    for line in hosts.lines() {
+        if line.trim() == TAILNET_LINE { return true }
+    }
+    var tee = match Command.new(String("sudo")).args([String("-n"), String("tee"), String("-a"), String("/etc/hosts")]).stdin(Stdio.Pipe).stdout(Stdio.Null).stderr(Stdio.Null).spawn() {
+        ok(c) => c,
+        err(_) => return false,
+    }
+    let before = if hosts.len() == 0 or hosts.ends_with("\n") { "" } else { "\n" }
+    var wrote = true
+    if let err(_) = tee.write_text("{before}{TAILNET_LINE}\n") { wrote = false }
+    return tee.wait().status.success() and wrote
+}
+
 impl Fenced {
-    /// Takes the dummy interface away again, if it was added.
+    /// Takes the dummy interface away again, if it was added, and its name.
     pub fn end(self) {
+        if self.tailnet.len() > 0 {
+            if let err(e) = Command.new(String("sudo")).args([String("-n"), String("sed"), String("-i"), String(TAILNET_UNLINE), String("/etc/hosts")]).output() { eprintln("      {TAILNET_NAME} stays in /etc/hosts: {e}") }
+        }
         if self.dummy { _ = sudo_ip([String("link"), String("del"), String(DUMMY)]) }
     }
 }

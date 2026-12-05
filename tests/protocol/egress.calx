@@ -8,16 +8,22 @@ module tests.protocol.egress
 // isn't on the list, or that's on the server itself, is refused; a new list
 // holds at once; and the browser's way out is held to the same list.
 //
+// Then a guarded browser's door, an agent's in a sandbox with the internet:
+// a tailnet's address, a home's, the server's own and its loopback are refused,
+// named or reached by a name, and the internet isn't. tests/protocol/sandbox.calx
+// opens them in such an agent's browser.
+//
 // It listens on 127.0.0.1:3128 as the sandbox's egress does, so that port has
 // to be free here.
 //
 //     calx tests/protocol/egress.calx
 import std.env
 import std.fs
-import std.net.{Conn, Event, Net}
+import std.net.{Conn, Event, Net, host_name}
 import std.process.{Command, exit}
 import std.thread.{sleep}
 import server.egress
+import server.fence
 import tests.kit.{calx, check}
 
 fn sh(program: String, args: List<String>) ! Error {
@@ -158,6 +164,54 @@ fn run() ! Error {
         unsafe { sleep(100000000) }
     }
     try check(gone, "closing the instance's end ends the egress in the sandbox")
+    try guarded(net, gate)
+}
+
+// A guarded browser's door (egress.guard). Something listens on every address of
+// this computer's, answering as the gate does, so a request that got through
+// would come back 200.
+fn guarded(net: Net, gate: u16) ! Error {
+    let door = try egress.guard()
+    let port = try net.listen(String(""), 0)
+    for (what, host) in [("a tailnet's address", "100.100.7.1"), ("a home's", "192.168.1.5"), ("the server's loopback", "127.0.0.1"), ("its IPv6 loopback", "[::1]"), ("a tailnet's IPv6 address", "[fd7a:115c:a1e0::53]")] {
+        let got = ask(net, gate, door.port, "GET http://{host}:{port}/ HTTP/1.1\r\nHost: {host}\r\n\r\n")
+        try see(got.contains("403") and got.contains("never reaches"), got.copy(), "a guarded browser's door refuses {what}, named as one")
+    }
+    let tunnel = ask(net, gate, door.port, String("CONNECT 100.100.7.1:443 HTTP/1.1\r\nHost: 100.100.7.1:443\r\n\r\n"))
+    try see(tunnel.contains("403"), tunnel.copy(), String("and a CONNECT to one"))
+    for a in fence.own_addresses() {
+        if a.is_link_local() { continue }
+        let shown = if a.is_v4() { a.to_string() } else { "[{a.to_string()}]" }
+        let theirs = ask(net, gate, door.port, "GET http://{shown}:{port}/ HTTP/1.1\r\nHost: {shown}\r\n\r\n")
+        try see(theirs.contains("403") and theirs.contains("never reaches"), theirs.copy(), "and the server's own address {shown}")
+    }
+    // By a name, it's refused once it's open, by the address it reached.
+    let local = ask(net, gate, door.port, "GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    try see(local.contains("403") and local.contains("localhost is at ") and not local.contains("the gate"), local.copy(), String("a name that leads to the server's loopback is refused by the address it reached"))
+    let name = host_name()
+    let mine = ask(net, gate, door.port, "GET http://{name}:{port}/ HTTP/1.1\r\nHost: {name}\r\n\r\n")
+    if mine.contains("403") {
+        try see(mine.contains("{name.to_lower_root()} is at ") and not mine.contains("the gate"), mine.copy(), String("so is the computer's own name"))
+    } else if mine.contains("200") {
+        fail "failed: the computer's own name, {name}, went through a guarded browser's door: {mine}"
+    } else {
+        println("skip  the computer's own name is refused: {name} leads nowhere here ({mine})")
+    }
+    let public = ask(net, gate, door.port, String("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n"))
+    if public.contains("502") or public.len() == 0 {
+        println("skip  the internet goes through: github.com can't be reached from here")
+    } else {
+        try see(public.contains("200 Connection established"), public.copy(), String("while the internet goes through"))
+    }
+    let tools = ask(net, gate, door.port, String("GET /api/mcp/tools HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
+    try check(tools.contains("400"), "and loom's tools aren't reached through it")
+    door.close()
+}
+
+// check, saying what came when it fails.
+fn see(passed: bool, got: String, what: String) ! Error {
+    if not passed { fail "failed: {what}, from: {got}" }
+    println("ok    {what}")
 }
 
 fn main() {
