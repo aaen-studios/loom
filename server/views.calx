@@ -535,6 +535,22 @@ pub fn stopped(view: Json, why: String) -> Json {
     return merge(view.copy(), Obj.new().s("stopped", why).i("rev", (int_at(view, "rev") ?? 0) + 1).done())
 }
 
+// What the agent that showed `view` is told at the start of its next turn, once its
+// logic stopped (docs/weft-spec.md, "Limits").
+pub fn stopped_note(view: Json, why: String) -> String {
+    let id = str_at(view.copy(), "id") ?? String()
+    let title = str_at(view, "title") ?? String()
+    let named = if title.len() > 0 { "Your view \"{title}\" ({id})" } else { "Your view {id}" }
+    return "[loom: {named} stopped: {why}. Your person sees its last drawing, saying it stopped, and it takes no more presses. update_view with a source that fixes it starts it again.]"
+}
+
+@test
+fn a_stopped_view_tells_its_agent_why() {
+    let v = Obj.new().s("id", String("timer")).s("title", String("Tea timer")).done()
+    assert(stopped_note(v, String("it took too long")) == "[loom: Your view \"Tea timer\" (timer) stopped: it took too long. Your person sees its last drawing, saying it stopped, and it takes no more presses. update_view with a source that fixes it starts it again.]")
+    assert(stopped_note(Obj.new().s("id", String("v")).done(), String("x")).starts_with("[loom: Your view v stopped: x."))
+}
+
 // The view `had` with what `args` changes (update_view's `source`, `data`,
 // `state`, `theme` and `patch`), one rev on. Its data changes by name: what
 // `data` names is replaced, and the rest stays; `patch` sets those fields of its

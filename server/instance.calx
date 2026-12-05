@@ -20146,7 +20146,10 @@ impl Instance {
             x.view = merge(drawn, Obj.new().i("rev", (int_at(had, "rev") ?? 0) + 1).done())
             x.dirty = true
             x.unsent = true
+            // Pictured SHOT_MS on, or once it settles when only its frames and timers changed it.
+            x.ticked = tick and (not x.shot_due or x.ticked)
             x.shot_due = true
+            x.changed = t
             if not framed { x.soon = true }
             send = event or t - x.sent >= (if x.soon { view_host.SEND_MS } else { gap })
         }
@@ -20389,7 +20392,7 @@ impl Instance {
             if l.held != Json.Null and l.waiting == 0 { held.push(key.copy()) }
             if l.unsent and t - l.sent >= (if l.soon { view_host.SEND_MS } else { i.tick_gap(l.watchers) }) { send.push(key.copy()) }
             if l.dirty and t - l.kept >= view_host.KEEP_MS { keep.push(key.copy()) }
-            if l.shot_due and t - l.shot >= view_host.SHOT_MS { shoot.push(key.copy()) }
+            if view_host.shot_now(l.copy(), t) { shoot.push(key.copy()) }
             if l.watchers.len() == 0 and l.unwatched > 0 and t - l.unwatched >= view_host.IDLE_MS { idle.push(key.copy()) }
         }
         // A move held past its rate goes once the rate has room.
@@ -20403,6 +20406,7 @@ impl Instance {
             let view = l.view.copy()
             if let x = mut i.views_live.find(key.copy()) {
                 x.shot_due = false
+                x.ticked = false
                 x.shot = t
             }
             try i.shoot_view(w, view)
@@ -20430,6 +20434,10 @@ impl Instance {
             l.logged("stopped: {why}")
         } else {
             return
+        }
+        // Its agent is told why at the start of its next turn there.
+        if let l = i.live_of(key.copy()) {
+            if l.conversation.len() > 0 { try i.next_turn_note(l.user.copy(), l.conversation.copy(), views.stopped_note(l.view.copy(), why.copy())) }
         }
         try i.view_calls_stopped(key.copy(), why)
         try i.view_send(key.copy())
@@ -29119,7 +29127,8 @@ impl Instance {
                 if told.len() > 0 { note = if note.len() > 0 { "{told}\n\n{note}" } else { told } }
                 try i.store.posts_told(user.copy(), conversation_id.copy())
             }
-            // Answers to its message_agent messages that came after its turn ended.
+            // Answers to its message_agent messages that came after its turn ended, and
+            // why a view of its stopped.
             let answers = try i.asked_notes(user.copy(), conversation_id.copy())
             if answers.len() > 0 { note = if note.len() > 0 { "{answers}\n\n{note}" } else { answers } }
         }
