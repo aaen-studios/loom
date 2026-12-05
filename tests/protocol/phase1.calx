@@ -114,6 +114,19 @@ fn post_json(base: String, path: str, body: Json) -> (u32, Json) ! Error {
     return (r.status, j)
 }
 
+// As post_json, as if a proxy on the instance's computer forwarded it, with this
+// X-Forwarded-For.
+fn post_forwarded(base: String, path: str, body: Json, forwarded: String) -> (u32, Json) ! Error {
+    let headers: List<Header> = [Header { name: String("Content-Type"), value: String("application/json") }, Header { name: String("X-Forwarded-For"), value: forwarded.copy() }]
+    var req = post("http://{base}{path}", headers, "{body}".to_bytes(), 30000, 1048576)
+    let r = try req.wait()
+    let j = match parse(String.from_utf8(r.body) ?? String()) {
+        ok(v) => v,
+        err(_) => Json.Null,
+    }
+    return (r.status, j)
+}
+
 fn device(name: str) -> Json {
     return Obj.new().s("name", String(name)).s("kind", String("cli")).s("tz", String("Europe/Oslo")).done()
 }
@@ -367,6 +380,27 @@ fn run(server: Child, data: String) ! Error {
         }
     }
     try check(limited_after > 0 and limited_after <= 11, "too many wrong passwords are rate-limited")
+
+    // --- Behind a proxy, each address has its own tries, and a client can't make one up ---
+    var forwarded_after = 0
+    for n in 1..13 {
+        // What the client wrote first changes each time; the address the proxy added
+        // last stays.
+        let (st, _) = try post_forwarded(base.copy(), "/api/login", Obj.new().s("username", "guesser{n}").s("password", String("guess")).done(), "10.9.8.{n}, 198.51.100.7")
+        if st == 429 {
+            forwarded_after = n
+            break
+        }
+    }
+    try check(forwarded_after > 0 and forwarded_after <= 11, "a made-up first address doesn't give a client more tries")
+    let (other, _) = try post_forwarded(base.copy(), "/api/login", Obj.new().s("username", String("someone")).s("password", String("guess")).done(), String("198.51.100.8"))
+    try check(other != 429, "another address behind the same proxy isn't locked out")
+
+    // --- A body bigger than any login needs is turned away unread ---
+    var big = String("x")
+    for _ in 0..21 { big = "{big}{big}" }
+    let (too_big, big_said) = try post_forwarded(base.copy(), "/api/login", Obj.new().s("username", String("big")).s("password", big).done(), String("198.51.100.9"))
+    try check(too_big == 413 and str_at(at(big_said, "error"), "code") == some(String("too_large")), "a body over a megabyte is too large")
 
     // --- Claude, when it's set up ---
     if let claude = env.variable(String("LOOM_TEST_CLAUDE")) {

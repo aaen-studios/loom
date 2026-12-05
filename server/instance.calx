@@ -2542,6 +2542,18 @@ struct Auth {
 
 const RATE_TRIES: usize = 10
 const RATE_WINDOW_MS: i64 = 900000
+// What a request that takes a JSON body may carry. No route that takes one needs
+// more than a login's worth: a name, a password, a device and a time zone. Photos go
+// up through POST /files, which takes none. A body over this is turned away before it
+// is parsed, so no one can spend the loop's turn parsing a 64 MB one for a route that
+// would refuse it anyway.
+const BODY_MOST: usize = 1048576
+// How many password checks may be waiting for the hashing thread at once, from one
+// address and for the whole instance. Without this, a flood of logins is all queued at
+// once, past the tries an address has had, and each waits with its whole request in
+// it, on a thread that takes half a second to answer one.
+const AUTH_AT_A_MOST: usize = 4
+const AUTH_QUEUED_MOST: usize = 64
 // How long a sandbox folder's measured size holds: measuring starts a program in the
 // sandbox, which takes a tenth of a second or more on the loop.
 const DISK_LOOK_MS: i64 = 300000
@@ -2619,10 +2631,105 @@ fn a_thread_colour_is_one_of_loom_s_or_its_own() {
     assert(not color_ok(String("blue")) and not color_ok(String("#5b8de")) and not color_ok(String("#5b8deg")) and not color_ok(String("5b8def0")))
 }
 
-// The address a request came from, without its port.
-fn client_address(client: String) -> String {
-    if let i = client.find_last(":") { return client[..i].copy() }
-    return client.copy()
+@test
+fn a_forwarded_address_keeps_its_colons_and_loses_its_port() {
+    assert(strip_port(String("1.2.3.4")) == String("1.2.3.4"))
+    assert(strip_port(String(" 1.2.3.4:443 ")) == String("1.2.3.4"))
+    assert(strip_port(String("1.2.3.4:notaport")) == String("1.2.3.4:notaport"))
+    assert(strip_port(String("[2001:db8::1]:443")) == String("2001:db8::1"))
+    // Every IPv6 address has colons in it, so an address split at its last colon would
+    // make a whole site on one prefix one address, and its wrong passwords would lock
+    // everyone on it out.
+    assert(strip_port(String("::1")) == String("::1"))
+    assert(strip_port(String("fd00:db:8::1")) == String("fd00:db:8::1"))
+}
+
+/// A request's JSON body, for the routes that take one. A route calls this itself,
+/// after its own checks, so a body is only parsed by a route that wants one: parsing
+/// happens on the one thread that runs every agent, routine and chat, and the HTTP
+/// server has read the body into memory whatever the route ends up doing with it.
+fn parse_body(req: Request) -> Json? {
+    return match parse(req.text() ?? String()) {
+        ok(j) => some(j),
+        err(_) => none,
+    }
+}
+
+/// Whether `client` is an address a computer on this one talks to loom on. Loom
+/// listens on the loopback alone.
+fn on_this_computer(client: String) -> bool {
+    return client.starts_with("127.") or client.starts_with("[::1]") or client.starts_with("::1")
+}
+
+/// The address out of a forwarded one, with the port and the brackets an IPv6 address
+/// comes in taken off. Splitting at the last colon is not what an address is: every
+/// IPv6 address has colons in it, so a whole site on one prefix would be one address,
+/// and ten wrong passwords from it would lock out everyone on it.
+fn strip_port(given: String) -> String {
+    let s = given.trim().copy()
+    if s.starts_with("[") {
+        let end = s.find("]") ?? s.len()
+        return s[1..end].copy()
+    }
+    let parts = s.split(":")
+    if parts.len() == 2 {
+        var digits = parts[1].len() > 0
+        for b in parts[1].to_bytes() {
+            if b < 48 or b > 57 { digits = false }
+        }
+        if digits { return parts[0].copy() }
+    }
+    return s
+}
+
+// The address a request came from, for the tries it has had.
+//
+// An instance behind a proxy on its own computer — Caddy, or a tunnel — is reached on
+// the loopback, so every request would look like it came from there and every account
+// would share one address's tries: ten wrong passwords from anywhere, and then no one
+// could sign in, join, link a phone or reset. So when the connection is from this
+// computer and a proxy says who it forwarded the request on from, that is the address.
+// A request from anywhere else keeps the address it came from, and can't pick one.
+//
+// It's the last address in X-Forwarded-For: a proxy adds the one it was reached from
+// to the end of what the client sent, so the ones before it are the client's to make
+// up, and a new one each time would be ten new tries each time. X-Real-IP only counts
+// where there's no X-Forwarded-For, as nginx sets it alone.
+fn client_address(req: Request) -> String {
+    let peer = req.client.copy()
+    if on_this_computer(peer) {
+        if let given = req.header(String("X-Forwarded-For")) {
+            let address = forwarded_last(given.copy())
+            if address.len() > 0 { return address }
+        }
+        if let given = req.header(String("X-Real-IP")) {
+            let address = strip_port(given.copy())
+            if address.len() > 0 { return address }
+        }
+    }
+    return peer
+}
+
+// The last address in an X-Forwarded-For list, the one the proxy nearest loom added.
+fn forwarded_last(given: String) -> String {
+    let parts = given.split(",")
+    var i = parts.len()
+    while i > 0 {
+        i -= 1
+        let address = strip_port(parts[i].copy())
+        if address.len() > 0 { return address }
+    }
+    return String()
+}
+
+@test
+fn the_proxy_s_own_address_is_the_last_one_it_forwards() {
+    assert(forwarded_last(String("203.0.113.9")) == String("203.0.113.9"))
+    // What the client sent comes first, and the address the proxy saw last.
+    assert(forwarded_last(String("1.1.1.1, 2.2.2.2, 203.0.113.9")) == String("203.0.113.9"))
+    assert(forwarded_last(String("1.1.1.1, [2001:db8::7]:5000")) == String("2001:db8::7"))
+    assert(forwarded_last(String("1.1.1.1, ")) == String("1.1.1.1"))
+    assert(forwarded_last(String("")) == String())
 }
 
 fn rate_limited(seconds: i64) -> Response {
@@ -3024,7 +3131,7 @@ fn scheduled(r: Json, card: bool) -> String {
 // (Caddy says who it forwarded for) or the phones' bridge (X-Loom-Bridge).
 fn from_here(req: Request) -> bool {
     let c = req.client.copy()
-    if not (c.starts_with("127.") or c.starts_with("[::1]") or c.starts_with("::1")) { return false }
+    if not on_this_computer(c.copy()) { return false }
     for name in ["X-Forwarded-For", "Forwarded", "X-Real-IP", "Via", "X-Loom-Bridge"] {
         if req.header(String(name)) != none { return false }
     }
@@ -9042,17 +9149,18 @@ impl Instance {
         if req.method != "POST" {
             return some(http_error(404, "not_found", String("There's nothing here.")))
         }
-        let body = match parse(req.text() ?? String()) {
-            ok(j) => j,
-            err(_) => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
+        // These are the only routes left that take a JSON body, and each reads its own,
+        // after the checks that turn a request away.
+        if req.body.len() > BODY_MOST {
+            return some(http_error(413, "too_large", String("These take a megabyte of body at most, and a login needs far less.")))
         }
-        if req.path == "/api/setup" { return try i.setup(req, body) }
-        if req.path.starts_with("/api/join/") { return try i.join(req, body) }
-        if req.path.starts_with("/api/reset/") { return try i.reset(req, body) }
-        if req.path == "/api/login" { return try i.login(req, body) }
-        if req.path == "/api/link" { return some(try i.link(req, body)) }
-        if req.path == "/api/link/wait" { return some(try i.link_wait(req, body)) }
-        if req.path == "/api/link/new" { return some(try i.new_owner_code(req, body)) }
+        if req.path == "/api/setup" { return try i.setup(req) }
+        if req.path.starts_with("/api/join/") { return try i.join(req) }
+        if req.path.starts_with("/api/reset/") { return try i.reset(req) }
+        if req.path == "/api/login" { return try i.login(req) }
+        if req.path == "/api/link" { return some(try i.link(req)) }
+        if req.path == "/api/link/wait" { return some(try i.link_wait(req)) }
+        if req.path == "/api/link/new" { return some(try i.new_owner_code(req)) }
         if req.path == "/api/logout" { return try i.logout(req) }
         return some(http_error(404, "not_found", String("There's nothing here.")))
     }
@@ -9955,6 +10063,15 @@ impl Instance {
     // phones' bridge, which say so in their headers.
     fn scripts_route(i: mut Instance, req: Request) -> Response? ! Error {
         if not from_here(req) { return some(http_error(403, "not_here", String("Scripts reach the instance only from its own computer."))) }
+        // Being on the loopback isn't by itself being from this computer: a proxy on it
+        // forwards requests on its loopback too, and one that doesn't say so in a header
+        // would leave every request from out there looking like one from in here. A
+        // request that came in through this instance's own public address says which one
+        // in the Host it was sent to.
+        let host = strip_port((req.header(String("Host")) ?? String()).copy())
+        if host.len() > 0 and host != "localhost" and not on_this_computer(host.copy()) {
+            return some(http_error(403, "not_here", String("Scripts reach the instance only from its own computer.")))
+        }
         let h = req.header(String("Authorization")) ?? String()
         let token = if h.starts_with("Bearer ") { h[7..].copy() } else { String() }
         let op = req.path.trim_prefix("/api/scripts/").copy()
@@ -25643,9 +25760,13 @@ impl Instance {
 
     // POST /api/reset/<code>: a new password, from the reset link an owner or
     // admin made. It signs the person out everywhere, and in here.
-    fn reset(i: mut Instance, req: Request, body: Json) -> Response? ! Error {
-        let address = client_address(req.client.copy())
+    fn reset(i: mut Instance, req: Request) -> Response? ! Error {
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return some(rate_limited(wait)) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
+        }
         let hash = bytes.hex(sha256(req.path["/api/reset/".len()..].to_bytes()))
         let (user, expires) = try i.store.reset(hash.copy()) else {
             i.failed(address, String())
@@ -25657,6 +25778,7 @@ impl Instance {
             return some(http_error(400, "weak_password", String("A password needs at least 8 characters.")))
         }
         let who = User { id: user, username: String(), role: String() }
+        if not i.auth_free(address.copy()) { return some(rate_limited(2)) }
         i.hash_later(Auth { req: req.copy(), body: body.copy(), user: some(who), setup: false, username: String(), address: address, invite: String(), role: String(), reset: hash }, password, String())
         return none
     }
@@ -25683,9 +25805,13 @@ impl Instance {
 
     // POST /api/join/<code>: an account from an invite (docs/accounts.md, "Accounts and
     // invites"), with the username and password the person picked.
-    fn join(i: mut Instance, req: Request, body: Json) -> Response? ! Error {
-        let address = client_address(req.client.copy())
+    fn join(i: mut Instance, req: Request) -> Response? ! Error {
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return some(rate_limited(wait)) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
+        }
         let code = req.path["/api/join/".len()..].copy()
         let (id, role, uses, expires) = try i.store.invite(bytes.hex(sha256(code.to_bytes()))) else {
             // A code that isn't one counts as a wrong password does.
@@ -25705,6 +25831,7 @@ impl Instance {
         if try i.store.find_username(username.copy()) != none {
             return some(http_error(409, "username_taken", "Someone here has the username {username} already. Pick another."))
         }
+        if not i.auth_free(address.copy()) { return some(rate_limited(2)) }
         i.hash_later(Auth { req: req.copy(), body: body.copy(), user: none, setup: false, username: username, address: address, invite: id, role: role, reset: String() }, password, String())
         return none
     }
@@ -25734,12 +25861,16 @@ impl Instance {
         i.server.respond(auth.req, json_response(200, try i.new_device(user.id, auth.body.copy())))
     }
 
-    fn setup(i: mut Instance, req: Request, body: Json) -> Response? ! Error {
+    fn setup(i: mut Instance, req: Request) -> Response? ! Error {
         if try i.store.user_count() > 0 {
             return some(http_error(409, "already_set_up", String("This instance has its owner already.")))
         }
-        let address = client_address(req.client.copy())
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return some(rate_limited(wait)) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
+        }
         let code = try i.store.meta("setup_code") ?? String()
         let given = str_at(body.copy(), "code") ?? String()
         if code.len() == 0 or not compare_digest(given.to_bytes(), code.to_bytes()) {
@@ -25754,14 +25885,22 @@ impl Instance {
         if password.len() < 8 {
             return some(http_error(400, "weak_password", String("A password needs at least 8 characters.")))
         }
+        if not i.auth_free(address.copy()) { return some(rate_limited(2)) }
         i.hash_later(Auth { req: req.copy(), body: body.copy(), user: none, setup: true, username: username, address: address, invite: String(), role: String(), reset: String() }, password, String())
         return none
     }
 
-    fn login(i: mut Instance, req: Request, body: Json) -> Response? ! Error {
+    fn login(i: mut Instance, req: Request) -> Response? ! Error {
+        // The address's tries first, then the body, then the username's tries, which
+        // need the body.
+        let address = client_address(req)
+        if let wait = i.limited(address.copy(), String()) { return some(rate_limited(wait)) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return some(http_error(400, "bad_request", String("The body isn't JSON."))),
+        }
         let username = str_at(body.copy(), "username") ?? String()
         let password = str_at(body.copy(), "password") ?? String()
-        let address = client_address(req.client.copy())
         if let wait = i.limited(address.copy(), username.copy()) { return some(rate_limited(wait)) }
         // No one can sign in before there's an owner, and /api/info says so anyway.
         if try i.store.user_count() == 0 {
@@ -25779,6 +25918,7 @@ impl Instance {
                 stored = h
             }
         }
+        if not i.auth_free(address.copy()) { return some(rate_limited(2)) }
         i.hash_later(Auth { req: req.copy(), body: body.copy(), user: user, setup: false, username: username, address: address, invite: String(), role: String(), reset: String() }, password, stored)
         return none
     }
@@ -25805,9 +25945,13 @@ impl Instance {
     // (docs/accounts.md, "Connecting devices"), and gets a token of its own for the
     // same account. A wrong code counts against the address, as a wrong
     // password does.
-    fn link(i: mut Instance, req: Request, body: Json) -> Response ! Error {
-        let address = client_address(req.client.copy())
+    fn link(i: mut Instance, req: Request) -> Response ! Error {
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return rate_limited(wait) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return http_error(400, "bad_request", String("The body isn't JSON.")),
+        }
         let code = str_at(body.copy(), "code") ?? String()
         let hash = bytes.hex(sha256(addcode.normal(code.copy()).to_bytes()))
         // A link code that makes the owner, on an instance no one has set up yet.
@@ -25906,9 +26050,13 @@ impl Instance {
 
     // POST /api/link/wait: a device waiting to be added asks again with `waiting`,
     // and hears at once: still waiting, its token, or that it was turned down.
-    fn link_wait(i: mut Instance, req: Request, body: Json) -> Response ! Error {
-        let address = client_address(req.client.copy())
+    fn link_wait(i: mut Instance, req: Request) -> Response ! Error {
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return rate_limited(wait) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return http_error(400, "bad_request", String("The body isn't JSON.")),
+        }
         let secret = bytes.hex(sha256((str_at(body, "waiting") ?? String()).to_bytes()))
         var found = String()
         for (id, a) in i.link_asks {
@@ -25992,12 +26140,16 @@ impl Instance {
     // POST /api/link/new: a link code that makes the owner, for the setup code, on
     // an instance no one has set up yet. A wrong setup code counts as a wrong
     // password does.
-    fn new_owner_code(i: mut Instance, req: Request, body: Json) -> Response ! Error {
+    fn new_owner_code(i: mut Instance, req: Request) -> Response ! Error {
         if try i.store.user_count() > 0 {
             return http_error(409, "already_set_up", String("This instance has its owner already."))
         }
-        let address = client_address(req.client.copy())
+        let address = client_address(req)
         if let wait = i.limited(address.copy(), String()) { return rate_limited(wait) }
+        let body = match parse_body(req) {
+            some(j) => j,
+            none => return http_error(400, "bad_request", String("The body isn't JSON.")),
+        }
         let code = try i.store.meta("setup_code") ?? String()
         let given = str_at(body, "setup_code") ?? String()
         if code.len() == 0 or not compare_digest(given.to_bytes(), code.to_bytes()) {
@@ -26094,6 +26246,21 @@ impl Instance {
             times.push(now())
             i.failures.insert(k.copy(), times)
         }
+    }
+
+    // Whether a password check may be queued for `address`: not more than a few from one
+    // address waiting at once, and not more than one hashing thread can get through for
+    // the whole instance. A check is only counted a failure once it has come back, and
+    // taking half a second to come back, so without this every login of a flood is in
+    // the queue before the first one is refused, and each waits with its request in it.
+    // The checks waiting are the ones in `auths`, each with its address.
+    fn auth_free(i: Instance, address: String) -> bool {
+        if i.auths.len() >= AUTH_QUEUED_MOST { return false }
+        var mine: usize = 0
+        for (_, a) in i.auths {
+            if a.address == address { mine += 1 }
+        }
+        return mine < AUTH_AT_A_MOST
     }
 
     fn bearer(i: Instance, req: Request) -> Device? ! Error {

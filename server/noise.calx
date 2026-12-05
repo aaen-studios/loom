@@ -52,6 +52,7 @@ struct Peer {
     joiner: Joiner
     inner: WebSocket?          // its /ws on loopback, from its first frame
     calls: List<Call>
+    from: String               // the phone's address, which the instance counts its tries by
 }
 
 struct Bridge {
@@ -114,7 +115,7 @@ impl Task for Bridge {
                 some(Request(req)) => {
                     if req.path == noise.PATH and req.method == "GET" {
                         match server.upgrade(req.copy()) {
-                            ok(s) => peers.insert(s.id(), Peer { socket: s, hs: some(noise.responder(b.key.copy())), t: none, joiner: Joiner.new(), inner: none, calls: List<Call>() }),
+                            ok(s) => peers.insert(s.id(), Peer { socket: s, hs: some(noise.responder(b.key.copy())), t: none, joiner: Joiner.new(), inner: none, calls: List<Call>(), from: req.client.copy() }),
                             err(e) => eprintln("loom: {noise.PATH} from {req.client}: {e}"),
                         }
                     } else {
@@ -193,6 +194,18 @@ fn took(server: Server, p: mut Peer, m: List<u8>, instance: u16, w: Waker) -> St
     }
 }
 
+// A header only the bridge sets on what it forwards, whatever a phone sent.
+fn bridge_says(name: String) -> bool {
+    let n = name.to_lower_root()
+    return n == "x-loom-bridge" or n == "x-forwarded-for" or n == "x-real-ip" or n == "forwarded" or n == "via"
+}
+
+@test
+fn a_phone_cant_say_where_it_is_from() {
+    assert(bridge_says(String("X-Forwarded-For")) and bridge_says(String("x-real-ip")) and bridge_says(String("X-Loom-Bridge")))
+    assert(not bridge_says(String("Authorization")) and not bridge_says(String("Content-Type")))
+}
+
 // A whole message from the phone.
 fn handle(server: Server, p: mut Peer, message: List<u8>, instance: u16, w: Waker) -> String? {
     if message.len() == 0 { return some(String("an empty message")) }
@@ -221,15 +234,17 @@ fn handle(server: Server, p: mut Peer, message: List<u8>, instance: u16, w: Wake
         var headers = List<Header>()
         if let Json.Object(fields) = at(head, "headers") {
             for (name, value) in fields {
-                // X-Loom-Bridge is the bridge's alone to say.
+                // X-Loom-Bridge is the bridge's alone to say, and so is where the request
+                // came from: the instance counts wrong passwords by it.
                 if let Json.Str(v) = value {
-                    if name.to_lower_root() != "x-loom-bridge" { headers.push(Header { name: name.copy(), value: v.copy() }) }
+                    if not bridge_says(name.copy()) { headers.push(Header { name: name.copy(), value: v.copy() }) }
                 }
             }
         }
         // The instance hears it came through here, from a phone, not from its own
         // computer: so a script token is no use through it.
         headers.push(Header { name: String("X-Loom-Bridge"), value: String("noise") })
+        if p.from.len() > 0 { headers.push(Header { name: String("X-Forwarded-For"), value: p.from.copy() }) }
         let url = "http://127.0.0.1:{instance}{path}"
         let req = if method == "POST" { post(url, headers, body, CALL_MS, CALL_LIMIT) } else { get(url, headers, CALL_MS, CALL_LIMIT) }
         req.wake_on(w)
