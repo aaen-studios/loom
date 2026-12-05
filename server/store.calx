@@ -864,9 +864,10 @@ impl Store {
 
     // The next id of a kind: "u" gives u_1, u_2, ...
     pub fn new_id(self, kind: str) -> String ! Error {
-        _ = try self.db.execute(String("INSERT INTO ids (kind, next) VALUES (?, 1) ON CONFLICT (kind) DO UPDATE SET next = next + 1"), [t(String(kind))])
-        let row = try self.db.query_one(String("SELECT next FROM ids WHERE kind = ?"), [t(String(kind))])
-        let n = int((row ?? List<Value>())[0].copy())
+        // One statement, so two connections (the instance and `loom` on the same data
+        // folder) never both read the number one of them counted up.
+        let row = try self.db.query_one(String("INSERT INTO ids (kind, next) VALUES (?, 1) ON CONFLICT (kind) DO UPDATE SET next = next + 1 RETURNING next"), [t(String(kind))]) else fail "no id came back for {kind}"
+        let n = int(row[0].copy())
         return "{kind}_{n}"
     }
 
@@ -1688,7 +1689,7 @@ impl Store {
     pub fn put_agent(self, user: String, agent: Json, by: String) ! Error {
         let id = (agent.get(String("id")) ?? Json.Null).as_str() ?? String()
         let revision = (agent.get(String("revision")) ?? Json.Null).as_i64() ?? 0
-        _ = try self.db.execute(String("INSERT INTO agents (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json"), [t(id.copy()), t(user.copy()), t("{agent}")])
+        _ = try self.db.execute(String("INSERT INTO agents (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE agents.user = excluded.user"), [t(id.copy()), t(user.copy()), t("{agent}")])
         _ = try self.db.execute(String("INSERT INTO agent_revisions (agent, user, revision, json, by, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (agent, revision) DO UPDATE SET json = excluded.json, by = excluded.by, at = excluded.at"), [t(id), t(user), Value.Int(revision), t("{agent}"), t(by), Value.Int(now())])
     }
 
@@ -2341,7 +2342,7 @@ impl Store {
 
     // Keeps a task as it is now: its `id`, `agent`, `conversation` and `status`, and the rest.
     pub fn put_task(self, user: String, task: Json) ! Error {
-        _ = try self.db.execute(String("INSERT INTO tasks (id, user, agent, conversation, status, json, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status, json = excluded.json"), [t(field(task.copy(), "id")), t(user), t(field(task.copy(), "agent")), t(field(task.copy(), "conversation")), t(field(task.copy(), "status")), t("{task}"), Value.Int(now())])
+        _ = try self.db.execute(String("INSERT INTO tasks (id, user, agent, conversation, status, json, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status, json = excluded.json WHERE tasks.user = excluded.user"), [t(field(task.copy(), "id")), t(user), t(field(task.copy(), "agent")), t(field(task.copy(), "conversation")), t(field(task.copy(), "status")), t("{task}"), Value.Int(now())])
     }
 
     pub fn task(self, user: String, id: String) -> Json? ! Error {
@@ -2444,7 +2445,7 @@ impl Store {
         }
         let edge = try self.db.query_one(String(if first { "SELECT COALESCE(MIN(pos), 0) - 1 FROM queue WHERE user = ? AND conversation = ?" } else { "SELECT COALESCE(MAX(pos), 0) + 1 FROM queue WHERE user = ? AND conversation = ?" }), [t(user.copy()), t(conversation.copy())])
         let pos = if let r = edge { int(r[0].copy()) } else { 0 }
-        _ = try self.db.execute(String("INSERT INTO queue (id, user, conversation, pos, json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET pos = excluded.pos, json = excluded.json"), [t(id), t(user), t(conversation), Value.Int(pos), t("{item}")])
+        _ = try self.db.execute(String("INSERT INTO queue (id, user, conversation, pos, json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET pos = excluded.pos, json = excluded.json WHERE queue.user = excluded.user"), [t(id), t(user), t(conversation), Value.Int(pos), t("{item}")])
     }
 
     // One queued item, and the conversation it waits in.
@@ -2483,7 +2484,9 @@ impl Store {
         let id = (message.get(String("id")) ?? Json.Null).as_str() ?? String()
         let conversation = (message.get(String("conversation")) ?? Json.Null).as_str() ?? String()
         let at = (message.get(String("at")) ?? Json.Null).as_i64() ?? now()
-        _ = try self.db.execute(String("INSERT INTO messages (id, user, conversation, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json"), [t(id), t(user.copy()), t(conversation), t("{message}"), Value.Int(at)])
+        // A message with someone else's id changes nothing, and isn't found in a search.
+        let kept = try self.db.execute(String("INSERT INTO messages (id, user, conversation, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE messages.user = excluded.user"), [t(id), t(user.copy()), t(conversation), t("{message}"), Value.Int(at)])
+        if kept == 0 { return }
         try self.index_message(user, message)
     }
 
@@ -3170,7 +3173,7 @@ impl Store {
         let agent = str_at(rule.copy(), "agent") ?? String()
         let at = int_at(rule.copy(), "at") ?? now()
         let stored = without(without(without(rule, "id"), "agent"), "at")
-        _ = try self.db.execute(String("INSERT INTO rules (id, user, agent, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET agent = excluded.agent, json = excluded.json"), [t(id), t(user), t(agent), t("{stored}"), Value.Int(at)])
+        _ = try self.db.execute(String("INSERT INTO rules (id, user, agent, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET agent = excluded.agent, json = excluded.json WHERE rules.user = excluded.user"), [t(id), t(user), t(agent), t("{stored}"), Value.Int(at)])
     }
 
     // Removes one of the person's rules. Gives whether there was one.
@@ -3205,7 +3208,7 @@ impl Store {
     pub fn put_routine(self, user: String, routine: Json) ! Error {
         let id = (routine.get(String("id")) ?? Json.Null).as_str() ?? String()
         let next = (routine.get(String("next")) ?? Json.Null).as_i64() ?? 0
-        _ = try self.db.execute(String("INSERT INTO routines (id, user, json, next) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json, next = excluded.next"), [t(id), t(user), t("{self.sealed_routine(routine.copy())}"), Value.Int(next)])
+        _ = try self.db.execute(String("INSERT INTO routines (id, user, json, next) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json, next = excluded.next WHERE routines.user = excluded.user"), [t(id), t(user), t("{self.sealed_routine(routine.copy())}"), Value.Int(next)])
     }
 
     pub fn routine(self, user: String, id: String) -> Json? ! Error {
@@ -3300,7 +3303,7 @@ impl Store {
     pub fn put_routine_run(self, user: String, routine: String, run: Json) ! Error {
         let id = (run.get(String("run")) ?? Json.Null).as_str() ?? String()
         let at = (run.get(String("at")) ?? Json.Null).as_i64() ?? now()
-        _ = try self.db.execute(String("INSERT INTO routine_runs (id, user, routine, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json"), [t(id), t(user.copy()), t(routine.copy()), t("{run}"), Value.Int(at)])
+        _ = try self.db.execute(String("INSERT INTO routine_runs (id, user, routine, json, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE routine_runs.user = excluded.user"), [t(id), t(user.copy()), t(routine.copy()), t("{run}"), Value.Int(at)])
         _ = try self.db.execute(String("DELETE FROM routine_runs WHERE user = ?1 AND routine = ?2 AND id NOT IN (SELECT id FROM routine_runs WHERE user = ?1 AND routine = ?2 ORDER BY at DESC, rowid DESC LIMIT ?3)"), [t(user), t(routine), Value.Int(ROUTINE_RUNS_KEPT)])
     }
 
@@ -3383,7 +3386,7 @@ impl Store {
 
     // Keeps a running flow, as flows.kept gives it, across a restart.
     pub fn keep_flow(self, id: String, user: String, flow: Json) ! Error {
-        _ = try self.db.execute(String("INSERT INTO flows (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json"), [t(id), t(user), t("{flow}")])
+        _ = try self.db.execute(String("INSERT INTO flows (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE flows.user = excluded.user"), [t(id), t(user), t("{flow}")])
     }
 
     // A flow that finished, and isn't kept any more.
@@ -3423,7 +3426,7 @@ impl Store {
     // Adds or replaces one of `user`'s watches, as JSON with its `id`.
     pub fn put_watch(self, user: String, watch: Json) ! Error {
         let id = (watch.get(String("id")) ?? Json.Null).as_str() ?? String()
-        _ = try self.db.execute(String("INSERT INTO watches (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json"), [t(id), t(user), t("{watch}")])
+        _ = try self.db.execute(String("INSERT INTO watches (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE watches.user = excluded.user"), [t(id), t(user), t("{watch}")])
     }
 
     pub fn watch(self, user: String, id: String) -> Json? ! Error {
@@ -4681,6 +4684,18 @@ fn ids_count_per_kind() {
     assert(s.new_id("u")! == "u_1")
     assert(s.new_id("u")! == "u_2")
     assert(s.new_id("d")! == "d_1")
+}
+
+@test
+fn a_row_with_someone_else_s_id_is_left_as_it_is() {
+    let s = test_store()
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let b = s.add_user(String("b"), String("password2"), "member")!
+    s.put_message(a.id.copy(), Obj.new().s("id", String("msg_1")).s("conversation", String("c_1")).s("text", String("a's own")).done())!
+    s.put_message(b.id.copy(), Obj.new().s("id", String("msg_1")).s("conversation", String("c_2")).s("text", String("b's")).done())!
+    let kept = s.message(a.id.copy(), String("msg_1"))! ?? Json.Null
+    assert(str_at(kept, "text") == some(String("a's own")))
+    assert(s.message(b.id.copy(), String("msg_1"))! == none)
 }
 
 @test
