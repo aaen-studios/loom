@@ -246,6 +246,14 @@ fn run(i: Instance, fake: String) ! Error {
     let after_no = try app.cmd("q_l3", "secret.list", Obj.new().done())
     try see(not "{after_no}".contains("MAIL_PASSWORD"), "with no secret kept", "{after_no}")
 
+    // --- A call that names one they don't keep asks for it, and goes on (server/access.calx) ---
+    try send(app, conversation.copy(), "m_15b", run_with(printing("SHOP_KEY"), "SHOP_KEY", "SHOP_KEY"))
+    let not_kept = try card_of(mut app, "secret_new")
+    try see(str_at(not_kept.copy(), "name") == some(String("SHOP_KEY")) and "{at(not_kept.copy(), "offers")}".contains(#""as":"SHOP_KEY","words":"In commands""#), "a call with a secret they don't keep puts ask_secret's card in the reply, for that name and where it's used", "{not_kept}")
+    _ = try app.cmd("q_a3", "secret.answer", Obj.new().s("call", str_at(not_kept, "call") ?? String()).s("name", String("SHOP_KEY")).s("kind", String("key")).s("value", String(ACTA)).i("use", 0).done())
+    let went_on = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(went_on.starts_with("run_with_secrets: ") and went_on.contains("token=•••••") and clean(went_on.copy()), "and once it's saved the call runs, without asking again", went_on.copy())
+
     // --- Exports and imports leave values out unless asked ---
     let plain = try app.cmd("q_e1", "secret.export", Obj.new().done())
     try see("{plain}".contains("FIKEN_TOKEN") and "{plain}".contains(USERNAME) and not "{plain}".contains(TOKEN) and not "{plain}".contains(ACTA), "an export leaves the values out", "{plain}")

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+pub mod access_card;
 pub mod acta;
 pub mod attached;
 pub mod bug_card;
@@ -2988,6 +2989,9 @@ pub enum CardBody {
     VoiceSetup(Box<voice::Card>),
     /// A turn that failed (loom's own card, at the end of its reply; `model/run_failed.rs`).
     RunFailed(Box<run_failed::Failed>),
+    /// One of a device's tools that's off, which the agent's call waits on (loom's own
+    /// card; `model/access_card.rs`).
+    Access(Box<access_card::Access>),
     /// A routine an agent made or changed (loom's own card; `model/routine_card.rs`).
     Routine(Box<routine_card::Card>),
     /// A package an agent's install_component asks the person to install, and one its
@@ -3203,6 +3207,7 @@ impl Card {
             "routine" => routine_card::body_of(v),
             "model_fallback" => model_fallback::body_of(v),
             "run_failed" => run_failed::body_of(v),
+            "access" => access_card::body_of(v),
             "member_backup" => member_backup::body_of(v),
             "draft" => draft_card::body_of(v),
             "loom_bug" => bug_card::body_of(v),
@@ -4162,8 +4167,8 @@ impl Message {
 
     /// Whether one of its cards waits for the person, so its thread moves: choices, or a
     /// form not sent, while it takes answers (`takes_answers`), a sign-in not done while
-    /// the chat hasn't gone on, or an MCP server an agent proposed that's asking, being
-    /// added or wants a sign-in.
+    /// the chat hasn't gone on, an access card that's asking, or an MCP server an agent
+    /// proposed that's asking, being added or wants a sign-in.
     pub fn card_waits(&self, newest: bool) -> bool {
         // A T3 thread still going: its strand moves and its time counts.
         self.threads.iter().any(t3::ThreadCard::moving)
@@ -4179,6 +4184,7 @@ impl Message {
                     }
                     Some(CardBody::SignIn { signed, passed, .. }) => signed.is_none() && !passed,
                     Some(CardBody::VoiceSetup(c)) => c.asking,
+                    Some(CardBody::Access(a)) => a.live(),
                     Some(CardBody::ShopInstall(c)) => {
                         matches!(c.state.as_str(), "asking" | "installing")
                     }
@@ -7942,6 +7948,8 @@ pub struct Model {
     fallback_ui: model_fallback::Pending,
     /// Try again and Details, on failed replies' cards (`model/run_failed.rs`).
     failed_ui: run_failed::Pending,
+    /// Answers on access cards (`model/access_card.rs`).
+    access_ui: access_card::Pending,
     /// Move back, on the cards of group chat members on their backup
     /// (`model/member_backup.rs`).
     member_ui: member_backup::Pending,
@@ -10432,6 +10440,10 @@ impl Model {
         if self.take_retry_answer(&id, f) {
             return;
         }
+        // Allow, Ask each time or Not now, on an access card (src/model/access_card.rs).
+        if self.take_access_answer(&id, f) {
+            return;
+        }
         // Move back, on a group chat member's backup card (src/model/member_backup.rs).
         if self.take_member_back_answer(&id, f) {
             return;
@@ -11971,6 +11983,8 @@ impl Model {
         self.place_updating(&mut out);
         // An ask card, in a finished reply or one still being written.
         self.vault_cards(&mut out);
+        // An access card, which its reply waits on as it's written.
+        self.access_cards(&mut out);
         // A sign-in card says Signed in once the person has, and only waits quietly once
         // the chat has gone on past its reply; a choices card shows the answer it keeps,
         // one on its way, or, from an instance before cards kept them, the message

@@ -507,6 +507,9 @@ struct Card: Equatable, Sendable {
     /// For `secret_new` (Vault.swift): what an agent asks to be kept, and where it would
     /// use it; `call`, `agent`, `state`, `sending` and `error` are its Save's.
     var ask: SecretAsk?
+    /// For `access` (Access.swift): what a tool of loom's lacks, and the device that
+    /// answers it; `call`, `agent`, `actions`, `state`, `sending` and `error` are its answer's.
+    var access: AccessAsk?
     /// For a form: its fields, the reply it's in (for Send), what's picked on each
     /// choice and toggle so far, and the answers, by label, once they're sent. `sending`
     /// and `error` say while they're on their way, and what the instance said to them.
@@ -544,7 +547,8 @@ struct Card: Equatable, Sendable {
 
     init?(_ c: JSON) {
         type = c["type"].text
-        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish", "loom_bug"].contains(type) else { return nil }
+        guard ["choices", "form", "checklist", "table", "progress", "facts", "sign_in", "mcp_add", "secret_ask", "secret_new", "routine_off", "model_fallback", "member_backup", "draft", "spool_connect", "voice_setup", "run_failed", "routine", "shop_install", "shop_publish", "loom_bug", "access"].contains(type) else { return nil }
+        access = type == "access" ? AccessAsk(c) : nil
         draft = type == "draft" ? Draft(c) : nil
         bug = type == "loom_bug" ? LoomBug(c) : nil
         routineCard = type == "routine" ? RoutineCard(c) : nil
@@ -2304,6 +2308,10 @@ final class Model {
     /// the instance said to ones it refused (RunFailed.swift).
     var retrySending: Set<String> = []
     var retryErrors: [String: String] = [:]
+    /// Answers on access cards on their way, by call, and what the instance said to ones it
+    /// refused (Access.swift).
+    var accessSending: Set<String> = []
+    var accessErrors: [String: String] = [:]
     /// Move back, on the cards of group chat members on their backup: the ones on their
     /// way, by card, and what the instance said to ones it refused (MemberBackup.swift).
     var memberBackSending: Set<String> = []
@@ -2611,6 +2619,13 @@ final class Model {
                     c.message = out[i].id
                     c.sending = retrySending.contains(out[i].id)
                     c.error = retryErrors[out[i].id] ?? ""
+                }
+                if c.type == "access" {
+                    c.sending = accessSending.contains(c.call)
+                    c.error = accessErrors[c.call] ?? ""
+                    // Only the device the tool is on says yes.
+                    let on = c.access?.device ?? ""
+                    c.access?.here = !on.isEmpty && on == me?.device
                 }
                 if c.type == "routine_off" {
                     c.sending = routineOnSending.contains(c.routine)
@@ -3231,6 +3246,9 @@ final class Model {
         case let id where id.hasPrefix(runRetryAnswer):
             // Try again, on a failed reply's card (RunFailed.swift).
             takeRetryAnswer(id, error: error)
+        case let id where id.hasPrefix(accessAnswer):
+            // Allow, Ask each time or Not now, on an access card (Access.swift).
+            takeAccessAnswer(id, error: error)
         case let id where id.hasPrefix(memberBackAnswer):
             // Move back, on a group chat member's backup card (MemberBackup.swift).
             takeMemberBackAnswer(id, error: error)

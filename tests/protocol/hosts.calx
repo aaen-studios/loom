@@ -158,8 +158,19 @@ fn run(i: Instance, pc: mut Core) ! Error {
 
     pc.send(Obj.new().s("t", String("host.set")).s("name", String("vps")).s("mode", String("off")).done())
     _ = try pc.until("core.device", "", "")
+    // One that's off shows a card that turns its commands on, answered on the PC
+    // that reaches it (docs/agents-that-do-things.md, "Access on a card").
     try post(app, conversation.copy(), "m_5", on_host("vps", "run_command", "uptime"))
-    try check((try reply_in(mut app, conversation.copy())).contains("Commands are off on vps"), "and one that's off refuses")
+    let card = at(try app.until("card", ""), "card")
+    try check(str_at(card.copy(), "type") == some(String("access")) and str_at(card.copy(), "title") == some(String("Let Main run commands on vps")) and str_at(card.copy(), "host") == some(String("vps")) and (str_at(card.copy(), "note") ?? String()).contains("any command"), "and one that's off puts a card in the reply to turn its commands on")
+    let args = Obj.new().s("call", str_at(card.copy(), "call") ?? String()).s("answer", String("ask")).s("device", str_at(card.copy(), "device") ?? String()).s("tool", str_at(card, "tool") ?? String()).s("host", String("vps")).done()
+    pc.send(Obj.new().s("t", String("cmd")).s("id", String("q_4")).s("name", String("access.answer")).j("args", args).done())
+    let asking = try pc.until("core.device", "", "")
+    try check("{at(asking, "hosts")}".contains(#""name":"vps""#) and "{at(asking, "hosts")}".contains(#""mode":"ask""#), "Ask each time on the PC sets the host to ask each time")
+    let asked_there = try pc.until("event", "kind", "approval.needed")
+    try check(str_at(asked_there.copy(), "title") == some(String("Run on vps: uptime")), "and the command then asks there, with what it runs")
+    pc.send(Obj.new().s("t", String("approve")).s("call", str_at(asked_there, "call") ?? String()).b("allow", true).done())
+    try check(try reply_in(mut app, conversation.copy()) == "use_device: root@vps ran: uptime\nExit status 0.", "and a yes there runs it through ssh")
 
     pc.send(Obj.new().s("t", String("host.remove")).s("name", String("box")).done())
     _ = try pc.until("core.device", "", "")

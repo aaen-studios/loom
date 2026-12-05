@@ -43,6 +43,8 @@ use settings::{settings_found, settings_groups, system_dark};
 #[path = "rules.rs"]
 mod rules;
 
+#[path = "access_card_view.rs"]
+mod access_card_view;
 #[path = "acta_ui.rs"]
 mod acta_ui;
 #[path = "apps_ui.rs"]
@@ -26404,6 +26406,7 @@ fn card_view(
         CardBody::LoomBug(_) => bug_view::card(p, card, key, scale, this),
         CardBody::VoiceSetup(c) => voice_ui::setup_card(p, c, key, tint, scale, secrets, this),
         CardBody::RunFailed(f) => run_failed_view::card(p, &card.title, f, scale, this),
+        CardBody::Access(a) => access_card_view::card(p, &card.title, a, tint, scale, this),
         CardBody::Routine(c) => routine_card_view::card(p, card, c, key, tint, scale, this),
         _ => shown_card(p, card, tint, scale),
     }
@@ -28290,6 +28293,7 @@ fn shown_card(p: Palette, card: &model::Card, tint: Hsla, scale: f32) -> Div {
         | CardBody::SpoolConnect { .. }
         | CardBody::VoiceSetup(_)
         | CardBody::RunFailed(_)
+        | CardBody::Access(_)
         | CardBody::Routine(_)
         | CardBody::ShopInstall(_)
         | CardBody::ShopPublish(_)

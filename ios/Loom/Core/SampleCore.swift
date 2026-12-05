@@ -88,6 +88,13 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
+        // `-access` adds a turn of the Builder's whose tool on the Desk PC is off, with loom's
+        // access card, as the phone sees it; `-access here` one for this iPhone's own tool,
+        // which answers it here; and `-access allowed`, `ask`, `declined` or `closed` the
+        // Desk PC's card answered, for screenshots of the card (Access.swift).
+        if let i = args.firstIndex(of: "-access") {
+            messages["c_1", default: []] += Sample.accessTurn(i + 1 < args.count && !args[i + 1].hasPrefix("-") ? args[i + 1] : "")
+        }
         // `-tables` adds turns of the Builder's with tables, a task list, strikethrough and a
         // footnote, the first long enough to be cut, for screenshots of them (LOO-583).
         // `-tables live` has the wide one come a moment after the chat opens, as a reply
@@ -424,6 +431,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 later(0.3) { [self] in
                     tell(["t": "result", "id": f["id"], "ok": true, "value": ["link": ["title": "Watering schedule for balcony tomatoes", "site": JSON(siteOf(url)), "image": "sample-dusk"]]])
                 }
+            case "access.answer":
+                answerAccess(f)
             case "message.pin":
                 pin(f)
             case "messages.pinned":
@@ -729,6 +738,39 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    /// An answer on an access card (`access.answer`), as the instance gives it: Not now
+    /// declines it, and a yes from the device the tool is on allows it, each told as
+    /// message.updated; a yes from any other device is refused.
+    private func answerAccess(_ f: JSON) {
+        let call = f["args"]["call"].text
+        let answer = f["args"]["answer"].text
+        func refuse(_ code: String, _ message: String) {
+            tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": JSON(code), "message": JSON(message)]])
+        }
+        for (c, list) in messages {
+            for (i, m) in list.enumerated() {
+                guard case .object(var o) = m, case .array(var blocks) = m["blocks"],
+                      let k = blocks.firstIndex(where: { $0["card"]["type"].text == "access" && $0["card"]["call"].text == call }),
+                      case .object(var b) = blocks[k], case .object(var card) = b["card"] else { continue }
+                guard card["state"]?.text == "asking" else { return refuse("not_found", "That card isn't asking any more.") }
+                if answer != "not_now" && card["device"]?.text != "d_4" {
+                    return refuse("forbidden", "Only \(card["device_name"]?.text ?? "") can turn this on: answer it there.")
+                }
+                card["state"] = answer == "not_now" ? "declined" : answer == "ask" ? "ask" : "allowed"
+                card["actions"] = []
+                b["card"] = .object(card)
+                blocks[k] = .object(b)
+                o["blocks"] = .array(blocks)
+                messages[c]![i] = .object(o)
+                seq += 1
+                tell(["t": "event", "kind": "message.updated", "seq": JSON(seq), "at": JSON(Sample.now()), "conversation": JSON(c), "message": .object(o)])
+                tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
+                return
+            }
+        }
+        refuse("not_found", "That card isn't asking any more.")
     }
 
     /// A routine turned on (`routine.put` with `on`), as the instance does: the card it
@@ -1517,6 +1559,35 @@ enum Sample {
                                               "program": "claude", "program_name": "Claude Code", "actions": ["retry", "sign_in", "switch"],
                                               "answering": "msg_failed_ask", "state": "failed"]]]],
     ]
+
+    /// `-access`' turn: the Builder asked to open a file on the Desk PC, where `open` is off,
+    /// and loom's access card in its reply. With `here`, it reads this iPhone's clipboard
+    /// instead, which the phone answers itself; with a state (`allowed`, `ask`, `declined`
+    /// or `closed`), the Desk PC's card answered so (Access.swift).
+    static func accessTurn(_ mode: String) -> [JSON] {
+        let here = mode == "here"
+        let state = ["allowed", "ask", "declined", "closed"].contains(mode) ? mode : "asking"
+        var card: [String: JSON] = ["id": "access_tc_80", "type": "access", "kind": "device", "call": "tc_80", "agent": "a_1", "host": "", "note": "", "state": JSON(state)]
+        card["actions"] = state == "asking" ? JSON(["allow", "ask", "not_now"]) : JSON([String]())
+        if here {
+            card["title"] = "Let Builder read the clipboard on iPhone"
+            card["device"] = "d_4"
+            card["device_name"] = "iPhone"
+            card["tool"] = "read_clipboard"
+        } else {
+            card["title"] = "Let Builder open things on Desk PC"
+            card["device"] = "d_1"
+            card["device_name"] = "Desk PC"
+            card["tool"] = "open"
+        }
+        var blocks: [JSON] = [["kind": "text", "text": JSON(here ? "I'll read what you copied." : "I'll open them on your Desk PC.")], ["kind": "card", "card": .object(card)]]
+        if state == "allowed" { blocks.append(["kind": "text", "text": "They're open on your Desk PC now.", "answer": true]) }
+        return [
+            ["id": "msg_access_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187210000,
+             "blocks": [["kind": "text", "text": here ? "What did I just copy?" : "Open the 0.3 release notes on my PC"]]],
+            ["id": "msg_access", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_access", "at": 1795187215000, "blocks": .array(blocks)],
+        ]
+    }
 
     /// `-tables`' turns: a long reply with a table, task boxes, strikethrough and a
     /// footnote, cut with Show more, then a wide table that scrolls sideways.

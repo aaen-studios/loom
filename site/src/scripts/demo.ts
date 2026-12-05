@@ -873,6 +873,41 @@ export function play(app: HTMLElement) {
 	};
 	spoolBtn?.addEventListener('click', () => connectSpool(false));
 
+	// Loom's access card in Moss's reply, which its fourth step's call waits on (protocol.md,
+	// "Access on a card"). Allow, pressed a moment after it comes or by the visitor, lets the call
+	// go on; it and Ask each time leave one quiet line, and Not now leaves its own and refuses the
+	// call (app.rs, card_done).
+	const access = app.querySelector<HTMLElement>('[data-access-card]');
+	const ANSWERS: Record<string, [string, boolean]> = {
+		allow: ['Allowed', true],
+		ask: ['Asks each time', true],
+		not_now: ['Not now', false],
+	};
+	/** The scene waiting on the card, told when it's answered. */
+	let accessAnswered: (() => void) | null = null;
+	const answerAccess = (answer: string) => {
+		const said = ANSWERS[answer];
+		if (!access || !said || access.dataset.answered) return;
+		const [how, yes] = said;
+		access.dataset.answered = answer;
+		access.classList.toggle('no', !yes);
+		access.querySelector<HTMLElement>('.access-open')!.hidden = true;
+		access.querySelector<HTMLElement>('.access-line')!.hidden = false;
+		access.querySelector('[data-access-how]')!.textContent = how;
+		// Not now refuses the call, so its step didn't run.
+		if (!yes) {
+			for (const ok of access.closest('.body')?.querySelectorAll<HTMLElement>('.step[data-asks] .step-ok') ?? []) {
+				ok.textContent = '✕';
+				ok.classList.add('failed');
+			}
+		}
+		accessAnswered?.();
+	};
+	access?.addEventListener('click', (e) => {
+		const b = (e.target as Element).closest<HTMLElement>('[data-answer]');
+		if (b) answerAccess(b.dataset.answer ?? '');
+	});
+
 	// The chat's pins (docs/chat.md, "Pinned messages"): the header's pin opens them in a popover under
 	// it, the newest first, each drawn as the chat draws its message under who said it and when,
 	// cut at about four lines with Show more. Jump goes to the message and lights it, Copy copies
@@ -1356,6 +1391,10 @@ export function play(app: HTMLElement) {
 			stepsAt(s.steps);
 			s.reply.querySelector<HTMLElement>('.said')!.hidden = false;
 		}
+		if (access && s.reply.contains(access)) {
+			access.hidden = false;
+			answerAccess('allow');
+		}
 		if (s.t3) {
 			s.t3.hidden = false;
 			t3(s.t3, T3_STEPS.length);
@@ -1415,6 +1454,13 @@ export function play(app: HTMLElement) {
 			for (const [i, step] of all.entries()) {
 				stepsAt(s.steps, i + 1);
 				work('tool', step.dataset.doing!);
+				// Its call waits on loom's card for the access it lacks, allowed a moment later.
+				if (step.dataset.asks && access && s.reply.contains(access)) {
+					access.hidden = false;
+					await Promise.race([wait(1400, id), new Promise<void>((done) => (accessAnswered = done))]);
+					accessAnswered = null;
+					answerAccess('allow');
+				}
 				await wait(1600, id);
 				// Thinking about what it gave, before the next.
 				if (step.dataset.thought) {
@@ -1468,6 +1514,7 @@ export function play(app: HTMLElement) {
 			s.words.clear();
 			if (s.t3) s.t3.hidden = true;
 		}
+		if (access) access.hidden = true;
 		drawPins();
 		try {
 			for (const [i, s] of scenes.entries()) {
@@ -1495,8 +1542,9 @@ export function play(app: HTMLElement) {
 	}
 	app.addEventListener(
 		'pointerdown',
-		() => {
-			if (playing) still();
+		(e) => {
+			// The visitor answering the access card the scene waits on answers it, and the scene goes on.
+			if (playing && !(e.target as Element).closest('[data-access-card] [data-answer]')) still();
 		},
 		{ capture: true },
 	);

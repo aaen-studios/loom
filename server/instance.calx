@@ -40,6 +40,7 @@ import server.browser
 import server.brief
 import server.calx_kit
 import server.fill as context_fill
+import server.access as access_card
 import server.cards
 import server.names as ask_ids
 import server.drafts
@@ -352,6 +353,7 @@ struct ComposioAsk {
 
 // What a turn spool_connect's card wakes its agent for says it comes from.
 const SPOOL_WOKEN_FROM: str = "the card you put in this chat with spool_connect, once its connect was done or failed; your person isn't writing this"
+const SIGN_IN_WOKEN_FROM: str = "the Sign in card loom put in this chat when a server of yours needed your person to sign in, once they did; your person isn't writing this"
 
 // What a turn voice_setup's card wakes its agent for says it comes from.
 const VOICE_WOKEN_FROM: str = "the card you put in this chat with voice_setup, once your person added their key on it; your person isn't writing this"
@@ -1030,6 +1032,7 @@ pub struct Instance {
     composio_asks: Map<String, ComposioAsk>
     composio_apps: Map<String, Json>    // "USER/SERVER" -> its Composio apps as Spools' pane last heard them
     signed_waits: Map<String, SignedWait>    // user/server -> the mcp.signed_in waiting on its test
+    sign_in_waits: Map<String, List<Json>>    // user/server -> each agent and chat whose reply showed a Sign in card for it, woken once the person signs in (server/access.calx)
     mcp_registry_at: String    // the MCP Registry's address
     pool_to: Sender<pools.Job>    // the thread that reads usage pools
     pool_done: Receiver<pools.Done>
@@ -1122,6 +1125,7 @@ pub struct Instance {
     fills: Map<String, Fill>    // browser_fill_secret calls on their browser
     secret_runs: Map<String, SecretRun>    // run_with_secrets and fetch_with_secrets, while each runs, by its run
     secret_news: Map<String, Json>    // ask_secret cards waiting on the person, by call: user, agent, run and card
+    access_asks: Map<String, Json>    // access cards waiting on the person, by call: user, agent, run, the tool and its arguments, what it lacks, and the card (server/access.calx)
     computer_asks: Map<String, Json>    // computer_ask_secret cards waiting on the person, by agent ("{user}/{agent}"): call, run, why, site, fields, submit and card
     open_forms: Map<String, List<String>>    // each person's secret values in every form they show in, for the backstop that hides them in all an agent is given
     page_shots: Map<String, PageShot>    // html_render pictures being taken, by the browser call that takes each
@@ -2829,6 +2833,27 @@ fn rule_refusal(rule: str, text: String) -> Json {
     return merge(tool_error(text), Obj.new().s("loom_rule", String(rule)).done())
 }
 
+// What a call to one of the person's devices asks it, word for word, which a
+// yes given on that device signs: the call, the device (and the host it
+// reaches, for one of theirs), the tool, its arguments, the agent and when.
+fn device_request(call: String, device: String, host: String, tool: String, args: Json, agent: String) -> String {
+    var asked = Obj.new().s("call", call).s("device", device)
+    if host.len() > 0 { asked = asked.s("host", host) }
+    return "{asked.s("tool", tool).j("args", args.copy()).s("agent", agent).i("at", now()).done()}"
+}
+
+// A device call's kind, as ACP names a tool's, and its title, which its
+// question, its step and the activity log show.
+fn device_title(tool: String, device_name: String, args: Json) -> (String, String) {
+    let what = str_at(args.copy(), "command") ?? str_at(args.copy(), "path") ?? str_at(args.copy(), "target") ?? cut_short(str_at(args, "text") ?? String(), 80)
+    if tool == "run_command" { return (String("execute"), "Run on {device_name}: {what}") }
+    if tool == "open" { return (String("other"), "Open on {device_name}: {what}") }
+    if tool == "screenshot" { return (String("read"), "Screenshot on {device_name}") }
+    if tool == "read_clipboard" { return (String("read"), "Read the clipboard on {device_name}") }
+    if tool == "write_clipboard" { return (String("edit"), "Copy to the clipboard on {device_name}: {what}") }
+    return (String("read"), "Read on {device_name}: {what}")
+}
+
 // Whether an approval waiting on `action` is answered only on one of the
 // person's devices, never by a script: a call to a device, which signs the
 // yes, and a token saved to a file (protocol.md, `token.make_to_file`).
@@ -4401,7 +4426,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -7275,11 +7300,14 @@ impl Instance {
         if ask == Json.Null or str_at(ask.copy(), "user") != some(user.copy()) { return Answer.Refused(String("not_found"), String("That card isn't asking any more.")) }
         let agent = str_at(ask.copy(), "agent") ?? String()
         let run = str_at(ask.copy(), "run") ?? String()
+        // A card for a call that named a secret they don't keep (server/access.calx):
+        // the call goes again once it's kept.
+        let retry = at(ask.copy(), "retry")
         let card = at(ask, "card")
         if str_at(args.copy(), "answer") == some(String("not_now")) {
             _ = i.secret_news.remove(call.copy())
             _ = i.put_own_card(run, vault.ask_card_now(card, "declined", String(), String()))
-            i.answer_call(call, tool_error(String("Your person said not now, so nothing was kept. Don't ask them for it in the chat.")))
+            i.answer_call(call, tool_error(String(if retry != Json.Null { "Your person said not now, so nothing was kept, and it didn't run. Don't ask them for it in the chat." } else { "Your person said not now, so nothing was kept. Don't ask them for it in the chat." })))
             i.log(user, agent, "tool", String("You said not now to the secret it asked for"), device)
             return Answer.Value(Obj.new().done())
         }
@@ -7311,8 +7339,14 @@ impl Instance {
             told = "They kept it as {name}, and you may use it {vault.use_words(u)} without asking: {with}."
         }
         _ = i.put_own_card(run, vault.ask_card_now(card, "saved", name.copy(), used))
+        i.log(user.copy(), agent.copy(), "tool", "You kept the secret {name} it asked for", device)
+        if retry != Json.Null {
+            var conversation = String()
+            if let r = i.runs.find(run.copy()) { conversation = r.conversation.copy() }
+            try i.rerun_tool(call, Grant { user: user.copy(), agent: agent.copy(), conversation: conversation, gate: String() }, str_at(retry.copy(), "name") ?? String(), at(retry, "args"))
+            return Answer.Value(Obj.new().s("name", name).done())
+        }
         i.answer_call(call, tool_text("Your person added the secret. {told} You never see its value."))
-        i.log(user, agent, "tool", "You kept the secret {name} it asked for", device)
         return Answer.Value(Obj.new().s("name", name).done())
     }
 
@@ -7328,6 +7362,143 @@ impl Instance {
             let a = i.secret_news.remove(call.copy()) else continue
             i.answer_call(call, tool_error(String("The turn ended before your person answered.")))
             if at_once { _ = i.put_own_card(run_id.copy(), vault.ask_card_now(at(a, "card"), "closed", String(), String())) }
+        }
+    }
+
+    // --- Access on a card (docs/agents-that-do-things.md, "Access on a card") ---
+
+    // One of loom's own tools refused for lack of access, its refusal saying
+    // what it lacks (server/access.calx): in a chat the person sees, a card goes
+    // in the reply that grants it, the call waits for their answer, and once
+    // they allow it, it goes on. Gives whether the call is held; where no one can
+    // be asked, it isn't, and the agent gets the refusal.
+    fn ask_access(i: mut Instance, req: Request, g: Grant, name: String, args: Json, refused: Json, act: i64) -> bool ! Error {
+        let need = access_card.of(refused)
+        let run_id = i.calling_run(g.copy())
+        if run_id.len() == 0 or i.quiet_turns.contains(run_id.copy()) { return false }
+        let kind = str_at(need.copy(), "kind") ?? String()
+        let given = str_at(need.copy(), "call") ?? String()
+        let call = if given.len() > 0 { given } else { try i.store.new_id("tc") }
+        let agent_name = i.agent_name(g.user.copy(), g.agent.copy())
+        var card = Json.Null
+        if kind == "device" {
+            card = access_card.card(need.copy(), g.agent.copy(), agent_name.copy())
+        } else if kind == "secret" {
+            // ask_secret's card, for the name the call gave and the place it uses it.
+            let secret_name = str_at(need.copy(), "name") ?? String()
+            if try i.store.secret_row(g.user.copy(), secret_name.copy()) != none { return false }
+            let (offers, why) = vault.offers_of(secret_name.copy(), at(need.copy(), "use"))
+            if why.len() > 0 { return false }
+            card = vault.ask_card(call.copy(), g.agent.copy(), secret_name, str_at(need.copy(), "secret_kind") ?? String("key"), str_at(need.copy(), "what") ?? String(), String(), offers)
+        }
+        if card == Json.Null { return false }
+        if act > 0 { i.call_actions.insert(call.copy(), act) }
+        i.calls.insert(call.copy(), req.copy())
+        let retry = Obj.new().s("name", name).j("args", args).done()
+        if kind == "secret" {
+            // secret.answer answers it, and runs the call again once it's kept.
+            i.secret_news.insert(call.copy(), Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("card", card.copy()).j("retry", retry).done())
+        } else {
+            i.access_asks.insert(call.copy(), merge(retry, Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("access", need).j("card", card.copy()).done()))
+        }
+        _ = i.put_own_card(run_id, card.copy())
+        let asked = str_at(card, "title") ?? String()
+        i.log(g.user.copy(), g.agent.copy(), "tool", "Asked you: {asked}", g.agent.copy())
+        try i.event(g.user.copy(), "notify", Obj.new().s("agent", g.agent.copy()).s("title", "{agent_name} needs something from you").s("body", asked).s("about", String("waiting")).done())
+        return true
+    }
+
+    // access.answer, from one of the person's devices: Allow, Ask each time or
+    // Not now on an access card. Not now refuses the call it held, saying so; a
+    // yes grants what it lacked, and the call goes on. A device's tool is granted
+    // only on that device, which has turned it on itself by the time its answer
+    // comes; with Ask each time, the call then asks there as any does.
+    fn answer_access(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
+        let call = str_at(args.copy(), "call") ?? String()
+        let answer = str_at(args.copy(), "answer") ?? String()
+        if not access_card.good_answer(answer.copy()) { return Answer.Refused(String("bad_request"), String("answer is allow, ask or not_now.")) }
+        var ask = Json.Null
+        if let a = i.access_asks.find(call.copy()) { ask = a.copy() }
+        if ask == Json.Null or str_at(ask.copy(), "user") != some(user.copy()) { return Answer.Refused(String("not_found"), String("That card isn't asking any more.")) }
+        let agent = str_at(ask.copy(), "agent") ?? String()
+        let run = str_at(ask.copy(), "run") ?? String()
+        let need = at(ask.copy(), "access")
+        let card = at(ask.copy(), "card")
+        let title = str_at(card.copy(), "title") ?? String()
+        if answer == "not_now" {
+            _ = i.access_asks.remove(call.copy())
+            _ = i.put_own_card(run, access_card.now(card, "declined"))
+            i.answer_call(call, rule_refusal("person-said-no", access_card.declined(need)))
+            i.log(user, agent, "tool", "Not now: {title}", device)
+            return Answer.Value(Obj.new().done())
+        }
+        let on = str_at(need.copy(), "device") ?? String()
+        let on_name = str_at(need.copy(), "device_name") ?? String()
+        if device != on { return Answer.Refused(String("forbidden"), "Only {on_name} can turn this on: answer it there.") }
+        let host = str_at(need.copy(), "host") ?? String()
+        let tool = if host.len() > 0 { String("run_command") } else { str_at(need, "tool") ?? String() }
+        let mode = try i.device_mode(user.copy(), on, host, tool)
+        if mode != "ask" and mode != "allow" { return Answer.Refused(String("not_now"), "{on_name} still has it off. Update loom there, or turn it on in its settings.") }
+        _ = i.access_asks.remove(call.copy())
+        _ = i.put_own_card(run, access_card.now(card, if mode == "ask" { "ask" } else { "allowed" }))
+        i.log(user, agent, "device", if mode == "ask" { "{title}, asking each time" } else { title.copy() }, device)
+        try i.device_granted(ask, mode)
+        return Answer.Value(Obj.new().done())
+    }
+
+    // Runs again a tool call a card held, once the person gave what it lacked
+    // (server/access.calx), and answers the call with what it does now. A tool
+    // that waits on something else in turn answers the call itself.
+    fn rerun_tool(i: mut Instance, call: String, g: Grant, name: String, args: Json) ! Error {
+        let req = i.calls.remove(call.copy()) else return
+        let act = i.call_actions.remove(call.copy()) ?? 0
+        i.acting = act
+        var failed = String()
+        let answered: Json? = match i.tool(req.copy(), g.copy(), name.copy(), args.copy()) {
+            ok(r) => r,
+            err(e) => {
+                failed = "{e}"
+                none
+            },
+        }
+        i.acting = 0
+        if failed.len() > 0 {
+            i.settle(act, String("failed"), failed.copy())
+            i.server.respond(req, json_response(200, tool_error(failed)))
+            return
+        }
+        let result = answered else return
+        if access_card.of(result.copy()) != Json.Null {
+            if try i.ask_access(req.copy(), g, name, args, result.copy(), act) { return }
+        }
+        let (status, why) = how_it_went(result.copy())
+        i.settle(act, status, why)
+        let res = i.tool_response(req.copy(), without(result, "loom_rule"))
+        i.server.respond(req, res)
+    }
+
+    // How one of the person's devices has a tool now, as its own frame said: off,
+    // ask or allow; for a host it reaches, that host's commands.
+    fn device_mode(i: Instance, user: String, device: String, host: String, tool: String) -> String ! Error {
+        let id = if host.len() > 0 { "{device}/{host}" } else { device.copy() }
+        for d in try i.live_devices(user.copy()) {
+            if str_at(d.copy(), "id") == some(id.copy()) { return (at(d.copy(), "tools").get(tool.copy()) ?? Json.Null).as_str() ?? String("off") }
+        }
+        return String("off")
+    }
+
+    // The access cards waiting in run `run_id` close, as its turn ends: their
+    // calls hear the person didn't answer, and with `at_once` their cards say so
+    // now, or else as the reply is kept (access.ended).
+    fn close_access_asks(i: mut Instance, run_id: String, at_once: bool) {
+        var closing = List<String>()
+        for (call, a) in i.access_asks {
+            if str_at(a.copy(), "run") == some(run_id.copy()) { closing.push(call.copy()) }
+        }
+        for call in closing {
+            let a = i.access_asks.remove(call.copy()) else continue
+            i.answer_call(call, tool_error(String("The turn ended before your person answered.")))
+            if at_once { _ = i.put_own_card(run_id.copy(), access_card.now(at(a, "card"), "closed")) }
         }
     }
 
@@ -7377,7 +7548,10 @@ impl Instance {
         var kind = String()
         for n in needs {
             let s = str_at(n.copy(), "secret") ?? String()
-            let row = try i.store.secret_row(g.user.copy(), s.copy()) else return some(tool_error("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one."))
+            // One they don't keep is asked for on ask_secret's card, for the place
+            // it's used here, and the call goes once they've added it (server/access.calx).
+            let how = str_at(n.copy(), "how") ?? String()
+            let row = try i.store.secret_row(g.user.copy(), s.copy()) else return some(access_card.needs("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one.", access_card.secret(s.copy(), String(if how == "computer" { "password" } else { "key" }), String(), access_card.secret_place(how, str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String()))))
             let value = try i.secret(g.user.copy(), s.copy()) else return some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets."))
             // A code from what isn't a seed is refused before anyone's asked.
             if bool_at(args.copy(), "code") == some(true) {
@@ -9149,7 +9323,9 @@ impl Instance {
     // takes care of its own already; this is the backstop, so a value that turns
     // up anyway, in a page, a command's output or another agent's reply, never
     // reaches a model, a transcript or a log.
-    fn tool_response(i: mut Instance, req: Request, result: Json) -> Response {
+    fn tool_response(i: mut Instance, req: Request, given: Json) -> Response {
+        // What a refusal lacks is for the instance, never the agent (server/access.calx).
+        let result = without(given, "loom_access")
         let h = req.header(String("Authorization")) ?? String()
         let token = if h.starts_with("Bearer ") { h[7..].copy() } else { String() }
         var user = String()
@@ -9895,6 +10071,8 @@ impl Instance {
             try i.note_catalog(job.user.copy(), job.server.copy())
             // Agents that aren't answering start again with it at their next message.
             i.stop_idle_of(job.user.copy())
+            // An agent that showed a Sign in card for it goes on.
+            try i.signed_in_wakes(job.user.copy(), job.server.copy())
             // A card that waited for it goes on: the server is tried with it.
             let waited = i.waits_for_sign_in(job.user.copy(), job.server.copy())
             try i.mcp_add_signed(job.user.copy(), job.server.copy(), String())
@@ -9968,7 +10146,29 @@ impl Instance {
             frame = Obj.new().s("t", String("card")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(r.blocks.len() - 1))).j("card", card).done()
             user = r.user.copy()
         }
-        if user.len() > 0 { i.publish(user, frame) }
+        if user.len() == 0 { return }
+        i.publish(user.copy(), frame)
+        // Once they've signed in, the agent is woken to go on (server/access.calx).
+        let key = "{user}/{server}"
+        var waiting = List<Json>()
+        if let had = i.sign_in_waits.find(key.copy()) { waiting = had.copy() }
+        let who = Obj.new().s("agent", g.agent.copy()).s("conversation", g.conversation.copy()).done()
+        if not waiting.contains(who.copy()) { waiting.push(who) }
+        i.sign_in_waits.insert(key, waiting)
+    }
+
+    // The person signed in to their server `server`: each agent whose reply showed
+    // a Sign in card for it is woken in that chat, to go on with what needed it.
+    fn signed_in_wakes(i: mut Instance, user: String, server: String) ! Error {
+        let waiting = i.sign_in_waits.remove("{user}/{server}") else return
+        for w in waiting {
+            let agent = str_at(w.copy(), "agent") ?? String()
+            let conversation = str_at(w, "conversation") ?? String()
+            if agent.len() == 0 or conversation.len() == 0 { continue }
+            let came = "Your person signed in to {server}, so its tools work now. Go on with what needed it, where you left off."
+            i.watch.wakes.push(Wake { user: user.copy(), agent: agent, conversation: conversation, came: came, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(SIGN_IN_WOKEN_FROM), told: String(), play: false, files: List<Json>() })
+        }
+        try i.wakes_waited()
     }
 
     // Agents an import made before it gave them the MCP servers it brought have
@@ -10457,7 +10657,7 @@ impl Instance {
             }
         }
         i.acting = act
-        let answered = match i.tool(req.copy(), grant, name, args) {
+        let answered = match i.tool(req.copy(), grant.copy(), name.copy(), args.copy()) {
             ok(a) => a,
             err(e) => {
                 i.acting = 0
@@ -10468,6 +10668,11 @@ impl Instance {
         i.acting = 0
         match answered {
             some(result) => {
+                // Access it lacks is asked for on a card, and the call waits for
+                // the person's answer (server/access.calx).
+                if access_card.of(result.copy()) != Json.Null {
+                    if try i.ask_access(req.copy(), grant, name, args, result.copy(), act) { return none }
+                }
                 let (status, why) = how_it_went(result.copy())
                 i.settle(act, status, why)
                 return some(i.tool_response(req.copy(), without(result, "loom_rule")))
@@ -16161,7 +16366,7 @@ impl Instance {
                 note = "{wake_alone_note(said)}\n\n{told}"
                 where = String("in a session of its own, its chat's having gone quiet")
             }
-            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM or woken.from == PLAY_FROM { ("a view", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
+            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM or woken.from == PLAY_FROM { ("a view", "watch") } else if woken.from == SIGN_IN_WOKEN_FROM { ("a Sign in card", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
             i.log(user.copy(), woken.agent.copy(), "routine", "Woken by {by}, {where}: {cut_short(woken.came.copy(), 120)}", String(kind))
             let from = if woken.from.len() > 0 { woken.from.copy() } else { String(WOKEN_FROM) }
             // A view that woke it to play keeps its reply only if it has words.
@@ -29887,6 +30092,14 @@ impl Instance {
                 told = merge(told, Obj.new().s("loom_bugs", String(diagnose.TOLD_REV)).done())
             }
         }
+        // That access it lacks is granted on a card, so it makes the call rather
+        // than sending its person to Settings (docs/agents-that-do-things.md,
+        // "Access on a card"), once a session: not a routine's run, where no one's
+        // asked, nor a secluded agent, which reaches no devices or secrets.
+        if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "access") != some(String(access_card.TOLD_REV)) {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(access_card.TOLD)).done())
+            told = merge(told, Obj.new().s("access", String(access_card.TOLD_REV)).done())
+        }
         // That `calx` is in its shell, with nothing to install (docs/agents-that-do-things.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
         // time, which would pay for it at every run.
@@ -31516,48 +31729,26 @@ impl Instance {
         if host.len() > 0 and tool_name != "run_command" { return some(tool_error("{host} is a host: it only runs commands (run_command).")) }
         let device = if host.len() > 0 { str_at(target.copy(), "device") ?? String() } else { str_at(target.copy(), "id") ?? String() }
         let device_name = str_at(target.copy(), "name") ?? String()
-        let mode = (at(target, "tools").get(tool_name.copy()) ?? Json.Null).as_str() ?? String("off")
-        if mode != "ask" and mode != "allow" { return some(rule_refusal("device-tool-off", if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { "{tool_name} is off on {device_name}. Your person can turn it on in that device's app." })) }
+        let mode = (at(target.copy(), "tools").get(tool_name.copy()) ?? Json.Null).as_str() ?? String("off")
         let tool_args = at(args, "args")
         let run_id = i.calling_run(g.copy())
+        let call = try i.store.new_id("tc")
+        let request = device_request(call.copy(), device.copy(), host.copy(), tool_name.copy(), tool_args.copy(), g.agent.copy())
+        // A tool that's off: the person turns it on from a card in the chat, on
+        // that device, and the call goes then (server/access.calx). Where no one
+        // can be asked, the agent hears where it's turned on.
+        if mode != "ask" and mode != "allow" {
+            let off = if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { "{tool_name} is off on {device_name}. Your person can turn it on in that device's app." }
+            let answers_on = if host.len() > 0 { str_at(target, "through") ?? device_name.copy() } else { device_name.copy() }
+            return some(merge(access_card.needs(off, access_card.on_device(call, device, answers_on, host, tool_name)), Obj.new().s("loom_rule", String("device-tool-off")).done()))
+        }
         if mode == "ask" and run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
         // A routine's run asks no one (#532).
         if mode == "ask" {
             if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), "use {tool_name} on {device_name}", "{device_name} asks before {tool_name}: set it to allow in that device's settings for routines to use it.") { return some(rule_refusal("no-one-to-ask", said)) }
         }
-        let call = try i.store.new_id("tc")
-        var asked = Obj.new().s("call", call.copy()).s("device", device.copy())
-        if host.len() > 0 { asked = asked.s("host", host.copy()) }
-        let request = "{asked.s("tool", tool_name.copy()).j("args", tool_args.copy()).s("agent", g.agent.copy()).i("at", now()).done()}"
-        let what = str_at(tool_args.copy(), "command") ?? str_at(tool_args.copy(), "path") ?? str_at(tool_args.copy(), "target") ?? cut_short(str_at(tool_args, "text") ?? String(), 80)
-        let (kind, title) = if tool_name == "run_command" {
-            (String("execute"), "Run on {device_name}: {what}")
-        } else if tool_name == "open" {
-            (String("other"), "Open on {device_name}: {what}")
-        } else if tool_name == "screenshot" {
-            (String("read"), "Screenshot on {device_name}")
-        } else if tool_name == "read_clipboard" {
-            (String("read"), "Read the clipboard on {device_name}")
-        } else if tool_name == "write_clipboard" {
-            (String("edit"), "Copy to the clipboard on {device_name}: {what}")
-        } else {
-            (String("read"), "Read on {device_name}: {what}")
-        }
-        if run_id.len() > 0 {
-            var place: i64 = 0
-            var said = String()
-            if let r = mut i.runs.find(run_id.copy()) {
-                var b = new_block("tool")
-                b.call = call.copy()
-                r.blocks.push(b)
-                place = tool_place(r.blocks, call.copy())
-                said = said_before(r.blocks, call.copy())
-            }
-            // Its step in plain words: what it does on the device, without the command.
-            let plain = if tool_name == "run_command" { "Run a command on {device_name}" } else if tool_name == "open" { "Open something on {device_name}" } else if tool_name == "screenshot" { "Take a screenshot of {device_name}" } else if tool_name == "read_clipboard" { "Read the clipboard on {device_name}" } else if tool_name == "write_clipboard" { "Copy to the clipboard on {device_name}" } else { "Read a file on {device_name}" }
-            let started = Obj.new().s("run", run_id.copy()).s("call", call.copy()).i("block", place).s("tool", kind.copy()).s("title", title.copy()).j("input", Obj.new().s("device", device_name.copy()).s("tool", tool_name.copy()).j("args", cut_input(at(args.copy(), "args"))).done()).j("locations", Json.Null)
-            try i.event(g.user.copy(), "tool.started", step_words(started, said, plain, tool_name.copy(), kind.copy(), Json.Null).done())
-        }
+        let (kind, title) = device_title(tool_name.copy(), device_name.copy(), tool_args.copy())
+        try i.device_step(g.copy(), run_id.copy(), call.copy(), kind.copy(), title.copy(), device_name.copy(), tool_name.copy(), tool_args.copy())
         i.hold_call(call.copy(), req.copy())
         i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0 })
         if mode == "ask" {
@@ -31568,6 +31759,55 @@ impl Instance {
         }
         try i.send_device_call(call, device, request, Json.Null)
         return none
+    }
+
+    // A device call's step in the agent's chat, while a run is on: what it does on
+    // the device, in plain words without the command.
+    fn device_step(i: mut Instance, g: Grant, run_id: String, call: String, kind: String, title: String, device_name: String, tool_name: String, tool_args: Json) ! Error {
+        if run_id.len() == 0 { return }
+        var place: i64 = 0
+        var said = String()
+        if let r = mut i.runs.find(run_id.copy()) {
+            var b = new_block("tool")
+            b.call = call.copy()
+            r.blocks.push(b)
+            place = tool_place(r.blocks, call.copy())
+            said = said_before(r.blocks, call.copy())
+        }
+        let plain = if tool_name == "run_command" { "Run a command on {device_name}" } else if tool_name == "open" { "Open something on {device_name}" } else if tool_name == "screenshot" { "Take a screenshot of {device_name}" } else if tool_name == "read_clipboard" { "Read the clipboard on {device_name}" } else if tool_name == "write_clipboard" { "Copy to the clipboard on {device_name}" } else { "Read a file on {device_name}" }
+        let started = Obj.new().s("run", run_id.copy()).s("call", call.copy()).i("block", place).s("tool", kind.copy()).s("title", title.copy()).j("input", Obj.new().s("device", device_name.copy()).s("tool", tool_name.copy()).j("args", cut_input(tool_args.copy())).done()).j("locations", Json.Null)
+        try i.event(g.user.copy(), "tool.started", step_words(started, said, plain, tool_name.copy(), kind.copy(), Json.Null).done())
+    }
+
+    // Allow or Ask each time on an access card for a device tool that was off
+    // (server/access.calx): the device turned it on itself before its answer
+    // came, so the call the card held goes on now, made afresh, as the device
+    // refuses a request that's grown old. Allowed, it's sent; asking each time,
+    // it asks as any call there does, with what it runs, and that device's yes
+    // signs it.
+    fn device_granted(i: mut Instance, ask: Json, mode: String) ! Error {
+        let user = str_at(ask.copy(), "user") ?? String()
+        let agent = str_at(ask.copy(), "agent") ?? String()
+        let run_id = str_at(ask.copy(), "run") ?? String()
+        let need = at(ask.copy(), "access")
+        let call = str_at(need.copy(), "call") ?? String()
+        let device = str_at(need.copy(), "device") ?? String()
+        let host = str_at(need.copy(), "host") ?? String()
+        let tool_name = str_at(need.copy(), "tool") ?? String()
+        let place = if host.len() > 0 { host.copy() } else { str_at(need.copy(), "device_name") ?? String() }
+        let tool_args = at(at(ask, "args"), "args")
+        let request = device_request(call.copy(), device.copy(), host, tool_name.copy(), tool_args.copy(), agent.copy())
+        let (kind, title) = device_title(tool_name.copy(), place.copy(), tool_args.copy())
+        let g = Grant { user: user.copy(), agent: agent.copy(), conversation: String(), gate: String() }
+        try i.device_step(g, run_id.copy(), call.copy(), kind.copy(), title.copy(), place.copy(), tool_name.copy(), tool_args.copy())
+        i.device_calls.insert(call.copy(), DeviceCall { user: user.copy(), device: device.copy(), agent: agent.copy(), title: title.copy(), due: 0 })
+        if mode == "ask" {
+            let action = Obj.new().s("name", String("device.call")).s("device", device.copy()).s("request", request.copy()).done()
+            i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run_id.copy(), agent: agent, rpc: Json.Null, options: Json.Null, title: title.copy(), action: action, proc: String(), always: String() })
+            try i.event(user, "approval.needed", Obj.new().s("run", run_id).s("call", call).s("tool", kind).s("title", title).j("detail", Obj.new().s("device", place).s("tool", tool_name).j("args", cut_input(tool_args)).done()).b("can_always", false).s("device", device).s("request", request).done())
+            return
+        }
+        try i.send_device_call(call, device, request, Json.Null)
     }
 
     // install_server on one of the person's hosts (docs/architecture.md, "Several servers in
@@ -31930,7 +32170,7 @@ impl Instance {
         let called = at(a.action.copy(), "args")
         i.acting = act
         var failed = String()
-        let answered: Json? = match i.tool(req.copy(), g, str_at(called.copy(), "name") ?? String(), at(called, "arguments")) {
+        let answered: Json? = match i.tool(req.copy(), g.copy(), str_at(called.copy(), "name") ?? String(), at(called.copy(), "arguments")) {
             ok(r) => r,
             err(e) => {
                 failed = "{e}"
@@ -31946,6 +32186,13 @@ impl Instance {
         }
         match answered {
             some(result) => {
+                // Access it lacks still, after the rule's yes, is asked for on a card.
+                if access_card.of(result.copy()) != Json.Null {
+                    if try i.ask_access(req.copy(), g, str_at(called.copy(), "name") ?? String(), at(called, "arguments"), result.copy(), act) {
+                        try i.tool_done(user, a.call, none, tool_text(String("Your person said yes.")))
+                        return
+                    }
+                }
                 let (status, why) = how_it_went(result.copy())
                 i.settle(act, status, why)
                 let res = i.tool_response(req.copy(), without(result.copy(), "loom_rule"))
@@ -32245,6 +32492,7 @@ impl Instance {
         }
         i.close_secret_ask(user, agent, run_id.copy(), true)
         i.close_secret_news(run_id.copy(), true)
+        i.close_access_asks(run_id.copy(), true)
         if let p = i.procs.find(key) {
             var to = p.to.copy()
             if session.len() > 0 {
@@ -32381,6 +32629,7 @@ impl Instance {
         // the turn, and the card says so (below).
         i.close_secret_ask(r.user.copy(), r.agent.copy(), run_id.copy(), false)
         i.close_secret_news(run_id.copy(), false)
+        i.close_access_asks(run_id.copy(), false)
         // A call nothing finished, as one a rule said no to that its program never
         // reported on, ends with the turn, so the kept reply never shows it running.
         for (call, ended, refused) in try i.store.run_calls(r.user.copy(), run_id.copy(), r.since) {
@@ -32403,7 +32652,7 @@ impl Instance {
             } else if b.kind == "file" {
                 blocks.push(with_place(b.file.copy(), b))
             } else if b.kind == "card" {
-                blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("card", cards.ended(b.card.copy())).done(), b))
+                blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("card", access_card.ended(cards.ended(b.card.copy()))).done(), b))
             } else if b.kind == "view" {
                 blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("view", b.card.copy()).done(), b))
             } else if b.kind == "app" {
@@ -34734,6 +34983,13 @@ impl Instance {
         // And on a report of a bug in loom (docs/agents-that-do-things.md, "Diagnosis and bug reports").
         if name == "bug.answer" {
             let answer = try i.bug_answer(user, device, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // And on an access card (docs/agents-that-do-things.md, "Access on a card"):
+        // only from one of their devices, never through command.
+        if name == "access.answer" {
+            let answer = try i.answer_access(user, device, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }

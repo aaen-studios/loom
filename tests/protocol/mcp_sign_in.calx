@@ -215,8 +215,17 @@ fn run(i: Instance, fake: String) ! Error {
     let tried = try say(mut app, chat2.copy(), String("m_3"), "/mcp run_command {Obj.new().s("name", String("mcp.sign_in")).j("args", Obj.new().s("name", String("acta")).s("redirect", String(REDIRECT)).done()).done()}")
     try check(tried.contains("Only your person signs in"), "an agent can't sign in itself")
     // Signed in again, the same agent's tools work in its next script or search.
+    let wake_mark = app.frames.len()
     let back_in = try sign_in(mut app, "acta", ("q_21", "q_22"))
     try check(ok_of(back_in), "signing in again works")
+    // The agent that showed the card is woken in its chat to go on (server/access.calx).
+    var woke = String()
+    for f in app.frames[wake_mark..] {
+        let m = at(f.copy(), "message")
+        if str_at(f.copy(), "kind") == some(String("message.created")) and str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(chat2.copy()) { woke = reply_text(m) }
+    }
+    if woke.len() == 0 { woke = try reply_in(mut app, chat2.copy()) }
+    try check(woke.contains("signed in to acta"), "and the agent that showed the card is woken to go on")
     let found_again = try say(mut app, chat2, String("m_4"), String(#"/mcp search_tools {"query":"whoami"}"#))
     try check(found_again.contains("mcp.acta.whoami("), "and the waiting agent's tools come once its person has")
 

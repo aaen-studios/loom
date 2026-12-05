@@ -118,6 +118,8 @@ const ICON: Record<string, string> = {
 	external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 	pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
 	square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+	key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+	x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
 
 // The icon before each step's line, by its kind of step (server/steps.calx, KINDS), from Lucide
@@ -135,13 +137,17 @@ const STEP: Record<string, string> = {
 // it went, its kind of step, and the call it made, which a step opens to. A step's `thought` is
 // what the line shows after it, beside the brain, while Moss thinks before the next: the heading
 // its summarised thought starts with (model.rs, thought_line). Thinking isn't a step of the list.
+// A step's `access` is the title of loom's access card its call waits on, as the tool it needs is
+// off on the person's PC, the one the app runs on, which alone can allow it (protocol.md,
+// "Access on a card").
 const MOSS_STEPS = [
 	{ icon: 'command', doing: 'Finding where the app loads its decks', did: 'Found where the app loads its decks', call: 'rg -n "fetch(" src' },
 	{ icon: 'web', doing: 'Opening the app offline to see what breaks', did: 'Opened the app offline to see what breaks', call: 'browser_open localhost:5173', thought: 'Weighing a service worker against caching each deck' },
 	{ icon: 'script', doing: 'Timing how long each deck takes to load', did: 'Timed how long each deck takes to load', call: 'run_code' },
-	{ icon: 'device', doing: 'Trying the app on your phone with Wi-Fi off', did: 'Tried the app on your phone with Wi-Fi off', call: 'use_device iPhone · Safari' },
+	{ icon: 'device', doing: 'Opening the app on Desk PC to try it offline', did: 'Opened the app on Desk PC to try it offline', call: 'use_device Desk PC · open vps:5173', access: 'Let Moss open things on Desk PC' },
 	{ icon: 'thread', doing: 'Starting a T3 thread in flashcards', did: 'Started a T3 thread in flashcards', call: 't3_thread_launch flashcards' },
 ];
+const ACCESS = MOSS_STEPS.find((s) => s.access)?.access ?? '';
 
 // Acta's own mark before a card's id, in one colour, the chat's ink, with no tile (app.rs,
 // board_icon; server/catalog/acta.svg).
@@ -652,7 +658,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							<div class="steps-list" data-steps-list hidden>
 								{
 									MOSS_STEPS.map((s) => (
-										<div class="step" data-doing={s.doing} data-thought={s.thought}>
+										<div class="step" data-doing={s.doing} data-thought={s.thought} data-asks={s.access}>
 											<button type="button" class="step-line">
 												<svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={STEP[s.icon]} />
 												<span class="step-did">{s.did}</span>
@@ -666,6 +672,30 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 										</div>
 									))
 								}
+							</div>
+						</div>
+						<!-- Loom's access card, which the fourth step's call waits on (protocol.md, "Access
+						     on a card"), drawn as a failed turn's card (run_failed_view.rs): a key in the
+						     agent's colour and what it lets the agent do, then Allow, Ask each time and Not
+						     now. Answered, one quiet line (app.rs, card_done). -->
+						<div class="access" data-access-card>
+							<div class="access-open">
+								<div class="access-head">
+									<svg class="i access-key" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.key} />
+									<span class="access-title">{ACCESS}</span>
+								</div>
+								<div class="access-buttons">
+									<button type="button" class="access-btn primary" data-answer="allow">Allow</button>
+									<button type="button" class="access-btn" data-answer="ask">Ask each time</button>
+									<button type="button" class="access-btn" data-answer="not_now">Not now</button>
+								</div>
+							</div>
+							<div class="access-line" hidden>
+								<span class="access-lead">
+									<svg class="i access-yes" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.check} />
+									<svg class="i access-no" viewBox="0 0 24 24" aria-hidden="true" set:html={ICON.x} />
+								</span>
+								<span class="access-done"><span class="access-how" data-access-how>Allowed</span><span class="access-what">· {ACCESS}</span></span>
 							</div>
 						</div>
 						<div class="said"><p>I started a T3 thread for it.</p></div>
@@ -1942,6 +1972,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.step-ok {
 		flex: none;
 		color: var(--ok);
+	}
+	/* A call that didn't run, as Not now on its access card leaves it (app.rs, step_row). */
+	.step-ok.failed {
+		color: var(--bad);
 	}
 	/* A step's kind as its icon, quiet, before its line (app.rs, step_icon). */
 	.step-icon {
@@ -4053,6 +4087,115 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.spool-btn[hidden] {
 		display: none;
+	}
+
+	/* Loom's access card (protocol.md, "Access on a card"), in a failed turn's card's shape
+	   (run_failed_view.rs): a key in the agent's colour beside the title, then its buttons, the
+	   first filled. Answered, one quiet line: the icon of how it went, how in a stronger ink,
+	   then the title (app.rs, card_done). */
+	.access {
+		max-width: 600px;
+		font-size: var(--size-body);
+	}
+	.access[hidden],
+	.access [hidden] {
+		display: none !important;
+	}
+	.access-open {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		padding: 12px 16px;
+		border: 1px solid var(--card-edge);
+		border-radius: var(--radius-bubble);
+		background: var(--card-fill);
+		box-shadow: var(--card-shadow);
+	}
+	.access-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.access-key {
+		color: var(--tint);
+	}
+	.access-title {
+		min-width: 0;
+		font-weight: var(--weight-semibold);
+		color: var(--ink);
+	}
+	.access-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.access-btn {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		height: var(--control-button-small);
+		padding: 0 14px;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-button);
+		background: transparent;
+		font: inherit;
+		font-size: var(--size-small);
+		font-weight: var(--weight-medium);
+		color: var(--ink);
+		cursor: pointer;
+		transition: background-color 120ms ease;
+	}
+	.access-btn:hover {
+		background: var(--hover);
+	}
+	.access-btn.primary {
+		border-color: var(--button);
+		background: var(--button);
+		color: var(--button-ink);
+	}
+	.access-btn.primary:hover {
+		background: color-mix(in srgb, var(--button) 82%, var(--bg));
+	}
+	.access-line {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 0 4px;
+		font-size: var(--size-small);
+		color: var(--ink-3);
+	}
+	.access-lead {
+		display: flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		height: 18px;
+	}
+	.access-lead .i {
+		width: 12px;
+		height: 12px;
+	}
+	.access.no .access-yes,
+	.access:not(.no) .access-no {
+		display: none;
+	}
+	.access-done {
+		display: flex;
+		gap: 5px;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+	}
+	.access-how {
+		flex: none;
+		font-weight: var(--weight-medium);
+		color: var(--ink-2);
+	}
+	.access-what {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	/* The composer: the reply bar over the words, then the + , the words and the buttons. */
