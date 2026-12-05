@@ -31,7 +31,7 @@ sudo -u loom loom acp install claude-acp --env ANTHROPIC_API_KEY=… --data /var
 sudo -u loom loom acp settings claude-acp ANTHROPIC_MODEL=opus --data /var/lib/loom
 ```
 
-`acp install` installs an agent program from the ACP Registry, as **Brains** does. When the program needs `npx` or `uvx` and they aren't there, it says what to install. `acp settings` sets a program's settings, kept sealed; `NAME=` removes one.
+`acp install` installs an agent program from the ACP Registry, as **Brains** does. When the program needs `npx` or `uvx` and they aren't there, it says what to install. `acp list` says each program's version and the newest the registry has, and `acp update NAME` updates one, keeping its settings. `acp settings` sets a program's settings, kept sealed; `NAME=` removes one.
 
 ### Bringing OpenBot over
 

@@ -3193,12 +3193,16 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
-    /// Updates `device` ("app", or a server's folder), or with none, everything behind
-    /// that this person may update: the first core decides what that means.
-    fn run_updates(&mut self, device: Option<&str>) {
+    /// Updates `device` ("app", or a server's folder), with `brain` that server's brain
+    /// alone, or with none, everything behind that this person may update: the first core
+    /// decides what that means.
+    fn run_updates(&mut self, device: Option<&str>, brain: Option<&str>) {
         let mut f = serde_json::json!({"t": "updates.run"});
         if let Some(d) = device {
             f["device"] = d.into();
+        }
+        if let Some(b) = brain {
+            f["brain"] = b.into();
         }
         self.send_to("", &f);
     }
@@ -4890,9 +4894,11 @@ ACTA_KEY=secret:ACTA_KEY",
                         && matches!(open, Screen::Shop | Screen::Installed));
                 // What agents propose waits on Skills and About you: how much, beside
                 // their names.
+                // And the brains with a newer version on Brains.
                 let waiting = match screen {
                     Screen::Skills if !server => skills_waiting,
                     Screen::Profile if !server => notes_waiting,
+                    Screen::Programs if !server => self.model.brains.len(),
                     _ => 0,
                 };
                 list = list.child(
@@ -9707,16 +9713,23 @@ ACTA_KEY=secret:ACTA_KEY",
         &self.hub().behind
     }
 
-    /// A device behind, by name: this app, or a server as the sidebar names it.
+    /// A device behind, by name: this app, a server as the sidebar names it, or a brain
+    /// and its server ("Claude Agent · Home server").
     fn behind_name(&self, b: &model::Behind) -> String {
         if b.app {
             return "This app".into();
         }
-        self.servers()
+        let server = self
+            .servers()
             .into_iter()
             .find(|(dir, _)| *dir == b.device)
             .map(|(dir, m)| self.label(m, &dir))
-            .unwrap_or_else(|| "A server".into())
+            .unwrap_or_else(|| "A server".into());
+        if b.brain.is_empty() {
+            return server;
+        }
+        let brain = if b.name.is_empty() { &b.brain } else { &b.name };
+        format!("{brain} · {server}")
     }
 
     /// Whether the update popup shows: the pointer is on the icon or the popup, or left
@@ -9786,7 +9799,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .on_hover(cx.listener(|this, over: &bool, _, cx| this.update_hovered(0, *over, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if all {
-                        this.run_updates(None);
+                        this.run_updates(None, None);
                     }
                     cx.notify();
                 })),
@@ -9832,7 +9845,8 @@ ACTA_KEY=secret:ACTA_KEY",
             };
             let offer = b.may && b.can && matches!(b.state.as_str(), "" | "failed");
             let device = b.device.clone();
-            let id = SharedString::from(format!("update-{}", b.device));
+            let brain = (!b.brain.is_empty()).then(|| b.brain.clone());
+            let id = SharedString::from(format!("update-{}-{}", b.device, b.brain));
             list = list.child(
                 div()
                     .flex()
@@ -9873,7 +9887,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .when(offer, |d| {
                         d.child(self.small_button(id, "Update", false).flex_none().on_click(
                             cx.listener(move |this, _, _, cx| {
-                                this.run_updates(Some(&device));
+                                this.run_updates(Some(&device), brain.as_deref());
                                 cx.notify();
                             }),
                         ))
@@ -9907,7 +9921,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .soft_ink(p.ink_2, p.ink)
                         .child("Update all")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.run_updates(None);
+                            this.run_updates(None, None);
                             cx.notify();
                         })),
                 )
@@ -19824,7 +19838,7 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// A brain as its row and its pane name it: the registry's listing of it (or the
     /// program's own), its name, what it is ("Version 1.2 · 1 setting"), and the newer
-    /// version the registry has, when it has one.
+    /// version it can be updated to, as its server says (`acp.updates`), when it has one.
     fn brain_about(
         &self,
         prog: &model::Program,
@@ -19834,10 +19848,12 @@ ACTA_KEY=secret:ACTA_KEY",
             .then(|| self.model.registry.iter().find(|l| l.id == prog.source))
             .flatten()
             .cloned();
-        let newer = from_registry
-            .as_ref()
-            .filter(|l| l.version != prog.version)
-            .map(|l| l.version.clone());
+        let newer = self
+            .model
+            .brains
+            .iter()
+            .find(|b| b.name == prog.name && b.offered())
+            .map(|b| b.latest.clone());
         let shown = from_registry
             .as_ref()
             .or(listed.as_ref())
@@ -19881,11 +19897,44 @@ ACTA_KEY=secret:ACTA_KEY",
                 })
                 .small(),
             );
-            // How it's signed in says what it is, where the instance knows: a dot in its
-            // state's colour, then its words.
+            // A newer version says so instead, with how its update stands: a dot, then
+            // its versions. Otherwise how it's signed in says what it is, where the
+            // instance knows: a dot in its state's colour, then its words.
+            let behind = self
+                .model
+                .brains
+                .iter()
+                .find(|b| b.name == prog.name)
+                .cloned();
             let login = prog.login.clone().filter(|l| !l.words().is_empty());
-            let sub: AnyElement = match &login {
-                Some(l) => {
+            let sub: AnyElement = match (&behind, &login) {
+                (Some(b), _) => {
+                    let how = match b.state.as_str() {
+                        "waiting" => " · updates once nothing runs",
+                        "asked" | "downloading" => " · downloading…",
+                        "failed" => " · didn't update",
+                        _ => "",
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS + 2.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .size(px(7.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(crate::thread::color("sky", p.dark)),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .child(format!("{} → {}{how}", b.version, b.latest)),
+                        )
+                        .into_any_element()
+                }
+                (None, Some(l)) => {
                     let ink = if l.ready() && l.failed().is_none() {
                         p.ok
                     } else if l.failed().is_some() || l.state == model::logins::State::Choose {
@@ -19902,7 +19951,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .child(div().truncate().child(l.words()))
                         .into_any_element()
                 }
-                None => div().truncate().child(what).into_any_element(),
+                (None, None) => div().truncate().child(what).into_any_element(),
             };
             let mut control = div().flex().items_center().gap(px(space::S));
             if let Some(l) = login
@@ -19923,6 +19972,18 @@ ACTA_KEY=secret:ACTA_KEY",
                         this.send(f);
                         cx.notify();
                     })),
+                );
+            }
+            if behind.as_ref().is_some_and(|b| b.offered()) {
+                let program = prog.name.clone();
+                control = control.child(
+                    self.small_button(format!("brain-update-{}", prog.name), "Update", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let f = this.model.update_brains(Some(&program));
+                            this.send(f);
+                            cx.notify();
+                        })),
                 );
             }
             let row = div()
@@ -19979,7 +20040,17 @@ ACTA_KEY=secret:ACTA_KEY",
             groups.push(self.group(None, mine));
         }
         groups.push(self.registry_cards(cx));
-        self.settings_page("programs-page", "Brains", None, groups)
+        // Update all, while a brain with a newer version can be updated.
+        let all = self.model.brains.iter().any(|b| b.offered()).then(|| {
+            self.small_button("brains-update-all", "Update all", true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let f = this.model.update_brains(None);
+                    this.send(f);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        self.settings_page("programs-page", "Brains", all, groups)
     }
 
     /// Fills the brain form, its setting to add and its tokens to share, empty for brain
@@ -20049,7 +20120,7 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let mut actions = div().flex().justify_end().gap(px(space::S));
         if let Some(version) = newer {
-            let source = prog.source.clone();
+            let program = prog.name.clone();
             actions = actions.child(
                 self.small_button(
                     format!("update-{}", prog.name),
@@ -20057,7 +20128,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     true,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let f = this.model.install(&source);
+                    let f = this.model.update_brains(Some(&program));
                     this.send(f);
                     cx.notify();
                 })),

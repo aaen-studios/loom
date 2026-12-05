@@ -65,6 +65,8 @@ const MAKING: str = "core.conversation:"
 // The ids of the commands the core sends about its instance's updates.
 const UPDATES: str = "core.updates:"
 const UPDATING: str = "core.update:"
+// The id of the acp.update the core sends for the app's `brains.update`.
+const BRAINS: str = "core.brains:"
 // The id of the instance.space the core sends for the app's `space`.
 const SPACING: str = "core.space:"
 // The id of the messages.list the core sends for a conversation's older messages,
@@ -231,6 +233,7 @@ pub struct Conn {
     why: String           // and why not, when it can't
     update: Json          // its update under way, as instance.update last said it
     asked: bool           // instance.updates was asked on this connection
+    brains: Json          // its brains with a newer version, or whose update is under way or failed, as acp.updates last said them
     spacing: List<(String, Json)>    // instance.space asks sent for the app's `space`, by their id, with what the core said of this app's own downloads
     restarting: Instant?  // when the instance said it was restarting for an update
     pub hub: Hub?         // what's behind across the app, in the first core (core/updates.calx)
@@ -322,6 +325,7 @@ impl Conn {
             why: String(),
             update: Json.Null,
             asked: false,
+            brains: Json.Array(List<Json>()),
             restarting: none,
             hub: none,
             store: none,
@@ -1142,6 +1146,9 @@ impl Conn {
             self.tell_store()
             // An update under way, to an owner or admin; none once it's done.
             self.update = at(f, "update")
+            // And its brains with a newer version, likewise.
+            let brains = at(f, "acp_updates")
+            self.brains = if brains == Json.Null { Json.Array(List<Json>()) } else { brains }
             self.asked = false
             self.restarting = none
             self.state = State.Live
@@ -1188,6 +1195,10 @@ impl Conn {
                 self.held_ended = List<Json>()
                 return
             }
+        } else if t == "acp.updates" {
+            // Its brains with a newer version, to an owner or admin, as that changes.
+            self.brains = at(f, "programs")
+            self.tell_server()
         } else if t == "instance.update" {
             // A restart for it is near: the core tries again every second until it's back.
             if str_at(f, "state") == some(String("restarting")) { self.restarting = some(unsafe { Instant.now() }) }
@@ -1329,6 +1340,10 @@ impl Conn {
             let id = str_at(f, "id") ?? String()
             if id.starts_with(MAKING) {
                 self.made_conversation(f)
+                return
+            }
+            if id.starts_with(BRAINS) {
+                self.brains_answer(id[BRAINS.len()..].copy(), f)
                 return
             }
             if id.starts_with(UPDATES) or id.starts_with(UPDATING) {
@@ -1678,6 +1693,11 @@ impl Conn {
             self.server_update(bool_at(m, "now") ?? false)
             return true
         }
+        // Update this core's instance's brains: one, or every one with a newer version.
+        if t == "brains.update" {
+            self.brains_update(str_at(m, "name") ?? String())
+            return true
+        }
         // Another server's core.server, which the app hands the first core.
         if t == "server.state" {
             if let h = mut self.hub { h.server(str_at(m.copy(), "dir") ?? String(), m) }
@@ -1686,11 +1706,12 @@ impl Conn {
         }
         if t == "updates.run" {
             var out = List<Json>()
-            if let h = mut self.hub { out = h.run(str_at(m, "device")) }
+            if let h = mut self.hub { out = h.run(str_at(m.copy(), "device"), str_at(m, "brain")) }
             for frame in out {
                 // This core's own instance is updated here; another's through its core.
                 if str_at(frame.copy(), "t") == some(String("core.relay")) and str_at(frame.copy(), "to") == some(String()) {
-                    self.server_update(false)
+                    let inner = at(frame.copy(), "frame")
+                    if str_at(inner.copy(), "t") == some(String("brains.update")) { self.brains_update(str_at(inner, "name") ?? String()) } else { self.server_update(false) }
                 } else {
                     self.tell(frame)
                 }
@@ -2254,10 +2275,38 @@ impl Conn {
         var frame = Obj.new().s("t", String("core.server")).maybe("server", self.server.copy()).s("loom", self.loom.copy()).s("latest", self.latest.copy()).b("behind", behind).b("may", self.may).b("can", self.can)
         if self.why.len() > 0 { frame = frame.s("why", self.why.copy()) }
         if (str_at(self.update.copy(), "state") ?? String()).len() > 0 { frame = frame.j("update", self.update.copy()) }
+        if let Json.Array(list) = self.brains.copy() {
+            if list.len() > 0 { frame = frame.j("brains", self.brains.copy()) }
+        }
         let said = frame.done()
         if let h = mut self.hub { h.server(String(), said.copy()) }
         self.tell(said)
         self.tell_updates()
+    }
+
+    /// Asks the instance to update its brain `name`, or with "", every brain with a newer
+    /// version (`acp.update`). Each is "asked" until the instance says how it goes.
+    fn brains_update(mut self, name: String) {
+        var args = Obj.new()
+        if name.len() > 0 { args = args.s("name", name.copy()) }
+        let cmd = Obj.new().s("t", String("cmd")).s("id", "{BRAINS}{name}").s("name", String("acp.update")).j("args", args.done()).done()
+        let sent = self.state == State.Live and self.put("{cmd}")
+        let update = if sent { Obj.new().s("state", String("asked")).done() } else { Obj.new().s("state", String("failed")).s("why", String("The server isn't connected, so it can't be asked to update.")).done() }
+        self.brains = brains_marked(self.brains.copy(), name, update)
+        self.tell_server()
+    }
+
+    /// The answer to the core's acp.update for brain `name` ("" for every one): the brains
+    /// as they stand now, or why it was refused, on the brain it was for.
+    fn brains_answer(mut self, name: String, f: Json) {
+        let e = at(f.copy(), "error")
+        if e == Json.Null {
+            self.brains = at(at(f, "value"), "programs")
+        } else {
+            let why = str_at(e, "message") ?? String()
+            self.brains = brains_marked(self.brains.copy(), name, Obj.new().s("state", String("failed")).s("why", why).done())
+        }
+        self.tell_server()
     }
 
     /// Asks the instance to update itself, `at_once` stopping what runs.
@@ -2954,4 +3003,27 @@ fn a_reply_waiting_to_go_shows_its_quote() ! Error {
     c.send(try parse(String(#"{"t":"send","cid":"m_2","conversation":"c_1","text":"Blue","answer":{"message":"msg_2","card":"card_1"}}"#)))
     let answering = try parse(next_told(mut told) ?? String())
     assert("{at(answering, "answer")}" == #"{"message":"msg_2","card":"card_1"}"#)
+}
+
+/// `brains`, as acp.updates gives them, with `update` on brain `name`, or with "", on
+/// each one with nothing under way.
+fn brains_marked(brains: Json, name: String, update: Json) -> Json {
+    var out = List<Json>()
+    if let Json.Array(list) = brains {
+        for b in list {
+            let mine = if name.len() > 0 { str_at(b.copy(), "name") == some(name.copy()) } else { (str_at(at(b.copy(), "update"), "state") ?? String("failed")) == "failed" }
+            out.push(if mine { merge(b.copy(), Obj.new().j("update", update.copy()).done()) } else { b.copy() })
+        }
+    }
+    return Json.Array(out)
+}
+
+@test
+fn a_brain_asked_to_update_is_marked() {
+    let brains = Json.Array([Obj.new().s("name", String("gemini")).s("version", String("0.9.0")).s("latest", String("0.10.1")).done(), Obj.new().s("name", String("amp")).j("update", Obj.new().s("state", String("waiting")).done()).done()])
+    let one = "{brains_marked(brains.copy(), String("gemini"), Obj.new().s("state", String("asked")).done())}"
+    assert(one.contains(#""name":"gemini","version":"0.9.0","latest":"0.10.1","update":{"state":"asked"}"#) and one.contains(#"{"state":"waiting"}"#))
+    // Every one leaves the one under way as it is.
+    let all = "{brains_marked(brains, String(), Obj.new().s("state", String("asked")).done())}"
+    assert(all.contains(#""update":{"state":"asked"}"#) and all.contains(#""update":{"state":"waiting"}"#))
 }

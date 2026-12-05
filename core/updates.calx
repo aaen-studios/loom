@@ -8,13 +8,27 @@ module core.updates
 // what, and what "update everything" does: the servers first, each told
 // through its own core (`core.relay`), and the app last, once each server's
 // update has gone far enough to finish without the app (`core.restart`), since
-// the app restarts through its setup. The app only draws what it says.
+// the app restarts through its setup. The app only draws what it says. Each
+// server's brains (agent programs) with a newer version are rows of their own,
+// which only its owners and admins hear of, updated through the server's core
+// (`brains.update`), and before the server itself, whose update restarts it.
 import std.json.{Json}
 import std.time.{Instant}
-import shared.obj.{Obj, at, bool_at, str_at}
+import shared.obj.{Obj, at, bool_at, merge, str_at}
 
 /// How long "update everything" waits for the servers before the app goes anyway.
 const SERVERS_WAIT_NS: u64 = 120000000000
+
+/// One of a server's brains with a newer version, or whose update is under way or
+/// failed, as its core said it last (`acp.updates`).
+struct Brain {
+    name: String      // the program's name on the server
+    title: String     // the name people know it by, or its name
+    version: String
+    latest: String
+    state: String     // its update under way: waiting, downloading, failed; "asked" until it says
+    error: String     // why its update failed
+}
 
 /// One server, as its core said it last.
 struct Server {
@@ -27,6 +41,7 @@ struct Server {
     why: String       // and why not, when it can't
     state: String     // its update under way: downloading, waiting, restarting, failed; "asked" until it says
     error: String     // why its update failed
+    brains: List<Brain>
 }
 
 pub struct Hub {
@@ -89,7 +104,25 @@ impl Hub {
         if let i = k {
             if self.servers[i].state == "asked" and state.len() == 0 and bool_at(f.copy(), "behind") == some(true) { state = String("asked") }
         }
-        let s = Server { dir: dir.copy(), loom: str_at(f.copy(), "loom") ?? String(), latest: str_at(f.copy(), "latest") ?? String(), behind: bool_at(f.copy(), "behind") == some(true), may: bool_at(f.copy(), "may") == some(true), can: bool_at(f.copy(), "can") != some(false), why: str_at(f.copy(), "why") ?? String(), state: state, error: str_at(u, "why") ?? String() }
+        // Its brains, each asked likewise until its core hears back.
+        var brains = List<Brain>()
+        if let Json.Array(list) = at(f.copy(), "brains") {
+            for b in list {
+                let name = str_at(b.copy(), "name") ?? String()
+                let bu = at(b.copy(), "update")
+                var bstate = str_at(bu.copy(), "state") ?? String()
+                if let i = k {
+                    if bstate.len() == 0 {
+                        for old in self.servers[i].brains {
+                            if old.name == name and old.state == "asked" { bstate = String("asked") }
+                        }
+                    }
+                }
+                let title = str_at(b.copy(), "title") ?? name.copy()
+                brains.push(Brain { name: name, title: title, version: str_at(b.copy(), "version") ?? String(), latest: str_at(b.copy(), "latest") ?? String(), state: bstate, error: str_at(bu, "why") ?? String() })
+            }
+        }
+        let s = Server { dir: dir.copy(), loom: str_at(f.copy(), "loom") ?? String(), latest: str_at(f.copy(), "latest") ?? String(), behind: bool_at(f.copy(), "behind") == some(true), may: bool_at(f.copy(), "may") == some(true), can: bool_at(f.copy(), "can") != some(false), why: str_at(f.copy(), "why") ?? String(), state: state, error: str_at(u, "why") ?? String(), brains: brains }
         match k {
             some(i) => self.servers[i] = s,
             none => self.servers.push(s),
@@ -110,12 +143,20 @@ impl Hub {
             if can { any = true }
         }
         for s in self.servers {
-            if not s.behind and s.state.len() == 0 { continue }
-            var d = Obj.new().s("device", s.dir.copy()).s("kind", String("server")).s("version", s.loom.copy()).s("latest", s.latest.copy()).b("may", s.may).b("can", s.can).s("state", s.state.copy())
-            if not s.can and s.why.len() > 0 { d = d.s("why", s.why.copy()) }
-            if s.state == "failed" and s.error.len() > 0 { d = d.s("error", s.error.copy()) }
-            devices.push(d.done())
-            if s.may and s.can and not going(s.state.copy()) { any = true }
+            if s.behind or s.state.len() > 0 {
+                var d = Obj.new().s("device", s.dir.copy()).s("kind", String("server")).s("version", s.loom.copy()).s("latest", s.latest.copy()).b("may", s.may).b("can", s.can).s("state", s.state.copy())
+                if not s.can and s.why.len() > 0 { d = d.s("why", s.why.copy()) }
+                if s.state == "failed" and s.error.len() > 0 { d = d.s("error", s.error.copy()) }
+                devices.push(d.done())
+                if s.may and s.can and not going(s.state.copy()) { any = true }
+            }
+            // Only its owners and admins hear of its brains, so each is theirs to update.
+            for b in s.brains {
+                var d = Obj.new().s("device", s.dir.copy()).s("kind", String("brain")).s("brain", b.name.copy()).s("name", b.title.copy()).s("version", b.version.copy()).s("latest", b.latest.copy()).b("may", true).b("can", true).s("state", b.state.copy())
+                if b.state == "failed" and b.error.len() > 0 { d = d.s("error", b.error.copy()) }
+                devices.push(d.done())
+                if not going(b.state.copy()) { any = true }
+            }
         }
         return Obj.new().s("t", String("core.updates")).j("devices", Json.Array(devices)).b("all", any).done()
     }
@@ -129,16 +170,36 @@ impl Hub {
         return some(v)
     }
 
-    /// Updates `device` ("app", or a server's folder), or with none, everything behind
-    /// this person may update. Gives what to tell the app: a `core.relay` for each server,
-    /// for its core to send `instance.update`, and `core.restart` once the app goes.
-    pub fn run(mut self, device: String?) -> List<Json> {
+    /// Updates `device` ("app", or a server's folder), with `brain` that server's brain
+    /// alone, or with none, everything behind this person may update. Gives what to tell
+    /// the app: a `core.relay` for each server, for its core to send `acp.update` for its
+    /// brains and then `instance.update`, and `core.restart` once the app goes.
+    pub fn run(mut self, device: String?, brain: String?) -> List<Json> {
         var out = List<Json>()
         let all = device == none
         let one = device.copy() ?? String()
+        let one_brain = brain.copy() ?? String()
         for k in 0..self.servers.len() {
             let s = self.servers[k].copy()
             if not all and s.dir != one { continue }
+            // Its brains first, since its own update restarts it.
+            if all or one_brain.len() > 0 {
+                var asked = 0
+                for j in 0..s.brains.len() {
+                    let b = s.brains[j].copy()
+                    if one_brain.len() > 0 and b.name != one_brain { continue }
+                    if going(b.state.copy()) { continue }
+                    self.servers[k].brains[j].state = String("asked")
+                    self.servers[k].brains[j].error = String()
+                    asked += 1
+                }
+                if asked > 0 {
+                    var frame = Obj.new().s("t", String("brains.update"))
+                    if one_brain.len() > 0 { frame = frame.s("name", one_brain.copy()) }
+                    out.push(Obj.new().s("t", String("core.relay")).s("to", s.dir.copy()).j("frame", frame.done()).done())
+                }
+                if not all { continue }
+            }
             if not s.behind or not s.may or not s.can or going(s.state.copy()) { continue }
             out.push(Obj.new().s("t", String("core.relay")).s("to", s.dir.copy()).j("frame", Obj.new().s("t", String("server.update")).done()).done())
             self.servers[k].state = String("asked")
@@ -201,7 +262,7 @@ fn a_server_that_cant_restart_says_why_and_isnt_updated() {
     let v = h.view()
     assert("{v}".contains("runs in a container"))
     assert(bool_at(v, "all") == some(false))
-    assert(h.run(none).len() == 0)
+    assert(h.run(none, none).len() == 0)
 }
 
 @test
@@ -210,12 +271,12 @@ fn update_everything_does_the_servers_first_and_the_app_last() {
     h.app_ready(String("0.2.1"), String("C:/update/0.2.1/loom-setup.exe"), String())
     h.server(String("servers/2"), Obj.new().s("loom", String("0.2.0")).s("latest", String("0.2.1")).b("behind", true).b("may", true).b("can", true).done())
     h.server(String("servers/3"), Obj.new().s("loom", String("0.2.0")).s("latest", String("0.2.1")).b("behind", true).b("may", false).b("can", true).done())
-    let out = h.run(none)
+    let out = h.run(none, none)
     // Only the server this person may update, and not the app yet.
     assert(out.len() == 1 and str_at(out[0].copy(), "to") == some(String("servers/2")))
     assert(h.poll() == none)
     // Asking again doesn't ask that server twice.
-    assert(h.run(none).len() == 0)
+    assert(h.run(none, none).len() == 0)
     // Its update is downloaded and waits for a turn: the app goes.
     h.server(String("servers/2"), Obj.new().s("loom", String("0.2.0")).s("latest", String("0.2.1")).b("behind", true).b("may", true).b("can", true).j("update", Obj.new().s("state", String("waiting")).done()).done())
     let r = h.poll() ?? Json.Null
@@ -227,9 +288,9 @@ fn the_app_alone_goes_at_once_and_a_server_alone_leaves_the_app() {
     var h = Hub.new(String("0.2.0"))
     h.app_ready(String("0.2.1"), String("setup.exe"), String())
     h.server(String("servers/2"), Obj.new().s("loom", String("0.2.0")).s("latest", String("0.2.1")).b("behind", true).b("may", true).b("can", true).done())
-    let server = h.run(some(String("servers/2")))
+    let server = h.run(some(String("servers/2")), none)
     assert(server.len() == 1 and str_at(server[0].copy(), "t") == some(String("core.relay")))
-    let app = h.run(some(String("app")))
+    let app = h.run(some(String("app")), none)
     assert(app.len() == 1 and str_at(app[0].copy(), "t") == some(String("core.restart")))
 }
 
@@ -240,7 +301,7 @@ fn an_app_that_cant_update_where_it_runs_says_why_and_isnt_restarted() {
     let v = h.view()
     assert("{v}".contains("disk image") and "{v}".contains("0.2.6"))
     assert(bool_at(v, "all") == some(false))
-    assert(h.run(none).len() == 0 and h.run(some(String("app"))).len() == 0)
+    assert(h.run(none, none).len() == 0 and h.run(some(String("app")), none).len() == 0)
     assert(h.poll() == none)
 }
 
@@ -263,6 +324,33 @@ fn a_release_that_didnt_start_is_still_offered_saying_why() {
     let v = "{h.view()}"
     assert(v.contains(#""state":"failed""#) and v.contains(#""error":"ended at once, exit status: 3""#) and v.contains(#""latest":"0.2.7""#))
     // The person can still put it in.
-    let out = h.run(some(String("app")))
+    let out = h.run(some(String("app")), none)
     assert(out.len() == 1 and str_at(out[0].copy(), "t") == some(String("core.restart")))
+}
+
+@test
+fn a_brain_behind_is_a_row_its_server_updates_before_itself() {
+    var h = Hub.new(String("0.7.1"))
+    let gemini = Obj.new().s("name", String("gemini")).s("title", String("Gemini CLI")).s("version", String("0.9.0")).s("latest", String("0.10.1")).done()
+    let claude = Obj.new().s("name", String("claude-acp")).s("version", String("0.11.2")).s("latest", String("0.12.0")).done()
+    // The server itself isn't behind: its brains still show.
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.1")).b("behind", false).b("may", true).b("can", true).j("brains", Json.Array([gemini.copy(), claude.copy()])).done())
+    let v = h.view()
+    let text = "{v}"
+    assert(text.contains(#""device":"servers/2","kind":"brain","brain":"gemini","name":"Gemini CLI","version":"0.9.0","latest":"0.10.1""#) and text.contains(#""brain":"claude-acp","name":"claude-acp""#))
+    assert(not text.contains(#""kind":"server""#) and bool_at(v, "all") == some(true))
+    // One brain's Update relays to its server's core for that brain alone.
+    let one = h.run(some(String("servers/2")), some(String("gemini")))
+    assert(one.len() == 1 and "{one[0]}" == #"{"t":"core.relay","to":"servers/2","frame":{"t":"brains.update","name":"gemini"}}"#)
+    // Asked until its core hears back, so it isn't asked twice.
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.1")).b("behind", false).b("may", true).b("can", true).j("brains", Json.Array([gemini.copy(), claude.copy()])).done())
+    assert("{h.view()}".contains(#""brain":"gemini","name":"Gemini CLI","version":"0.9.0","latest":"0.10.1","may":true,"can":true,"state":"asked""#))
+    // Update all: the rest of its brains, then the server, which is behind now.
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.2")).b("behind", true).b("may", true).b("can", true).j("brains", Json.Array([merge(gemini, Obj.new().j("update", Obj.new().s("state", String("waiting")).done()).done()), claude])).done())
+    let all = h.run(none, none)
+    assert(all.len() == 2 and "{all[0]}" == #"{"t":"core.relay","to":"servers/2","frame":{"t":"brains.update"}}"# and "{all[1]}".contains("server.update"))
+    // A failed one says why, and is offered again.
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.1")).b("behind", false).b("may", true).b("can", true).j("brains", Json.Array([Obj.new().s("name", String("gemini")).s("version", String("0.9.0")).s("latest", String("0.10.1")).j("update", Obj.new().s("state", String("failed")).s("why", String("npm couldn't reach the registry")).done()).done()])).done())
+    let failed = h.view()
+    assert("{failed}".contains(#""state":"failed","error":"npm couldn't reach the registry""#) and bool_at(failed, "all") == some(true))
 }

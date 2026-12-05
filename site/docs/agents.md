@@ -6,6 +6,8 @@ Loom doesn't run models itself. Each agent runs on an agent program that speaks 
 
 In the app, open **Brains** in Settings. It lists what's installed and the [ACP Registry](https://agentclientprotocol.com/get-started/registry)'s agents. **Install** downloads a build for the instance's machine and checks it against the registry, or runs the agent with `npx` or `uvx` when it has no build. Installing one again updates it. Only the owner installs programs.
 
+When a brain installed from the registry has a newer version, the server's owners and admins see it: **Brains** in Settings has a count beside it, the brain says its version and the new one with **Update**, and the page has **Update all**. It shows in the update icon beside the gear too, with the servers. An update keeps the brain's settings, and waits while one of its agents is answering. A brain added by hand, or changed by hand since it was installed, stays at the version it has.
+
 On a server you can also add a program by hand:
 
 ```sh

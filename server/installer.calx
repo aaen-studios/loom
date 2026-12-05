@@ -107,6 +107,124 @@ pub fn registry_version(registry: Json, registry_id: String, package: String) ->
     return none
 }
 
+// A package without its version: `@scope/name` of `@scope/name@1.2.3`, `name` of
+// `name==1.2.3`.
+fn package_name(spec: String) -> String {
+    if let k = spec.find("==") { return spec[..k].copy() }
+    if let k = spec.find_last("@") {
+        if k > 0 { return spec[..k].copy() }
+    }
+    return spec.copy()
+}
+
+// The registry's entry with this id, or null.
+pub fn entry_of(registry: Json, id: String) -> Json {
+    if let Json.Array(agents) = at(registry, "agents") {
+        for a in agents {
+            if str_at(a.copy(), "id") == some(id.copy()) { return a.copy() }
+        }
+    }
+    return Json.Null
+}
+
+// An installed agent program, as much of it as its versions need.
+pub struct Kept {
+    pub name: String
+    pub command: String
+    pub args: List<String>
+    pub source: String     // the registry id it was installed from, or ""
+    pub version: String    // the version it was installed at
+    pub follows: String    // for a found program loom keeps up to date itself, the registry id it follows, or ""
+}
+
+// The version a program runs and the newest the registry has (docs/acp.md, "A brain's
+// updates"), for one that follows the registry: installed from it, or a found program
+// loom keeps up to date. None for one added by hand, or one whose command was changed
+// by hand since, which stays where it was put. `root` is the instance's acp/ folder.
+pub fn versions(registry: Json, p: Kept, root: String) -> (String, String)? {
+    let home = root.replace("\\", "/")
+    let command = p.command.replace("\\", "/")
+    if p.follows.len() > 0 {
+        var package = String()
+        for (name, _, pkg) in found_programs() {
+            if p.name == name { package = String(pkg) }
+        }
+        if package.len() == 0 { return none }
+        // npx at its version, or node from its version's folder.
+        var running = String()
+        if command == "npx" and p.args.len() == 2 and package_name(p.args[1].copy()) == package {
+            running = p.args[1][package.len() + 1..].copy()
+        } else if command == "node" and p.args.len() > 0 {
+            let path = p.args[0].replace("\\", "/")
+            let folder = "{home}/{p.name}/"
+            if not path.starts_with(folder.copy()) { return none }
+            let rest = path[folder.len()..].copy()
+            let k = rest.find("/") else return none
+            running = rest[..k].copy()
+        } else {
+            return none
+        }
+        let latest = registry_version(registry, p.follows.copy(), package) else return none
+        if running.len() == 0 { return none }
+        return some((running, latest))
+    }
+    if p.source.len() == 0 or p.version.len() == 0 { return none }
+    let entry = entry_of(registry, p.source.copy())
+    if entry == Json.Null { return none }
+    let latest = str_at(entry.copy(), "version") ?? String()
+    if latest.len() == 0 { return none }
+    // Still what the registry gave it: its own folder's program, or its package.
+    var ours = command.starts_with("{home}/{p.source}/")
+    if command == "npx" or command == "uvx" {
+        let dist = at(entry, "distribution")
+        let spec = str_at(dist.get(command.copy()) ?? Json.Null, "package") ?? String()
+        if spec.len() > 0 {
+            for a in p.args {
+                if package_name(a.copy()) == package_name(spec.copy()) { ours = true }
+            }
+        }
+    }
+    if not ours { return none }
+    return some((p.version.copy(), latest))
+}
+
+@test
+fn a_brains_versions_follow_the_registry_unless_changed_by_hand() {
+    let registry = parse(#"{"agents":[{"id":"gemini","version":"0.10.1","distribution":{"npx":{"package":"@google/gemini-cli@0.10.1","args":["--experimental-acp"]}}},{"id":"amp","version":"2.0.0","distribution":{"binary":{}}},{"id":"claude-acp","version":"0.12.0","distribution":{"npx":{"package":"@agentclientprotocol/claude-agent-acp@0.12.0"}}}]}"#)!
+    let root = String("/data/acp")
+    // From the registry with npx, at an older version: behind.
+    let npx = Kept { name: String("gemini"), command: String("npx"), args: [String("-y"), String("@google/gemini-cli@0.9.0"), String("--experimental-acp")], source: String("gemini"), version: String("0.9.0"), follows: String() }
+    assert(versions(registry.copy(), npx.copy(), root.copy()) == some((String("0.9.0"), String("0.10.1"))))
+    // A binary in its own folder.
+    let bin = Kept { name: String("amp"), command: String("/data/acp/amp/amp"), args: List<String>(), source: String("amp"), version: String("2.0.0"), follows: String() }
+    assert(versions(registry.copy(), bin.copy(), root.copy()) == some((String("2.0.0"), String("2.0.0"))))
+    // Its command changed by hand: pinned, so never behind.
+    var moved = bin.copy()
+    moved.command = String("/opt/amp/amp")
+    assert(versions(registry.copy(), moved, root.copy()) == none)
+    var other = npx.copy()
+    other.args = [String("-y"), String("my-fork@1.0.0")]
+    assert(versions(registry.copy(), other, root.copy()) == none)
+    // Added by hand, or gone from the registry.
+    var by_hand = npx.copy()
+    by_hand.source = String()
+    assert(versions(registry.copy(), by_hand, root.copy()) == none)
+    var gone = bin.copy()
+    gone.source = String("nope")
+    assert(versions(registry.copy(), gone, root.copy()) == none)
+    // A found program loom follows, with npx at its version, or node from its folder.
+    let found = Kept { name: String("claude"), command: String("npx"), args: [String("-y"), String("@agentclientprotocol/claude-agent-acp@0.11.2")], source: String(), version: String(), follows: String("claude-acp") }
+    assert(versions(registry.copy(), found.copy(), root.copy()) == some((String("0.11.2"), String("0.12.0"))))
+    var node = found.copy()
+    node.command = String("node")
+    node.args = [String("/data/acp/claude/0.12.0/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js")]
+    assert(versions(registry.copy(), node.copy(), root.copy()) == some((String("0.12.0"), String("0.12.0"))))
+    var elsewhere = node.copy()
+    elsewhere.args = [String("/home/me/claude-acp/index.js")]
+    assert(versions(registry, elsewhere, root) == none)
+    assert(package_name(String("@a/b@1.2")) == "@a/b" and package_name(String("x==1.0")) == "x" and package_name(String("@a/b")) == "@a/b")
+}
+
 // Installs an npm package with npm into `folder`, and gives how to start its
 // program with node: npm's own start, and its look at npm's registry, are
 // left out of every start after.

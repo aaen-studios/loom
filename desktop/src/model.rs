@@ -985,7 +985,6 @@ pub fn toggle_member(now: Option<&[String]>, who: Option<&str>) -> Option<Vec<St
 pub struct Listed {
     pub id: String,
     pub name: String,
-    pub version: String,
     pub description: String,
     /// How it would run on the instance (`binary`, `npx` or `uvx`), or none.
     pub how: Option<String>,
@@ -7270,12 +7269,16 @@ pub struct PageFrame {
 }
 
 /// One device that's behind, or whose update is under way or failed, as the first
-/// core says it (`core.updates`): the app itself (`device` "app") or a server, by its
-/// folder. The core decides all of it; the update icon and its popup draw it.
+/// core says it (`core.updates`): the app itself (`device` "app"), a server, by its
+/// folder, or one of a server's brains (`brain`, its program's name, and `name`, the
+/// name people know it by). The core decides all of it; the update icon and its popup
+/// draw it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Behind {
     pub device: String,
     pub app: bool,
+    pub brain: String,
+    pub name: String,
     pub version: String,
     pub latest: String,
     /// This person may update it.
@@ -7293,6 +7296,12 @@ impl Behind {
         Behind {
             device: s(v, "device"),
             app: s(v, "kind") == "app",
+            brain: if s(v, "kind") == "brain" {
+                s(v, "brain")
+            } else {
+                String::new()
+            },
+            name: s(v, "name"),
             version: s(v, "version"),
             latest: s(v, "latest"),
             may: v.get("may").and_then(Value::as_bool) == Some(true),
@@ -7301,6 +7310,38 @@ impl Behind {
             state: s(v, "state"),
             error: s(v, "error"),
         }
+    }
+}
+
+/// One of this server's brains with a newer version, or whose update is under way or
+/// failed, as its core says it (`core.server`'s `brains`, from `acp.updates`): only an
+/// owner or admin hears of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrainBehind {
+    pub name: String,
+    pub version: String,
+    pub latest: String,
+    /// Its update under way: asked, waiting, downloading or failed; empty while it's
+    /// only behind.
+    pub state: String,
+    pub why: String,
+}
+
+impl BrainBehind {
+    fn of(v: &Value) -> BrainBehind {
+        let update = v.get("update").cloned().unwrap_or(Value::Null);
+        BrainBehind {
+            name: s(v, "name"),
+            version: s(v, "version"),
+            latest: s(v, "latest"),
+            state: s(&update, "state"),
+            why: s(&update, "why"),
+        }
+    }
+
+    /// Whether it can be updated now: nothing under way, or the last try failed.
+    pub fn offered(&self) -> bool {
+        matches!(self.state.as_str(), "" | "failed")
     }
 }
 
@@ -7559,6 +7600,8 @@ pub struct Model {
     /// whether "update everything" has something to do.
     pub behind: Vec<Behind>,
     pub behind_all: bool,
+    /// This server's brains with a newer version, from its own core (`core.server`).
+    pub brains: Vec<BrainBehind>,
     /// Frames the first core asks the app to hand another server's core, by its folder.
     pub relays: Vec<(String, Value)>,
     /// The app's update to run now, through its setup, once the servers have gone.
@@ -9388,6 +9431,11 @@ impl Model {
                     latest: s(f, "latest"),
                     behind: f.get("behind").and_then(Value::as_bool) == Some(true),
                 });
+                self.brains = f
+                    .get("brains")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().map(BrainBehind::of).collect())
+                    .unwrap_or_default();
                 self.server_said = Some(f.clone());
             }
             "core.space" => {
@@ -11334,7 +11382,6 @@ impl Model {
                         .map(|a| Listed {
                             id: s(a, "id"),
                             name: s(a, "name"),
-                            version: s(a, "version"),
                             description: s(a, "description"),
                             how: a.get("how").and_then(Value::as_str).map(str::to_string),
                             installed: a
@@ -13543,6 +13590,16 @@ impl Model {
         self.installing = Some(registry_id.to_string());
         let id = self.id("app.install");
         json!({"t": "cmd", "id": id, "name": "acp.install", "args": {"id": registry_id}})
+    }
+
+    /// Updates brain `program` to its newest version, or with none, every brain of this
+    /// server's that has one: its core asks the server (`brains.update`) and says how it
+    /// goes in `core.server`'s `brains`.
+    pub fn update_brains(&self, program: Option<&str>) -> Value {
+        match program {
+            Some(p) => json!({"t": "brains.update", "name": p}),
+            None => json!({"t": "brains.update"}),
+        }
     }
 
     /// Sets a program's setting, or removes it with `None`.
@@ -16587,6 +16644,42 @@ mod tests {
         // A core.server is kept for the app to hand the first core.
         m.take(&json!({"t": "core.server", "loom": "0.2.0", "latest": "0.2.1", "behind": true}));
         assert!(m.server_said.take().is_some());
+    }
+
+    #[test]
+    fn brains_behind_are_rows_and_the_brains_page_hears_its_own() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.updates", "all": true, "devices": [
+            {"device": "", "kind": "brain", "brain": "claude-acp", "name": "Claude Agent", "version": "0.11.2", "latest": "0.12.0", "may": true, "can": true, "state": ""}
+        ]}));
+        let b = &m.behind[0];
+        assert!(!b.app && b.brain == "claude-acp" && b.name == "Claude Agent");
+        assert_eq!(
+            (b.version.as_str(), b.latest.as_str()),
+            ("0.11.2", "0.12.0")
+        );
+        // A server's own row has no brain.
+        m.take(&json!({"t": "core.updates", "all": true, "devices": [
+            {"device": "servers/2", "kind": "server", "brain": "x", "version": "0.2.0", "latest": "0.2.1", "may": true, "can": true, "state": ""}
+        ]}));
+        assert!(m.behind[0].brain.is_empty());
+        // This server's brains, from its core.server, with how each update stands.
+        m.take(&json!({"t": "core.server", "loom": "0.7.1", "latest": "0.7.1", "behind": false, "brains": [
+            {"name": "claude-acp", "version": "0.11.2", "latest": "0.12.0"},
+            {"name": "gemini", "version": "0.9.0", "latest": "0.10.1", "update": {"state": "waiting"}},
+            {"name": "amp", "version": "1.0", "latest": "1.1", "update": {"state": "failed", "why": "no build"}}
+        ]}));
+        assert_eq!(m.brains.len(), 3);
+        assert!(m.brains[0].offered() && !m.brains[1].offered() && m.brains[2].offered());
+        assert_eq!(m.brains[2].why, "no build");
+        assert_eq!(
+            m.update_brains(Some("gemini")),
+            json!({"t": "brains.update", "name": "gemini"})
+        );
+        assert_eq!(m.update_brains(None), json!({"t": "brains.update"}));
+        // None left: the page has nothing to update.
+        m.take(&json!({"t": "core.server", "loom": "0.7.1", "latest": "0.7.1", "behind": false}));
+        assert!(m.brains.is_empty());
     }
 
     #[test]
