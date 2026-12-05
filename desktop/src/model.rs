@@ -25,6 +25,7 @@ pub mod live_views;
 pub mod logins;
 pub mod member_backup;
 pub mod model_fallback;
+mod older;
 pub mod pools;
 mod popover;
 pub mod popup;
@@ -379,6 +380,9 @@ pub struct Defaults {
     /// Whether agents offer to report bugs they find in loom itself (their
     /// `report_loom_bug` tool, `model/bug_card.rs`), on until the person turns it off.
     pub report_bugs: bool,
+    /// Whether the server's defaults have `report_bugs` at all: a server older than
+    /// 0.7.1 has no bug reports, so Defaults leaves the switch out.
+    pub has_report_bugs: bool,
     /// The program group chats' router runs on, "" for the one loom picks, and its model.
     pub router_brain: String,
     pub router_model: String,
@@ -427,6 +431,7 @@ impl Defaults {
                 .get("report_bugs")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            has_report_bugs: d.get("report_bugs").is_some(),
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             computer_system: s(d, "computer_system"),
@@ -7936,6 +7941,9 @@ pub struct Model {
     /// Usage counts: what the owner said, the last report and the next, and whether
     /// What's sent is open (model/counts.rs).
     pub counts: counts::Counts,
+    /// Commands this server answered `unknown_command` for: an older server, whose
+    /// optional pages leave out what needs them (model/older.rs).
+    pub lacking: HashSet<String>,
     /// The star card: whether the instance says it may come up, and whether it's up here
     /// (model/star.rs).
     pub star: star::Star,
@@ -9360,6 +9368,7 @@ impl Model {
             }
             "welcome" => {
                 self.me = s(f, "device");
+                self.older_welcome();
                 self.has_password = f.get("has_password").and_then(Value::as_bool);
                 self.whatsnew_welcome(f);
                 self.counts_welcome(f);
@@ -18049,6 +18058,9 @@ mod tests {
         // Offering to report bugs in loom is on where nothing says.
         assert!(Defaults::of(&json!({})).report_bugs);
         assert!(!Defaults::of(&json!({"report_bugs": false})).report_bugs);
+        // A server older than 0.7.1 has no report_bugs, so Defaults leaves the switch out.
+        assert!(!Defaults::of(&json!({"busy": "steer"})).has_report_bugs);
+        assert!(Defaults::of(&json!({"report_bugs": true})).has_report_bugs);
         let f = m.set_report_bugs_default(false);
         assert_eq!(f["name"], "defaults.put");
         assert_eq!(f["args"], json!({"report_bugs": false}));

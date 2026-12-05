@@ -50,4 +50,32 @@ import Testing
         #expect(!m.counts.may)
         #expect(CountsState().lastSaid == "Nothing sent yet" && CountsState().lastLine == nil)
     }
+
+    /// A 0.7.1 app on a 0.7.0 server: Settings asked, and the server didn't have the
+    /// command. Nothing's said, and Settings leaves Usage counts out until it connects again.
+    @Test func aServerWithoutCountsLeavesThemOutQuietly() {
+        let m = Model()
+        m.take(["t": "welcome", "user": "u_1", "device": "d_1"])
+        #expect(m.showsCounts)
+        let ask = m.loadCounts()
+        m.take(["t": "result", "id": ask["id"], "ok": false,
+                "error": ["code": "unknown_command", "message": "Version 1 has no command instance.counts."]])
+        #expect(m.notice == nil)
+        #expect(!m.showsCounts)
+        // Any other refusal is still said.
+        let set = m.setCounts(true)
+        m.take(["t": "result", "id": set["id"], "ok": false, "error": ["code": "not_allowed", "message": "Only the owner says."]])
+        #expect(m.notice == "Only the owner says.")
+        m.take(["t": "welcome", "user": "u_1", "device": "d_1"])
+        #expect(m.showsCounts)
+    }
+
+    /// Offer to report loom bugs shows only where the server's defaults have it.
+    @Test func reportBugsShowsOnlyWhereTheServerHasIt() {
+        let m = Model()
+        m.takeDefaults(["busy": "steer"])
+        #expect(!m.reportBugsHere)
+        m.takeDefaults(["busy": "steer", "report_bugs": false])
+        #expect(m.reportBugsHere && !m.reportBugsDefault)
+    }
 }

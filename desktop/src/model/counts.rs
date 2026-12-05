@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use super::{s, when_sent, Model};
 
 const GET: &str = "app.counts";
+/// The command, which a server older than 0.7.1 doesn't have.
+pub const COMMAND: &str = "instance.counts";
 
 /// One report: the bytes it is, the UTC day it counts, and when it went (or goes).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -129,7 +131,7 @@ impl Model {
     /// Asks how usage counts stand.
     pub fn load_counts(&mut self) -> Value {
         let id = self.id(GET);
-        json!({"t": "cmd", "id": id, "name": "instance.counts", "args": {}})
+        json!({"t": "cmd", "id": id, "name": COMMAND, "args": {}})
     }
 
     /// The owner's yes or no. It shows at once, and the question goes.
@@ -137,7 +139,7 @@ impl Model {
         self.counts.on = Some(on);
         self.counts.ask = false;
         let id = self.id(GET);
-        json!({"t": "cmd", "id": id, "name": "instance.counts", "args": {"on": on}})
+        json!({"t": "cmd", "id": id, "name": COMMAND, "args": {"on": on}})
     }
 
     /// Opens What's sent, asking for the newest.
@@ -150,12 +152,20 @@ impl Model {
         if !id.starts_with(GET) {
             return false;
         }
-        if let Some(e) = f.get("error") {
+        if self.lacks_command(COMMAND, f) {
+            // An older server: This server leaves Usage counts out, quietly.
+            self.counts.open = false;
+        } else if let Some(e) = f.get("error") {
             self.notices.push(s(e, "message"));
         } else if let Some(v) = f.get("value") {
             self.counts_came(v);
         }
         true
+    }
+
+    /// Whether This server shows Usage counts: not on a server without them.
+    pub fn shows_counts(&self) -> bool {
+        self.has_command(COMMAND)
     }
 }
 
@@ -210,6 +220,30 @@ mod tests {
             c.last_said(at(2026, 12, 5, 9, 0)),
             "Sent yesterday 01:02 to loom.rip"
         );
+    }
+
+    // A 0.7.1 app on a 0.7.0 server: This server opened, asked, and the server didn't
+    // have the command. Nothing's said, and the page leaves Usage counts out.
+    #[test]
+    fn a_server_without_counts_leaves_them_out_quietly() {
+        let mut m = Model::new();
+        m.take(&json!({"t": "welcome", "version": 1, "user": "u_1", "device": "d_1", "seq": 0}));
+        assert!(m.shows_counts());
+        let asked = m.load_counts();
+        let id = asked["id"].as_str().unwrap().to_string();
+        m.take(&json!({"t": "result", "id": id, "ok": false, "error": {
+            "code": "unknown_command", "message": "Version 1 has no command instance.counts."}}));
+        assert!(m.notices.is_empty(), "{:?}", m.notices);
+        assert!(!m.shows_counts());
+        // Any other refusal is still said.
+        let asked = m.set_counts(true);
+        let id = asked["id"].as_str().unwrap().to_string();
+        m.take(&json!({"t": "result", "id": id, "ok": false, "error": {
+            "code": "not_allowed", "message": "Only the owner says."}}));
+        assert_eq!(m.notices, vec!["Only the owner says.".to_string()]);
+        // Updated and connected again, it shows.
+        m.take(&json!({"t": "welcome", "version": 1, "user": "u_1", "device": "d_1", "seq": 0}));
+        assert!(m.shows_counts());
     }
 
     #[test]
