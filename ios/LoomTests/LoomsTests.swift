@@ -15,6 +15,22 @@ struct LoomsTests {
         #expect(!Looms.isDir("") && !Looms.isDir("servers/") && !Looms.isDir("servers/../x") && !Looms.isDir("other/2"))
     }
 
+    @Test func theLoomsAreKeptAsTheDesktopKeepsThem() {
+        let (dirs, last) = (Looms.keptDirs(), Looms.lastDir())
+        defer {
+            Looms.keep(dirs: dirs)
+            Looms.keep(last: last)
+        }
+        Looms.keep(dirs: ["servers/2", "servers/4"])
+        Looms.keep(last: "servers/4")
+        #expect(Looms.keptDirs() == ["servers/2", "servers/4"] && Looms.lastDir() == "servers/4")
+        // Anything but a folder the app made for a loom is passed over.
+        try? "servers/2\n../x\nservers/\n\nservers/3".write(to: Session.dataFolder().appendingPathComponent("server-list"), atomically: true, encoding: .utf8)
+        #expect(Looms.keptDirs() == ["servers/2", "servers/3"])
+        Looms.keep(last: "/etc")
+        #expect(Looms.lastDir() == "")
+    }
+
     @Test func itsYarnComesFromItsAddressAsTheDesktopsDoes() {
         // desktop/src/app.rs's `server_name`: no scheme, no closing slash.
         #expect(Yarn.name("https://loom.example.com/") == "loom.example.com")
@@ -65,7 +81,7 @@ struct LoomsTests {
 
         // Once it's in, it's listed, kept and on screen, and the first stays signed in.
         try #require(await eventually { looms.adding == nil && looms.here == "servers/2" })
-        #expect(looms.sessions.map(\.dir) == ["", "servers/2"] && Looms.keptDirs() == ["servers/2"] && Looms.lastDir() == "servers/2")
+        #expect(looms.sessions.map(\.dir) == ["", "servers/2"])
         #expect(looms.several && looms.current === added && first.model.conn != .signedOut)
         #expect(looms.name(added) == "work.example.com" && looms.line(added) == "sam · work.example.com")
         // Notifications say which loom, and only the one on screen reads what's open.
@@ -74,7 +90,7 @@ struct LoomsTests {
 
         // Switching signs nothing out.
         looms.show("")
-        #expect(looms.current === first && Looms.lastDir() == "" && added.model.conn != .signedOut)
+        #expect(looms.current === first && added.model.conn != .signedOut)
         looms.rename(added, to: "work")
         #expect(looms.name(added) == "work" && added.label == "work")
         looms.rename(added, to: "")
@@ -84,7 +100,7 @@ struct LoomsTests {
         looms.show("servers/2")
         looms.signOut()
         try #require(await eventually { looms.sessions.count == 1 })
-        #expect(looms.here == "" && first.model.conn != .signedOut && Looms.keptDirs().isEmpty && !looms.several)
+        #expect(looms.here == "" && first.model.conn != .signedOut && !looms.several)
         #expect(!FileManager.default.fileExists(atPath: Session.dataFolder().appendingPathComponent("servers/2").path))
     }
 
@@ -95,6 +111,7 @@ struct LoomsTests {
         let added = try #require(looms.adding)
         try #require(await eventually { added.model.conn == .signedOut })
         looms.cancelAdding()
-        #expect(looms.adding == nil && looms.sessions.count == 1 && Looms.keptDirs().isEmpty)
+        #expect(looms.adding == nil && looms.sessions.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: Session.dataFolder().appendingPathComponent(added.dir).path))
     }
 }

@@ -28,6 +28,9 @@ final class Looms {
     @ObservationIgnored private let sample: Bool?
     @ObservationIgnored private var leaving: Set<String> = []
     @ObservationIgnored private var active = true
+    /// Whether the list of looms is kept on the phone: not for sample frames, whose looms
+    /// come from the launch.
+    @ObservationIgnored private let kept: Bool
 
     static let namesKey = "loom.names"
 
@@ -35,13 +38,18 @@ final class Looms {
         self.sample = sample
         names = UserDefaults.standard.dictionary(forKey: Looms.namesKey) as? [String: String] ?? [:]
         let args = ProcessInfo.processInfo.arguments
-        var dirs = Looms.keptDirs()
+        #if LOOM_CORE
+        kept = !(sample ?? args.contains("-sample"))
+        #else
+        kept = false
+        #endif
+        var dirs = kept ? Looms.keptDirs() : []
         // `-looms` at launch, with `-sample`: a second loom, for the screens of a phone
         // signed in to two.
         if args.contains("-looms"), !dirs.contains("servers/2") { dirs.append("servers/2") }
         let first = Session(sample: sample)
         sessions = [first] + dirs.map { Session(sample: sample, dir: $0) }
-        let last = Looms.lastDir()
+        let last = kept ? Looms.lastDir() : ""
         here = dirs.contains(last) ? last : ""
         for s in sessions { watch(s) }
         placed()
@@ -99,7 +107,7 @@ final class Looms {
             return
         }
         here = dir
-        Looms.keep(last: dir)
+        keepLast()
         placed()
     }
 
@@ -165,7 +173,7 @@ final class Looms {
         guard !s.dir.isEmpty else { return }
         s.stop()
         sessions.removeAll { $0 === s }
-        Looms.keep(dirs: sessions.map(\.dir).filter { !$0.isEmpty })
+        keepDirs()
         let folder = Session.dataFolder(s.dir)
         if folder.path.hasPrefix(Session.dataFolder().path), folder != Session.dataFolder() {
             try? FileManager.default.removeItem(at: folder)
@@ -194,11 +202,11 @@ final class Looms {
             } else {
                 if !sessions.contains(where: { $0 === s }) {
                     sessions.append(s)
-                    Looms.keep(dirs: sessions.map(\.dir).filter { !$0.isEmpty })
+                    keepDirs()
                 }
                 here = s.dir
             }
-            Looms.keep(last: here)
+            keepLast()
         }
         for s in sessions where leaving.contains(s.dir) && s.model.conn == .signedOut {
             leaving.remove(s.dir)
@@ -208,7 +216,7 @@ final class Looms {
         if current.model.conn == .signedOut, adding !== current,
            let other = sessions.first(where: { $0.model.conn != .signedOut && $0.model.conn != .starting }) {
             here = other.dir
-            Looms.keep(last: here)
+            keepLast()
         }
         if !sessions.contains(where: { $0.dir == here }) { here = "" }
         placed()
@@ -268,6 +276,15 @@ final class Looms {
     }
 
     // MARK: Kept on the phone
+
+    /// Keeps the looms besides the first, and the one on screen, unless they're samples.
+    private func keepDirs() {
+        if kept { Looms.keep(dirs: sessions.map(\.dir).filter { !$0.isEmpty }) }
+    }
+
+    private func keepLast() {
+        if kept { Looms.keep(last: here) }
+    }
 
     private static var folder: URL { Session.dataFolder() }
 
