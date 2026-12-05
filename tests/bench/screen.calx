@@ -1,0 +1,232 @@
+module tests.bench.screen
+
+// Times an agent's computer as an app watches it and the person types on it, on
+// the runtime that's here (Podman or Docker), as tests/bench/frames.calx times the
+// browser: the server makes the computer as the panel opening it does
+// (`computer.watch`), and the bench starts a terminal in it that prints the time
+// all the while, then a quiet one the person types into. For the panel's size and
+// for full screen it gives the frames a second that come while the screen changes
+// all the time, each frame's size on the wire, and the computer's and the server's
+// CPU; then, with the person in control, how long after each key the frame that
+// shows it comes.
+//
+//     calx run --release tests/bench/screen.calx -- [KEYS] [SERVER]
+//
+// KEYS (40 by default) is how many keys the person types. SERVER is a loom built
+// before, to time instead of this tree's (built with --release). The computer's
+// image is the one the server would use: fetched for a release, and for a build from
+// source built from its Containerfile the first time, which takes a few minutes. The
+// computer and its disk are removed at the end.
+import std.env
+import std.fs
+import std.json.{Json}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import std.time.{Instant}
+import shared.obj.{Obj, at, str_at}
+import shared.protocol
+import shared.client.{Session, post_json}
+import tests.kit.{calx, device, remove_scratch}
+
+const WAIT: u64 = 600000
+const GAP_MS: f64 = 300.0
+const BUSY_S: f64 = 10.0
+
+fn ms(a: Instant, b: Instant) -> f64 {
+    return f64.nearest(b.nanos_since(a)) / 1000000.0
+}
+
+fn cpu_ms(c: Child) -> f64 {
+    let u = unsafe { c.usage() }
+    return f64.nearest(u.cpu_ns) / 1000000.0
+}
+
+fn arg_or(args: List<String>, n: usize, default: usize) -> usize {
+    if n < args.len() { return usize.parse(args[n].copy()) ?? default }
+    return default
+}
+
+// The middle value of `xs` (µs), and the one 90% of the way up, in ms.
+fn spread(xs: List<i64>) -> (f64, f64) {
+    if xs.len() == 0 { return (0.0, 0.0) }
+    var s = xs.copy()
+    s.sort()
+    return (f64.nearest(s[s.len() / 2]) / 1000.0, f64.nearest(s[(s.len() * 9) / 10]) / 1000.0)
+}
+
+// Podman, or Docker where there's no Podman.
+fn runtime() -> String {
+    match Command.new(String("podman")).arg(String("--version")).output() {
+        ok(o) => if o.status.success() { return String("podman") },
+        err(_) => {},
+    }
+    return String("docker")
+}
+
+fn run(rt: String, args: List<String>) -> String ! Error {
+    let out = try Command.new(rt).args(args.copy()).output()
+    if not out.status.success() { fail "{args.join(" ")}: {out.error_text()}" }
+    return out.text().trim().copy()
+}
+
+// What `rt` with `args` prints, or "" where it fails.
+fn quiet(rt: String, args: List<String>) -> String {
+    return match run(rt, args) {
+        ok(s) => s,
+        err(_) => String(),
+    }
+}
+
+// The computer's CPU time so far, in ms, from its own cgroup.
+fn box_cpu_ms(rt: String, name: String) -> f64 {
+    let said = quiet(rt, [String("exec"), name.copy(), String("cat"), String("/sys/fs/cgroup/cpu.stat")])
+    for line in said.lines() {
+        if line.starts_with("usage_usec ") { return f64.nearest(i64.parse(line[11..].trim().copy()) ?? 0) / 1000.0 }
+    }
+    return 0.0
+}
+
+// Reads frames until a computer.frame, giving its size on the wire, or none after `wait_ms`.
+fn next_frame(s: mut Session, wait_ms: u32) -> usize? {
+    let f = match s.until("computer.frame", "", wait_ms) {
+        ok(f) => f,
+        err(_) => return none,
+    }
+    let head = "{f}".len()
+    return some(if s.binary { head + 1 + s.body.len() } else { head })
+}
+
+// Frames for `BUSY_S` seconds, watched `width` wide, while the screen changes all the time.
+fn busy(server: Child, s: mut Session, rt: String, name: String, agent: String, label: str, width: i64) ! Error {
+    _ = try s.cmd("q_wb", "computer.watch", Obj.new().s("agent", agent.copy()).b("on", true).i("width", width).i("height", width * 9 / 16).done())
+    unsafe { sleep(1500000000) }
+    while let _ = next_frame(mut s, 50) {}
+    var count: usize = 0
+    var bytes: usize = 0
+    var shown = String()
+    let c0 = cpu_ms(server)
+    let b0 = box_cpu_ms(rt.copy(), name.copy())
+    let t0 = unsafe { Instant.now() }
+    loop {
+        let gone = ms(t0, unsafe { Instant.now() })
+        if gone >= BUSY_S * 1000.0 { break }
+        if let size = next_frame(mut s, u32.wrap(i64.round(BUSY_S * 1000.0 - gone).max(1))) {
+            count += 1
+            bytes += size
+            if shown.len() == 0 { shown = "{at(s.frames[s.frames.len() - 1].copy(), "width")} x {at(s.frames[s.frames.len() - 1].copy(), "height")}" }
+        }
+    }
+    let t1 = unsafe { Instant.now() }
+    let c1 = cpu_ms(server)
+    let b1 = box_cpu_ms(rt, name)
+    let secs = ms(t0, t1) / 1000.0
+    println("{label}, the screen {shown}")
+    println("    {f64.nearest(count) / secs:.1} frames a second, {f64.nearest(bytes) / f64.nearest(count.max(1)) / 1024.0:.1} KiB each, {f64.nearest(bytes) / secs / 1024.0:.0} KiB a second")
+    println("    the computer's CPU {(b1 - b0) / secs:.0} ms a second, the server's {(c1 - c0) / secs:.1} ms a second")
+}
+
+fn bench(server: Child, base: String, token: String, keys: usize, rt: String) ! Error {
+    var app = try Session.connect_speaking(base.copy(), token.copy(), 0, protocol.versions())
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Computer")).s("acp_agent", String("fake")).s("instructions", String("")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    // Opened, as the panel opens it: made and woken.
+    println("making the computer")
+    let watched = try app.cmd("q_2", "computer.watch", Obj.new().s("agent", agent.copy()).b("on", true).i("width", 720).i("height", 405).done())
+    if at(watched.copy(), "error") != Json.Null { fail "computer.watch was refused: {watched}" }
+    if next_frame(mut app, 900000) == none { fail "no frame came from the computer" }
+    let name = try run(rt.copy(), [String("ps"), String("--filter"), "label=loom.computer.agent={agent}", String("--format"), String(#"{{.Names}}"#)])
+    if name.len() == 0 { fail "the computer's container isn't there" }
+    println("computer {name}\n")
+    // A terminal printing the time all the while: the whole screen changes as it would
+    // while a page scrolls or a video plays.
+    _ = try run(rt.copy(), [String("exec"), String("-d"), String("--user"), String("agent"), String("-e"), String("DISPLAY=:0"), name.copy(), String("xfce4-terminal"), String("--disable-server"), String("--maximize"), String("-e"), String(#"sh -c "while :; do date +%T.%N; ls -la /usr/bin | head -40; sleep 0.01; done""#)])
+    unsafe { sleep(3000000000) }
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "the panel (720 px wide, as 480 at 150%)", 720)
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "full screen (1920 px wide)", 1920)
+    _ = quiet(rt.copy(), [String("exec"), name.copy(), String("pkill"), String("-f"), String("xfce4-terminal")])
+    // A quiet terminal, which has the focus, for the person's keys.
+    _ = try run(rt.copy(), [String("exec"), String("-d"), String("--user"), String("agent"), String("-e"), String("DISPLAY=:0"), name.copy(), String("xfce4-terminal"), String("--disable-server"), String("--maximize")])
+    unsafe { sleep(3000000000) }
+    _ = try app.cmd("q_wk", "computer.watch", Obj.new().s("agent", agent.copy()).b("on", true).i("width", 720).i("height", 405).done())
+    let took = try app.cmd("q_t", "computer.take", Obj.new().s("agent", agent.copy()).done())
+    if at(took.copy(), "error") != Json.Null { fail "computer.take was refused: {took}" }
+    unsafe { sleep(1500000000) }
+    while let _ = next_frame(mut app, 100) {}
+    var waits = List<i64>()
+    var missed: usize = 0
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    for k in 0..keys {
+        let sent = unsafe { Instant.now() }
+        let letter = String(letters[k % 26..k % 26 + 1])
+        try app.send(Obj.new().s("t", String("cmd")).s("id", "q_k{k}").s("name", String("computer.input")).j("args", Obj.new().s("agent", agent.copy()).s("kind", String("text")).s("text", letter).done()).done())
+        if let _ = next_frame(mut app, 3000) {
+            waits.push(i64.round(ms(sent, unsafe { Instant.now() }) * 1000.0))
+        } else {
+            missed += 1
+        }
+        loop {
+            let gone = ms(sent, unsafe { Instant.now() })
+            if gone >= GAP_MS { break }
+            _ = next_frame(mut app, u32.wrap(i64.round(GAP_MS - gone).max(1)))
+        }
+    }
+    let (p50, p90) = spread(waits.copy())
+    println("the person's key to the frame that shows it, in the panel")
+    println("    median {p50:.1} ms, p90 {p90:.1} ms ({missed} of {keys} keys showed no frame)")
+    _ = try app.cmd("q_g", "computer.give", Obj.new().s("agent", agent.copy()).done())
+    _ = try app.cmd("q_u", "computer.watch", Obj.new().s("agent", agent).b("on", false).done())
+    app.close()
+    // The computer and its disk: this bench's own.
+    _ = quiet(rt.copy(), [String("rm"), String("-f"), name.copy()])
+    _ = quiet(rt, [String("volume"), String("rm"), String("-f"), name])
+}
+
+fn main() ! Error {
+    let args = env.args()
+    let keys = arg_or(args.copy(), 0, 40)
+    let data = try fs.temp_dir()
+    var bin = if env.os() == "windows" { "{data}/loom-bench.exe" } else { "{data}/loom-bench" }
+    if args.len() > 1 {
+        bin = args[1].copy()
+    } else {
+        println("building the server (--release)")
+        let built = try Command.new(calx()).arg(String("build")).arg(String("--release")).arg(String("server/main.calx")).arg(String("-o")).arg(bin.copy()).output()
+        if not built.status.success() {
+            eprintln(built.error_text())
+            exit(1)
+        }
+    }
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let home = "{data}/instance"
+    let added = try Command.new(bin.copy()).arg(String("acp")).arg(String("add")).arg(String("fake")).arg(calx()).arg(agent).arg(String("--data")).arg(home.copy()).arg(String("--test-fast-hashes")).output()
+    if not added.status.success() { fail "loom acp add failed: {added.error_text()}" }
+    let server = try Command.new(bin.copy()).arg(String("serve")).arg(String("--port")).arg(String("0")).arg(String("--allow-root")).arg(String("--data")).arg(home.copy()).arg(String("--test-fast-hashes")).env(String("LOOM_COMPUTERS"), String("1")).stdout(Stdio.Pipe).own_group().spawn()
+    let serving = server.wait_for_line(String("loom: serving"), WAIT) else {
+        server.kill()
+        fail "the server didn't start"
+    }
+    let address = serving[serving.find("http://") ?? 0..].trim().copy()
+    let base = if address.ends_with("/") { address[7..address.len() - 1].copy() } else { address[7..].copy() }
+    let code_line = server.wait_for_line(String("setup code:"), 10000) else {
+        server.kill()
+        fail "the server didn't print a setup code"
+    }
+    let code = code_line[12..].trim().copy()
+    let (status, owner) = try post_json(base.copy(), "/api/setup", Obj.new().s("code", code).s("username", String("bench")).s("password", String("correct horse")).j("device", device("Bench")).done())
+    if status != 200 {
+        server.kill()
+        fail "setup failed: {owner}"
+    }
+    let failure: String? = match bench(server, base, str_at(owner, "token") ?? String(), keys, runtime()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    server.stop()
+    _ = server.wait_timeout(20000)
+    server.kill_tree()
+    remove_scratch(home)
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+}

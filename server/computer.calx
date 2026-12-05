@@ -28,13 +28,13 @@ import std.fs
 import std.hash.{sha256}
 import std.json.{Json}
 import std.net.{Waker as LoopWaker}
-import std.process.{Child, Command, Stdio, which}
+import std.process.{Child, Command, Stdio, Waker, which}
 import std.text.utf8
 import std.thread.{Task, sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import server.fence
 import server.store.{now}
-import server.systems.{System}
+import server.systems.{System, screen_of}
 
 // The image a release's computers run, tagged with its version, and for a system
 // other than Debian, its id after it (`0.6.0-ubuntu`).
@@ -47,12 +47,16 @@ const DEBIAN_FILE: [u8; 3414] = embed("computer/Containerfile")
 const UBUNTU_FILE: [u8; 3793] = embed("computer/ubuntu.Containerfile")
 const FEDORA_FILE: [u8; 2484] = embed("computer/fedora.Containerfile")
 
-// The screen, in its own pixels, which every tool's coordinates are in.
-pub const WIDTH: i64 = 1280
-pub const HEIGHT: i64 = 800
-// The picture an action gives back, smaller, to spare the agent's context.
+// What the agent sees of the screen, whatever its size, and gives its x and y in:
+// 1280 × 720, which every model takes as it is (1,196 tokens on Claude) rather than
+// making it smaller on the way, which would put each click somewhere else. Loom
+// maps each point to the screen's own pixels (on_screen).
+pub const VIEW_WIDTH: i64 = 1280
+pub const VIEW_HEIGHT: i64 = 720
+// The picture an action gives back, smaller, to spare the agent's context; its
+// points are still the view's.
 pub const LOOK_WIDTH: i64 = 1024
-pub const LOOK_HEIGHT: i64 = 640
+pub const LOOK_HEIGHT: i64 = 576
 
 // What each computer may use, at most.
 const MEMORY: str = "3g"
@@ -385,7 +389,8 @@ pub fn box_name(user: String, agent: String) -> String {
 // NET_DONE in a tmpfs that's empty at each start; then the agent's user made the
 // instance's own where the runtime says (Docker's, LOOM_UID), sudo taken away
 // where it should be, Firefox's sandbox looked at (below), the crash reports left
-// from before cleared, the screen started, and the desktop handed to `agent`.
+// from before cleared, the screen started at the size LOOM_SCREEN says, and the
+// desktop handed to `agent`.
 //
 // Firefox's sandbox (LOO-577): with SYS_CHROOT (CAPS), its processes chroot in
 // user namespaces of their own. Where they can make the namespace but still
@@ -425,7 +430,9 @@ if [ -n "$fallback" ]; then echo 'export MOZ_ASSUME_USER_NS=0' > /etc/profile.d/
 runuser -u agent -- rm -rf "/home/agent/.mozilla/firefox/Crash Reports/pending" "/home/agent/.config/mozilla/firefox/Crash Reports/pending" "/home/agent/.config/chromium/Crash Reports/pending" 2>/dev/null
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
-runuser -u agent -- Xvfb :0 -screen 0 1280x800x24 -nolisten tcp -dpi 96 >/tmp/xvfb.log 2>&1 &
+screen="${LOOM_SCREEN:-1920x1080}"
+case "$screen" in ''|*[!0-9x]*) screen=1920x1080 ;; esac
+runuser -u agent -- Xvfb :0 -screen 0 "${screen}x24" -nolisten tcp -dpi 96 >/tmp/xvfb.log 2>&1 &
 n=0
 until runuser -u agent -- xdpyinfo -display :0 >/dev/null 2>&1; do
   n=$((n+1)); [ "$n" -gt 200 ] && { cat /tmp/xvfb.log; exit 1; }
@@ -471,27 +478,30 @@ const NET_DONE: str = "/run/loom/net"
 // folder as this computer names it, and no SELinux label. Podman here or in WSL
 // only makes it (`create`), so its network is fenced before it starts; the rest
 // start it (`run -d`), and its start waits for the fence. Its label
-// loom.computer.options says which options it was made with (options_tag).
-pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String) -> List<String> {
-    return args_of(kind.copy(), oci.copy(), name, user, agent, image, folder, uid, host.copy(), options_tag(kind, oci, host))
+// loom.computer.options says which options it was made with (options_tag), and
+// loom.computer.screen its screen's size, `screen` (WxH), which START takes from
+// LOOM_SCREEN.
+pub fn run_args(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String, screen: String) -> List<String> {
+    return args_of(kind.copy(), oci.copy(), name, user, agent, image, folder, uid, host.copy(), screen, options_tag(kind, oci, host))
 }
 
 // Which options computers on `kind`, with `oci`, where the runtime runs `host`,
 // are made with: the first 12 hex digits of the SHA-256 of run_args for one made
-// with nothing of its own, its start (START) among them. A container's options
-// are kept from when it was made, so one made with others, by an older loom, is
-// made again from its image when it next wakes, its home kept (Worker.awake), as
-// SYS_CHROOT reached every computer (LOO-577).
+// with nothing of its own, its start (START) among them, whatever its screen's
+// size. A container's options are kept from when it was made, so one made with
+// others, by an older loom, is made again from its image when it next wakes, its
+// home kept (Worker.awake), as SYS_CHROOT reached every computer (LOO-577).
 pub fn options_tag(kind: String, oci: String, host: String) -> String {
-    let args = args_of(kind, oci, String("loom-computer"), String("user"), String("agent"), String("image"), String(), String("1000"), host, String())
+    let args = args_of(kind, oci, String("loom-computer"), String("user"), String("agent"), String("image"), String(), String("1000"), host, String("screen"), String())
     return "{bytes.hex(sha256(args.join("\n").to_bytes()))[..12]}"
 }
 
-fn args_of(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String, options: String) -> List<String> {
+fn args_of(kind: String, oci: String, name: String, user: String, agent: String, image: String, folder: String, uid: String, host: String, screen: String, options: String) -> List<String> {
     let before = fence.before_start(kind.copy(), host.copy())
     var out: List<String> = if before { [String("create")] } else { [String("run"), String("-d")] }
     out.extend([String("--name"), name.copy(), String("--hostname"), String("computer"), String("--label"), String("loom.computer=1"), String("--label"), "loom.computer.user={user}", String("--label"), "loom.computer.agent={agent}", String("--label"), "loom.computer.image={image}"])
     if options.len() > 0 { out.extend([String("--label"), "loom.computer.options={options}"]) }
+    out.extend([String("--label"), "loom.computer.screen={screen}", String("-e"), "LOOM_SCREEN={screen}"])
     out.push(String("--init"))
     if not before { out.extend([String("-e"), String("LOOM_NET=wait"), String("--tmpfs"), String("/run/loom:mode=755")]) }
     if oci.len() > 0 {
@@ -535,7 +545,7 @@ fn args_of(kind: String, oci: String, name: String, user: String, agent: String,
 
 @test
 fn a_computer_is_kept_to_its_own() {
-    let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"), String())
+    let podman = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"), String(), String("1920x1080"))
     let line = podman.join(" ")
     // Made, not started: its network is fenced first.
     assert(line.starts_with("create --name loom-computer-u_1-a_2 ") and not line.contains("LOOM_NET=wait") and not line.contains("--tmpfs"))
@@ -545,27 +555,31 @@ fn a_computer_is_kept_to_its_own() {
     assert(line.contains("--cap-add SYS_CHROOT ") and not line.contains("SYS_ADMIN") and not line.contains("NET_ADMIN"))
     // Which options it was made with, so one made with others is made again.
     let tag = options_tag(String("podman"), String(), String())
-    assert(tag.len() == 12 and line.contains("--label loom.computer.options={tag} --init"))
+    assert(tag.len() == 12 and line.contains("--label loom.computer.options={tag} --label loom.computer.screen=1920x1080 -e LOOM_SCREEN=1920x1080 --init"))
     assert(tag != options_tag(String("docker"), String(), String()) and tag == options_tag(String("podman"), String(), String()))
+    // Its screen's size is its own, not one of the options every computer is made with.
+    let smaller = run_args(String("podman"), String(), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("localhost/loom-computer:abc"), String("/srv/loom/agents/a_2"), String("993"), String(), String("1280x720")).join(" ")
+    assert(smaller.contains("--label loom.computer.options={tag} --label loom.computer.screen=1280x720 -e LOOM_SCREEN=1280x720 --init"))
+    assert(START.contains(#"Xvfb :0 -screen 0 "${screen}x24""#) and START.contains("LOOM_SCREEN:-1920x1080"))
     assert(line.contains("--userns keep-id:uid=1000,gid=1000 --user 0:0 --network pasta"))
     assert(line.contains("-v loom-computer-u_1-a_2:/home/agent -v /srv/loom/agents/a_2:/home/agent/loom:z"))
     assert(not line.contains("--privileged") and not line.contains("sock") and not line.contains("--runtime"))
     // Never the label sandboxes are pruned by.
     assert(not line.contains("loom.user="))
     assert(podman[podman.len() - 1] == START and podman[podman.len() - 3] == "localhost/loom-computer:abc")
-    let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993"), String()).join(" ")
+    let docker = run_args(String("docker"), String("runsc"), String("loom-computer-u_1-a_2"), String("u_1"), String("a_2"), String("img"), String(), String("993"), String(), String("1920x1080")).join(" ")
     assert(docker.contains("--runtime runsc") and docker.contains("no-new-privileges") and docker.contains("LOOM_UID=993") and docker.contains("LOOM_SUDO=0"))
     assert(not docker.contains("--userns") and not docker.contains(":/home/agent/loom"))
     // Started at once, its start waiting for the fence.
     assert(docker.starts_with("run -d --name ") and docker.contains("-e LOOM_NET=wait --tmpfs /run/loom:mode=755"))
     // Docker Desktop on Windows, with its drive letter's colon.
-    let desktop = run_args(String("docker"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String("C:\\Users\\Ann\\loom\\agents\\a_2"), String("1000"), String("desktop")).join(" ")
+    let desktop = run_args(String("docker"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String("C:\\Users\\Ann\\loom\\agents\\a_2"), String("1000"), String("desktop"), String("1280x720")).join(" ")
     assert(desktop.contains("--mount type=bind,source=C:\\Users\\Ann\\loom\\agents\\a_2,target=/home/agent/loom") and not desktop.contains(":z"))
     // Podman Desktop's engine, in a VM of its own, is fenced once it runs.
-    let podman_desktop = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String(), String("1000"), String("desktop")).join(" ")
+    let podman_desktop = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), String(), String("1000"), String("desktop"), String("1280x720")).join(" ")
     assert(podman_desktop.starts_with("run -d ") and podman_desktop.contains("LOOM_NET=wait"))
     // Loom's WSL distro, with the folder it mounted on its own, fenced before it starts.
-    let wsl = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), distro_mount(String("b")), String("1000"), String("wsl")).join(" ")
+    let wsl = run_args(String("podman"), String(), String("b"), String("u_1"), String("a_2"), String("img"), distro_mount(String("b")), String("1000"), String("wsl"), String("1600x900")).join(" ")
     assert(wsl.starts_with("create ") and wsl.contains("-v /mnt/loom/b:/home/agent/loom ") and wsl.contains("--network pasta"))
     assert(START.contains("until [ -e {NET_DONE} ]") and (START.find("LOOM_NET") ?? 999) < (START.find("Xvfb") ?? 0))
 }
@@ -685,12 +699,48 @@ fn a_secret_is_never_typed_where_it_shows() {
     assert(typing_refused(String("")) != none)
 }
 
-// A point on the screen, in its own pixels, or none when it's off it.
-fn point(args: Json, x: str, y: str) -> (i64, i64)? {
+// --- Its screen ---
+
+// A pixel `v` of the agent's view, `view` wide, as the screen's own, on a screen
+// `screen` wide: the screen's pixel under the middle of the view's.
+pub fn on_screen(v: i64, view: i64, screen: i64) -> i64 {
+    return ((2 * v + 1) * screen / (2 * view)).min(screen - 1)
+}
+
+// A point the agent gives, in its view (VIEW_WIDTH × VIEW_HEIGHT), as the screen's
+// own pixels on a screen `width` × `height`, or none when it's off the view.
+fn point(args: Json, x: str, y: str, width: i64, height: i64) -> (i64, i64)? {
     let px = int_at(args.copy(), x) else return none
     let py = int_at(args, y) else return none
-    if px < 0 or py < 0 or px >= WIDTH or py >= HEIGHT { return none }
+    if px < 0 or py < 0 or px >= VIEW_WIDTH or py >= VIEW_HEIGHT { return none }
+    return some((on_screen(px, VIEW_WIDTH, width), on_screen(py, VIEW_HEIGHT, height)))
+}
+
+// The point the agent gave, as it gave it, for what it's told it did.
+fn as_given(args: Json, x: str, y: str) -> String {
+    return "{int_at(args.copy(), x) ?? 0}, {int_at(args, y) ?? 0}"
+}
+
+// A point the person gives, in the screen's own pixels, `width` × `height`, as
+// computer.frame says them, or none when it's off it.
+fn screen_point(args: Json, width: i64, height: i64) -> (i64, i64)? {
+    let px = int_at(args.copy(), "x") else return none
+    let py = int_at(args, "y") else return none
+    if px < 0 or py < 0 or px >= width or py >= height { return none }
     return some((px, py))
+}
+
+@test
+fn the_agent_points_in_its_view_and_loom_maps_it_to_the_screen() {
+    // The view's corners are the screen's, and its middle the screen's middle.
+    assert(on_screen(0, 1280, 1920) == 0 and on_screen(1279, 1280, 1920) == 1919 and on_screen(640, 1280, 1920) == 960)
+    assert(on_screen(719, 720, 1080) == 1079 and on_screen(360, 720, 900) == 450)
+    // On a screen the view's size, nothing moves.
+    assert(on_screen(0, 1280, 1280) == 0 and on_screen(1279, 1280, 1280) == 1279 and on_screen(500, 1280, 1280) == 500)
+    let given = Obj.new().i("x", 1000).i("y", 500).done()
+    assert(point(given.copy(), "x", "y", 1920, 1080) == some((1500, 750)) and point(given, "x", "y", 1280, 720) == some((1000, 500)))
+    // Off the view, though it's on the screen.
+    assert(point(Obj.new().i("x", 1280).i("y", 0).done(), "x", "y", 1920, 1080) == none)
 }
 
 // --- A computer's thread ---
@@ -705,6 +755,7 @@ pub struct Op {
 pub enum In {
     Do(Op)
     Watch(i64, i64, bool)    // the biggest any watcher shows its screen at, 0 by 0 for no one; whether to wake it for them
+    Held(bool)    // whether the person has control, so its screen goes out without its own cursor, theirs being the one they see
     Input(String)    // a line for the helper from what the person does, checked by input_line
     Pause     // freeze it, keeping its windows
     Stop      // stop it, keeping its disk, and end the thread
@@ -719,36 +770,40 @@ pub enum Back {
     Note(String, String)    // something for the person's activity: it was made, or the image built
     Used(String, i64)    // the bytes its disk holds, its home and its own layer, measured as it's paused
     SetUp(String)    // what runs computers here was set up, or why it couldn't be
-    Frame(String, List<u8>)    // a picture of its screen for those watching, a JPEG, when it changed
+    Frame(String, List<u8>, i64, i64)    // a picture of its screen for those watching, a JPEG, when it changed; and the screen's own size, which the person's clicks are in
     Ended(u64)    // the thread numbered so is ending, for the loop to join
 }
 
-// How many pictures a second a watched screen sends, at most.
-const CAST_FPS: i64 = 8
+// How many pictures a second a watched screen sends, at most. At 1920 × 1080, cast
+// for the panel while the rest of the computer is busy, 15 takes about a fifth of a
+// CPU more than 8 did, and 25 nearly a whole one more (tests/bench/screen.calx).
+const CAST_FPS: i64 = 15
 
-// The size a watched screen's pictures are made at, for the biggest view `w` by
+// The size a watched screen `sw` × `sh` is cast at, for the biggest view `w` by
 // `h`: the screen's shape, never bigger than it, in even pixels.
-pub fn cast_size(w: i64, h: i64) -> (i64, i64) {
-    var cw = if w <= 0 or w > WIDTH { WIDTH } else { w }
-    if h > 0 and cw * HEIGHT > h * WIDTH { cw = h * WIDTH / HEIGHT }
+pub fn cast_size(w: i64, h: i64, sw: i64, sh: i64) -> (i64, i64) {
+    var cw = if w <= 0 or w > sw { sw } else { w }
+    if h > 0 and cw * sh > h * sw { cw = h * sw / sh }
     if cw < 160 { cw = 160 }
     cw = cw - cw % 2
-    var ch = cw * HEIGHT / WIDTH
+    var ch = cw * sh / sw
     ch = ch - ch % 2
     return (cw, ch)
 }
 
 @test
 fn a_screen_is_cast_no_bigger_than_its_view() {
-    assert(cast_size(0, 0) == (1280, 800) and cast_size(5000, 5000) == (1280, 800))
-    assert(cast_size(640, 1000) == (640, 400) and cast_size(1000, 400) == (640, 400))
-    assert(cast_size(301, 0) == (300, 186))
+    assert(cast_size(0, 0, 1920, 1080) == (1920, 1080) and cast_size(5000, 5000, 1920, 1080) == (1920, 1080))
+    assert(cast_size(640, 1000, 1920, 1080) == (640, 360) and cast_size(1000, 360, 1920, 1080) == (640, 360))
+    assert(cast_size(301, 0, 1920, 1080) == (300, 168))
+    assert(cast_size(720, 450, 1280, 720) == (720, 404) and cast_size(0, 0, 1600, 900) == (1600, 900))
 }
 
-// What the person does on the screen, as `computer.input` gives it, made into a
-// line for the helper, or none when it isn't one: a click, a move, a button
-// pressed or let go, a scroll, a key or text (protocol.md, "Agent computers").
-pub fn input_line(args: Json) -> String? {
+// What the person does on a screen `width` × `height`, as `computer.input` gives
+// it, made into a line for the helper, or none when it isn't one: a click, a move,
+// a button pressed or let go, a scroll, a key or text (protocol.md, "Agent
+// computers"). Its points are the screen's own pixels.
+pub fn input_line(args: Json, width: i64, height: i64) -> String? {
     let kind = str_at(args.copy(), "kind") ?? String()
     if kind == "text" {
         let text = str_at(args, "text") ?? String()
@@ -762,7 +817,7 @@ pub fn input_line(args: Json) -> String? {
         if not key_ok(combo.copy()) { return none }
         return some("key {combo} 1")
     }
-    let (x, y) = point(args.copy(), "x", "y") else return none
+    let (x, y) = screen_point(args.copy(), width, height) else return none
     if kind == "move" { return some("move {x} {y}") }
     let button = button_of(str_at(args.copy(), "button") ?? String("left")) else return none
     let held = mods_of(at(args.copy(), "modifiers")) else return none
@@ -800,17 +855,19 @@ fn xdo_key(key: String) -> String? {
 
 @test
 fn what_the_person_does_is_checked_too() {
-    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).done()) == some(String("click 10 20 1 1 -")))
-    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).s("button", String("right")).i("count", 2).j("modifiers", Json.Array([Json.Str(String("ctrl"))])).done()) == some(String("click 10 20 3 2 ctrl")))
-    assert(input_line(Obj.new().s("kind", String("wheel")).i("x", 1).i("y", 2).i("dy", -250).done()) == some(String("scroll 1 2 4 3 -")))
-    assert(input_line(Obj.new().s("kind", String("down")).i("x", 5).i("y", 6).done()) == some(String("down 5 6 1 -")))
-    assert(input_line(Obj.new().s("kind", String("up")).i("x", 7).i("y", 8).j("modifiers", Json.Array([Json.Str(String("shift"))])).done()) == some(String("up 7 8 1 shift")))
-    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("Enter")).done()) == some(String("key Return 1")))
-    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("s")).j("modifiers", Json.Array([Json.Str(String("ctrl")), Json.Str(String("shift"))])).done()) == some(String("key ctrl+shift+s 1")))
-    assert(input_line(Obj.new().s("kind", String("text")).s("text", String("hi")).done()) == some(String("type aGk=")))
-    assert(input_line(Obj.new().s("kind", String("click")).i("x", 1280).i("y", 0).done()) == none)
-    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("$(reboot)")).done()) == none)
-    assert(input_line(Obj.new().s("kind", String("move")).s("x", String("1; reboot")).i("y", 0).done()) == none)
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).done(), 1920, 1080) == some(String("click 10 20 1 1 -")))
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 10).i("y", 20).s("button", String("right")).i("count", 2).j("modifiers", Json.Array([Json.Str(String("ctrl"))])).done(), 1920, 1080) == some(String("click 10 20 3 2 ctrl")))
+    assert(input_line(Obj.new().s("kind", String("wheel")).i("x", 1).i("y", 2).i("dy", -250).done(), 1920, 1080) == some(String("scroll 1 2 4 3 -")))
+    assert(input_line(Obj.new().s("kind", String("down")).i("x", 5).i("y", 6).done(), 1920, 1080) == some(String("down 5 6 1 -")))
+    assert(input_line(Obj.new().s("kind", String("up")).i("x", 7).i("y", 8).j("modifiers", Json.Array([Json.Str(String("shift"))])).done(), 1920, 1080) == some(String("up 7 8 1 shift")))
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("Enter")).done(), 1920, 1080) == some(String("key Return 1")))
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("s")).j("modifiers", Json.Array([Json.Str(String("ctrl")), Json.Str(String("shift"))])).done(), 1920, 1080) == some(String("key ctrl+shift+s 1")))
+    assert(input_line(Obj.new().s("kind", String("text")).s("text", String("hi")).done(), 1920, 1080) == some(String("type aGk=")))
+    // The person's points are the screen's own pixels, past the agent's view.
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 1500).i("y", 900).done(), 1920, 1080) == some(String("click 1500 900 1 1 -")))
+    assert(input_line(Obj.new().s("kind", String("click")).i("x", 1920).i("y", 0).done(), 1920, 1080) == none and input_line(Obj.new().s("kind", String("click")).i("x", 1280).i("y", 0).done(), 1280, 720) == none)
+    assert(input_line(Obj.new().s("kind", String("key")).s("key", String("$(reboot)")).done(), 1920, 1080) == none)
+    assert(input_line(Obj.new().s("kind", String("move")).s("x", String("1; reboot")).i("y", 0).done(), 1920, 1080) == none)
 }
 
 // Where a computer's thread sends what happens: each send wakes the loop.
@@ -835,6 +892,76 @@ pub struct Spec {
     pub system: System
     pub uid: String    // the instance's own user's id, for Docker
     pub data: String    // the instance's data, where the build's empty context goes
+    pub screen: String    // its screen's size, one of SCREENS
+}
+
+// What casts a watched screen, as `agent`: ffmpeg writing JPEGs one after another
+// to its output, $1 whether the computer's own cursor is in them, $2 the screen's
+// size, $3 the cast's (W:H) and $4 how many a second. It ends once its input does,
+// as when the instance lets go of it: ended any other way, a `podman exec` leaves
+// what it ran going in the computer, grabbing and encoding the screen for no one.
+pub const CAST: str = #"exec 3<&0; ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse "$1" -framerate "$4" -video_size "$2" -i :0 -vf "scale=$3" -q:v 5 -f image2pipe -c:v mjpeg - </dev/null & p=$!; (cat <&3 >/dev/null; kill $p 2>/dev/null) & wait $p"#
+
+// A watched screen's cast, while it runs: the thread reading it, numbered `n`, and
+// what tells it to go on or end.
+struct Cast {
+    n: u64
+    to: Sender<CastIn>
+    waker: Waker
+    thread: Thread
+}
+
+enum CastIn {
+    Again    // the next picture goes out even if it's the same, for a view that just opened
+    Stop
+}
+
+// Reads a screen's cast on a thread of its own, so each picture goes out as soon
+// as it's whole, not when the computer's thread next looks; only one that changed
+// goes. It says it ended on `ended`, with its number, so the computer's thread
+// starts it again.
+struct Caster {
+    n: u64
+    key: String
+    child: Child
+    inbox: Receiver<CastIn>
+    back: BackTo
+    ended: Sender<u64>
+    width: i64    // the screen's own size, which the person's clicks are in
+    height: i64
+}
+
+impl Task for Caster {
+    fn run(own self) {
+        var k = self
+        var buf = List<u8>()
+        var last = List<u8>()
+        loop {
+            var stop = false
+            while let m = k.inbox.next() {
+                match m {
+                    CastIn.Again => { last = List<u8>() },
+                    CastIn.Stop => { stop = true },
+                }
+            }
+            if stop { break }
+            let got = k.child.read(1000)
+            if got.len() == 0 {
+                if k.child.ended() { break }
+                continue
+            }
+            buf.extend(got)
+            let frame = newest_jpeg(mut buf) else continue
+            if frame == last { continue }
+            last = frame.copy()
+            k.back.send(Back.Frame(k.key.copy(), frame, k.width, k.height))
+        }
+        // Its input closing ends ffmpeg in the computer (CAST).
+        k.child.close_input()
+        if k.child.wait_timeout(2000) == none { k.child.kill() }
+        _ = k.child.wait()
+        k.ended.send(k.n)
+    }
 }
 
 // A command the agent runs, while it runs.
@@ -858,11 +985,14 @@ struct Worker {
     helper: Child?
     runs: List<Running>
     next_log: i64
-    cast: Child?    // the ffmpeg sending its screen while anyone watches
+    width: i64    // its screen's own size, from spec.screen
+    height: i64
+    cast: Cast?    // its screen's cast while anyone watches
+    casts: u64    // how many casts it has started, which numbers each
+    cast_ended: Receiver<u64>    // the casts whose thread ended, by their number
     cast_size: (i64, i64)    // the biggest any watcher shows it at, 0 by 0 for no one
-    cast_buf: List<u8>
-    last_frame: List<u8>
     next_cast: i64    // when to start the cast again after it ended
+    held: bool    // whether the person has control, so its cast leaves out its cursor
     said_running: bool    // whether this thread has said it's running since it last said otherwise
     fenced: bool    // whether this thread has fenced its network since it last started (server/fence.calx)
     before: List<Thread>    // this agent's computer threads still ending, waited for before anything
@@ -879,10 +1009,13 @@ impl Task for Worker {
         // its container: this one waits for it, so it doesn't use what's going.
         while let t = w.before.pop() { t.join() }
         loop {
-            let wait: u64 = if w.cast != none { 1000000000 / u64.wrap(CAST_FPS * 2) } else if w.runs.len() > 0 { 50000000 } else { 1000000000 }
+            // Its cast's thread sends each picture itself, so only a command waited on
+            // needs the loop to look often.
+            let wait: u64 = if w.runs.len() > 0 { 50000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
                 some(In.Do(op)) => w.op(op),
                 some(In.Watch(width, height, wake)) => w.watch(width, height, wake),
+                some(In.Held(on)) => w.hold(on),
                 some(In.Input(line)) => w.input(line),
                 some(In.Pause) => w.pause(),
                 some(In.Stop) => {
@@ -915,7 +1048,8 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, before: own List<Thre
     let inbox = Receiver<In>()
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, cast: none, cast_size: (0, 0), cast_buf: List<u8>(), last_frame: List<u8>(), next_cast: 0, said_running: false, fenced: false, before: before, seen: none, next_watch: 0, log_since: 0, firefox_crashes: 0 }) }
+    let (width, height) = screen_of(some(spec.screen.copy()))
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, width: width, height: height, cast: none, casts: 0, cast_ended: Receiver<u64>(), cast_size: (0, 0), next_cast: 0, held: false, said_running: false, fenced: false, before: before, seen: none, next_watch: 0, log_since: 0, firefox_crashes: 0 }) }
     return (to, t)
 }
 
@@ -954,10 +1088,10 @@ impl Worker {
         return said.trim().copy()
     }
 
-    // Whether it was made from another system's image, an older release's, or with
-    // options an older loom made it with (options_tag).
+    // Whether it was made from another system's image, an older release's, with
+    // options an older loom made it with (options_tag), or with another screen.
     fn stale(self) -> bool {
-        return made_stale(self.spec.images.copy(), self.made_from(), self.label("loom.computer.options"), options_tag(self.rt.kind.copy(), self.rt.oci.copy(), self.rt.host.copy()))
+        return made_stale(self.spec.images.copy(), self.made_from(), self.label("loom.computer.options"), options_tag(self.rt.kind.copy(), self.rt.oci.copy(), self.rt.host.copy())) or self.label("loom.computer.screen") != self.spec.screen
     }
 
     // Makes sure it's running, made the first time, and its helper with it, with its
@@ -1027,7 +1161,7 @@ impl Worker {
         } else if was == "missing" {
             let image = try self.image()
             let folder = try self.mount_folder()
-            let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), folder, self.spec.uid.copy(), self.rt.host.copy())
+            let args = run_args(self.rt.kind.copy(), self.rt.oci.copy(), self.box.copy(), self.spec.user.copy(), self.spec.agent.copy(), image.copy(), folder, self.spec.uid.copy(), self.rt.host.copy(), self.spec.screen.copy())
             var (made, _, why) = self.rt.output(args)
             if made and first == "init" {
                 let (initialized, _, init_why) = self.rt.output([String("init"), self.box.copy()])
@@ -1046,7 +1180,7 @@ impl Worker {
             }
             try self.wait_ready()
             self.back.send(Back.Note(self.key.copy(), String(if remade { "Made its computer again from loom's image, its home kept" } else { "Made its computer" })))
-            told = "[loom: Your computer was made just now: {self.spec.system.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]"
+            told = "[loom: Your computer was made just now: {self.spec.system.desktop}, its screen {self.width} × {self.height}, which you see at {VIEW_WIDTH} × {VIEW_HEIGHT}, with Firefox, LibreOffice, a terminal and a file manager. Your folder is ~/loom in it.]"
             if remade { told = "{told[..told.len() - 1]} It was made again from loom's image as it woke, so your home folder is as it was, but what you installed outside it, and the windows it had open, are gone.]" }
         }
         try self.ensure_helper()
@@ -1106,7 +1240,7 @@ impl Worker {
     // Who watches it now: the biggest view, or no one. `wake` makes or wakes it
     // for them, as opening its screen does; otherwise only a running one is cast.
     fn watch(self: mut Worker, width: i64, height: i64, wake: bool) {
-        let size = if width > 0 or height > 0 { cast_size(width, height) } else { (0, 0) }
+        let size = if width > 0 or height > 0 { cast_size(width, height, self.width, self.height) } else { (0, 0) }
         if size != self.cast_size { self.close_cast() }
         self.cast_size = size
         if size == (0, 0) { return }
@@ -1123,56 +1257,70 @@ impl Worker {
         }
         self.next_cast = 0
         // The newest picture at once, for a view that opens on a still screen.
-        self.last_frame = List<u8>()
+        if let c = self.cast.take() {
+            var cast = c
+            cast.to.send(CastIn.Again)
+            self.cast = some(cast)
+        }
         self.poll_cast()
     }
 
+    // Whether the person has control: its screen is cast again, without the
+    // computer's own cursor while they have it, since theirs is the one they see
+    // and it moves as they do, and with it again once the agent has it back.
+    fn hold(self: mut Worker, on: bool) {
+        if on == self.held { return }
+        self.held = on
+        if self.cast == none { return }
+        self.close_cast()
+        self.next_cast = 0
+        self.poll_cast()
+    }
+
+    // Ends its cast, waiting for its thread, which ends ffmpeg in the computer.
     fn close_cast(self: mut Worker) {
         if let c = self.cast.take() {
-            var child = c
-            child.kill()
-            _ = child.wait()
+            var cast = c
+            cast.to.send(CastIn.Stop)
+            cast.waker.wake()
+            cast.thread.join()
         }
-        self.cast_buf = List<u8>()
     }
 
-    // Starts its screen's cast where someone watches and it runs, and sends each
-    // new picture: only the newest that came, and only when it changed.
+    // Starts its screen's cast where someone watches and it runs, on a thread of
+    // its own (Caster), and again a moment after that thread ended by itself.
     fn poll_cast(self: mut Worker) {
-        if self.cast_size == (0, 0) { return }
-        if self.cast == none {
-            if now() < self.next_cast { return }
-            self.next_cast = now() + 2000
-            if self.state() != "running" { return }
-            let (w, h) = self.cast_size
-            let args: List<String> = [String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-framerate"), "{CAST_FPS}", String("-video_size"), "{WIDTH}x{HEIGHT}", String("-i"), String(":0"), String("-vf"), "scale={w}:{h}", String("-q:v"), String("5"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]
-            match self.rt.command().args(args).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
-                ok(c) => self.cast = some(c),
-                err(e) => {
-                    eprintln("loom: casting {self.box}: {e}")
-                    return
-                },
+        while let n = self.cast_ended.next() {
+            if let c = self.cast.take() {
+                if c.n == n {
+                    c.thread.join()
+                } else {
+                    self.cast = some(c)
+                }
             }
         }
-        var c = self.cast.take() else return
-        let got = c.read(0)
-        if got.len() > 0 { self.cast_buf.extend(got) }
-        let newest = newest_jpeg(mut self.cast_buf)
-        if c.try_wait() != none {
-            _ = c.wait()
-            self.cast_buf = List<u8>()
-        } else {
-            self.cast = some(c)
+        if self.cast_size == (0, 0) or self.cast != none or not self.said_running or now() < self.next_cast { return }
+        self.next_cast = now() + 2000
+        let (w, h) = self.cast_size
+        let args: List<String> = [String("exec"), String("-i"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(CAST), String("loom"), String(if self.held { "0" } else { "1" }), "{self.width}x{self.height}", "{w}:{h}", "{CAST_FPS}"]
+        match self.rt.command().args(args).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
+            ok(child) => {
+                self.casts += 1
+                let inbox = Receiver<CastIn>()
+                let to = inbox.sender()
+                let waker = child.waker()
+                let t = unsafe { Thread.spawn(Caster { n: self.casts, key: self.key.copy(), child: child, inbox: inbox, back: self.back.copy(), ended: self.cast_ended.sender(), width: self.width, height: self.height }) }
+                self.cast = some(Cast { n: self.casts, to: to, waker: waker, thread: t })
+            },
+            err(e) => eprintln("loom: casting {self.box}: {e}"),
         }
-        let frame = newest else return
-        if frame == self.last_frame { return }
-        self.last_frame = frame.copy()
-        self.back.send(Back.Frame(self.key.copy(), frame))
     }
 
-    // The person's click, key or text, while they have it.
+    // The person's click, key or text, while they have it: at once, without asking
+    // the runtime how the computer is first, which took a few hundred milliseconds
+    // a key.
     fn input(self: mut Worker, line: String) {
-        if self.state() != "running" { return }
+        if not self.said_running { return }
         match self.act(line) {
             ok((done, _)) => {
                 if not done { eprintln("loom: {self.box}: the person's input didn't go in") }
@@ -1285,8 +1433,8 @@ impl Worker {
 
     // A JPEG of the screen, `width` × `height`.
     fn grab(self, width: i64, height: i64) -> List<u8> ! Error {
-        let scale = if width == WIDTH and height == HEIGHT { String("null") } else { "scale={width}:{height}" }
-        let out = try self.rt.command().args([String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-video_size"), "{WIDTH}x{HEIGHT}", String("-i"), String(":0"), String("-frames:v"), String("1"), String("-vf"), scale, String("-q:v"), String("4"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]).output()
+        let scale = if width == self.width and height == self.height { String("null") } else { "scale={width}:{height}" }
+        let out = try self.rt.command().args([String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-video_size"), "{self.width}x{self.height}", String("-i"), String(":0"), String("-frames:v"), String("1"), String("-vf"), scale, String("-q:v"), String("4"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]).output()
         if not out.status.success() or out.stdout.len() < 4 or out.stdout[0] != 255 or out.stdout[1] != 216 { fail "the screen couldn't be pictured: {cut(out.error_text(), 500)}" }
         return out.stdout
     }
@@ -1300,7 +1448,7 @@ impl Worker {
             if wait > 0 { unsafe { sleep(u64.wrap(wait) * 1000000) } }
             let jpeg = try self.grab(LOOK_WIDTH, LOOK_HEIGHT)
             content.push(Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done())
-            content.push(text_of("{told} The picture is {LOOK_WIDTH} × {LOOK_HEIGHT}; coordinates are the screen's, {WIDTH} × {HEIGHT}."))
+            content.push(text_of("{told} The picture is {LOOK_WIDTH} × {LOOK_HEIGHT}; x and y are still computer_screenshot's, {VIEW_WIDTH} × {VIEW_HEIGHT}."))
         } else {
             content.push(text_of(told))
         }
@@ -1338,28 +1486,29 @@ impl Worker {
 
     fn call(self: mut Worker, name: String, args: Json) -> Json ! Error {
         if name == "screenshot" {
-            let jpeg = try self.grab(WIDTH, HEIGHT)
-            return content_of([Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done(), text_of("Your computer's screen, {WIDTH} × {HEIGHT}.")])
+            let jpeg = try self.grab(VIEW_WIDTH, VIEW_HEIGHT)
+            let shown = if self.width == VIEW_WIDTH and self.height == VIEW_HEIGHT { "Your computer's screen, {VIEW_WIDTH} × {VIEW_HEIGHT}" } else { "Your computer's screen, {self.width} × {self.height}, pictured at {VIEW_WIDTH} × {VIEW_HEIGHT}" }
+            return content_of([Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done(), text_of("{shown}: give x and y as this picture's pixels.")])
         }
         if name == "click" {
-            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are a point on the screen, from 0, 0 to {WIDTH - 1}, {HEIGHT - 1}.")
+            let (x, y) = point(args.copy(), "x", "y", self.width, self.height) else return failed("x and y are a point in computer_screenshot's picture, from 0, 0 to {VIEW_WIDTH - 1}, {VIEW_HEIGHT - 1}.")
             let button = button_of(str_at(args.copy(), "button") ?? String("left")) else return failed(String("button is left, right or middle."))
             let count = (int_at(args.copy(), "count") ?? 1).max(1).min(3)
             let held = mods_of(at(args.copy(), "keys")) else return failed(String("keys are those held with it: shift, ctrl, alt or super."))
             let (done, said) = try self.act("click {x} {y} {button} {count} {held}")
             if not done { return failed("The click didn't go through. {said}") }
             let what = if count == 2 { "Double-clicked" } else if count == 3 { "Triple-clicked" } else if button == 3 { "Right-clicked" } else { "Clicked" }
-            return try self.after("{what} at {x}, {y}.", args)
+            return try self.after("{what} at {as_given(args.copy(), "x", "y")}.", args)
         }
         if name == "move" {
-            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are a point on the screen, from 0, 0 to {WIDTH - 1}, {HEIGHT - 1}.")
+            let (x, y) = point(args.copy(), "x", "y", self.width, self.height) else return failed("x and y are a point in computer_screenshot's picture, from 0, 0 to {VIEW_WIDTH - 1}, {VIEW_HEIGHT - 1}.")
             let (done, said) = try self.act("move {x} {y}")
             if not done { return failed("The mouse didn't move. {said}") }
-            return try self.after("Moved the mouse to {x}, {y}.", args)
+            return try self.after("Moved the mouse to {as_given(args.copy(), "x", "y")}.", args)
         }
         if name == "drag" {
-            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are where it starts, on the screen.")
-            let (tx, ty) = point(args.copy(), "to_x", "to_y") else return failed("to_x and to_y are where it ends, on the screen.")
+            let (x, y) = point(args.copy(), "x", "y", self.width, self.height) else return failed("x and y are where it starts, in computer_screenshot's picture.")
+            let (tx, ty) = point(args.copy(), "to_x", "to_y", self.width, self.height) else return failed("to_x and to_y are where it ends, in computer_screenshot's picture.")
             var lines: List<String> = ["down {x} {y} 1", "move {x + (tx - x) / 3} {y + (ty - y) / 3}", "move {x + (tx - x) * 2 / 3} {y + (ty - y) * 2 / 3}", "move {tx} {ty}", "up {tx} {ty} 1"]
             for l in lines.copy() {
                 let (done, said) = try self.act(l)
@@ -1369,10 +1518,10 @@ impl Worker {
                 }
             }
             lines.clear()
-            return try self.after("Dragged from {x}, {y} to {tx}, {ty}.", args)
+            return try self.after("Dragged from {as_given(args.copy(), "x", "y")} to {as_given(args.copy(), "to_x", "to_y")}.", args)
         }
         if name == "scroll" {
-            let (x, y) = point(args.copy(), "x", "y") else return failed("x and y are where to scroll, on the screen.")
+            let (x, y) = point(args.copy(), "x", "y", self.width, self.height) else return failed("x and y are where to scroll, in computer_screenshot's picture.")
             let direction = str_at(args.copy(), "direction") ?? String("down")
             let button = if direction == "up" { 4 } else if direction == "down" { 5 } else if direction == "left" { 6 } else if direction == "right" { 7 } else { 0 }
             if button == 0 { return failed(String("direction is up, down, left or right.")) }
@@ -1380,7 +1529,7 @@ impl Worker {
             let held = mods_of(at(args.copy(), "keys")) else return failed(String("keys are those held with it: shift, ctrl, alt or super."))
             let (done, said) = try self.act("scroll {x} {y} {button} {amount} {held}")
             if not done { return failed("It didn't scroll. {said}") }
-            return try self.after("Scrolled {direction} {amount} at {x}, {y}.", args)
+            return try self.after("Scrolled {direction} {amount} at {as_given(args.copy(), "x", "y")}.", args)
         }
         if name == "type" {
             let text = str_at(args.copy(), "text") ?? String()
@@ -1605,6 +1754,8 @@ impl Worker {
     fn pause(self: mut Worker) {
         if self.runs.len() > 0 { return }
         self.close_cast()
+        // Asleep, it's no one's to hold.
+        self.held = false
         self.measure()
         self.close_helper()
         let (paused, _, why) = self.rt.output([String("pause"), self.box.copy()])
@@ -1638,6 +1789,7 @@ impl Worker {
             _ = run.child.wait()
             self.back.send(Back.Done(self.key.copy(), run.call.copy(), failed(String("Your computer was stopped before it finished."))))
         }
+        self.held = false
         self.close_cast()
         self.close_helper()
         let was = self.state()
@@ -2006,6 +2158,7 @@ pub struct Machine {
     pub asked: String    // what computer_ask_person said, while it waits
     pub asks: List<String>    // computer_ask_person calls, answered when the person gives it back
     pub held: List<Op>    // the agent's calls while the person has it
+    pub screen: (i64, i64)    // its screen's own size, which the person's clicks are in
 }
 
 pub fn fleet(version: String) -> Fleet {
@@ -2031,7 +2184,7 @@ pub fn sleep_due(m: Machine, time: i64, turn: bool, watched: bool) -> str {
 @test
 fn a_computer_sleeps_once_nothing_needs_it() {
     let to = Receiver<In>().sender()
-    var m = Machine { to: to, n: 1, busy: 0, used: 1000, state: String("running"), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<Op>() }
+    var m = Machine { to: to, n: 1, busy: 0, used: 1000, state: String("running"), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<Op>(), screen: (1920, 1080) }
     // A minute after the turn, or five in a long one.
     assert(sleep_due(m.copy(), 1000 + PAUSE_AFTER_TURN_MS - 1, false, false) == "")
     assert(sleep_due(m.copy(), 1000 + PAUSE_AFTER_TURN_MS, false, false) == "pause")

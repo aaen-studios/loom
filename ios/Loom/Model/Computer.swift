@@ -54,7 +54,7 @@ struct ComputerState {
     var size: (Int, Int)?
     /// The screen's newest picture, and the screen's own size, which input is in.
     var picture: Data?
-    var screen = (width: 1280.0, height: 800.0)
+    var screen = (width: 1920.0, height: 1080.0)
     /// What was watched is watched again after a reconnect.
     var rewatch = false
     /// The agents whose computer this phone has asked about since it connected.
@@ -113,7 +113,7 @@ extension Model {
     private func takeScreen(head: JSON, jpeg: Data) {
         guard computers.watching == head["agent"].text else { return }
         computers.picture = jpeg
-        computers.screen = (head["width"].double ?? 1280, head["height"].double ?? 800)
+        computers.screen = (head["width"].double ?? 1920, head["height"].double ?? 1080)
     }
 
     /// After a reconnect: what was watched is watched again, and each agent's computer

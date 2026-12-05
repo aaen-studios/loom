@@ -21269,25 +21269,25 @@ ACTA_KEY=secret:ACTA_KEY",
             }))
             .into_any_element();
         let rooms = self.router_group(&d, cx);
-        // The system computers are made on, where the instance runs them.
+        // The system computers are made on, where the instance runs them, and the size
+        // of their screens and the browsers' pages (docs/computers.md, "Its screen").
         let system = if self.model.computers.here {
             let picked = self.model.default_system().map(|s| s.id.clone());
-            self.system_tiles(
-                "default-system",
-                picked,
-                |this, id| {
-                    let f = this.model.set_default_system(&id);
-                    this.send(f);
-                },
-                cx,
-            )
-            // The same space on every side as Instructions' box (LOO-570).
-            .map(|tiles| {
-                self.group(
-                    Some("Computer"),
-                    vec![div().p(px(space::L)).child(tiles).into_any_element()],
+            let tiles = self
+                .system_tiles(
+                    "default-system",
+                    picked,
+                    |this, id| {
+                        let f = this.model.set_default_system(&id);
+                        this.send(f);
+                    },
+                    cx,
                 )
-            })
+                // The same space on every side as Instructions' box (LOO-570).
+                .map(|tiles| div().p(px(space::L)).child(tiles).into_any_element());
+            let screen = self.screen_row(cx);
+            let rows: Vec<AnyElement> = tiles.into_iter().chain(screen).collect();
+            (!rows.is_empty()).then(|| self.group(Some("Computer"), rows))
         } else {
             None
         };

@@ -165,7 +165,7 @@ fn main() ! Error {
     let user = "t{computer_now() % 100000}"
     // Docker's `agent` takes the instance's own user id, so it can write the folder.
     let uid = if let id = env.user_id() { "{id}" } else { String("1000") }
-    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy() }
+    let spec = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy(), screen: String(systems.SCREEN) }
     let net = try Net.new()
     let back = Receiver<Back>()
     let (to, thread) = computer.start(1, "{user}/a_test", rt.copy(), spec, List<Thread>(), BackTo { to: back.sender(), waker: try net.waker() })
@@ -232,7 +232,7 @@ fn main() ! Error {
     try rig.until_state("stopped")
     thread.join()
     let back2 = Receiver<Back>()
-    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy() }
+    let spec2 = Spec { user: user.copy(), agent: String("a_test"), folder: folder.copy(), images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system.copy(), uid: uid.copy(), data: data.copy(), screen: String(systems.SCREEN) }
     let (to2, thread2) = computer.start(2, "{user}/a_test", rt.copy(), spec2, List<Thread>(), BackTo { to: back2.sender(), waker: try net.waker() })
     var rig2 = Rig { to: to2, back: back2, out: rig.out.copy(), shots: rig.shots, next: 100 }
     let again = try rig2.call("run", Obj.new().s("command", String("cat ~/notes/hi.txt; ls ~/loom")).done(), CALL_MS)
@@ -297,7 +297,7 @@ fn main() ! Error {
 
 // The test's computer, for `user`'s agent a_test, on `system`.
 fn spec_of(user: own String, system: own System, folder: own String, uid: own String, data: own String) -> Spec {
-    return Spec { user: user, agent: String("a_test"), folder: folder, images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system, uid: uid, data: data }
+    return Spec { user: user, agent: String("a_test"), folder: folder, images: computer.images_for(String("0.0.0-test"), system.id.copy()), system: system, uid: uid, data: data, screen: String(systems.SCREEN) }
 }
 
 // Makes the stopped computer `box` again from `image`, as computer.run_args would,
@@ -306,7 +306,7 @@ fn spec_of(user: own String, system: own System, folder: own String, uid: own St
 // of the options it was made with either. It's made, not started.
 fn make_as(rt: Runtime, box: String, user: String, image: String, folder: String, uid: String, older: bool) ! Error {
     _ = try rt.command().args([String("rm"), String("-f"), box.copy()]).output()
-    let args = computer.run_args(rt.kind.copy(), rt.oci.copy(), box.copy(), user, String("a_test"), image, folder, uid, rt.host.copy())
+    let args = computer.run_args(rt.kind.copy(), rt.oci.copy(), box.copy(), user, String("a_test"), image, folder, uid, rt.host.copy(), String(systems.SCREEN))
     var out: List<String> = [String("create")]
     var k: usize = if args[0] == "run" { 2 } else { 1 }
     while k < args.len() {
@@ -497,22 +497,44 @@ fn window_titled(rig: mut Rig, class: str, pattern: String, secs: i64) -> (bool,
     return (said.contains("found: "), said)
 }
 
+// The point `across` and `down` thousandths of the way over Firefox's window, in
+// computer_screenshot's picture, where an agent sees it: a click at a fixed place
+// can land on the panel at the screen's foot, whose browser opens another window.
+fn firefox_at(rig: mut Rig, across: i64, down: i64) -> (i64, i64) ! Error {
+    let said = try rig.sh(String(#"w=$(xdotool search --onlyvisible --class firefox 2>/dev/null | head -1); [ -n "$w" ] && xdotool getwindowgeometry --shell "$w"; xdpyinfo | sed -n 's/^ *dimensions: *\([0-9]*\)x\([0-9]*\) pixels.*/SW=\1\nSH=\2/p'"#), 30)
+    var x: i64 = 0
+    var y: i64 = 0
+    var w: i64 = 0
+    var h: i64 = 0
+    var sw: i64 = 1920
+    var sh: i64 = 1080
+    for line in said.lines() {
+        let (k, n) = line.trim().split_once("=") ?? (String(), String())
+        let got = i64.parse(n.trim().copy()) ?? 0
+        if k == "X" { x = got } else if k == "Y" { y = got } else if k == "WIDTH" { w = got } else if k == "HEIGHT" { h = got } else if k == "SW" { sw = got } else if k == "SH" { sh = got }
+    }
+    if w == 0 or h == 0 or sw == 0 or sh == 0 { return (computer.VIEW_WIDTH / 2, computer.VIEW_HEIGHT / 2) }
+    return ((x + w * across / 1000) * computer.VIEW_WIDTH / sw, (y + h * down / 1000) * computer.VIEW_HEIGHT / sh)
+}
+
 // Opens a new tab in Firefox, as an agent does: a click below the page's top, for
 // its window to have the keys, then ctrl+t. On its first start Mozilla's own
 // Firefox, as Ubuntu's is, puts its terms in front, which take no keys; an agent
-// clicks Continue, at the screen's middle, as here, only while no new tab opened,
+// clicks Continue, in the middle of its window, as here, only while no new tab opened,
 // since on a new tab's page the middle is a shortcut to a site. A new tab has no
 // title of its own, so its window is titled Firefox's name alone (older ones say
 // New Tab). Gives whether it opened, and the window's titles.
 fn new_tab(rig: mut Rig) -> (bool, String) ! Error {
     var said = String()
     for _ in 0..3 {
-        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 700).i("wait", 300).b("look", false).done(), CALL_MS)
+        let (page_x, page_y) = try firefox_at(mut rig, 500, 750)
+        _ = try rig.call("click", Obj.new().i("x", page_x).i("y", page_y).i("wait", 300).b("look", false).done(), CALL_MS)
         _ = try rig.call("key", Obj.new().s("key", String("ctrl+t")).i("wait", 800).b("look", false).done(), CALL_MS)
         let (opened, titles) = try window_titled(mut rig, "firefox", String("'Mozilla Firefox'|*'New Tab'*"), 8)
         if opened { return (true, titles) }
         said = titles
-        _ = try rig.call("click", Obj.new().i("x", 640).i("y", 376).i("wait", 1500).done(), CALL_MS)
+        let (mid_x, mid_y) = try firefox_at(mut rig, 500, 470)
+        _ = try rig.call("click", Obj.new().i("x", mid_x).i("y", mid_y).i("wait", 1500).done(), CALL_MS)
     }
     return (false, said)
 }

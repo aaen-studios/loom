@@ -60,12 +60,19 @@ const LAUNCH_MS: i64 = 60000
 const CLOSE_MS: u64 = 5000
 // How much of a page's outline goes to the agent.
 const OUTLINE_MOST: usize = 40000
-const FRAME_GAP_MS: i64 = 80    // the least time between the frames the page sends
+// The least time between the frames the page sends: at most 25 a second, which a page
+// that moves all the time sends, each 60 KB or so at the panel's size; at 80 ms, as
+// before, a change waited up to that long for its frame (tests/bench/frames.calx).
+const FRAME_GAP_MS: i64 = 40
 const NAVIGATION_LOOK_MS: i64 = 120    // how long after an act a new page may still be asked for
-// The page's size in its own pixels, as the browser's window is, and so the
-// biggest a frame of it is.
-pub const PAGE_WIDTH: i64 = 1280
-pub const PAGE_HEIGHT: i64 = 800
+// The page's size in its own pixels unless the person sets another (the agent
+// defaults' computer_screen), and so the biggest a frame of it is. The page is
+// exactly that, whatever the browser's own bars would take of a window.
+pub const PAGE_WIDTH: i64 = 1920
+pub const PAGE_HEIGHT: i64 = 1080
+// What the agent sees of the page: its screenshot at 1280 x 720, which every model
+// takes as it is, 1,196 tokens on Claude, where the whole page would be 2,691.
+pub const SHOT_WIDTH: i64 = 1280
 // The smallest a frame is asked for, however small an app shows it.
 const FRAME_LEAST: i64 = 64
 
@@ -92,11 +99,12 @@ pub fn unwatched() -> Watching {
     return Watching { on: false, width: PAGE_WIDTH, height: PAGE_HEIGHT, text: false, binary: false }
 }
 
-// The size a frame is asked for when an app shows the page `width` × `height`
-// pixels: the page's own size when it doesn't say (0), and never more than it.
-pub fn frame_size(width: i64, height: i64) -> (i64, i64) {
-    if width <= 0 or height <= 0 { return (PAGE_WIDTH, PAGE_HEIGHT) }
-    return (width.max(FRAME_LEAST).min(PAGE_WIDTH), height.max(FRAME_LEAST).min(PAGE_HEIGHT))
+// The size a frame is asked for when an app shows a page `page_width` ×
+// `page_height` at `width` × `height` pixels: the page's own size when it doesn't
+// say (0), and never more than it.
+pub fn frame_size(width: i64, height: i64, page_width: i64, page_height: i64) -> (i64, i64) {
+    if width <= 0 or height <= 0 { return (page_width, page_height) }
+    return (width.max(FRAME_LEAST).min(page_width), height.max(FRAME_LEAST).min(page_height))
 }
 
 // Whether a picture `width` × `height` of a page `page_width` × `page_height` is
@@ -111,6 +119,7 @@ fn at_cast_size(width: i64, height: i64, page_width: i64, page_height: i64, cast
 pub enum In {
     Do(Op)
     Watch(Watching)    // who watches it now
+    Screen(i64, i64)    // the page's size now, the person having set another
     Input(Json)    // the person's click, wheel, key or text, while they've taken over
     Record(bool)    // start or stop keeping what the person does, as steps
     Wake    // the person opened it: the browser starts, on the page it last had, if it isn't open
@@ -147,6 +156,8 @@ struct Worker {
     profile: String
     guarded: bool
     proxy: u16    // a guarded browser's egress on the instance's loopback (server/egress.calx), or 0
+    width: i64    // the page's size, in its own pixels
+    height: i64
     inbox: Receiver<In>
     back: BackTo
     child: Child?
@@ -180,7 +191,7 @@ impl Task for Worker {
         var w = self
         loop {
             // While frames come, they're taken often, so the person sees the page as it changes.
-            let wait: u64 = if w.casting { 30000000 } else { 1000000000 }
+            let wait: u64 = if w.casting { 10000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
                 some(In.Do(op)) => {
                     let result = match w.op(op.name.copy(), op.args.copy()) {
@@ -230,6 +241,19 @@ impl Task for Worker {
                     w.watch = on
                     w.cast()
                 },
+                some(In.Screen(width, height)) => {
+                    w.width = width
+                    w.height = height
+                    if w.page != none {
+                        if let err(e) = w.fit_page() { eprintln("loom: the browser: {e}") }
+                        // Its frames start again at the new size.
+                        if w.casting {
+                            if let err(e) = w.call("Page.stopScreencast", Obj.new().done()) { eprintln("loom: the browser: {e}") }
+                            w.casting = false
+                        }
+                        w.cast()
+                    }
+                },
                 some(In.Input(e)) => {
                     if let err(why) = w.input(e) { eprintln("loom: the browser: {why}") }
                 },
@@ -252,12 +276,14 @@ impl Task for Worker {
 // for itself go (server/chrome.calx). What it has to say comes to `back`. The thread ends once it's
 // sent Stop, with its browser stopped, and said Stopped with `n`. `reopen` is the page it was on when it
 // last closed, or "", which its first call that isn't browser_open opens again.
+// `page` is the page's size, in its own pixels.
 // `before` is the thread of the agent's browser before, while it's still closing, which the
 // browser waits for before it first starts, since that one holds the profile until it ends.
-pub fn start(n: u64, key: String, data: String, profile: String, guarded: bool, proxy: u16, reopen: String, before: own Thread?, back: BackTo) -> (Sender<In>, Thread) {
+pub fn start(n: u64, key: String, data: String, profile: String, guarded: bool, proxy: u16, reopen: String, page: (i64, i64), before: own Thread?, back: BackTo) -> (Sender<In>, Thread) {
+    let (width, height) = page
     let inbox = Receiver<In>()
     let to = inbox.sender()
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, inbox: inbox, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), woke: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, width: width, height: height, inbox: inbox, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), woke: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
     return (to, t)
 }
 
@@ -900,6 +926,7 @@ impl Worker {
         let version = try w.call("Browser.getVersion", Obj.new().done())
         let agent = (str_at(version, "userAgent") ?? String()).replace("HeadlessChrome", "Chrome")
         _ = try w.call("Emulation.setUserAgentOverride", Obj.new().s("userAgent", agent).done())
+        try w.fit_page()
         _ = try w.call("Page.setDownloadBehavior", Obj.new().s("behavior", String("deny")).done())
         _ = try w.call("Page.enable", Obj.new().done())
         if w.guarded {
@@ -968,7 +995,7 @@ impl Worker {
         if fs.exists(port_file.copy()) { try fs.remove_file(port_file.copy()) }
         // Without component updates, which download into a folder of the system's
         // temporary folder that a browser ended mid-download leaves there (LOO-586).
-        var args: List<String> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir={w.profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--window-size=1280,800"]
+        var args: List<String> = ["--headless=new", "--remote-debugging-port=0", "--user-data-dir={w.profile}", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--window-size={w.width},{w.height}"]
         if not sandbox { args.push(String("--no-sandbox")) }
         // A container's /dev/shm is 64 MB, which a page can fill and crash its tab;
         // /tmp does as well everywhere.
@@ -1090,6 +1117,26 @@ impl Worker {
                 if e.get(String("method")) != none { w.event(e) }
             }
         }
+    }
+
+    // Makes the page exactly its size, whatever headless Chrome's own bars take of its
+    // window (about 90 pixels down), so its frames and the person's clicks are in it.
+    fn fit_page(w: mut Worker) ! Error {
+        let size = Obj.new().i("width", w.width).i("height", w.height).i("deviceScaleFactor", 1).b("mobile", false).i("screenWidth", w.width).i("screenHeight", w.height).done()
+        _ = try w.call("Emulation.setDeviceMetricsOverride", size)
+    }
+
+    // What the agent's screenshot asks for: what the page shows now, a JPEG, at most
+    // SHOT_WIDTH across. Its clip is in the page's own pixels, from where it's scrolled to.
+    fn shot_args(w: mut Worker) -> Json ! Error {
+        let args = Obj.new().s("format", String("jpeg")).i("quality", 70)
+        if w.width <= SHOT_WIDTH { return args.done() }
+        let metrics = try w.call("Page.getLayoutMetrics", Obj.new().done())
+        let view = at(metrics, "cssVisualViewport")
+        let x = at(view.copy(), "pageX").as_f64() ?? 0.0
+        let y = at(view, "pageY").as_f64() ?? 0.0
+        let scale = f64.nearest(SHOT_WIDTH) / f64.nearest(w.width)
+        return args.j("clip", Obj.new().j("x", Json.Float(x)).j("y", Json.Float(y)).i("width", w.width).i("height", w.height).j("scale", Json.Float(scale)).done()).done()
     }
 
     // Where the page is: its title and address.
@@ -1320,7 +1367,8 @@ impl Worker {
         }
         if name == "scroll" {
             let down = str_at(args, "direction") != some(String("up"))
-            try w.mouse("mouseWheel", 640.0, 400.0, Obj.new().j("deltaX", Json.Float(0.0)).j("deltaY", Json.Float(if down { 600.0 } else { -600.0 })))
+            let (mid_x, mid_y) = (f64.nearest(w.width / 2), f64.nearest(w.height / 2))
+            try w.mouse("mouseWheel", mid_x, mid_y, Obj.new().j("deltaX", Json.Float(0.0)).j("deltaY", Json.Float(if down { 600.0 } else { -600.0 })))
             return text(String("Scrolled."))
         }
         if name == "back" {
@@ -1339,7 +1387,8 @@ impl Worker {
             return text("Your person handed the browser back {did}. Take it from here.\n\n{try w.outline()}")
         }
         if name == "screenshot" {
-            let shot = try w.call("Page.captureScreenshot", Obj.new().s("format", String("jpeg")).i("quality", 70).done())
+            let shot_args = try w.shot_args()
+            let shot = try w.call("Page.captureScreenshot", shot_args)
             let image = Obj.new().s("type", String("image")).s("data", str_at(shot, "data") ?? String()).s("mimeType", String("image/jpeg")).done()
             return Obj.new().j("content", Json.Array([image, Obj.new().s("type", String("text")).s("text", "Page: {try w.where()}").done()])).done()
         }
@@ -2014,10 +2063,10 @@ fn only_pages_are_opened_again() {
 
 @test
 fn frames_are_asked_for_at_the_size_they_are_shown() {
-    assert(frame_size(0, 0) == (PAGE_WIDTH, PAGE_HEIGHT))
-    assert(frame_size(420, 263) == (420i64, 263i64))
-    assert(frame_size(2560, 1600) == (PAGE_WIDTH, PAGE_HEIGHT))
-    assert(frame_size(10, 6) == (FRAME_LEAST, FRAME_LEAST))
+    assert(frame_size(0, 0, PAGE_WIDTH, PAGE_HEIGHT) == (1920, 1080))
+    assert(frame_size(420, 263, PAGE_WIDTH, PAGE_HEIGHT) == (420i64, 263i64))
+    assert(frame_size(2560, 1600, PAGE_WIDTH, PAGE_HEIGHT) == (1920, 1080) and frame_size(2560, 1600, 1280, 720) == (1280, 720))
+    assert(frame_size(10, 6, PAGE_WIDTH, PAGE_HEIGHT) == (FRAME_LEAST, FRAME_LEAST))
 }
 
 @test

@@ -389,6 +389,9 @@ pub struct Defaults {
     pub router_model: String,
     /// The system new agents' computers are made on, "" for loom's (Debian).
     pub computer_system: String,
+    /// The size of the agents' computers' screens and browsers' pages, as `WxH`, ""
+    /// for loom's (docs/computers.md, "Its screen").
+    pub computer_screen: String,
     /// What a message that starts something new in a long chat does: "fresh", "ask"
     /// or "keep" (docs/acp.md, "One endless chat").
     pub new_topic: String,
@@ -436,6 +439,7 @@ impl Defaults {
             router_brain: s(d, "router_brain"),
             router_model: or(s(d, "router_model"), "haiku"),
             computer_system: s(d, "computer_system"),
+            computer_screen: s(d, "computer_screen"),
             new_topic: or(s(d, "new_topic"), "fresh"),
             revision: d.get("revision").and_then(Value::as_i64).unwrap_or(0),
         }

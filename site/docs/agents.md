@@ -53,6 +53,7 @@ The **Defaults** page, under Agents in Settings, sets what every agent of yours 
 - **Offer to report loom bugs**: whether agents offer a report when they hit a bug in loom itself ([Reporting a bug](reporting-bugs.md)). On until you turn it off.
 - **Model and effort** for each program, for agents that don't pick their own. A program's models show here once an agent on it has started.
 - **Group chats**: the program that picks who answers in a group chat, Claude unless you pick another, and its model, Claude Haiku 5.5 to begin with ([In the chat](chat.md#group-chats)).
+- **Computer**: the system new agents' computers are made on, and **Screen**, the size of every agent's computer screen and browser page: 1280 × 720, 1600 × 900, or 1920 × 1080 to begin with. A new size remakes each computer the next time it's used, with its files kept.
 - **Instructions**: what every agent follows, told to each beside About you, under their own heading. Choose **Save** to keep them.
 
 The defaults are live: change one and every agent that follows it changes too. On an agent's edit page, each choice that follows the default says **Default:** and what that is. Pick it again to set the agent back to following.
