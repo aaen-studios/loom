@@ -620,6 +620,50 @@ fn gather_on(tree: Json, out: mut List<String>) {
     }
 }
 
+// The calculator changed twice in a second, and the instance asked to stop at once:
+// started again, its message has the last change, its tree as its state draws it
+// (LOO-731). The instance keeps a view at most once a second as it changes, so the
+// second change is kept only as the instance stops.
+fn kept_as_it_stops(i: own Instance) -> Instance ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("k_1", "agent.create", Obj.new().s("name", String("Keeper")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("k_2", "conversation.create", Obj.new().s("agent", agent).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let src = try fs.read_text(String("design/weft/gallery/calculator.weft")) ?? String()
+    let m = try show(mut app, chat.copy(), String("k_3"), src)
+    let calc = view_in(m.copy())
+    // Without Deno, as run said.
+    if calc == Json.Null {
+        app.close()
+        return i
+    }
+    let id = str_at(calc.copy(), "id") ?? String()
+    let message = str_at(m, "id") ?? String()
+    var fields = List<String>()
+    gather_on(at(calc.copy(), "tree"), mut fields)
+    let years = fields[fields.len() - 1].copy()
+    var n = 100i64
+    _ = try event(mut app, mut n, message.copy(), id.copy(), years.copy(), Json.Int(15))
+    _ = try changed(mut app, id.copy(), 10000)
+    _ = try event(mut app, mut n, message.copy(), id.copy(), years, Json.Int(30))
+    let last = try changed(mut app, id.copy(), 10000)
+    app.close()
+    let stopped = try i.halt()
+    let again = try stopped.start_with(List<String>())
+    var back = try Session.connect(again.base.copy(), again.token.copy(), 0)
+    let listed = try back.cmd("k_4", "messages.list", Obj.new().s("conversation", chat).done())
+    var kept = Json.Null
+    if let Json.Array(ms) = at(at(listed, "value"), "messages") {
+        for x in ms {
+            if str_at(x.copy(), "id") == some(message.copy()) { kept = view_in(x) }
+        }
+    }
+    try see(int_at(at(kept.copy(), "state"), "years") == some(30) and at(kept.copy(), "tree") == at(last.copy(), "tree"), "a view changed in its last second is kept as the instance stops, its tree with its state", "{at(kept, "state")}")
+    back.close()
+    return again
+}
+
 fn main() ! Error {
     let data = try fs.temp_dir()
     let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
@@ -632,10 +676,16 @@ fn main() ! Error {
     let pictures = server.url().trim_suffix("/").copy()
     _ = unsafe { Thread.spawn(Pictures { server: server }) }
     let cmd = loom(data.copy(), [String("serve"), String("--port"), String("0"), String("--allow-root")]).env(String("LOOM_WEFT"), String("1")).env(String("LOOM_TEST_PICTURES"), pictures.trim_prefix("http://").copy())
-    let inst = try Instance.launch(data, cmd)
-    let failure: String? = match run(inst.copy(), pictures) {
+    var inst = try Instance.launch(data, cmd)
+    var failure: String? = match run(inst.copy(), pictures) {
         ok => none,
         err(e) => some("{e}"),
+    }
+    if failure == none {
+        match kept_as_it_stops(inst.copy()) {
+            ok(again) => inst = again,
+            err(e) => failure = some("{e}"),
+        }
     }
     inst.stop()
     if let f = failure {

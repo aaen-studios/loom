@@ -252,6 +252,36 @@ fn with_app_change(m: Json, app: String, e: Json) -> Json {
     return merge(m, Obj.new().j("blocks", Json.Array(out)).done())
 }
 
+// Message `m` with its view `id` changed as view.changed `e` says, at its rev. A
+// change older than the view is left out, and so is one that carries none of the
+// view: an app too old for what it became has the message again instead.
+fn with_view_change(m: Json, id: String, e: Json) -> Json {
+    let Json.Array(blocks) = at(m.copy(), "blocks") else return m.copy()
+    let rev = int_at(e.copy(), "rev") ?? 0
+    var o = Obj.new()
+    // What a view.changed carries that its message keeps (protocol.md, "Views").
+    for k in ["rev", "v", "tree", "state", "data", "stopped", "asks", "data_errors", "sounds", "seqs", "reminders"] {
+        let x = at(e.copy(), k)
+        if x != Json.Null { o = o.j(k, x) }
+    }
+    let change = o.done()
+    var carries = false
+    for k in ["tree", "state", "data", "stopped", "asks", "data_errors", "reminders"] {
+        if at(change.copy(), k) != Json.Null { carries = true }
+    }
+    if not carries { return m.copy() }
+    var out = List<Json>()
+    for b in blocks {
+        let v = at(b.copy(), "view")
+        if str_at(b.copy(), "kind") != some(String("view")) or str_at(v.copy(), "id") != some(id.copy()) or rev < (int_at(v.copy(), "rev") ?? 0) {
+            out.push(b.copy())
+            continue
+        }
+        out.push(merge(b.copy(), Obj.new().j("view", merge(v, change.copy())).done()))
+    }
+    return merge(m, Obj.new().j("blocks", Json.Array(out)).done())
+}
+
 /// Takes the lock that makes a core the only one using the data folder `data`: its
 /// cache, and the instance in the app. Two looms running at once, as when one was
 /// started again while the other waited in the tray, both wrote every event to the
@@ -536,6 +566,8 @@ impl Cache {
             _ = try self.db.execute(String("DELETE FROM app_views WHERE message = ?"), [t(id)])
         } else if kind == "app.changed" {
             try self.app_changed(e)
+        } else if kind == "view.changed" {
+            try self.view_changed(e)
         } else if kind == "app.removed" {
             _ = try self.db.execute(String("DELETE FROM app_views WHERE app = ?"), [t(str_at(e, "app") ?? String())])
         } else if kind == "run.started" {
@@ -801,6 +833,16 @@ impl Cache {
             let changed = with_app_change(m.copy(), app.copy(), e.copy())
             if changed != m { _ = try self.db.execute(String("UPDATE messages SET json = ? WHERE id = ?"), [t("{changed}"), t(id.copy())]) }
         }
+    }
+
+    // A view changed by its logic, its data or a kept field (view.changed): its
+    // message keeps the change, so the app shows the view as its state draws it
+    // after it starts again (LOO-731).
+    fn view_changed(self, e: Json) ! Error {
+        let id = str_at(e.copy(), "message") ?? String()
+        let m = try self.message(id.copy()) else return
+        let changed = with_view_change(m.copy(), str_at(e.copy(), "view") ?? String(), e)
+        if changed != m { _ = try self.db.execute(String("UPDATE messages SET json = ? WHERE id = ?"), [t("{changed}"), t(id)]) }
     }
 
     fn one(self, sql: str, id: String) -> Json? ! Error {
@@ -1086,6 +1128,28 @@ fn a_view_open_from_an_app_keeps_its_changes() ! Error {
     _ = try c.apply(ev(6, "app.removed", Obj.new().s("app", String("app_1")).done()))
     _ = try c.apply(ev(7, "app.changed", Obj.new().s("app", String("app_1")).i("rev", 9).j("state", Obj.new().i("bpm", 50).done()).done()))
     assert(bpm_of(try kept_view(c, "msg_1", 0)) == some(90))
+}
+
+@test
+fn a_view_keeps_what_its_logic_changed() ! Error {
+    let c = try Cache.open(String(":memory:"))
+    let list = |a: str, b: str| Obj.new().s("t", String("box")).j("c", Json.Array([Json.Str(String(a)), Json.Str(String(b))])).done()
+    let view = Obj.new().s("id", String("todo")).i("rev", 2).j("tree", list("tank", "milk")).j("state", Obj.new().i("bpm", 1).done()).done()
+    let other = Obj.new().s("id", String("other")).i("rev", 0).done()
+    let m = Obj.new().s("id", String("msg_1")).s("conversation", String("c_1")).s("role", String("agent")).i("at", 10).j("blocks", Json.Array([view_block(view), view_block(other)])).done()
+    _ = try c.apply(ev(1, "message.created", Obj.new().j("message", m).done()))
+    // Dragged: its new order and state, as the app is shown it after it starts again.
+    _ = try c.apply(ev(2, "view.changed", Obj.new().s("message", String("msg_1")).s("view", String("todo")).i("rev", 3).i("v", 2).j("tree", list("milk", "tank")).j("state", Obj.new().i("bpm", 2).done()).j("sounds", Obj.new().done()).done()))
+    let kept = try kept_view(c, "msg_1", 0)
+    assert(at(kept.copy(), "tree") == list("milk", "tank") and bpm_of(kept.copy()) == some(2) and int_at(kept.copy(), "rev") == some(3), "{kept}")
+    assert(int_at(try kept_view(c, "msg_1", 1), "rev") == some(0))
+    // An older change is left out, and so is one without the view, for an app too old for it.
+    _ = try c.apply(ev(3, "view.changed", Obj.new().s("message", String("msg_1")).s("view", String("todo")).i("rev", 1).j("state", Obj.new().i("bpm", 9).done()).done()))
+    _ = try c.apply(ev(4, "view.changed", Obj.new().s("message", String("msg_1")).s("view", String("todo")).i("rev", 5).i("v", 9).done()))
+    let still = try kept_view(c, "msg_1", 0)
+    assert(bpm_of(still.copy()) == some(2) and int_at(still, "rev") == some(3))
+    // One for a message it doesn't have changes nothing, and still moves the cursor.
+    assert(try c.apply(ev(5, "view.changed", Obj.new().s("message", String("msg_9")).s("view", String("todo")).i("rev", 1).j("state", Obj.new().done()).done())))
 }
 
 @test
