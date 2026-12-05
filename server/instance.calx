@@ -7316,8 +7316,15 @@ impl Instance {
         if i.quiet_turns.contains(run_id.copy()) { return some(tool_error(String("You're answering for a routine, which your person doesn't see, so they can't be asked here. Tell them what you need with routine_post."))) }
         let name = (str_at(args.copy(), "name") ?? String()).trim().copy()
         if not valid_secret(name.copy()) { return some(tool_error(String("name is what it's kept as: letters, digits, _, - and ., such as FIKEN_TOKEN."))) }
-        if try i.store.secret_row(g.user.copy(), name.copy()) != none { return some(tool_error("Your person keeps {name} already: use it by its name, or ask for another one by a new name.")) }
-        let kind = (str_at(args.copy(), "kind") ?? String("key")).trim().copy()
+        // One they keep with no value yet is filled in on the card (LOO-802).
+        var filling = String()
+        var kept_kind = String()
+        if let kept = try i.store.secret_row(g.user.copy(), name.copy()) {
+            if kept.set { return some(tool_error("Your person keeps {name} already: use it by its name, or ask for another one by a new name.")) }
+            filling = name.copy()
+            kept_kind = kept.kind.copy()
+        }
+        let kind = if kept_kind.len() > 0 { kept_kind } else { (str_at(args.copy(), "kind") ?? String("key")).trim().copy() }
         if not vault.good_kind(kind.copy()) { return some(tool_error("kind is \"{kind}\": it's password, key, card or note.")) }
         let (offers, why) = vault.offers_of(name.copy(), at(args.copy(), "use"))
         if why.len() > 0 { return some(tool_error(why)) }
@@ -7325,7 +7332,7 @@ impl Instance {
         // the agent, its person or Spools has one for, no card goes in, and the
         // agent hears which to use, unless spool_lacks says why that won't do.
         let lacks = (str_at(args.copy(), "spool_lacks") ?? String()).trim().copy()
-        if kind == "key" and lacks.len() == 0 {
+        if kind == "key" and lacks.len() == 0 and filling.len() == 0 {
             let (servers, code_mode) = try i.access_servers(g.user.copy(), g.agent.copy())
             var hosts = List<String>()
             for u in catalog.list(at(args.copy(), "use")) {
@@ -7339,7 +7346,7 @@ impl Instance {
         let call = try i.store.new_id("tc")
         let card = vault.ask_card(call.copy(), g.agent.copy(), name, kind, str_at(args.copy(), "what") ?? String(), str_at(args, "why") ?? String(), offers)
         i.hold_call(call.copy(), req)
-        i.secret_news.insert(call.copy(), Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("card", card.copy()).done())
+        i.secret_news.insert(call.copy(), Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("card", card.copy()).s("fill", filling).done())
         _ = i.put_own_card(run_id, card.copy())
         let asked = str_at(card, "title") ?? String()
         i.log(g.user.copy(), g.agent.copy(), "tool", "Asked you for a secret: {asked}", g.agent.copy())
@@ -7377,7 +7384,14 @@ impl Instance {
         if not valid_secret(name.copy()) { return Answer.Refused(String("bad_request"), String("A secret's name is letters, digits, _, - and ., such as FIKEN_TOKEN.")) }
         if not vault.good_kind(kind.copy()) { return Answer.Refused(String("bad_request"), String("kind is password, key, card or note.")) }
         if value.len() == 0 { return Answer.Refused(String("bad_request"), String("The secret is empty.")) }
-        if try i.store.secret_row(user.copy(), name.copy()) != none { return Answer.Refused(String("exists"), "You keep a secret called {name} already: give this one another name.") }
+        // A card for one they keep with no value yet fills that one in, by its own
+        // name, and keeps what's kept with it (LOO-802). Any other name they keep is taken.
+        let filling = str_at(ask.copy(), "fill") ?? String()
+        var filled: SecretRow? = none
+        if let kept = try i.store.secret_row(user.copy(), name.copy()) {
+            if kept.set or name != filling { return Answer.Refused(String("exists"), "You keep a secret called {name} already: give this one another name.") }
+            filled = some(kept)
+        }
         let offers = vault.list_of("{at(card.copy(), "offers")}")
         var picked = Json.Null
         if let n = int_at(args, "use") {
@@ -7386,7 +7400,10 @@ impl Instance {
             }
         }
         _ = i.secret_news.remove(call.copy())
-        try i.keep_secret(user.copy(), name.copy(), value, kind)
+        try i.keep_secret(user.copy(), name.copy(), value, kind.copy())
+        if let kept = filled {
+            if kept.kind != kind { try i.store.put_secret_info(user.copy(), name.copy(), kind, kept.username, kept.note, kept.sites, kept.uses) }
+        }
         var used = String()
         var told = "They kept it as {name}. The first time you use it in each place, they're asked, and once they allow a place you may use it there without asking."
         if picked != Json.Null {
@@ -7441,15 +7458,22 @@ impl Instance {
         let call = if given.len() > 0 { given } else { try i.store.new_id("tc") }
         let agent_name = i.agent_name(g.user.copy(), g.agent.copy())
         var card = Json.Null
+        var filling = String()
         if kind == "device" {
             card = access_card.card(need.copy(), g.agent.copy(), agent_name.copy())
         } else if kind == "secret" {
-            // ask_secret's card, for the name the call gave and the place it uses it.
+            // ask_secret's card, for the name the call gave and the place it uses
+            // it. One they keep with no value yet is filled in on it (LOO-802).
             let secret_name = str_at(need.copy(), "name") ?? String()
-            if try i.store.secret_row(g.user.copy(), secret_name.copy()) != none { return false }
+            var secret_kind = str_at(need.copy(), "secret_kind") ?? String("key")
+            if let kept = try i.store.secret_row(g.user.copy(), secret_name.copy()) {
+                if kept.set { return false }
+                filling = secret_name.copy()
+                secret_kind = kept.kind.copy()
+            }
             let (offers, why) = vault.offers_of(secret_name.copy(), at(need.copy(), "use"))
             if why.len() > 0 { return false }
-            card = vault.ask_card(call.copy(), g.agent.copy(), secret_name, str_at(need.copy(), "secret_kind") ?? String("key"), str_at(need.copy(), "what") ?? String(), String(), offers)
+            card = vault.ask_card(call.copy(), g.agent.copy(), secret_name, secret_kind, str_at(need.copy(), "what") ?? String(), String(), offers)
         }
         if card == Json.Null { return false }
         if act > 0 { i.call_actions.insert(call.copy(), act) }
@@ -7457,7 +7481,7 @@ impl Instance {
         let retry = Obj.new().s("name", name).j("args", args).done()
         if kind == "secret" {
             // secret.answer answers it, and runs the call again once it's kept.
-            i.secret_news.insert(call.copy(), Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("card", card.copy()).j("retry", retry).done())
+            i.secret_news.insert(call.copy(), Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("card", card.copy()).j("retry", retry).s("fill", filling).done())
         } else {
             i.access_asks.insert(call.copy(), merge(retry, Obj.new().s("user", g.user.copy()).s("agent", g.agent.copy()).s("run", run_id.copy()).j("access", need).j("card", card.copy()).done()))
         }
@@ -7608,11 +7632,13 @@ impl Instance {
         var kind = String()
         for n in needs {
             let s = str_at(n.copy(), "secret") ?? String()
-            // One they don't keep is asked for on ask_secret's card, for the place
-            // it's used here, and the call goes once they've added it (server/access.calx).
+            // One they don't keep, or keep with no value yet, is asked for on
+            // ask_secret's card, for the place it's used here, and the call goes
+            // once they've added it (server/access.calx).
             let how = str_at(n.copy(), "how") ?? String()
-            let row = try i.store.secret_row(g.user.copy(), s.copy()) else return some(access_card.needs("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one.", access_card.secret(s.copy(), String(if how == "computer" { "password" } else { "key" }), String(), access_card.secret_place(how, str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String()))))
-            let value = try i.secret(g.user.copy(), s.copy()) else return some(tool_error("{s} has no value yet: your person adds it in Settings › Secrets."))
+            let place = access_card.secret_place(how.copy(), str_at(n.copy(), "place") ?? String(), str_at(n.copy(), "as") ?? String())
+            let row = try i.store.secret_row(g.user.copy(), s.copy()) else return some(access_card.needs("Your person has no secret {s}. list_secrets gives the names they keep, and ask_secret asks them for a new one.", access_card.secret(s.copy(), String(if how == "computer" { "password" } else { "key" }), String(), place)))
+            let value = try i.secret(g.user.copy(), s.copy()) else return some(access_card.needs("{s} has no value yet: your person adds it in Settings › Secrets.", access_card.secret(s.copy(), row.kind.copy(), String(), place)))
             // A code from what isn't a seed is refused before anyone's asked.
             if bool_at(args.copy(), "code") == some(true) {
                 let (_, why) = totp.seed_of(value)
