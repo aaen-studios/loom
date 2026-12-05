@@ -425,20 +425,26 @@ fn run(i: Instance, pictures: String) ! Error {
     }
     try see(rising, "each frame a rev on from the one before", "{revs}")
     if up.len() > 0 { _ = try event(mut app, mut n, pixel_message.copy(), pixel_id.copy(), up.copy(), pointer(36.0, 228.0)) }
-    // The newest view.changed catches up with the newest frame, within a second.
+    // The newest view.changed catches up with the drag: once the view's Worker has drawn
+    // its last move, which a slow computer does after the frames read above, it goes
+    // when the once-a-second limit lets it. Each view.changed is waited on as any
+    // event is, until one has the last cell; none for 30 s fails (LOO-750).
     var newest = Json.Null
     for f in app.frames[from..] {
         if str_at(f.copy(), "t") == some(String("event")) and str_at(f.copy(), "kind") == some(String("view.changed")) and str_at(f.copy(), "view") == some(pixel_id.copy()) { newest = f.copy() }
     }
     let framed_rev = if revs.len() > 0 { revs[revs.len() - 1] } else { -1 }
-    if (int_at(newest.copy(), "rev") ?? -1) < framed_rev {
-        newest = match changed(mut app, pixel_id.copy(), 2500) {
-            ok(e) => e,
-            err(_) => newest,
-        }
+    var revs_changed = List<i64>()
+    var column = false
+    var waits = 0
+    loop {
+        column = match at(at(newest.copy(), "state"), "cells").at(100) { some(cell) => cell.as_str() == some("#e893c9"), none => false }
+        if (column and (int_at(newest.copy(), "rev") ?? -1) >= framed_rev) or waits >= 20 { break }
+        newest = try changed(mut app, pixel_id.copy(), 30000)
+        revs_changed.push(int_at(newest.copy(), "rev") ?? -1)
+        waits += 1
     }
-    let column = match at(at(newest.copy(), "state"), "cells").at(100) { some(cell) => cell.as_str() == some("#e893c9"), none => false }
-    try see(column and (int_at(newest.copy(), "rev") ?? -1) >= framed_rev, "and view.changed brings the drag's last cell within a second", "rev {int_at(newest, "rev") ?? -1}, framed {framed_rev}")
+    try see(column and (int_at(newest.copy(), "rev") ?? -1) >= framed_rev, "and view.changed brings the drag's last cell once it's drawn", "rev {int_at(newest, "rev") ?? -1}, framed {framed_rev}, view.changed since at revs {revs_changed}")
     _ = try app.cmd("w_00", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
 
     // --- A view's theme, from update_view ---

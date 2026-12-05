@@ -148,33 +148,34 @@ fn run(i: Instance) ! Error {
     try see(shot_name.starts_with("browser-screenshot-") and put.starts_with("attach_files: Attached {shot_name} to your reply"), "and keeps it for attach_files to put in the reply", put.copy())
 
     // --- html_preview ---
-    let card = String(#"<!doctype html><title>Card</title><h1>Hello</h1><script>console.log("drawn", 2); console.error("oops"); missing();</script>"#)
     // A preview's tab is drawn in front for its picture: one in the background draws
     // frames only now and then, so the picture times seconds, and at times past the
-    // browser's 30 s for a call. Each turn here is waited on longer than that, so a
-    // slow one says what the browser said, and each must be quick.
-    var times = List<i64>()
+    // browser's 30 s for a call. Each page says whether it's in sight as it runs, which
+    // a tab in the background isn't; how long each took is said, not checked, as a busy
+    // runner takes seconds over a first one in front too (LOO-749). Each turn here is
+    // waited on past the browser's 30 s, so a slow one says what the browser said.
+    let seen = #"<script>console.log("seen " + document.visibilityState)</script>"#
+    let card = "<!doctype html><title>Card</title><h1>Hello</h1>{seen}<script>console.log(\"drawn\", 2); console.error(\"oops\"); missing();</script>"
+    var times = List<String>()
+    var in_front = List<String>()
     var started = now()
     let previewed = try say_long(mut app, conversation.copy(), String("m_p1"), "/mcp html_preview {Obj.new().s("html", card.copy()).i("width", 640).i("height", 480).done()}")
-    times.push(now() - started)
+    times.push("{now() - started} ms")
+    if not previewed.contains("log: seen visible") { in_front.push(previewed.copy()) }
     try see(previewed.starts_with("html_preview: [image image/jpeg] The page, at 640 × 480, in the light. Its console said:") and previewed.contains("log: drawn 2") and previewed.contains("error: oops") and previewed.contains("missing is not defined"), "html_preview gives a picture of the page and what its console said", previewed.copy())
     started = now()
     let whole = try say_long(mut app, conversation.copy(), String("m_p2"), "/mcp html_preview {Obj.new().s("html", String(#"<!doctype html><div style="height:3000px">tall</div>"#)).i("width", 400).b("full_page", true).done()}")
-    times.push(now() - started)
+    times.push("{now() - started} ms")
     try see(whole.contains("The page, at 400 × 30") and whole.contains("the whole page, in the light. Its console said nothing."), "and of the whole page, past the window", whole.copy())
     for n in 0..4 {
         started = now()
-        let again = try say_long(mut app, conversation.copy(), "m_pa{n}", "/mcp html_preview {Obj.new().s("html", "<!doctype html><h1>Again {n}</h1>").b("full_page", n % 2 == 0).done()}")
-        times.push(now() - started)
+        let again = try say_long(mut app, conversation.copy(), "m_pa{n}", "/mcp html_preview {Obj.new().s("html", "<!doctype html><h1>Again {n}</h1>{seen}").b("full_page", n % 2 == 0).done()}")
+        times.push("{now() - started} ms")
+        if not again.contains("log: seen visible") { in_front.push(again.copy()) }
         try see(again.starts_with("html_preview: [image image/jpeg] The page, at "), "a preview again gives a picture", again.copy())
     }
-    var slowest: i64 = 0
-    var each = List<String>()
-    for t in times {
-        slowest = slowest.max(t)
-        each.push("{t} ms")
-    }
-    try see(slowest < 10000, "each preview is quick, its tab drawn in front", "they took {each.join(", ")}")
+    try see(in_front.len() == 0, "each preview's tab is drawn in front, in sight as its page runs", in_front.join("\n"))
+    println("      the previews took {times.join(", ")}")
     let kept = try say(mut app, conversation.copy(), "m_p3", String("/mcp browser_snapshot"))
     try see(kept.contains("heading \"Welcome\""), "while the agent's own page stays as it was", kept.copy())
     let blank = try say(mut app, conversation.copy(), "m_p4", String(#"/mcp html_preview {"html":""}"#))

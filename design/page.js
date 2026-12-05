@@ -71,7 +71,10 @@
   // since it began, for a font or a picture that never comes, or a page that never stops
   // changing (LOO-482). Its size is only said once it is, so no one sizes its place by a
   // layout it then leaves. Once ready, it stays so, and says how it grows as it does.
-  const QUIET = 300, READY_MOST = 2500;
+  // The while is from when this script began, not from the window's start: the server
+  // puts a page in a tab that was opened blank first (Page.setDocumentContent), whose
+  // clock counts from then, seconds before on a busy computer (LOO-749).
+  const QUIET = 300, READY_MOST = 2500, began = performance.now();
   let loaded = document.readyState === "complete" ? performance.now() : 0, changed = 0, was = false;
   addEventListener("load", () => { loaded = performance.now(); soon(); }, { once: true });
   const ready = () =>
@@ -80,7 +83,7 @@
         performance.now() - Math.max(loaded, changed) > QUIET &&
         (!document.fonts || document.fonts.status === "loaded") &&
         [...document.images].every((i) => i.complete)) ||
-      performance.now() > READY_MOST);
+      performance.now() - began > READY_MOST);
   if (!("__loom_ready" in window)) Object.defineProperty(window, "__loom_ready", { value: ready });
   let told = "", due = false;
   const tell = () => {
