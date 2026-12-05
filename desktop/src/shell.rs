@@ -488,16 +488,25 @@ pub fn hear_notifications(_cx: &gpui_kit::App) {
 #[cfg(not(target_os = "macos"))]
 pub fn hear_notifications(_cx: &gpui_kit::App) {}
 
-/// A system notification.
+/// A system notification, with the system's notification sound, or silent with one of
+/// loom's, which the app plays itself at its volume (sound.rs).
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn notify(title: &str, body: &str, _about: Option<About>, sound: Sound, _tag: &str) {
     let mut n = notify_rust::Notification::new();
     n.summary(title).body(body);
-    if sound != Sound::None {
-        n.sound_name("message-new-instant");
+    match &sound {
+        Sound::System => {
+            n.sound_name("message-new-instant");
+        }
+        Sound::Loom(..) | Sound::None => {
+            n.hint(notify_rust::Hint::SuppressSound(true));
+        }
     }
     if let Err(e) = n.show() {
         eprintln!("loom: the notification didn't show: {e}");
+    }
+    if let Sound::Loom(file, volume) = &sound {
+        crate::sound::play(file, *volume);
     }
 }
 
