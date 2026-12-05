@@ -960,6 +960,26 @@ struct WeftInputTests {
         #expect(ui.pressing == 0)
     }
 
+    @Test func xWordsThatWouldTouchAreSkipped() {
+        // Eight days' words along a plot `w` wide, the first from its left and the last
+        // to its right, the rest about their ticks.
+        func days(_ w: Double) -> [(from: Double, to: Double)] {
+            [27.0, 27, 27, 34, 34, 34, 34, 34].enumerated().map { i, width in
+                let at = w * Double(i) / 7
+                let anchor = i == 0 ? 0 : i == 7 ? 1 : 0.5
+                return (from: at - width * anchor, to: at - width * anchor + width)
+            }
+        }
+        // A phone's chart: "21 Nov" would run into "24 Nov" (LOO-734).
+        #expect(WPlot.xWordsShown(days(270)) == [0, 2, 4, 7])
+        // A wide one: all eight fit.
+        #expect(WPlot.xWordsShown(days(600)) == Array(0..<8))
+        // So narrow that the first and last don't clear each other: the last alone.
+        #expect(WPlot.xWordsShown(days(40)) == [7])
+        #expect(WPlot.xWordsShown([(from: 0, to: 30)]) == [0])
+        #expect(WPlot.xWordsShown([]).isEmpty)
+    }
+
     @Test func anHbarTipNeverCoversItsRow() {
         func covers(_ at: (Double, Double), _ w: Double, _ h: Double, _ r: WPlot.Row) -> Bool {
             at.1 < r.bottom && at.1 + h > r.top && at.0 < r.end && at.0 + w > r.start

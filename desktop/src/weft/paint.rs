@@ -1103,6 +1103,32 @@ pub fn ring(
     }
 }
 
+/// The x ticks whose words a chart shows, by where each tick's words would sit (their
+/// left and right ends): every one where they clear each other, and where they'd run
+/// together, every second, third and so on, the fewest skipped that clear each other,
+/// always with the first and the last, as design/weft.js does on the web.
+pub fn x_words_shown(spans: &[(f32, f32)]) -> Vec<usize> {
+    const GAP: f32 = 6.0;
+    let Some(last) = spans.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    for k in 1..=spans.len() {
+        let mut kept: Vec<usize> = (0..spans.len())
+            .filter(|&i| i % k == 0 && (i == last || spans[i].1 + GAP <= spans[last].0))
+            .collect();
+        if kept.last() != Some(&last) {
+            kept.push(last);
+        }
+        if kept
+            .windows(2)
+            .all(|p| spans[p[1]].0 >= spans[p[0]].1 + GAP)
+        {
+            return kept;
+        }
+    }
+    vec![0]
+}
+
 /// Where a chart's plot goes in `b`, with room for its ticks' words.
 pub fn plot_of(ch: &Chart, b: Bounds<Pixels>, window: &mut Window) -> Bounds<Pixels> {
     if ch.kind == "pie" || ch.kind == "donut" {
@@ -1350,15 +1376,32 @@ pub fn chart(
         }
         if ch.x_labels {
             let n = ch.x.len();
-            for (i, (at, label)) in ch.x.iter().enumerate() {
-                // The first and last keep inside the plot.
-                let anchor = if n > 1 && i == 0 && *at < 0.02 {
-                    0.0
-                } else if n > 1 && i == n - 1 && *at > 0.98 {
-                    1.0
-                } else {
-                    0.5
-                };
+            // The first and last keep inside the plot.
+            let anchors: Vec<f32> =
+                ch.x.iter()
+                    .enumerate()
+                    .map(|(i, (at, _))| {
+                        if n > 1 && i == 0 && *at < 0.02 {
+                            0.0
+                        } else if n > 1 && i == n - 1 && *at > 0.98 {
+                            1.0
+                        } else {
+                            0.5
+                        }
+                    })
+                    .collect();
+            let spans: Vec<(f32, f32)> =
+                ch.x.iter()
+                    .zip(&anchors)
+                    .map(|((at, label), anchor)| {
+                        let w = words_width(label, 11.0, 400.0, false, window);
+                        let from = fx(*at) - w * anchor;
+                        (from, from + w)
+                    })
+                    .collect();
+            for i in x_words_shown(&spans) {
+                let (at, label) = &ch.x[i];
+                let anchor = anchors[i];
                 // The picked one's words in ink, bolder.
                 let lit = !across && picked_at.is_some_and(|a| (a - at).abs() < 0.0001);
                 words(
@@ -1996,9 +2039,40 @@ fn rounds(d: &[Seg], m: &[f32; 6], caps: bool, joins: bool) -> Vec<Point<Pixels>
 
 #[cfg(test)]
 mod tests {
-    use super::{cover, reaches_corners, tip_across, turn_of, Cut, Row};
+    use super::{cover, reaches_corners, tip_across, turn_of, x_words_shown, Cut, Row};
     use crate::weft::{Fx, Op};
     use gpui_kit::{point, px, size, Bounds, Corners};
+
+    /// Where eight days' words sit along a plot `w` wide, the first from its left and
+    /// the last to its right, the rest about their ticks.
+    fn days(w: f32) -> Vec<(f32, f32)> {
+        let widths = [27.0, 27.0, 27.0, 34.0, 34.0, 34.0, 34.0, 34.0];
+        widths
+            .iter()
+            .enumerate()
+            .map(|(i, width)| {
+                let at = w * i as f32 / 7.0;
+                let anchor = match i {
+                    0 => 0.0,
+                    7 => 1.0,
+                    _ => 0.5,
+                };
+                (at - width * anchor, at - width * anchor + width)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn x_words_that_would_touch_are_skipped() {
+        // A phone's chart, 270 px of plot: "21 Nov" would run into "24 Nov" (LOO-734).
+        assert_eq!(x_words_shown(&days(270.0)), vec![0, 2, 4, 7]);
+        // The desktop's, 600 px: all eight fit.
+        assert_eq!(x_words_shown(&days(600.0)), (0..8).collect::<Vec<_>>());
+        // So narrow that the first and last don't clear each other: the last alone.
+        assert_eq!(x_words_shown(&days(40.0)), vec![7]);
+        assert_eq!(x_words_shown(&[(0.0, 30.0)]), vec![0]);
+        assert!(x_words_shown(&[]).is_empty());
+    }
 
     /// Whether a tip at `at`, `size` big, covers any of `row`.
     fn covers(at: (f32, f32), size: (f32, f32), row: Row) -> bool {

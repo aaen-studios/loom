@@ -644,6 +644,21 @@ enum WPlot {
         return CGRect(x: left, y: top, width: max(size.width - left - 6, 1), height: max(size.height - top - bottom, 1))
     }
 
+    /// The x ticks whose words a chart shows, by where each tick's words would sit (their
+    /// left and right ends): every one where they clear each other, and where they'd run
+    /// together, every second, third and so on, the fewest skipped that clear each other,
+    /// always with the first and the last, as design/weft.js does on the web.
+    static func xWordsShown(_ spans: [(from: Double, to: Double)]) -> [Int] {
+        let gap = 6.0
+        guard let last = spans.indices.last else { return [] }
+        for k in 1...spans.count {
+            var kept = spans.indices.filter { $0 % k == 0 && ($0 == last || spans[$0].to + gap <= spans[last].from) }
+            if kept.last != last { kept.append(last) }
+            if zip(kept, kept.dropFirst()).allSatisfy({ spans[$1].from >= spans[$0].to + gap }) { return kept }
+        }
+        return [0]
+    }
+
     /// Which tip is nearest `fx`, a fraction across the plot (for bars across, `fy`, a
     /// fraction up it: their rows), or for a pie the slice at the point `(fx, fy)` from
     /// its middle, in its radius.
@@ -749,11 +764,17 @@ struct WChartPlot: View {
                 }
                 if ch.xLabels {
                     let n = ch.x.count
-                    for (i, t) in ch.x.enumerated() {
-                        // The first and last keep inside the plot.
-                        let anchor = n > 1 && i == 0 && t.at < 0.02 ? 0 : n > 1 && i == n - 1 && t.at > 0.98 ? 1 : 0.5
+                    // The first and last keep inside the plot.
+                    let anchors = ch.x.enumerated().map { i, t in n > 1 && i == 0 && t.at < 0.02 ? 0 : n > 1 && i == n - 1 && t.at > 0.98 ? 1 : 0.5 }
+                    let spans = zip(ch.x, anchors).map { t, anchor in
+                        let width = weftWidth(t.label, 11)
+                        let from = fx(t.at) - width * anchor
+                        return (from: from, to: from + width)
+                    }
+                    for i in WPlot.xWordsShown(spans) {
+                        let t = ch.x[i]
                         let on = !across && lit(t.at)
-                        words(t.label, fx(t.at), y0 + h + 12, 11, on ? 600 : 400, on ? P.ink : P.ink3, anchor)
+                        words(t.label, fx(t.at), y0 + h + 12, 11, on ? 600 : 400, on ? P.ink : P.ink3, anchors[i])
                     }
                 }
             }
