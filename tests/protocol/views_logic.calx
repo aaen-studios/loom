@@ -186,6 +186,17 @@ export default function View() { return <text>{state.n}</text> }
 </script></view>
 "#
 
+// A timer by its export's name.
+const EVERY: str = #"
+<view id="every"><script>
+export const state = { n: 0 }
+export function every200ms() { state.n++ }
+export default function View() {
+  return <text>{String(state.n)}</text>
+}
+</script></view>
+"#
+
 const STUCK: str = #"
 <view id="stuck"><script>
 export const state = { n: 0 }
@@ -458,6 +469,11 @@ fn run(i: Instance, pictures: String) ! Error {
     _ = changes_in(mut app, count_id.copy(), 600)
     let after = changes_in(mut app, count_id.copy(), 2500)
     try see(after == 0, "and stops ticking once no one watches it", "{after} ticks")
+    let every_msg = try show(mut app, chat.copy(), String("m_3e"), String(EVERY))
+    _ = try app.cmd("w_2e", "view.watch", Obj.new().j("views", Json.Array([Obj.new().s("message", str_at(every_msg, "id") ?? String()).s("view", String("every")).done()])).done())
+    let every_ticks = changes_in(mut app, String("every"), 2500)
+    try see(every_ticks >= 2, "export function every200ms() ticks as a timer while it's watched", "{every_ticks} ticks")
+    _ = try app.cmd("w_2f", "view.watch", Obj.new().j("views", Json.Array(List<Json>())).done())
 
     // --- A handler stuck in a loop ---
     let stuck_msg = try show(mut app, chat.copy(), String("m_4"), String(STUCK))
