@@ -298,7 +298,7 @@ private func lineCards(_ line: String, _ cards: [String: ActaCard]) -> String {
         }
         // A bare address: a card's is its pill.
         if rest.hasPrefix("https://") || rest.hasPrefix("http://") {
-            let end = rest.firstIndex { $0.isWhitespace || "<>\"`".contains($0) } ?? rest.endIndex
+            let end = rest.firstIndex(where: endsAddress) ?? rest.endIndex
             var url = rest[..<end]
             while let last = url.last, ".,;:!?)'".contains(last) { url = url.dropLast() }
             if url.isEmpty { url = rest[..<end] }

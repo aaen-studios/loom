@@ -42,8 +42,11 @@ fn rune_len(r: rune) -> usize {
     return if n < 0x80 { 1 } else if n < 0x800 { 2 } else if n < 0x10000 { 3 } else { 4 }
 }
 
+// What ends an address in text. A backslash too: one after an address is an
+// escape, as `\"` in a JSON string, never part of it, and a link the apps
+// wrote with it would never close (LOO-598).
 fn url_end(r: rune) -> bool {
-    return r == ' ' or r == '\n' or r == '\t' or r == '\r' or r == '<' or r == '>' or r == '"' or r == '`'
+    return r == ' ' or r == '\n' or r == '\t' or r == '\r' or r == '<' or r == '>' or r == '"' or r == '`' or r == '\\'
 }
 
 // An address as it's written in text, without what usually ends a sentence
@@ -754,6 +757,15 @@ fn an_address_can_end_in_a_longer_character() {
     let urls = urls_in(String("A link is <a href=\"https://…\">, as https://a.no/blåbær. or https://a.no/æ"))
     assert(urls.len() == 3)
     assert(urls[0] == "https://…" and urls[1] == "https://a.no/blåbær" and urls[2] == "https://a.no/æ")
+}
+
+@test
+fn an_address_ends_at_a_backslash() {
+    // A Weft source pasted as a JSON string (LOO-598).
+    let urls = urls_in(String(#"{"src":"<img src=\"https://pbs.twimg.com/a/JnUowReo_200x200.jpg\" />","alt":"https://a.no/x\\y"}"#))
+    assert(urls.len() == 2)
+    assert(urls[0] == "https://pbs.twimg.com/a/JnUowReo_200x200.jpg")
+    assert(urls[1] == "https://a.no/x")
 }
 
 @test
