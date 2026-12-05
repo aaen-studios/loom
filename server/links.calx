@@ -16,11 +16,13 @@ import std.env.{variable}
 import std.json.{Json, parse}
 import std.http.{Error as HttpError, Header, get}
 import std.net.{Ip}
+import std.panic.{isolate}
 import std.thread.{Task}
 import std.text.utf8.{decode_lossy}
 import std.url.{Url, decode, encode}
 import shared.obj.{Obj, str_at}
 import server.files
+import server.panics
 
 // The most links in one message that are looked up.
 pub const MOST: usize = 12
@@ -629,7 +631,16 @@ impl Task for Worker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            w.done.send(look_up(job))
+            // A page whose reading panics, a bug of loom's, comes back with nothing
+            // found, and the next is looked up (server/panics.calx).
+            let done = match isolate(|| look_up(job)) {
+                ok(d) => d,
+                err(p) => {
+                    panics.caught("looking a link up", p)
+                    Done { url: job.url.copy(), title: String(), icon: List<u8>(), icon_asked: job.icon, picture: List<u8>(), picture_asked: job.picture, direct: job.direct, why: String("loom hit a bug of its own reading it") }
+                },
+            }
+            w.done.send(done)
         }
     }
 }
