@@ -223,7 +223,11 @@ fn main() ! Error {
             loop {
                 let got = lines.next() else return
                 try fs.append_text(log.copy(), "helper: {got}\n")
-                if got.starts_with("clipget") { println("") }
+                if got.starts_with("clipget") {
+                    // Its clipboard is the `clipboard` file's text, or none.
+                    let clip = if fs.exists("{dir}/clipboard") { (try fs.read_text("{dir}/clipboard")) ?? String() } else { String() }
+                    println(bytes.base64(clip.to_bytes()))
+                }
                 if got == "winclass" {
                     let window = if fs.exists("{dir}/window") { (try fs.read_text("{dir}/window")) ?? String() } else { String("firefox-esr") }
                     println(window.trim())

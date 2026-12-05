@@ -800,6 +800,26 @@ fn a_region_is_the_screens_own_pixels() {
     }
 }
 
+// The most of a computer's clipboard Copy from computer gives, in bytes.
+pub const CLIP_MOST: usize = 1048576
+
+// What the helper's `clipget` printed, its clipboard in base64 on one line, as
+// text: "" for none, or for what isn't text; cut to CLIP_MOST, at a whole character.
+pub fn clip_text(said: String) -> String {
+    let raw = bytes.from_base64(said.trim().copy()) ?? List<u8>()
+    let text = String.from_utf8(raw) ?? String()
+    return cut(text, CLIP_MOST)
+}
+
+@test
+fn a_clipboard_comes_back_as_text() {
+    assert(clip_text(String("aGVsbG8gd29ybGQ=\n")) == "hello world")
+    assert(clip_text(String("")) == "" and clip_text(String("not base64!")) == "")
+    // A picture's bytes aren't text.
+    assert(clip_text(bytes.base64([255u8, 216, 255, 224])) == "")
+    assert(clip_text(bytes.base64(String("æøå").to_bytes())) == "æøå")
+}
+
 @test
 fn the_agent_points_in_its_view_and_loom_maps_it_to_the_screen() {
     // The view's corners are the screen's, and its middle the screen's middle.
@@ -827,6 +847,7 @@ pub enum In {
     Watch(i64, i64, bool)    // the biggest any watcher shows its screen at, 0 by 0 for no one; whether to wake it for them
     Held(bool)    // whether the person has control, so its screen goes out without its own cursor, theirs being the one they see
     Input(String)    // a line for the helper from what the person does, checked by input_line
+    Clip(String)    // the person asks for its clipboard, Copy from computer, answered by its id with Back.Clip
     Pause     // freeze it, keeping its windows
     Stop      // stop it, keeping its disk, and end the thread
     Reset     // stop it and remove it, keeping its disk, so it's made again from the image, and end the thread
@@ -841,6 +862,7 @@ pub enum Back {
     Used(String, i64)    // the bytes its disk holds, its home and its own layer, measured as it's paused
     SetUp(String)    // what runs computers here was set up, or why it couldn't be
     Frame(String, List<u8>, i64, i64)    // a picture of its screen for those watching, a JPEG, when it changed; and the screen's own size, which the person's clicks are in
+    Clip(String, String, String?)    // its clipboard as text, for the person who asked (In.Clip): its key, the ask's id, and the text, or none when it couldn't be read
     Ended(u64)    // the thread numbered so is ending, for the loop to join
 }
 
@@ -1148,6 +1170,7 @@ impl Task for Worker {
                 some(In.Watch(width, height, wake)) => w.watch(width, height, wake),
                 some(In.Held(on)) => w.hold(on),
                 some(In.Input(line)) => w.input(line),
+                some(In.Clip(id)) => w.clip(id),
                 some(In.Pause) => w.pause(),
                 some(In.Stop) => {
                     w.stop()
@@ -1452,6 +1475,24 @@ impl Worker {
     // The person's click, key or text, while they have it: at once, without asking
     // the runtime how the computer is first, which took a few hundred milliseconds
     // a key.
+    // Copy from computer: its clipboard, as text, to the instance for the person
+    // who asked (LOO-530). One that isn't awake, or whose clipboard has no text,
+    // gives "".
+    fn clip(self: mut Worker, id: String) {
+        var text: String? = some(String())
+        if self.said_running {
+            text = match self.act(String("clipget")) {
+                ok((true, said)) => some(clip_text(said)),
+                ok(_) => none,
+                err(e) => {
+                    eprintln("loom: {self.box}: its clipboard: {e}")
+                    none
+                },
+            }
+        }
+        self.back.send(Back.Clip(self.key.copy(), id.copy(), text))
+    }
+
     fn input(self: mut Worker, line: String) {
         if not self.said_running { return }
         match self.act(line) {

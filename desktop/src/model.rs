@@ -10402,6 +10402,9 @@ impl Model {
         if self.take_watch_answer(&id, f) {
             return;
         }
+        if self.take_clip_answer(&id, f) {
+            return;
+        }
         if self.take_chat_answer(&id, f) {
             return;
         }
