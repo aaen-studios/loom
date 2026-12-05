@@ -10589,7 +10589,7 @@ impl Instance {
         let action = Obj.new().s("name", String("code.call")).j("args", asked.done()).done()
         // Always allow keeps allowing the tool with a rule, except where a rule
         // asked: an allow rule wouldn't get past it.
-        let always = if v.then == "ask" { String() } else { "{server}.{tool}" }
+        let always = if v.then == "ask" { String() } else { rules.always_for(server.copy(), tool.copy()) }
         return match try i.ask_person_always(req, g, "Use {tool} on {place}", kind, action, always) {
             some(refused) => {
                 if act > 0 {
@@ -21777,7 +21777,7 @@ impl Instance {
         let (icon, icon_dark) = i.icon_of(vt.user.copy(), vt.server.copy())
         let asked = Obj.new().s("server", vt.server.copy()).s("tool", vt.tool.copy()).j("arguments", vt.args.copy()).i("act", go.act).maybe("icon", if icon.len() > 0 { some(icon) } else { none }).maybe("icon_dark", if icon_dark.len() > 0 { some(icon_dark) } else { none }).done()
         let action = Obj.new().s("name", String("view.tool")).j("args", asked.copy()).done()
-        let always = if v.then == "ask" { String() } else { name.copy() }
+        let always = if v.then == "ask" { String() } else { rules.always_for(vt.server.copy(), vt.tool.copy()) }
         let question = "Use {vt.tool} on the MCP server {vt.server}"
         i.approvals.insert(call.copy(), Approval { call: call.copy(), run: String(), agent: vt.agent.copy(), rpc: Json.Null, options: Json.Null, title: question.copy(), action: action, proc: String(), always: always.copy() })
         i.view_asks.insert(call.copy(), go)
@@ -31769,6 +31769,12 @@ impl Instance {
     // agent, made as the Rules page makes one, so it's there to remove. With
     // no room for it, this call still goes, and the log says why it'll ask again.
     fn allow_always(i: Instance, user: String, agent: String, tool: String, by: String) ! Error {
+        // Only ever the one tool asked about: a name a rule would read as a pattern
+        // was never offered, and isn't kept.
+        if rules.is_pattern(tool.copy()) {
+            i.log(user, agent, "approval", "Didn't keep allowing {tool}: a rule would read it as more than one tool.", by)
+            return
+        }
         let wanted = Obj.new().s("then", String("allow")).s("tool", tool.copy()).s("agent", agent.copy()).done()
         match try i.rule_command(user.copy(), by.copy(), String("rule.put"), wanted) {
             Answer.Value(_) => {},
