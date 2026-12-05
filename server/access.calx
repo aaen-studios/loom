@@ -1,0 +1,153 @@
+module server.access
+
+// Access an agent lacks, granted on a card in its reply (docs/agents-that-do-things.md,
+// "Access on a card"). A tool that can't go on without something its person
+// gives says so with `needs`: its refusal, with what's missing beside it. The
+// instance turns that into a card in the chat, holds the call, and runs it
+// again once the person allows it, so the agent carries on as if it had had it.
+// Where no one can be asked (a routine, no chat), the agent gets the refusal.
+//
+// The kinds, each with what its card grants:
+//
+// - `device`: a tool that's off on one of the person's devices, or commands on
+//   one of their hosts. The card is `access`, titled what it lets the agent do
+//   ("Let Juniper open things on Desk PC"), with Allow, Ask each time and Not
+//   now. Only that device can say yes, since a device trusts only its own key:
+//   its core sets the tool (core/conn.calx). With Ask each time the call then
+//   asks as any call there does, showing what it runs, which is what it signs.
+// - `secret`: a secret a call names that the person doesn't keep. The card is
+//   ask_secret's `secret_new` (server/vault.calx), for that name and the place
+//   the call uses it.
+//
+// What's here only builds and reads JSON; the instance does the rest.
+import std.json.{Json}
+import shared.obj.{Obj, at, merge, str_at}
+
+// A device tool's words, as the card's title says what it lets the agent do there.
+pub fn verb_of(tool: String) -> str {
+    if tool == "run_command" { return "run commands on" }
+    if tool == "read_file" { return "read files on" }
+    if tool == "list_files" { return "list the files on" }
+    if tool == "open" { return "open things on" }
+    if tool == "screenshot" { return "take screenshots of" }
+    if tool == "read_clipboard" { return "read the clipboard on" }
+    if tool == "write_clipboard" { return "copy to the clipboard on" }
+    return "use"
+}
+
+// A tool's refusal for lack of access: `text`, what the agent gets when no one
+// can be asked, with `access` beside it, which the instance takes off and makes
+// a card of.
+pub fn needs(text: String, access: Json) -> Json {
+    let refusal = Obj.new().j("content", Json.Array([Obj.new().s("type", String("text")).s("text", text).done()])).b("isError", true).done()
+    return merge(refusal, Obj.new().j("loom_access", access).done())
+}
+
+// What a refusal says is missing, or null for one that isn't for lack of access.
+pub fn of(result: Json) -> Json {
+    return at(result, "loom_access")
+}
+
+// What a `device` refusal carries: the call it would have been, the device
+// that has the tool (or reaches the host), its name, the host ("" for the device
+// itself), and the tool.
+pub fn on_device(call: String, id: String, device_name: String, host: String, tool: String) -> Json {
+    return Obj.new().s("kind", String("device")).s("call", call).s("device", id).s("device_name", device_name).s("host", host).s("tool", tool).done()
+}
+
+// What a `secret` refusal carries: the secret's name, its kind, what it's for,
+// and the place the call uses it, as ask_secret's `use` names one.
+pub fn secret(name: String, kind: String, what: String, place: Json) -> Json {
+    return Obj.new().s("kind", String("secret")).s("name", name).s("secret_kind", kind).s("what", what).j("use", Json.Array([place.copy()])).done()
+}
+
+// The place a call uses a secret, as ask_secret's `use` names one, from how
+// it's used (vault.calx): `env`, in commands as the variable `as_name`;
+// `header`, in calls to the host `place` as that header; `computer`, typed on
+// the agent's computer.
+pub fn secret_place(how: String, place: String, as_name: String) -> Json {
+    if how == "header" { return Obj.new().s("in", String("calls")).s("host", place).s("header", as_name).done() }
+    if how == "computer" { return Obj.new().s("in", String("computer")).done() }
+    return Obj.new().s("in", String("commands")).s("as", as_name).done()
+}
+
+// The `access` card for `access` (a `device` one), asked by the agent named
+// `agent_name` (`agent` its id): `id`, `type`, `title`, `kind`, `call`, `agent`,
+// the device's `device`, `device_name`, `host` and `tool`, `note`
+// (one line, only where Allow means more than it says), `actions` (Allow, Ask
+// each time, Not now, the main one first) and `state`, `asking` until it's
+// answered.
+pub fn card(access: Json, agent: String, agent_name: String) -> Json {
+    let call = str_at(access.copy(), "call") ?? String()
+    let tool = str_at(access.copy(), "tool") ?? String()
+    let host = str_at(access.copy(), "host") ?? String()
+    let place = if host.len() > 0 { host.copy() } else { str_at(access.copy(), "device_name") ?? String() }
+    let verb = if host.len() > 0 { "run commands on" } else { verb_of(tool.copy()) }
+    let note = if tool == "run_command" { String("With Allow, it runs any command without asking.") } else { String() }
+    let actions = Json.Array([Json.Str(String("allow")), Json.Str(String("ask")), Json.Str(String("not_now"))])
+    return Obj.new().s("id", "access_{call}").s("type", String("access")).s("title", "Let {agent_name} {verb} {place}").s("kind", String("device")).s("call", call).s("agent", agent).s("device", str_at(access.copy(), "device") ?? String()).s("device_name", str_at(access.copy(), "device_name") ?? String()).s("host", host).s("tool", tool).s("note", note).j("actions", actions).s("state", String("asking")).done()
+}
+
+// The card once it's answered or closed: `allowed` (Allow), `ask` (Ask each
+// time: allowed this once, and asked from now on), `declined` (Not now) or
+// `closed` (the turn ended first). It has no buttons then.
+pub fn now(shown: Json, state: str) -> Json {
+    return merge(shown, Obj.new().s("state", String(state)).j("actions", Json.Array(List<Json>())).done())
+}
+
+// What the agent hears when its person says not now on a card for `access`.
+pub fn declined(access: Json) -> String {
+    let kind = str_at(access.copy(), "kind") ?? String()
+    if kind == "device" {
+        let host = str_at(access.copy(), "host") ?? String()
+        let what = if host.len() > 0 { "Commands stay off on {host}" } else { "{str_at(access.copy(), "tool") ?? String()} stays off on {str_at(access, "device_name") ?? String()}" }
+        return "Your person said not now, so it didn't run. {what}. Don't ask for it again in this chat unless they ask you to."
+    }
+    return String("Your person said not now, so it didn't run. Don't ask for it again in this chat unless they ask you to.")
+}
+
+// The answer an `access` card takes: allow, ask or not_now.
+pub fn good_answer(answer: String) -> bool {
+    return answer == "allow" or answer == "ask" or answer == "not_now"
+}
+
+// The state a card that was asking takes as its reply is kept, its turn over.
+pub fn ended(shown: own Json) -> Json {
+    if str_at(shown.copy(), "type") == some(String("access")) and str_at(shown.copy(), "state") == some(String("asking")) { return now(shown, "closed") }
+    return shown
+}
+
+// What every session is told once, with its first prompt, and its revision,
+// kept with the session's told notes as `access`.
+pub const TOLD_REV: str = "1"
+pub const TOLD: str = "[loom: When something you need is off or missing, such as a tool that's off on one of your person's devices, commands on one of their hosts, or a secret they don't keep yet, make the call anyway: loom puts a card in your reply that lets your person grant it in one click, your call waits for their answer, and it goes on as soon as they allow it. Never tell your person to go to Settings for something a card can do, and never ask for the access in your words first. If they say not now, the call tells you: don't ask again in that chat unless they bring it up.]"
+
+@test
+fn the_card_says_what_it_lets_the_agent_do() {
+    let a = on_device(String("tc_9"), String("d_1"), String("Desk PC"), String(), String("open"))
+    let c = card(a.copy(), String("a_1"), String("Juniper"))
+    assert(str_at(c.copy(), "title") == some(String("Let Juniper open things on Desk PC")))
+    assert(str_at(c.copy(), "type") == some(String("access")) and str_at(c.copy(), "id") == some(String("access_tc_9")) and str_at(c.copy(), "state") == some(String("asking")))
+    assert("{c}".contains(#""actions":["allow","ask","not_now"]"#) and str_at(c.copy(), "note") == some(String()))
+    assert(str_at(c.copy(), "request") == none and str_at(c.copy(), "device") == some(String("d_1")))
+    let commands = card(on_device(String("tc_2"), String("d_1"), String("Desk PC"), String(), String("run_command")), String("a_1"), String("Juniper"))
+    assert(str_at(commands.copy(), "title") == some(String("Let Juniper run commands on Desk PC")) and (str_at(commands, "note") ?? String()).contains("any command"))
+    let host = card(on_device(String("tc_3"), String("d_1"), String("Desk PC"), String("vps"), String("run_command")), String("a_1"), String("Juniper"))
+    assert(str_at(host, "title") == some(String("Let Juniper run commands on vps")))
+    let done = now(c.copy(), "allowed")
+    assert(str_at(done.copy(), "state") == some(String("allowed")) and "{done}".contains(#""actions":[]"#))
+    assert(str_at(ended(c.copy()), "state") == some(String("closed")) and str_at(ended(done), "state") == some(String("allowed")))
+}
+
+@test
+fn a_refusal_carries_what_is_missing() {
+    let r = needs(String("open is off on Desk PC."), on_device(String("tc_9"), String("d_1"), String("Desk PC"), String(), String("open")))
+    assert(str_at(of(r.copy()), "kind") == some(String("device")) and at(r.copy(), "isError") == Json.Bool(true))
+    assert(of(Obj.new().b("isError", true).done()) == Json.Null)
+    assert(declined(of(r)).contains("open stays off on Desk PC"))
+    assert(declined(on_device(String("tc_3"), String("d_1"), String("Desk PC"), String("vps"), String("run_command"))).contains("Commands stay off on vps"))
+    assert(good_answer(String("ask")) and not good_answer(String("always")))
+    let s = secret(String("FIKEN_TOKEN"), String("key"), String(), secret_place(String("env"), String(), String("FIKEN_TOKEN")))
+    assert(str_at(s.copy(), "kind") == some(String("secret")) and "{at(s, "use")}" == #"[{"in":"commands","as":"FIKEN_TOKEN"}]"#)
+    assert("{secret_place(String("header"), String("api.fiken.no"), String("Authorization"))}" == #"{"in":"calls","host":"api.fiken.no","header":"Authorization"}"#)
+}

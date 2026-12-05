@@ -1759,6 +1759,12 @@ impl Conn {
             }
         }
         var frame = text
+        // Allow or Ask each time on an access card for this device's own tool
+        // (server/access.calx): it's turned on here first, so the instance hears
+        // the new modes before the answer.
+        if t == "cmd" and (str_at(m.copy(), "name") ?? String()) == "access.answer" {
+            frame = "{self.access_answer(m.copy())}"
+        }
         if t == "cmd" and (str_at(m.copy(), "name") ?? String()) == "push.register" {
             match self.through_relay(m.copy()) {
                 Sealing.AsIs => {},
@@ -2503,6 +2509,39 @@ impl Conn {
             d.tailscale = tailscale.copy()
             d.ssh_config = ssh_config.copy()
         }
+    }
+
+    /// The app's `access.answer` on a card for one of this device's tools, or the
+    /// commands on one of its hosts (`device`, `tool` and `host`, from the card):
+    /// Allow or Ask each time sets it here and tells the instance, before the
+    /// answer goes, without those. Nothing is signed: with Ask each time the
+    /// call then asks as any does, showing what it runs. An answer for another
+    /// device, or Not now, sets nothing.
+    fn access_answer(mut self, m: Json) -> Json {
+        let args = at(m.copy(), "args")
+        let answer = str_at(args.copy(), "answer") ?? String()
+        let call = str_at(args.copy(), "call") ?? String()
+        let out = Obj.new().s("call", call).s("answer", answer.copy())
+        var changed = false
+        var failed = String()
+        if answer == "allow" or answer == "ask" {
+            if let d = mut self.device {
+                if str_at(args.copy(), "device") == some(d.id.copy()) {
+                    let host = str_at(args.copy(), "host") ?? String()
+                    if host.len() > 0 {
+                        if let err(e) = d.set_host(self.cache, host, answer.copy()) { failed = "{e}" }
+                    } else {
+                        var modes = Obj.new()
+                        modes.m.insert(str_at(args.copy(), "tool") ?? String(), Json.Str(answer.copy()))
+                        if let err(e) = d.set_modes(self.cache, modes.done()) { failed = "{e}" }
+                    }
+                    changed = true
+                }
+            }
+        }
+        if failed.len() > 0 { self.tell_error("cache", failed) }
+        if changed { self.device_changed(true) }
+        return merge(m, Obj.new().j("args", out.done()).done())
     }
 
     /// An approval given here, of a call to a device: signed with this device's key, so

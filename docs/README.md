@@ -9,7 +9,7 @@ An **instance** is one running loom server and its people, on a server or inside
 - [Accounts and devices](accounts.md): accounts, invites, sandboxes, devices, hosts and security
 - [Agents](agents.md): agents, memory and background mode
 - [Agents run on ACP](acp.md): agent programs, permissions, loom's tools, Code Mode and MCP servers
-- [Agents that do things](agents-that-do-things.md): the browser, secrets, pages and cards, drafts, queues, fallbacks, usage, scripts, and diagnosis and bug reports
+- [Agents that do things](agents-that-do-things.md): the browser, secrets, pages and cards, drafts, queues, fallbacks, access on a card, usage, scripts, and diagnosis and bug reports
 - [Agent computers](computers.md)
 - [Routines](routines.md): routines and outside events
 - [The chat](chat.md): files, links, cards, mentions, the composer, search, group chats and the sidebar
