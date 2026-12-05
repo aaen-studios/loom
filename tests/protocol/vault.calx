@@ -262,8 +262,28 @@ fn run(i: Instance, fake: String) ! Error {
     let one = Obj.new().s("name", String("OLD_KEY")).s("kind", String("key")).s("value", String(IMPORTED)).done()
     let imported = try app.cmd("q_i1", "secret.import", Obj.new().j("secrets", Json.Array([one.copy(), Obj.new().s("name", String("FIKEN_TOKEN")).s("value", String("other")).done()])).done())
     try see("{at(at(imported.copy(), "value"), "added")}" == #"["OLD_KEY"]"# and "{at(at(imported.copy(), "value"), "skipped")}" == #"["FIKEN_TOKEN"]"#, "an import adds the new ones and leaves one by a name kept already", "{imported}")
-    let no_value = try say(mut app, conversation.copy(), "m_16", run_with(printing("OLD_KEY"), "OLD_KEY", "OLD_KEY"))
-    try see(no_value.starts_with("run_with_secrets failed: OLD_KEY has no value yet"), "and brings no value in unless asked", no_value.copy())
+    let listed_empty = try app.cmd("q_l5", "secret.list", Obj.new().done())
+    try see(kept_set(listed_empty.copy(), "OLD_KEY") == some(false), "and brings no value in unless asked", "{listed_empty}")
+
+    // --- A call that names one kept with no value fills it in on the card (LOO-802) ---
+    try send(app, conversation.copy(), "m_16", run_with(printing("OLD_KEY"), "OLD_KEY", "OLD_KEY"))
+    let to_fill = try card_of(mut app, "secret_new")
+    try see(str_at(to_fill.copy(), "name") == some(String("OLD_KEY")) and str_at(to_fill.copy(), "kind") == some(String("key")) and "{at(to_fill.copy(), "offers")}".contains(#""as":"OLD_KEY","words":"In commands""#), "a call with one kept with no value puts ask_secret's card in the reply, for that name, its kind and where it's used", "{to_fill}")
+    let other_name = try app.cmd("q_a4", "secret.answer", Obj.new().s("call", str_at(to_fill.copy(), "call") ?? String()).s("name", String("FIKEN_TOKEN")).s("kind", String("key")).s("value", String(ACTA)).done())
+    try see(str_at(at(other_name.copy(), "error"), "code") == some(String("exists")), "another name kept already is still taken", "{other_name}")
+    _ = try app.cmd("q_a5", "secret.answer", Obj.new().s("call", str_at(to_fill, "call") ?? String()).s("name", String("OLD_KEY")).s("kind", String("key")).s("value", String(IMPORTED)).i("use", 0).done())
+    let filled_in = reply_text(try reply_in(mut app, conversation.copy()))
+    try see(filled_in.starts_with("run_with_secrets: ") and filled_in.contains("token=•••••") and clean(filled_in.copy()), "and its own name fills it in, and the call runs", filled_in.copy())
+    let after_fill = try app.cmd("q_l6", "secret.list", Obj.new().done())
+    try see(kept_set(after_fill.copy(), "OLD_KEY") == some(true), "it has its value now, under the name it had", "{after_fill}")
+    _ = try app.cmd("q_i2", "secret.import", Obj.new().j("secrets", Json.Array([Obj.new().s("name", String("LATE_KEY")).s("kind", String("key")).done()])).done())
+    try send(app, conversation.copy(), "m_16b", "/mcp ask_secret {Obj.new().s("name", String("LATE_KEY")).s("kind", String("password")).done()}")
+    let asked_fill = try card_of(mut app, "secret_new")
+    try see(str_at(asked_fill.copy(), "name") == some(String("LATE_KEY")) and str_at(asked_fill.copy(), "kind") == some(String("key")), "ask_secret for one kept with no value asks for it, of the kind kept", "{asked_fill}")
+    _ = try app.cmd("q_a6", "secret.answer", Obj.new().s("call", str_at(asked_fill, "call") ?? String()).s("name", String("LATE_KEY")).s("kind", String("key")).s("value", String(ACTA)).done())
+    let late_heard = reply_text(try reply_in(mut app, conversation.copy()))
+    let late_list = try app.cmd("q_l7", "secret.list", Obj.new().done())
+    try see(late_heard.starts_with("ask_secret: Your person added the secret.") and kept_set(late_list.copy(), "LATE_KEY") == some(true), "and Save fills it in", "{late_heard} {late_list}")
 
     // --- Renamed, it keeps its value ---
     let renamed = try app.cmd("q_p2", "secret.put", Obj.new().s("was", String("OLD_KEY")).s("name", String("SPARE_KEY")).s("value", String(IMPORTED)).done())
@@ -273,7 +293,7 @@ fn run(i: Instance, fake: String) ! Error {
     // --- No value reaches the chat, the activity log, or a file ---
     let messages = try app.cmd("q_m1", "messages.list", Obj.new().s("conversation", conversation.copy()).done())
     try see("{messages}".contains("•••••") and clean("{messages}"), "the chat has no value, username or note", String())
-    let activity = try app.cmd("q_v1", "activity.list", Obj.new().done())
+    let activity = try app.cmd("q_v1", "activity.list", Obj.new().i("limit", 200).done())
     try see("{activity}".contains("Ran a command with FIKEN_TOKEN") and "{activity}".contains("Showed you the secret FIKEN_TOKEN") and clean("{activity}"), "nor does the activity log, which says each use", String())
     var leaked = List<String>()
     for f in app.frames.copy() {
@@ -316,6 +336,15 @@ fn run(i: Instance, fake: String) ! Error {
 
     _ = try app.cmd("q_3", "agent.delete", Obj.new().s("agent", agent).done())
     app.close()
+}
+
+// Whether the secret `name` in a secret.list answer has a value, or none when it isn't there.
+fn kept_set(listed: Json, name: str) -> bool? {
+    let Json.Array(secrets) = at(at(listed, "value"), "secrets") else return none
+    for s in secrets {
+        if str_at(s.copy(), "name") == some(String(name)) { return bool_at(s, "set") }
+    }
+    return none
 }
 
 fn start_fake() -> (Child, String) ! Error {

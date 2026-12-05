@@ -15,9 +15,10 @@ module server.access
 //   now. Only that device can say yes, since a device trusts only its own key:
 //   its core sets the tool (core/conn.calx). With Ask each time the call then
 //   asks as any call there does, showing what it runs, which is what it signs.
-// - `secret`: a secret a call names that the person doesn't keep. The card is
-//   ask_secret's `secret_new` (server/vault.calx), for that name and the place
-//   the call uses it.
+// - `secret`: a secret a call names that the person doesn't keep, or keeps with
+//   no value yet (imported without it). The card is ask_secret's `secret_new`
+//   (server/vault.calx), for that name and the place the call uses it; for one
+//   with no value, of its kind, and Save fills that one in.
 //
 // What's here only builds and reads JSON; the instance does the rest.
 import std.json.{Json}
