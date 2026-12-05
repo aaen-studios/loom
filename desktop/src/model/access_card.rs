@@ -17,6 +17,8 @@ use super::{s, CardBody, Message, Model};
 pub enum Answer {
     Allow,
     Ask,
+    /// Just this file, on a folder's card.
+    Once,
     NotNow,
 }
 
@@ -25,6 +27,7 @@ impl Answer {
         match name {
             "allow" => Some(Answer::Allow),
             "ask" => Some(Answer::Ask),
+            "once" => Some(Answer::Once),
             "not_now" => Some(Answer::NotNow),
             _ => None,
         }
@@ -35,6 +38,7 @@ impl Answer {
         match self {
             Answer::Allow => "allow",
             Answer::Ask => "ask",
+            Answer::Once => "once",
             Answer::NotNow => "not_now",
         }
     }
@@ -44,7 +48,8 @@ impl Answer {
         match (self, going) {
             (Answer::Allow, false) => "Allow",
             (Answer::Ask, false) => "Ask each time",
-            (Answer::Allow | Answer::Ask, true) => "Allowing…",
+            (Answer::Once, false) => "Just this file",
+            (Answer::Allow | Answer::Ask | Answer::Once, true) => "Allowing…",
             (Answer::NotNow, _) => "Not now",
         }
     }
@@ -62,6 +67,7 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         host: s(v, "host"),
         tool: s(v, "tool"),
         note: s(v, "note"),
+        folder: s(v, "folder"),
         actions: v
             .get("actions")
             .and_then(Value::as_array)
@@ -81,7 +87,7 @@ pub(super) fn body_of(v: &Value) -> CardBody {
 pub struct Access {
     /// The agent's call that waits for it.
     pub call: String,
-    /// `device`.
+    /// `device`, or `folder` for a file outside the agent's folders (LOO-804).
     pub kind: String,
     pub agent: String,
     /// The device the tool is on, or that reaches the host, and its name.
@@ -92,10 +98,12 @@ pub struct Access {
     pub tool: String,
     /// One line where Allow means more than it says, or "".
     pub note: String,
+    /// A `folder` card's folder, as the person reads it (`~/Documents/Invoices`).
+    pub folder: String,
     pub actions: Vec<Answer>,
-    /// `asking`, then `allowed`, `ask`, `declined` or `closed`.
+    /// `asking`, then `allowed`, `ask`, `once`, `declined` or `closed`.
     pub state: String,
-    /// Whether this device is the card's `device`, the one that can say yes.
+    /// Whether this device can say yes: the card's `device`, or any for a folder's.
     pub here: bool,
     /// The answer on its way.
     pub going: Option<Answer>,
@@ -130,6 +138,7 @@ impl Access {
         match self.state.as_str() {
             "allowed" => "Allowed",
             "ask" => "Asks each time",
+            "once" => "Just this file",
             "declined" => "Not now",
             _ => "Closed",
         }
@@ -183,7 +192,7 @@ impl Model {
         for m in shown.iter_mut() {
             for b in m.blocks.iter_mut() {
                 if let Some(CardBody::Access(a)) = b.card.as_mut().map(|c| &mut c.body) {
-                    a.here = !self.me.is_empty() && a.device == self.me;
+                    a.here = a.kind == "folder" || (!self.me.is_empty() && a.device == self.me);
                     a.going = self.access_ui.going.get(&a.call).copied();
                     a.error = self
                         .access_ui
@@ -285,6 +294,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["Allow", "Ask each time", "Not now"]
         );
+    }
+
+    #[test]
+    fn any_device_answers_a_folders_card() {
+        let mut m = open("d_laptop");
+        waiting(
+            &mut m,
+            json!({"id": "access_tc_4", "type": "access", "title": "Let Juniper attach files from Invoices",
+                   "kind": "folder", "call": "tc_4", "agent": "a_1", "folder": "~/Documents/Invoices",
+                   "file": "2026-11.pdf", "device": "", "device_name": "", "host": "", "tool": "", "note": "",
+                   "actions": ["allow", "once", "not_now"], "state": "asking"}),
+        );
+        let a = access(&m, "msg_1");
+        assert!(a.here && a.folder == "~/Documents/Invoices");
+        assert_eq!(
+            a.buttons()
+                .iter()
+                .map(|b| b.label(false))
+                .collect::<Vec<_>>(),
+            vec!["Allow", "Just this file", "Not now"]
+        );
+        let sent = m.answer_access(&a, Answer::Once);
+        assert_eq!(sent["args"]["answer"], "once");
+        let done = Access {
+            state: "once".into(),
+            ..a
+        };
+        assert_eq!(done.done(), "Just this file");
     }
 
     #[test]

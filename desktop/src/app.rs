@@ -16636,6 +16636,36 @@ ACTA_KEY=secret:ACTA_KEY",
             false,
             |_, _, _| {},
         );
+        // The folders outside its own it was let attach from on an access card, each
+        // with Remove (LOO-804).
+        let mut folder_rows = Vec::new();
+        if let Some(a) = self
+            .model
+            .editing
+            .as_ref()
+            .and_then(|id| self.model.agent(id))
+            .cloned()
+        {
+            for (k, folder) in a.folders.iter().enumerate() {
+                let (agent_id, gone) = (a.id.clone(), folder.clone());
+                let remove = self
+                    .small_button(format!("edit-folder-{k}-remove"), "Remove", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let f = this.model.remove_agent_folder(&agent_id, &gone);
+                        this.send(f);
+                        cx.notify();
+                    }));
+                folder_rows.push(
+                    self.row(
+                        Some(self.tile(Ico::Folder)),
+                        model::home_shown(folder),
+                        None,
+                        Some(remove.into_any_element()),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
         let activity = self.stat_row(
             "edit-activity",
             "Activity",
@@ -16834,6 +16864,11 @@ ACTA_KEY=secret:ACTA_KEY",
                     })
                     .child(group("Knows"))
                     .child(rows(vec![memories, skills, tables, files]))
+                    .when(!folder_rows.is_empty(), |d| {
+                        d.child(
+                            self.field("Folders", div().flex().flex_col().children(folder_rows)),
+                        )
+                    })
                     .child(self.field("MCP servers", self.add_from_spools(servers, cx)))
                     .child(div().mx(px(-space::L)).child(scripts))
                     .child(group("Does"))

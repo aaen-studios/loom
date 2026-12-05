@@ -1,0 +1,125 @@
+module tests.protocol.folders
+
+// A folder outside an agent's own, granted on a card (docs/agents-that-do-things.md,
+// "Access on a card", LOO-804): attach_files with a file from outside its folder and
+// the shared one puts loom's access card in the reply, "Let Books attach files from
+// Invoices", and the call waits. Just this file lets that one go, once; Allow lets the
+// agent attach from the folder from then on, kept with the agent, which
+// agent.folder_remove takes back; Not now refuses it. loom's own data is never
+// offered, and an agent that doesn't ask attaches without a card.
+//
+//     calx tests/protocol/folders.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+// The agent's next reply in `conversation`.
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn send(app: Session, conversation: String, cid: str, text: String) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> String ! Error {
+    try send(app, conversation.copy(), cid, text)
+    return reply_text(try reply_in(mut app, conversation))
+}
+
+// The next access card frame's card.
+fn access_card(app: mut Session) -> Json ! Error {
+    loop {
+        let f = try app.until("card", "")
+        let c = at(f, "card")
+        if str_at(c.copy(), "type") == some(String("access")) { return c }
+    }
+}
+
+// The agent attaching `path`.
+fn attach(path: String) -> String {
+    return "/mcp attach_files {Obj.new().j("paths", Json.Array([Json.Str(path.copy())])).done()}"
+}
+
+fn answer(app: mut Session, id: str, card: Json, said: str) -> Json ! Error {
+    return try app.cmd(id, "access.answer", Obj.new().s("call", str_at(card, "call") ?? String()).s("answer", String(said)).done())
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Books")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let outside = (try fs.temp_dir()).replace("\\", "/")
+    let invoices = "{outside}/Invoices"
+    try fs.make_dir_all(invoices.copy())
+    try fs.write_text("{invoices}/2026-11.pdf", String("%PDF-1.4 november"))
+    try fs.write_text("{invoices}/2026-12.pdf", String("%PDF-1.4 december"))
+
+    // --- A file outside its folders asks on a card ---
+    try send(app, chat.copy(), "m_1", attach("{invoices}/2026-11.pdf"))
+    let first = try access_card(mut app)
+    try check(str_at(first.copy(), "title") == some(String("Let Books attach files from Invoices")) and str_at(first.copy(), "kind") == some(String("folder")) and str_at(first.copy(), "file") == some(String("2026-11.pdf")) and "{at(first.copy(), "actions")}" == #"["allow","once","not_now"]"#, "a file outside its folders puts an access card in the reply, for its folder")
+    let wrong = try answer(mut app, "q_3", first.copy(), "ask")
+    try check(str_at(at(wrong, "error"), "code") == some(String("bad_request")), "which takes Allow, Just this file or Not now")
+    _ = try answer(mut app, "q_4", first, "once")
+    let once = reply_text(try reply_in(mut app, chat.copy()))
+    try check(once.starts_with("attach_files: Attached 2026-11.pdf"), "Just this file attaches it")
+    try send(app, chat.copy(), "m_2", attach("{invoices}/2026-11.pdf"))
+    let again = try access_card(mut app)
+    try check(str_at(again.copy(), "kind") == some(String("folder")), "only that once")
+
+    // --- Allow lets it attach from the folder from then on ---
+    _ = try answer(mut app, "q_5", again, "allow")
+    let allowed = reply_text(try reply_in(mut app, chat.copy()))
+    try check(allowed.starts_with("attach_files: Attached 2026-11.pdf"), "Allow attaches it")
+    var kept = false
+    for fr in app.frames.copy() {
+        if str_at(fr.copy(), "kind") == some(String("agent.updated")) and "{at(at(fr, "agent"), "folders")}".contains(invoices.copy()) { kept = true }
+    }
+    try check(kept, "and keeps the folder with the agent, which the apps hear")
+    let next = try say(mut app, chat.copy(), "m_3", attach("{invoices}/2026-12.pdf"))
+    try check(next.starts_with("attach_files: Attached 2026-12.pdf"), "so another file there goes without asking")
+
+    // --- Taken back, it asks again; Not now refuses it ---
+    let by_agent = try say(mut app, chat.copy(), "m_4", "/mcp run_command {Obj.new().s("name", String("agent.folder_remove")).j("args", Obj.new().s("agent", agent.copy()).s("folder", invoices.copy()).done()).done()}")
+    try check(by_agent.contains("failed") and by_agent.contains("your person's to take back"), "an agent can't take it back, or give it")
+    let removed = try app.cmd("q_7", "agent.folder_remove", Obj.new().s("agent", agent.copy()).s("folder", invoices.copy()).done())
+    try check(not "{at(removed, "value")}".contains(invoices.copy()), "its person takes it back")
+    try send(app, chat.copy(), "m_5", attach("{invoices}/2026-12.pdf"))
+    let asked = try access_card(mut app)
+    _ = try answer(mut app, "q_8", asked, "not_now")
+    let refused = reply_text(try reply_in(mut app, chat.copy()))
+    try check(refused.contains("Your person said not now") and refused.contains("Invoices"), "and then it asks again, and Not now refuses it")
+
+    // --- Never loom's own, and no card where it doesn't ask ---
+    let data = try say(mut app, chat.copy(), "m_6", attach("{i.data}/loom.db"))
+    try check(data.starts_with("attach_files failed: Nothing was attached"), "loom's own data is never offered")
+    _ = try app.cmd("q_9", "agent.update", Obj.new().s("agent", agent.copy()).s("permission", String("allow")).done())
+    let free = try say(mut app, chat.copy(), "m_7", attach("{invoices}/2026-12.pdf"))
+    try check(free.starts_with("attach_files: Attached 2026-12.pdf"), "an agent that doesn't ask attaches without a card")
+
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nfolders: all good")
+}

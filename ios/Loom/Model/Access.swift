@@ -14,12 +14,15 @@ let accessAnswer = "app.access_answer:"
 enum AccessAction: String, CaseIterable {
     case allow
     case ask
+    /// Just this file, on a folder's card (LOO-804).
+    case once
     case notNow = "not_now"
 
     var label: String {
         switch self {
         case .allow: "Allow"
         case .ask: "Ask each time"
+        case .once: "Just this file"
         case .notNow: "Not now"
         }
     }
@@ -34,6 +37,8 @@ struct AccessAsk: Equatable, Sendable {
     var host: String
     var tool: String
     var note: String
+    /// A folder's card's folder, as the person reads it (`~/Documents/Invoices`).
+    var folder: String
     /// Whether this device is the one that answers it with a yes, as the model works out.
     var here = false
 
@@ -44,6 +49,7 @@ struct AccessAsk: Equatable, Sendable {
         host = c["host"].text
         tool = c["tool"].text
         note = c["note"].text
+        folder = c["folder"].text
     }
 }
 
@@ -60,6 +66,7 @@ extension Card {
         switch state {
         case "allowed": ("checkmark", "Allowed")
         case "ask": ("checkmark", "Asks each time")
+        case "once": ("checkmark", "Just this file")
         case "declined": ("xmark", "Not now")
         default: ("xmark", "Closed")
         }

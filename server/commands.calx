@@ -159,6 +159,7 @@ pub fn access(name: String) -> Access {
     if name == "draft.answer" { return Access.Never(String("Only your person sends, edits or rejects a draft, on its card. To make one, use draft_message.")) }
     if name == "bug.answer" { return Access.Never(String("Only your person files a report of a bug in loom, edits it or says not now, on its card. To offer one, use report_loom_bug.")) }
     if name.starts_with("access.") { return Access.Never(String("Only your person answers an access card, on it. To get access you lack, make the call you need: loom puts the card in your reply.")) }
+    if name == "agent.folder_remove" { return Access.Never(String("The folders you may attach from are your person's to take back, on your edit page.")) }
     if name.starts_with("catalog.") or name == "mcp.agents" or name.starts_with("spool.") { return Access.Never(String("Your person connects servers from Spools and picks the agents that get them, in the app. To propose a server, use spool_connect for one of Spools' entries, or add_mcp_server.")) }
     if name.starts_with("shop.") { return Access.Never(String("The component shop is your person's, in Spools. Use search_components, read_component, install_component and publish_component.")) }
     if name == "plugin.allow" { return Access.Never(String("Only your person allows what a plugin asks for, in the app.")) }
@@ -327,7 +328,7 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer", "agent.folder_remove"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {

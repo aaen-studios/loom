@@ -19,6 +19,11 @@ module server.access
 //   no value yet (imported without it). The card is ask_secret's `secret_new`
 //   (server/vault.calx), for that name and the place the call uses it; for one
 //   with no value, of its kind, and Save fills that one in.
+// - `folder`: a file an agent hands over (attach_files, message_agent's files)
+//   from outside its folder and the shared one, where its own commands could read
+//   it anyway (LOO-804). The card is `access`, titled "Let Juniper attach files
+//   from Invoices", with the folder's path, and Allow (that folder, from then on),
+//   Just this file and Not now. Any of the person's devices can say yes.
 //
 // What's here only builds and reads JSON; the instance does the rest.
 import std.json.{Json}
@@ -72,6 +77,37 @@ pub fn secret_place(how: String, place: String, as_name: String) -> Json {
     return Obj.new().s("in", String("commands")).s("as", as_name).done()
 }
 
+// What a `folder` refusal carries: the file's real path, the folder it's in, and
+// that folder as the person reads it (`shown`, with ~ for their home).
+pub fn in_folder(path: String, folder: String, shown: String) -> Json {
+    return Obj.new().s("kind", String("folder")).s("path", path).s("folder", folder).s("shown", shown).done()
+}
+
+// A folder's path as the person reads it: their home as ~, given as `home`.
+pub fn shown_path(path: String, home: String) -> String {
+    let h = home.trim_suffix("/").trim_suffix("\\").copy()
+    if h.len() > 0 and (path == h or path.starts_with("{h}/") or path.starts_with("{h}\\")) { return "~{path[h.len()..]}" }
+    return path.copy()
+}
+
+// The last part of a path, as a folder's or a file's name.
+pub fn last_part(path: String) -> String {
+    let p = path.replace("\\", "/").trim_suffix("/").copy()
+    if let cut = p.find_last("/") { return p[cut + 1..].copy() }
+    return p
+}
+
+// The `access` card for a `folder` refusal, asked by the agent named
+// `agent_name` (`agent` its id), for the call `call`: `id`, `type`, `title`,
+// `kind`, `call`, `agent`, `folder` (as `shown`), `file` (the file's name),
+// `device` "" (any of the person's devices answers it), `actions` (Allow, Just
+// this file as `once`, Not now) and `state`.
+pub fn folder_card(access: Json, call: String, agent: String, agent_name: String) -> Json {
+    let folder = str_at(access.copy(), "folder") ?? String()
+    let actions = Json.Array([Json.Str(String("allow")), Json.Str(String("once")), Json.Str(String("not_now"))])
+    return Obj.new().s("id", "access_{call}").s("type", String("access")).s("title", "Let {agent_name} attach files from {last_part(folder)}").s("kind", String("folder")).s("call", call).s("agent", agent).s("folder", str_at(access.copy(), "shown") ?? folder.copy()).s("file", last_part(str_at(access, "path") ?? String())).s("device", String()).s("device_name", String()).s("host", String()).s("tool", String()).s("note", String()).j("actions", actions).s("state", String("asking")).done()
+}
+
 // The `access` card for `access` (a `device` one), asked by the agent named
 // `agent_name` (`agent` its id): `id`, `type`, `title`, `kind`, `call`, `agent`,
 // the device's `device`, `device_name`, `host` and `tool`, `note`
@@ -90,8 +126,8 @@ pub fn card(access: Json, agent: String, agent_name: String) -> Json {
 }
 
 // The card once it's answered or closed: `allowed` (Allow), `ask` (Ask each
-// time: allowed this once, and asked from now on), `declined` (Not now) or
-// `closed` (the turn ended first). It has no buttons then.
+// time: allowed this once, and asked from now on), `once` (Just this file),
+// `declined` (Not now) or `closed` (the turn ended first). It has no buttons then.
 pub fn now(shown: Json, state: str) -> Json {
     return merge(shown, Obj.new().s("state", String(state)).j("actions", Json.Array(List<Json>())).done())
 }
@@ -104,12 +140,15 @@ pub fn declined(access: Json) -> String {
         let what = if host.len() > 0 { "Commands stay off on {host}" } else { "{str_at(access.copy(), "tool") ?? String()} stays off on {str_at(access, "device_name") ?? String()}" }
         return "Your person said not now, so it didn't run. {what}. Don't ask for it again in this chat unless they ask you to."
     }
+    if kind == "folder" { return "Your person said not now, so nothing from {str_at(access, "shown") ?? String()} went. Don't ask for it again in this chat unless they ask you to: copy what you need into your folder or the shared one, if they want it handed over." }
     return String("Your person said not now, so it didn't run. Don't ask for it again in this chat unless they ask you to.")
 }
 
-// The answer an `access` card takes: allow, ask or not_now.
-pub fn good_answer(answer: String) -> bool {
-    return answer == "allow" or answer == "ask" or answer == "not_now"
+// The answer an `access` card of `kind` takes: allow, ask or not_now for a
+// device's; allow, once or not_now for a folder's.
+pub fn good_answer(kind: String, answer: String) -> bool {
+    if answer == "allow" or answer == "not_now" { return true }
+    return if kind == "folder" { answer == "once" } else { answer == "ask" }
 }
 
 // The state a card that was asking takes as its reply is kept, its turn over.
@@ -147,8 +186,22 @@ fn a_refusal_carries_what_is_missing() {
     assert(of(Obj.new().b("isError", true).done()) == Json.Null)
     assert(declined(of(r)).contains("open stays off on Desk PC"))
     assert(declined(on_device(String("tc_3"), String("d_1"), String("Desk PC"), String("vps"), String("run_command"))).contains("Commands stay off on vps"))
-    assert(good_answer(String("ask")) and not good_answer(String("always")))
+    assert(good_answer(String("device"), String("ask")) and not good_answer(String("device"), String("always")) and not good_answer(String("device"), String("once")))
+    assert(good_answer(String("folder"), String("once")) and not good_answer(String("folder"), String("ask")))
     let s = secret(String("FIKEN_TOKEN"), String("key"), String(), secret_place(String("env"), String(), String("FIKEN_TOKEN")))
     assert(str_at(s.copy(), "kind") == some(String("secret")) and "{at(s, "use")}" == #"[{"in":"commands","as":"FIKEN_TOKEN"}]"#)
     assert("{secret_place(String("header"), String("api.fiken.no"), String("Authorization"))}" == #"{"in":"calls","host":"api.fiken.no","header":"Authorization"}"#)
+}
+
+@test
+fn a_folder_card_says_where_it_lets_the_agent_attach_from() {
+    let a = in_folder(String("/home/ann/Documents/Invoices/2026-11.pdf"), String("/home/ann/Documents/Invoices"), shown_path(String("/home/ann/Documents/Invoices"), String("/home/ann/")))
+    assert(str_at(a.copy(), "shown") == some(String("~/Documents/Invoices")))
+    let c = folder_card(a.copy(), String("tc_4"), String("a_1"), String("Juniper"))
+    assert(str_at(c.copy(), "title") == some(String("Let Juniper attach files from Invoices")) and str_at(c.copy(), "folder") == some(String("~/Documents/Invoices")) and str_at(c.copy(), "file") == some(String("2026-11.pdf")))
+    assert("{c}".contains(#""actions":["allow","once","not_now"]"#) and str_at(c.copy(), "device") == some(String()) and str_at(c, "kind") == some(String("folder")))
+    assert(declined(a).contains("nothing from ~/Documents/Invoices went"))
+    // Elsewhere, or a home that's only the start of another folder's name, it's as it is.
+    assert(shown_path(String("/srv/files"), String("/home/ann")) == "/srv/files" and shown_path(String("/home/anna/x"), String("/home/ann")) == "/home/anna/x")
+    assert(shown_path(String("C:\\Users\\Ann\\Documents"), String("C:\\Users\\Ann")) == "~\\Documents" and last_part(String("C:\\Users\\Ann\\Documents\\")) == "Documents")
 }
