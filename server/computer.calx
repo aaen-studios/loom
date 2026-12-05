@@ -730,6 +730,76 @@ fn screen_point(args: Json, width: i64, height: i64) -> (i64, i64)? {
     return some((px, py))
 }
 
+// A part of the screen the agent looks closer at (computer_screenshot's
+// `region`): `view`, the x, y, width and height it gave in its view; `crop`, the
+// same part in the screen's own pixels, x, y, width and height; and `out`, the
+// picture's width and height: the crop's own, or made smaller to fit in the view
+// when it's bigger, its shape kept.
+pub struct Zoom {
+    pub view: (i64, i64, i64, i64)
+    pub crop: (i64, i64, i64, i64)
+    pub out: (i64, i64)
+}
+
+// The fewest of the view's pixels a region is across, either way.
+const ZOOM_LEAST: i64 = 8
+
+// computer_screenshot's `region` on a screen `width` × `height`, or why not.
+pub fn zoom_of(given: Json, width: i64, height: i64) -> (Zoom?, String) {
+    let want = "region is \{\"x\", \"y\", \"width\", \"height\"\} in computer_screenshot's picture, inside 0, 0 to {VIEW_WIDTH} × {VIEW_HEIGHT}, at least {ZOOM_LEAST} across, such as \{\"x\": 900, \"y\": 40, \"width\": 320, \"height\": 180\}."
+    let x = int_at(given.copy(), "x") else return (none, want)
+    let y = int_at(given.copy(), "y") else return (none, want)
+    let w = int_at(given.copy(), "width") else return (none, want)
+    let h = int_at(given, "height") else return (none, want)
+    if x < 0 or y < 0 or w < ZOOM_LEAST or h < ZOOM_LEAST or x + w > VIEW_WIDTH or y + h > VIEW_HEIGHT { return (none, want) }
+    // Every screen pixel the region touches: its left edge rounded down, its right up.
+    let sx = x * width / VIEW_WIDTH
+    let sy = y * height / VIEW_HEIGHT
+    let sw = ((x + w) * width + VIEW_WIDTH - 1) / VIEW_WIDTH - sx
+    let sh = ((y + h) * height + VIEW_HEIGHT - 1) / VIEW_HEIGHT - sy
+    var out = (sw, sh)
+    if sw > VIEW_WIDTH or sh > VIEW_HEIGHT {
+        out = if sw * VIEW_HEIGHT > sh * VIEW_WIDTH { (VIEW_WIDTH, (sh * VIEW_WIDTH / sw).max(1)) } else { ((sw * VIEW_HEIGHT / sh).max(1), VIEW_HEIGHT) }
+    }
+    return (some(Zoom { view: (x, y, w, h), crop: (sx, sy, sw, sh), out: out }), String())
+}
+
+// What the agent's told with a region's picture: what part it is, at what size,
+// and how a point in it is one in its view, which it clicks in.
+pub fn zoom_told(z: Zoom) -> String {
+    let (x, y, w, h) = z.view
+    let (ow, oh) = z.out
+    let (_, _, sw, sh) = z.crop
+    let size = if ow == sw and oh == sh { "{ow} × {oh}, the screen's own pixels" } else { "{ow} × {oh}" }
+    return "The part of computer_screenshot's picture from {x}, {y}, {w} × {h}, at {size}. x and y are still computer_screenshot's: a point px, py in this picture is x = {x} + px × {w} / {ow}, y = {y} + py × {h} / {oh} there."
+}
+
+@test
+fn a_region_is_the_screens_own_pixels() {
+    // On a 1920 × 1080 screen, a quarter of the view is 960 × 540 of the screen's pixels, at that size.
+    let (q, _) = zoom_of(Obj.new().i("x", 640).i("y", 360).i("width", 640).i("height", 360).done(), 1920, 1080)
+    let quarter = q ?? Zoom { view: (0, 0, 0, 0), crop: (0, 0, 0, 0), out: (0, 0) }
+    assert(quarter.crop == (960, 540, 960, 540) and quarter.out == (960, 540))
+    assert(zoom_told(quarter).contains("at 960 × 540, the screen's own pixels") and zoom_told(quarter).contains("x = 640 + px × 640 / 960"))
+    // A part with odd edges takes in every screen pixel it touches.
+    let (o, _) = zoom_of(Obj.new().i("x", 1).i("y", 1).i("width", 9).i("height", 9).done(), 1920, 1080)
+    assert((o ?? quarter).crop == (1, 1, 14, 14))
+    // The whole view on a bigger screen is made smaller, to the view's size.
+    let (all, _) = zoom_of(Obj.new().i("x", 0).i("y", 0).i("width", 1280).i("height", 720).done(), 1920, 1080)
+    assert((all ?? quarter).crop == (0, 0, 1920, 1080) and (all ?? quarter).out == (1280, 720))
+    // A tall strip bigger than the view keeps its shape.
+    let (tall, _) = zoom_of(Obj.new().i("x", 0).i("y", 0).i("width", 200).i("height", 720).done(), 2560, 1440)
+    assert((tall ?? quarter).crop == (0, 0, 400, 1440) and (tall ?? quarter).out == (200, 720))
+    // On a screen the view's size, a region is itself.
+    let (same, _) = zoom_of(Obj.new().i("x", 100).i("y", 50).i("width", 300).i("height", 200).done(), 1280, 720)
+    assert((same ?? quarter).crop == (100, 50, 300, 200) and (same ?? quarter).out == (300, 200))
+    // Off the view, too small, or not all there.
+    for bad in [Obj.new().i("x", 1200).i("y", 0).i("width", 100).i("height", 100).done(), Obj.new().i("x", 0).i("y", 0).i("width", 4).i("height", 100).done(), Obj.new().i("x", 0).i("y", 0).i("width", 100).done(), Json.Null] {
+        let (z, why) = zoom_of(bad, 1920, 1080)
+        assert(z == none and why.contains("region is"))
+    }
+}
+
 @test
 fn the_agent_points_in_its_view_and_loom_maps_it_to_the_screen() {
     // The view's corners are the screen's, and its middle the screen's middle.
@@ -1439,6 +1509,17 @@ impl Worker {
         return out.stdout
     }
 
+    // A JPEG of a part of the screen, `crop` (x, y, width and height in its own
+    // pixels), at `size`.
+    fn grab_part(self, crop: (i64, i64, i64, i64), size: (i64, i64)) -> List<u8> ! Error {
+        let (x, y, w, h) = crop
+        let (ow, oh) = size
+        let scale = if ow == w and oh == h { String() } else { ",scale={ow}:{oh}" }
+        let out = try self.rt.command().args([String("exec"), String("--user"), String("agent"), self.box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-video_size"), "{self.width}x{self.height}", String("-i"), String(":0"), String("-frames:v"), String("1"), String("-vf"), "crop={w}:{h}:{x}:{y}{scale}", String("-q:v"), String("3"), String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]).output()
+        if not out.status.success() or out.stdout.len() < 4 or out.stdout[0] != 255 or out.stdout[1] != 216 { fail "the screen couldn't be pictured: {cut(out.error_text(), 500)}" }
+        return out.stdout
+    }
+
     // What an action gives back: `told`, and unless `look` is false, after a moment
     // for the screen to change, a picture of it.
     fn after(self, told: String, args: Json) -> Json ! Error {
@@ -1486,6 +1567,14 @@ impl Worker {
 
     fn call(self: mut Worker, name: String, args: Json) -> Json ! Error {
         if name == "screenshot" {
+            // A part of it, closer, at the screen's own pixels (LOO-806).
+            let region = at(args.copy(), "region")
+            if region != Json.Null {
+                let (zoomed, why) = zoom_of(region, self.width, self.height)
+                let z = zoomed else return failed(why)
+                let picture = try self.grab_part(z.crop, z.out)
+                return content_of([Obj.new().s("type", String("image")).s("data", bytes.base64(picture)).s("mimeType", String("image/jpeg")).done(), text_of(zoom_told(z))])
+            }
             let jpeg = try self.grab(VIEW_WIDTH, VIEW_HEIGHT)
             let shown = if self.width == VIEW_WIDTH and self.height == VIEW_HEIGHT { "Your computer's screen, {VIEW_WIDTH} × {VIEW_HEIGHT}" } else { "Your computer's screen, {self.width} × {self.height}, pictured at {VIEW_WIDTH} × {VIEW_HEIGHT}" }
             return content_of([Obj.new().s("type", String("image")).s("data", bytes.base64(jpeg)).s("mimeType", String("image/jpeg")).done(), text_of("{shown}: give x and y as this picture's pixels.")])

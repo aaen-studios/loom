@@ -169,6 +169,11 @@ fn main() ! Error {
     try see(clicked.contains("Double-clicked at 100, 200") and clicked.contains("x and y are still computer_screenshot's, 1280 × 720"), "a click goes to its screen", clicked.copy())
     // Given in its 1280 × 720 picture, on the screen's own 1920 × 1080.
     try check(until_logged(state.copy(), "helper: click 150 300 1 2 -", 5000), "where its picture shows, on a screen bigger than the picture")
+    // A part of it, closer (LOO-806): the bottom right quarter of its picture is 960 × 540 of the screen's own pixels.
+    let closer = try say(mut app, chat.copy(), String("m_6r"), String("/mcp computer_screenshot \{\"region\":\{\"x\":640,\"y\":360,\"width\":640,\"height\":360\}\}"))
+    try see(closer.contains("at 960 × 540, the screen's own pixels") and closer.contains("x and y are still computer_screenshot's") and closer.contains("computer-screenshot-") and log_of(state.copy()).contains("crop=960:540:960:540 "), "a region comes back at the screen's own pixels, and its points are still the picture's", closer.copy())
+    let off_view = try say(mut app, chat.copy(), String("m_6s"), String("/mcp computer_screenshot \{\"region\":\{\"x\":1200,\"y\":0,\"width\":200,\"height\":100\}\}"))
+    try see(off_view.contains("failed") and off_view.contains("region is"), "and one off its picture is refused, saying what a region is", off_view.copy())
     let ran = try say(mut app, chat.copy(), String("m_7"), String("/mcp computer_run \{\"command\":\"echo hi\"\}"))
     try see(ran.contains("ran: echo hi") and ran.contains("exit code 0"), "a command runs in it", ran.copy())
     let bad_key = try say(mut app, chat.copy(), String("m_8"), String("/mcp computer_key \{\"key\":\"$(reboot)\"\}"))
