@@ -261,6 +261,29 @@ fn command_matches(command: String, pattern: String) -> bool {
     return command == pattern or command.starts_with("{pattern} ") or command.starts_with("{pattern}\t")
 }
 
+// The tool an Always allow keeps allowing, `server.tool`, or "" to offer none. A rule
+// reads `*`, `?` and `[` as a pattern, so a tool whose name has one would be a rule for
+// more than that tool: one named `*` would be every tool on the server.
+pub fn always_for(server: String, tool: String) -> String {
+    let name = "{server}.{tool}"
+    if server.len() == 0 or tool.len() == 0 or wild(name.copy()) { return String() }
+    return name
+}
+
+// Whether a rule reads `name` as a pattern rather than as itself.
+pub fn is_pattern(name: String) -> bool {
+    return wild(name)
+}
+
+@test
+fn always_allow_is_for_one_tool() {
+    assert(always_for(String("github"), String("create_issue")) == String("github.create_issue"))
+    assert(always_for(String("github"), String("*")) == String())
+    assert(always_for(String("github"), String("delete_?")) == String())
+    assert(always_for(String("github"), String("[a-z]*")) == String())
+    assert(always_for(String("github"), String()) == String())
+}
+
 fn tool_matches(tool: String, pattern: String) -> bool {
     if wild(pattern.copy()) { return glob_matches_name_hidden(tool, pattern) }
     if not pattern.contains(".") { return tool.starts_with("{pattern}.") }
