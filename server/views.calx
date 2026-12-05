@@ -10,8 +10,10 @@ import std.bytes
 import std.env.{variable}
 import std.hash.{sha256}
 import std.json.{Json, parse}
+import std.panic.{isolate}
 import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
-import shared.weft.tree.{build, build_prepared, build_seen, prepare, scheme_of, Prepared, BOUND_MOST, bindings as weft_bindings}
+import shared.weft.tree as wtree
+import shared.weft.tree.{scheme_of, Built, Prepared, BOUND_MOST}
 import shared.weft.templates
 import shared.weft.web
 import shared.weft.draw
@@ -20,6 +22,7 @@ import shared.weft.fields as wf
 import shared.weft.map as wmap
 import server.view_host
 import server.pages.{themed}
+import server.panics
 import shared.protocol
 import shared.files.{is_sha}
 
@@ -27,6 +30,41 @@ import shared.files.{is_sha}
 const SOURCE_MOST: usize = 200000
 // The most problems the agent is told at once.
 const TOLD_MOST: usize = 12
+
+// --- Building, kept from taking the instance down ---
+//
+// Building a view only reads its source and what it's given, so a panic in it, a
+// bug in loom's Weft, is caught there and logged (server/panics.calx): the view
+// isn't made, as one that doesn't build isn't, the agent is told BROKE, and the
+// rest of the instance goes on. A live view whose drawing it was stops, saying
+// BROKE_LIVE.
+
+// What the agent is told of a view loom's bug kept from building.
+pub const BROKE: str = "loom hit a bug of its own building this view, so it isn't shown. Your Weft may be fine: try it written another way, or answer in words."
+// Why a live view stopped, when that was its drawing.
+pub const BROKE_LIVE: str = "loom hit a bug of its own drawing it"
+
+fn build(source: String, saved: Json, data: Json) -> Built {
+    return safely(|| wtree.build(source, saved, data))
+}
+
+fn build_seen(source: String, saved: Json, data: Json, filters: Json, sorts: Json) -> Built {
+    return safely(|| wtree.build_seen(source, saved, data, filters, sorts))
+}
+
+fn build_prepared(p: Prepared, elements: Json, data: Json) -> Built {
+    return safely(|| wtree.build_prepared(p, elements, data))
+}
+
+fn safely<F: Fn() -> Built>(f: F) -> Built {
+    return match isolate(f) {
+        ok(b) => b,
+        err(p) => {
+            panics.caught("building a view", p)
+            Built { view: Json.Null, problems: [String(BROKE)], warnings: List<String>(), images: List<String>() }
+        },
+    }
+}
 
 // Whether Weft is on: it is unless the instance's environment has LOOM_WEFT=0
 // (docs/weft.md, "Weft"), and show_view and the rest are offered only then.
@@ -261,13 +299,22 @@ pub fn names_of(view: Json, saved: Json) -> List<String> {
 // The view `had`, with logic, as what its Worker drew (`elements`, what its
 // View() gave) and its `state` make it, checked as any view is; its rev stays.
 pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
-    return drawn_with(prepared(had.copy(), saved), had, elements, state)
+    let p = prepared(had.copy(), saved) else return Made { view: Json.Null, problems: [String(BROKE)], warnings: List<String>() }
+    return drawn_with(p, had, elements, state)
 }
 
 // The view `had`, with logic, ready for what its Worker draws, with the
-// person's `saved` components: its source parsed once, for `drawn_with`.
-pub fn prepared(had: Json, saved: Json) -> Prepared {
-    return prepare(str_at(had, "source") ?? String(), saved)
+// person's `saved` components: its source parsed once, for `drawn_with`. None
+// when a bug of loom's panicked in it, which is logged.
+pub fn prepared(had: Json, saved: Json) -> Prepared? {
+    let source = str_at(had, "source") ?? String()
+    return match isolate(|| wtree.prepare(source, saved)) {
+        ok(p) => some(p),
+        err(p) => {
+            panics.caught("preparing a view's logic", p)
+            none
+        },
+    }
 }
 
 // As `drawn`, with what `prepared` made of its source, which a view's live
@@ -547,9 +594,16 @@ fn in_theme(view: Json, theme: String) -> Json {
 // --- Live data (docs/weft-spec.md, "Live data") ---
 
 // The bindings in a view's source, by name ({table, where, order, limit,
-// fields, write}), or null when it has none.
+// fields, write}), or null when it has none, or when a bug of loom's panicked in
+// reading them, which is logged.
 pub fn bindings(source: String) -> Json {
-    return weft_bindings(source)
+    return match isolate(|| wtree.bindings(source)) {
+        ok(b) => b,
+        err(p) => {
+            panics.caught("reading a view's bindings", p)
+            Json.Null
+        },
+    }
 }
 
 // The shared tables `view` binds, each once.
@@ -2420,4 +2474,16 @@ fn dragging_hears_and_fills_what_was_dragged() {
     assert("{filled}" == #"{"table":"t","set":{"state":"done","note":"moved 7"},"where":{"id":7}}"#, "{filled}")
     let order = reordered([Json.Int(3), Json.Int(5), Json.Int(8)], 2, 0)
     assert("{Json.Array(order)}" == "[8,3,5]")
+}
+
+// A view whose build panics, a bug of loom's, isn't made, and the agent is told so;
+// the next builds as ever.
+@test
+fn a_panic_in_building_a_view_is_a_problem() {
+    let names: List<String> = [String("<view><text>Hi</text></view>")]
+    let past: usize = 3
+    let broke = safely(|| wtree.build(names[past].copy(), Json.Null, Json.Null))
+    assert(broke.view == Json.Null and broke.problems == [String(BROKE)])
+    let fine = build(names[0].copy(), Json.Null, Json.Null)
+    assert(fine.problems.len() == 0, "{fine.problems}")
 }

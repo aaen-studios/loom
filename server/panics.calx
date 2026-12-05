@@ -1,0 +1,66 @@
+module server.panics
+
+// What loom does with a panic, a bug in loom's own code (docs/architecture.md, "A
+// panic"): one in work that can't change anything outside it, such as wording a step
+// or building a view, is caught there with std.panic's `isolate`, logged, and the
+// rest of the instance goes on; one that isn't caught names what the instance was
+// working on, and `loom serve`'s hook says what it means before the program ends.
+import std.panic.{Panic, PanicHook, pop_context, push_context, push_context_values}
+import server.diagnose
+
+/// Logs a panic `isolate` caught while loom was `what` ("wording a step"), as the
+/// runtime writes one it doesn't catch, with its context and its trace.
+pub fn caught(what: str, p: Panic) {
+    eprint("loom: caught a panic while {what}, and went on without it:\n{p}")
+}
+
+/// The number an id of loom's ends in, 1505 for run_1505, for a panic's context,
+/// which holds numbers; -1 for one that doesn't end in a number.
+pub fn number_of(id: String) -> i64 {
+    let k = id.find_last("_") else return -1
+    return i64.parse(id[k + 1..].copy()) ?? -1
+}
+
+/// From here until `pop`, a panic says the instance was handling `what`, as
+/// "while: an app's frame".
+pub fn push(what: str) {
+    push_context(what)
+}
+
+pub fn pop() {
+    pop_context()
+}
+
+/// From here until `pop_run`, a panic names the run and its chat, run_1505 in c_14
+/// as "while: run 1505" and "while: chat 14".
+pub fn push_run(run: String, conversation: String) {
+    push_context_values("chat", [number_of(conversation)])
+    push_context_values("run", [number_of(run)])
+}
+
+pub fn pop_run() {
+    pop_context()
+    pop_context()
+}
+
+/// `loom serve`'s hook for a panic nothing caught (std.panic's `on_panic`). It runs
+/// on a thread of its own once the runtime has written the panic, and says which
+/// loom it was and what the panic does to the runs going, before the program ends
+/// and its service starts it again.
+pub struct Report {
+    pub version: String
+}
+
+impl PanicHook for Report {
+    fn run(own self, p: Panic) {
+        eprintln("loom {self.version}: the instance stops on this panic, on thread {p.thread}. The runs going now are cut short, and say so when it starts again. Report it at {diagnose.ISSUES} with the lines above.")
+    }
+}
+
+@test
+fn numbers_come_from_the_end_of_an_id() {
+    assert(number_of(String("run_1505")) == 1505)
+    assert(number_of(String("c_14")) == 14)
+    assert(number_of(String("u_1/a_2")) == 2)
+    assert(number_of(String("run")) == -1 and number_of(String("run_x")) == -1 and number_of(String()) == -1)
+}
