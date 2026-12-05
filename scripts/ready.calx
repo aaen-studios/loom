@@ -21,6 +21,9 @@
 // install under systemd, the Docker image, computers, the release notes' tag step, and
 // Windows. Run it from the repository's root. It exits with 1 if a step failed, after
 // running all of them.
+//
+// Before the steps it deletes the desktop builds of the repository's other worktrees
+// whose pull request is merged or closed (`calx scripts/builds.calx clean`).
 import std.env.{args}
 import std.fs
 import std.process.{Command, exit, which}
@@ -173,6 +176,10 @@ fn main() ! Error {
         for s in steps { println("would run: {s.name}") }
         return
     }
+    // The desktop builds of other worktrees whose work is done, each several GB, which
+    // would otherwise stay until the disk fills (scripts/builds.calx). It says what it
+    // deletes, and its failing doesn't fail the checks.
+    if let err(e) = Command.new(String("calx")).args(words(["scripts/builds.calx", "clean"])).status() { eprintln("ready: scripts/builds.calx: {e}") }
     // Said first, as the Calx step takes minutes before it gets to them.
     let runtime = if steps.len() > 0 and steps[0].needs == "calx" { no_runtime() } else { none }
     if let why = runtime.copy() { eprintln("ready: the sandbox and computer protocol tests will fail here: {why}") }

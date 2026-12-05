@@ -1,0 +1,343 @@
+// The desktop app's builds in this repository's worktrees (CONTRIBUTING.md, "Several
+// worktrees"): each worktree's desktop/target, and desktop/setup/target where the
+// installer was built. Every worktree builds its own, and keeps it after its work is
+// done unless something deletes it.
+//
+//     calx scripts/builds.calx                     each one: how big, when it was last built, and whether its work is done
+//     calx scripts/builds.calx clean               deletes the builds of the worktrees whose work is done
+//     calx scripts/builds.calx clean --idle DAYS   and of those no one has built in DAYS days
+//     calx scripts/builds.calx clean --dry-run     only says which
+//
+// A worktree's work is done when the newest pull request from its branch is merged or
+// closed, the worktree is still at that pull request's last commit, and nothing in it is
+// changed or new. gh says which pull requests there are, so it needs gh signed in, and
+// without it `clean` deletes nothing. The worktree it runs in keeps its build, and so do
+// the repository's main checkout and a locked worktree. ready.calx runs `clean` first.
+import std.env.{args}
+import std.fs
+import std.fs.{Kind}
+import std.json.{Json, parse}
+import std.path
+import std.process.{Command, exit}
+import std.time.{Timestamp}
+
+/// A worktree as `git worktree list --porcelain` lists it.
+struct Worktree {
+    path: String
+    head: String
+    branch: String    // without refs/heads/, or "" with a detached HEAD
+    main: bool        // the repository's main checkout, which git lists first
+    locked: bool
+}
+
+/// The worktrees in what `git worktree list --porcelain` printed, a bare repository left out.
+fn worktrees(text: String) -> List<Worktree> {
+    var out = List<Worktree>()
+    var first = true
+    var wt = String()
+    var head = String()
+    var branch = String()
+    var locked = false
+    var bare = false
+    for line in text.lines() {
+        if line.starts_with("worktree ") {
+            if wt.len() > 0 and not bare {
+                out.push(Worktree { path: wt.copy(), head: head.copy(), branch: branch.copy(), main: first, locked: locked })
+            }
+            if wt.len() > 0 { first = false }
+            wt = line.trim_prefix("worktree ").copy()
+            head = String()
+            branch = String()
+            locked = false
+            bare = false
+        } else if line.starts_with("HEAD ") {
+            head = line.trim_prefix("HEAD ").copy()
+        } else if line.starts_with("branch ") {
+            branch = line.trim_prefix("branch ").trim_prefix("refs/heads/").copy()
+        } else if line == "locked" or line.starts_with("locked ") {
+            locked = true
+        } else if line == "bare" {
+            bare = true
+        }
+    }
+    if wt.len() > 0 and not bare {
+        out.push(Worktree { path: wt.copy(), head: head.copy(), branch: branch.copy(), main: first, locked: locked })
+    }
+    return out
+}
+
+/// A pull request: its number, `OPEN`, `MERGED` or `CLOSED`, and its last commit.
+struct Pull {
+    number: i64
+    state: String
+    head: String
+}
+
+fn field(v: Json, key: str) -> String {
+    if let s = (v.get(String(key)) ?? Json.Null).as_str() {
+        return s.copy()
+    }
+    return String()
+}
+
+/// The newest pull request from each of this repository's own branches, by branch, from
+/// what `gh pr list --json number,headRefName,headRefOid,state,isCrossRepository` gave.
+fn pulls(listed: Json) -> Map<String, Pull> {
+    var out = Map<String, Pull>()
+    if let Json.Array(items) = listed {
+        for v in items {
+            if (v.get(String("isCrossRepository")) ?? Json.Null).as_bool() ?? true { continue }
+            let number = (v.get(String("number")) ?? Json.Null).as_i64() ?? 0
+            let branch = field(v, "headRefName")
+            if number == 0 or branch.len() == 0 { continue }
+            var newer = true
+            if let p = out.find(branch.copy()) { newer = number > p.number }
+            if newer { out.insert(branch, Pull { number: number, state: field(v, "state"), head: field(v, "headRefOid") }) }
+        }
+    }
+    return out
+}
+
+/// What's become of `w`'s work, as `known`, the newest pull request from each branch,
+/// and `changed`, whether anything in it is changed or new, say: the words `builds.calx`
+/// shows, and whether it's done.
+fn state(w: Worktree, known: Map<String, Pull>, changed: bool) -> (String, bool) {
+    if w.branch.len() == 0 { return (String("detached"), false) }
+    let p = known.find(w.branch.copy()) else return (String("no pull request"), false)
+    let said = "#{p.number} {p.state.to_lower_root()}"
+    if p.state == "OPEN" { return (said, false) }
+    if p.head != w.head { return ("{said}, with commits after it", false) }
+    if changed { return ("{said}, with changes after it", false) }
+    return (said, true)
+}
+
+/// The build folders in the worktree at `root` that are there: each a folder of its own,
+/// not a link to one, with the CACHEDIR.TAG cargo writes in its builds.
+fn builds_in(root: String) -> List<String> {
+    var out = List<String>()
+    for rel in ["desktop/target", "desktop/setup/target"] {
+        let dir = path.join(root.copy(), String(rel))
+        let real_dir = match fs.kind(dir.copy()) {
+            ok(k) => k == some(Kind.Dir),
+            err(_) => false,
+        }
+        if real_dir and fs.is_file(path.join(dir.copy(), String("CACHEDIR.TAG"))) { out.push(dir) }
+    }
+    return out
+}
+
+/// How many bytes the build at `dir` holds, and when its newest file was written, in
+/// milliseconds since 1970. A program cargo puts in a profile's folder, as
+/// target/debug/loom, is a hard link to one in the build, so files there aren't counted
+/// again: std.fs can't yet say which paths are one file (CLX-541).
+fn measure(dir: String) -> (u64, i64) ! Error {
+    var bytes: u64 = 0
+    var newest: i64 = 0
+    for e in try fs.walk(dir.copy()) {
+        match e.kind {
+            Kind.File => {},
+            _ => continue,
+        }
+        let m = match fs.metadata(e.path.copy()) {
+            ok(m) => m,
+            err(_) => continue,
+        }
+        if m.modified.unix_ms > newest { newest = m.modified.unix_ms }
+        if not in_profile(dir.copy(), e.path.copy()) { bytes += m.size }
+    }
+    return (bytes, newest)
+}
+
+/// Whether `file`, which `fs.walk(dir)` found, is right in one of the build's profile
+/// folders, as `debug/loom` or `release/loom.exe` are.
+fn in_profile(dir: String, file: String) -> bool {
+    if file.len() <= dir.len() + 1 { return false }
+    return path.parts(file[dir.len() + 1..].copy()).len() == 2
+}
+
+fn gb(bytes: u64) -> String {
+    let g = f64.nearest(bytes) / 1000000000.0
+    return "{g:.1} GB"
+}
+
+/// How long ago `ms` was, from `now`, in hours or days.
+fn ago(now: i64, ms: i64) -> String {
+    if ms == 0 { return String("never") }
+    let hours = (now - ms) / 3600000
+    if hours < 48 { return "{hours} h ago" }
+    return "{hours / 24} days ago"
+}
+
+/// The output of `program args`, or none if it fails.
+fn read(program: str, given: List<String>) -> String? {
+    return match Command.new(String(program)).args(given).output() {
+        ok(o) => if o.status.success() { some(o.text()) } else { none },
+        err(_) => none,
+    }
+}
+
+fn words(list: List<str>) -> List<String> {
+    var out = List<String>()
+    for w in list { out.push(String(w)) }
+    return out
+}
+
+fn main() ! Error {
+    let a = args()
+    var clean = false
+    var dry = false
+    var idle_days: i64 = -1
+    var k: usize = 0
+    while k < a.len() {
+        if k == 0 and a[k] == "clean" {
+            clean = true
+        } else if clean and a[k] == "--dry-run" {
+            dry = true
+        } else if clean and a[k] == "--idle" and k + 1 < a.len() {
+            idle_days = i64.parse(a[k + 1].copy()) ?? -1
+            if idle_days < 0 {
+                eprintln("builds: --idle takes a number of days")
+                exit(2)
+            }
+            k += 1
+        } else {
+            eprintln("usage: calx scripts/builds.calx [clean [--idle DAYS] [--dry-run]]")
+            exit(2)
+        }
+        k += 1
+    }
+
+    let listed = read("git", words(["worktree", "list", "--porcelain"])) else {
+        eprintln("builds: git can't list the worktrees; run it in the repository")
+        exit(2)
+    }
+    let here = try fs.real_path((read("git", words(["rev-parse", "--show-toplevel"])) ?? String(".")).trim().copy())
+    let all = worktrees(listed)
+    // With one checkout, as most have, there's nothing to say or ask gh.
+    var built = 0
+    for w in all.copy() {
+        if builds_in(w.path.copy()).len() > 0 { built += 1 }
+    }
+    if built == 0 or (clean and built == 1 and builds_in(here.copy()).len() > 0) { return }
+    // Which pull requests there are, from gh, which may be missing or signed out: then
+    // no work counts as done.
+    let prs = read("gh", words(["pr", "list", "--state", "all", "--limit", "200", "--json", "number,headRefName,headRefOid,state,isCrossRepository"]))
+    let known = match prs.copy() {
+        some(t) => match parse(t) {
+            ok(j) => pulls(j),
+            err(_) => Map<String, Pull>(),
+        },
+        none => Map<String, Pull>(),
+    }
+    if prs == none { eprintln("builds: gh can't list the pull requests, so no work counts as done") }
+    let now = unsafe { Timestamp.now() }.unix_ms
+
+    var total: u64 = 0
+    var freed: u64 = 0
+    var count = 0
+    var failed = 0
+    for w in all {
+        let dirs = builds_in(w.path.copy())
+        if dirs.len() == 0 { continue }
+        let real = match fs.real_path(w.path.copy()) {
+            ok(p) => p,
+            err(_) => w.path.copy(),
+        }
+        let this = real == here
+        let kept = this or w.main or w.locked
+        let (first_said, first_done) = if this {
+            (String("this worktree"), false)
+        } else if w.main {
+            (String("the main checkout"), false)
+        } else if w.locked {
+            (String("locked"), false)
+        } else {
+            state(w.copy(), known.copy(), false)
+        }
+        // Whether anything in it is changed or new is asked only once the rest says done.
+        var said = first_said
+        var done = first_done
+        if done {
+            let status = read("git", [String("-C"), w.path.copy(), String("status"), String("--porcelain")]) ?? String("?")
+            if status.trim().len() > 0 {
+                let (s, d) = state(w.copy(), known.copy(), true)
+                said = s
+                done = d
+            }
+        }
+        let name = if w.branch.len() > 0 { w.branch.copy() } else { w.head[0..8].copy() }
+        for dir in dirs {
+            // Walked only to be listed, to be deleted, or for --idle.
+            if clean and not done and (idle_days < 0 or kept) { continue }
+            let (bytes, newest) = match measure(dir.copy()) {
+                ok(m) => m,
+                err(_) => (0u64, 0i64),
+            }
+            total += bytes
+            let stale = idle_days >= 0 and newest > 0 and now - newest > idle_days * 86400000
+            let why = if done { said.copy() } else if stale and not kept { "{said}, built {ago(now, newest)}" } else { String() }
+            if not clean {
+                println("{gb(bytes):>9}  {ago(now, newest):>12}  {name}  {said}  {dir}")
+                continue
+            }
+            if why.len() == 0 { continue }
+            if dry {
+                println("builds: would delete {dir} ({name}, {why}), {gb(bytes)}")
+                freed += bytes
+                count += 1
+                continue
+            }
+            if let err(e) = fs.remove_dir_all(dir.copy()) {
+                eprintln("builds: couldn't delete all of {dir}: {e}")
+                failed += 1
+                continue
+            }
+            println("builds: deleted {dir} ({name}, {why}), {gb(bytes)}")
+            freed += bytes
+            count += 1
+        }
+    }
+    if not clean {
+        println("{gb(total):>9}  in all")
+    } else if count > 0 {
+        println("builds: {if dry { "would delete" } else { "deleted" }} {count}, {gb(freed)}")
+    } else {
+        println("builds: none of the other worktrees' builds is done with")
+    }
+    if failed > 0 { exit(1) }
+}
+
+@test
+fn counts_a_program_in_a_profile_folder_once() {
+    let dir = path.join(String("/wt/desktop"), String("target"))
+    assert(in_profile(dir.copy(), path.join(dir.copy(), String("debug/loom"))))
+    assert(not in_profile(dir.copy(), path.join(dir.copy(), String("debug/build/loom-desktop/0a1b/out/loom"))))
+    assert(not in_profile(dir.copy(), path.join(dir.copy(), String("CACHEDIR.TAG"))))
+}
+
+@test
+fn reads_worktrees() {
+    let listed = String("worktree /src/loom\nHEAD 1111\nbranch refs/heads/main\n\nworktree /wt/a\nHEAD 2222\nbranch refs/heads/fix/a\nlocked\n\nworktree /wt/b\nHEAD 3333\ndetached\n")
+    let all = worktrees(listed)
+    assert(all.len() == 3)
+    assert(all[0].main and all[0].branch == "main" and not all[0].locked)
+    assert(not all[1].main and all[1].branch == "fix/a" and all[1].locked and all[1].head == "2222")
+    assert(all[2].branch == "" and all[2].path == "/wt/b")
+}
+
+@test
+fn done_once_the_newest_pull_request_is_merged_or_closed_at_this_commit() {
+    let listed = parse(String("[\{\"number\": 5, \"headRefName\": \"a\", \"headRefOid\": \"aaa\", \"state\": \"MERGED\", \"isCrossRepository\": false\}, \{\"number\": 9, \"headRefName\": \"b\", \"headRefOid\": \"bbb\", \"state\": \"OPEN\", \"isCrossRepository\": false\}, \{\"number\": 3, \"headRefName\": \"b\", \"headRefOid\": \"bb0\", \"state\": \"CLOSED\", \"isCrossRepository\": false\}, \{\"number\": 7, \"headRefName\": \"c\", \"headRefOid\": \"ccc\", \"state\": \"CLOSED\", \"isCrossRepository\": false\}, \{\"number\": 8, \"headRefName\": \"d\", \"headRefOid\": \"ddd\", \"state\": \"MERGED\", \"isCrossRepository\": true\}]"))!
+    let known = pulls(listed)
+    let wt = |branch: str, head: str| Worktree { path: String("/wt"), head: String(head), branch: String(branch), main: false, locked: false }
+    assert(state(wt("a", "aaa"), known.copy(), false) == (String("#5 merged"), true))
+    assert(state(wt("c", "ccc"), known.copy(), false) == (String("#7 closed"), true))
+    // The newest of a branch's pull requests counts, and it's open.
+    assert(state(wt("b", "bbb"), known.copy(), false) == (String("#9 open"), false))
+    // Work after the pull request, committed or not, isn't done.
+    assert(not state(wt("a", "abc"), known.copy(), false).1)
+    assert(not state(wt("a", "aaa"), known.copy(), true).1)
+    // A fork's pull request from a branch of the same name, no pull request, and no branch.
+    assert(state(wt("d", "ddd"), known.copy(), false) == (String("no pull request"), false))
+    assert(state(wt("", "aaa"), known.copy(), false) == (String("detached"), false))
+}
