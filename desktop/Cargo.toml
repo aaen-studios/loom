@@ -71,9 +71,15 @@ notify-rust = "4.19.0"
 # The update's swap (src/swap.rs), as on a Mac.
 libc = "0.2.191"
 
-# The tray, and panels' web views (src/panel.rs). Not on Linux, where both need GTK's
-# loop, which GPUI doesn't run, and wry's WebKitGTK can't go in a Wayland window: the
-# Linux app has neither yet, and links no GTK or WebKitGTK (src/panel_none.rs).
+# The tray on Linux (src/shell.rs, `sni`): a StatusNotifierItem over D-Bus, which the
+# bar draws, with no GTK. On zbus and async-io, as notify-rust is.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
+
+# The tray, and panels' web views (src/panel.rs). Not on Linux, where tray-icon needs
+# GTK's loop, which GPUI doesn't run, and wry's WebKitGTK can't go in a Wayland window:
+# the Linux app has its own tray, no panels yet, and links no GTK or WebKitGTK
+# (src/panel_none.rs).
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.26.1"
 wry = "0.57.3"
@@ -138,3 +144,7 @@ gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 # GPUI's macOS platform, as 0.3.12 with one change (marked "loom:"): it draws the cursors
 # of a browser's middle-button scrolling, which macOS hasn't got, for GPUI's PanCursor.
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+# GPUI's Linux platform, as 0.3.12 with one change (marked "loom:"): a window can be
+# hidden and shown again, unmapped and mapped on Wayland and X11 (Window::set_hidden),
+# for loom to keep running in the tray with its window closed.
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

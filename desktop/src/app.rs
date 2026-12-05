@@ -1018,6 +1018,10 @@ pub struct Loom {
     sources_shut: Option<(String, Instant)>,
     tray: Option<shell::Tray>,
     hwnd: isize,
+    /// The window, which the tray and another start show and hide on Linux, from the
+    /// window's task (`shell::take_window_change`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    window: AnyWindowHandle,
     /// Where the window was last kept (place.rs), so it's written only when it moves.
     place: Option<crate::place::Place>,
     /// On the welcome screen: the server sign-in instead of Start, and with it the setup
@@ -1838,11 +1842,19 @@ ACTA_KEY=secret:ACTA_KEY",
                         }
                     }
                     loom.tray_actions(cx);
+                    loom.tray_dot();
                     // loom was started again: the person wants this one (single.rs).
                     if crate::single::asked_to_show() {
                         shell::show_window(loom.hwnd, true);
                         crate::perf::once("shown for another start");
                         loom.open_link(cx);
+                    }
+                    // On Linux the window is shown and hidden from its own task.
+                    #[cfg(target_os = "linux")]
+                    if let Some(show) = shell::take_window_change() {
+                        let _ = loom
+                            .window
+                            .update(cx, |_, window, _| shell::set_shown(window, show));
                     }
                     // A link that started this loom.
                     if !loom.links_looked {
@@ -2030,11 +2042,14 @@ ACTA_KEY=secret:ACTA_KEY",
         // Closing the window keeps loom in the tray, so routines and replies go on.
         // Unless the person turned that off, in Settings: then it quits.
         shell::keep_in_tray(prefs.tray);
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |_window, cx| {
             if !shell::keeps_in_tray() {
                 cx.quit();
                 return true;
             }
+            #[cfg(target_os = "linux")]
+            shell::set_shown(_window, false);
+            #[cfg(not(target_os = "linux"))]
             shell::show_window(hwnd, false);
             false
         });
@@ -2085,7 +2100,10 @@ ACTA_KEY=secret:ACTA_KEY",
             None
         };
         if background {
-            // Started at login: straight to the tray.
+            // Started at login: straight to the tray. On Linux before it's ever shown.
+            #[cfg(target_os = "linux")]
+            shell::set_shown(window, false);
+            #[cfg(not(target_os = "linux"))]
             cx.defer(move |_| shell::show_window(hwnd, false));
         }
 
@@ -2382,6 +2400,7 @@ ACTA_KEY=secret:ACTA_KEY",
             sources_shut: None,
             tray,
             hwnd,
+            window: window.window_handle(),
             place,
             notice: None,
             star_room: false,
@@ -23685,6 +23704,15 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             cx.notify();
         }
+    }
+
+    /// The tray's dot on Linux: there while a reply waits on any server and the window is
+    /// closed. Once it's open, the sidebar shows which.
+    fn tray_dot(&self) {
+        let Some(tray) = &self.tray else { return };
+        let waiting =
+            !self.model.unread.is_empty() || self.away.iter().any(|a| !a.model.unread.is_empty());
+        tray.set_waiting(waiting && !shell::window_shown(self.hwnd));
     }
 
     fn tray_actions(&mut self, cx: &mut Context<Self>) {

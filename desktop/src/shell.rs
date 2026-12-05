@@ -3,7 +3,7 @@
 //! instance in the desktop app": "It keeps running").
 
 /// What the person did in the tray.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[derive(Debug, PartialEq)]
 pub enum TrayAction {
     Open,
     Quit,
@@ -12,29 +12,304 @@ pub enum TrayAction {
 }
 
 #[cfg(target_os = "linux")]
-pub use no_tray::Tray;
+pub use sni::Tray;
 #[cfg(not(target_os = "linux"))]
 pub use tray::Tray;
 
-/// Linux has no tray yet: tray-icon draws through GTK, whose loop GPUI doesn't run, so
-/// the Linux app leaves it out, and closing the window quits (`keeps_in_tray`).
+/// The tray on Linux: a StatusNotifierItem over D-Bus (ksni), which the bar draws, as
+/// Omarchy's, KDE's and waybar's do. tray-icon draws through GTK, whose loop GPUI doesn't
+/// run. Its icon is the mark as a symbolic icon, which the bar tints to its own ink, with
+/// a dot while a reply waits and the window is closed (`set_waiting`). A click opens the
+/// window; the menu is the one Windows and the Mac have. It comes up on a thread of its
+/// own, and while no bar has taken it, closing the window quits (`keeps_in_tray`); a
+/// loom started in the background stays hidden, and opening it from the launchers shows it.
 #[cfg(target_os = "linux")]
-mod no_tray {
+mod sni {
     use super::TrayAction;
+    use ksni::blocking::TrayMethods as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
-    pub struct Tray;
+    static ACTIONS: Mutex<Vec<TrayAction>> = Mutex::new(Vec::new());
 
-    impl Tray {
-        pub fn new(_start_at_login: bool) -> Option<Tray> {
-            None
+    /// Whether a bar shows the tray, so the window can be closed into it.
+    pub static UP: AtomicBool = AtomicBool::new(false);
+
+    /// The icons' names, symbolic so a bar tints them: the mark, and the mark with a dot.
+    pub(super) const ICON: &str = "loom-symbolic";
+    pub(super) const ICON_WAITING: &str = "loom-waiting-symbolic";
+
+    /// What the tray shows, which its D-Bus service reads.
+    pub(super) struct Item {
+        pub(super) login: bool,
+        pub(super) waiting: bool,
+        /// Where the icons are, for a bar that looks there rather than in the theme.
+        pub(super) theme_path: String,
+        pub(super) pixmap: Vec<ksni::Icon>,
+        pub(super) pixmap_waiting: Vec<ksni::Icon>,
+    }
+
+    fn act(a: TrayAction) {
+        if let Ok(mut all) = ACTIONS.lock() {
+            all.push(a);
+        }
+        crate::wake::wake();
+    }
+
+    impl ksni::Tray for Item {
+        fn id(&self) -> String {
+            "loom".into()
         }
 
-        pub fn set_login(&self, _on: bool) {}
+        fn title(&self) -> String {
+            "loom".into()
+        }
 
-        pub fn actions(&self) -> Vec<TrayAction> {
-            Vec::new()
+        fn activate(&mut self, _x: i32, _y: i32) {
+            act(TrayAction::Open);
+        }
+
+        fn status(&self) -> ksni::Status {
+            if self.waiting {
+                ksni::Status::NeedsAttention
+            } else {
+                ksni::Status::Active
+            }
+        }
+
+        fn icon_theme_path(&self) -> String {
+            self.theme_path.clone()
+        }
+
+        fn icon_name(&self) -> String {
+            if self.waiting { ICON_WAITING } else { ICON }.into()
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            if self.waiting {
+                self.pixmap_waiting.clone()
+            } else {
+                self.pixmap.clone()
+            }
+        }
+
+        fn attention_icon_name(&self) -> String {
+            ICON_WAITING.into()
+        }
+
+        fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
+            self.pixmap_waiting.clone()
+        }
+
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "loom".into(),
+                ..Default::default()
+            }
+        }
+
+        fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            use ksni::menu::{CheckmarkItem, StandardItem};
+            vec![
+                StandardItem {
+                    label: "Open loom".into(),
+                    activate: Box::new(|_: &mut Item| act(TrayAction::Open)),
+                    ..Default::default()
+                }
+                .into(),
+                ksni::MenuItem::Separator,
+                CheckmarkItem {
+                    label: "Start at login".into(),
+                    checked: self.login,
+                    activate: Box::new(|t: &mut Item| {
+                        t.login = !t.login;
+                        act(TrayAction::StartAtLogin(t.login));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "Check for updates".into(),
+                    activate: Box::new(|_: &mut Item| act(TrayAction::CheckUpdates)),
+                    ..Default::default()
+                }
+                .into(),
+                ksni::MenuItem::Separator,
+                StandardItem {
+                    label: "Quit loom".into(),
+                    activate: Box::new(|_: &mut Item| act(TrayAction::Quit)),
+                    ..Default::default()
+                }
+                .into(),
+            ]
+        }
+
+        fn watcher_online(&self) {
+            UP.store(true, Ordering::Relaxed);
+        }
+
+        fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+            UP.store(false, Ordering::Relaxed);
+            // Kept, for the bar to take it again once it's back.
+            true
         }
     }
+
+    pub struct Tray {
+        handle: Arc<Mutex<Option<ksni::blocking::Handle<Item>>>>,
+        waiting: AtomicBool,
+    }
+
+    impl Tray {
+        pub fn new(start_at_login: bool) -> Option<Tray> {
+            let handle = Arc::new(Mutex::new(None));
+            let slot = handle.clone();
+            // Connecting to D-Bus and the bar takes a moment, off the window's thread.
+            std::thread::spawn(move || {
+                let (theme_path, pixmap, pixmap_waiting) = super::tray_icons();
+                let item = Item {
+                    login: start_at_login,
+                    waiting: false,
+                    theme_path,
+                    pixmap,
+                    pixmap_waiting,
+                };
+                match item.spawn() {
+                    Ok(h) => {
+                        UP.store(true, Ordering::Relaxed);
+                        if let Ok(mut s) = slot.lock() {
+                            *s = Some(h);
+                        }
+                    }
+                    // Started at login or by an update with no tray, the window stays
+                    // hidden all the same: opening loom from the launchers shows it
+                    // (single.rs), and closing it then quits.
+                    Err(e) => eprintln!("loom: no tray, so closing the window quits loom: {e}"),
+                }
+            });
+            Some(Tray {
+                handle,
+                waiting: AtomicBool::new(false),
+            })
+        }
+
+        /// Changes what the tray shows, once it's up; `first` says whether to.
+        fn update(&self, first: impl FnOnce() -> bool, f: impl FnOnce(&mut Item) + Send + 'static) {
+            if let Ok(h) = self.handle.lock() {
+                if let Some(h) = h.as_ref() {
+                    if first() {
+                        h.update(f);
+                    }
+                }
+            }
+        }
+
+        /// Ticks "Start at login" as it is, after Settings changed it.
+        pub fn set_login(&self, on: bool) {
+            self.update(|| true, move |t| t.login = on);
+        }
+
+        /// Shows the dot while a reply waits and the window is closed, telling the bar
+        /// only when that changes.
+        pub fn set_waiting(&self, on: bool) {
+            self.update(
+                || self.waiting.swap(on, Ordering::Relaxed) != on,
+                move |t| t.waiting = on,
+            );
+        }
+
+        /// What happened in the tray since the last look.
+        pub fn actions(&self) -> Vec<TrayAction> {
+            taken()
+        }
+    }
+
+    pub(super) fn taken() -> Vec<TrayAction> {
+        ACTIONS
+            .lock()
+            .map(|mut a| std::mem::take(&mut *a))
+            .unwrap_or_default()
+    }
+}
+
+/// The tray's icons on Linux, written where every bar looks, in the person's own hicolor
+/// theme (`~/.local/share/icons`), each start: the mark and the mark with a dot, 64 px, as
+/// symbolic icons the bar tints. Gives that folder, for a bar that's told where to look,
+/// and the same two drawn in light ink, for a bar that takes pixels and doesn't tint them.
+#[cfg(target_os = "linux")]
+fn tray_icons() -> (String, Vec<ksni::Icon>, Vec<ksni::Icon>) {
+    let mark = include_bytes!("../../design/logo/png/light-64.png");
+    let light = include_bytes!("../../design/logo/png/dark-64.png");
+    let mut theme_path = String::new();
+    if let Some(home) = data_home() {
+        let icons = home.join("icons");
+        let apps = icons.join("hicolor/64x64/apps");
+        let wrote = std::fs::create_dir_all(&apps).and_then(|_| {
+            for (name, png) in [
+                (sni::ICON, Some(mark.to_vec())),
+                (sni::ICON_WAITING, with_dot(mark)),
+            ] {
+                let Some(png) = png else { continue };
+                let file = apps.join(format!("{name}.png"));
+                if std::fs::read(&file).ok().as_deref() != Some(&png[..]) {
+                    std::fs::write(&file, png)?;
+                }
+            }
+            Ok(())
+        });
+        match wrote {
+            Ok(()) => theme_path = icons.to_string_lossy().into_owned(),
+            Err(e) => eprintln!("loom: the tray's icons weren't written: {e}"),
+        }
+    }
+    let pixmap = |png: Option<Vec<u8>>| png.and_then(|p| argb(&p)).into_iter().collect();
+    (
+        theme_path,
+        pixmap(Some(light.to_vec())),
+        pixmap(with_dot(light)),
+    )
+}
+
+/// The mark with the dot the rail shows on an agent with a reply waiting, in its top
+/// right corner, cut clear of the mark around it, in the mark's own ink.
+#[cfg(any(target_os = "linux", test))]
+fn with_dot(png: &[u8]) -> Option<Vec<u8>> {
+    let mut image = image::load_from_memory(png).ok()?.to_rgba8();
+    let ink = *image.pixels().max_by_key(|p| p.0[3])?;
+    let side = image.width() as f32;
+    let (cx, cy) = (side * 0.8, side * 0.2);
+    let (dot, clear) = (side * 0.14, side * 0.2);
+    for (x, y, p) in image.enumerate_pixels_mut() {
+        let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+        if d <= dot + 0.5 {
+            // Smoothed over its last pixel.
+            let a = ((dot + 0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
+            *p = image::Rgba([ink.0[0], ink.0[1], ink.0[2], a]);
+        } else if d <= clear {
+            p.0[3] = 0;
+        }
+    }
+    let mut out = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
+/// A PNG as a StatusNotifierItem's pixels: ARGB, each in network byte order.
+#[cfg(target_os = "linux")]
+fn argb(png: &[u8]) -> Option<ksni::Icon> {
+    let image = image::load_from_memory(png).ok()?.to_rgba8();
+    let (width, height) = (image.width() as i32, image.height() as i32);
+    let data = image
+        .pixels()
+        .flat_map(|p| [p.0[3], p.0[0], p.0[1], p.0[2]])
+        .collect();
+    Some(ksni::Icon {
+        width,
+        height,
+        data,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -130,6 +405,9 @@ mod tray {
         pub fn set_login(&self, on: bool) {
             self.login.set_checked(on);
         }
+
+        /// A dot on the icon is Linux's alone (`sni`).
+        pub fn set_waiting(&self, _on: bool) {}
 
         /// What happened in the tray since the last look.
         pub fn actions(&self) -> Vec<TrayAction> {
@@ -784,10 +1062,13 @@ pub fn keep_in_tray(on: bool) {
     KEEP_IN_TRAY.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Never on Linux, which has no tray yet (`Tray::new`).
+/// On Linux, only while a bar shows the tray (`sni`), which is the way back to the window.
 pub fn keeps_in_tray() -> bool {
-    cfg!(any(windows, target_os = "macos"))
-        && KEEP_IN_TRAY.load(std::sync::atomic::Ordering::Relaxed)
+    #[cfg(target_os = "linux")]
+    let tray = sni::UP.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "linux"))]
+    let tray = true;
+    tray && KEEP_IN_TRAY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Keeps the computer from sleeping, while `on`. Called from the window's thread.
@@ -827,9 +1108,36 @@ pub fn window_shown(hwnd: isize) -> bool {
     crate::mac::window_shown(hwnd)
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
 pub fn window_shown(_hwnd: isize) -> bool {
-    true
+    SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the window is shown on Linux, where it's hidden by unmapping it
+/// (`Window::set_hidden`, which gpui-pre-linux has for loom).
+#[cfg(target_os = "linux")]
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The window shown or hidden from the tray or by another start, waiting for the
+/// window's task to do it (`take_window_change`).
+#[cfg(target_os = "linux")]
+static TO_SHOW: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// What `show_window` last asked for that isn't done yet.
+#[cfg(target_os = "linux")]
+pub fn take_window_change() -> Option<bool> {
+    TO_SHOW.lock().ok()?.take()
+}
+
+/// Hides the window, or shows it again where it was, in front: the window's own on
+/// Linux, from its task or as it's closed.
+#[cfg(target_os = "linux")]
+pub fn set_shown(window: &mut gpui_kit::Window, show: bool) {
+    window.set_hidden(!show);
+    SHOWN.store(show, std::sync::atomic::Ordering::Relaxed);
+    if show {
+        window.activate_window();
+    }
 }
 
 /// Whether the window is minimised to the taskbar or the Dock.
@@ -1318,8 +1626,15 @@ pub fn show_window(hwnd: isize, show: bool) {
     crate::mac::show_window(hwnd, show);
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
-pub fn show_window(_hwnd: isize, _show: bool) {}
+/// Shows or hides the window on Linux from outside it, the tray or another start: the
+/// window's task does it (`take_window_change`, `set_shown`).
+#[cfg(target_os = "linux")]
+pub fn show_window(_hwnd: isize, show: bool) {
+    if let Ok(mut s) = TO_SHOW.lock() {
+        *s = Some(show);
+    }
+    crate::wake::wake();
+}
 
 /// Where the window is now, as Windows keeps it: its normal rectangle and whether
 /// it's maximized, also while it's minimized or hidden in the tray. Hidden since it
@@ -2002,6 +2317,98 @@ mod tests {
             .success()
             .then(|| String::from_utf8_lossy(&own.stdout).into_owned());
         assert_eq!(read, expected);
+    }
+
+    /// The Linux tray's menu is the one Windows and the Mac have, each item doing what
+    /// theirs does, a click on the icon opens the window, and a reply waiting turns its
+    /// icon to the mark with a dot, asking for attention (LOO-744).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_linux_tray_has_the_others_menu() {
+        use super::sni::{Item, ICON, ICON_WAITING};
+        use super::TrayAction;
+        use ksni::Tray as _;
+        let mut item = Item {
+            login: false,
+            waiting: false,
+            theme_path: String::new(),
+            pixmap: Vec::new(),
+            pixmap_waiting: Vec::new(),
+        };
+        let menu = item.menu();
+        let labels: Vec<String> = menu
+            .iter()
+            .map(|m| match m {
+                ksni::MenuItem::Standard(s) => s.label.clone(),
+                ksni::MenuItem::Checkmark(c) => format!("[{}] {}", c.checked, c.label),
+                ksni::MenuItem::Separator => "-".into(),
+                _ => "?".into(),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Open loom",
+                "-",
+                "[false] Start at login",
+                "Check for updates",
+                "-",
+                "Quit loom"
+            ]
+        );
+        let _ = super::sni::taken();
+        for m in &menu {
+            match m {
+                ksni::MenuItem::Standard(s) => (s.activate)(&mut item),
+                ksni::MenuItem::Checkmark(c) => (c.activate)(&mut item),
+                _ => {}
+            }
+        }
+        item.activate(0, 0);
+        assert_eq!(
+            super::sni::taken(),
+            [
+                TrayAction::Open,
+                TrayAction::StartAtLogin(true),
+                TrayAction::CheckUpdates,
+                TrayAction::Quit,
+                TrayAction::Open
+            ]
+        );
+        assert!(item.login);
+        assert_eq!(
+            (item.icon_name(), item.status()),
+            (ICON.to_string(), ksni::Status::Active)
+        );
+        item.waiting = true;
+        assert_eq!(
+            (item.icon_name(), item.status()),
+            (ICON_WAITING.to_string(), ksni::Status::NeedsAttention)
+        );
+        assert_eq!(item.attention_icon_name(), ICON_WAITING);
+    }
+
+    /// The tray's dot sits in the mark's top right corner, in its ink, cut clear of it,
+    /// and leaves the rest of the mark as it was.
+    #[test]
+    fn the_dot_sits_clear_of_the_mark() {
+        let mark = include_bytes!("../../design/logo/png/light-64.png");
+        let dotted = super::with_dot(mark).expect("a PNG");
+        let before = image::load_from_memory(mark).unwrap().to_rgba8();
+        let after = image::load_from_memory(&dotted).unwrap().to_rgba8();
+        assert_eq!(after.dimensions(), (64, 64));
+        let ink = *before.pixels().max_by_key(|p| p.0[3]).unwrap();
+        // The dot's middle, at 80 % across and 20 % down.
+        assert_eq!(*after.get_pixel(51, 12), ink);
+        // The clear ring round it, between 14 % and 20 % of the side.
+        for (x, y) in [(51, 1), (51, 23), (40, 12), (62, 12)] {
+            assert_eq!(after.get_pixel(x, y).0[3], 0, "{x},{y}");
+        }
+        // The mark's baseline, far from it, is as it was.
+        for x in 8..30 {
+            assert_eq!(after.get_pixel(x, 49), before.get_pixel(x, 49), "{x}");
+        }
+        assert!(before.get_pixel(15, 49).0[3] > 200);
     }
 
     // Needs a screen, so CI leaves it out: `cargo test -- --ignored` runs it.

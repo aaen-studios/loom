@@ -7289,6 +7289,13 @@ impl Window {
         self.platform_window.minimize();
     }
 
+    /// loom: hides the window, or shows it again where it was, keeping it and all it holds,
+    /// for an app that keeps running with its window closed. Only on Linux; elsewhere it
+    /// does nothing.
+    pub fn set_hidden(&self, hidden: bool) {
+        self.platform_window.set_hidden(hidden);
+    }
+
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
