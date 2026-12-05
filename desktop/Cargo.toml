@@ -48,6 +48,14 @@ perf = []
 [profile.release]
 lto = "thin"
 
+# Every crate but loom's own, in a debug build and its tests: no debug info, and no
+# incremental compilation, which pays only while a crate is being changed. That halves
+# a worktree's build (CONTRIBUTING.md, "Several worktrees"), and is what CI builds them
+# with already, so its caches stay as they are.
+[profile.dev.package."*"]
+debug = false
+incremental = false
+
 [target."cfg(windows)".dependencies]
 webview2-com = "0.39.1"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Foundation", "Data_Xml_Dom", "Security_Credentials_UI", "UI_Notifications"] }

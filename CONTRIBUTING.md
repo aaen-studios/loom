@@ -25,6 +25,12 @@ cd site && bun install && bun run check  # loom.rip's checks
 
 For the desktop app, CI also runs `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in `desktop/`. The [desktop](desktop/README.md), [server](server/README.md), [tests](tests/README.md) and [scripts](scripts/README.md) READMEs have more.
 
+### Several worktrees
+
+Each git worktree builds the desktop app in its own `desktop/target`. A debug build builds every crate but loom's own without debug info or incremental compilation (`[profile.dev.package."*"]` in `desktop/Cargo.toml`), as CI does, so clippy, the tests and a debug build take about 6 GB in a worktree on Linux, where they took 14. To step into GPUI in a debugger, build with `--config 'profile.dev.package."*".debug=true'`.
+
+`calx scripts/builds.calx` lists every worktree's build: how big it is, when it was last built, and what became of its branch's pull request. `calx scripts/builds.calx clean` deletes the builds of the worktrees whose pull request is merged or closed, and `calx scripts/ready.calx` runs it before its checks, so a worktree's build goes once its work is done. `clean --idle 3` deletes the builds no one has built in three days too, and `--dry-run` says which it would delete. It asks `gh` about the pull requests, and keeps the build of the worktree it runs in, the main checkout's and a locked worktree's.
+
 ## Layout
 
 | Folder | What's in it |

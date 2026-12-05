@@ -14,6 +14,8 @@ cargo run --release
 
 Set `CALX` to use a different `calx` binary.
 
+A debug build has debug info for loom's own crate alone, and builds the rest without incremental compilation, which keeps a worktree's `target` to about 6 GB on Linux. [CONTRIBUTING.md](../CONTRIBUTING.md#several-worktrees) says how to keep GPUI's debug info, and how worktrees' builds are cleared once their work is done.
+
 ### On a Mac
 
 Apple silicon, with Xcode's command line tools. `cargo run --release` works there too, but macOS gives notifications only to an app with a bundle, so to run loom as a release does, make its `loom.app` (and its disk image, if you want it), from the repository's root:
