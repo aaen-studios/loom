@@ -13,7 +13,12 @@
 //! `loom-linux-x86_64.tar.gz` for one run from the tarball. `stage` makes the AppImage
 //! runnable, or unpacks the tarball beside it; the new loom copies itself beside the
 //! old program (the AppImage, `$APPIMAGE`, or the tarball's `loom`), and swaps and
-//! watches as on a Mac.
+//! watches as on a Mac. An AppImage moved since loom started updates the one loom's
+//! launcher entry starts, or the app says why and stays open (`pick_target`). One
+//! moved after the app handed over gets the new loom in its old place, and if the new
+//! loom can't go in at all, the old one starts again, or else the new one from its
+//! update. The swap and the loom it starts take none of the old loom's open files, so
+//! the old AppImage's runtime, and the update's, end with their apps (`outliving`).
 
 use std::io;
 use std::path::Path;
@@ -435,6 +440,105 @@ fn beside(target: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     )
 }
 
+/// Whether the file at `path` is an AppImage of the kind loom's are: type 2, which has
+/// `AI` and 2 at byte 8.
+#[cfg(any(target_os = "linux", test))]
+fn is_appimage(path: &Path) -> bool {
+    let mut head = [0u8; 11];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok()
+        && head[8..] == *b"AI\x02"
+}
+
+/// The program an update puts the new loom in place of: this loom's, `program`, while
+/// it's still where it started from. An AppImage moved or deleted since leaves the one
+/// loom's launcher entry starts, `launcher`, when that's an AppImage; anything else
+/// leaves none, and loom can't update until it's started again from where it is now.
+#[cfg(any(target_os = "linux", test))]
+fn pick_target(
+    program: Option<std::path::PathBuf>,
+    appimage: bool,
+    launcher: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let program = program?;
+    if program.is_file() {
+        return Some(program);
+    }
+    launcher.filter(|l| appimage && l.is_file() && is_appimage(l))
+}
+
+/// Puts a copy of the new loom at `me` in place of the program at `target`, with the
+/// old one kept aside (`beside`), and gives whether there was one. A program moved or
+/// deleted after the old loom handed over leaves its place to the new one, with
+/// nothing to put back. If it can't go in, nothing changed.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn put_in(me: &Path, target: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let (new, aside) = beside(target);
+    let kept = target.exists();
+    // A copy beside the old program, so the swap is two renames on one disk.
+    let put = std::fs::copy(me, &new)
+        .and_then(|_| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| {
+            if kept {
+                swap_in(target, &new, &aside)
+            } else {
+                std::fs::rename(&new, target)
+            }
+        });
+    if put.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    put.map(|()| kept)
+}
+
+/// A command for `program` that outlives this loom: one that gets none of the files
+/// this loom has open past stdin, stdout and stderr. An AppImage's runtime gives its
+/// app a pipe and its mount (fds 3 and 1023), and keeps running, with the mount, while
+/// any process holds them. A swap, and the loom it starts, that took them along kept
+/// the old loom's runtime, and the update's, running as long as the new loom ran.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn outliving(program: &Path) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // Each fd that could be open, for a Linux older than 5.11, which has no
+    // CLOSE_RANGE_CLOEXEC; found before the fork, since the child mayn't ask.
+    // SAFETY: sysconf only reads.
+    let most = match unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } {
+        n if n > 3 => n.min(65_536) as libc::c_int,
+        _ => 1024,
+    };
+    let mut c = std::process::Command::new(program);
+    // SAFETY: the closure only makes system calls, which are async-signal-safe, and
+    // changes nothing but the child's own fds' close-on-exec flag.
+    unsafe {
+        c.pre_exec(move || {
+            #[cfg(target_os = "linux")]
+            {
+                const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+                let first: libc::c_uint = 3;
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    first,
+                    libc::c_uint::MAX,
+                    CLOSE_RANGE_CLOEXEC,
+                ) == 0
+                {
+                    return Ok(());
+                }
+            }
+            for fd in 3..most {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                    libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                }
+            }
+            Ok(())
+        });
+    }
+    c
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -446,15 +550,31 @@ mod linux {
         program(std::env::var_os("APPIMAGE"), std::env::current_exe().ok())
     }
 
-    /// What the core fetches for an update (`platform` in its config).
-    pub fn platform() -> &'static str {
-        platform_of(std::env::var_os("APPIMAGE").is_some_and(|a| !a.is_empty()))
+    fn appimage() -> bool {
+        std::env::var_os("APPIMAGE").is_some_and(|a| !a.is_empty())
     }
 
-    /// Why this loom can't update itself where it is, or none when it can: it has to
-    /// be able to change the folder its program is in.
+    /// What the core fetches for an update (`platform` in its config).
+    pub fn platform() -> &'static str {
+        platform_of(appimage())
+    }
+
+    /// Why this loom can't update itself where it is, or none when it can: its
+    /// program has to be where it started from, or the launcher entry has to start an
+    /// AppImage (`pick_target`), and loom has to be able to change that one's folder.
+    /// The app asks before it quits to update, so a loom moved since it started says
+    /// why and stays open.
     pub fn cant_update() -> Option<&'static str> {
-        let dir = this_program()?.parent()?.to_path_buf();
+        let Some(target) = target() else {
+            return Some("loom was moved or deleted since it started. Start it again from where it is now, then update.");
+        };
+        // A loom the swap started from its update (`start_back`), which the core
+        // removes once a newer one runs.
+        let updates = Path::new(&crate::app::data_dir()).join("update");
+        if target.starts_with(&updates) {
+            return Some("loom is running from its update folder. Download it again from loom.rip into a folder of yours, such as ~/Applications, and start it from there.");
+        }
+        let dir = target.parent()?.to_path_buf();
         let c = std::ffi::CString::new(dir.to_string_lossy().as_bytes()).ok()?;
         // SAFETY: a NUL-terminated path; access only reads.
         if unsafe { libc::access(c.as_ptr(), libc::W_OK) } != 0 {
@@ -504,7 +624,7 @@ mod linux {
     /// Starts the new loom at `staged` to put itself in place of the program at
     /// `target` once this loom has quit.
     pub fn hand_over(staged: &Path, target: &Path, background: bool) -> io::Result<()> {
-        let mut c = Command::new(staged);
+        let mut c = outliving(staged);
         c.arg("--swap")
             .arg(target)
             .arg("--pid")
@@ -516,17 +636,35 @@ mod linux {
         Ok(())
     }
 
-    /// The program this loom replaces: the AppImage it runs from, or this program.
+    /// The program this loom replaces (`pick_target`).
     pub fn target() -> Option<PathBuf> {
-        this_program()
+        pick_target(this_program(), appimage(), crate::shell::launcher_program())
     }
 
     fn start(program: &Path, background: bool) -> io::Result<std::process::Child> {
-        let mut c = Command::new(program);
+        let mut c = outliving(program);
         if background {
             c.arg("--background");
         }
         c.spawn()
+    }
+
+    /// Starts the old loom at `target` again, after the new one couldn't go in; or, if
+    /// that can't start, as when it was moved or deleted, the new one from its update,
+    /// `me`, so the person still gets a loom back.
+    fn start_back(target: &Path, me: &Path, background: bool) {
+        let Err(e) = start(target, background) else {
+            return;
+        };
+        let version = crate::VERSION;
+        log(&format!(
+            "the old loom can't start from {}: {e}, so loom {version} starts from {}",
+            target.display(),
+            me.display()
+        ));
+        if let Err(e) = start(me, background) {
+            log(&format!("loom {version} can't start either: {e}"));
+        }
     }
 
     /// `loom --swap TARGET --pid PID [--background]`, run by the new loom. Gives the
@@ -544,38 +682,52 @@ mod linux {
         }
         let version = crate::VERSION;
         let (new, aside) = beside(&target);
-        // A copy beside the old program, so the swap is two renames on one disk.
-        let copied = std::fs::copy(&me, &new)
-            .and_then(|_| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)));
-        if let Err(e) = copied.and_then(|()| super::swap_in(&target, &new, &aside)) {
+        let kept = match put_in(&me, &target) {
+            Ok(kept) => kept,
+            Err(e) => {
+                log(&format!(
+                    "can't put loom {version} in place of {}: {e}",
+                    target.display()
+                ));
+                start_back(&target, &me, background);
+                return 1;
+            }
+        };
+        if kept {
             log(&format!(
-                "can't put loom {version} in place of {}: {e}",
+                "put loom {version} in place of {}",
                 target.display()
             ));
-            let _ = std::fs::remove_file(&new);
-            let _ = start(&target, background);
-            return 1;
+        } else {
+            log(&format!(
+                "the old loom was gone from {}, so loom {version} went there",
+                target.display()
+            ));
         }
-        log(&format!(
-            "put loom {version} in place of {}",
-            target.display()
-        ));
         let failed = match start(&target, background) {
             Err(e) => Some(format!("didn't start: {e}")),
             Ok(child) => watch(child),
         };
         let Some(why) = failed else {
-            if let Err(e) = std::fs::remove_file(&aside) {
-                log(&format!("the old loom stays at {}: {e}", aside.display()));
+            if kept {
+                if let Err(e) = std::fs::remove_file(&aside) {
+                    log(&format!("the old loom stays at {}: {e}", aside.display()));
+                }
             }
             log(&format!("loom {version} started"));
             return 0;
         };
-        log(&format!("loom {version} {why}, so the old loom goes back"));
         let data = crate::app::data_dir();
         if let Err(e) = super::keep_failed(Path::new(&data), version, &why) {
             log(&format!("can't keep that loom {version} didn't start: {e}"));
         }
+        if !kept {
+            log(&format!(
+                "loom {version} {why}, and there's no old loom to go back"
+            ));
+            return 1;
+        }
+        log(&format!("loom {version} {why}, so the old loom goes back"));
         match super::put_back(&target, &new, &aside) {
             Ok(()) => {
                 let _ = std::fs::remove_file(&new);
@@ -632,6 +784,116 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.6.1");
         assert!(!aside.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that starts as a type 2 AppImage does, after its ELF header's first bytes.
+    fn fake_appimage(at: &Path) {
+        std::fs::write(at, b"\x7fELF\x02\x01\x01\x00AI\x02\x00rest").unwrap();
+    }
+
+    /// An update goes in place of the program loom started from while it's there. A
+    /// moved AppImage leaves the one the launcher entry starts, if that's an AppImage,
+    /// and otherwise nothing, so the app says why rather than quitting (GH #616).
+    #[test]
+    fn picks_what_an_update_replaces() {
+        let dir = std::env::temp_dir().join(format!("loom-target-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let moved = dir.join("Downloads/loom-linux-x86_64.AppImage");
+        let launcher = dir.join("loom.AppImage");
+        let other = dir.join("other");
+        fake_appimage(&launcher);
+        std::fs::write(&other, "#!/bin/sh\n").unwrap();
+        assert!(super::is_appimage(&launcher));
+        assert!(!super::is_appimage(&other));
+        assert!(!super::is_appimage(&moved));
+        // Where it started from.
+        assert_eq!(
+            super::pick_target(Some(launcher.clone()), true, Some(other.clone())),
+            Some(launcher.clone())
+        );
+        // Moved since: the launcher entry's AppImage, and nothing else.
+        assert_eq!(
+            super::pick_target(Some(moved.clone()), true, Some(launcher.clone())),
+            Some(launcher.clone())
+        );
+        assert_eq!(
+            super::pick_target(Some(moved.clone()), true, Some(other.clone())),
+            None
+        );
+        assert_eq!(super::pick_target(Some(moved.clone()), true, None), None);
+        // The tarball's program has no launcher entry of loom's.
+        assert_eq!(
+            super::pick_target(Some(moved.clone()), false, Some(launcher.clone())),
+            None
+        );
+        assert_eq!(super::pick_target(None, true, Some(launcher)), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The new loom goes in the old one's place, which is kept aside; or, with the old
+    /// one gone, where it was, with nothing aside. One that can't go in changes nothing.
+    #[test]
+    #[cfg(unix)]
+    fn puts_the_new_loom_in_place_even_when_the_old_one_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("loom-put-in-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("update")).unwrap();
+        let me = dir.join("update/loom-linux-x86_64.AppImage");
+        let target = dir.join("loom.AppImage");
+        let (new, aside) = super::beside(&target);
+        std::fs::write(&me, "0.7.1").unwrap();
+        std::fs::write(&target, "0.7.0").unwrap();
+        assert!(super::put_in(&me, &target).unwrap());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.7.1");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "0.7.0");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert!(!new.exists());
+        std::fs::remove_file(&target).unwrap();
+        std::fs::remove_file(&aside).unwrap();
+        assert!(!super::put_in(&me, &target).unwrap());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.7.1");
+        assert!(!aside.exists());
+        assert!(!new.exists());
+        // Its folder gone too: nothing is left behind, and the update is still there.
+        let nowhere = dir.join("gone/loom.AppImage");
+        assert!(super::put_in(&me, &nowhere).is_err());
+        assert!(!dir.join("gone").exists());
+        assert_eq!(std::fs::read_to_string(&me).unwrap(), "0.7.1");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A loom started to outlive this one gets none of the files this one has open past
+    /// stdin, stdout and stderr, as an AppImage runtime's pipe and mount (GH #616); a
+    /// plain command gets them all.
+    #[test]
+    #[cfg(unix)]
+    fn starts_a_loom_without_this_ones_files() {
+        const HELD: libc::c_int = 917;
+        let mut ends = [0 as libc::c_int; 2];
+        // SAFETY: a pipe for this test, its read end put at HELD without close-on-exec,
+        // as a runtime hands its app one; all closed at the end.
+        unsafe {
+            assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
+            assert_eq!(libc::dup2(ends[0], HELD), HELD);
+        }
+        let check = format!("if [ -e /dev/fd/{HELD} ]; then echo held; else echo gone; fi");
+        let said = |mut c: std::process::Command| {
+            let out = c.arg("-c").arg(&check).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let plain = said(std::process::Command::new("/bin/sh"));
+        let outliving = said(super::outliving(Path::new("/bin/sh")));
+        // SAFETY: the fds this test opened.
+        unsafe {
+            libc::close(HELD);
+            libc::close(ends[0]);
+            libc::close(ends[1]);
+        }
+        assert_eq!(plain, "held");
+        assert_eq!(outliving, "gone");
     }
 
     fn bundle(at: &Path, version: &str) {
