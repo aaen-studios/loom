@@ -1,0 +1,110 @@
+module tests.protocol.panics
+
+// A panic in one run's work fails only that piece (docs/architecture.md, "A panic"):
+// with `--test-panic`, a step titled with its words panics while it's worded, as one
+// that cut a rune apart did (#621). The step keeps its title, its run goes on, a run
+// going at the same time in another chat finishes, and the instance takes the next
+// turn as ever, all on the same connection, so it never restarted.
+//
+//     calx tests/protocol/panics.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, check}
+
+const TRAP: str = "Trip over"
+
+fn agent(app: mut Session, id: str, chat_id: str, name: str) -> String ! Error {
+    let made = try app.cmd(id, "agent.create", Obj.new().s("name", String(name)).s("acp_agent", String("fake")).s("instructions", String("")).b("code_mode", false).done())
+    let agent_id = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd(chat_id, "conversation.create", Obj.new().s("agent", agent_id).done())
+    return str_at(at(c, "value"), "conversation") ?? String()
+}
+
+fn send(app: Session, conversation: String, cid: str, text: String) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+}
+
+// The runs that start in `chats`, until each has finished: how each chat's run
+// ended, the first step it started, and the chats whose runs were going then.
+struct Seen {
+    status: Map<String, String>    // chat → how its run ended
+    steps: Map<String, Json>    // chat → its first tool.started
+    going: Map<String, List<String>>    // chat → the chats with a run going as that step started
+}
+
+fn watch(app: mut Session, chats: List<String>) -> Seen ! Error {
+    var seen = Seen { status: Map<String, String>(), steps: Map<String, Json>(), going: Map<String, List<String>>() }
+    var runs = Map<String, String>()    // run → chat
+    while seen.status.len() < chats.len() {
+        let f = try app.until("event", "", 60000)
+        let kind = str_at(f.copy(), "kind") ?? String()
+        let id = str_at(f.copy(), "run") ?? String()
+        if kind == "run.started" {
+            let chat = str_at(f.copy(), "conversation") ?? String()
+            if chats.contains(chat.copy()) { runs.insert(id, chat) }
+        } else if kind == "tool.started" {
+            if let chat = runs.find(id) {
+                if not seen.steps.contains(chat.copy()) {
+                    var going = List<String>()
+                    for (_, c) in runs {
+                        if not seen.status.contains(c.copy()) { going.push(c.copy()) }
+                    }
+                    seen.steps.insert(chat.copy(), f.copy())
+                    seen.going.insert(chat.copy(), going)
+                }
+            }
+        } else if kind == "run.finished" {
+            if let chat = runs.find(id) { seen.status.insert(chat.copy(), str_at(f, "status") ?? String()) }
+        }
+    }
+    return seen
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let tripping = try agent(mut app, "a_1", "a_1c", "Juniper")
+    let napping = try agent(mut app, "a_2", "a_2c", "Rowan")
+
+    // Rowan's turn naps while Juniper's step panics, and ends after it.
+    try send(app, napping.copy(), "m_1", String("/nap 3000\nRowan's still here."))
+    try send(app, tripping.copy(), "m_2", "/use Bash \{\"command\":\"ls\",\"description\":\"{TRAP} this step\"\}\nJuniper's still here.")
+    let seen = try watch(mut app, [tripping.copy(), napping.copy()])
+    let step = step_in(seen, tripping.copy())
+    try check(str_at(step.copy(), "doing") == some("{TRAP} this step") and str_at(step.copy(), "did") == some("{TRAP} this step") and str_at(step, "icon") == some(String("tool")), "a step whose wording panics keeps its title")
+    try check(status_in(seen, tripping.copy()) == "done", "and its run goes on to the end")
+    var going = false
+    if let g = seen.going.find(tripping.copy()) { going = g.contains(napping.copy()) }
+    try check(going and status_in(seen, napping.copy()) == "done", "a run going in another chat as it panicked finishes")
+
+    // The instance takes the next turn as ever, its steps worded.
+    try send(app, tripping.copy(), "m_3", [String(#"/use Bash {"command":"ls","description":"List the notes"}"#), String("Done.")].join("\n"))
+    let again = try watch(mut app, [tripping.copy()])
+    try check(str_at(step_in(again, tripping.copy()), "doing") == some(String("Listing the notes")), "and the next step is worded, on the same connection")
+    try check(status_in(again, tripping) == "done", "and its run finishes")
+}
+
+fn step_in(seen: Seen, chat: String) -> Json {
+    if let s = seen.steps.find(chat) { return s.copy() }
+    return Json.Null
+}
+
+fn status_in(seen: Seen, chat: String) -> String {
+    if let s = seen.status.find(chat) { return s.copy() }
+    return String()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start_with([String("--test-panic"), String(TRAP)])
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\npanics: all good")
+}

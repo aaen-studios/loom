@@ -11,9 +11,15 @@ module server.steps
 // what it's about to do, or else from the call's title when that says what it
 // does, or a template for the tool. No model is asked, so they cost nothing
 // and keep nothing waiting.
+//
+// Wording a step only reads, so a panic in it, a bug in loom's wording such as
+// one that cut a rune apart (#621), is caught there and logged, and the step keeps
+// the title its program gave it (server/panics.calx).
 import std.json.{Json}
+import std.panic.{isolate}
 import shared.obj.{Obj, at, str_at}
 import shared.text.{capitalized}
+import server.panics
 
 pub struct Words {
     pub doing: String
@@ -76,6 +82,23 @@ const TEMPLATES: str = "run_code:Run a script|search_tools:Look for a tool|loom_
 // just before it ("" for none), `title` its title, `name` the tool's name (""
 // for none), `kind` its kind (`read`, `execute`…), and `input` its arguments.
 pub fn words(said: String, title: String, name: String, kind: String, input: Json) -> Words {
+    return words_or_trap(said, title, name, kind, input, String())
+}
+
+// As `words`, where a title with `trap` in it panics while it's worded, as a bug in
+// the wording would: loom's tests give it (`--test-panic`), and "" never panics.
+pub fn words_or_trap(said: String, title: String, name: String, kind: String, input: Json, trap: String) -> Words {
+    return match isolate(|| wording(said, title, name, kind, input, trap)) {
+        ok(w) => w,
+        err(p) => {
+            panics.caught("wording a step", p)
+            Words { doing: title.copy(), did: title.copy(), said: false, icon: String("tool") }
+        },
+    }
+}
+
+fn wording(said: String, title: String, name: String, kind: String, input: Json, trap: String) -> Words {
+    if trap.len() > 0 and title.contains(trap) { panic("a test's panic, wording the step \"{title}\"") }
     var out = worded(said, title.copy(), name.copy(), kind.copy(), input)
     out.icon = icon_of(title, name, kind)
     return out
@@ -725,4 +748,14 @@ fn a_line_may_start_with_any_letter() {
     assert(s.doing.len() > 0)
     let t = words(String(), String("Åpne Bolig-appen"), String(), String("other"), Json.Null)
     assert(t.doing.len() > 0)
+}
+
+// A panic while a step is worded leaves the step its title, and the next is worded
+// as ever.
+@test
+fn a_panic_in_the_wording_leaves_the_title() {
+    let caught = words_or_trap(String(), String("Count the boom socks"), String("Bash"), String("execute"), Json.Null, String("boom"))
+    assert(caught.doing == "Count the boom socks" and caught.did == "Count the boom socks" and not caught.said and caught.icon == "tool")
+    let fine = words_or_trap(String(), String("Count the socks"), String("Bash"), String("execute"), Json.Null, String("boom"))
+    assert(fine.doing == "Counting the socks" and fine.icon == "command")
 }

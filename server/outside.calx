@@ -23,12 +23,14 @@ import std.csv
 import std.http.{Header, Request, Response, get, request}
 import std.json.{Json, parse}
 import std.math.{pow}
+import std.panic.{isolate}
 import std.thread.{Task}
 import std.text.utf8.{decode_lossy}
 import std.time.{TimeZone, Timestamp}
 import std.url.{Url, encode}
 import shared.obj.{Obj, at, str_at}
 import server.links.{lookable, why_not_looked_up}
+import server.panics
 import server.vault
 import shared.weft.draw
 
@@ -299,7 +301,16 @@ impl Task for Worker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            w.done.send(read(job))
+            // A read that panics, a bug of loom's, fails as one the service refused
+            // does, and the next is read (server/panics.calx).
+            let done = match isolate(|| read(job)) {
+                ok(d) => d,
+                err(p) => {
+                    panics.caught("reading a view's data from outside", p)
+                    Done { key: job.key.copy(), rows: List<Json>(), place: Place { name: String(), lat: 0.0, lon: 0.0, zone: String() }, error: String("loom hit a bug of its own reading it") }
+                },
+            }
+            w.done.send(done)
         }
     }
 }

@@ -4,13 +4,16 @@ module server.files
 // the data folder's files/ under its SHA-256, and belongs to everyone who
 // uploaded it. Thumbnails of PNG and JPEG images are made on a thread of their
 // own, since decoding a photo takes long enough to hold up the loop, and are
-// written beside the file as <sha256>.thumb.
+// written beside the file as <sha256>.thumb. A picture whose decoding panics, a
+// bug, gets no thumbnail, and the next is made (server/panics.calx).
 import std.bytes
 import std.fs
 import std.http.server.{content_type}
 import std.image.{Color, Filter, Image, Kind, decode_ico, encode_ico}
 import std.net.{Waker as LoopWaker}
+import std.panic.{isolate}
 import std.thread.{Task}
+import server.panics
 
 /// The longest side of a thumbnail, in pixels.
 pub const THUMB: usize = 512
@@ -31,11 +34,19 @@ impl Task for Worker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            match make_thumb(job.src.copy(), job.dst.copy()) {
-                ok => {},
-                err(e) => eprintln("loom: the thumbnail of {job.src}: {e}"),
+            match isolate(|| thumb_made(job)) {
+                ok(why) => if why.len() > 0 { eprintln("loom: the thumbnail of {job.src}: {why}") },
+                err(p) => panics.caught("making a thumbnail", p),
             }
         }
+    }
+}
+
+// Makes `job`'s thumbnail, and says why it couldn't, or "".
+fn thumb_made(job: Thumb) -> String {
+    return match make_thumb(job.src.copy(), job.dst.copy()) {
+        ok => String(),
+        err(e) => "{e}",
     }
 }
 
@@ -145,7 +156,14 @@ impl Task for PictureWorker {
     fn run(own self) {
         var w = self
         while let job = w.jobs.wait() {
-            w.done.send(picture_made(job))
+            let made = match isolate(|| picture_made(job.copy())) {
+                ok(m) => m,
+                err(p) => {
+                    panics.caught("making a picture's thumbnail", p)
+                    Pictured { user: job.user.copy(), message: job.message.copy(), named: job.named.copy(), path: job.path.copy(), key: job.key.copy(), side: job.side, view: job.view, thumb: List<u8>(), mime: String(), error: String("loom hit a bug of its own reading it"), rgba: job.rgba, w: 0, h: 0 }
+                },
+            }
+            w.done.send(made)
             w.wake.wake()
         }
     }

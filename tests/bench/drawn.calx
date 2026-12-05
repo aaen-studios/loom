@@ -74,7 +74,7 @@ fn time_drawn(name: str, times: i64, once: bool, draw: Fn(i64) -> Json) ! Error 
     let had = Obj.new().s("id", String("v")).i("rev", 0).s("source", String(SOURCE)).b("logic", true).done()
     let first = views.drawn(had.copy(), draw(0), Json.Null, Json.Null)
     if first.problems.len() > 0 { fail "{name} doesn't build: {first.problems}" }
-    let kept = views.prepared(had.copy(), Json.Null)
+    let kept = views.prepared(had.copy(), Json.Null) else fail "{name}: loom panicked preparing it"
     // What making its elements costs the bench, which isn't counted.
     let making = best(times, |n| { _ = draw(n) })
     if once {
