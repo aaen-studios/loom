@@ -125,6 +125,7 @@ import server.fence
 import server.stage
 import server.tokenfile
 import server.update
+import server.updater
 import server.watches
 import server.whatsnew
 import server.star
@@ -169,7 +170,8 @@ pub struct Config {
 
 // An update of the instance's own program (server/update.calx), while one is
 // under way: its `state` is downloading, waiting (for nothing to run),
-// restarting, failed or latest; "" for none.
+// restarting, failed or latest; "" for none. In a container, where its updater swaps its
+// container (server/updater.calx), `step` says which of updater.STEPS it's at.
 struct Updating {
     state: String
     version: String    // the release it's for
@@ -179,11 +181,28 @@ struct Updating {
     by: String    // who asked, or "" for the instance itself
     sha: String    // the staged program's SHA-256
     since: i64    // when it began stopping runs, with now
+    step: String    // in a container: backup, pull, wait, switch, check, or done once it answers as the new release; "" elsewhere
+    from: String    // in a container, the release it ran before
+    ask: String    // the id of what it asked its updater
+    asked: i64    // when it asked, or started the step it's at
+    backup: String    // the file the backup before it went to
+    busy: String    // what runs, while it waits for that to end
+    back: bool    // its updater went back to the release before
+    release: Json    // the release's notes, as What's new has them, or null
 }
 
 fn no_update() -> Updating {
-    return Updating { state: String(), version: String(), why: String(), now: false, auto: false, by: String(), sha: String(), since: 0 }
+    return Updating { state: String(), version: String(), why: String(), now: false, auto: false, by: String(), sha: String(), since: 0, step: String(), from: String(), ask: String(), asked: 0, backup: String(), busy: String(), back: false, release: Json.Null }
 }
+
+// How long the instance waits for its updater to say how a step went, before it gives up:
+// pulling or building the image, or the new release answering after the switch.
+const CONTAINER_STEP_MS: i64 = 3600000
+const CONTAINER_CHECK_MS: i64 = 900000
+// When the instance looks for the newest release by itself, for loom_status: two minutes
+// after it starts, then twice a day.
+const LOOK_FIRST_MS: i64 = 120000
+const LOOK_EVERY_MS: i64 = 43200000
 
 // How long an update stopping runs for `now` waits for them to end, before
 // the restart cuts them short.
@@ -1150,6 +1169,11 @@ pub struct Instance {
     notes: List<whatsnew.Release>    // every release's notes, for What's new: those it carries, and its own when it had to read them
     notes_back: Receiver<whatsnew.Release>
     updating: Updating
+    backup_back: Receiver<updater.Backed>    // the backup made before an update in a container (server/updater.calx)
+    next_container_look: i64    // when it next reads how its updater stands, while an update in a container is under way
+    newest: String    // the newest release, as it last looked, or "" before it has
+    next_look: i64    // when it next looks for the newest release, for loom_status and the apps
+    newest_asked: bool    // a look is on its way, and the next answer from the update thread is its
     next_update_check: i64    // when it next looks for a release by itself, with self-updates on; 0 with them off
     last_busy: i64    // when something last ran, or came from an app
     restart_stops: List<String>    // runs stopped for a restart, which the restart finishes
@@ -4366,7 +4390,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), computer_asks: Map<String, Json>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -4412,16 +4436,37 @@ impl Instance {
         }
         // An update the last program swapped in before it restarted: whether the
         // program running now is the one it put there. One it made by itself is
-        // told to the owner once (`told_update`).
+        // told to the owner once (`told_update`). In a container the updater checks
+        // the new one answers, and may go back to the one before, so what was kept
+        // stays until the updater has said (`container_tick`).
         if let text = try i.store.meta("updated") {
-            try i.store.delete_meta("updated")
-            if let ok(u) = parse(text) {
-                let worked = update.running_sha() == (str_at(u.copy(), "sha") ?? String())
-                let updated_to = str_at(u.copy(), "to") ?? String()
-                println(if worked { "loom: updated to {updated_to}" } else { "loom: the update to {updated_to} didn't take: this is {i.version}" })
-                if bool_at(u.copy(), "auto") == some(true) {
-                    i.told_update = Obj.new().b("worked", worked).s("to", updated_to).s("from", str_at(u, "from") ?? String()).done()
-                    i.told_update_at = now() + UPDATE_TELL_MS
+            let u = match parse(text) {
+                ok(j) => j,
+                err(_) => Json.Null,
+            }
+            if bool_at(u.copy(), "container") == some(true) {
+                var c = no_update()
+                c.state = String("restarting")
+                c.step = String("check")
+                c.version = str_at(u.copy(), "to") ?? String()
+                c.from = str_at(u.copy(), "from") ?? String()
+                c.ask = str_at(u.copy(), "id") ?? String()
+                c.backup = str_at(u.copy(), "backup") ?? String()
+                c.auto = bool_at(u.copy(), "auto") == some(true)
+                c.by = str_at(u.copy(), "by") ?? String()
+                c.release = at(u, "release")
+                c.asked = now()
+                i.updating = c
+            } else {
+                try i.store.delete_meta("updated")
+                if u != Json.Null {
+                    let worked = update.running_sha() == (str_at(u.copy(), "sha") ?? String())
+                    let updated_to = str_at(u.copy(), "to") ?? String()
+                    println(if worked { "loom: updated to {updated_to}" } else { "loom: the update to {updated_to} didn't take: this is {i.version}" })
+                    if bool_at(u.copy(), "auto") == some(true) {
+                        i.told_update = Obj.new().b("worked", worked).s("to", updated_to).s("from", str_at(u, "from") ?? String()).done()
+                        i.told_update_at = now() + UPDATE_TELL_MS
+                    }
                 }
             }
         }
@@ -4430,8 +4475,14 @@ impl Instance {
         try i.share_all_options()
         // Servers that may be one of the catalog's by their shape are tried, to tell.
         try i.try_shaped()
-        // With self-updates on, it looks a minute after it starts, then every half hour.
-        if try i.store.meta("auto_update") == some(String("on")) and update.refusal(i.host) == none {
+        // In a container, the folder it shares with its updater is its own, made before the
+        // updater looks for it, which only writes in it.
+        if i.host == update.Host.Docker {
+            if let err(e) = updater.prepare(i.data.copy()) { eprintln("loom: the folder it shares with its updater couldn't be made: {e}") }
+        }
+        // With self-updates on, it looks a minute after it starts, then every half hour. In
+        // a container, each look first sees whether its updater is there.
+        if try i.store.meta("auto_update") == some(String("on")) and i.host != update.Host.App {
             i.next_update_check = now() + i.minute_ms
         }
         // Phones that were on stay on.
@@ -5945,6 +5996,7 @@ impl Instance {
             while let back = i.computers.done.next() { i.computer_back(back) }
             if now() >= i.computers.next_sweep { i.sweep_computers() }
             while let back = i.update_back.next() { i.update_came(back) }
+            while let backed = i.backup_back.next() { i.backup_came(backed) }
             while let back = i.space_back.next() { i.space_came(back) }
             i.space_tick()
             while let back = i.counts_back.next() { i.counts_came(back) }
@@ -13771,6 +13823,12 @@ impl Instance {
         if u.why.len() > 0 { o = o.s("why", u.why.copy()) }
         if u.now { o = o.b("now", true) }
         if u.auto { o = o.b("auto", true) }
+        // In a container: the step it's at, and each step as the apps list them.
+        if u.step.len() > 0 {
+            o = o.b("container", true).s("step", u.step.copy()).s("from", u.from.copy()).j("steps", updater.steps_json(u.step.copy(), u.state == "failed", u.backup.copy(), u.busy.copy()))
+            if u.back { o = o.b("back", true) }
+        }
+        if u.release != Json.Null { o = o.j("release", u.release.copy()) }
         return o.done()
     }
 
@@ -13791,6 +13849,13 @@ impl Instance {
     // Why this instance can't update itself, or none when it can: one in Docker or
     // the desktop app, or one whose program sits where it can't write.
     fn update_refused(i: Instance) -> String? {
+        // In a container, its updater beside it swaps its container, once it's there and
+        // can: its heartbeat says why it can't.
+        if i.host == update.Host.Docker {
+            let beat = updater.heartbeat(i.data.copy())
+            if not updater.present(beat.copy(), now()) { return update.refusal(i.host) }
+            return str_at(beat, "why")
+        }
         if let why = update.refusal(i.host) { return some(why) }
         return match update.writable(i.exe.copy()) {
             ok => none,
@@ -13920,10 +13985,28 @@ impl Instance {
     }
 
     // Asks the update thread to look for a newer release, and stage it.
+    // In a container it only finds the newest release's version: its updater pulls the image.
     fn look_for_update(i: mut Instance, auto: bool, by: String, now_too: bool) {
-        i.updating = Updating { state: String("downloading"), version: String(), why: String(), now: now_too, auto: auto, by: by.copy(), sha: String(), since: 0 }
-        i.update_to.send(update.Job { source: i.release.copy(), current: i.version.copy(), exe: i.exe.copy(), auto: auto, images: i.space_job(0, true), sandboxes: i.boxes != none })
+        var u = no_update()
+        u.state = String("downloading")
+        u.now = now_too
+        u.auto = auto
+        u.by = by.copy()
+        i.updating = u
+        i.update_to.send(update.Job { source: i.release.copy(), current: i.version.copy(), exe: i.exe.copy(), auto: auto, images: i.space_job(0, true), sandboxes: i.boxes != none, look_only: i.host == update.Host.Docker })
         if not auto { i.tell_update() }
+    }
+
+    // Once in a while, while no update is under way: which release is the newest, for
+    // loom_status. The next answer from the update thread is this one's (`newest_asked`), as
+    // the thread answers in order and nothing else waits on it.
+    fn look_tick(i: mut Instance) {
+        let t = now()
+        if t < i.next_look or i.newest_asked or i.updating.state == "downloading" { return }
+        i.next_look = t + LOOK_EVERY_MS
+        if i.host == update.Host.App { return }
+        i.newest_asked = true
+        i.update_to.send(update.Job { source: i.release.copy(), current: i.version.copy(), exe: i.exe.copy(), auto: true, images: none, sandboxes: false, look_only: true })
     }
 
     // instance.update, and instance.updates.
@@ -13945,6 +14028,12 @@ impl Instance {
             }
             let why = i.update_refused()
             var o = Obj.new().s("version", i.version.copy()).b("auto", try i.store.meta("auto_update") == some(String("on"))).b("may", may).b("owner", role == "owner").b("can", why == none).maybe("why", why)
+            // In a container: whether its updater is there, and with none, what to add.
+            if i.host == update.Host.Docker {
+                let there = updater.present(updater.heartbeat(i.data.copy()), now())
+                o = o.b("container", true).b("updater", there)
+                if not there { o = o.s("add_updater", updater.snippet()) }
+            }
             if may { o = o.j("update", i.update_json()) }
             return Answer.Value(o.done())
         }
@@ -13970,8 +14059,26 @@ impl Instance {
 
     // What the update thread found.
     fn update_came(i: mut Instance, back: update.Back) {
-        if i.updating.state != "downloading" { return }
+        // Whatever it found says which release is the newest.
+        let found = match back.copy() {
+            update.Back.Latest(v, _) => v,
+            update.Back.Staged(v, _, _) => v,
+            update.Back.Newer(v, _, _) => v,
+            update.Back.Failed(_, _, _) => String(),
+        }
+        if found.len() > 0 { i.newest = found }
+        if i.newest_asked {
+            i.newest_asked = false
+            return
+        }
+        // In a container, once it has a release to go to, the steps take it on from there.
+        if i.updating.state != "downloading" or i.updating.step.len() > 0 { return }
         match back {
+            update.Back.Newer(version, m, _) => {
+                if i.host != update.Host.Docker { return }
+                i.container_start(version, m)
+                return
+            },
             update.Back.Latest(version, _) => {
                 if i.updating.auto {
                     i.updating = no_update()
@@ -14052,7 +14159,7 @@ impl Instance {
 
     // Whether an update is stopping what runs, so nothing new starts.
     fn holding(i: Instance) -> bool {
-        return i.updating.state == "waiting" and i.updating.now
+        return (i.updating.state == "waiting" and i.updating.now) or i.updating.step == "switch"
     }
 
     // Once a loop: looks for a release by itself when it's time, and restarts into a
@@ -14069,8 +14176,11 @@ impl Instance {
         if i.next_update_check > 0 and t >= i.next_update_check {
             i.next_update_check = t + 30 * i.minute_ms
             let state = i.updating.state.copy()
-            if state.len() == 0 or state == "latest" or state == "failed" { i.look_for_update(true, String(), false) }
+            // In a container, only while its updater is there to do it.
+            if (state.len() == 0 or state == "latest" or state == "failed") and (i.host != update.Host.Docker or i.update_refused() == none) { i.look_for_update(true, String(), false) }
         }
+        i.look_tick()
+        if i.updating.step.len() > 0 { i.container_tick() }
         if i.updating.state != "waiting" { return }
         if i.updating.now {
             // Each run is stopped as the stop button does, and the restart finishes it.
@@ -14087,13 +14197,216 @@ impl Instance {
             }
             if i.other_busy() { return }
             if i.runs.len() > 0 and t - i.updating.since < UPDATE_STOP_MS { return }
-            i.restart_now()
+            i.go_in()
             return
         }
         if i.update_busy() { return }
         // By itself, it waits for a few quiet minutes, so it doesn't restart under someone.
         if i.updating.auto and t - i.last_busy < 5 * i.minute_ms { return }
-        i.restart_now()
+        i.go_in()
+    }
+
+    // Nothing runs: the new release goes in, the program swapped here, or in a container
+    // by its updater.
+    fn go_in(i: mut Instance) {
+        if i.updating.step.len() > 0 {
+            i.container_switch()
+        } else {
+            i.restart_now()
+        }
+    }
+
+    // --- Updating in a container (docs/updates.md, "In a container"; server/updater.calx) ---
+
+    // A newer release is out: the steps start, with a backup on a thread of its own.
+    fn container_start(i: mut Instance, version: String, m: Json) {
+        let t = now()
+        i.updating.version = version.copy()
+        i.updating.from = i.version.copy()
+        i.updating.step = String("backup")
+        i.updating.asked = t
+        i.updating.ask = "{t}"
+        i.updating.release = whatsnew.json_of(whatsnew.of_manifest(m))
+        println("loom: {version} is out, and the instance backs itself up before its updater gets it")
+        if let err(e) = updater.prepare(i.data.copy()) {
+            i.container_failed("loom couldn't make the folder it shares with its updater: {e}")
+            return
+        }
+        updater.back_up(i.data.copy(), i.version.copy(), i.backup_back.sender(), i.waker)
+        i.tell_update()
+    }
+
+    // The backup is made: the updater is asked for the new release's image.
+    fn backup_came(i: mut Instance, b: updater.Backed) {
+        if i.updating.step != "backup" or i.updating.state == "failed" { return }
+        if b.why.len() > 0 {
+            i.container_failed("The backup before the update didn't work, so nothing was changed: {b.why}")
+            return
+        }
+        println("loom: backed up to {b.path}")
+        i.updating.backup = b.path[(b.path.find_last("/") ?? 0) + 1..].copy()
+        i.updating.step = String("pull")
+        i.updating.asked = now()
+        match updater.put_ask(i.data.copy(), updater.Ask { id: i.updating.ask.copy(), step: String("pull"), to: i.updating.version.copy(), from: i.updating.from.copy() }) {
+            ok => i.tell_update(),
+            err(e) => i.container_failed("loom couldn't ask its updater: {e}"),
+        }
+    }
+
+    // A step didn't work: the update stops, saying why, and nothing more changes.
+    fn container_failed(i: mut Instance, why: String) {
+        eprintln("loom: the update didn't work: {why}")
+        i.updating.state = String("failed")
+        i.updating.why = why.copy()
+        i.updating.busy = String()
+        if i.restart_stops.len() > 0 {
+            i.restart_stops = List<String>()
+            // Runs stopped for it, which the switch would have finished, finish now.
+            match i.finish_cut_runs() {
+                ok => {},
+                err(e) => eprintln("loom: finishing stopped runs: {e}"),
+            }
+        }
+        i.tell_update()
+        if i.updating.auto { i.self_update_failed(i.updating.version.copy(), why) }
+    }
+
+    // Nothing runs: what the new loom needs to know is kept, and the updater is asked to
+    // swap the container, which stops this one.
+    fn container_switch(i: mut Instance) {
+        let u = i.updating.copy()
+        let kept = Obj.new().b("container", true).s("id", u.ask.copy()).s("from", u.from.copy()).s("to", u.version.copy()).b("auto", u.auto).s("by", u.by.copy()).s("backup", u.backup.copy()).j("release", u.release.copy()).done()
+        if let err(e) = i.store.set_meta("updated", "{kept}") {
+            i.container_failed("loom couldn't keep what it needs after the switch: {e}")
+            return
+        }
+        if let err(e) = updater.put_ask(i.data.copy(), updater.Ask { id: u.ask.copy(), step: String("switch"), to: u.version.copy(), from: u.from.copy() }) {
+            if let err(e2) = i.store.delete_meta("updated") { eprintln("loom: {e2}") }
+            i.container_failed("loom couldn't ask its updater: {e}")
+            return
+        }
+        println("loom: its updater switches the instance to {u.version}")
+        i.updating.state = String("restarting")
+        i.updating.step = String("switch")
+        i.updating.asked = now()
+        i.updating.busy = String()
+        i.tell_update()
+    }
+
+    // Who's replying, for the wait: "Pip is replying".
+    fn busy_words(i: Instance) -> String {
+        var names = List<String>()
+        for (_, r) in i.runs {
+            let n = i.agent_name(r.user.copy(), r.agent.copy())
+            if n.len() > 0 and not names.contains(n.copy()) { names.push(n) }
+        }
+        if names.len() == 0 { return String() }
+        if names.len() == 1 { return "{names[0]} is replying" }
+        if names.len() == 2 { return "{names[0]} and {names[1]} are replying" }
+        return "{names[0]} and {names.len() - 1} others are replying"
+    }
+
+    // Once a loop, at most once a second, while an update in a container is under way:
+    // what the updater says of the step it was asked for, and what runs while it waits.
+    fn container_tick(i: mut Instance) {
+        let t = now()
+        if t < i.next_container_look { return }
+        i.next_container_look = t + 1000
+        let step = i.updating.step.copy()
+        if i.updating.state == "failed" or step == "done" or step == "backup" { return }
+        if step == "wait" {
+            let busy = i.busy_words()
+            if busy != i.updating.busy {
+                i.updating.busy = busy
+                i.tell_update()
+            }
+            return
+        }
+        let version = i.updating.version.copy()
+        let said = match updater.state_of(i.data.copy()) {
+            some(s) => if s.id == i.updating.ask { some(s) } else { none },
+            none => none,
+        }
+        let there = updater.present(updater.heartbeat(i.data.copy()), t)
+        if step == "pull" {
+            if let s = said {
+                if s.step == "pulled" {
+                    println("loom: {version}'s image is here, and goes in once nothing runs")
+                    i.updating.state = String("waiting")
+                    i.updating.step = String("wait")
+                    i.updating.asked = t
+                    if i.updating.now { i.updating.since = t }
+                    i.updating.busy = i.busy_words()
+                    i.tell_update()
+                    return
+                }
+                if s.step == "failed" {
+                    i.container_failed(s.error.copy())
+                    return
+                }
+            }
+            if not there {
+                i.container_failed("loom's updater stopped answering while it got {version}'s image")
+            } else if t - i.updating.asked > CONTAINER_STEP_MS {
+                i.container_failed("loom's updater didn't get {version}'s image within an hour")
+            }
+            return
+        }
+        if step == "switch" {
+            // Still the loom before: the updater stops it once it swaps the container.
+            var why = String()
+            if let s = said {
+                if s.step == "failed" { why = s.error.copy() }
+            }
+            if why.len() == 0 and not there and t - i.updating.asked > updater.FRESH_MS { why = String("loom's updater stopped answering, so it didn't switch") }
+            if why.len() > 0 {
+                if let err(e) = i.store.delete_meta("updated") { eprintln("loom: {e}") }
+                i.container_failed(why)
+            }
+            return
+        }
+        // check: started again, and the updater checks this one answers as the new release.
+        if let s = said {
+            if s.step == "done" {
+                i.container_done()
+                return
+            }
+            if s.step == "back" or s.step == "failed" {
+                if let err(e) = i.store.delete_meta("updated") { eprintln("loom: {e}") }
+                if s.step == "back" {
+                    i.updating.back = true
+                    let why = "Went back to {i.updating.from}: {s.error}"
+                    i.container_failed(why)
+                } else {
+                    i.container_failed(s.error.copy())
+                }
+                return
+            }
+        }
+        if t - i.updating.asked > CONTAINER_CHECK_MS {
+            // The updater never said: this loom's version tells how it went.
+            if i.version == version {
+                i.container_done()
+            } else {
+                if let err(e) = i.store.delete_meta("updated") { eprintln("loom: {e}") }
+                let why = "loom's updater didn't say how the switch to {version} went, and {i.version} runs"
+                i.container_failed(why)
+            }
+        }
+    }
+
+    // The new release answers: the update is done, and one the instance made by itself is
+    // told to the owner.
+    fn container_done(i: mut Instance) {
+        if let err(e) = i.store.delete_meta("updated") { eprintln("loom: {e}") }
+        println("loom: updated to {i.updating.version}, which answers")
+        if i.updating.auto {
+            i.told_update = Obj.new().b("worked", true).s("to", i.updating.version.copy()).s("from", i.updating.from.copy()).done()
+            i.told_update_at = now() + UPDATE_TELL_MS
+        }
+        i.updating.state = String("latest")
+        i.updating.step = String("done")
+        i.tell_update()
     }
 
     // Swaps the staged program in and stops the loop, for main to start it.
@@ -22557,7 +22870,17 @@ impl Instance {
             update.Host.Hand => "a program started by hand",
         }
         let (place, _) = i.where_now(g.user.copy())
-        var out = Obj.new().j("server", Obj.new().s("version", i.version.copy()).s("platform", installer.platform()).s("build", update.kind()).s("runs_in", String(runs_in)).s("where", place).done())
+        var server = Obj.new().s("version", i.version.copy()).s("platform", installer.platform()).s("build", update.kind()).s("runs_in", String(runs_in)).s("where", place)
+        // Whether it's behind, once it has looked: the newest release, and what to do.
+        if i.newest.len() > 0 {
+            let behind = newer(i.newest.copy(), i.version.copy())
+            server = server.s("newest", i.newest.copy()).b("behind", behind)
+            if behind { server = server.s("update", match i.update_refused() {
+                some(why) => why,
+                none => String("Your person's owner or an admin updates it from the update icon beside the gear in the app's sidebar, or Settings → This server."),
+            }) }
+        }
+        var out = Obj.new().j("server", server.done())
         // The brains with a newer version in the ACP Registry, so the agent can tell its person.
         var behind = List<Json>()
         for b in try i.brains_behind() {

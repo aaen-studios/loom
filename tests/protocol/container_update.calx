@@ -1,0 +1,294 @@
+module tests.protocol.container_update
+
+// An instance in a container updating with its updater beside it (docs/updates.md, "In a
+// container"; server/updater.calx). The runtime is a fake `docker` (tests/fake_docker),
+// first on the updater's PATH, which keeps what it's asked and says when loom's container
+// would be made again; the test then starts the loom it stands for, as the runtime would,
+// on the same port and data. The releases are copies of the built loom with their version
+// changed, and a manifest signed with the test's key (--test-release).
+//
+// Without the updater the instance says it can't, and what to add. With it, an update
+// backs up the data folder, has the updater pull the release's image, waits for nothing
+// to run, has it switch, and the new loom finds that its updater saw it answer. Then an
+// update whose new release doesn't answer goes back to the one before, which says so.
+//
+//     calx tests/protocol/container_update.calx
+import std.bytes
+import std.crypto.{Ed25519Key}
+import std.env
+import std.fs
+import std.http.server.{Server}
+import std.json.{Json}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{Task, sleep}
+import shared.obj.{Obj, at, bool_at, str_at}
+import server.update
+import server.updater as asking
+import shared.client.{Session, json_of}
+import tests.kit.{Instance, calx, check, patched, write_program}
+
+struct Serving {
+    server: Server
+    dir: String
+}
+
+impl Task for Serving {
+    fn run(own self) {
+        var s = self
+        s.server.serve(s.dir.copy())
+    }
+}
+
+fn sh(program: String, args: List<String>) -> String ! Error {
+    let out = try Command.new(program.copy()).args(args.copy()).output()
+    if not out.status.success() { fail "{program} {args.join(" ")}: {out.error_text()}" }
+    return out.text()
+}
+
+fn version_of(exe: String) -> String ! Error {
+    let said = try sh(exe, [String("version"), String("--json")])
+    return str_at(json_of(said.to_bytes()), "version") ?? String()
+}
+
+// The manifest of release `version`, signed with `key`. In a container only its version
+// and notes are read: the image comes from the registry.
+fn release(dir: String, version: String, key: Ed25519Key) ! Error {
+    let manifest = "{Obj.new().s("version", version.copy()).i("at", 1795000000).s("notes", "loom {version}\n\nSigned on the Mac.\n\n## Fixes\n\n- **A fix.** It works.").j("files", Obj.new().done()).done()}"
+    try fs.write_text("{dir}/manifest.json", manifest.copy())
+    try fs.write_text("{dir}/manifest.json.sig", bytes.base64(key.sign(manifest.to_bytes())))
+}
+
+// Reads instance.update frames until one at `step` (or with `state`), and gives it.
+fn until_step(app: mut Session, step: str, state: str, wait_ms: u32) -> Json ! Error {
+    loop {
+        let f = try app.until("instance.update", "", wait_ms)
+        let s = str_at(f.copy(), "step") ?? String()
+        let st = str_at(f.copy(), "state") ?? String()
+        if s == step and (state.len() == 0 or st == state) { return f }
+        if st == "failed" and state != "failed" { fail "the update failed: {f}" }
+    }
+}
+
+// loom serving `data` on `port`, as the runtime would start its container: in a
+// container, with the test's releases.
+fn serve(exe: String, data: String, port: u16, manifest: String, public: String) -> Command {
+    return Command.new(exe).args([String("serve"), String("--data"), data.copy(), String("--port"), "{port}", String("--allow-root"), String("--test-fast-hashes"), String("--test-minute-ms"), String("200"), String("--test-release"), manifest.copy(), public.copy()]).env(String("LOOM_SERVICE"), String("docker")).env_remove(String("INVOCATION_ID"))
+}
+
+// Starts it, once the port is free, and waits until it serves.
+fn start(cmd: Command) -> Child ! Error {
+    for _ in 0..40 {
+        var child = try cmd.copy().own_group().ends_with_this().stdout(Stdio.Pipe).spawn()
+        if child.wait_for_line(String("loom: serving"), 120000) != none { return child }
+        child.kill_tree()
+        _ = child.wait()
+        unsafe { sleep(250000000) }
+    }
+    fail "loom didn't start"
+}
+
+// Waits until the fake runtime has been asked to make loom's container again `n` times,
+// and gives the image it was to be made from: a release's version, or "old".
+fn wait_up(dir: String, n: usize) -> String ! Error {
+    for _ in 0..600 {
+        let text = match fs.read_text("{dir}/up.log") {
+            ok(t) => t ?? String(),
+            err(_) => String(),
+        }
+        let lines = text.trim().split("\n")
+        var made = List<String>()
+        for l in lines {
+            if l.len() > 0 { made.push(l.copy()) }
+        }
+        if made.len() >= n { return made[n - 1].copy() }
+        unsafe { sleep(100000000) }
+    }
+    fail "the updater didn't make loom's container again"
+}
+
+fn run(root: String, running: mut List<Child>) ! Error {
+    let exe_name = if env.os() == "windows" { "loom.exe" } else { "loom" }
+    let bin = "{root}/bin"
+    let rel = "{root}/rel"
+    let fake = "{root}/fake"
+    try fs.make_dir_all(bin.copy())
+    try fs.make_dir_all(rel.copy())
+    try fs.make_dir_all("{fake}/proj")
+    try fs.write_text("{fake}/proj/compose.yaml", String("services:\n  loom:\n    image: ghcr.io/aaen-studios/loom\n"))
+    let exe = "{bin}/{exe_name}"
+    println("building loom and the fake runtime…")
+    _ = try sh(calx(), [String("build"), String("server/main.calx"), String("-o"), exe.copy()])
+    let docker_dir = "{root}/docker"
+    try fs.make_dir_all(docker_dir.copy())
+    _ = try sh(calx(), [String("build"), String("tests/fake_docker/main.calx"), String("-o"), "{docker_dir}/docker"])
+
+    // The releases: this one, and two newer ones, each as long as it.
+    let v1 = try version_of(exe.copy())
+    let lead = v1[..1].copy()
+    if lead != "0" and lead != "1" and lead != "2" and lead != "3" and lead != "4" { fail "this test makes newer versions from one that starts with 0 to 4, not {v1}" }
+    let v2 = "5{v1[1..]}"
+    let v3 = "6{v1[1..]}"
+    let p2 = "{bin}/loom-5"
+    try write_program(p2.copy(), try patched(try fs.read(exe.copy()), v1.copy(), v2.copy()))
+
+    var http = try Server.listen(0)
+    http.log = false
+    let base = http.url()[..http.url().len() - 1].copy()
+    _ = unsafe { Thread.spawn(Serving { server: http, dir: root.copy() }) }
+    let key = Ed25519Key.generate()
+    let public = bytes.hex(key.public_key().bytes())
+    let manifest = "{base}/rel/manifest.json"
+    try release(rel.copy(), v2.copy(), key)
+
+    // The instance, in a container.
+    let agent = try fs.absolute(String("tests/fake_agent/main.calx"))
+    let data = "{root}/data"
+    try fs.make_dir_all(data.copy())
+    _ = try sh(exe.copy(), [String("acp"), String("add"), String("fake"), calx(), agent, String("--data"), data.copy(), String("--test-fast-hashes")])
+    let i = try Instance.launch(data.copy(), serve(exe.copy(), data.copy(), 0, manifest.copy(), public.copy()))
+    let b = i.base.copy()
+    let port = u16.parse(b[(b.find_last(":") ?? 0) + 1..].copy()) ?? 0
+    running.push(i.server)
+    var at_loom: usize = 0
+    try check(fs.is_dir("{data}/updater"), "the instance makes the folder it shares with its updater")
+
+    // --- Without the updater ---
+    var app = try Session.connect(b.copy(), i.token.copy(), 0)
+    let alone = at(try app.cmd("c_1", "instance.updates", Obj.new().done()), "value")
+    try check(bool_at(alone.copy(), "container") == some(true) and bool_at(alone.copy(), "updater") == some(false) and bool_at(alone.copy(), "can") == some(false), "without its updater, instance.updates says it's in a container and can't update itself")
+    try check((str_at(alone.copy(), "add_updater") ?? String()).contains("command: updater --service loom") and (str_at(alone, "why") ?? String()).contains("Add loom's updater"), "and says what to add, and why")
+    let refused = try app.cmd("c_2", "instance.update", Obj.new().done())
+    try check(str_at(at(refused, "error"), "code") == some(String("not_here")), "instance.update is refused not_here")
+
+    // --- The updater beside it ---
+    let path = "{docker_dir}:{env.variable(String("PATH")) ?? String()}"
+    let updater = try Command.new(exe.copy()).args([String("updater"), String("--service"), String("loom"), String("--data"), data.copy(), String("--check"), "http://{b}", String("--wait"), String("20")]).env(String("PATH"), path).env(String("FAKE_DOCKER_DIR"), fake.copy()).env_remove(String("HOSTNAME")).own_group().ends_with_this().stdout(Stdio.Pipe).spawn()
+    let heard = updater.wait_for_line(String("loom: the updater for loom"), 60000)
+    running.push(updater)
+    try check(heard != none, "loom updater starts beside it")
+    var can = false
+    for _ in 0..100 {
+        let v = at(try app.cmd("c_3", "instance.updates", Obj.new().done()), "value")
+        if bool_at(v.copy(), "can") == some(true) and bool_at(v, "updater") == some(true) {
+            can = true
+            break
+        }
+        unsafe { sleep(100000000) }
+    }
+    try check(can, "once its heartbeat is there, the instance can update itself")
+    let beat = (try fs.read_text("{data}/updater/here.json") ?? String())
+    try check(beat.contains(#""runtime":"docker""#), "the heartbeat says the runtime it found")
+
+    // --- An update: backup, image, wait, switch, check ---
+    let asked = try app.cmd("c_4", "instance.update", Obj.new().done())
+    try check(str_at(at(asked, "value"), "state") == some(String("downloading")), "instance.update starts looking for the release")
+    let backing = try until_step(mut app, "backup", "", 30000)
+    try check(str_at(backing.copy(), "version") == some(v2.copy()) and bool_at(backing.copy(), "container") == some(true) and str_at(at(backing, "release"), "intro") == some(String("Signed on the Mac.")), "it backs up first, for the release it found, with that release's notes")
+    let pulling = try until_step(mut app, "pull", "", 60000)
+    let steps = "{at(pulling, "steps")}"
+    try check(steps.contains(#""step":"backup","state":"done","detail":"loom-"#) and steps.contains(#""step":"pull","state":"now""#), "then the backup is done, named, and the updater gets the image")
+    let kept = try fs.list("{data}/updater/backups")
+    try check(kept.len() == 1 and kept[0].ends_with(".tar.zst"), "the backup is kept beside it, in updater/backups")
+    _ = try until_step(mut app, "wait", "waiting", 60000)
+    try check(true, "with the image pulled, it waits until nothing runs")
+    _ = try until_step(mut app, "switch", "restarting", 60000)
+    try check(true, "nothing runs, so the updater switches it")
+    let made = try wait_up(fake.copy(), 1)
+    try check(made == v2, "the updater named the release's image as the one compose starts, and made the container again")
+    let calls = try fs.read_text("{fake}/calls.log") ?? String()
+    try check(calls.contains("pull ghcr.io/aaen-studios/loom:{v2}") and calls.contains("tag ghcr.io/aaen-studios/loom:{v2} ghcr.io/aaen-studios/loom:latest") and calls.contains("compose -p home --project-directory {fake}/proj -f {fake}/proj/compose.yaml up -d --no-deps --pull never loom"), "it pulled the release by its version, and made only loom's service again, with its project's compose file")
+    // The runtime stops the old container and starts the new one.
+    app.close()
+    running[at_loom].kill_tree()
+
+    running.push(try start(serve(p2.copy(), data.copy(), port, manifest.copy(), public.copy())))
+    at_loom = running.len() - 1
+    var app2 = try Session.connect(b.copy(), i.token.copy(), 0)
+    var done = false
+    for _ in 0..300 {
+        let v = at(try app2.cmd("c_5", "instance.updates", Obj.new().done()), "value")
+        let u = at(v.copy(), "update")
+        if str_at(v, "version") == some(v2.copy()) and str_at(u.copy(), "step") == some(String("done")) and str_at(u, "state") == some(String("latest")) {
+            done = true
+            break
+        }
+        unsafe { sleep(100000000) }
+    }
+    try check(done, "the new loom runs, and once its updater saw it answer, its update is done")
+    let state = try fs.read_text("{data}/updater/state.json") ?? String()
+    try check(state.contains(#""step":"done""#), "the updater said so in state.json")
+
+    // --- A release that doesn't answer goes back ---
+    try release(rel.copy(), v3.copy(), key)
+    _ = try app2.cmd("c_6", "instance.update", Obj.new().done())
+    _ = try until_step(mut app2, "switch", "restarting", 120000)
+    let tried = try wait_up(fake.copy(), 2)
+    try check(tried == v3, "the next release is switched to")
+    // The new container never answers: the old one is gone, and nothing serves.
+    app2.close()
+    running[at_loom].kill_tree()
+
+    let again = try wait_up(fake.copy(), 3)
+    try check(again == "old", "it didn't answer in time, so the updater made it again from the image it ran before")
+    let calls2 = try fs.read_text("{fake}/calls.log") ?? String()
+    try check(calls2.contains("tag sha256:old ghcr.io/aaen-studios/loom:{v2}") and calls2.contains("up -d --no-deps --no-build --pull never loom"), "named as it was, and as its release")
+    running.push(try start(serve(p2.copy(), data.copy(), port, manifest.copy(), public.copy())))
+    at_loom = running.len() - 1
+    var app3 = try Session.connect(b.copy(), i.token.copy(), 0)
+    var back = Json.Null
+    for _ in 0..300 {
+        let u = at(at(try app3.cmd("c_7", "instance.updates", Obj.new().done()), "value"), "update")
+        if str_at(u.copy(), "state") == some(String("failed")) {
+            back = u
+            break
+        }
+        unsafe { sleep(100000000) }
+    }
+    try check(bool_at(back.copy(), "back") == some(true) and (str_at(back.copy(), "why") ?? String()) == "Went back to {v2}: {v3} didn't answer within 20 seconds", "the loom before runs again, and says it went back, and why")
+    try check("{at(back, "steps")}".contains(#""step":"check","state":"failed""#), "with the check as the step that failed")
+    let info = at(try app3.cmd("c_8", "instance.updates", Obj.new().done()), "value")
+    try check(str_at(info, "version") == some(v2.copy()), "and it's the release before that runs")
+    app3.close()
+    // An ask that didn't come from loom, to switch to an older release: refused, and
+    // nothing is made again.
+    let before = try fs.read_text("{fake}/calls.log") ?? String()
+    try asking.put_ask(data.copy(), asking.Ask { id: String("forged"), step: String("switch"), to: v1.copy(), from: v2.copy() })
+    var forged = String()
+    for _ in 0..300 {
+        if let s = asking.state_of(data.copy()) {
+            if s.id == "forged" and s.step == "failed" {
+                forged = s.error.copy()
+                break
+            }
+        }
+        unsafe { sleep(100000000) }
+    }
+    try check(forged == "loom runs {v2}, which {v1} isn't newer than", "a switch to an older release is refused")
+    let after = try fs.read_text("{fake}/calls.log") ?? String()
+    try check(not after[before.len()..].contains(" up "), "and loom's container isn't made again")
+}
+
+fn main() ! Error {
+    if env.os() == "windows" or update.host(false) == update.Host.Docker {
+        println("container updates: skipped, on Windows or in a container")
+        exit(0)
+    }
+    let root = try fs.temp_dir()
+    var running = List<Child>()
+    let failed = match run(root.copy(), mut running) {
+        ok => String(),
+        err(e) => "{e}",
+    }
+    for c in running { c.kill_tree() }
+    unsafe { sleep(500000000) }
+    match fs.remove_dir_all(root) {
+        ok => {},
+        err(_) => {},
+    }
+    if failed.len() > 0 {
+        eprintln("\n{failed}")
+        exit(1)
+    }
+    println("\ncontainer updates: all good")
+    exit(0)
+}

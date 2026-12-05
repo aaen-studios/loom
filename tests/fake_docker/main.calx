@@ -1,0 +1,67 @@
+module tests.fake_docker.main
+
+// A stand-in for the `docker` command and its compose plugin, for testing loom's updater
+// (server/updater.calx) without a runtime. It keeps what it's asked in FAKE_DOCKER_DIR:
+// each call's words, a line in calls.log; the image loom's service would start, in
+// current (`tag` names it, as the updater does before it makes the container again);
+// and each `compose … up`, a line in up.log with that image, which the test answers by
+// starting the loom it stands for. Its answers are as Docker's are, for one compose
+// project, `home`, with one service, `loom`, made from ghcr.io/aaen-studios/loom.
+//
+//     docker compose -p home --project-directory DIR -f DIR/compose.yaml up -d --no-deps loom
+import std.env
+import std.fs
+import std.process.{exit}
+import shared.obj.{Obj}
+
+fn main() ! Error {
+    let args = env.args()
+    let dir = env.variable(String("FAKE_DOCKER_DIR")) else {
+        eprintln("fake docker: FAKE_DOCKER_DIR isn't set")
+        exit(2)
+    }
+    try fs.append_text("{dir}/calls.log", "{args.join(" ")}\n")
+    if args.len() == 0 { exit(2) }
+    let proj = "{dir}/proj"
+    if args[0] == "version" {
+        println(#"[{"Name":"Engine","Version":"27.5.1"}]"#)
+        return
+    }
+    if args[0] == "ps" {
+        println("c0ffee")
+        return
+    }
+    if args[0] == "inspect" {
+        let labels = Obj.new().s("com.docker.compose.project", String("home")).s("com.docker.compose.service", String("loom")).s("com.docker.compose.project.working_dir", proj.copy()).s("com.docker.compose.project.config_files", "{proj}/compose.yaml").done()
+        let c = Obj.new().s("Id", String("c0ffee")).s("Image", String("sha256:old")).j("Config", Obj.new().s("Image", String("ghcr.io/aaen-studios/loom")).j("Labels", labels).done()).done()
+        println("[{c}]")
+        return
+    }
+    if args[0] == "pull" {
+        if (env.variable(String("FAKE_DOCKER_PULL")) ?? String()) == "fail" {
+            eprintln("Error response from daemon: manifest unknown")
+            exit(1)
+        }
+        return
+    }
+    if args[0] == "tag" and args.len() == 3 {
+        // The updater names the release as the image compose starts, or the one before again.
+        let colon = args[1].find_last(":") ?? 0
+        let image = if args[1].starts_with("sha256:") { String("old") } else { args[1][colon + 1..].copy() }
+        try fs.write_text("{dir}/current", image)
+        return
+    }
+    if args[0] == "compose" {
+        if args.contains(String("config")) {
+            println(#"{"name":"home","services":{"loom":{"image":"ghcr.io/aaen-studios/loom"}}}"#)
+            return
+        }
+        if args.contains(String("up")) {
+            let current = try fs.read_text("{dir}/current") ?? String("old")
+            try fs.append_text("{dir}/up.log", "{current}\n")
+            return
+        }
+    }
+    eprintln("fake docker doesn't know: {args.join(" ")}")
+    exit(1)
+}

@@ -7,6 +7,11 @@
 #     docker logs loom    # the one-time setup code, on the first start
 #
 # Commands go to the same program: docker exec loom loom user list --data /data
+#
+# Run from a compose file with loom's updater beside it, the app updates it with a click
+# (README.md, "Docker"). A service that builds its own image FROM this one is built
+# again with --build-arg LOOM_VERSION=X.Y.Z for each release, so its FROM line can say
+# ghcr.io/aaen-studios/loom:$LOOM_VERSION after ARG LOOM_VERSION=latest.
 
 # The build: the Calx loom is pinned to (.calx-version), with the toolchain it
 # brings, in /opt/calx, and loom's server.
@@ -43,7 +48,14 @@ RUN apt-get update \
     && chown node:node /data
 COPY --from=build /opt/calx /opt/calx
 COPY --from=build /out/loom /usr/local/bin/loom
-# The image is updated by pulling it, so neither the instance nor Calx updates itself here.
+# loom's updater (`loom updater`, a second container of this image beside loom's, with the
+# runtime's socket, which loom's own never gets) drives Docker or Podman with the docker
+# command and its compose plugin, both static programs, from Docker's own image at a
+# pinned version (docs/updates.md, "In a container").
+COPY --from=docker.io/library/docker:27.5.1-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker.io/library/docker:27.5.1-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+# The image is updated by pulling it, which the updater does when the instance asks, so
+# neither the instance's program nor Calx updates itself here.
 ENV LOOM_SERVICE=docker \
     PATH=/opt/calx/bin:$PATH \
     CALX_NO_UPDATE_CHECK=1

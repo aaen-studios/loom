@@ -1,0 +1,814 @@
+module server.updater
+
+// loom's updater, for an instance in a container (docs/updates.md, "In a container").
+// A container can't safely replace itself, and loom's mustn't have the runtime's socket,
+// since its agents run in it. So a second container of the same image runs
+// `loom updater --service loom` beside it, with the socket and nothing else of loom's
+// but its data volume, and only ever swaps loom's container.
+//
+// The two talk through files in the data volume, in `updater/`:
+//
+// - here.json, the updater's heartbeat, every 30 s: the runtime, its own version, when,
+//   and why it can't update loom, when it can't. loom counts it as there while it's fresh.
+// - ask.json, from loom: an `id`, the `step` it asks for (`pull` release `to`'s image, or
+//   `switch` loom's container to it), `to` and `from`.
+// - state.json, from the updater: how that ask stands, as `step` (pulling, pulled,
+//   switching, checking, done, going_back, back or failed), with `error`.
+//
+// loom runs as the image's `node` user and makes the folder, so it's loom's; the updater
+// runs as root, so it can write there too, and what it writes anyone can read. It never
+// makes the folder itself, which would leave loom unable to ask.
+//
+// The updater works on compose installs: it finds loom's container by compose's labels,
+// and pulls, tags and recreates only that service, with the project's own compose files,
+// which it needs at the same path as on the host. Then it checks loom answers as the new
+// version at /api/version, and if it doesn't in time, it puts the image loom ran before
+// back and recreates it with that, and says why.
+import std.env
+import std.fs
+import std.http.{Header, get}
+import std.json.{Json, parse}
+import std.net.{Waker as LoopWaker}
+import std.process.{Command, Stdio}
+import std.thread.{Task, sleep}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.release.{newer}
+import server.backup.{keep_one}
+import server.store.{now}
+
+/// The folder in the data volume loom and its updater share.
+pub const DIR: str = "updater"
+/// loom's image: the updater pulls each release of it by its version.
+pub const IMAGE: str = "ghcr.io/aaen-studios/loom"
+/// How long after its last heartbeat the updater counts as there.
+pub const FRESH_MS: i64 = 90000
+const BEAT_MS: i64 = 30000
+const LOOK_NS: u64 = 1000000000
+const SHORT_MS: u64 = 120000
+const LONG_MS: u64 = 3600000
+// How long `loom` takes to answer once its container is made again, at the most, by default.
+const WAIT_S: i64 = 180
+
+/// The compose service to add beside loom, as the app shows it ("Add loom's updater").
+pub fn snippet() -> String {
+    return String("  loom-updater:\n    image: ghcr.io/aaen-studios/loom\n    command: updater --service loom\n    user: root\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - loom-data:/data\n      - ./:$\{PWD\}:ro\n    restart: unless-stopped")
+}
+
+// --- The files loom and the updater share ---
+
+/// The shared folder in the data folder `data`.
+pub fn folder(data: String) -> String {
+    return "{data}/{DIR}"
+}
+
+// Writes `j` to `path` whole: into a file beside it, which then takes its place.
+fn put(path: String, j: Json) ! Error {
+    let making = "{path}.making"
+    try fs.write_text(making.copy(), "{j}\n")
+    try fs.rename(making, path)
+}
+
+// What's in `path`, or null for nothing there or what isn't JSON.
+fn read(path: String) -> Json {
+    let text = match fs.read_text(path) {
+        ok(some(t)) => t,
+        _ => return Json.Null,
+    }
+    return match parse(text) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+}
+
+/// What loom asks its updater.
+pub struct Ask {
+    pub id: String
+    pub step: String    // pull: get `to`'s image ready; switch: swap loom's container to it
+    pub to: String
+    pub from: String
+}
+
+pub fn ask_json(a: Ask) -> Json {
+    return Obj.new().s("id", a.id.copy()).s("step", a.step.copy()).s("to", a.to.copy()).s("from", a.from.copy()).i("at", now()).done()
+}
+
+pub fn ask_of(j: Json) -> Ask? {
+    let id = str_at(j.copy(), "id") else return none
+    let step = str_at(j.copy(), "step") else return none
+    return some(Ask { id: id, step: step, to: str_at(j.copy(), "to") ?? String(), from: str_at(j, "from") ?? String() })
+}
+
+/// How the updater says an ask stands.
+pub struct Said {
+    pub id: String
+    pub step: String    // pulling, pulled, switching, checking, done, going_back, back or failed
+    pub from: String
+    pub to: String
+    pub error: String
+}
+
+pub fn said_json(s: Said) -> Json {
+    var o = Obj.new().s("id", s.id.copy()).s("step", s.step.copy()).s("from", s.from.copy()).s("to", s.to.copy()).i("at", now())
+    if s.error.len() > 0 { o = o.s("error", s.error.copy()) }
+    return o.done()
+}
+
+pub fn said_of(j: Json) -> Said? {
+    let id = str_at(j.copy(), "id") else return none
+    return some(Said { id: id, step: str_at(j.copy(), "step") ?? String(), from: str_at(j.copy(), "from") ?? String(), to: str_at(j.copy(), "to") ?? String(), error: str_at(j, "error") ?? String() })
+}
+
+/// Whether the updater has finished the step `a` asks for, as `s` says it.
+pub fn finished(a: Ask, s: Said) -> bool {
+    if s.id != a.id { return false }
+    if a.step == "pull" { return s.step == "pulled" or s.step == "failed" }
+    return s.step == "done" or s.step == "back" or s.step == "failed"
+}
+
+// loom's side.
+
+/// Makes the shared folder, as loom's: the updater only writes in it.
+pub fn prepare(data: String) ! Error {
+    try fs.make_dir_all(folder(data))
+}
+
+/// Asks the updater for `a`.
+pub fn put_ask(data: String, a: Ask) ! Error {
+    let dir = folder(data)
+    try fs.make_dir_all(dir.copy())
+    try put("{dir}/ask.json", ask_json(a))
+}
+
+/// How the updater says the last ask stands, if it has said.
+pub fn state_of(data: String) -> Said? {
+    return said_of(read("{folder(data)}/state.json"))
+}
+
+/// The updater's last heartbeat, or null.
+pub fn heartbeat(data: String) -> Json {
+    return read("{folder(data)}/here.json")
+}
+
+/// Whether a heartbeat is fresh at `t`.
+pub fn present(beat: Json, t: i64) -> bool {
+    let when = int_at(beat, "at") ?? 0
+    return when > 0 and t - when < FRESH_MS and when - t < FRESH_MS
+}
+
+/// How many backups loom keeps from before its updates, newest first, in `backups/`.
+pub const BACKUPS_KEPT: usize = 3
+
+/// Where loom keeps the backups it makes before each update.
+pub fn backups(data: String) -> String {
+    return "{folder(data)}/backups"
+}
+
+/// A backup made before an update: its path, or why it failed.
+pub struct Backed {
+    pub path: String
+    pub why: String
+}
+
+struct Backing {
+    data: String
+    version: String
+    back: Sender<Backed>
+    wake: LoopWaker
+}
+
+impl Task for Backing {
+    fn run(own self) {
+        var b = self
+        match keep_one(b.data.copy(), backups(b.data.copy()), BACKUPS_KEPT, b.version.copy()) {
+            ok(path) => b.back.send(Backed { path: path, why: String() }),
+            err(e) => b.back.send(Backed { path: String(), why: "{e}" }),
+        }
+        b.wake.wake()
+    }
+}
+
+/// Backs the instance in `data` up on a thread of its own, as `loom export` does; it comes
+/// back on `back`.
+pub fn back_up(data: own String, version: own String, back: own Sender<Backed>, wake: LoopWaker) {
+    _ = unsafe { Thread.spawn(Backing { data: data, version: version, back: back, wake: wake }) }
+}
+
+/// The steps of an update in a container, in order, as the apps list them.
+pub const STEPS: [str; 5] = ["backup", "pull", "wait", "switch", "check"]
+
+/// Each step, as `{step, state}`: `done`, `now`, `failed` or `later`, from the one under way
+/// (`done` once all are), with the backup's file name on the backup once it's made, and what
+/// runs (`busy`) on the wait while it waits.
+pub fn steps_json(now_step: String, failed: bool, backup: String, busy: String) -> Json {
+    var out = List<Json>()
+    // The steps before the one under way are done, and those after it come later.
+    var before = true
+    for s in STEPS {
+        let here = s == now_step
+        let state = if now_step == "done" { "done" } else if here { if failed { "failed" } else { "now" } } else if before { "done" } else { "later" }
+        if here { before = false }
+        var o = Obj.new().s("step", String(s)).s("state", String(state))
+        if s == "backup" and backup.len() > 0 { o = o.s("detail", backup.copy()) }
+        if s == "wait" and here and not failed and busy.len() > 0 { o = o.s("detail", busy.copy()) }
+        out.push(o.done())
+    }
+    return Json.Array(out)
+}
+
+// --- loom's container, as compose made it ---
+
+/// loom's container, from what `docker inspect` says of it.
+pub struct Project {
+    pub name: String    // the compose project
+    pub dir: String    // its folder on the host
+    pub files: List<String>    // its compose files, on the host
+    pub service: String
+    pub container: String    // the container's id
+    pub image: String    // the image it runs, by id
+    pub image_ref: String    // the name it was made from
+}
+
+/// Reads compose's labels off `docker inspect`'s answer about loom's container.
+pub fn project_of(inspect: Json) -> Project ! Error {
+    var c = inspect.copy()
+    if let Json.Array(list) = inspect {
+        if list.len() == 0 { fail "the runtime said nothing of loom's container" }
+        c = list[0].copy()
+    }
+    let config = at(c.copy(), "Config")
+    let labels = at(config.copy(), "Labels")
+    let name = str_at(labels.copy(), "com.docker.compose.project") else {
+        fail "loom's container wasn't made by compose, and the updater makes it again with compose: run loom from a compose file (docs/updates.md, \"In a container\")"
+    }
+    let dir = str_at(labels.copy(), "com.docker.compose.project.working_dir") ?? String()
+    if dir.len() == 0 { fail "loom's container doesn't say its compose project's folder" }
+    var files = List<String>()
+    for f in (str_at(labels.copy(), "com.docker.compose.project.config_files") ?? String()).split(",") {
+        if f.trim().len() > 0 { files.push(f.trim().copy()) }
+    }
+    return Project { name: name, dir: dir, files: files, service: str_at(labels, "com.docker.compose.service") ?? String(), container: str_at(c.copy(), "Id") ?? String(), image: str_at(c, "Image") ?? String(), image_ref: str_at(config, "Image") ?? String() }
+}
+
+/// `docker` arguments that run compose on `p`'s project, then `rest`.
+pub fn compose(p: Project, rest: List<String>) -> List<String> {
+    var out: List<String> = [String("compose"), String("-p"), p.name.copy(), String("--project-directory"), p.dir.copy()]
+    for f in p.files {
+        out.push(String("-f"))
+        out.push(f.copy())
+    }
+    out.extend(rest)
+    return out
+}
+
+/// How a service gets a release of loom.
+pub enum Way {
+    Image    // it runs loom's image: pull the release's, and name it as compose does
+    Build    // it builds an image of its own, FROM loom's: build it again with LOOM_VERSION
+    Pinned(String)    // compose would keep another image, which the updater leaves alone: why
+}
+
+// An image's name and tag: "" for none, and none for one named by its digest.
+fn name_and_tag(image: String) -> (String, String)? {
+    if image.contains("@") { return none }
+    let slash = image.find_last("/") ?? 0
+    if let colon = image.find_last(":") {
+        if colon > slash { return some((image[..colon].copy(), image[colon + 1..].copy())) }
+    }
+    return some((image.copy(), String()))
+}
+
+/// How `service` in compose's `config` (read with LOOM_VERSION set to `to`) gets release `to`.
+pub fn way_of(config: Json, service: String, to: String) -> Way {
+    let s = at(config, "services").get(service.copy()) ?? Json.Null
+    if s == Json.Null { return Way.Pinned("The compose file has no service {service}: give --service the name loom's service has there.") }
+    if at(s.copy(), "build") != Json.Null { return Way.Build }
+    let image = str_at(s, "image") ?? String()
+    let (name, tag) = name_and_tag(image.copy()) else {
+        return Way.Pinned("The compose file names loom's image by its digest, {image}, so compose keeps it. Give the {service} service image: {IMAGE}:$\{LOOM_VERSION:-latest\} and the updater moves it to each release.")
+    }
+    if name != IMAGE { return Way.Pinned("The {service} service runs {image}, not loom's image, so the updater leaves it.") }
+    if tag.len() == 0 or tag == "latest" or tag == to { return Way.Image }
+    return Way.Pinned("The compose file pins loom's image to {image}, so compose keeps it. Give the {service} service image: {IMAGE}:$\{LOOM_VERSION:-latest\} and the updater moves it to each release.")
+}
+
+/// The commands that get release `to` ready, without touching the container that runs.
+pub fn pull_steps(p: Project, way: Way, to: String) -> List<List<String>> {
+    return match way {
+        Way.Build => [compose(p, [String("build"), String("--pull"), String("--build-arg"), "LOOM_VERSION={to}", p.service.copy()])],
+        _ => [[String("pull"), "{IMAGE}:{to}"]],
+    }
+}
+
+/// The commands that make loom's container again from release `to`. `latest` follows the
+/// newest release, as it does on the registry, so a `docker compose up` by hand keeps it.
+pub fn switch_steps(p: Project, way: Way, to: String) -> List<List<String>> {
+    return match way {
+        Way.Build => [compose(p, [String("up"), String("-d"), String("--no-deps"), String("--no-build"), p.service.copy()])],
+        _ => [[String("tag"), "{IMAGE}:{to}", "{IMAGE}:latest"], compose(p, [String("up"), String("-d"), String("--no-deps"), String("--pull"), String("never"), p.service.copy()])],
+    }
+}
+
+/// The commands that put loom's container back as it was, at release `from`: the image it
+/// ran named again as it was made from (and as that release, for a compose file that
+/// names it by LOOM_VERSION), then made again from it.
+pub fn back_steps(p: Project, from: String) -> List<List<String>> {
+    var out = List<List<String>>()
+    if p.image.len() > 0 and p.image_ref.len() > 0 {
+        // A name without a tag is :latest, said so: Podman doesn't take it as that.
+        match name_and_tag(p.image_ref.copy()) {
+            some((name, tag)) => {
+                out.push([String("tag"), p.image.copy(), "{name}:{if tag.len() > 0 { tag.copy() } else { String("latest") }}"])
+                if name == IMAGE and from.len() > 0 and tag != from { out.push([String("tag"), p.image.copy(), "{IMAGE}:{from}"]) }
+            },
+            none => {},
+        }
+    }
+    out.push(compose(p, [String("up"), String("-d"), String("--no-deps"), String("--no-build"), String("--pull"), String("never"), p.service.copy()]))
+    return out
+}
+
+/// Whether the check passed: loom answered as `to`.
+pub fn answered_as(answer: String?, to: String) -> bool {
+    return answer == some(to.copy())
+}
+
+/// Why the updater went back, after loom last answered `answer` (none for not at all)
+/// within `wait` seconds of being made again as `to`.
+pub fn why_back(answer: String?, to: String, wait: i64) -> String {
+    return match answer {
+        some(v) => "compose started {v} again, not {to}",
+        none => "{to} didn't answer within {wait} seconds",
+    }
+}
+
+// --- The updater itself ---
+
+/// How `loom updater` was started.
+pub struct Options {
+    pub service: String
+    pub data: String
+    pub check: String    // loom's address, which answers /api/version
+    pub wait: i64    // seconds loom has to answer once it's made again
+    pub version: String    // the updater's own
+}
+
+pub fn options(args: List<String>, version: String) -> Options ! Error {
+    var o = Options { service: String("loom"), data: String("/data"), check: String(), wait: WAIT_S, version: version.copy() }
+    var k: usize = 1
+    while k < args.len() {
+        let flag = args[k].copy()
+        if k + 1 >= args.len() { fail "{flag} takes a value" }
+        let value = args[k + 1].copy()
+        if flag == "--service" {
+            o.service = value
+        } else if flag == "--data" {
+            o.data = value
+        } else if flag == "--check" {
+            o.check = value.trim_suffix("/").copy()
+        } else if flag == "--wait" {
+            let s = i64.parse(value.copy()) else { fail "--wait takes seconds, not {value}" }
+            o.wait = s
+        } else {
+            fail "loom updater takes --service NAME, --data DIR, --check URL and --wait SECONDS, not {flag}"
+        }
+        k += 2
+    }
+    if o.check.len() == 0 { o.check = "http://{o.service}:8790" }
+    return o
+}
+
+// What a runtime command said.
+struct Ran {
+    ok: bool
+    out: String
+    err: String
+}
+
+// The last of what a command said, for a reason a person reads.
+fn tail(text: String) -> String {
+    let lines = text.trim().split("\n")
+    return lines[lines.len() - 1].trim().copy()
+}
+
+struct Updater {
+    o: Options
+    runtime: String    // docker or podman, as it answers
+    why: String    // why it can't update loom, as it found last
+    next_beat: i64
+    told: String    // the last thing it said in its log about why, so it says each once
+    acting: bool    // an ask is under way, so a long command keeps the heartbeat going
+}
+
+impl Updater {
+    // Runs `docker` with `args`, and `version` as LOOM_VERSION, waiting `ms` at the most. One
+    // that runs long keeps the heartbeat going.
+    fn docker(mut self, args: List<String>, version: String, dir: String, ms: u64) -> Ran {
+        var cmd = Command.new(String("docker")).args(args.copy()).stdin(Stdio.Null).stdout(Stdio.Pipe).stderr(Stdio.Pipe).timeout(ms)
+        if version.len() > 0 { cmd = cmd.env(String("LOOM_VERSION"), version.copy()) }
+        // The compose files may name the project's folder by $PWD, as the updater's own
+        // service does.
+        if dir.len() > 0 { cmd = cmd.env(String("PWD"), dir.copy()) }
+        let child = match cmd.spawn() {
+            ok(c) => c,
+            err(e) => return Ran { ok: false, out: String(), err: "docker didn't start: {e}" },
+        }
+        var out = List<u8>()
+        var errs = List<u8>()
+        loop {
+            let got = child.read(200)
+            // Once its output has ended, it's waited for a little at a time.
+            if got.len() == 0 and child.ended() { unsafe { sleep(50000000) } }
+            out.extend(got)
+            errs.extend(child.read_errors(0))
+            if let status = child.try_wait() {
+                out.extend(child.read(0))
+                errs.extend(child.read_errors(0))
+                let errors = String.from_utf8(errs.copy()) ?? String()
+                return Ran { ok: status.success(), out: String.from_utf8(out) ?? String(), err: if status.success() { errors } else { "{errors}\n(docker {args.join(" ")} {status})" } }
+            }
+            if self.acting and now() >= self.next_beat { self.beat(true) }
+        }
+    }
+
+    // Writes the heartbeat, while `busy` with an ask or not.
+    fn beat(mut self, busy: bool) {
+        self.next_beat = now() + BEAT_MS
+        let dir = folder(self.o.data.copy())
+        if not fs.is_dir(dir.copy()) {
+            self.tell("loom: waiting for loom to make {dir}, which it shares with its updater")
+            return
+        }
+        let beat = Obj.new().s("runtime", self.runtime.copy()).s("version", self.o.version.copy()).s("service", self.o.service.copy()).i("at", now()).b("busy", busy).maybe("why", if self.why.len() > 0 { some(self.why.copy()) } else { none }).done()
+        if let err(e) = put("{dir}/here.json", beat) { self.tell("loom: the updater can't write in {dir}: {e}") }
+    }
+
+    // Says `line` in the log, once until it changes.
+    fn tell(mut self, line: String) {
+        if line == self.told { return }
+        eprintln(line.copy())
+        self.told = line.copy()
+    }
+
+    // Looks at the runtime and loom's container, for the heartbeat's why.
+    fn look(mut self) {
+        let v = self.docker([String("version"), String("--format"), String("\{\{json .Server.Components\}\}")], String(), String(), SHORT_MS)
+        if not v.ok {
+            self.why = "The updater can't reach Docker or Podman: give it the runtime's socket, - /var/run/docker.sock:/var/run/docker.sock ({tail(v.err)})"
+            let line = "loom: {self.why}"
+            self.tell(line)
+            return
+        }
+        self.runtime = String(if v.out.contains("Podman") { "podman" } else { "docker" })
+        match self.find() {
+            ok(p) => {
+                self.why = String()
+                if not fs.is_dir(p.dir.copy()) {
+                    self.why = "The updater doesn't see loom's compose project, {p.dir}: mount it at the same path, - ./:$\{PWD\}:ro"
+                } else {
+                    for f in p.files {
+                        if not fs.exists(f.copy()) { self.why = "The updater doesn't see loom's compose file, {f}: mount its folder at the same path, - ./:$\{PWD\}:ro" }
+                    }
+                }
+            },
+            err(e) => {
+                self.why = "{e}"
+            },
+        }
+        let line = if self.why.len() > 0 { "loom: {self.why}" } else { "loom: the updater sees {self.o.service} on {self.runtime}" }
+        self.tell(line)
+    }
+
+    // loom's container: the compose service `--service` of the updater's own project.
+    fn find(mut self) -> Project ! Error {
+        var filters: List<String> = [String("ps"), String("-a"), String("--format"), String("\{\{.ID\}\}"), String("--filter"), "label=com.docker.compose.service={self.o.service}"]
+        // The updater's own container names its project, by the host name the runtime gives it.
+        if let me = env.variable(String("HOSTNAME")) {
+            let mine = self.docker([String("inspect"), me], String(), String(), SHORT_MS)
+            if mine.ok {
+                if let ok(j) = parse(mine.out) {
+                    if let ok(p) = project_of(j) {
+                        filters.push(String("--filter"))
+                        filters.push("label=com.docker.compose.project={p.name}")
+                    }
+                }
+            }
+        }
+        let listed = self.docker(filters, String(), String(), SHORT_MS)
+        if not listed.ok { fail "the runtime didn't list its containers: {tail(listed.err)}" }
+        var ids = List<String>()
+        for line in listed.out.split("\n") {
+            if line.trim().len() > 0 { ids.push(line.trim().copy()) }
+        }
+        if ids.len() == 0 { fail "There's no container of the compose service {self.o.service}. The updater makes loom's container again with compose, so loom runs from a compose file; give --service its service's name there." }
+        if ids.len() > 1 { fail "There are {ids.len()} containers of the compose service {self.o.service}, and the updater swaps only one." }
+        let seen = self.docker([String("inspect"), ids[0].copy()], String(), String(), SHORT_MS)
+        if not seen.ok { fail "the runtime didn't say what loom's container is: {tail(seen.err)}" }
+        let j = match parse(seen.out) {
+            ok(v) => v,
+            err(_) => fail "the runtime's inspect wasn't JSON",
+        }
+        return try project_of(j)
+    }
+
+    // Says how `a` stands.
+    fn state(self, a: Ask, step: str, error: String) {
+        let dir = folder(self.o.data.copy())
+        match put("{dir}/state.json", said_json(Said { id: a.id.copy(), step: String(step), from: a.from.copy(), to: a.to.copy(), error: error.copy() })) {
+            ok => {},
+            err(e) => eprintln("loom: the updater can't write in {dir}: {e}"),
+        }
+        if error.len() > 0 { eprintln("loom: {step}: {error}") } else { println("loom: {a.step} {a.to}: {step}") }
+    }
+
+    // The version loom answers with, or none when it doesn't.
+    fn answers(self) -> String? {
+        var req = get("{self.o.check}/api/version", List<Header>(), 3000, 65536)
+        let r = match req.wait() {
+            ok(r) => r,
+            err(_) => return none,
+        }
+        if r.status != 200 { return none }
+        return match parse(String.from_utf8(r.body) ?? String()) {
+            ok(j) => str_at(j, "version"),
+            err(_) => none,
+        }
+    }
+
+    // Runs each of `steps`, with LOOM_VERSION `version`; the first that fails says why.
+    fn run_all(mut self, p: Project, steps: List<List<String>>, version: String) -> String? {
+        for s in steps {
+            let ran = self.docker(s.copy(), version.copy(), p.dir.copy(), LONG_MS)
+            if not ran.ok { return some("docker {s[0]} didn't work: {tail(ran.err)}") }
+        }
+        return none
+    }
+
+    // The project and how its service gets release `to`, or why it can't.
+    fn plan(mut self, to: String) -> (Project, Way) ! Error {
+        let p = try self.find()
+        let config = self.docker(compose(p.copy(), [String("config"), String("--format"), String("json")]), to.copy(), p.dir.copy(), SHORT_MS)
+        if not config.ok { fail "compose couldn't read loom's compose files: {tail(config.err)}" }
+        let j = match parse(config.out) {
+            ok(v) => v,
+            err(_) => fail "compose's config wasn't JSON",
+        }
+        let way = way_of(j, p.service.copy(), to)
+        if let Way.Pinned(why) = way.copy() { fail why }
+        return (p, way)
+    }
+
+    // Does what `a` asks.
+    fn act(mut self, a: Ask) {
+        if not taggable(a.to.copy()) {
+            self.state(a.copy(), "failed", "{a.to} isn't the tag of a release of loom")
+            return
+        }
+        if a.step == "pull" {
+            self.state(a.copy(), "pulling", String())
+            // Never to an older loom than runs, which an ask from anything else in the volume could want.
+            if let v = self.answers() {
+                if not newer(a.to.copy(), v.copy()) {
+                    self.state(a.copy(), "failed", "loom runs {v}, which {a.to} isn't newer than")
+                    return
+                }
+            }
+            let (p, way) = match self.plan(a.to.copy()) {
+                ok(got) => got,
+                err(e) => {
+                    self.state(a.copy(), "failed", "{e}")
+                    return
+                },
+            }
+            if let why = self.run_all(p.copy(), pull_steps(p.copy(), way, a.to.copy()), a.to.copy()) {
+                self.state(a.copy(), "failed", why)
+                return
+            }
+            self.state(a, "pulled", String())
+            return
+        }
+        if a.step != "switch" {
+            self.state(a.copy(), "failed", "the updater doesn't know the step {a.step}")
+            return
+        }
+        self.state(a.copy(), "switching", String())
+        // Only from a loom that answers, to a newer one: anything else that can write to
+        // the volume could ask for an older image still on the disk.
+        let running = self.answers() else {
+            self.state(a.copy(), "failed", String("loom doesn't answer, so it isn't switched"))
+            return
+        }
+        if not newer(a.to.copy(), running.copy()) {
+            self.state(a.copy(), "failed", "loom runs {running}, which {a.to} isn't newer than")
+            return
+        }
+        let (p, way) = match self.plan(a.to.copy()) {
+            ok(got) => got,
+            err(e) => {
+                self.state(a.copy(), "failed", "{e}")
+                return
+            },
+        }
+        var why = String()
+        if let failed = self.run_all(p.copy(), switch_steps(p.copy(), way, a.to.copy()), a.to.copy()) {
+            why = failed
+        } else {
+            self.state(a.copy(), "checking", String())
+            var last: String? = none
+            let until = now() + self.o.wait * 1000
+            while now() < until {
+                last = self.answers()
+                if answered_as(last.copy(), a.to.copy()) {
+                    self.state(a.copy(), "done", String())
+                    return
+                }
+                if now() >= self.next_beat { self.beat(true) }
+                unsafe { sleep(LOOK_NS) }
+            }
+            why = why_back(last, a.to.copy(), self.o.wait)
+        }
+        // Back to the image loom ran before, saying why first, so the loom that starts
+        // again finds it.
+        self.state(a.copy(), "going_back", why.copy())
+        if let failed = self.run_all(p.copy(), back_steps(p, a.from.copy()), a.from.copy()) {
+            self.state(a, "failed", "{why}, and going back to {a.from} didn't work either: {failed}")
+            return
+        }
+        self.state(a, "back", why)
+    }
+}
+
+/// Whether `version` can be an image's tag of a release: it starts with a digit, and has
+/// only letters, digits, dots, dashes and underscores, so it never reads as anything else.
+pub fn taggable(version: String) -> bool {
+    if version.len() == 0 or version.len() > 64 { return false }
+    var first = true
+    for c in version.runes() {
+        let digit = c >= '0' and c <= '9'
+        if first and not digit { return false }
+        first = false
+        let fine = digit or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '.' or c == '-' or c == '_'
+        if not fine { return false }
+    }
+    return true
+}
+
+/// `loom updater --service loom`: runs beside loom's container until it's stopped, and
+/// gives the status to exit with when it can't start.
+pub fn command(args: List<String>, version: String) -> u8 {
+    let o = match options(args, version) {
+        ok(o) => o,
+        err(e) => {
+            eprintln("loom: {e}")
+            return 2
+        },
+    }
+    var u = Updater { o: o.copy(), runtime: String(), why: String(), next_beat: 0, told: String(), acting: false }
+    println("loom: the updater for {o.service}, version {o.version}, checking {o.check}")
+    let dir = folder(o.data.copy())
+    // What's done already, so a restart of the updater doesn't do it again.
+    var done = String()
+    if let a = ask_of(read("{dir}/ask.json")) {
+        if let s = said_of(read("{dir}/state.json")) {
+            if finished(a.copy(), s) { done = "{a.id}:{a.step}" }
+        }
+    }
+    loop {
+        if now() >= u.next_beat {
+            u.look()
+            u.beat(false)
+        }
+        if let a = ask_of(read("{dir}/ask.json")) {
+            let key = "{a.id}:{a.step}"
+            if key != done {
+                done = key
+                u.acting = true
+                u.act(a)
+                u.acting = false
+                u.beat(false)
+            }
+        }
+        unsafe { sleep(LOOK_NS) }
+    }
+}
+
+@test
+fn compose_labels_say_where_loom_comes_from() {
+    let inspect = parse(String(#"[{"Id":"c0ffee","Image":"sha256:old","Config":{"Image":"ghcr.io/aaen-studios/loom","Labels":{"com.docker.compose.project":"home","com.docker.compose.service":"loom","com.docker.compose.project.working_dir":"/srv/loom","com.docker.compose.project.config_files":"/srv/loom/compose.yaml,/srv/loom/compose.override.yaml"}}}]"#))!
+    let p = project_of(inspect)!
+    assert(p.name == "home" and p.dir == "/srv/loom" and p.service == "loom" and p.container == "c0ffee")
+    assert(p.files.len() == 2 and p.files[1] == "/srv/loom/compose.override.yaml")
+    assert(p.image == "sha256:old" and p.image_ref == "ghcr.io/aaen-studios/loom")
+    assert(compose(p, [String("up"), String("-d")]).join(" ") == "compose -p home --project-directory /srv/loom -f /srv/loom/compose.yaml -f /srv/loom/compose.override.yaml up -d")
+    // One started with docker run has no project.
+    assert(match project_of(parse(String(#"[{"Id":"c1","Config":{"Labels":{}}}]"#))!) {
+        ok(_) => false,
+        err(e) => "{e}".contains("wasn't made by compose"),
+    })
+}
+
+@test
+fn the_service_says_how_it_gets_a_release() {
+    let config = |image: str| Obj.new().j("services", Obj.new().j("loom", Obj.new().s("image", String(image)).done()).done()).done()
+    assert(way_of(config("ghcr.io/aaen-studios/loom"), String("loom"), String("0.7.2")) == Way.Image)
+    assert(way_of(config("ghcr.io/aaen-studios/loom:latest"), String("loom"), String("0.7.2")) == Way.Image)
+    // A compose file that names it by LOOM_VERSION, which the updater sets.
+    assert(way_of(config("ghcr.io/aaen-studios/loom:0.7.2"), String("loom"), String("0.7.2")) == Way.Image)
+    assert(match way_of(config("ghcr.io/aaen-studios/loom:0.7.1"), String("loom"), String("0.7.2")) {
+        Way.Pinned(why) => why.contains("pins loom's image to ghcr.io/aaen-studios/loom:0.7.1") and why.contains("$\{LOOM_VERSION:-latest\}"),
+        _ => false,
+    })
+    assert(match way_of(config("example.com/other:1"), String("loom"), String("0.7.2")) {
+        Way.Pinned(why) => why.contains("not loom's image"),
+        _ => false,
+    })
+    assert(match way_of(config("ghcr.io/aaen-studios/loom@sha256:ab"), String("loom"), String("0.7.2")) {
+        Way.Pinned(why) => why.contains("digest"),
+        _ => false,
+    })
+    assert(match way_of(config("ghcr.io/aaen-studios/loom"), String("other"), String("0.7.2")) {
+        Way.Pinned(why) => why.contains("no service other"),
+        _ => false,
+    })
+    let built = Obj.new().j("services", Obj.new().j("loom", Obj.new().j("build", Obj.new().s("context", String(".")).done()).s("image", String("home-loom")).done()).done()).done()
+    assert(way_of(built, String("loom"), String("0.7.2")) == Way.Build)
+}
+
+@test
+fn only_loom_is_pulled_and_made_again_and_put_back() {
+    let p = Project { name: String("home"), dir: String("/srv/loom"), files: [String("/srv/loom/compose.yaml")], service: String("loom"), container: String("c0ffee"), image: String("sha256:old"), image_ref: String("ghcr.io/aaen-studios/loom") }
+    let words = |steps: List<List<String>>| steps.map(|s| s.join(" "))
+    assert(words(pull_steps(p.copy(), Way.Image, String("0.7.2"))) == [String("pull ghcr.io/aaen-studios/loom:0.7.2")])
+    assert(words(pull_steps(p.copy(), Way.Build, String("0.7.2"))) == [String("compose -p home --project-directory /srv/loom -f /srv/loom/compose.yaml build --pull --build-arg LOOM_VERSION=0.7.2 loom")])
+    assert(words(switch_steps(p.copy(), Way.Image, String("0.7.2"))) == [String("tag ghcr.io/aaen-studios/loom:0.7.2 ghcr.io/aaen-studios/loom:latest"), String("compose -p home --project-directory /srv/loom -f /srv/loom/compose.yaml up -d --no-deps --pull never loom")])
+    assert(words(switch_steps(p.copy(), Way.Build, String("0.7.2"))) == [String("compose -p home --project-directory /srv/loom -f /srv/loom/compose.yaml up -d --no-deps --no-build loom")])
+    // Back: the image it ran, named as it was made from and as its release, then up.
+    assert(words(back_steps(p.copy(), String("0.7.1"))) == [String("tag sha256:old ghcr.io/aaen-studios/loom:latest"), String("tag sha256:old ghcr.io/aaen-studios/loom:0.7.1"), String("compose -p home --project-directory /srv/loom -f /srv/loom/compose.yaml up -d --no-deps --no-build --pull never loom")])
+    var built = p.copy()
+    built.image_ref = String("home-loom")
+    assert(words(back_steps(built, String("0.7.1"))).len() == 2)
+}
+
+@test
+fn it_goes_back_unless_loom_answers_as_the_new_release() {
+    assert(answered_as(some(String("0.7.2")), String("0.7.2")))
+    assert(not answered_as(some(String("0.7.1")), String("0.7.2")) and not answered_as(none, String("0.7.2")))
+    assert(why_back(none, String("0.7.2"), 180) == "0.7.2 didn't answer within 180 seconds")
+    assert(why_back(some(String("0.7.1")), String("0.7.2"), 180) == "compose started 0.7.1 again, not 0.7.2")
+}
+
+@test
+fn loom_and_its_updater_talk_through_files() {
+    let data = fs.temp_dir()!
+    // Nothing there yet: no updater, nothing said.
+    assert(not present(heartbeat(data.copy()), now()) and state_of(data.copy()) == none)
+    prepare(data.copy())!
+    let a = Ask { id: String("u1"), step: String("pull"), to: String("0.7.2"), from: String("0.7.1") }
+    put_ask(data.copy(), a.copy())!
+    let read_back = ask_of(read("{folder(data.copy())}/ask.json")) ?? Ask { id: String(), step: String(), to: String(), from: String() }
+    assert(read_back.id == "u1" and read_back.step == "pull" and read_back.to == "0.7.2" and read_back.from == "0.7.1")
+    // The updater's side.
+    put("{folder(data.copy())}/state.json", said_json(Said { id: String("u1"), step: String("pulling"), from: String("0.7.1"), to: String("0.7.2"), error: String() }))!
+    let s = state_of(data.copy()) ?? Said { id: String(), step: String(), from: String(), to: String(), error: String() }
+    assert(s.step == "pulling" and not finished(a.copy(), s.copy()))
+    put("{folder(data.copy())}/state.json", said_json(Said { id: String("u1"), step: String("pulled"), from: String("0.7.1"), to: String("0.7.2"), error: String() }))!
+    assert(finished(a.copy(), state_of(data.copy()) ?? s.copy()))
+    // A switch with the same id isn't finished by the pull.
+    var switch = a.copy()
+    switch.step = String("switch")
+    assert(not finished(switch.copy(), state_of(data.copy()) ?? s.copy()))
+    put("{folder(data.copy())}/state.json", said_json(Said { id: String("u1"), step: String("back"), from: String("0.7.1"), to: String("0.7.2"), error: String("0.7.2 didn't answer within 180 seconds") }))!
+    let back = state_of(data.copy()) ?? s
+    assert(finished(switch, back.copy()) and back.error.contains("didn't answer"))
+    // A heartbeat counts while it's fresh.
+    put("{folder(data.copy())}/here.json", Obj.new().s("runtime", String("docker")).i("at", now()).done())!
+    assert(present(heartbeat(data.copy()), now()) and not present(heartbeat(data.copy()), now() + FRESH_MS + 1))
+    fs.remove_dir_all(data)!
+}
+
+@test
+fn the_updater_takes_its_options() {
+    let o = options([String("updater"), String("--service"), String("home"), String("--wait"), String("30")], String("0.7.1"))!
+    assert(o.service == "home" and o.check == "http://home:8790" and o.wait == 30 and o.data == "/data")
+    assert(match options([String("updater"), String("--port")], String("0.7.1")) {
+        ok(_) => false,
+        err(_) => true,
+    })
+    assert(taggable(String("0.7.2")) and taggable(String("0.7.3-rc.1")) and not taggable(String("latest")) and not taggable(String("0.7.2 --help")) and not taggable(String("0.7.2:x")))
+}
+
+// Each step's state, and its detail after a colon, in a line.
+fn states_of(j: Json) -> String {
+    var out = List<String>()
+    if let Json.Array(list) = j {
+        for s in list { out.push("{str_at(s.copy(), "state") ?? String()}{if let d = str_at(s, "detail") { ":{d}" } else { String() }}") }
+    }
+    return out.join(" ")
+}
+
+@test
+fn the_steps_say_which_are_done() {
+    assert(states_of(steps_json(String("backup"), false, String(), String())) == "now later later later later")
+    assert(states_of(steps_json(String("wait"), false, String("loom-2026-12-05-081200.tar.zst"), String("Pip is replying"))) == "done:loom-2026-12-05-081200.tar.zst done now:Pip is replying later later")
+    assert(states_of(steps_json(String("check"), true, String("b"), String("Pip is replying"))) == "done:b done done done failed")
+    assert(states_of(steps_json(String("done"), false, String("b"), String())) == "done:b done done done done")
+}

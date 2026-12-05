@@ -42,6 +42,9 @@ struct Server {
     state: String     // its update under way: downloading, waiting, restarting, failed; "asked" until it says
     error: String     // why its update failed
     brains: List<Brain>
+    container: bool   // it runs in a container, whose updater swaps it: Update opens its steps
+    step: String      // in a container, the step its update is at (server/updater.calx)
+    back: bool        // its updater went back to the release before
 }
 
 pub struct Hub {
@@ -122,7 +125,7 @@ impl Hub {
                 brains.push(Brain { name: name, title: title, version: str_at(b.copy(), "version") ?? String(), latest: str_at(b.copy(), "latest") ?? String(), state: bstate, error: str_at(bu, "why") ?? String() })
             }
         }
-        let s = Server { dir: dir.copy(), loom: str_at(f.copy(), "loom") ?? String(), latest: str_at(f.copy(), "latest") ?? String(), behind: bool_at(f.copy(), "behind") == some(true), may: bool_at(f.copy(), "may") == some(true), can: bool_at(f.copy(), "can") != some(false), why: str_at(f.copy(), "why") ?? String(), state: state, error: str_at(u, "why") ?? String(), brains: brains }
+        let s = Server { dir: dir.copy(), loom: str_at(f.copy(), "loom") ?? String(), latest: str_at(f.copy(), "latest") ?? String(), behind: bool_at(f.copy(), "behind") == some(true), may: bool_at(f.copy(), "may") == some(true), can: bool_at(f.copy(), "can") != some(false), why: str_at(f.copy(), "why") ?? String(), state: state, error: str_at(u.copy(), "why") ?? String(), brains: brains, container: bool_at(f.copy(), "container") == some(true), step: str_at(u.copy(), "step") ?? String(), back: bool_at(u, "back") == some(true) }
         match k {
             some(i) => self.servers[i] = s,
             none => self.servers.push(s),
@@ -147,6 +150,9 @@ impl Hub {
                 var d = Obj.new().s("device", s.dir.copy()).s("kind", String("server")).s("version", s.loom.copy()).s("latest", s.latest.copy()).b("may", s.may).b("can", s.can).s("state", s.state.copy())
                 if not s.can and s.why.len() > 0 { d = d.s("why", s.why.copy()) }
                 if s.state == "failed" and s.error.len() > 0 { d = d.s("error", s.error.copy()) }
+                if s.container { d = d.b("container", true) }
+                if s.step.len() > 0 and s.state.len() > 0 { d = d.s("step", s.step.copy()) }
+                if s.back and s.state == "failed" { d = d.b("back", true) }
                 devices.push(d.done())
                 if s.may and s.can and not going(s.state.copy()) { any = true }
             }
@@ -353,4 +359,17 @@ fn a_brain_behind_is_a_row_its_server_updates_before_itself() {
     h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.1")).b("behind", false).b("may", true).b("can", true).j("brains", Json.Array([Obj.new().s("name", String("gemini")).s("version", String("0.9.0")).s("latest", String("0.10.1")).j("update", Obj.new().s("state", String("failed")).s("why", String("npm couldn't reach the registry")).done()).done()])).done())
     let failed = h.view()
     assert("{failed}".contains(#""state":"failed","error":"npm couldn't reach the registry""#) and bool_at(failed, "all") == some(true))
+}
+
+@test
+fn a_server_in_a_container_says_its_step_and_that_it_went_back() {
+    var h = Hub.new(String("0.7.1"))
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.2")).b("behind", true).b("may", true).b("can", true).b("container", true).j("update", Obj.new().s("state", String("downloading")).s("step", String("pull")).done()).done())
+    let v = "{h.view()}"
+    assert(v.contains(#""container":true"#) and v.contains(#""step":"pull""#))
+    h.server(String("servers/2"), Obj.new().s("loom", String("0.7.1")).s("latest", String("0.7.2")).b("behind", true).b("may", true).b("can", true).b("container", true).j("update", Obj.new().s("state", String("failed")).s("step", String("check")).b("back", true).s("why", String("Went back to 0.7.1: 0.7.2 didn't answer within 180 seconds")).done()).done())
+    let back = h.view()
+    assert("{back}".contains(#""back":true"#) and "{back}".contains("Went back to 0.7.1"))
+    // Update tries again.
+    assert(bool_at(back, "all") == some(true) and h.run(some(String("servers/2")), none).len() == 1)
 }

@@ -401,10 +401,16 @@ fn fetch_notes(version: String, manifest: String, key: String) -> Release ! Erro
         fail "its manifest isn't signed with the release key"
     }
     if str_at(m.copy(), "version") != some(version.copy()) { fail "its manifest is for another version" }
+    return of_manifest(m)
+}
+
+/// A release's notes as its manifest has them, without the "loom 0.5.8" line they open with.
+pub fn of_manifest(m: Json) -> Release {
+    let version = str_at(m.copy(), "version") ?? String()
     let notes = str_at(m.copy(), "notes") ?? String()
     let lines = notes.replace("\r\n", "\n").trim().split("\n")
     let kept = if lines.len() > 0 and lines[0].trim() == "loom {version}" { lines[1..].join("\n").trim().copy() } else { notes.trim().copy() }
-    return Release { version: version.copy(), date: (int_at(m, "at") ?? 0) * 1000, notes: kept }
+    return Release { version: version, date: (int_at(m, "at") ?? 0) * 1000, notes: kept }
 }
 
 /// Starts reading `version`'s notes when the server doesn't carry them and it's a release,

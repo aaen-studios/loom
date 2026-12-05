@@ -60,6 +60,32 @@ docker logs loom    # the setup code, on the first start
 
 Put a proxy with TLS in front of port 8790. In Docker only the owner's agents run, because the sandboxes other people's agents run in need Podman or Docker beside loom. For an instance with other people, install it on the server.
 
+To update it from the app, run it with compose and loom's updater beside it, which has the Docker socket that loom doesn't, and only ever swaps the loom container. Put this in `compose.yaml` and run `docker compose up -d` in its folder:
+
+```yaml
+services:
+  loom:
+    image: ghcr.io/aaen-studios/loom
+    ports:
+      - 127.0.0.1:8790:8790
+    volumes:
+      - loom-data:/data
+    restart: unless-stopped
+  loom-updater:
+    image: ghcr.io/aaen-studios/loom
+    command: updater --service loom
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - loom-data:/data
+      - ./:${PWD}:ro
+    restart: unless-stopped
+volumes:
+  loom-data:
+```
+
+Then Update backs up the data folder, pulls the new image, waits until nothing runs, swaps the container and checks it answers, or goes back to the one before. With Podman, give the updater Podman's socket instead ([Updates](docs/updates.md#in-a-container)).
+
 ### The program on its own
 
 Each [release](https://github.com/aaen-studios/loom/releases/latest) has the `loom` program for Linux (`loom-linux`, `loom-linux-arm64`), macOS on Apple silicon (`loom-macos`) and Windows (`loom-windows.exe`). `loom serve` runs it, and `loom` on its own lists every command.
