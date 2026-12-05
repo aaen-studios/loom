@@ -638,6 +638,10 @@ impl Worker {
         // What settle waits on: a new page asked for or loading, and loaded.
         if method == "Page.frameRequestedNavigation" or method == "Page.frameStartedLoading" { w.navigating = true }
         if method == "Page.loadEventFired" { w.loaded = true }
+        if method == "Fetch.requestPaused" {
+            if let err(why) = w.send("Fetch.failRequest", refusing(at(e, "params"))) { eprintln("loom: the browser: {why}") }
+            return
+        }
         if method != "Page.screencastFrame" { return }
         let params = at(e, "params")
         // The page sends the next frame once this one is answered, so answering
@@ -930,10 +934,7 @@ impl Worker {
         _ = try w.call("Page.setDownloadBehavior", Obj.new().s("behavior", String("deny")).done())
         _ = try w.call("Page.enable", Obj.new().done())
         if w.guarded {
-            var blocked = List<Json>()
-            for p in guarded_patterns() { blocked.push(Json.Str(p.copy())) }
-            _ = try w.call("Network.enable", Obj.new().done())
-            _ = try w.call("Network.setBlockedURLs", Obj.new().j("urls", Json.Array(blocked)).done())
+            for (method, params) in guarding() { _ = try w.call(method, params) }
         }
         w.back.send(Back.Open(w.key.copy(), true))
         w.cast()
@@ -1291,7 +1292,10 @@ impl Worker {
             let url = (str_at(args, "url") ?? String()).trim().copy()
             if let why = refused(url.copy(), w.guarded) { return error(why) }
             let r = try w.call("Page.navigate", Obj.new().s("url", url.copy()).done())
-            if let failed = str_at(r, "errorText") { return error("Couldn't open {url}: {failed}.") }
+            if let failed = str_at(r, "errorText") {
+                if w.guarded and failed.contains("ERR_BLOCKED_BY_CLIENT") { return error("Couldn't open {url}: it's on the computer the browser runs on or a network of its, which your browser never opens.") }
+                return error("Couldn't open {url}: {failed}.")
+            }
             w.settle()
             return text(try w.outline())
         }
@@ -1427,10 +1431,7 @@ impl Worker {
         var t = Tab { sock: try connect("ws://127.0.0.1:{w.port}/devtools/page/{target}"), next_id: 0, said: List<String>() }
         for domain in ["Page", "Runtime", "Log"] { _ = try t.call("{domain}.enable", Obj.new().done()) }
         if w.guarded {
-            var blocked = List<Json>()
-            for p in guarded_patterns() { blocked.push(Json.Str(p.copy())) }
-            _ = try t.call(String("Network.enable"), Obj.new().done())
-            _ = try t.call(String("Network.setBlockedURLs"), Obj.new().j("urls", Json.Array(blocked)).done())
+            for (method, params) in guarding() { _ = try t.call(String(method), params) }
         }
         _ = try t.call(String("Emulation.setDeviceMetricsOverride"), Obj.new().i("width", width).i("height", height).i("deviceScaleFactor", scale).b("mobile", false).done())
         _ = try t.call(String("Emulation.setEmulatedMedia"), Obj.new().j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
@@ -1652,6 +1653,11 @@ impl Tab {
             let Message.Text(said) = m else continue
             let reply = try parse(said)
             if let event = str_at(reply.copy(), "method") {
+                if event == "Fetch.requestPaused" {
+                    t.next_id += 1
+                    try t.sock.send_text("{Obj.new().i("id", t.next_id).s("method", String("Fetch.failRequest")).j("params", refusing(at(reply, "params"))).done()}")
+                    continue
+                }
                 t.heard(event, at(reply, "params"))
                 continue
             }
@@ -1846,12 +1852,40 @@ fn key_commands(name: String, bits: i64) -> List<Json> {
 }
 
 // What a guarded browser loads nothing from: files, the computer itself, and
-// the private networks it may be on. Chrome matches them against each request's
-// address as it writes it, so 2130706433 is 127.0.0.1 here too.
+// the networks it may be on, the ranges a sandbox's fence keeps it from that an
+// address can be written in (server/fence.calx): the private ones, a tailnet's
+// 100.64/10, link-local, the IETF's 192.0.0/24, 198.18/15, and every IPv6 address
+// written as one. Chrome matches them against each request's address as it
+// writes it, so 2130706433 is 127.0.0.1 here too, and localhost with its root's
+// dot is localhost. A name that leads to one is the egress's to refuse
+// (server/egress.calx).
 fn guarded_patterns() -> List<String> {
-    var p: List<String> = ["file:*", "*://localhost/*", "*://localhost:*", "*://*.localhost/*", "*://*.localhost:*", "*://127.*", "*://0.*", "*://10.*", "*://192.168.*", "*://169.254.*", "*://[*"]
+    var p: List<String> = ["file:*", "*://localhost/*", "*://localhost:*", "*://*.localhost/*", "*://*.localhost:*", "*://localhost./*", "*://localhost.:*", "*://*.localhost./*", "*://*.localhost.:*", "*://127.*", "*://0.*", "*://10.*", "*://192.168.*", "*://169.254.*", "*://192.0.0.*", "*://198.18.*", "*://198.19.*", "*://[*"]
     for n in 16..32 { p.push("*://172.{n}.*") }
+    for n in 64..128 { p.push("*://100.{n}.*") }
     return p
+}
+
+// What a guarded browser's page and html_preview's tab are told, so nothing in
+// guarded_patterns loads: DevTools' list of blocked addresses, which fails what a
+// page fetches at once, but which Chrome 158 holds to no navigation; and Fetch,
+// which pauses every request whose address is on it, navigations and frames too,
+// for `refusing` to fail as soon as the pause is heard of (LOO-800).
+fn guarding() -> List<(str, Json)> {
+    var urls = List<Json>()
+    var patterns = List<Json>()
+    for p in guarded_patterns() {
+        urls.push(Json.Str(p.copy()))
+        patterns.push(Obj.new().s("urlPattern", p).s("requestStage", String("Request")).done())
+    }
+    return [("Network.enable", Obj.new().done()), ("Network.setBlockedURLs", Obj.new().j("urls", Json.Array(urls)).done()), ("Fetch.enable", Obj.new().j("patterns", Json.Array(patterns)).done())]
+}
+
+// What fails a request Fetch paused, whose `params` are Fetch.requestPaused's: as
+// the client's own block, net::ERR_BLOCKED_BY_CLIENT. Only what guarded_patterns
+// holds is paused.
+fn refusing(params: Json) -> Json {
+    return Obj.new().s("requestId", str_at(params, "requestId") ?? String()).s("errorReason", String("BlockedByClient")).done()
 }
 
 // An address's host and port, lowercase, without who's logged in: what a
@@ -1994,7 +2028,18 @@ fn a_guarded_browser_opens_only_the_web() {
     assert(refused(String("file:///C:/notes.txt"), false) == none)
     assert(refused(String("javascript:alert(1)"), false) != none)
     assert(refused(String(""), false) != none)
-    assert(guarded_patterns().len() == 27)
+    // A tailnet's 100.64/10, and nothing past it.
+    let p = guarded_patterns()
+    assert(p.len() == 98 and p.contains(String("*://100.64.*")) and p.contains(String("*://100.127.*")))
+    assert(not p.contains(String("*://100.63.*")) and not p.contains(String("*://100.128.*")))
+    assert(p.contains(String("*://localhost.:*")) and p.contains(String("*://198.19.*")))
+    // Each is blocked as it's written, and paused by Fetch, to be failed.
+    let g = guarding()
+    assert(g.len() == 3 and g[2].0 == "Fetch.enable")
+    let patterns = at(g[2].1.copy(), "patterns")
+    assert(patterns.len() == 98 and str_at(patterns.at(0) ?? Json.Null, "urlPattern") == some(String("file:*")) and str_at(patterns.at(0) ?? Json.Null, "requestStage") == some(String("Request")))
+    let failing = refusing(Obj.new().s("requestId", String("interception-job-7.0")).s("request", String("ignored")).done())
+    assert("{failing}" == #"{"requestId":"interception-job-7.0","errorReason":"BlockedByClient"}"#)
 }
 
 @test

@@ -3,19 +3,21 @@ module tests.protocol.guarded_browser
 // A guarded browser, an agent's in a sandbox with the internet, which runs on the
 // instance's computer (docs/agents-that-do-things.md, "The agent's browser";
 // server/egress.calx, `guard`). Started as the instance starts one, through its
-// door, it opens no page on a tailnet's address, a home's or the server's own,
-// nor on a name that leads to the server: its loopback by a name Chrome's own
-// list of addresses doesn't catch, and the computer's own name. Something listens
-// on every address of this computer's, and no request reaches it. A page on the
-// internet opens. tests/protocol/sandbox.calx opens them in a member's agent's
-// browser, with a name for a tailnet's address in CI. Without Chrome, Edge or
-// Chromium here, it says it skipped.
+// door, it opens no page on a tailnet's address, a home's, its loopback or the
+// server's own, which its own list refuses before the door is asked, whether it's
+// opened, framed or fetched by a page (LOO-800), nor on the computer's own name,
+// which the door refuses. Something listens on every address of this computer's,
+// and no request reaches it. A page on the internet opens.
+// tests/protocol/sandbox.calx opens them in a member's agent's browser, with a
+// name for a tailnet's address in CI. Without Chrome, Edge or Chromium here, it
+// says it skipped.
 //
 //     calx tests/protocol/guarded_browser.calx
 import std.fs
 import std.net.{Event, Net, host_name}
 import std.process.{exit}
-import shared.obj.{Obj}
+import std.json.{Json, parse}
+import shared.obj.{Obj, at, str_at}
 import server.browser
 import server.egress
 import server.fence
@@ -37,12 +39,17 @@ struct Rig {
 }
 
 impl Rig {
-    // Opens `url` in the browser, answering whatever reaches the listener
-    // meanwhile, and gives what browser_open gave, as text.
+    // Opens `url` in the browser, and gives what browser_open gave, as text.
     fn open(r: mut Rig, url: String) -> String ! Error {
+        return try r.call("open", Obj.new().s("url", url).done())
+    }
+
+    // Does the browser's call `name` with `args`, answering whatever reaches the
+    // listener meanwhile, and gives what it gave, as text.
+    fn call(r: mut Rig, name: str, args: own Json) -> String ! Error {
         r.next += 1
         let call = "c_{r.next}"
-        r.to.send(browser.In.Do(browser.Op { call: call.copy(), name: String("open"), args: Obj.new().s("url", url.copy()).done() }))
+        r.to.send(browser.In.Do(browser.Op { call: call.copy(), name: String(name), args: args }))
         let until = now() + START_MS
         var events = List<Event>()
         while now() < until {
@@ -67,8 +74,23 @@ impl Rig {
                 }
             }
         }
-        fail "browser_open {url} didn't come back in {START_MS} ms"
+        fail "browser {name} didn't come back in {START_MS} ms"
     }
+}
+
+// The text of a tool's result, without its pictures.
+fn texts(result: String) -> String {
+    let j = match parse(result.copy()) {
+        ok(v) => v,
+        err(_) => return result.copy(),
+    }
+    var out = List<String>()
+    if let Json.Array(items) = at(j, "content") {
+        for c in items {
+            if let t = str_at(c, "text") { out.push(t) }
+        }
+    }
+    return out.join("\n")
 }
 
 fn see(passed: bool, what: String, got: String) ! Error {
@@ -86,16 +108,28 @@ fn run() ! Error {
     let (to, thread) = browser.start(1, String("u_1/a_1"), data.copy(), profile, true, door.port, String(), (browser.PAGE_WIDTH, browser.PAGE_HEIGHT), none, browser.BackTo { to: back.sender(), waker: try net.waker() })
     var r = Rig { net: net, back: back, to: to, reached: 0, next: 0 }
 
-    var refused: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{port}/"), (String("a home's"), "http://192.168.250.7:{port}/"), (String("the benchmarking range OrbStack's machines are in"), "http://198.19.249.3:{port}/")]
-    for a in fence.own_addresses() {
-        if a.is_v4() and not a.is_link_local() { refused.push(("the server's own address {a.to_string()}", "http://{a.to_string()}:{port}/")) }
-    }
-    // Chrome's own list doesn't catch localhost written with its root's dot.
-    refused.push((String("its loopback by a name"), "http://localhost.:{port}/"))
-    for (what, url) in refused {
+    // An address on its list is refused by the browser itself, before its door is asked.
+    let listed: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{port}/"), (String("a home's"), "http://192.168.250.7:{port}/"), (String("the benchmarking range OrbStack's machines are in"), "http://198.19.249.3:{port}/"), (String("its loopback"), "http://127.0.0.1:{port}/"), (String("its IPv6 loopback"), "http://[::1]:{port}/"), (String("localhost with its root's dot"), "http://localhost.:{port}/")]
+    for (what, url) in listed {
         let got = try r.open(url.copy())
-        try see(got.contains("never reaches") and r.reached == 0, "a guarded browser opens no page on {what}", got)
+        try see(got.contains("your browser never opens") and r.reached == 0, "a guarded browser opens no page on {what}, by its own list", got)
     }
+    // The server's own: a private address by its list, a public one by its door.
+    for a in fence.own_addresses() {
+        if not a.is_v4() or a.is_link_local() { continue }
+        let got = try r.open("http://{a.to_string()}:{port}/")
+        try see((got.contains("your browser never opens") or got.contains("never reaches")) and r.reached == 0, "nor on the server's own address {a.to_string()}", got)
+    }
+    // What the page itself asks for: a frame, a picture, and fetches, which the
+    // browser fails when it blocks one and the door answers with its 403 when it doesn't.
+    var asks = List<String>()
+    for host in ["127.0.0.1", "192.168.250.7", "100.100.7.1"] {
+        asks.push("fetch('http://{host}:{port}/x', \{ mode: 'no-cors' \}).then(() => console.log('answered {host}'), () => console.log('blocked {host}'))")
+    }
+    let page = "<!doctype html><title>Asks</title><iframe src=\"http://127.0.0.1:{port}/\"></iframe><img src=\"http://192.168.250.7:{port}/x.png\"><script>{asks.join("; ")}</script>"
+    let drawn = texts(try r.call("preview", Obj.new().s("html", page).done()))
+    try see(r.reached == 0 and drawn.contains("blocked 127.0.0.1") and drawn.contains("blocked 192.168.250.7") and drawn.contains("blocked 100.100.7.1") and not drawn.contains("answered"), String("what a page asks for on them is refused by the list too"), drawn)
+    // A name that leads to the server isn't on the list, and its door refuses it.
     let name = host_name()
     let mine = try r.open("http://{name}:{port}/")
     if mine.contains("never reaches") {
