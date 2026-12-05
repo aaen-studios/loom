@@ -561,9 +561,11 @@ jobs:
   # Each system's image tagged with the version, for both: loom-computer:<version> for
   # Debian and loom-computer:<version>-<system> for the others, which server/computer.calx
   # looks for first (images_for).
+  # always(), as `computer` has: without it the implicit success() counts `full`, which is
+  # skipped when the full run was already green, and the images go untagged (v0.7.1).
   computer-image:
     needs: computer
-    if: github.ref_type == 'tag'
+    if: always() && github.ref_type == 'tag' && needs.computer.result == 'success'
     strategy:
       fail-fast: false
       matrix:
