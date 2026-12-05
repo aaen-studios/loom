@@ -2868,6 +2868,27 @@ fn logged_text(text: String, secrets: List<(String, String)>) -> String {
 
 // `j` as the activity log keeps it: each of `secrets` (name, value) in it,
 // and a member named like a password or a token, shown only as its length.
+// Whether a field by this name holds what the log shows only the length of. `secret`
+// alone is left: loom's own tools name a secret with it, and its name is what the log
+// is for.
+fn secret_field(key: String) -> bool {
+    let low = key.to_lower_root()
+    for part in ["password", "passphrase", "token", "api_key", "apikey", "_secret", "secret_key", "secretkey", "access_key", "private_key", "privatekey", "credential", "cookie", "authorization", "bearer"] {
+        if low.contains(part) { return true }
+    }
+    return false
+}
+
+@test
+fn a_field_named_for_a_secret_is_hidden_in_the_log() {
+    for k in ["password", "GITHUB_TOKEN", "client_secret", "AWS_SECRET_ACCESS_KEY", "private_key", "Authorization", "Cookie", "credentials"] {
+        assert(secret_field(String(k)))
+    }
+    for k in ["secret", "secrets", "name", "author", "command"] {
+        assert(not secret_field(String(k)))
+    }
+}
+
 fn hide_secrets(j: Json, secrets: List<(String, String)>) -> Json {
     match j.copy() {
         Json.Str(s) => return Json.Str(logged_text(s, secrets)),
@@ -2879,9 +2900,7 @@ fn hide_secrets(j: Json, secrets: List<(String, String)>) -> Json {
         Json.Object(o) => {
             var m = LinkedMap<String, Json>()
             for (k, v) in o {
-                let low = k.to_lower_root()
-                let hidden = low.contains("password") or low.contains("passphrase") or low.contains("token") or low.contains("api_key") or low.contains("apikey")
-                if hidden {
+                if secret_field(k.copy()) {
                     if let Json.Str(s) = v.copy() {
                         m.insert(k.copy(), Json.Str("[{rune_len(s)} characters]"))
                         continue

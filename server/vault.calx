@@ -276,7 +276,7 @@ fn shown_forms(value: String) -> List<String> {
     while bare.ends_with("=") { bare = bare[..bare.len() - 1].copy() }
     let quoted = "{Json.Str(value.copy())}"
     let escaped = if quoted.len() >= 2 { quoted[1..quoted.len() - 1].copy() } else { value.copy() }
-    return [value.copy(), padded, bare, bytes.base64_url(b), url.encode(value.copy(), ""), url.encode_plus(value.copy(), ""), escaped]
+    return [value.copy(), padded, bare, bytes.base64_url(b.copy()), url.encode(value.copy(), ""), url.encode_plus(value.copy(), ""), escaped, bytes.hex(b)]
 }
 
 // Every form each of `values` can show in, the longest first, so a value inside
@@ -510,6 +510,8 @@ fn hides_a_value_in_each_form_it_shows_in() {
     assert(quoted == "•••••")
     let encoded = hidden(String("?key=p%40ss%20word"), [String("p@ss word")])
     assert(encoded == "?key=•••••")
+    let hexed = hidden("x {bytes.hex(token.to_bytes())} y", [token.copy()])
+    assert(hexed == "x ••••• y")
     let j = hidden_json(parse(String(#"{"out":["x hunter2-wool y"],"n":1}"#))!, [String("hunter2-wool")])
     assert("{j}" == #"{"out":["x ••••• y"],"n":1}"#)
 }
