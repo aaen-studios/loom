@@ -6121,6 +6121,15 @@ impl Instance {
                 if not i.browser_in_use(key.copy()) { i.close_browser(key) }
             }
         }
+        // Each view its logic changed since it was last kept, kept now: a change in its
+        // last second would otherwise be gone when it starts again (LOO-731).
+        var changed = List<String>()
+        for (k, l) in i.views_live {
+            if l.dirty { changed.push(k.copy()) }
+        }
+        for k in changed {
+            if let err(e) = i.view_keep(k) { eprintln("loom: keeping a view as the instance stops: {e}") }
+        }
         var running = List<String>()
         for (k, _) in i.procs { running.push(k.copy()) }
         for k in running {
