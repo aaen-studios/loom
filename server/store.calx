@@ -1401,7 +1401,7 @@ impl Store {
     // in place of any it had. A phone that takes push through the relay keeps its
     // sealed token, base64, with `env` `relay:` and its X25519 key, base64.
     pub fn set_push_token(self, user: String, device: String, token: String, env: String, time: i64) ! Error {
-        _ = try self.db.execute(String("INSERT OR REPLACE INTO push_tokens (device, user, token, env, at) VALUES (?, ?, ?, ?, ?)"), [t(device), t(user), t(token), t(env), Value.Int(time)])
+        _ = try self.db.execute(String("INSERT INTO push_tokens (device, user, token, env, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (device) DO UPDATE SET token = excluded.token, env = excluded.env, at = excluded.at WHERE push_tokens.user = excluded.user"), [t(device), t(user), t(token), t(env), Value.Int(time)])
     }
 
     pub fn delete_push_token(self, device: String) ! Error {
@@ -1602,7 +1602,7 @@ impl Store {
     // Keeps `now` as the model a chat is on, or with null, that it's on its own again.
     pub fn put_model_now(self, user: String, conversation: String, model: Json) ! Error {
         let kept = if model == Json.Null { String() } else { "{model}" }
-        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, now) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET now = excluded.now"), [t(conversation), t(user), t(kept)])
+        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, now) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET now = excluded.now WHERE model_fallbacks.user = excluded.user"), [t(conversation), t(user), t(kept)])
     }
 
     // The message of the card that says a chat went to another model, or "".
@@ -1612,7 +1612,7 @@ impl Store {
     }
 
     pub fn put_fallback_card(self, user: String, conversation: String, card: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, card) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET card = excluded.card"), [t(conversation), t(user), t(card)])
+        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, card) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET card = excluded.card WHERE model_fallbacks.user = excluded.user"), [t(conversation), t(user), t(card)])
     }
 
     // The model a chat's next session is set back to, when it had no session
@@ -1623,7 +1623,7 @@ impl Store {
     }
 
     pub fn put_model_back(self, user: String, conversation: String, value: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, back) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET back = excluded.back"), [t(conversation), t(user), t(value)])
+        _ = try self.db.execute(String("INSERT INTO model_fallbacks (conversation, user, back) VALUES (?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET back = excluded.back WHERE model_fallbacks.user = excluded.user"), [t(conversation), t(user), t(value)])
     }
 
     // `user`'s chats with `agent` on another model than loom set.
@@ -1690,7 +1690,7 @@ impl Store {
         let id = (agent.get(String("id")) ?? Json.Null).as_str() ?? String()
         let revision = (agent.get(String("revision")) ?? Json.Null).as_i64() ?? 0
         _ = try self.db.execute(String("INSERT INTO agents (id, user, json) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json WHERE agents.user = excluded.user"), [t(id.copy()), t(user.copy()), t("{agent}")])
-        _ = try self.db.execute(String("INSERT INTO agent_revisions (agent, user, revision, json, by, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (agent, revision) DO UPDATE SET json = excluded.json, by = excluded.by, at = excluded.at"), [t(id), t(user), Value.Int(revision), t("{agent}"), t(by), Value.Int(now())])
+        _ = try self.db.execute(String("INSERT INTO agent_revisions (agent, user, revision, json, by, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (agent, revision) DO UPDATE SET json = excluded.json, by = excluded.by, at = excluded.at WHERE agent_revisions.user = excluded.user"), [t(id), t(user), Value.Int(revision), t("{agent}"), t(by), Value.Int(now())])
     }
 
     // Stores an agent without a revision of it: for what loom learns about
@@ -1893,7 +1893,7 @@ impl Store {
     // Keeps `conversation`'s room as `room`.
     pub fn put_room(self, user: String, conversation: String, room: Json) ! Error {
         let everyone: i64 = if (room.get(String("everyone")) ?? Json.Null).as_bool() ?? false { 1 } else { 0 }
-        _ = try self.db.execute(String("INSERT INTO rooms (conversation, user, json, everyone) VALUES (?, ?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET json = excluded.json"), [t(conversation), t(user), t("{room}"), Value.Int(everyone)])
+        _ = try self.db.execute(String("INSERT INTO rooms (conversation, user, json, everyone) VALUES (?, ?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET json = excluded.json WHERE rooms.user = excluded.user"), [t(conversation), t(user), t("{room}"), Value.Int(everyone)])
     }
 
     // The conversation of `user`'s Everyone chat, the one loom made, if it's still
@@ -1982,7 +1982,7 @@ impl Store {
     // agent's. With `from`, the program it was on, its next turn starts with
     // loom's summary of it; with "", it doesn't.
     pub fn set_conversation_program(self, user: String, conversation: String, program: String, from: String) ! Error {
-        _ = try self.db.execute(String("INSERT INTO conversation_programs (conversation, user, program, summary_from) VALUES (?, ?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET program = excluded.program, summary_from = excluded.summary_from"), [t(conversation), t(user), t(program), t(from)])
+        _ = try self.db.execute(String("INSERT INTO conversation_programs (conversation, user, program, summary_from) VALUES (?, ?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET program = excluded.program, summary_from = excluded.summary_from WHERE conversation_programs.user = excluded.user"), [t(conversation), t(user), t(program), t(from)])
     }
 
     // The program `conversation` was moved to, if it was.
@@ -2015,7 +2015,7 @@ impl Store {
             _ = try self.db.execute(String("DELETE FROM member_backups WHERE conversation = ? AND agent = ? AND user = ?"), [t(conversation), t(agent), t(user)])
             return
         }
-        _ = try self.db.execute(String("INSERT INTO member_backups (conversation, agent, user, card) VALUES (?, ?, ?, ?) ON CONFLICT (conversation, agent) DO UPDATE SET card = excluded.card"), [t(conversation), t(agent), t(user), t(card)])
+        _ = try self.db.execute(String("INSERT INTO member_backups (conversation, agent, user, card) VALUES (?, ?, ?, ?) ON CONFLICT (conversation, agent) DO UPDATE SET card = excluded.card WHERE member_backups.user = excluded.user"), [t(conversation), t(agent), t(user), t(card)])
     }
 
     // The members of group chat `conversation` whose card still has its button.
@@ -4073,7 +4073,7 @@ impl Store {
         }
         let at = now()
         for agent in agents {
-            _ = try self.db.execute(String("INSERT OR REPLACE INTO deleted_untold (message, agent, user, conversation, role, said_by, words, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"), [t(id.copy()), t(agent), t(user.copy()), t(conversation.copy()), t(role.copy()), t(said_by.copy()), t(words.copy()), Value.Int(at)])
+            _ = try self.db.execute(String("INSERT INTO deleted_untold (message, agent, user, conversation, role, said_by, words, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message, agent) DO UPDATE SET conversation = excluded.conversation, role = excluded.role, said_by = excluded.said_by, words = excluded.words, at = excluded.at WHERE deleted_untold.user = excluded.user"), [t(id.copy()), t(agent), t(user.copy()), t(conversation.copy()), t(role.copy()), t(said_by.copy()), t(words.copy()), Value.Int(at)])
         }
         var replies = List<Json>()
         for r in try self.db.query(String("SELECT json FROM messages WHERE user = ? AND conversation = ? AND json_extract(json, '$.reply.message') = ?"), [t(user.copy()), t(conversation), t(id)]) {
@@ -4110,7 +4110,7 @@ impl Store {
     // answer to a watch's wake (`routine` "", and `came` what woke it), for that
     // chat's own session to be told of with its next turn there.
     pub fn post_untold(self, user: String, conversation: String, message: String, routine: String, came: String) ! Error {
-        _ = try self.db.execute(String("INSERT OR REPLACE INTO posts_untold (message, user, conversation, routine, came, at) VALUES (?, ?, ?, ?, ?, ?)"), [t(message), t(user), t(conversation), t(routine), t(came), Value.Int(now())])
+        _ = try self.db.execute(String("INSERT INTO posts_untold (message, user, conversation, routine, came, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (message) DO UPDATE SET conversation = excluded.conversation, routine = excluded.routine, came = excluded.came, at = excluded.at WHERE posts_untold.user = excluded.user"), [t(message), t(user), t(conversation), t(routine), t(came), Value.Int(now())])
     }
 
     // What sessions of their own put in `conversation` that its own session
@@ -4696,6 +4696,19 @@ fn a_row_with_someone_else_s_id_is_left_as_it_is() {
     let kept = s.message(a.id.copy(), String("msg_1"))! ?? Json.Null
     assert(str_at(kept, "text") == some(String("a's own")))
     assert(s.message(b.id.copy(), String("msg_1"))! == none)
+    // Rows kept by a conversation's or an agent's id are their own person's too.
+    s.set_conversation_program(a.id.copy(), String("c_1"), String("codex"), String())!
+    s.set_conversation_program(b.id.copy(), String("c_1"), String("claude"), String())!
+    assert(s.conversation_program(a.id.copy(), String("c_1"))! == some(String("codex")))
+    assert(s.conversation_program(b.id.copy(), String("c_1"))! == none)
+    s.put_fallback_card(a.id.copy(), String("c_1"), String("msg_1"))!
+    s.put_fallback_card(b.id.copy(), String("c_1"), String("msg_9"))!
+    assert(s.fallback_card(a.id.copy(), String("c_1"))! == String("msg_1"))
+    s.put_agent(a.id.copy(), Obj.new().s("id", String("a_1")).i("revision", 1).s("name", String("a's")).done(), String("a"))!
+    s.put_agent(b.id.copy(), Obj.new().s("id", String("a_1")).i("revision", 1).s("name", String("b's")).done(), String("b"))!
+    let revisions = s.agent_revisions(a.id.copy(), String("a_1"))!
+    assert(revisions.len() == 1 and str_at(revisions[0].get(String("agent")) ?? Json.Null, "name") == some(String("a's")))
+    assert(s.agent_revisions(b.id.copy(), String("a_1"))!.len() == 0)
 }
 
 @test
