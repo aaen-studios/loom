@@ -167,15 +167,32 @@ fn run() ! Error {
     try guarded(net, gate)
 }
 
+// How many connections `target` has taken since it was last asked, each closed.
+fn taken(target: Net) -> i64 {
+    var n: i64 = 0
+    var events = List<Event>()
+    for _ in 0..3 {
+        target.poll(100, mut events)
+        for e in events {
+            if let Accepted(c) = e {
+                n += 1
+                target.close(c)
+            }
+        }
+    }
+    return n
+}
+
 // A guarded browser's door (egress.guard). Something listens on every address of
-// this computer's, answering as the gate does, so a request that got through
-// would come back 200.
+// this computer's, `target`, and never answers: a refused request must not reach
+// it at all, not even to open a connection there (LOO-801).
 fn guarded(net: Net, gate: u16) ! Error {
     let door = try egress.guard()
-    let port = try net.listen(String(""), 0)
+    let target = try Net.new()
+    let port = try target.listen(String(""), 0)
     for (what, host) in [("a tailnet's address", "100.100.7.1"), ("a home's", "192.168.1.5"), ("the server's loopback", "127.0.0.1"), ("its IPv6 loopback", "[::1]"), ("a tailnet's IPv6 address", "[fd7a:115c:a1e0::53]")] {
         let got = ask(net, gate, door.port, "GET http://{host}:{port}/ HTTP/1.1\r\nHost: {host}\r\n\r\n")
-        try see(got.contains("403") and got.contains("never reaches"), got.copy(), "a guarded browser's door refuses {what}, named as one")
+        try see(got.contains("403") and got.contains("never reaches") and taken(target) == 0, got.copy(), "a guarded browser's door refuses {what}, named as one")
     }
     let tunnel = ask(net, gate, door.port, String("CONNECT 100.100.7.1:443 HTTP/1.1\r\nHost: 100.100.7.1:443\r\n\r\n"))
     try see(tunnel.contains("403"), tunnel.copy(), String("and a CONNECT to one"))
@@ -183,15 +200,17 @@ fn guarded(net: Net, gate: u16) ! Error {
         if a.is_link_local() { continue }
         let shown = if a.is_v4() { a.to_string() } else { "[{a.to_string()}]" }
         let theirs = ask(net, gate, door.port, "GET http://{shown}:{port}/ HTTP/1.1\r\nHost: {shown}\r\n\r\n")
-        try see(theirs.contains("403") and theirs.contains("never reaches"), theirs.copy(), "and the server's own address {shown}")
+        try see(theirs.contains("403") and theirs.contains("never reaches") and taken(target) == 0, theirs.copy(), "and the server's own address {shown}")
     }
-    // By a name, it's refused once it's open, by the address it reached.
+    // By a name, it's refused by where the name leads, before anything is sent there.
     let local = ask(net, gate, door.port, "GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost\r\n\r\n")
-    try see(local.contains("403") and local.contains("localhost is at ") and not local.contains("the gate"), local.copy(), String("a name that leads to the server's loopback is refused by the address it reached"))
+    let local_taken = taken(target)
+    try see(local.contains("403") and local.contains("localhost is at ") and local_taken == 0, "{local} ({local_taken} connections opened there)", String("a name that leads to the server's loopback is refused before it's tried"))
     let name = host_name()
     let mine = ask(net, gate, door.port, "GET http://{name}:{port}/ HTTP/1.1\r\nHost: {name}\r\n\r\n")
     if mine.contains("403") {
-        try see(mine.contains("{name.to_lower_root()} is at ") and not mine.contains("the gate"), mine.copy(), String("so is the computer's own name"))
+        let mine_taken = taken(target)
+        try see(mine.contains("{name.to_lower_root()} is at ") and mine_taken == 0, "{mine} ({mine_taken} connections opened there)", String("so is the computer's own name"))
     } else if mine.contains("200") {
         fail "failed: the computer's own name, {name}, went through a guarded browser's door: {mine}"
     } else {
