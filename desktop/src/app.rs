@@ -2724,6 +2724,23 @@ ACTA_KEY=secret:ACTA_KEY",
         let answer = |ok: bool, output: &str| serde_json::json!({"t": "device.answer", "call": call, "ok": ok, "output": output});
         match ask.get("tool").and_then(Value::as_str).unwrap_or_default() {
             "read_clipboard" => {
+                // On Wayland through wl-paste, which reads the clipboard whatever app the
+                // person is in: GPUI gets it only while a window of loom's has the keys
+                // (`shell::wayland_paste`).
+                #[cfg(target_os = "linux")]
+                if let Some(pasting) = shell::wayland_paste() {
+                    let (tx, call) = (self.device_tx.clone(), call.clone());
+                    std::thread::spawn(move || {
+                        let (ok, output) = match pasting.text() {
+                            Ok(Some(t)) => (true, t),
+                            Ok(None) => (true, "The clipboard has no text.".to_string()),
+                            Err(e) => (false, format!("The clipboard couldn't be read: {e}")),
+                        };
+                        let _ = tx.send(serde_json::json!({"t": "device.answer", "call": call, "ok": ok, "output": output}));
+                        crate::wake::wake();
+                    });
+                    return;
+                }
                 let text = cx.read_from_clipboard().and_then(|c| c.text());
                 self.send(match text {
                     Some(t) => answer(true, &t),

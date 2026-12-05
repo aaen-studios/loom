@@ -1587,6 +1587,170 @@ impl Copying {
     }
 }
 
+/// What's on the Wayland clipboard, on its way here through `wl-paste` (`wayland_paste`):
+/// how to start `wl-paste` (or a stand-in for it), and the one listing the types the
+/// clipboard has.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub struct Pasting {
+    program: Box<dyn Fn() -> std::process::Command + Send>,
+    listing: std::process::Child,
+}
+
+/// How long reading the clipboard through `wl-paste` may take, both its runs together.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+const PASTE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The clipboard's types that are words, the first one offered taken: GPUI's on
+/// Wayland, in its order, and then plain text in any other character set.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+const TEXT_TYPES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+
+/// Reads the Wayland clipboard's words, for an agent's `read_clipboard` device tool.
+/// GPUI gets the clipboard's contents only while one of loom's windows has the keys,
+/// and an agent's call comes while the person is in another app, so it goes through
+/// `wl-paste` (wl-clipboard), which uses the compositor's data-control protocol. None
+/// off Wayland, or without `wl-paste`: the app reads it itself then.
+#[cfg(target_os = "linux")]
+pub fn wayland_paste() -> Option<Pasting> {
+    std::env::var_os("WAYLAND_DISPLAY").filter(|d| !d.is_empty())?;
+    paste_with(|| std::process::Command::new("wl-paste"))
+}
+
+/// Starts listing the clipboard's types with `program`, `wl-paste` or a stand-in for it.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn paste_with(program: impl Fn() -> std::process::Command + Send + 'static) -> Option<Pasting> {
+    let listing = quiet_run(program().arg("--list-types")).ok()?;
+    Some(Pasting {
+        program: Box::new(program),
+        listing,
+    })
+}
+
+/// `command` started with nothing on its input and both its outputs kept.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn quiet_run(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// What `child` wrote and how it ended, read as it goes so a lot of it never blocks it;
+/// or an error once `deadline` passes, with it ended.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn output_by(
+    mut child: std::process::Child,
+    deadline: std::time::Instant,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ];
+    for (which, pipe) in pipes.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut bytes);
+            }
+            let _ = tx.send((which, bytes));
+        });
+    }
+    let give_up = |mut child: std::process::Child, why: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(why)
+    };
+    let mut read = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok((which, bytes)) => read[which] = bytes,
+            Err(_) => return give_up(child, "wl-paste didn't answer in time".into()),
+        }
+    }
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            Ok(None) => return give_up(child, "wl-paste didn't answer in time".into()),
+            Err(e) => return give_up(child, e.to_string()),
+        }
+    };
+    let [stdout, stderr] = read;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// What a run of `wl-paste` gave, none when the clipboard has nothing, or nothing of the
+/// kind asked for, as when it changed between the two runs.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn pasted(out: std::process::Output) -> Result<Option<Vec<u8>>, String> {
+    if out.status.success() {
+        return Ok(Some(out.stdout));
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let nothing = [
+        "Nothing is copied",
+        "not available as requested type",
+        "No suitable type",
+    ];
+    if nothing.iter().any(|n| said.contains(n)) {
+        return Ok(None);
+    }
+    Err(format!("wl-paste failed ({}): {}", out.status, said.trim()))
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+impl Pasting {
+    /// The clipboard's words, or none when it has no words, waited for off the main
+    /// thread.
+    pub fn text(self) -> Result<Option<String>, String> {
+        self.text_within(PASTE_LIMIT)
+    }
+
+    fn text_within(self, limit: std::time::Duration) -> Result<Option<String>, String> {
+        let deadline = std::time::Instant::now() + limit;
+        let Some(listed) = pasted(output_by(self.listing, deadline)?)? else {
+            return Ok(None);
+        };
+        let listed = String::from_utf8_lossy(&listed);
+        let offered: Vec<&str> = listed.lines().map(str::trim).collect();
+        let Some(kind) = TEXT_TYPES
+            .iter()
+            .find(|t| offered.contains(t))
+            .copied()
+            .or_else(|| {
+                offered
+                    .iter()
+                    .find(|t| t.starts_with("text/plain;"))
+                    .copied()
+            })
+        else {
+            return Ok(None);
+        };
+        let reading = quiet_run((self.program)().args(["--no-newline", "--type", kind]))
+            .map_err(|e| e.to_string())?;
+        Ok(pasted(output_by(reading, deadline)?)?
+            .map(|words| String::from_utf8_lossy(&words).into_owned()))
+    }
+}
+
 /// The longest side a screenshot is sent at: what models read a picture at best.
 const SHOT_SIDE: u32 = 1568;
 
@@ -1806,6 +1970,29 @@ mod tests {
             Some(Path::new("/tmp/w-0").to_path_buf())
         );
         assert_eq!(super::wayland_socket(Path::new("wayland-1"), None), None);
+    }
+
+    /// Reads the clipboard of the Wayland session it runs in, with no window of its own,
+    /// as an agent's `read_clipboard` does while the person is in another app; it only
+    /// reads. Needs a session with wl-clipboard, so CI leaves it out:
+    /// `cargo test reads_the_session -- --ignored` runs it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn reads_the_session_clipboard() {
+        let read = super::wayland_paste()
+            .expect("a Wayland session with wl-paste")
+            .text()
+            .expect("the clipboard read");
+        let own = std::process::Command::new("wl-paste")
+            .args(["--no-newline", "--type", "text"])
+            .output()
+            .unwrap();
+        let expected = own
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&own.stdout).into_owned());
+        assert_eq!(read, expected);
     }
 
     // Needs a screen, so CI leaves it out: `cargo test -- --ignored` runs it.
@@ -2062,6 +2249,108 @@ mod tests {
         // Not there at all.
         let missing = std::process::Command::new(dir.join("no-such-wl-copy"));
         assert!(super::copy_with(missing, "x").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `read_clipboard` on Wayland asks `wl-paste` for the types the clipboard has, and
+    /// reads it as the first that's words, GPUI's first, with nothing added; one that has
+    /// no words, or nothing, says so; one that fails or hangs is said to, and one that
+    /// isn't there is left to the app (LOO-772).
+    #[cfg(unix)]
+    #[test]
+    fn wl_paste_reads_the_words_as_gpui_would() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("loom-wl-paste-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A stand-in for wl-paste: the types in $TYPES, one a line, and the words in
+        // $OUT/words, with what it was asked for the last time kept in $OUT/args.
+        let script = dir.join("wl-paste");
+        std::fs::write(
+            &script,
+            "if [ \"$1\" = --list-types ]; then\n  [ -n \"$TYPES\" ] || { echo 'Nothing is copied' >&2; exit 1; }\n  printf '%s\\n' $TYPES\n  exit 0\nfi\nprintf '%s\\n' \"$@\" > \"$OUT/args\"\ncat \"$OUT/words\"\n",
+        )
+        .unwrap();
+        let words = "com.example.loom.widget\n  npm run build\n";
+        std::fs::write(dir.join("words"), words).unwrap();
+        let with = |types: &str| {
+            let (script, dir, types) = (script.clone(), dir.clone(), types.to_string());
+            move || {
+                let mut c = std::process::Command::new("sh");
+                c.arg(&script).env("OUT", &dir).env("TYPES", &types);
+                c
+            }
+        };
+        let read = |types: &str| super::paste_with(with(types)).expect("it starts").text();
+        let asked = || std::fs::read_to_string(dir.join("args")).unwrap();
+
+        // Every kind of words offered, as a browser offers them: GPUI's first is read,
+        // and the trailing newline is the clipboard's own.
+        let started = Instant::now();
+        assert_eq!(
+            read("text/html text/plain UTF8_STRING text/plain;charset=utf-8"),
+            Ok(Some(words.to_string()))
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(asked(), "--no-newline\n--type\ntext/plain;charset=utf-8\n");
+        // Only plain text, as some terminals offer it, or in another character set.
+        assert_eq!(read("text/plain"), Ok(Some(words.to_string())));
+        assert_eq!(asked(), "--no-newline\n--type\ntext/plain\n");
+        assert_eq!(
+            read("text/plain;charset=iso-8859-1"),
+            Ok(Some(words.to_string()))
+        );
+        assert_eq!(
+            asked(),
+            "--no-newline\n--type\ntext/plain;charset=iso-8859-1\n"
+        );
+        // A picture, and nothing at all.
+        let _ = std::fs::remove_file(dir.join("args"));
+        assert_eq!(read("image/png"), Ok(None));
+        assert!(!dir.join("args").exists(), "it isn't asked for a picture");
+        assert_eq!(read(""), Ok(None));
+        // Words that went between the two runs, with what wl-paste says then.
+        let gone = super::paste_with(|| {
+            let mut c = std::process::Command::new("sh");
+            c.args([
+                "-c",
+                "if [ \"$1\" = --list-types ]; then echo text/plain; exit 0; fi\necho 'Clipboard content is not available as requested type \"text/plain\"' >&2\nexit 1",
+                "sh",
+            ]);
+            c
+        })
+        .unwrap();
+        assert_eq!(gone.text(), Ok(None));
+        // A lot of words, more than a pipe holds.
+        let many = "loom ".repeat(200_000);
+        std::fs::write(dir.join("words"), &many).unwrap();
+        assert_eq!(read("UTF8_STRING"), Ok(Some(many)));
+        // One that fails, and one that never answers.
+        let failed = super::paste_with(|| {
+            let mut c = std::process::Command::new("sh");
+            c.args([
+                "-c",
+                "echo 'Failed to connect to a Wayland server' >&2; exit 1",
+            ]);
+            c
+        })
+        .unwrap();
+        assert!(failed.text().unwrap_err().contains("Failed to connect"));
+        let hung = super::paste_with(|| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "sleep 30"]);
+            c
+        })
+        .unwrap();
+        let started = Instant::now();
+        assert!(hung.text_within(Duration::from_millis(200)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Not there at all.
+        let missing = dir.join("no-such-wl-paste");
+        assert!(super::paste_with(move || std::process::Command::new(&missing)).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
