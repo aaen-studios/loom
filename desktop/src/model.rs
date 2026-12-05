@@ -4413,15 +4413,21 @@ fn skipped_span(s: &str) -> Option<usize> {
     None
 }
 
+/// Whether `c` ends an address in a message's words, as server/links.calx's `url_end`
+/// says: a space, `<`, `>`, `"`, a backtick or a backslash. A backslash after an address
+/// is an escape, as `\"` in a JSON string, and a link written with it would never close
+/// (LOO-598).
+fn ends_address(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`' | '\\')
+}
+
 /// The bare address at the start of `s`, without what usually ends a sentence after
 /// it, or None.
 fn bare_link(s: &str) -> Option<&str> {
     if !(s.starts_with("https://") || s.starts_with("http://")) {
         return None;
     }
-    let end = s
-        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
-        .unwrap_or(s.len());
+    let end = s.find(ends_address).unwrap_or(s.len());
     let url = s[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'']);
     Some(if url.len() > "https://".len() {
         url
@@ -4674,9 +4680,7 @@ fn line_links(line: &str, inline: &Inline) -> String {
         }
         // A bare address: its icon, and its page's title linking to it.
         if rest.starts_with("https://") || rest.starts_with("http://") {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
-                .unwrap_or(rest.len());
+            let end = rest.find(ends_address).unwrap_or(rest.len());
             let url = rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'']);
             let url = if url.is_empty() { &rest[..end] } else { url };
             if let Some(id) = card_in(url, inline.cards) {
@@ -4686,7 +4690,10 @@ fn line_links(line: &str, inline: &Inline) -> String {
             }
             match links.get(url).filter(|l| !l.title.trim().is_empty()) {
                 Some(l) => {
-                    let title = short_title(l.title.trim()).replace(['[', ']'], "");
+                    // A backslash in it stays one, not an escape of what follows it.
+                    let title = short_title(l.title.trim())
+                        .replace(['[', ']'], "")
+                        .replace('\\', "\\\\");
                     out.push_str(&icon(url));
                     out.push_str(&format!("[{title}]({url})"));
                 }
@@ -15188,6 +15195,18 @@ mod tests {
             with_link_icons("at https://a.example/y and https://c.example/", &inline),
             "at https://a.example/y and https://c.example/"
         );
+        // An address ends at a backslash, as in a JSON string, so its link closes; and a
+        // backslash in a title stays one (LOO-598).
+        let mut escaped = links.clone();
+        escaped.insert(
+            "https://a.example/a.jpg".to_string(),
+            page("a.example/a.jpg\\", None),
+        );
+        inline.links = &escaped;
+        assert_eq!(
+            with_link_icons("<img src=\\\"https://a.example/a.jpg\\\" />", &inline),
+            "<img src=\\\"[a.example/a.jpg\\\\](https://a.example/a.jpg)\\\" />"
+        );
         // Code stays as it is.
         assert_eq!(
             with_link_icons(
@@ -15299,6 +15318,11 @@ mod tests {
         assert_eq!(
             plain_links("`https://a.example` [x](https://b.example) <https://c.example>\n```\nhttps://d.example\n```"),
             "`https://a.example` [x](https://b.example) <https://c.example>\n```\nhttps://d.example\n```"
+        );
+        // An address ends at a backslash (LOO-598).
+        assert_eq!(
+            plain_links("src=\\\"https://a.example/a.jpg\\\""),
+            "src=\\\"<https://a.example/a.jpg>\\\""
         );
         assert_eq!(
             pasted_link(" https://a.example/x?y=1 "),

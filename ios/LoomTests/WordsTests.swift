@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Loom
 
@@ -16,6 +17,18 @@ import Testing
         #expect(titledLinks("[here](https://example.com/a)", links) == "[here](https://example.com/a)")
         // Sent as plain text: itself, linking to it.
         #expect(titledLinks("<https://example.com/a>", links) == "[https://example.com/a](https://example.com/a)")
+    }
+
+    /// An address ends at a backslash, as in a JSON string, so its link closes; and a
+    /// backslash in a title stays one (LOO-598).
+    @Test @MainActor func anAddressEndsAtABackslash() {
+        let links = ["https://pbs.twimg.com/a.jpg": PageLink(title: "pbs.twimg.com/a.jpg\\", site: "pbs.twimg.com")]
+        let shown = titledLinks(#"{"src":"<img src=\"https://pbs.twimg.com/a.jpg\" />"}"#, links)
+        #expect(shown == #"{"src":"<img src=\"[pbs.twimg.com/a.jpg\\](https://pbs.twimg.com/a.jpg)\" />"}"#)
+        let drawn = MarkdownView.inline(shown)
+        #expect(drawn.runs.compactMap(\.link) == [URL(string: "https://pbs.twimg.com/a.jpg")!])
+        #expect(String(drawn.characters) == #"{"src":"<img src="pbs.twimg.com/a.jpg\" />"}"#)
+        #expect(plainLinks(#"src=\"https://x.com/a.jpg\""#) == #"src=\"<https://x.com/a.jpg>\""#)
     }
 
     @Test func aLongTitleIsCutAtAWord() {

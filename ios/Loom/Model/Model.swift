@@ -1010,6 +1010,14 @@ func titledLinks(_ text: String, _ links: [String: PageLink]) -> String {
     return out.joined(separator: "\n")
 }
 
+/// Whether `c` ends an address in a message's words, as server/links.calx's `url_end`
+/// says: a space, `<`, `>`, `"`, a backtick or a backslash. A backslash after an address
+/// is an escape, as `\"` in a JSON string, and a link written with it would never close
+/// (LOO-598).
+func endsAddress(_ c: Character) -> Bool {
+    c.isWhitespace || "<>\"`\\".contains(c)
+}
+
 /// A page's title as a bare address shows it: at most 60 characters, cut at a word, as
 /// desktop/src/model.rs's `short_title`.
 func shortTitle(_ title: String) -> String {
@@ -1046,12 +1054,13 @@ private func titledLine(_ line: String, _ links: [String: PageLink]) -> String {
             continue
         }
         if rest.hasPrefix("https://") || rest.hasPrefix("http://") {
-            let end = rest.firstIndex { $0.isWhitespace || "<>\"`".contains($0) } ?? rest.endIndex
+            let end = rest.firstIndex(where: endsAddress) ?? rest.endIndex
             var url = rest[..<end]
             while let last = url.last, ".,;:!?)'".contains(last) { url = url.dropLast() }
             if url.isEmpty { url = rest[..<end] }
             if let title = links[String(url)]?.title.trimmingCharacters(in: .whitespaces), !title.isEmpty {
-                let plain = shortTitle(title).replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+                // A backslash in it stays one, not an escape of what follows it.
+                let plain = shortTitle(title).replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "").replacingOccurrences(of: "\\", with: "\\\\")
                 out += "[\(plain)](\(url))"
             } else {
                 out += url

@@ -143,7 +143,7 @@ private func skipped(_ s: Substring) -> Substring.Index? {
 /// The bare address at the start of `s`, without what usually ends a sentence after it.
 private func bareLink(_ s: Substring) -> Substring? {
     guard s.hasPrefix("https://") || s.hasPrefix("http://") else { return nil }
-    let end = s.firstIndex { $0.isWhitespace || "<>\"`".contains($0) } ?? s.endIndex
+    let end = s.firstIndex(where: endsAddress) ?? s.endIndex
     var url = s[..<end]
     while let last = url.last, ".,;:!?)'".contains(last) { url = url.dropLast() }
     return url.count > "https://".count ? url : s[..<end]
