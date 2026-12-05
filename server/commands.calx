@@ -26,7 +26,7 @@ struct Command {
     does: str
 }
 
-const COMMANDS: [Command; 115] = [
+const COMMANDS: [Command; 116] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
@@ -113,6 +113,7 @@ const COMMANDS: [Command; 115] = [
     Command { name: "acp.list", args: "", does: "The agent programs installed, with their settings' names." },
     Command { name: "acp.registry", args: "again?", does: "What the ACP Registry has to install." },
     Command { name: "acp.install", args: #"id, env? ({NAME: value})"#, does: "Installs an agent program from the ACP Registry." },
+    Command { name: "acp.update", args: "name? (left out, every one with a newer version)", does: "Updates an agent program installed from the ACP Registry to its newest version, keeping its settings. One that is answering someone updates once nothing of it runs." },
     Command { name: "acp.settings", args: #"name, env ({NAME: value}, or null to remove one)"#, does: "Changes an agent program's settings." },
     Command { name: "acp.share", args: "name, tokens, per? (day or month), members? (ids, or null for everyone)", does: "Shares an agent program's settings with everyone or some people, with a budget each." },
     Command { name: "acp.pool", args: "name, kind (cliproxyapi, or \"\" to unlink), address? (the program's ANTHROPIC_BASE_URL if left out), secret (the name of the secret with the management key)", does: "Links an agent program to the usage pool it draws from, which loom only reads." },
@@ -309,7 +310,7 @@ fn reading_runs_and_harm_asks() {
     for c in COMMANDS {
         if let Access.Never(_) = access(String(c.name)) { panic("{c.name} is listed but never runs") }
     }
-    assert(catalog().len() == 115 and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(catalog().len() == 116 and access(String("acp.update")) == Access.Asks(String("other")) and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
     assert(access(String("user.computers")) == Access.Asks(String("other")))
     assert(access(String("watch.put")) == Access.Runs and access(String("watch.remove")) == Access.Asks(String("delete")))
     assert(access(String("message.delete")) == Access.Asks(String("delete")))

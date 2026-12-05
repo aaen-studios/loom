@@ -9,6 +9,7 @@ module server.main
 //     loom acp add NAME COMMAND [ARG...] [--data DIR]
 //     loom acp list [--data DIR]
 //     loom acp install ID [--env NAME=value]... [--registry URL] [--data DIR]
+//     loom acp update NAME [--registry URL] [--data DIR]
 //     loom acp settings NAME NAME=value|NAME=... [--data DIR]
 //     loom receive [--data DIR] [--port N] [--host ADDR]
 //     loom status [--data DIR]
@@ -85,7 +86,8 @@ usage: loom <command>
   user password NAME        give NAME a new password, from standard input, and sign them out everywhere:
                             the owner's own reset
   acp add NAME COMMAND ...  add an ACP agent program, such as: acp add claude npx -y @agentclientprotocol/claude-agent-acp
-  acp list                  list the ACP agent programs
+  acp list                  list the ACP agent programs, with their versions and the newest
+  acp update NAME           update an agent program from the ACP Registry to its newest version, keeping its settings
   acp install ID            install an agent program from the ACP Registry, such as claude-acp, with its settings
                             as --env NAME=value (each its own --env). Says what to install when it needs npx or uvx
   acp settings NAME NAME=value ...
@@ -810,16 +812,31 @@ fn run(a: Args) -> Said ! Error {
         return said("added ACP agent {a.words[2]}", Obj.new().s("name", a.words[2].copy()).s("command", a.words[3].copy()).j("args", Json.Array(given)).done())
     }
     if cmd == "acp" and sub == "list" {
-        let store = try open_store(a)
+        let store = try open_store(a.copy())
+        // The newest versions, as the registry was last read here, by the instance or acp install.
+        let registry = kept_registry(a.data.copy())
+        let root = "{try fs.absolute(a.data.copy())}/acp"
         var lines = List<String>()
         var programs = List<Json>()
         for p in try store.acp_agents() {
-            lines.push("{p.name}  {p.command} {p.args.join(" ")}")
             var args = List<Json>()
             for w in p.args {
                 args.push(Json.Str(w.copy()))
             }
-            programs.push(Obj.new().s("name", p.name.copy()).s("command", p.command.copy()).j("args", Json.Array(args)).done())
+            let follows = try store.meta("follows:{p.name}") ?? String()
+            var version = p.version.copy()
+            var latest = String()
+            if let vs = installer.versions(registry.copy(), installer.Kept { name: p.name.copy(), command: p.command.copy(), args: p.args.copy(), source: p.source.copy(), version: p.version.copy(), follows: follows }, root.copy()) {
+                let (v, l) = vs
+                version = v
+                latest = l
+            }
+            var shown = String()
+            if version.len() > 0 {
+                shown = if latest.len() > 0 and newer(latest.copy(), version.copy()) { "  {version}, {latest} is out" } else { "  {version}" }
+            }
+            lines.push("{p.name}{shown}  {p.command} {p.args.join(" ")}")
+            programs.push(Obj.new().s("name", p.name.copy()).s("command", p.command.copy()).j("args", Json.Array(args)).s("source", p.source.copy()).s("version", version).maybe("latest", if latest.len() > 0 { some(latest) } else { none }).done())
         }
         return said(lines.join("\n"), Obj.new().j("programs", Json.Array(programs)).done())
     }
@@ -896,6 +913,9 @@ fn run(a: Args) -> Said ! Error {
             d.imported = merge(staged, Obj.new().s("from", String("openbot")).s("user", import_user).b("pending", true).done())
         }
         return said(setup.done_text(d.copy()), setup.done_json(d))
+    }
+    if cmd == "acp" and sub == "update" and a.words.len() == 3 {
+        return try acp_update(a.copy(), a.words[2].copy())
     }
     if cmd == "acp" and sub == "install" and a.words.len() == 3 {
         return try acp_install(a.copy(), a.words[2].copy())
@@ -998,13 +1018,58 @@ fn names_of(program: Json) -> String {
     return if out.len() == 0 { String("none") } else { out.join(", ") }
 }
 
+// What the ACP Registry said when it was last read for this data folder, by the instance
+// or `acp install`, or null.
+fn kept_registry(data: String) -> Json {
+    let text = match fs.read_text("{data}/acp/registry.json") {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+    return match parse(text) {
+        ok(j) => at(j, "registry"),
+        err(_) => Json.Null,
+    }
+}
+
+// Keeps what the registry said, as the instance keeps it, so `acp list` and the
+// instance's next start know each program's newest version.
+fn keep_registry(data: String, address: String, registry: Json) ! Error {
+    try fs.make_dir_all("{data}/acp")
+    try fs.write_text("{data}/acp/registry.json", "{Obj.new().s("address", address).i("at", now()).j("registry", registry).done()}")
+}
+
+// `loom acp update NAME`: an agent program installed from the ACP Registry, at its
+// newest version, as acp.update updates it, straight in the data folder, keeping its
+// settings (docs/acp.md, "A brain's updates").
+fn acp_update(a: Args, name: String) -> Said ! Error {
+    let store = try open_store(a.copy())
+    let program = try store.acp_agent(name.copy()) else { fail "There's no ACP agent {name}: loom acp list lists them." }
+    if (try store.meta("follows:{name}") ?? String()).len() > 0 { fail "loom keeps {name} up to date itself, each time it reads the ACP Registry." }
+    let registry = try installer.read_registry(a.registry.copy())
+    let root = "{try fs.absolute(a.data.copy())}/acp"
+    let vs = installer.versions(registry.copy(), installer.Kept { name: program.name.copy(), command: program.command.copy(), args: program.args.copy(), source: program.source.copy(), version: program.version.copy(), follows: String() }, root) else { fail "{name} wasn't installed from the ACP Registry, or was changed by hand since, so it stays at the version it has." }
+    let (v, l) = vs
+    if not newer(l.copy(), v.copy()) or program.source != name {
+        let data = try fs.absolute(a.data.copy())
+        try keep_registry(data.copy(), a.registry.copy(), registry)
+        try own_like_data(data.copy(), ["{data}/acp/registry.json"])
+        return said("{name} {v} is the newest", Obj.new().j("program", program_said(program)).done())
+    }
+    let done = try install_from(a, name.copy(), registry)
+    return said("updated {name} from {v} to {l}\nAgents on it start with it at their next message, once it isn't running.", done.value)
+}
+
 // `loom acp install ID [--env NAME=value]...`: an agent program from the ACP Registry
 // (--registry for a mirror), as acp.install installs it, straight into the data folder.
 fn acp_install(a: Args, id: String) -> Said ! Error {
     if importer.skill_name(id.copy()) != id { fail "{id} isn't an ACP Registry id, such as claude-acp" }
-    let registry = try installer.read_registry(a.registry.copy())
+    return try install_from(a.copy(), id, try installer.read_registry(a.registry.copy()))
+}
+
+// Installs `id` from what the registry said, and keeps that, for `acp list`.
+fn install_from(a: Args, id: String, registry: Json) -> Said ! Error {
     var entry = Json.Null
-    if let Json.Array(agents) = at(registry, "agents") {
+    if let Json.Array(agents) = at(registry.copy(), "agents") {
         for x in agents {
             if str_at(x.copy(), "id") == some(id.copy()) { entry = x.copy() }
         }
@@ -1017,6 +1082,7 @@ fn acp_install(a: Args, id: String) -> Said ! Error {
     let folder = "{data.replace("\\", "/")}/acp/{id}"
     try fs.make_dir_all("{data}/acp")
     let got = try installer.install(how.copy(), folder.copy())
+    try keep_registry(data.copy(), a.registry.copy(), registry)
     var args = List<String>()
     if let Json.Array(items) = at(got.copy(), "args") {
         for x in items { args.push(x.as_str() ?? String()) }
@@ -1037,6 +1103,7 @@ fn acp_install(a: Args, id: String) -> Said ! Error {
     let program = program_said(kept)
     var owned = store_files(data.copy())
     owned.push(folder)
+    owned.push("{data}/acp/registry.json")
     try own_like_data(data, owned)
     let text = "installed {id} {str_at(program.copy(), "version") ?? String()}: {str_at(program.copy(), "command") ?? String()}\nsettings: {names_of(program.copy())}\nAgents on it start with these at their next message, once it isn't running."
     return said(text, Obj.new().j("program", program).done())
@@ -1179,7 +1246,7 @@ fn writes_data(words: List<String>) -> bool {
     let cmd = words[0].copy()
     let sub = if words.len() > 1 { words[1].copy() } else { String() }
     if cmd == "user" { return sub == "add" or sub == "password" }
-    if cmd == "acp" { return sub == "add" or sub == "install" or sub == "settings" }
+    if cmd == "acp" { return sub == "add" or sub == "install" or sub == "update" or sub == "settings" }
     return cmd == "link" or cmd == "push" or cmd == "files" or cmd == "import" or cmd == "receive"
 }
 

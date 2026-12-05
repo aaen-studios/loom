@@ -1,0 +1,187 @@
+module tests.protocol.brain_updates
+
+// A brain's updates (docs/acp.md, "A brain's updates"): the fake agent, built and
+// zipped as a binary release is, installed from a registry served from a folder.
+// Once the registry has a newer version, acp.list says it, the owner hears
+// acp.updates, and a device that connects later hears it in welcome. acp.update
+// waits while an agent on it is answering, then installs the new version keeping
+// its settings; one whose download isn't the registry's file says why; a member
+// who isn't an owner or admin is refused. From the command line, acp list says
+// the newest version and acp update updates one.
+//
+//     calx tests/protocol/brain_updates.calx
+import std.bytes
+import std.env
+import std.fs
+import std.hash.{sha256}
+import std.http.server.{Server}
+import std.json.{Json}
+import std.process.{Command, exit}
+import std.thread.{Task}
+import std.zip.{Writer}
+import shared.obj.{Obj, at, str_at}
+import server.installer
+import shared.client.{Session, json_of, reply_text}
+import tests.kit.{Instance, calx, check, loom, remove_scratch}
+
+struct Serving {
+    server: Server
+    dir: String
+}
+
+impl Task for Serving {
+    fn run(own self) {
+        var s = self
+        s.server.serve(s.dir.copy())
+    }
+}
+
+fn exe_name() -> String {
+    return if env.os() == "windows" { String("fake-agent.exe") } else { String("fake-agent") }
+}
+
+// Serves a registry with fake-bin at `version`, its download's SHA-256 `sha`.
+fn serve_registry(root: String, base: String, version: str, sha: String) ! Error {
+    var targets = Obj.new()
+    targets.m.insert(installer.platform(), Obj.new().s("archive", "{base}/fake.zip").s("cmd", "./{exe_name()}").s("sha256", sha).done())
+    let entry = Obj.new().s("id", String("fake-bin")).s("name", String("Fake")).s("version", String(version)).s("description", String("A test agent.")).j("distribution", Obj.new().j("binary", targets.done()).done()).done()
+    try fs.write_text("{root}/registry.json", "{Obj.new().s("version", String("1.0.0")).j("agents", Json.Array([entry])).done()}")
+}
+
+fn error_code(answer: Json) -> String {
+    return str_at(at(answer, "error"), "code") ?? String()
+}
+
+// The newest acp.updates read already, if it has `want` in its programs, or else the
+// next to come that has.
+fn brains_said(app: mut Session, want: str) -> Json ! Error {
+    var n = app.frames.len()
+    while n > 0 {
+        n -= 1
+        let f = app.frames[n].copy()
+        if str_at(f.copy(), "t") == some(String("acp.updates")) {
+            if "{at(f.copy(), "programs")}".contains(want) { return f }
+            break
+        }
+    }
+    loop {
+        let f = try app.until("acp.updates", "", 30000)
+        if "{at(f.copy(), "programs")}".contains(want) { return f }
+    }
+}
+
+fn run(i: Instance, root: String, base: String, good: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_1", "acp.registry", Obj.new().done())
+    _ = try app.cmd("q_2", "acp.install", Obj.new().s("id", String("fake-bin")).j("env", Obj.new().s("FAKE_SETTING", String("kept")).done()).done())
+    let listed = "{try app.cmd("q_3", "acp.list", Obj.new().done())}"
+    try check(listed.contains(#""version":"1.0.0""#) and listed.contains(#""latest":"1.0.0""#), "acp.list says a brain's version and the newest the registry has")
+    try check(error_code(try app.cmd("q_4", "acp.update", Obj.new().s("name", String("fake-bin")).done())) == "latest", "and one at the newest has nothing to update")
+    try check(error_code(try app.cmd("q_5", "acp.update", Obj.new().s("name", String("fake")).done())) == "pinned", "one added by hand stays where it was put")
+
+    // The registry has a newer version.
+    try serve_registry(root.copy(), base.copy(), "1.1.0", good.copy())
+    _ = try app.cmd("q_6", "acp.registry", Obj.new().b("again", true).done())
+    let said = try brains_said(mut app, #""latest":"1.1.0""#)
+    try check("{said}".contains(#""name":"fake-bin","title":"Fake","version":"1.0.0","latest":"1.1.0""#), "the owner hears which brain has a newer version")
+    try check("{try app.cmd("q_7", "acp.list", Obj.new().done())}".contains(#""latest":"1.1.0""#), "and acp.list says it")
+    let later = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var welcomed = Json.Null
+    for f in later.frames {
+        if str_at(f.copy(), "t") == some(String("welcome")) { welcomed = f.copy() }
+    }
+    try check("{at(welcomed, "acp_updates")}".contains(#""latest":"1.1.0""#), "and a device that connects later hears it in welcome")
+    later.close()
+
+    // A member who isn't an owner or admin can't update it.
+    let member = try i.second_account("ann")
+    var theirs = try Session.connect(i.base.copy(), member, 0)
+    try check(error_code(try theirs.cmd("q_1", "acp.update", Obj.new().done())) == "not_allowed", "only an owner or admin updates a brain")
+    theirs.close()
+
+    // While an agent on it answers, the update waits.
+    let made = try app.cmd("q_8", "agent.create", Obj.new().s("name", String("Bin")).s("acp_agent", String("fake-bin")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_9", "conversation.create", Obj.new().s("agent", agent).done())
+    let conversation = str_at(at(c, "value"), "conversation") ?? String()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", conversation.copy()).s("text", String("/sleep 3000")).done())
+    _ = try app.until("event", "run.started")
+    let waiting = try app.cmd("q_10", "acp.update", Obj.new().done())
+    try check("{waiting}".contains(#""update":{"state":"waiting"}"#), "an update waits while an agent on the brain is answering")
+    _ = try brains_said(mut app, #""state":"downloading""#)
+    _ = try brains_said(mut app, "[]")
+    let after = "{try app.cmd("q_11", "acp.list", Obj.new().done())}"
+    try check(after.contains(#""version":"1.1.0""#) and after.contains("FAKE_SETTING"), "then goes, once nothing of it runs, keeping its settings")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_2")).s("conversation", conversation).s("text", String("/env FAKE_SETTING")).done())
+    try check(reply_text(try app.reply()) == "FAKE_SETTING=kept", "and its agents run on the new version")
+
+    // A download that isn't the registry's file fails, saying why.
+    try serve_registry(root.copy(), base.copy(), "1.2.0", bytes.hex(sha256("other".to_bytes())))
+    _ = try app.cmd("q_12", "acp.registry", Obj.new().b("again", true).done())
+    _ = try brains_said(mut app, #""latest":"1.2.0""#)
+    _ = try app.cmd("q_13", "acp.update", Obj.new().s("name", String("fake-bin")).done())
+    let failed = try brains_said(mut app, #""state":"failed""#)
+    try check("{failed}".contains("SHA-256") and "{try app.cmd("q_14", "acp.list", Obj.new().done())}".contains(#""version":"1.1.0""#), "an update that fails says why, and leaves the brain as it was")
+    app.close()
+}
+
+fn from_the_command_line(data: String, root: String, base: String, good: String) ! Error {
+    try serve_registry(root.copy(), base.copy(), "1.0.0", good.copy())
+    let registry = "{base}/registry.json"
+    let installed = try loom(data.copy(), [String("acp"), String("install"), String("fake-bin"), String("--env"), String("FAKE_SETTING=hi"), String("--registry"), registry.copy(), String("--json")]).output()
+    try check(installed.status.success() and fs.exists("{data}/acp/registry.json"), "loom acp install keeps what the registry said")
+    // What the registry said later, as the instance keeps it.
+    try serve_registry(root.copy(), base.copy(), "1.1.0", good.copy())
+    let newer = try fs.read_text("{root}/registry.json") ?? String()
+    try fs.write_text("{data}/acp/registry.json", "\{\"address\":\"{registry}\",\"at\":0,\"registry\":{newer}\}")
+    let listed = try loom(data.copy(), [String("acp"), String("list")]).output()
+    try check(listed.status.success() and listed.text().contains("fake-bin  1.0.0, 1.1.0 is out"), "loom acp list says a brain's version and the newer one")
+    let listed_out = try loom(data.copy(), [String("acp"), String("list"), String("--json")]).output()
+    let listed_json = "{json_of(listed_out.stdout.copy())}"
+    try check(listed_json.contains(#""version":"1.0.0","latest":"1.1.0""#), "and so does its JSON")
+    let updated = try loom(data.copy(), [String("acp"), String("update"), String("fake-bin"), String("--registry"), registry.copy(), String("--json")]).output()
+    let program = at(json_of(updated.stdout.copy()), "program")
+    try check(updated.status.success() and str_at(program.copy(), "version") == some(String("1.1.0")) and "{at(program, "settings")}" == #"["FAKE_SETTING"]"#, "loom acp update updates it, keeping its settings")
+    let again = try loom(data.copy(), [String("acp"), String("update"), String("fake-bin"), String("--registry"), registry]).output()
+    try check(again.status.success() and again.text().contains("newest"), "and says when it's at the newest")
+}
+
+fn main() ! Error {
+    let root = try fs.temp_dir()
+    let built = "{root}/{exe_name()}"
+    let made = try Command.new(calx()).arg(String("build")).arg(String("tests/fake_agent/main.calx")).arg(String("-o")).arg(built.copy()).output()
+    if not made.status.success() {
+        eprintln("building the fake agent failed: {made.error_text()}")
+        exit(1)
+    }
+    var w = Writer.new()
+    w.add(exe_name(), try fs.read(built), mode: 0o755)
+    let zip = w.finish()
+    try fs.write("{root}/fake.zip", zip.copy())
+    var server = try Server.listen(0)
+    server.log = false
+    let base = server.url()[..server.url().len() - 1].copy()
+    _ = unsafe { Thread.spawn(Serving { server: server, dir: root.copy() }) }
+    let good = bytes.hex(sha256(zip))
+    try serve_registry(root.copy(), base.copy(), "1.0.0", good.copy())
+
+    let inst = try Instance.start_with([String("--registry"), "{base}/registry.json"])
+    var failure: String? = match run(inst.copy(), root.copy(), base.copy(), good.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if failure == none {
+        let other = try fs.temp_dir()
+        failure = match from_the_command_line(other.copy(), root.copy(), base, good) {
+            ok => none,
+            err(e) => some("{e}"),
+        }
+        remove_scratch(other)
+    }
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nbrain updates: all good")
+}
