@@ -1040,8 +1040,6 @@ pub struct Loom {
     page_decoding: bool,
     /// The newest frame a decode was started for.
     page_tried: u64,
-    /// What the composer says while it's empty, as last set.
-    composer_placeholder: String,
     /// Where the composer's words start and how tall a line is, from its words' box,
     /// for the suggested next message over it (`suggestion_ghost`).
     ghost_at: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -2273,7 +2271,6 @@ ACTA_KEY=secret:ACTA_KEY",
             previews: HashMap::new(),
             page_decoding: false,
             page_tried: 0,
-            composer_placeholder: String::new(),
             ghost_at: Rc::default(),
             ghost_shown: false,
             search_gen: 0,
@@ -13892,12 +13889,7 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             format!("Reply to {who}")
         };
-        // Set only when it changes: setting it marks the composer to be drawn again.
-        if self.composer_placeholder != placeholder {
-            self.composer_placeholder = placeholder.clone();
-            self.composer
-                .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
-        }
+        set_composer_placeholder(&self.composer, placeholder, window, cx);
         let attached = self.attached_row(window, cx);
         let reply_bar = self.reply_bar(cx);
         let plus_open = self.plus.is_some();
@@ -32134,6 +32126,50 @@ fn pin_when(ms: i64, now: chrono::DateTime<chrono::Local>) -> String {
         t.format("%-d %b").to_string()
     } else {
         t.format("%-d %b %Y").to_string()
+    }
+}
+
+/// Sets what the empty composer says, "" while a suggested next message shows there. It's
+/// checked against the textarea's own, which starts as "Reply", so a suggestion in the
+/// first frame clears it too. Set only when it changes: setting it marks the composer to
+/// be drawn again.
+fn set_composer_placeholder(
+    composer: &Entity<TextareaState>,
+    placeholder: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if *composer.read(cx).presentation().placeholder() != placeholder {
+        composer.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+    }
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::set_composer_placeholder;
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext};
+    use gpui_kit::component::input::TextareaState;
+
+    // A suggestion that shows in the composer's first frame hides "Reply", which the
+    // textarea starts with, and what it says comes back once the suggestion goes.
+    #[gpui::test]
+    fn a_suggestion_hides_the_placeholder_until_it_goes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_window(|_, _| gpui::Empty);
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+        let composer = cx
+            .update(|window, cx| cx.new(|cx| TextareaState::new(window, cx).placeholder("Reply")));
+        let says = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| composer.read(cx).presentation().placeholder().to_string())
+        };
+        cx.update(|window, cx| set_composer_placeholder(&composer, String::new(), window, cx));
+        assert_eq!(says(cx), "", "while the suggestion shows");
+        cx.update(|window, cx| {
+            set_composer_placeholder(&composer, "Reply to Claude".into(), window, cx)
+        });
+        assert_eq!(says(cx), "Reply to Claude", "after it's set aside");
+        cx.update(|window, cx| set_composer_placeholder(&composer, String::new(), window, cx));
+        assert_eq!(says(cx), "", "when the next one comes");
     }
 }
 
