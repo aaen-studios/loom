@@ -2198,6 +2198,14 @@ final class Model {
     var routedLive: [String: Routed] = [:]
     /// This device's id and the account's, from `welcome`.
     var me: (user: String, device: String)?
+    /// The person's username, from `welcome`, kept once heard (an instance before 0.7.4
+    /// doesn't say it).
+    var username: String?
+    /// The instance's address and which instance it is, as `core.conn` says them once
+    /// the core knows: the address a loom is listed by, and the id `loom://chat` links and
+    /// pushes name it by (core/README.md, `core.conn`).
+    var server: String?
+    var instance: String?
     /// Something to tell the person, once.
     var notice: String?
     /// What the update bar says: a newer loom on the App Store, or a newer server.
@@ -2808,6 +2816,8 @@ final class Model {
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
+            if let s = f["server"].string, !s.isEmpty { server = s }
+            if let i = f["instance"].string, !i.isEmpty { instance = i }
             switch state {
             case "connecting": conn = .connecting
             case "live": conn = .live
@@ -2848,6 +2858,7 @@ final class Model {
             }
         case "welcome":
             me = (f["user"].text, f["device"].text)
+            if let name = f["username"].string, !name.isEmpty { username = name }
             olderWelcome()
             hasPassword = f["has_password"].bool
             whatsNewWelcome(f)

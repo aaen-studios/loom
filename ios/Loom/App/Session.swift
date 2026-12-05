@@ -15,13 +15,26 @@ final class Session {
     let model = Model()
     /// Whether this session runs on sample frames rather than the core.
     let sample: Bool
+    /// Which loom it is, by its folder (docs/architecture.md, "Several servers in one
+    /// app"): "" for the first, in the app's own folder, and `servers/2` and on for the
+    /// others the person added (`Looms`).
+    let dir: String
+    /// The loom's name as a notification says it, while the phone has several, and
+    /// whether it's the one on screen; `Looms` sets both.
+    @ObservationIgnored var label: String? {
+        // The instance names it first in its pushes too (`push.register`'s `label`).
+        didSet { if label != oldValue, model.me != nil { registerPush() } }
+    }
+    @ObservationIgnored var onScreen = true
+    /// Called after each batch of frames, for `Looms` to see a loom sign in or out.
+    @ObservationIgnored var changed: (@MainActor () -> Void)?
     @ObservationIgnored private var core: CoreLink?
     @ObservationIgnored private var network: NWPathMonitor?
     @ObservationIgnored private var networkSeen = false
 
     /// Starts the core, or the sample core: for previews, a build without the core, or
     /// `-sample` at launch (`-signedOut` with it starts at the sign-in screen).
-    init(sample: Bool? = nil, signedIn: Bool = true) {
+    init(sample: Bool? = nil, signedIn: Bool = true, dir: String = "") {
         let args = ProcessInfo.processInfo.arguments
         #if LOOM_CORE
         let sample = sample ?? args.contains("-sample")
@@ -29,12 +42,13 @@ final class Session {
         let sample = true
         #endif
         self.sample = sample
+        self.dir = dir
         let inbox = Inbox { [weak self] frames, pictures in self?.receive(frames, pictures) }
         if sample {
-            core = SampleCore(inbox: inbox, signedIn: signedIn && !args.contains("-signedOut"))
+            core = SampleCore(inbox: inbox, signedIn: signedIn && !args.contains("-signedOut"), loom: dir)
         } else {
             #if LOOM_CORE
-            core = CalxCore(config: Session.config(), inbox: inbox)
+            core = CalxCore(config: Session.config(dir: dir), inbox: inbox)
             #endif
         }
         // The sound prefs, which the core decides every sound by.
@@ -43,17 +57,18 @@ final class Session {
         flush()
     }
 
-    /// The core's config (core/README.md, "Config"): its cache in the app's own folder, and
-    /// the phone's time zone and language, which the core gives the instance in `hello`.
-    /// A build for the App Store or TestFlight also gives its bundle ID and version, for
-    /// the core to look for its updates on the App Store (core/store.calx).
-    private static func config() -> JSON {
-        var config: [String: JSON] = ["data": JSON(dataFolder().path), "tz": JSON(TimeZone.current.identifier), "locale": JSON(Locale.current.identifier(.bcp47)), "weft": JSON(Weft.version)]
-        if let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
+    /// The core's config (core/README.md, "Config"): its cache in the loom's own folder,
+    /// and the phone's time zone and language, which the core gives the instance in
+    /// `hello`. The first loom's, in a build for the App Store or TestFlight, also gives
+    /// its bundle ID and version, for the core to look for the app's updates on the App
+    /// Store (core/store.calx): one core looks, as on the desktop.
+    private static func config(dir: String) -> JSON {
+        var config: [String: JSON] = ["data": JSON(dataFolder(dir).path), "tz": JSON(TimeZone.current.identifier), "locale": JSON(Locale.current.identifier(.bcp47)), "weft": JSON(Weft.version)]
+        if dir.isEmpty, let server = ProcessInfo.processInfo.environment["LOOM_SERVER"] {
             config["server"] = JSON(server)
         }
         #if !DEBUG
-        if let bundle = Bundle.main.bundleIdentifier, let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+        if dir.isEmpty, let bundle = Bundle.main.bundleIdentifier, let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             config["store"] = ["bundle": JSON(bundle), "version": JSON(version)]
         }
         #endif
@@ -64,11 +79,22 @@ final class Session {
         return .object(config)
     }
 
-    static func dataFolder() -> URL {
+    /// A loom's data folder: the app's own for the first, and one under it for another.
+    static func dataFolder(_ dir: String = "") -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = base.appendingPathComponent("Loom", isDirectory: true)
+        var url = base.appendingPathComponent("Loom", isDirectory: true)
+        if !dir.isEmpty { url = url.appendingPathComponent(dir, isDirectory: true) }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    /// Stops the core, which lets go of its folder, as a loom signed out of or not added
+    /// after all is forgotten.
+    func stop() {
+        core?.stop()
+        core = nil
+        network?.cancel()
+        network = nil
     }
 
     /// This phone, as a login names it.
@@ -110,10 +136,10 @@ final class Session {
             case "core.device_ask":
                 deviceAsk(f)
             case "core.notify":
-                Notifications.show(f)
+                Notifications.show(f, loom: dir, label: label)
                 model.take(f)
             case "core.unnotify":
-                Notifications.withdraw(f)
+                Notifications.withdraw(f, loom: dir, instance: model.instance)
             case "core.sound":
                 Sounds.play(f["file"].text, volume: f["volume"].double ?? 1)
             case "core.speak":
@@ -151,6 +177,7 @@ final class Session {
         fromLaunch()
         #endif
         flush()
+        changed?()
     }
 
     #if DEBUG
@@ -164,6 +191,8 @@ final class Session {
     /// button does. `-callback <url>` is what the browser brings back to the `loom:`
     /// redirect, handed over as the system hands it, once a sign-in page is open.
     private func fromLaunch() {
+        // Only the loom on screen does what the launch asks.
+        guard onScreen else { return }
         let args = ProcessInfo.processInfo.arguments
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
@@ -273,8 +302,9 @@ final class Session {
             endLive()
         }
         send(["t": "app.active", "active": JSON(active)])
-        // What's open is read only while the app is in front of the person.
-        model.unseen = !active
+        // What's open is read only while the app is in front of the person, and this
+        // loom is the one on screen.
+        model.unseen = !active || !onScreen
         if active { flush() }
         if active && returning {
             send(["t": "app.wake"])
@@ -335,7 +365,7 @@ final class Session {
     private func registerPush() {
         guard !sample, let pushToken else { return }
         send(["t": "cmd", "id": "app.push", "name": "push.register",
-              "args": ["token": JSON(pushToken), "env": JSON(Session.apnsEnvironment)]])
+              "args": ["token": JSON(pushToken), "env": JSON(Session.apnsEnvironment), "label": JSON(label ?? "")]])
     }
 
     static var apnsEnvironment: String {

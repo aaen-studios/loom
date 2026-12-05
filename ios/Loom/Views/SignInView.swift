@@ -6,8 +6,11 @@ import VisionKit
 /// password (the core's `login`), for the first device or when every one is lost.
 struct SignInView: View {
     @Environment(Session.self) private var session
-    @AppStorage("loom.server") private var server = ""
-    @AppStorage("loom.username") private var username = ""
+    /// Whether it's Add a loom's, in its sheet, whose title says so in place of loom's own.
+    var adding = false
+    /// The address and username typed last, kept for each loom by its folder.
+    @AppStorage private var server: String
+    @AppStorage private var username: String
     @State private var password = ""
     @State private var pasted = ""
     @State private var scanning = false
@@ -16,16 +19,25 @@ struct SignInView: View {
 
     private enum Field { case code, server, username, password }
 
+    init(dir: String = "", adding: Bool = false) {
+        self.adding = adding
+        let kept = dir.isEmpty ? "" : ".\(dir)"
+        _server = AppStorage(wrappedValue: "", "loom.server\(kept)")
+        _username = AppStorage(wrappedValue: "", "loom.username\(kept)")
+    }
+
     var body: some View {
         let model = session.model
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    ThreadView(mood: .writing, color: P.thread("periwinkle"), large: true)
-                        .frame(width: 120, height: 16)
-                    Text("loom").font(Fonts.hero).foregroundStyle(P.ink)
+                if !adding {
+                    VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                        ThreadView(mood: .writing, color: P.thread("periwinkle"), large: true)
+                            .frame(width: 120, height: 16)
+                        Text("loom").font(Fonts.hero).foregroundStyle(P.ink)
+                    }
+                    .padding(.top, 56)
                 }
-                .padding(.top, 56)
 
                 if let check = model.adding {
                     Waiting(check: check, words: model.askOnWords, since: model.addingSince, until: model.addingUntil) {

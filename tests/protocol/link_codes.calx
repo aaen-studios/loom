@@ -256,10 +256,15 @@ fn run(a: Instance, b: Fresh, desk: mut Core, folder: String) ! Error {
     let owner_token = str_at(signed_in, "token") ?? String()
     var owner_app = try Session.connect(b.base.copy(), owner_token.copy(), 0)
     var none_yet: bool? = none
+    var named: String? = none
     for f in owner_app.frames {
-        if str_at(f.copy(), "t") == some(String("welcome")) { none_yet = bool_at(f, "has_password") }
+        if str_at(f.copy(), "t") == some(String("welcome")) {
+            none_yet = bool_at(f.copy(), "has_password")
+            named = str_at(f, "username")
+        }
     }
     try check(none_yet == some(false), "welcome says an owner a link code made has no password, so the app offers to set one")
+    try check(named == some(String("elliot")), "and the username, which the app can't know from a code")
     let weak = try owner_app.cmd("q_3", "password.set", Obj.new().s("password", String("short")).done())
     let set = try owner_app.cmd("q_4", "password.set", Obj.new().s("password", String("a fine password")).done())
     let updated = try owner_app.event("account.updated")

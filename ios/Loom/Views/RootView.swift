@@ -9,7 +9,7 @@ struct RootView: View {
         Group {
             switch model.conn {
             case .signedOut:
-                SignInView()
+                SignInView(dir: session.dir)
             case .starting where model.agents.isEmpty:
                 Starting()
             default:

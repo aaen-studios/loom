@@ -6,6 +6,8 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
+    /// The phone's looms, for Add a loom and signing out of this one (none in previews).
+    @Environment(Looms.self) private var looms: Looms?
     @AppStorage("loom.server") private var server = ""
     @AppStorage("loom.username") private var username = ""
     @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
@@ -38,12 +40,20 @@ struct SettingsView: View {
             ScrollViewReader { scroll in
                 List {
                     Section("Account") {
-                        Row(label: "Username", value: username.isEmpty ? "—" : username)
+                        Row(label: "Username", value: model.username ?? (session.dir.isEmpty && !username.isEmpty ? username : "—"))
                         Row(label: "This phone", value: model.thisDevice?.name ?? UIDevice.current.name)
                     }
                     Section("Instance") {
-                        Row(label: "Address", value: server.isEmpty ? "—" : server)
+                        Row(label: "Address", value: model.server ?? (session.dir.isEmpty && !server.isEmpty ? server : "—"))
                         Row(label: "Connection", value: connection(model.conn))
+                        if let looms {
+                            Button {
+                                dismiss()
+                                looms.startAdding()
+                            } label: {
+                                Text("Add a loom").font(Fonts.body).foregroundStyle(P.ink)
+                            }
+                        }
                     }
                     if model.space.shown {
                         Section("Storage") {
@@ -231,7 +241,7 @@ struct SettingsView: View {
                         Button(role: .destructive) {
                             confirmSignOut = true
                         } label: {
-                            Text("Sign out").font(Fonts.body).foregroundStyle(P.bad)
+                            Text(signOutWords).font(Fonts.body).foregroundStyle(P.bad)
                         }
                     } footer: {
                         Text("loom \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")\(session.sample ? ", on sample data" : "")")
@@ -251,13 +261,13 @@ struct SettingsView: View {
                         Button("Done") { dismiss() }.font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
                     }
                 }
-                .confirmationDialog("Sign out of this instance?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                .confirmationDialog(looms?.several == true ? "\(signOutWords)?" : "Sign out of this instance?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                     Button("Sign out", role: .destructive) {
-                        session.signOut()
+                        if let looms { looms.signOut() } else { session.signOut() }
                         dismiss()
                     }
                 } message: {
-                    Text("Your agents and chats stay on the instance")
+                    Text(looms?.several == true ? "Your agents and chats stay on the instance, and your other looms stay signed in" : "Your agents and chats stay on the instance")
                 }
                 .sheet(isPresented: $spaceOpen) {
                     FreeUpSpaceSheet().presentationDetents([.medium])
@@ -284,6 +294,12 @@ struct SettingsView: View {
             session.send(model.loadSpace())
             session.flush()
         }
+    }
+
+    /// Sign out, naming the loom while the phone has several, since only this one signs out.
+    private var signOutWords: String {
+        guard let looms, looms.several else { return "Sign out" }
+        return "Sign out of \(looms.name(session))"
     }
 
     private func connection(_ c: Conn) -> String {
