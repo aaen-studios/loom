@@ -21,7 +21,8 @@ pub use tray::Tray;
 /// run. Its icon is the mark as a symbolic icon, which the bar tints to its own ink, with
 /// a dot while a reply waits and the window is closed (`set_waiting`). A click opens the
 /// window; the menu is the one Windows and the Mac have. It comes up on a thread of its
-/// own, and while no bar has taken it, closing the window quits (`keeps_in_tray`).
+/// own, and while no bar has taken it, closing the window quits (`keeps_in_tray`); a
+/// loom started in the background stays hidden, and opening it from the launchers shows it.
 #[cfg(target_os = "linux")]
 mod sni {
     use super::TrayAction;
@@ -180,13 +181,10 @@ mod sni {
                             *s = Some(h);
                         }
                     }
-                    Err(e) => {
-                        eprintln!("loom: no tray, so closing the window quits loom: {e}");
-                        // Started at login into a tray that isn't there: the window shows.
-                        if !super::window_shown(0) {
-                            super::show_window(0, true);
-                        }
-                    }
+                    // Started at login or by an update with no tray, the window stays
+                    // hidden all the same: opening loom from the launchers shows it
+                    // (single.rs), and closing it then quits.
+                    Err(e) => eprintln!("loom: no tray, so closing the window quits loom: {e}"),
                 }
             });
             Some(Tray {
