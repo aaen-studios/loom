@@ -48,6 +48,12 @@ fn build(source: String, saved: Json, data: Json) -> Built {
     return safely(|| wtree.build(source, saved, data))
 }
 
+// A kept view's source built again: an attribute its elements don't take, which
+// Weft tells of a new source, doesn't stop one kept from before it did.
+fn build_kept(source: String, saved: Json, data: Json) -> Built {
+    return safely(|| wtree.build_kept(source, saved, data))
+}
+
 fn build_seen(source: String, saved: Json, data: Json, filters: Json, sorts: Json) -> Built {
     return safely(|| wtree.build_seen(source, saved, data, filters, sorts))
 }
@@ -61,7 +67,7 @@ fn safely<F: Fn() -> Built>(f: F) -> Built {
         ok(b) => b,
         err(p) => {
             panics.caught("building a view", p)
-            Built { view: Json.Null, problems: [String(BROKE)], warnings: List<String>(), images: List<String>() }
+            Built { view: Json.Null, problems: [String(BROKE)], warnings: List<String>(), images: List<String>(), strays: List<String>() }
         },
     }
 }
@@ -298,9 +304,11 @@ pub fn names_of(view: Json, saved: Json) -> List<String> {
 
 // The view `had`, with logic, as what its Worker drew (`elements`, what its
 // View() gave) and its `state` make it, checked as any view is; its rev stays.
+// It's its first drawing, in the agent's show_view, update_view or preview_view,
+// so an attribute its elements don't take stops it, as in markup.
 pub fn drawn(had: Json, elements: Json, state: Json, saved: Json) -> Made {
     let p = prepared(had.copy(), saved) else return Made { view: Json.Null, problems: [String(BROKE)], warnings: List<String>() }
-    return drawn_with(p, had, elements, state)
+    return drawn_from(p, had, elements, state, true)
 }
 
 // The view `had`, with logic, ready for what its Worker draws, with the
@@ -320,9 +328,16 @@ pub fn prepared(had: Json, saved: Json) -> Prepared? {
 // As `drawn`, with what `prepared` made of its source, which a view's live
 // Worker keeps while its source and the person's saved components stay as they
 // are (LOO-617).
+// An attribute its elements don't take doesn't stop a drawing once it's shown.
 pub fn drawn_with(p: Prepared, had: Json, elements: Json, state: Json) -> Made {
+    return drawn_from(p, had, elements, state, false)
+}
+
+fn drawn_from(p: Prepared, had: Json, elements: Json, state: Json, first: bool) -> Made {
     let b = build_prepared(p, elements, at(had.copy(), "data"))
-    if b.problems.len() > 0 { return Made { view: Json.Null, problems: b.problems, warnings: b.warnings } }
+    var problems = if first { b.strays.copy() } else { List<String>() }
+    for x in b.problems.copy() { problems.push(x.copy()) }
+    if problems.len() > 0 { return Made { view: Json.Null, problems: problems, warnings: b.warnings } }
     // What it drew in place of what it had, each read where it is: the old tree
     // isn't copied only to be replaced. Its keyframes, sounds and sequencers are
     // what it draws now, or none.
@@ -710,7 +725,7 @@ pub fn with_outside(had: Json, data: Json, fields: Json?, saved: Json) -> Made? 
     if now == at(had.copy(), "data") and not other { return none }
     let rev = (int_at(had.copy(), "rev") ?? 0) + 1
     if is_logic(had.copy()) { return some(Made { view: merge(base, Obj.new().j("data", now).i("rev", rev).done()), problems: List<String>(), warnings: List<String>() }) }
-    let b = build(str_at(had.copy(), "source") ?? String(), saved, now.copy())
+    let b = build_kept(str_at(had.copy(), "source") ?? String(), saved, now.copy())
     if b.problems.len() > 0 { return some(Made { view: Json.Null, problems: b.problems, warnings: b.warnings }) }
     // Its pictures stay, a little behind, until its own are taken. One the
     // person answered still shows their answer.
@@ -2250,7 +2265,8 @@ fn a_view_keeps_its_fields_as_its_state() {
     assert(not keeps(m.view.copy(), String("Note")) and not keeps(m.view.copy(), String("nope")))
     let ticked = with_field(m.view.copy(), String("Wool socks"), Json.Bool(true))!
     assert(int_at(ticked.copy(), "rev") == some(1) and at(at(ticked.copy(), "state"), "Wool socks") == Json.Bool(true))
-    assert("{at(ticked.copy(), "tree")}".contains(#""name":"Wool socks","keep":"Wool socks","value":true"#), "{at(ticked.copy(), "tree")}")
+    // Its words are the label's, beside it.
+    assert("{at(ticked.copy(), "tree")}".contains(#""name":"Wool socks","runs":[{"text":"Wool socks"}],"keep":"Wool socks","value":true"#), "{at(ticked.copy(), "tree")}")
     let wrong = match with_field(ticked.copy(), String("Bag"), Json.Array(List<Json>())) {
         ok(_) => false,
         err(_) => true,

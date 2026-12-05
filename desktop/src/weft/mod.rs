@@ -3004,6 +3004,8 @@ pub enum Kind {
         ends: (String, String),
         /// A date's, a time's or a month's least and most, ISO, or empty.
         limits: (String, String),
+        /// A check box's words, beside it (`label`), which tick it too.
+        runs: Vec<Run>,
     },
     Select {
         name: String,
@@ -3553,6 +3555,7 @@ impl Node {
                     _ => (String::new(), String::new()),
                 },
                 limits: (text(v, "min"), text(v, "max")),
+                runs: runs(v.get("runs")),
             },
             "select" => {
                 let options: &[Value] = match v.get("options") {
@@ -4172,6 +4175,31 @@ mod tests {
         assert_eq!(options[0], ("10".to_string(), "10%".to_string()));
         assert_eq!(values, &[json!(10), json!(15)]);
         assert_eq!(v.tree.c[1].press, Some(Press::Handler("h2".into())));
+    }
+
+    #[test]
+    fn reads_a_toggles_and_a_check_boxs_words() {
+        let v = View::of(&json!({"id": "pick", "rev": 1,
+            "tree": {"t": "box", "id": "n0", "c": [
+                {"t": "toggle", "id": "n1", "name": "LOO-799", "value": false, "runs": [{"text": "LOO-799 · Print why a step failed"}]},
+                {"t": "input", "id": "n2", "kind": "checkbox", "name": "pr", "value": true, "runs": [{"text": "Open a pull request"}]},
+                {"t": "input", "id": "n3", "kind": "checkbox", "name": "bare"}]}}))
+        .unwrap();
+        let Kind::Toggle { runs, .. } = &v.tree.c[0].kind else {
+            panic!("not a toggle")
+        };
+        assert_eq!(runs[0].text, "LOO-799 · Print why a step failed");
+        let Kind::Input { kind, runs, .. } = &v.tree.c[1].kind else {
+            panic!("not an input")
+        };
+        assert_eq!(
+            (kind.as_str(), runs[0].text.as_str()),
+            ("checkbox", "Open a pull request")
+        );
+        let Kind::Input { runs, .. } = &v.tree.c[2].kind else {
+            panic!("not an input")
+        };
+        assert!(runs.is_empty());
     }
 
     #[test]

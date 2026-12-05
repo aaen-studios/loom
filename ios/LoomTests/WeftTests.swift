@@ -759,6 +759,17 @@ struct WeftModelTests {
         #expect(try #require(w.changed(["rev": 1])).asks.count == 1)
     }
 
+    @Test func aToggleAndACheckBoxCarryTheirWords() throws {
+        let v: JSON = ["id": "pick", "v": 1, "title": "Pick", "width": "fill", "rev": 0,
+                       "tree": box("n0", [["t": "toggle", "id": "n1", "name": "LOO-799", "value": false, "runs": [["text": "LOO-799 · Print why a step failed"]]],
+                                          ["t": "input", "id": "n2", "kind": "checkbox", "name": "pr", "value": true, "runs": [["text": "Open a pull request"]]]])]
+        let w = try #require(WeftView(v))
+        guard case .toggle(_, _, let words) = w.tree.c[0].kind else { Issue.record("not a toggle"); return }
+        #expect(words.map(\.text) == ["LOO-799 · Print why a step failed"])
+        guard case .input(let check) = w.tree.c[1].kind else { Issue.record("not an input"); return }
+        #expect(check.kind == "checkbox" && check.runs.map(\.text) == ["Open a pull request"])
+    }
+
     @Test func aSortCyclesAndAFilterClears() {
         #expect(WeftPicked.nextSort(nil, "total") == "total")
         #expect(WeftPicked.nextSort("total", "total") == "-total")

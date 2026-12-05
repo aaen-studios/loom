@@ -246,11 +246,16 @@ struct WChoicesView: View {
                 ForEach(Array(sel.options.enumerated()), id: \.offset) { _, o in
                     let on = picked.contains(o.value)
                     Button { press(o, on) } label: {
-                        HStack(spacing: 8) {
+                        // Its mark in the middle of the first line of its words, which wrap
+                        // under themselves.
+                        HStack(alignment: .top, spacing: 8) {
                             mark(on)
+                                .frame(height: max(Double(weftUIFont(t.size, t.weight).lineHeight), 16))
                             Text(o.label)
                                 .font(weftFont(t.size, t.weight))
                                 .foregroundStyle(t.fg)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .contentShape(Rectangle())
                     }

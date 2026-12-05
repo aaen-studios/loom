@@ -2326,6 +2326,8 @@ pub const SCRIPT: str = ###"
     if (kind === "date" && n.range === true) return dates(n, el, cx, changed);
     const now = n.id in cx.state.values ? cx.state.values[n.id] : kind === "checkbox" ? n.value === true || n.value === "true" : n.value === undefined || n.value === null ? "" : String(n.value);
     let f;
+    // A check box's words, after it.
+    let words = null;
     if (kind === "area") {
       f = document.createElement("textarea");
       f.rows = n.rows > 0 ? n.rows : 3;
@@ -2353,6 +2355,22 @@ pub const SCRIPT: str = ###"
         el.toggleAttribute("data-checked", f.checked);
         changed(f.checked, true);
       });
+      // Its words beside it, as a switch has them: the box on their first line, and a
+      // press on them ticks it.
+      if (Array.isArray(n.runs) && n.runs.length) {
+        apply(el, [["align-items", "flex-start"], ["column-gap", "10px"]]);
+        f.style.marginTop = "max(0px,calc((1lh - 16px) / 2))";
+        f.style.flex = "none";
+        words = document.createElement("span");
+        words.style.cssText = "flex:1;min-width:0;cursor:pointer";
+        runs(n.runs, words);
+        words.addEventListener("click", () => {
+          if (f.disabled) return;
+          f.checked = !f.checked;
+          f.dispatchEvent(new Event("change"));
+        });
+        if (typeof n.label !== "string") f.setAttribute("aria-label", words.textContent);
+      }
     } else {
       f.value = String(now);
       if (kind === "range") {
@@ -2365,6 +2383,7 @@ pub const SCRIPT: str = ###"
       f.addEventListener("input", () => changed(f.value, kind === "color"));
     }
     el.appendChild(f);
+    if (words) el.appendChild(words);
     // An answered form's field holds what was sent, and can't change (docs/weft-ir.md, "Pressing").
     if (n.disabled === true) {
       f.disabled = true;
@@ -2430,10 +2449,12 @@ pub const SCRIPT: str = ###"
       b.type = "button";
       b.className = "weft-b";
       b.setAttribute("role", many ? "checkbox" : "radio");
-      b.style.cssText = "display:flex;align-items:center;column-gap:10px;text-align:left;min-width:0";
+      b.style.cssText = "display:flex;align-items:flex-start;column-gap:10px;text-align:left;min-width:0";
+      // Its mark on the first line of its words, which wrap under themselves.
       const mark = document.createElement("span");
-      mark.style.cssText = `flex:none;display:grid;place-items:center;width:16px;height:16px;border-radius:${many ? "4px" : "50%"};color:var(--bg)`;
+      mark.style.cssText = `flex:none;display:grid;place-items:center;width:16px;height:16px;margin-top:max(0px,calc((1lh - 16px) / 2));border-radius:${many ? "4px" : "50%"};color:var(--bg)`;
       const label = document.createElement("span");
+      label.style.cssText = "flex:1;min-width:0";
       label.textContent = o.label;
       b.append(mark, label);
       b.addEventListener("click", () => {
@@ -2565,9 +2586,11 @@ pub const SCRIPT: str = ###"
     return svg;
   }
 
+  // A switch with its words beside it, wrapping under themselves, the switch on their
+  // first line unless its classes line them up otherwise; a press on the words flips it.
   function toggle(n, s, cx) {
     const el = div();
-    apply(el, [["display", "flex"], ["flex-direction", "row"], ["align-items", "center"], ["column-gap", "10px"]]);
+    apply(el, [["display", "flex"], ["flex-direction", "row"], ["align-items", "flex-start"], ["column-gap", "10px"]]);
     apply(el, decls(s, cx));
     const changed = onChange(n, cx);
     let on = n.id in cx.state.values ? cx.state.values[n.id] === true : n.value === true;
@@ -2576,7 +2599,7 @@ pub const SCRIPT: str = ###"
     sw.type = "button";
     sw.className = "weft-b";
     sw.setAttribute("role", "switch");
-    sw.style.cssText = "position:relative;flex:none;width:38px;height:22px;border-radius:6px;transition:background-color .15s";
+    sw.style.cssText = "position:relative;flex:none;width:38px;height:22px;margin-top:max(0px,calc((1lh - 22px) / 2));border-radius:6px;transition:background-color .15s";
     const knob = div();
     knob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:left .15s,background-color .15s";
     sw.appendChild(knob);
@@ -2597,7 +2620,7 @@ pub const SCRIPT: str = ###"
     el.appendChild(sw);
     if (Array.isArray(n.runs) && n.runs.length) {
       const label = document.createElement("span");
-      label.style.cursor = "pointer";
+      label.style.cssText = "flex:1;min-width:0;cursor:pointer";
       runs(n.runs, label);
       label.addEventListener("click", flip);
       el.appendChild(label);

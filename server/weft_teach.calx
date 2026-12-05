@@ -69,7 +69,7 @@ fn topics() -> String {
 
 // Other words for a topic.
 fn alias(topic: String) -> String {
-    for (a, b) in [("chart", "charts"), ("drawing", "drawings"), ("svg", "svg"), ("canvas", "canvas"), ("class", "classes"), ("style", "classes"), ("styles", "classes"), ("tailwind", "classes"), ("script", "logic"), ("live data", "data"), ("live view", "live"), ("live views", "live"), ("tables", "tables"), ("action", "actions"), ("filters", "interaction"), ("filter", "interaction"), ("component", "components"), ("view", "views"), ("element", "elements"), ("limit", "limits")] {
+    for (a, b) in [("chart", "charts"), ("drawing", "drawings"), ("svg", "svg"), ("canvas", "canvas"), ("class", "classes"), ("style", "classes"), ("styles", "classes"), ("tailwind", "classes"), ("script", "logic"), ("live data", "data"), ("live view", "live"), ("live views", "live"), ("tables", "tables"), ("action", "actions"), ("filters", "interaction"), ("filter", "interaction"), ("component", "components"), ("view", "views"), ("element", "elements"), ("limit", "limits"), ("attribute", "attributes")] {
         if topic == a { return String(b) }
     }
     return topic.copy()
@@ -91,6 +91,19 @@ fn element_lines(name: String) -> List<String> {
         if not line.starts_with("- ") { continue }
         let head = line[..line.find(":") ?? line.len()]
         if head.contains(mark.copy()) or line.starts_with("- `{name} ") { out.push(line.copy()) }
+    }
+    return out
+}
+
+// The lines of the reference's Attributes that name the element `name`: what it takes.
+fn attribute_lines(name: String) -> List<String> {
+    var out = List<String>()
+    let mark = "`{name}`"
+    for line in part(String("Attributes")).lines() {
+        if line.starts_with("### ") { break }
+        if not line.starts_with("- ") { continue }
+        let head = line[..line.find(": ") ?? line.len()]
+        if head.contains(mark.copy()) { out.push(line.copy()) }
     }
     return out
 }
@@ -159,6 +172,8 @@ pub fn guide(topic: String, saved: List<(String, Json)>) -> String ! Error {
     let lines = element_lines(t.copy())
     if lines.len() > 0 {
         var out = lines.join("\n")
+        let takes = attribute_lines(t.copy())
+        if takes.len() > 0 { out.push_str("\n\nWhat it takes (weft_guide attributes says what every element takes):\n{takes.join("\n")}") }
         let more = element_part(t.copy())
         if more.len() > 0 { out.push_str("\n\n{part(String(more))}") }
         return out
@@ -308,6 +323,11 @@ fn the_guide_gives_all_of_it_or_a_part() {
     assert(table.contains("`table data=\"name\"") and not table.contains("`button`"), table)
     let chart = guide(String("chart"), saved.copy())!
     assert(chart.starts_with("## Charts"), chart)
+    // An element's topic says what it takes, as the source checker reads it.
+    let toggle = guide(String("toggle"), saved.copy())!
+    assert(toggle.contains("label=\"Boots\"") and toggle.contains("- `toggle`: `name`, `on`, `label`"), toggle)
+    let takes = guide(String("attributes"), saved.copy())!
+    assert(takes.starts_with("## Attributes") and takes.contains("### In an svg") and takes.contains("### Instead") and not takes.contains("## Classes"), takes)
     assert(guide(String("tripcard"), saved.copy())!.contains("\{to\}"))
     assert(guide(String("gallery calendar"), saved.copy())!.contains("<Calendar"))
     let unknown = match guide(String("nope"), saved) {
