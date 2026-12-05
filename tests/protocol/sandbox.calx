@@ -15,8 +15,10 @@ module tests.protocol.sandbox
 // tailnet's address, a home's, a cloud's and a public one to keep away from, on a
 // dummy interface (tests/kit.calx, `fenced`).
 //
-// It needs Linux, and Podman with pasta (the passt package) or Docker, and
-// says which it skipped.
+// It needs Linux, and Podman with pasta (the passt package) or Docker whose daemon
+// it reaches, and says which it skipped; in CI, where both are, it fails for one it
+// can't use. loom and the fake agent are built here and copied into the image, or
+// built in the image where this system's C library is newer than the image's.
 //
 //     calx tests/protocol/sandbox.calx
 import std.env
@@ -53,21 +55,91 @@ fn file_blocks(message: Json) -> usize {
     return n
 }
 
-// The image: loom and the fake agent, built here, on the system's own Ubuntu.
-// `mark` makes another image of the same, as a newer loom's would be.
+const BASE: str = "docker.io/library/ubuntu:24.04"
+
+// The programs in the image, each built from its file.
+const PROGRAMS: [(str, str); 3] = [("loom", "server/main.calx"), ("fake-agent", "tests/fake_agent/main.calx"), ("fake-mcp", "tests/fake_mcp/main.calx")]
+
+// glibc's version as `getconf GNU_LIBC_VERSION` says it ("glibc 2.39"), as
+// major * 1000 + minor, or none for another C library.
+fn glibc(said: String) -> u32? {
+    let t = said.trim()
+    if not t.starts_with("glibc ") { return none }
+    let parts = t[6..].split(".")
+    if parts.len() < 2 { return none }
+    let major = u32.parse(parts[0].copy()) else return none
+    let minor = u32.parse(parts[1].copy()) else return none
+    return some(major * 1000 + minor)
+}
+
+@test
+fn glibc_versions() {
+    assert(glibc(String("glibc 2.39\n")) == some(2039))
+    assert(glibc(String("glibc 2.44")) == some(2044))
+    assert(glibc(String("musl")) == none)
+}
+
+// Whether a program built here runs in BASE: this system's C library is glibc, and
+// none newer than the image's, as on CI's Ubuntu. Built against a newer one, a program
+// asks for versions of its functions the image's doesn't have (LOO-808).
+fn runs_in_base(runtime: String) -> bool ! Error {
+    let here = match Command.new(String("getconf")).arg(String("GNU_LIBC_VERSION")).output() {
+        ok(o) => if o.status.success() { glibc(o.text()) } else { none },
+        err(_) => none,
+    }
+    let out = try Command.new(runtime.copy()).args([String("run"), String("--rm"), String(BASE), String("getconf"), String("GNU_LIBC_VERSION")]).output()
+    if not out.status.success() { fail "{runtime} run {BASE} getconf didn't work: {out.error_text()}" }
+    let there = glibc(out.text()) else fail "{BASE} says its C library is {out.text().trim()}"
+    return match here {
+        some(v) => v <= there,
+        none => false,
+    }
+}
+
+// The image: loom and the fake agent on Ubuntu. They're built here when they run
+// there, as on CI's Ubuntu, and otherwise in a stage of the image, with the Calx loom
+// is pinned to, as the Dockerfile builds loom. `mark` makes another image of the same,
+// as a newer loom's would be.
 fn build_image(runtime: String, mark: str) ! Error {
     let ctx = "{try fs.temp_dir()}/image"
     try fs.make_dir_all(ctx.copy())
-    try sh(calx(), [String("build"), String("server/main.calx"), String("-o"), "{ctx}/loom"])
-    try sh(calx(), [String("build"), String("tests/fake_agent/main.calx"), String("-o"), "{ctx}/fake-agent"])
-    try sh(calx(), [String("build"), String("tests/fake_mcp/main.calx"), String("-o"), "{ctx}/fake-mcp"])
-    let lines: List<String> = [
-        String("FROM docker.io/library/ubuntu:24.04"),
-        String("RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 iproute2 && rm -rf /var/lib/apt/lists/*"),
-        String("COPY loom fake-agent fake-mcp /usr/local/bin/"),
-        String("RUN ldd /usr/local/bin/loom && loom version"),
-        "RUN echo {mark} > /loom-image",
-    ]
+    var lines = List<String>()
+    let here = try runs_in_base(runtime.copy())
+    if here {
+        for (name, file) in PROGRAMS {
+            try sh(calx(), [String("build"), String(file), String("-o"), "{ctx}/{name}"])
+        }
+        lines.push("FROM {BASE}")
+    } else {
+        println("      a loom built here wouldn't run on {BASE}'s C library, so it's built in the image")
+        for dir in ["shared", "server", "tests/fake_agent", "tests/fake_mcp"] {
+            try fs.copy_dir_all(String(dir), "{ctx}/src/{dir}")
+        }
+        try fs.make_dir_all("{ctx}/pin")
+        try fs.copy(String(".calx-version"), "{ctx}/pin/.calx-version")
+        try fs.copy(String(".github/actions/calx/install.sh"), "{ctx}/pin/install.sh")
+        var builds = List<String>()
+        for (name, file) in PROGRAMS {
+            builds.push("calx build {file} -o /out/{name}")
+        }
+        lines.push("FROM {BASE} AS build")
+        lines.push(String("RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils libc6-dev libcurl4t64 && rm -rf /var/lib/apt/lists/*"))
+        lines.push(String("COPY pin/ /calx-pin/"))
+        lines.push(String("RUN CALX_INSTALL=/opt/calx sh /calx-pin/install.sh /calx-pin/.calx-version"))
+        lines.push(String("ENV PATH=/opt/calx/bin:$PATH CALX_NO_UPDATE_CHECK=1 NO_COLOR=1"))
+        lines.push(String("WORKDIR /src"))
+        lines.push(String("COPY src/ ./"))
+        lines.push("RUN {builds.join(" && ")}")
+        lines.push("FROM {BASE}")
+    }
+    lines.push(String("RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libcurl4t64 iproute2 && rm -rf /var/lib/apt/lists/*"))
+    if here {
+        lines.push(String("COPY loom fake-agent fake-mcp /usr/local/bin/"))
+    } else {
+        lines.push(String("COPY --from=build /out/ /usr/local/bin/"))
+    }
+    lines.push(String("RUN ldd /usr/local/bin/loom && loom version"))
+    lines.push("RUN echo {mark} > /loom-image")
     try fs.write_text("{ctx}/Containerfile", "{lines.join("\n")}\n")
     try sh(runtime, [String("build"), String("-q"), String("-f"), "{ctx}/Containerfile", String("-t"), String(IMAGE), ctx])
 }
@@ -554,15 +626,39 @@ fn run(runtime: String, f: Fenced) ! Error {
     inst.stop()
 }
 
+// Why the installed `runtime` can't run sandboxes, or none when it can: Podman needs
+// pasta, and Docker a daemon this user reaches.
+fn unusable(runtime: str) -> String? {
+    if runtime == "podman" and not has("pasta") { return some(String("it needs pasta, from the passt package")) }
+    let info = match Command.new(String(runtime)).arg(String("info")).output() {
+        ok(o) => o,
+        err(e) => return some("{runtime} info: {e}"),
+    }
+    if not info.status.success() { return some("{runtime} info didn't work: {info.error_text().trim()}") }
+    return none
+}
+
 fn main() {
+    if env.os() != "linux" {
+        println("sandbox: skipped: it needs Linux")
+        return
+    }
     var runtimes = List<String>()
     for runtime in ["podman", "docker"] {
-        let usable = env.os() == "linux" and has(runtime) and (runtime != "podman" or has("pasta"))
-        if usable {
-            runtimes.push(String(runtime))
-        } else {
-            println("sandbox: skipped {runtime}: it needs Linux, and Podman with pasta, or Docker")
+        if not has(runtime) {
+            println("sandbox: skipped {runtime}: it isn't installed")
+            continue
         }
+        if let why = unusable(runtime) {
+            // CI's Linux has both, so one it can't use there fails the test.
+            if env.variable(String("CI")) == some(String("true")) {
+                eprintln("\nsandbox: {runtime} can't run sandboxes: {why}")
+                exit(1)
+            }
+            println("sandbox: skipped {runtime}: {why}")
+            continue
+        }
+        runtimes.push(String(runtime))
     }
     if runtimes.len() == 0 { return }
     // What the fence keeps a sandbox from, set up before the first is made.
