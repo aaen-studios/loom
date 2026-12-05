@@ -25,14 +25,16 @@ module server.egress
 // on the instance's computer too, goes through a door of its own (`guard`): one
 // with no sandbox at its other end, which lets out every host but the server and
 // a network of its own, the private ones a sandbox's fence keeps it from, named as
-// an address or not. A name is checked by the address it led to, once that's known.
+// an address or not. A name is looked up first, and refused if any address it
+// leads to is one of those, before anything is sent anywhere; the connection then
+// goes to an address that was checked (LOO-801).
 //
 // Frames, both ways: a byte saying what it is, the connection's number (u32,
 // big-endian), the length of what follows (u32), and that many bytes.
 // O opens a connection (from the sandbox), D carries its bytes, C closes it.
 import std.bytes
 import std.io.{Stdin, Stdout}
-import std.net.{Conn, Event, Ip, Net, Waker}
+import std.net.{Conn, Event, Ip, Net, Waker, resolve}
 import std.process.{Child, Command, Stdio}
 import std.thread.{Task, sleep}
 import server.fence
@@ -179,8 +181,8 @@ fn never(guarded: bool) -> str {
 // or none. Through an agent's list: a host that isn't on it, and an address on the
 // server itself. Through a guarded browser's door (`guard`): what isn't a host, and
 // an address of the server's or of a network of its own, named or not. `ours` are
-// the server's own addresses, or none to look them up. A name is checked once
-// it's open, by its address.
+// the server's own addresses, or none to look them up. A name is looked up and
+// checked after (`led_away`).
 fn turned_away(guarded: bool, hosts: List<String>, host: String, ours: List<Ip>?) -> (str, String)? {
     let named = entry(host.copy()) ?? String()
     if guarded {
@@ -206,7 +208,7 @@ fn a_guarded_browser_reaches_every_host_but_the_servers_own() {
     // Any public host, by name or address.
     assert(turned_away(true, none_listed.copy(), String("example.org"), some(ours.copy())) == none)
     assert(turned_away(true, none_listed.copy(), String("140.82.121.4"), some(ours.copy())) == none)
-    // A name goes on to be checked by its address once it's open.
+    // A name goes on to be looked up and checked by where it leads (led_away).
     assert(turned_away(true, none_listed.copy(), String("box.tailnet.ts.net"), some(ours.copy())) == none)
     // A tailnet's, a home's, the server's own and its loopback, named as addresses.
     for a in ["100.100.7.1", "192.168.1.5", "10.0.0.2", "fd7a:115c:a1e0::53", "82.22.146.64", "127.0.0.1", "::1", "::ffff:100.100.7.1", "198.18.0.1"] {
@@ -232,6 +234,47 @@ fn a_guarded_browser_reaches_every_host_but_the_servers_own() {
         assert(why.contains("only github.com, 192.168.1.5, 127.0.0.1"))
     } else {
         panic("example.org went through")
+    }
+}
+
+// Why a request for the name `named`, which a lookup led to `found`, is refused
+// before anything is sent anywhere, or none: when any of those addresses is one
+// an agent's way out never reaches (`forbidden`, as reached by a name), so a name
+// that leads to the server or a network of its own reaches nothing there, not
+// even to see whether something listens. `ours` are the server's own addresses,
+// or none to look them up (LOO-801).
+fn led_away(guarded: bool, named: String, found: List<Ip>, ours: List<Ip>?) -> (str, String)? {
+    let known = match ours {
+        some(list) => list.copy(),
+        none => fence.own_addresses(),
+    }
+    for ip in found {
+        if forbidden_among(ip, false, known.copy()) { return some(("403 Forbidden", "{named} is at {ip.to_string()}, on the server itself or a network of its own, {never(guarded)}.")) }
+    }
+    return none
+}
+
+@test
+fn a_name_is_refused_by_where_it_leads() {
+    let ours: List<Ip> = [Ip.parse(String("82.22.146.64")) ?? Ip.V4([1, 1, 1, 1])]
+    let public: List<Ip> = [Ip.parse(String("140.82.121.4")) ?? Ip.V4([127, 0, 0, 1]), Ip.parse(String("2606:50c0:8000::153")) ?? Ip.V4([127, 0, 0, 1])]
+    assert(led_away(true, String("github.com"), public.copy(), some(ours.copy())) == none)
+    // A tailnet's, a home's, the server's own: any one of them, even beside a public one.
+    for a in ["100.100.7.1", "fd7a:115c:a1e0::53", "192.168.1.5", "82.22.146.64", "127.0.0.1", "::1", "169.254.169.254"] {
+        var found = public.copy()
+        found.push(Ip.parse(String(a)) ?? Ip.V4([1, 1, 1, 1]))
+        if let (status, why) = led_away(true, String("box.tailnet.ts.net"), found, some(ours.copy())) {
+            assert(status == "403 Forbidden" and why.starts_with("box.tailnet.ts.net is at {a}, ") and why.contains("a sandboxed agent's browser never reaches"))
+        } else {
+            panic("a name that leads to {a} went through")
+        }
+    }
+    // Through a list, a name is held to the same, though its address may be on the list.
+    let home: List<Ip> = [Ip.parse(String("192.168.1.5")) ?? Ip.V4([1, 1, 1, 1])]
+    if let (_, why) = led_away(false, String("nas.lan"), home, some(ours)) {
+        assert(why.contains("which an agent never reaches through its list"))
+    } else {
+        panic("nas.lan went through")
     }
 }
 
@@ -415,6 +458,8 @@ struct Client {
     connect: bool       // a CONNECT, answered once it's open
     named: bool         // the host it asked for was an address
     host: String
+    port: u16           // the port it asked for
+    others: List<String>    // the addresses the name led to after the one being tried, to try next
 }
 
 // The key a client is kept by: its number in the sandbox, or the browser's
@@ -622,14 +667,32 @@ impl Keeper {
                 return false
             },
         }
-        // An address it names is checked before it's tried; a name, once it's
-        // open and its address is known.
+        // An address it names is checked before it's tried. A name is looked up,
+        // and each address it leads to checked, before any is tried; the
+        // connection goes to the first, by its address, so no second lookup can
+        // lead it elsewhere, and to the next if that one can't be reached
+        // (LOO-801). The address it reached is checked again once it's open.
         if let (status, why) = turned_away(k.guard, k.hosts.copy(), host.copy(), none) {
             k.give(net, mut child, c.copy(), refusal(status, why))
             return false
         }
         let named = entry(host.copy()) ?? String()
-        match net.connect(host.copy(), port) {
+        var targets: List<String> = [host.copy()]
+        if Ip.parse(named.copy()) == none {
+            let found = match resolve(host.copy()) {
+                ok(list) => list,
+                err(e) => {
+                    k.give(net, mut child, c.copy(), refusal("502 Bad Gateway", "{host} can't be reached: {e}"))
+                    return false
+                },
+            }
+            if let (status, why) = led_away(k.guard, named.copy(), found.copy(), none) {
+                k.give(net, mut child, c.copy(), refusal(status, why))
+                return false
+            }
+            targets = found.map(|a| a.to_string())
+        }
+        match net.connect(targets[0].copy(), port) {
             ok(up) => {
                 c.up = some(up)
                 c.stage = Stage.Opening
@@ -638,6 +701,8 @@ impl Keeper {
                 c.named = not k.guard and Ip.parse(named.copy()) != none
                 c.host = named
                 c.head = rest
+                c.port = port
+                c.others = targets[1..].copy()
                 return true
             },
             err(e) => {
@@ -714,7 +779,7 @@ impl Task for Keeper {
                         k.send(mut child, f)
                         continue
                     }
-                    clients.insert(key, Client { chan: id, conn: none, stage: Stage.Reading, head: List<u8>(), up: none, connect: false, named: false, host: String() })
+                    clients.insert(key, Client { chan: id, conn: none, stage: Stage.Reading, head: List<u8>(), up: none, connect: false, named: false, host: String(), port: 0, others: List<String>() })
                 } else if kind == DATA {
                     var gone = false
                     if let c = mut clients.find(key) {
@@ -763,7 +828,7 @@ impl Task for Keeper {
                             net.close(c)
                             continue
                         }
-                        clients.insert(conn_key(c), Client { chan: 0, conn: some(c), stage: Stage.Reading, head: List<u8>(), up: none, connect: false, named: false, host: String() })
+                        clients.insert(conn_key(c), Client { chan: 0, conn: some(c), stage: Stage.Reading, head: List<u8>(), up: none, connect: false, named: false, host: String(), port: 0, others: List<String>() })
                     },
                     Connected(c) => {
                         let key = ups.get(c.id()) else continue
@@ -816,6 +881,20 @@ impl Task for Keeper {
                     },
                     Closed(c) => {
                         if let key = ups.remove(c.id()) {
+                            // One that never opened, to a name that led to another address: that's tried next.
+                            var again = false
+                            if let cl = mut clients.find(key) {
+                                while cl.stage == Stage.Opening and cl.others.len() > 0 and not again {
+                                    let next = cl.others[0].copy()
+                                    cl.others = cl.others[1..].copy()
+                                    if let ok(up) = net.connect(next, cl.port) {
+                                        cl.up = some(up)
+                                        ups.insert(up.id(), key)
+                                        again = true
+                                    }
+                                }
+                            }
+                            if again { continue }
                             if let cl = clients.remove(key) {
                                 if cl.stage != Stage.Open and cl.host.len() > 0 { k.give(net, mut child, cl.copy(), refusal("502 Bad Gateway", "{cl.host} can't be reached.")) }
                                 var done = cl

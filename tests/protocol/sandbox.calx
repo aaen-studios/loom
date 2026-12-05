@@ -194,27 +194,28 @@ fn fenced_off(runtime: String, ann: mut Session, chat: String, ann_id: String, f
     try check(not undone.status.success() and rules.text().contains("1001:"), "and its root can't take the fence down")
 }
 
-// Her agent's browser, which runs on the server, not in her sandbox, so its own
-// door keeps it off what her fence keeps her sandbox from (server/egress.calx,
-// `guard`): a page on a tailnet's address, or on a name that leads to one, which
-// something listens on, isn't opened, and one on the internet is. Without a
-// browser here, it says it skipped.
+// Her agent's browser, which runs on the server, not in her sandbox, so it's kept
+// off what her fence keeps her sandbox from: a page on a tailnet's address, which
+// its own list refuses (LOO-800), or on a name that leads to one, which its door
+// refuses (server/egress.calx, `guard`), with something listening there, isn't
+// opened, and one on the internet is. Without a browser here, it says it skipped.
 fn browser_fenced_off(ann: mut Session, chat: String, f: Fenced) ! Error {
     if browser.find() == none {
         println("skipped: her agent's browser is fenced off too: there's no Chrome, Edge or Chromium here")
         return
     }
-    var pages: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{f.port}/")]
+    // What each is, where, and what refuses it says.
+    var pages: List<(String, String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{f.port}/", String("your browser never opens"))]
     if f.tailnet.len() > 0 {
-        pages.push((String("a name that leads to one"), "http://{f.tailnet}:{f.port}/"))
+        pages.push((String("a name that leads to one"), "http://{f.tailnet}:{f.port}/", String("never reaches")))
     } else {
         println("skipped: her agent's browser doesn't open a name that leads to a tailnet's address: there's no such name here")
     }
-    for (k, (what, url)) in pages.enumerate() {
+    for (k, (what, url, refusal)) in pages.enumerate() {
         try ann.send(Obj.new().s("t", String("send")).s("cid", "m_browser_{k}").s("conversation", chat.copy()).s("text", "/mcp browser_open \{\"url\":\"{url}\"\}").done())
         let said = reply_text(try reply_in(mut ann, LONG))
         println("      her agent's browser, at {url}: {said.replace("\n", " ")}")
-        if not said.contains("never reaches") { fail "failed: her agent's browser opened {url}, {what}: {said}" }
+        if not said.contains(refusal.copy()) { fail "failed: her agent's browser opened {url}, {what}: {said}" }
         println("ok    her agent's browser doesn't open a page on {what}")
         _ = try ann.until("event", "run.finished")
     }
