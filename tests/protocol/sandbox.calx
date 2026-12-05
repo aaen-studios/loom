@@ -201,14 +201,14 @@ fn fenced_off(runtime: String, ann: mut Session, chat: String, ann_id: String, f
 // browser here, it says it skipped.
 fn browser_fenced_off(ann: mut Session, chat: String, f: Fenced) ! Error {
     if browser.find() == none {
-        println("skip  her agent's browser is fenced off too: there's no Chrome, Edge or Chromium here")
+        println("skipped: her agent's browser is fenced off too: there's no Chrome, Edge or Chromium here")
         return
     }
     var pages: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{f.port}/")]
     if f.tailnet.len() > 0 {
         pages.push((String("a name that leads to one"), "http://{f.tailnet}:{f.port}/"))
     } else {
-        println("skip  her agent's browser doesn't open a name that leads to a tailnet's address: there's no such name here")
+        println("skipped: her agent's browser doesn't open a name that leads to a tailnet's address: there's no such name here")
     }
     for (k, (what, url)) in pages.enumerate() {
         try ann.send(Obj.new().s("t", String("send")).s("cid", "m_browser_{k}").s("conversation", chat.copy()).s("text", "/mcp browser_open \{\"url\":\"{url}\"\}").done())

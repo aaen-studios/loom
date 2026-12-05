@@ -195,11 +195,11 @@ fn guarded(net: Net, gate: u16) ! Error {
     } else if mine.contains("200") {
         fail "failed: the computer's own name, {name}, went through a guarded browser's door: {mine}"
     } else {
-        println("skip  the computer's own name is refused: {name} leads nowhere here ({mine})")
+        println("skipped: the computer's own name is refused: {name} leads nowhere here ({mine})")
     }
     let public = ask(net, gate, door.port, String("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n"))
     if public.contains("502") or public.len() == 0 {
-        println("skip  the internet goes through: github.com can't be reached from here")
+        println("skipped: the internet goes through: github.com can't be reached from here")
     } else {
         try see(public.contains("200 Connection established"), public.copy(), String("while the internet goes through"))
     }

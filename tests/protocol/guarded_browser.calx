@@ -103,11 +103,11 @@ fn run() ! Error {
     } else if r.reached > 0 or mine.contains("Reached") {
         fail "failed: a guarded browser opened a page on the computer's own name, {name}: {mine}"
     } else {
-        println("skip  a guarded browser opens no page on the computer's own name: {name} leads nowhere here ({mine})")
+        println("skipped: a guarded browser opens no page on the computer's own name: {name} leads nowhere here ({mine})")
     }
     let web = try r.open(String("http://example.com/"))
     if web.contains("can't be reached") {
-        println("skip  a guarded browser opens a page on the internet: example.com can't be reached from here")
+        println("skipped: a guarded browser opens a page on the internet: example.com can't be reached from here")
     } else {
         try see(web.contains("Example Domain"), String("but opens one on the internet"), web)
     }
