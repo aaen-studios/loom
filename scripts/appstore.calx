@@ -118,22 +118,40 @@ impl Reply {
                 let title = str_at(e.copy(), "title") ?? String()
                 let detail = str_at(e.copy(), "detail") ?? String()
                 lines.push(if detail.len() > 0 and detail != title { "{title}: {detail}" } else { title })
-                // What's missing for a review, as a list of its own.
-                if let Json.Object(meta) = at(e.copy(), "meta") {
-                    for (_, list) in meta {
-                        if let Json.Array(more) = list {
-                            for m in more {
-                                let d = str_at(m.copy(), "detail") ?? str_at(m.copy(), "title") ?? String()
-                                if d.len() > 0 { lines.push("  - {d}") }
-                            }
-                        }
-                    }
-                }
+                // What's missing for a review, as a list of its own, or the meta as it
+                // came when it's in a shape this doesn't know.
+                let meta = at(e.copy(), "meta")
+                let missing = associated(meta.copy())
+                for d in missing.copy() { lines.push("  - {d}") }
+                if missing.len() == 0 and meta != Json.Null { lines.push("  {meta}") }
             }
         }
         if lines.len() == 0 { return "status {self.status}" }
         return "status {self.status}: {lines.join("\n")}"
     }
+}
+
+/// The details under an error's `meta`: a list of errors under a key, or, as a review's
+/// associatedErrors are, lists of them by the resource they're about.
+fn associated(meta: Json) -> List<String> {
+    var out = List<String>()
+    if let Json.Object(fields) = meta {
+        for (_, value) in fields {
+            match value {
+                Json.Array(more) => {
+                    for m in more {
+                        let d = str_at(m.copy(), "detail") ?? str_at(m.copy(), "title") ?? String()
+                        if d.len() > 0 { out.push(d) }
+                    }
+                },
+                Json.Object(_) => {
+                    for d in associated(value.copy()) { out.push(d.copy()) }
+                },
+                _ => {},
+            }
+        }
+    }
+    return out
 }
 
 /// The API, with a key: each request carries a token signed with it (ES256), made
@@ -1207,6 +1225,21 @@ fn beta_review_needs_every_field_and_says_which_are_missing() {
         ok(_) => panic("took no review"),
         err(e) => assert(e.contains("isn't set")),
     }
+}
+
+@test
+fn a_refused_review_lists_what_each_resource_is_missing() {
+    let refused = parse(String(#"{"errors":[{"status":"409","title":"This resource cannot be reviewed","detail":"please check associated errors","meta":{"associatedErrors":{"/v1/appStoreVersions/99":[{"code":"ENTITY_ERROR.ATTRIBUTE.REQUIRED","detail":"You must provide a value for the attribute 'copyright'"}],"/v1/appScreenshotSets":[{"detail":"You must upload a screenshot for 6.9-inch iPhone"}]}}}]}"#))!
+    let said = Reply { status: 409, json: refused }.why()
+    assert(said.contains("  - You must provide a value for the attribute 'copyright'"))
+    assert(said.contains("  - You must upload a screenshot for 6.9-inch iPhone"))
+}
+
+@test
+fn a_meta_in_another_shape_is_shown_as_it_came() {
+    let refused = parse(String(#"{"errors":[{"status":"409","title":"This resource cannot be reviewed","meta":{"associatedErrors":{"/v1/builds/7":["MISSING_EXPORT_COMPLIANCE"]}}}]}"#))!
+    let said = Reply { status: 409, json: refused }.why()
+    assert(said.contains("MISSING_EXPORT_COMPLIANCE"))
 }
 
 @test
