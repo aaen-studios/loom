@@ -7289,6 +7289,12 @@ pub struct Behind {
     /// Its update under way: asked, downloading, waiting, restarting or failed.
     pub state: String,
     pub error: String,
+    /// A server in a container, whose updater swaps it: Update opens its steps.
+    pub container: bool,
+    /// In a container, the step its update is at: backup, pull, wait, switch or check.
+    pub step: String,
+    /// Its updater went back to the release before, which `error` says.
+    pub back: bool,
 }
 
 impl Behind {
@@ -7309,6 +7315,9 @@ impl Behind {
             why: s(v, "why"),
             state: s(v, "state"),
             error: s(v, "error"),
+            container: v.get("container").and_then(Value::as_bool) == Some(true),
+            step: s(v, "step"),
+            back: v.get("back").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -7356,20 +7365,69 @@ pub struct ServerVersion {
 
 /// An update of the instance under way, as `instance.update` says it: its state
 /// (downloading, waiting, restarting, failed or latest), the release and why it failed.
+/// In a container, where its updater swaps it, the step it's at and each step's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ServerUpdate {
     pub state: String,
     pub version: String,
     pub why: String,
+    pub container: bool,
+    /// backup, pull, wait, switch, check, or done.
+    pub step: String,
+    /// The release it ran before.
+    pub from: String,
+    pub steps: Vec<UpdateStep>,
+    /// Its updater went back to `from`, which `why` says.
+    pub back: bool,
+    /// The release's notes, for the steps' sheet and What's new.
+    pub release: Option<whatsnew::Release>,
+}
+
+/// One step of an update in a container, as the instance lists it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UpdateStep {
+    /// backup, pull, wait, switch or check.
+    pub step: String,
+    /// done, now, failed or later.
+    pub state: String,
+    /// The backup's file name, or what runs while it waits.
+    pub detail: String,
 }
 
 impl ServerUpdate {
     fn of(v: &Value) -> ServerUpdate {
+        let steps = v
+            .get("steps")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|x| UpdateStep {
+                        step: s(x, "step"),
+                        state: s(x, "state"),
+                        detail: s(x, "detail"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         ServerUpdate {
             state: s(v, "state"),
             version: s(v, "version"),
             why: s(v, "why"),
+            container: v.get("container").and_then(Value::as_bool) == Some(true),
+            step: s(v, "step"),
+            from: s(v, "from"),
+            steps,
+            back: v.get("back").and_then(Value::as_bool) == Some(true),
+            release: v
+                .get("release")
+                .filter(|r| r.is_object())
+                .map(whatsnew::Release::of),
         }
+    }
+
+    /// Whether an update in a container is going: not failed, nor done.
+    pub fn container_going(&self) -> bool {
+        self.container && !self.step.is_empty() && self.state != "failed" && self.step != "done"
     }
 }
 
@@ -7383,6 +7441,12 @@ pub struct Updates {
     pub owner: bool,
     pub can: bool,
     pub why: String,
+    /// It runs in a container, whose updater swaps it.
+    pub container: bool,
+    /// Its updater is there.
+    pub updater: bool,
+    /// With none, the compose service to add for it.
+    pub add_updater: String,
 }
 
 /// A line of Free up space's popup: what goes, and the room it frees.
@@ -10835,6 +10899,9 @@ impl Model {
                     owner: yes("owner"),
                     can: yes("can"),
                     why: s(v, "why"),
+                    container: yes("container"),
+                    updater: yes("updater"),
+                    add_updater: s(v, "add_updater"),
                 });
                 if let Some(u) = v.get("update").filter(|u| !s(u, "state").is_empty()) {
                     self.server_update = Some(ServerUpdate::of(u));
@@ -16680,6 +16747,53 @@ mod tests {
         // None left: the page has nothing to update.
         m.take(&json!({"t": "core.server", "loom": "0.7.1", "latest": "0.7.1", "behind": false}));
         assert!(m.brains.is_empty());
+    }
+
+    #[test]
+    fn an_update_in_a_container_says_its_steps() {
+        let mut m = Model::new();
+        // Without the updater: what to add for it.
+        m.take(
+            &json!({"t": "result", "id": "app.updates1", "ok": true, "value": {
+            "version": "0.7.1", "auto": false, "may": true, "owner": true, "can": false,
+            "why": "This instance runs in a container.", "container": true, "updater": false,
+            "add_updater": "  loom-updater:\n    command: updater --service loom"}}),
+        );
+        let u = m.updates.clone().unwrap();
+        assert!(u.container && !u.updater && !u.can);
+        assert!(u.add_updater.contains("updater --service loom"));
+        // Under way: each step, and the release's notes.
+        m.take(&json!({"t": "instance.update", "state": "waiting", "version": "0.7.2",
+            "container": true, "step": "wait", "from": "0.7.1",
+            "steps": [
+                {"step": "backup", "state": "done", "detail": "loom-2026-12-05-081200.tar.zst"},
+                {"step": "pull", "state": "done"},
+                {"step": "wait", "state": "now", "detail": "Pip is replying"},
+                {"step": "switch", "state": "later"},
+                {"step": "check", "state": "later"}],
+            "release": {"version": "0.7.2", "date": 1, "url": "", "intro": "Signed on the Mac.", "sections": []}}));
+        let su = m.server_update.clone().unwrap();
+        assert!(su.container_going() && su.step == "wait" && su.from == "0.7.1");
+        assert_eq!(su.steps.len(), 5);
+        assert_eq!(su.steps[0].detail, "loom-2026-12-05-081200.tar.zst");
+        assert_eq!(su.steps[2].state, "now");
+        assert_eq!(su.release.as_ref().unwrap().intro, "Signed on the Mac.");
+        // Gone back: not going, and why.
+        m.take(
+            &json!({"t": "instance.update", "state": "failed", "version": "0.7.2",
+            "container": true, "step": "check", "back": true,
+            "why": "Went back to 0.7.1: 0.7.2 didn't answer within 180 seconds"}),
+        );
+        let back = m.server_update.clone().unwrap();
+        assert!(!back.container_going() && back.back && back.why.starts_with("Went back"));
+        // The popup's row says the same.
+        m.take(&json!({"t": "core.updates", "all": true, "devices": [
+            {"device": "servers/2", "kind": "server", "version": "0.7.1", "latest": "0.7.2", "may": true, "can": true,
+             "state": "failed", "container": true, "step": "check", "back": true, "error": "Went back to 0.7.1: 0.7.2 didn't answer"}]}));
+        assert!(m.behind[0].container && m.behind[0].back && m.behind[0].step == "check");
+        // What's new opens on that release.
+        m.show_release(su.release.unwrap());
+        assert!(m.whatsnew.open && m.whatsnew.shown()[0].version == "0.7.2");
     }
 
     #[test]

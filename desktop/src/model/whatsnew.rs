@@ -94,7 +94,7 @@ impl Section {
 }
 
 impl Release {
-    fn of(v: &Value) -> Release {
+    pub fn of(v: &Value) -> Release {
         let sections = v
             .get("sections")
             .and_then(Value::as_array)
@@ -269,6 +269,14 @@ impl Model {
         self.mark_hidden(&newest);
         let id = self.id("app.whatsnew_hide");
         Some(json!({"t": "cmd", "id": id, "name": "whatsnew.hide", "args": {"version": newest}}))
+    }
+
+    /// Opens What's new on one release the server doesn't run yet, from an update's steps.
+    pub fn show_release(&mut self, r: Release) {
+        self.whatsnew.listed = vec![r];
+        self.whatsnew.expanded.clear();
+        self.whatsnew.showing_listed = true;
+        self.whatsnew.open = true;
     }
 
     /// Opens or closes one of the releases after the first.

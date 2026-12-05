@@ -93,6 +93,8 @@ mod routine_off_view;
 mod routines;
 #[path = "run_failed_view.rs"]
 mod run_failed_view;
+#[path = "server_update_ui.rs"]
+mod server_update_ui;
 #[path = "shop_card_view.rs"]
 mod shop_card_view;
 #[path = "shop_ui.rs"]
@@ -727,6 +729,10 @@ pub struct Loom {
     /// last left both, so the popup stays a moment for the pointer to cross the gap.
     update_over: (bool, bool),
     update_left: Option<Instant>,
+    /// The update steps' sheet, open for the server in this folder (server_update_ui.rs).
+    update_sheet: Option<String>,
+    /// Add loom's updater, open for the server in this folder.
+    updater_sheet: Option<String>,
     rows: Rc<Vec<Row>>,
     /// How each row sits among those around it: its bubble joined to the next, a time
     /// line above it, its agent's name (`model::flow`).
@@ -2168,6 +2174,8 @@ ACTA_KEY=secret:ACTA_KEY",
             vault_ui,
             update_over: (false, false),
             update_left: None,
+            update_sheet: None,
+            updater_sheet: None,
             rows: Rc::new(Vec::new()),
             flow: Rc::new(Vec::new()),
             live_header: None,
@@ -5314,11 +5322,19 @@ ACTA_KEY=secret:ACTA_KEY",
         // Update for an owner or admin.
         let (line, action) = self.version_line();
         let mut control = div().flex().items_center().gap(px(space::M)).child(status);
-        if let Some((label, now)) = action {
+        if let Some((label, act)) = action {
             control = control.child(self.small_button("server-update", label, false).on_click(
                 cx.listener(move |this, _, _, cx| {
-                    let f = this.model.update_server(now);
-                    this.send(f);
+                    let here = this.here.clone();
+                    match act {
+                        LineAct::Update(now) => {
+                            let f = this.model.update_server(now);
+                            this.send(f);
+                        }
+                        // In a container its steps show as it goes.
+                        LineAct::Steps(start) => this.open_update_steps(&here, start, cx),
+                        LineAct::AddUpdater => this.open_add_updater(&here, cx),
+                    }
                     cx.notify();
                 }),
             ));
@@ -5566,8 +5582,8 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// The server's version in a line, as quiet as the rest of the row, and what the
-    /// person may do about it: a label, and whether it stops what runs.
-    fn version_line(&self) -> (String, Option<(&'static str, bool)>) {
+    /// person may do about it: a label, and what it does.
+    fn version_line(&self) -> (String, Option<(&'static str, LineAct)>) {
         if self.local() {
             return (format!("loom {}", crate::VERSION), None);
         }
@@ -5575,7 +5591,15 @@ ACTA_KEY=secret:ACTA_KEY",
             return ("loom".into(), None);
         };
         let ours = format!("loom {}", v.loom);
-        let may = self.model.updates.as_ref().is_some_and(|u| u.may && u.can);
+        let updates = self.model.updates.clone().unwrap_or_default();
+        let may = updates.may && updates.can;
+        // In a container, Update opens its steps, and with no updater beside it, what to add.
+        let container = updates.container;
+        let update = if container {
+            LineAct::Steps(true)
+        } else {
+            LineAct::Update(false)
+        };
         let next = |u: &ServerUpdate| {
             if u.version.is_empty() {
                 v.latest.clone()
@@ -5584,25 +5608,47 @@ ACTA_KEY=secret:ACTA_KEY",
             }
         };
         match self.model.server_update.as_ref() {
+            Some(u) if u.container_going() => {
+                let to = next(u);
+                let doing = match u.step.as_str() {
+                    "backup" => format!("backing up for {to}…"),
+                    "pull" => format!("getting {to}'s image…"),
+                    "wait" => format!("{to}'s image is ready, and goes in once nothing runs"),
+                    "switch" => format!("switching to {to}…"),
+                    _ => format!("checking {to} answers…"),
+                };
+                (
+                    format!("{ours} · {doing}"),
+                    Some(("Steps", LineAct::Steps(false))),
+                )
+            }
             Some(u) if u.state == "downloading" => (format!("{ours} · getting the newest…"), None),
             Some(u) if u.state == "waiting" => (
                 format!(
                     "{ours} · {} is ready, and goes in once nothing runs",
                     next(u)
                 ),
-                may.then_some(("Now", true)),
+                may.then_some(("Now", LineAct::Update(true))),
             ),
             Some(u) if u.state == "restarting" => {
                 (format!("{ours} · restarting into {}…", next(u)), None)
             }
+            Some(u) if u.state == "failed" && u.back => (
+                format!("{ours} · {}", u.why),
+                may.then_some(("Update", update)),
+            ),
             Some(u) if u.state == "failed" => (
                 format!("{ours} · the update didn't work: {}", u.why),
-                may.then_some(("Try again", false)),
+                may.then_some(("Try again", update)),
             ),
             Some(u) if u.state == "latest" => (format!("{ours} · the newest"), None),
+            _ if v.behind && container && !updates.updater && updates.may => (
+                format!("{ours} · {} is out", v.latest),
+                Some(("Add the updater…", LineAct::AddUpdater)),
+            ),
             _ if v.behind => (
                 format!("{ours} · {} is out", v.latest),
-                may.then_some(("Update", false)),
+                may.then_some(("Update", update)),
             ),
             _ => (ours, None),
         }
@@ -9817,7 +9863,19 @@ ACTA_KEY=secret:ACTA_KEY",
         for b in &behind {
             let name = self.behind_name(b);
             let versions = format!("{} → {}", b.version, b.latest);
+            // In a container, the step it's at.
+            let step = match (b.state.as_str(), b.step.as_str()) {
+                ("failed", _) | ("", _) | (_, "") => None,
+                (_, "backup") => Some("Backing up the data folder…"),
+                (_, "pull") => Some("Getting the new image…"),
+                (_, "wait") => Some("Updates once nothing runs"),
+                (_, "switch") => Some("Switching…"),
+                (_, _) => Some("Checking it answers…"),
+            };
             let (note, failed): (Option<String>, bool) = match b.state.as_str() {
+                _ if step.is_some() => (step.map(String::from), false),
+                "failed" if b.back => (Some(b.error.clone()), true),
+                "asked" | "downloading" if b.container => (Some("Starting…".into()), false),
                 "asked" | "downloading" => (Some("Downloading…".into()), false),
                 "waiting" => (Some("Updates once nothing runs".into()), false),
                 "restarting" => (Some("Restarting…".into()), false),
@@ -9843,6 +9901,7 @@ ACTA_KEY=secret:ACTA_KEY",
             let offer = b.may && b.can && matches!(b.state.as_str(), "" | "failed");
             let device = b.device.clone();
             let brain = (!b.brain.is_empty()).then(|| b.brain.clone());
+            let container = b.container && b.brain.is_empty();
             let id = SharedString::from(format!("update-{}-{}", b.device, b.brain));
             list = list.child(
                 div()
@@ -9885,6 +9944,10 @@ ACTA_KEY=secret:ACTA_KEY",
                         d.child(self.small_button(id, "Update", false).flex_none().on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.run_updates(Some(&device), brain.as_deref());
+                                // In a container its steps show as it goes.
+                                if container {
+                                    this.open_update_steps(&device, false, cx);
+                                }
                                 cx.notify();
                             }),
                         ))
@@ -33349,6 +33412,8 @@ impl Render for Loom {
         let keys_list = self.keys_view(window, cx);
         let whatsnew = self.whatsnew_view(window, cx);
         let counts = self.counts_view(cx);
+        let update_steps = self.update_steps_view(cx);
+        let add_updater = self.add_updater_view(cx);
         let ask = self.ask_view(cx);
         let browser_full = self.browser_full(window, cx);
         let computer_full = self.computer_full(window, cx);
@@ -33387,6 +33452,8 @@ impl Render for Loom {
             .when_some(keys_list, |d, k| d.child(k))
             .when_some(whatsnew, |d, w| d.child(w))
             .when_some(counts, |d, c| d.child(c))
+            .when_some(update_steps, |d, s| d.child(s))
+            .when_some(add_updater, |d, s| d.child(s))
             .when_some(ask, |d, a| d.child(a))
             .when_some(browser_full, |d, b| d.child(b))
             .when_some(computer_full, |d, b| d.child(b))
@@ -33409,6 +33476,17 @@ impl Render for Loom {
         crate::perf::render_end();
         out
     }
+}
+
+/// What the button on This server's version line does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LineAct {
+    /// Updates the server, stopping what runs with `true`.
+    Update(bool),
+    /// Opens the update's steps, in a container, starting it with `true`.
+    Steps(bool),
+    /// Opens Add loom's updater.
+    AddUpdater,
 }
 
 /// Drawn last of all, after every list has drawn its rows: while a switch is sliding

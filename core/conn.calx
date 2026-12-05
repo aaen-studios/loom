@@ -231,6 +231,7 @@ pub struct Conn {
     may: bool             // this person may update the instance, as instance.updates said
     can: bool             // the instance can update itself where it runs
     why: String           // and why not, when it can't
+    container: bool       // the instance runs in a container, which its updater swaps (server/updater.calx)
     update: Json          // its update under way, as instance.update last said it
     asked: bool           // instance.updates was asked on this connection
     brains: Json          // its brains with a newer version, or whose update is under way or failed, as acp.updates last said them
@@ -323,6 +324,7 @@ impl Conn {
             may: false,
             can: true,
             why: String(),
+            container: false,
             update: Json.Null,
             asked: false,
             brains: Json.Array(List<Json>()),
@@ -2274,6 +2276,7 @@ impl Conn {
         }
         var frame = Obj.new().s("t", String("core.server")).maybe("server", self.server.copy()).s("loom", self.loom.copy()).s("latest", self.latest.copy()).b("behind", behind).b("may", self.may).b("can", self.can)
         if self.why.len() > 0 { frame = frame.s("why", self.why.copy()) }
+        if self.container { frame = frame.b("container", true) }
         if (str_at(self.update.copy(), "state") ?? String()).len() > 0 { frame = frame.j("update", self.update.copy()) }
         if let Json.Array(list) = self.brains.copy() {
             if list.len() > 0 { frame = frame.j("brains", self.brains.copy()) }
@@ -2341,6 +2344,7 @@ impl Conn {
             self.may = bool_at(v.copy(), "may") ?? false
             self.can = bool_at(v.copy(), "can") ?? true
             self.why = str_at(v.copy(), "why") ?? String()
+            self.container = bool_at(v.copy(), "container") == some(true)
             // An update under way; one with no state is none.
             let u = at(v, "update")
             if (str_at(u.copy(), "state") ?? String()).len() > 0 { self.update = u }

@@ -62,6 +62,40 @@ Commands go to the same program: `docker exec loom loom user list --data /data`.
 
 In Docker, only the owner's agents run: the sandboxes everyone else's agents run in need Podman or Docker on the machine itself, beside loom rather than around it ([People](people.md)). For an instance with other people, install loom on the server.
 
+### Updating it from the app
+
+Run loom with compose and loom's updater beside it. The updater is a second container of the same image, with the Docker socket, which loom's own container never gets since its agents run in it, and it only ever swaps the loom container. Put this in `compose.yaml` and run `docker compose up -d` in that folder:
+
+```yaml
+services:
+  loom:
+    image: ghcr.io/aaen-studios/loom
+    ports:
+      - 127.0.0.1:8790:8790
+    volumes:
+      - loom-data:/data
+    restart: unless-stopped
+  loom-updater:
+    image: ghcr.io/aaen-studios/loom
+    command: updater --service loom
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - loom-data:/data
+      - ./:${PWD}:ro
+    restart: unless-stopped
+volumes:
+  loom-data:
+```
+
+- The updater runs compose itself, with your compose file, so it needs the folder that holds it at the same path: that's the `./:${PWD}:ro` line, for a `docker compose up` run in that folder.
+- With Podman, turn its socket on (`systemctl --user enable --now podman.socket`) and give the updater `- ${XDG_RUNTIME_DIR}/podman/podman.sock:/var/run/docker.sock` instead.
+- Leave loom's image unpinned, or pin it as `ghcr.io/aaen-studios/loom:${LOOM_VERSION:-latest}`, which the updater sets for each release. A fixed version or digest stays as it is, and the update says so.
+- An image of your own built `FROM` loom's is built again for each release with `--build-arg LOOM_VERSION=0.7.2`: give its Dockerfile `ARG LOOM_VERSION=latest` and `FROM ghcr.io/aaen-studios/loom:$LOOM_VERSION`.
+- If loom answers on another address than `http://loom:8790`, as behind a Tailscale sidecar, add `--check http://tailscale:8790` to the updater's command.
+
+Then the app's Update backs up the data folder into `updater/backups/` in the volume (the newest three stay), pulls the release's image, waits until nothing runs, swaps the loom container and checks it answers, or goes back to the one before and says why. **Updates itself**, on This server, does the same by itself ([Updates](https://github.com/aaen-studios/loom/blob/main/docs/updates.md#in-a-container)).
+
 ## On your PC, with no server
 
 In the desktop app, choose **Let's begin**. The instance runs inside the app, as you, and finds the agent programs already on the computer. Then the app makes your first agent with you: its brain, a name and a colour. The instance listens only on this computer until you let your phone reach it ([Phones](phones.md)).
