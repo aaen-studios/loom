@@ -44,7 +44,7 @@ Loom's own, beside the browser's. They're given only to an agent whose computer 
 
 | Tool | What it does |
 |---|---|
-| `computer_screenshot` | A picture of the screen at 1280 × 720, whatever its size, which the agent looks at and gives `x` and `y` in. Its result names it for `attach_files` |
+| `computer_screenshot` | A picture of the screen at 1280 × 720, whatever its size, which the agent looks at and gives `x` and `y` in. Its result names it for `attach_files`. With `region` (`x`, `y`, `width`, `height` in that picture), a part of it closer, at the screen's own pixels (up to 1280 × 720), for small print; `x` and `y` stay the whole picture's, and the result says how a point in the part maps there |
 | `computer_click` | Clicks at `x`, `y` (the screenshot's pixels, which loom maps to the screen's): `button` left, right or middle, `count` 1 to 3 for a double or triple click, with `keys` held (`shift`, `ctrl`, `alt`, `super`) |
 | `computer_move` | Moves the mouse to `x`, `y`, for a menu or a tip that opens on hover |
 | `computer_drag` | Presses at `x`, `y`, moves to `to_x`, `to_y` and lets go |
