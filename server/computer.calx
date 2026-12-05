@@ -967,10 +967,41 @@ pub struct Spec {
 
 // What casts a watched screen, as `agent`: ffmpeg writing JPEGs one after another
 // to its output, $1 whether the computer's own cursor is in them, $2 the screen's
-// size, $3 the cast's (W:H) and $4 how many a second. It ends once its input does,
-// as when the instance lets go of it: ended any other way, a `podman exec` leaves
-// what it ran going in the computer, grabbing and encoding the screen for no one.
-pub const CAST: str = #"exec 3<&0; ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse "$1" -framerate "$4" -video_size "$2" -i :0 -vf "scale=$3" -q:v 5 -f image2pipe -c:v mjpeg - </dev/null & p=$!; (cat <&3 >/dev/null; kill $p 2>/dev/null) & wait $p"#
+// size, $3 the cast's (W:H), $4 how many a second and $5 their JPEG quality (CAST_Q,
+// or MOTION_Q). It ends once its input does, as when the instance lets go of it:
+// ended any other way, a `podman exec` leaves what it ran going in the computer,
+// grabbing and encoding the screen for no one.
+pub const CAST: str = #"exec 3<&0; ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse "$1" -framerate "$4" -video_size "$2" -i :0 -vf "scale=$3" -q:v "$5" -f image2pipe -c:v mjpeg - </dev/null & p=$!; (cat <&3 >/dev/null; kill $p 2>/dev/null) & wait $p"#
+
+// A cast's JPEG quality, as ffmpeg's -q:v has it (lower is sharper and bigger).
+// One wider than WIDE_CAST, full screen on a big display, goes at MOTION_Q while
+// its screen changes, and once it's been still for STILL_MS, one picture at CAST_Q
+// goes after it, so a screen at rest is as sharp as it was (LOO-805). At 1920 ×
+// 1080, MOTION_Q's pictures are about 28% smaller: 435 KB, not 602, for a screen
+// of dense text, and 103, not 140, for an app's.
+const CAST_Q: i64 = 5
+const MOTION_Q: i64 = 10
+const WIDE_CAST: i64 = 1280
+const STILL_MS: i64 = 400
+
+// The quality a cast `w` wide goes at while its screen changes.
+pub fn cast_q(w: i64) -> i64 {
+    return if w > WIDE_CAST { MOTION_Q } else { CAST_Q }
+}
+
+// What a still after a wide cast's motion runs, as `agent`: one picture of the
+// screen `screen` (WxH) at the cast's size `w`:`h`, at CAST_Q, the computer's own
+// cursor in it unless `held`, as the cast has it.
+pub fn still_args(rt_box: String, screen: String, w: i64, h: i64, held: bool) -> List<String> {
+    return [String("exec"), String("--user"), String("agent"), rt_box.copy(), String("ffmpeg"), String("-loglevel"), String("error"), String("-f"), String("x11grab"), String("-draw_mouse"), String(if held { "0" } else { "1" }), String("-video_size"), screen.copy(), String("-i"), String(":0"), String("-frames:v"), String("1"), String("-vf"), "scale={w}:{h}", String("-q:v"), "{CAST_Q}", String("-f"), String("image2pipe"), String("-c:v"), String("mjpeg"), String("-")]
+}
+
+@test
+fn a_wide_cast_moves_lighter_and_rests_sharp() {
+    assert(cast_q(1920) == MOTION_Q and cast_q(1280) == CAST_Q and cast_q(640) == CAST_Q)
+    let still = still_args(String("loom-computer-u_1-a_2"), String("1920x1080"), 1920, 1080, true).join(" ")
+    assert(still.contains("loom-computer-u_1-a_2 ffmpeg") and still.contains("-draw_mouse 0 -video_size 1920x1080 -i :0 -frames:v 1 -vf scale=1920:1080 -q:v 5 "))
+}
 
 // A watched screen's cast, while it runs: the thread reading it, numbered `n`, and
 // what tells it to go on or end.
@@ -999,6 +1030,22 @@ struct Caster {
     ended: Sender<u64>
     width: i64    // the screen's own size, which the person's clicks are in
     height: i64
+    // For a wide cast, what takes its still once its screen rests (still_args), with
+    // the runtime that runs it; empty for one at CAST_Q already.
+    rt: Runtime
+    still: List<String>
+}
+
+impl Caster {
+    // A still of the screen at CAST_Q, once it's rested after changing, or none.
+    fn sharp(self) -> List<u8>? {
+        let out = match self.rt.command().args(self.still.copy()).output() {
+            ok(o) => o,
+            err(_) => return none,
+        }
+        if not out.status.success() or out.stdout.len() < 4 or out.stdout[0] != 255 or out.stdout[1] != 216 { return none }
+        return some(out.stdout)
+    }
 }
 
 impl Task for Caster {
@@ -1006,6 +1053,9 @@ impl Task for Caster {
         var k = self
         var buf = List<u8>()
         var last = List<u8>()
+        // When the last picture that changed went, and whether a still went after it.
+        var changed_at: i64 = 0
+        var rested = true
         loop {
             var stop = false
             while let m = k.inbox.next() {
@@ -1015,16 +1065,27 @@ impl Task for Caster {
                 }
             }
             if stop { break }
-            let got = k.child.read(1000)
+            let got = k.child.read(if rested { 1000 } else { 100 })
+            var changed = false
             if got.len() == 0 {
                 if k.child.ended() { break }
-                continue
+            } else {
+                buf.extend(got)
+                if let frame = newest_jpeg(mut buf) {
+                    if frame != last {
+                        last = frame.copy()
+                        changed = true
+                        k.back.send(Back.Frame(k.key.copy(), frame, k.width, k.height))
+                    }
+                }
             }
-            buf.extend(got)
-            let frame = newest_jpeg(mut buf) else continue
-            if frame == last { continue }
-            last = frame.copy()
-            k.back.send(Back.Frame(k.key.copy(), frame, k.width, k.height))
+            if changed {
+                changed_at = now()
+                rested = k.still.len() == 0
+            } else if not rested and now() - changed_at >= STILL_MS {
+                rested = true
+                if let still = k.sharp() { k.back.send(Back.Frame(k.key.copy(), still, k.width, k.height)) }
+            }
         }
         // Its input closing ends ffmpeg in the computer (CAST).
         k.child.close_input()
@@ -1372,14 +1433,16 @@ impl Worker {
         if self.cast_size == (0, 0) or self.cast != none or not self.said_running or now() < self.next_cast { return }
         self.next_cast = now() + 2000
         let (w, h) = self.cast_size
-        let args: List<String> = [String("exec"), String("-i"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(CAST), String("loom"), String(if self.held { "0" } else { "1" }), "{self.width}x{self.height}", "{w}:{h}", "{CAST_FPS}"]
+        let q = cast_q(w)
+        let args: List<String> = [String("exec"), String("-i"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(CAST), String("loom"), String(if self.held { "0" } else { "1" }), "{self.width}x{self.height}", "{w}:{h}", "{CAST_FPS}", "{q}"]
         match self.rt.command().args(args).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
             ok(child) => {
                 self.casts += 1
                 let inbox = Receiver<CastIn>()
                 let to = inbox.sender()
                 let waker = child.waker()
-                let t = unsafe { Thread.spawn(Caster { n: self.casts, key: self.key.copy(), child: child, inbox: inbox, back: self.back.copy(), ended: self.cast_ended.sender(), width: self.width, height: self.height }) }
+                let still = if q == CAST_Q { List<String>() } else { still_args(self.box.copy(), "{self.width}x{self.height}", w, h, self.held) }
+                let t = unsafe { Thread.spawn(Caster { n: self.casts, key: self.key.copy(), child: child, inbox: inbox, back: self.back.copy(), ended: self.cast_ended.sender(), width: self.width, height: self.height, rt: self.rt.copy(), still: still }) }
                 self.cast = some(Cast { n: self.casts, to: to, waker: waker, thread: t })
             },
             err(e) => eprintln("loom: casting {self.box}: {e}"),
