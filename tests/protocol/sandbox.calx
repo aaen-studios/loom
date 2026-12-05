@@ -26,6 +26,7 @@ import std.process.{Command, exit}
 import std.thread.{sleep}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
+import server.browser
 import tests.kit.{Fenced, Instance, calx, check, fenced, loom}
 
 const IMAGE: str = "localhost/loom-sandbox-test"
@@ -191,6 +192,37 @@ fn fenced_off(runtime: String, ann: mut Session, chat: String, ann_id: String, f
     let rules = try Command.new(runtime).args([String("exec"), "loom-{ann_id}", String("ip"), String("rule"), String("show")]).output()
     println("      its root, taking a rule away: {undone.error_text().trim()}")
     try check(not undone.status.success() and rules.text().contains("1001:"), "and its root can't take the fence down")
+}
+
+// Her agent's browser, which runs on the server, not in her sandbox, so its own
+// door keeps it off what her fence keeps her sandbox from (server/egress.calx,
+// `guard`): a page on a tailnet's address, or on a name that leads to one, which
+// something listens on, isn't opened, and one on the internet is. Without a
+// browser here, it says it skipped.
+fn browser_fenced_off(ann: mut Session, chat: String, f: Fenced) ! Error {
+    if browser.find() == none {
+        println("skipped: her agent's browser is fenced off too: there's no Chrome, Edge or Chromium here")
+        return
+    }
+    var pages: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{f.port}/")]
+    if f.tailnet.len() > 0 {
+        pages.push((String("a name that leads to one"), "http://{f.tailnet}:{f.port}/"))
+    } else {
+        println("skipped: her agent's browser doesn't open a name that leads to a tailnet's address: there's no such name here")
+    }
+    for (k, (what, url)) in pages.enumerate() {
+        try ann.send(Obj.new().s("t", String("send")).s("cid", "m_browser_{k}").s("conversation", chat.copy()).s("text", "/mcp browser_open \{\"url\":\"{url}\"\}").done())
+        let said = reply_text(try reply_in(mut ann, LONG))
+        println("      her agent's browser, at {url}: {said.replace("\n", " ")}")
+        if not said.contains("never reaches") { fail "failed: her agent's browser opened {url}, {what}: {said}" }
+        println("ok    her agent's browser doesn't open a page on {what}")
+        _ = try ann.until("event", "run.finished")
+    }
+    try ann.send(Obj.new().s("t", String("send")).s("cid", String("m_browser_web")).s("conversation", chat.copy()).s("text", String("/mcp browser_open \{\"url\":\"https://example.com/\"\}")).done())
+    let web = reply_text(try reply_in(mut ann, LONG))
+    if not web.contains("Example Domain") { fail "failed: her agent's browser didn't open a page on the internet: {web}" }
+    try check(true, "but opens one on the internet")
+    _ = try ann.until("event", "run.finished")
 }
 
 // The folders `box` sees, by where they're mounted in it, each with a space after.
@@ -391,6 +423,7 @@ fn run(runtime: String, f: Fenced) ! Error {
     try check(instructions == "Ann's agent." and skill.contains("name: tidy") and skill.contains("Put things back.") and fs.exists("{home}/agents/{agent}/.claude/skills/tidy/.loom"), "its instructions and her skills go in, written through the sandbox together")
     _ = try ann.until("event", "run.finished")
     try fenced_off(runtime.copy(), mut ann, chat.copy(), ann_id.copy(), f)
+    try browser_fenced_off(mut ann, chat.copy(), f)
 
     // Budgets: the owner shares the program's settings, 100 tokens a day each.
     let shared = try owner.cmd("q_4", "acp.share", Obj.new().s("name", String("boxed")).i("tokens", 100).s("per", String("day")).done())

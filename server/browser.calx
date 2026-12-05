@@ -19,8 +19,10 @@ module server.browser
 //
 // The browser's profile, its cookies and logins among them, is in the
 // instance's data, not in the agent's folder, so the agent can't read it. A
-// guarded browser, a sandboxed person's, opens only http and https pages, and
-// loads nothing from the instance's computer or the network it's on.
+// guarded browser, a sandboxed agent's, opens only http and https pages, and
+// loads nothing from the instance's computer or the networks it's on: its
+// addresses are refused as each request is written, and then by the egress it
+// goes through, by the address it reaches.
 import std.bytes
 import std.env
 import std.fs
@@ -144,7 +146,7 @@ struct Worker {
     data: String    // the instance's data, absolute
     profile: String
     guarded: bool
-    proxy: u16    // the agent's egress on the instance's loopback, when its network is closed, or 0
+    proxy: u16    // a guarded browser's egress on the instance's loopback (server/egress.calx), or 0
     inbox: Receiver<In>
     back: BackTo
     child: Child?
@@ -971,9 +973,14 @@ impl Worker {
         // A container's /dev/shm is 64 MB, which a page can fill and crash its tab;
         // /tmp does as well everywhere.
         if env.os() == "linux" { args.push(String("--disable-dev-shm-usage")) }
-        // An agent closed to the network browses through its egress, which lets it
-        // reach only the hosts on its list: every request, the computer's own too,
-        // and nothing over UDP, which a proxy doesn't carry.
+        // A guarded browser browses through an egress on the instance's loopback
+        // (server/egress.calx): an agent's closed to the network through its own,
+        // which lets it reach only the hosts on its list, and any other through its
+        // door, which lets it reach every host but the server and a network of its
+        // own, by the address a name leads to too. Every request goes through it,
+        // the computer's own too, and nothing goes over UDP, which a proxy doesn't
+        // carry. Without one, a guarded browser doesn't start.
+        if w.guarded and w.proxy == 0 { fail "The browser has no way out, so it didn't start." }
         if w.proxy > 0 {
             args.extend(["--proxy-server=http://127.0.0.1:{w.proxy}", String("--proxy-bypass-list=<-loopback>"), String("--disable-quic"), String("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")])
         }

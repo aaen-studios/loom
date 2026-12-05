@@ -21,6 +21,12 @@ module server.egress
 // same check: its end of the egress also listens on the instance's loopback, and
 // the browser is started with that as its proxy.
 //
+// Every other guarded browser, a sandboxed agent's with the internet, which runs
+// on the instance's computer too, goes through a door of its own (`guard`): one
+// with no sandbox at its other end, which lets out every host but the server and
+// a network of its own, the private ones a sandbox's fence keeps it from, named as
+// an address or not. A name is checked by the address it led to, once that's known.
+//
 // Frames, both ways: a byte saying what it is, the connection's number (u32,
 // big-endian), the length of what follows (u32), and that many bytes.
 // O opens a connection (from the sandbox), D carries its bytes, C closes it.
@@ -164,6 +170,71 @@ fn the_server_and_its_networks_are_never_reached() {
     assert(not forbidden_among(Ip.parse(String("82.22.146.65")) ?? Ip.V4([1, 1, 1, 1]), false, ours))
 }
 
+// What an agent's way out never reaches, at the end of why it's refused.
+fn never(guarded: bool) -> str {
+    return if guarded { "which a sandboxed agent's browser never reaches" } else { "which an agent never reaches through its list" }
+}
+
+// Why a request for `host` is refused before it's tried, as its status and why,
+// or none. Through an agent's list: a host that isn't on it, and an address on the
+// server itself. Through a guarded browser's door (`guard`): what isn't a host, and
+// an address of the server's or of a network of its own, named or not. `ours` are
+// the server's own addresses, or none to look them up. A name is checked once
+// it's open, by its address.
+fn turned_away(guarded: bool, hosts: List<String>, host: String, ours: List<Ip>?) -> (str, String)? {
+    let named = entry(host.copy()) ?? String()
+    if guarded {
+        if named.len() == 0 or named.starts_with("*.") { return some(("400 Bad Request", "{host} isn't a host.")) }
+    } else if not allows(hosts.copy(), host.copy()) {
+        let why = if hosts.len() == 0 { String("This agent has no network.") } else { "This agent's network lets it reach only {hosts.join(", ")}, not {named}." }
+        return some(("403 Forbidden", why))
+    }
+    let ip = Ip.parse(named.copy()) else return none
+    let known = match ours {
+        some(list) => list.copy(),
+        none => fence.own_addresses(),
+    }
+    if not forbidden_among(ip, not guarded, known) { return none }
+    let what = if guarded { "the server itself or on a network of its own" } else { "on the server itself" }
+    return some(("403 Forbidden", "{named} is {what}, {never(guarded)}."))
+}
+
+@test
+fn a_guarded_browser_reaches_every_host_but_the_servers_own() {
+    let ours: List<Ip> = [Ip.parse(String("82.22.146.64")) ?? Ip.V4([1, 1, 1, 1])]
+    let none_listed = List<String>()
+    // Any public host, by name or address.
+    assert(turned_away(true, none_listed.copy(), String("example.org"), some(ours.copy())) == none)
+    assert(turned_away(true, none_listed.copy(), String("140.82.121.4"), some(ours.copy())) == none)
+    // A name goes on to be checked by its address once it's open.
+    assert(turned_away(true, none_listed.copy(), String("box.tailnet.ts.net"), some(ours.copy())) == none)
+    // A tailnet's, a home's, the server's own and its loopback, named as addresses.
+    for a in ["100.100.7.1", "192.168.1.5", "10.0.0.2", "fd7a:115c:a1e0::53", "82.22.146.64", "127.0.0.1", "::1", "::ffff:100.100.7.1", "198.18.0.1"] {
+        if let (status, why) = turned_away(true, none_listed.copy(), String(a), some(ours.copy())) {
+            assert(status == "403 Forbidden" and why.contains("a sandboxed agent's browser never reaches"))
+        } else {
+            panic("{a} went through")
+        }
+    }
+    // What isn't a host at all.
+    assert(turned_away(true, none_listed.copy(), String("exa mple.org"), some(ours.copy())) != none)
+    assert(turned_away(true, none_listed.copy(), String("*.example.org"), some(ours.copy())) != none)
+    // Through a list, an address it names goes, unless it's on the server itself.
+    let listed: List<String> = [String("github.com"), String("192.168.1.5"), String("127.0.0.1")]
+    assert(turned_away(false, listed.copy(), String("192.168.1.5"), some(ours.copy())) == none)
+    assert(turned_away(false, listed.copy(), String("github.com"), some(ours.copy())) == none)
+    if let (_, why) = turned_away(false, listed.copy(), String("127.0.0.1"), some(ours.copy())) {
+        assert(why.contains("on the server itself"))
+    } else {
+        panic("127.0.0.1 went through")
+    }
+    if let (_, why) = turned_away(false, listed.copy(), String("example.org"), some(ours.copy())) {
+        assert(why.contains("only github.com, 192.168.1.5, 127.0.0.1"))
+    } else {
+        panic("example.org went through")
+    }
+}
+
 // --- In the sandbox: `loom egress` ---
 
 // Reads the instance's frames from standard input, on a thread of its own,
@@ -257,28 +328,51 @@ pub fn serve_inside() ! Error {
 
 // --- On the instance: the other end ---
 
-// An agent's end of the egress, while its sandbox is closed to the network.
+// An agent's end of the egress, while its sandbox is closed to the network, or a
+// guarded browser's door.
 pub struct Door {
     pub port: u16    // where the browser's proxy listens on the instance's loopback
     pub hosts: Sender<List<String>>    // the agent's list, each time it changes
     pub stop: Sender<bool>
     pub thread: Thread
+    waker: Waker    // wakes its poll, to stop
+}
+
+// What a door's thread says once it's started: where it listens and what wakes
+// it, or why it can't.
+enum Ready {
+    Listening(u16, Waker)
+    Failed(String)
 }
 
 // Starts `box`'s end of the egress, which runs `loom egress` in it with
 // `runtime exec`, passes loom's tools on to the gate at `gate_host`:`gate`,
 // and lets out only what `hosts` lets.
 pub fn open(runtime: String, box: String, gate_host: String, gate: u16, hosts: List<String>) -> Door ! Error {
-    var ready = Receiver<String>()
+    return try start(runtime, box, gate_host, gate, hosts, false)
+}
+
+// Starts a guarded browser's door, which lets it reach every host but the
+// server and a network of its own.
+pub fn guard() -> Door ! Error {
+    return try start(String(), String("the browser"), String(), 0, List<String>(), true)
+}
+
+fn start(runtime: String, box: String, gate_host: String, gate: u16, hosts: List<String>, guarded: bool) -> Door ! Error {
+    var ready = Receiver<Ready>()
     let changes = Receiver<List<String>>()
     let hosts_to = changes.sender()
     let stop = Receiver<bool>()
     let stop_to = stop.sender()
-    let t = unsafe { Thread.spawn(Keeper { runtime: runtime.copy(), box: box.copy(), gate_host: gate_host.copy(), gate: gate, hosts: hosts.copy(), changes: changes, stop: stop, ready: ready.sender() }) }
+    let t = unsafe { Thread.spawn(Keeper { runtime: runtime.copy(), box: box.copy(), gate_host: gate_host.copy(), gate: gate, hosts: hosts.copy(), guard: guarded, changes: changes, stop: stop, ready: ready.sender() }) }
     let said = unsafe { ready.wait_for(10000000000) } else { fail "{box}'s egress didn't start" }
-    if said.starts_with("error:") { fail "{box}'s egress can't listen: {said[6..]}" }
-    let port = u16.parse(said) else { fail "{box}'s egress said {said}" }
-    return Door { port: port, hosts: hosts_to, stop: stop_to, thread: t }
+    match said {
+        Ready.Listening(port, waker) => return Door { port: port, hosts: hosts_to, stop: stop_to, thread: t, waker: waker },
+        Ready.Failed(why) => {
+            t.join()
+            fail "{box}'s egress can't listen: {why}"
+        },
+    }
 }
 
 impl Door {
@@ -286,6 +380,7 @@ impl Door {
     pub fn close(own self) {
         var d = self
         d.stop.send(true)
+        d.waker.wake()
         d.thread.join()
     }
 }
@@ -296,9 +391,10 @@ struct Keeper {
     gate_host: String
     gate: u16
     hosts: List<String>
+    guard: bool    // a guarded browser's door: no sandbox, and every host but the server's and its networks'
     changes: Receiver<List<String>>
     stop: Receiver<bool>
-    ready: Sender<String>
+    ready: Sender<Ready>
 }
 
 // Where a connection is.
@@ -526,26 +622,20 @@ impl Keeper {
                 return false
             },
         }
-        let named = entry(host.copy()) ?? String()
-        if not allows(k.hosts.copy(), host.copy()) {
-            let why = if k.hosts.len() == 0 { String("This agent has no network.") } else { "This agent's network lets it reach only {k.hosts.join(", ")}, not {named}." }
-            k.give(net, mut child, c.copy(), refusal("403 Forbidden", why))
-            return false
-        }
         // An address it names is checked before it's tried; a name, once it's
         // open and its address is known.
-        if let ip = Ip.parse(named.copy()) {
-            if forbidden(ip, true) {
-                k.give(net, mut child, c.copy(), refusal("403 Forbidden", "{named} is on the server itself, which an agent never reaches through its list."))
-                return false
-            }
+        if let (status, why) = turned_away(k.guard, k.hosts.copy(), host.copy(), none) {
+            k.give(net, mut child, c.copy(), refusal(status, why))
+            return false
         }
+        let named = entry(host.copy()) ?? String()
         match net.connect(host.copy(), port) {
             ok(up) => {
                 c.up = some(up)
                 c.stage = Stage.Opening
                 c.connect = connect
-                c.named = Ip.parse(named.copy()) != none
+                // Through a guarded browser's door, an address named is kept from as one reached by name.
+                c.named = not k.guard and Ip.parse(named.copy()) != none
                 c.host = named
                 c.head = rest
                 return true
@@ -564,17 +654,27 @@ impl Task for Keeper {
         let net = match Net.new() {
             ok(n) => n,
             err(e) => {
-                k.ready.send("error:{e}")
+                k.ready.send(Ready.Failed("{e}"))
+                return
+            },
+        }
+        let waker = match net.waker() {
+            ok(w) => w,
+            err(e) => {
+                k.ready.send(Ready.Failed("{e}"))
                 return
             },
         }
         match net.listen(String("127.0.0.1"), 0) {
-            ok(p) => k.ready.send("{p}"),
+            ok(p) => k.ready.send(Ready.Listening(p, waker)),
             err(e) => {
-                k.ready.send("error:{e}")
+                k.ready.send(Ready.Failed("{e}"))
                 return
             },
         }
+        // A sandbox's end is read between polls, so they're short; a guarded
+        // browser's door has none, and waits for its connections or to stop.
+        let poll_ms: i64 = if k.guard { 1000 } else { 5 }
         var child: Child? = none
         var next_start: i64 = 0
         var clients = Map<u64, Client>()
@@ -590,7 +690,7 @@ impl Task for Keeper {
                 let got = ch.read(0)
                 input.extend(got)
                 if ch.ended() or ch.try_wait() != none { ended = true }
-            } else if now() >= next_start {
+            } else if not k.guard and now() >= next_start {
                 next_start = now() + RESTART_MS
                 match Command.new(k.runtime.copy()).args([String("exec"), String("-i"), k.box.copy(), String("loom"), String("egress")]).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
                     ok(ch) => child = some(ch),
@@ -655,7 +755,7 @@ impl Task for Keeper {
                 child = none
                 input = List<u8>()
             }
-            net.poll(5, mut events)
+            net.poll(poll_ms, mut events)
             for e in events {
                 match e {
                     Accepted(c) => {
@@ -670,11 +770,16 @@ impl Task for Keeper {
                         var refused = false
                         if let cl = mut clients.find(key) {
                             if cl.host.len() > 0 {
-                                if let peer = net.peer(c) {
-                                    if forbidden(peer.ip, cl.named) {
-                                        k.give(net, mut child, cl.copy(), refusal("403 Forbidden", "{cl.host} is at {peer.ip.to_string()}, on the server itself or a network of its own, which an agent never reaches through its list."))
+                                match net.peer(c) {
+                                    some(peer) => if forbidden(peer.ip, cl.named) {
+                                        k.give(net, mut child, cl.copy(), refusal("403 Forbidden", "{cl.host} is at {peer.ip.to_string()}, on the server itself or a network of its own, {never(k.guard)}."))
                                         refused = true
-                                    }
+                                    },
+                                    // Where it went can't be told, so it goes nowhere.
+                                    none => {
+                                        k.give(net, mut child, cl.copy(), refusal("502 Bad Gateway", "{cl.host} can't be reached."))
+                                        refused = true
+                                    },
                                 }
                             }
                             if not refused {

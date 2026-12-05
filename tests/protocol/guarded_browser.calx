@@ -1,0 +1,141 @@
+module tests.protocol.guarded_browser
+
+// A guarded browser, an agent's in a sandbox with the internet, which runs on the
+// instance's computer (docs/agents-that-do-things.md, "The agent's browser";
+// server/egress.calx, `guard`). Started as the instance starts one, through its
+// door, it opens no page on a tailnet's address, a home's or the server's own,
+// nor on a name that leads to the server: its loopback by a name Chrome's own
+// list of addresses doesn't catch, and the computer's own name. Something listens
+// on every address of this computer's, and no request reaches it. A page on the
+// internet opens. tests/protocol/sandbox.calx opens them in a member's agent's
+// browser, with a name for a tailnet's address in CI. Without Chrome, Edge or
+// Chromium here, it says it skipped.
+//
+//     calx tests/protocol/guarded_browser.calx
+import std.fs
+import std.net.{Event, Net, host_name}
+import std.process.{exit}
+import shared.obj.{Obj}
+import server.browser
+import server.egress
+import server.fence
+import server.store.{now}
+
+// How long a call that starts the browser is waited on: a cold start on a busy
+// runner can take well past 30 s.
+const START_MS: i64 = 120000
+
+// The page the listener answers with, were a request to reach it.
+const REACHED: str = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 46\r\nConnection: close\r\n\r\n<!doctype html><title>Reached</title><h1>Hi</h1>"
+
+struct Rig {
+    net: Net
+    back: Receiver<browser.Back>
+    to: Sender<browser.In>
+    reached: i64    // requests that got to the listener
+    next: i64
+}
+
+impl Rig {
+    // Opens `url` in the browser, answering whatever reaches the listener
+    // meanwhile, and gives what browser_open gave, as text.
+    fn open(r: mut Rig, url: String) -> String ! Error {
+        r.next += 1
+        let call = "c_{r.next}"
+        r.to.send(browser.In.Do(browser.Op { call: call.copy(), name: String("open"), args: Obj.new().s("url", url.copy()).done() }))
+        let until = now() + START_MS
+        var events = List<Event>()
+        while now() < until {
+            r.net.poll(100, mut events)
+            for e in events {
+                match e {
+                    Received(c) => {
+                        var got = List<u8>()
+                        _ = r.net.read(c, mut got)
+                        if (String.from_utf8(got) ?? String()).contains("HTTP/1.1") {
+                            r.reached += 1
+                            r.net.write(c, REACHED.to_bytes())
+                            r.net.close(c)
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            while let b = r.back.next() {
+                if let browser.Back.Done(_, done, result) = b {
+                    if done == call { return "{result}" }
+                }
+            }
+        }
+        fail "browser_open {url} didn't come back in {START_MS} ms"
+    }
+}
+
+fn see(passed: bool, what: String, got: String) ! Error {
+    if not passed { fail "failed: {what}, from:\n{got}" }
+    println("ok    {what}")
+}
+
+fn run() ! Error {
+    let net = try Net.new()
+    let port = try net.listen(String(""), 0)
+    let door = try egress.guard()
+    let data = try fs.absolute(try fs.temp_dir())
+    let profile = "{data}/browsers/u_1/a_1"
+    let back = Receiver<browser.Back>()
+    let (to, thread) = browser.start(1, String("u_1/a_1"), data.copy(), profile, true, door.port, String(), none, browser.BackTo { to: back.sender(), waker: try net.waker() })
+    var r = Rig { net: net, back: back, to: to, reached: 0, next: 0 }
+
+    var refused: List<(String, String)> = [(String("a tailnet's address"), "http://100.100.7.1:{port}/"), (String("a home's"), "http://192.168.250.7:{port}/"), (String("the benchmarking range OrbStack's machines are in"), "http://198.19.249.3:{port}/")]
+    for a in fence.own_addresses() {
+        if a.is_v4() and not a.is_link_local() { refused.push(("the server's own address {a.to_string()}", "http://{a.to_string()}:{port}/")) }
+    }
+    // Chrome's own list doesn't catch localhost written with its root's dot.
+    refused.push((String("its loopback by a name"), "http://localhost.:{port}/"))
+    for (what, url) in refused {
+        let got = try r.open(url.copy())
+        try see(got.contains("never reaches") and r.reached == 0, "a guarded browser opens no page on {what}", got)
+    }
+    let name = host_name()
+    let mine = try r.open("http://{name}:{port}/")
+    if mine.contains("never reaches") {
+        try see(r.reached == 0, String("nor on the computer's own name"), mine)
+    } else if r.reached > 0 or mine.contains("Reached") {
+        fail "failed: a guarded browser opened a page on the computer's own name, {name}: {mine}"
+    } else {
+        println("skipped: a guarded browser opens no page on the computer's own name: {name} leads nowhere here ({mine})")
+    }
+    let web = try r.open(String("http://example.com/"))
+    if web.contains("can't be reached") {
+        println("skipped: a guarded browser opens a page on the internet: example.com can't be reached from here")
+    } else {
+        try see(web.contains("Example Domain"), String("but opens one on the internet"), web)
+    }
+
+    r.to.send(browser.In.Stop)
+    let until = now() + 15000
+    var stopped = false
+    while not stopped and now() < until {
+        var events = List<Event>()
+        r.net.poll(100, mut events)
+        while let b = r.back.next() {
+            if let browser.Back.Stopped(_) = b { stopped = true }
+        }
+    }
+    thread.join()
+    door.close()
+}
+
+fn main() {
+    if browser.find() == none {
+        println("guarded_browser: skipped, there's no Chrome, Edge or Chromium here")
+        return
+    }
+    match run() {
+        ok => println("\nguarded_browser: all good"),
+        err(e) => {
+            eprintln("\nguarded_browser: {e}")
+            exit(1)
+        },
+    }
+}
