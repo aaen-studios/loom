@@ -230,6 +230,14 @@ fn main() ! Error {
     try check(str_at(at(empty, "value"), "text") == some(String()), "and whether or not they have control, \"\" for a clipboard with no text")
     let by_agent = try say(mut app, chat.copy(), String("m_w2"), "/mcp run_command \{\"name\":\"computer.clipboard\",\"args\":\{\"agent\":\"{old}\"\}\}")
     try see(by_agent.contains("failed") and not by_agent.contains("Tracking"), "and never the agent's", by_agent.copy())
+    // An app that decodes H.264 gets it as video, a key frame first, an access unit a message.
+    _ = try app.cmd("q_w8v", "computer.watch", Obj.new().s("agent", old.copy()).i("width", 2560).i("height", 1440).j("codecs", Json.Array([Json.Str(String("h264"))])).done())
+    try check(until_logged(state.copy(), "-c:v libx264 -preset ultrafast -tune zerolatency", 5000) and log_of(state.copy()).contains("loom 1 1920x1080 1920:1080 15 21"), "an app that decodes H.264 has the screen cast as video")
+    var video = try app.until("computer.frame", "", 15000)
+    while str_at(video.copy(), "codec") != some(String("h264")) { video = try app.until("computer.frame", "", 15000) }
+    try check(bool_at(video, "key") == some(true) and app.binary and app.body.len() == 24 and app.body[4] == 9, "its first access unit is a key frame, whole, from its delimiter")
+    let next_unit = try app.until("computer.frame", "", 15000)
+    try check(str_at(next_unit.copy(), "codec") == some(String("h264")) and bool_at(next_unit, "key") == some(false) and app.body.len() == 13, "and the next goes when it's whole, a frame that isn't a key")
     let closed = try app.cmd("q_w9", "computer.watch", Obj.new().s("agent", old.copy()).b("on", false).done())
     try check(str_at(at(closed, "value"), "agent") == some(old.copy()), "they close its screen")
 

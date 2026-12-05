@@ -51,7 +51,7 @@ import Testing
         let m = caughtUp()
         let watch = try #require(m.watchComputer("a_1"))
         #expect(watch["name"] == "computer.watch")
-        #expect(watch["args"] == ["agent": "a_1", "on": true, "follow": false])
+        #expect(watch["args"] == ["agent": "a_1", "on": true, "follow": false, "codecs": ["h264"]])
         #expect(m.watchComputer("a_1") == nil)
         state(m, "running")
         m.takePicture(picture("a_2"))
@@ -63,6 +63,29 @@ import Testing
         #expect(m.computers.picture == nil)
         let stop = try #require(m.watchComputer(nil))
         #expect(stop["args"] == ["agent": "a_1", "on": false])
+    }
+
+    @Test func theScreenAsVideoStartsAtAKeyFrame() throws {
+        // Its NAL units, without their start codes, three bytes or four.
+        let units = ScreenVideo.nalUnits([0, 0, 0, 1, 9, 16, 0, 0, 1, 0x67, 66, 0, 0, 0, 1, 0x65, 136])
+        #expect(units == [[9, 16], [0x67, 66], [0x65, 136]])
+        let m = caughtUp()
+        _ = try #require(m.watchComputer("a_1"))
+        state(m, "running")
+        func unit(_ key: Bool, _ body: [UInt8]) -> Picture {
+            var bytes = Data(#"{"t":"computer.frame","agent":"a_1","width":1920,"height":1080,"codec":"h264","key":\#(key)}"#.utf8)
+            bytes.append(0x0A)
+            bytes.append(contentsOf: body)
+            return Picture(message: bytes)!
+        }
+        // Before a key frame, nothing's decoded.
+        m.takePicture(unit(false, [0, 0, 0, 1, 9, 48, 0, 0, 0, 1, 0x41, 154]))
+        #expect(m.computers.decoded == nil && m.computers.video == nil)
+        #expect(m.computers.screen.width == 1920)
+        // A key frame that doesn't decode has it watch again, for another.
+        m.takePicture(unit(true, [0, 0, 0, 1, 9, 16, 0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3]))
+        #expect(m.computers.decoded == nil && !m.computers.keyed)
+        #expect(m.fetches().contains { $0["name"] == "computer.watch" && $0["args"]["codecs"] == ["h264"] })
     }
 
     @Test func theInstanceHearsTheSizeTheScreenIsShownAt() throws {

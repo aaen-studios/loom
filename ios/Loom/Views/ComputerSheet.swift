@@ -44,6 +44,7 @@ struct ComputerSheet: View {
                 ZStack {
                     ScreenSurface(
                         picture: model.computers.picture,
+                        decoded: model.computers.decoded,
                         screen: model.computers.screen,
                         control: c.running && c.person,
                         typing: $typing,
@@ -53,7 +54,7 @@ struct ComputerSheet: View {
                     .frame(width: fit.width, height: fit.height)
                     .background(Color.black)
                     .overlay {
-                        if model.computers.picture == nil {
+                        if model.computers.picture == nil && model.computers.decoded == nil {
                             Text(c.running ? "Waiting for its screen…" : c.status)
                                 .font(Fonts.ui(Tokens.PhoneSize.small))
                                 .foregroundStyle(.white.opacity(0.8))
@@ -141,6 +142,8 @@ struct ComputerSheet: View {
 /// The screen's picture, and the person's touches on it in the screen's own pixels.
 struct ScreenSurface: UIViewRepresentable {
     var picture: Data?
+    /// The screen as video (LOO-805), decoded: shown in place of `picture` when there is one.
+    var decoded: CGImage?
     var screen: (width: Double, height: Double)
     var control: Bool
     @Binding var typing: Bool
@@ -158,7 +161,14 @@ struct ScreenSurface: UIViewRepresentable {
         v.send = send
         v.shown = shown
         v.keysEnded = { typing = false }
-        if v.picture != picture {
+        if let decoded {
+            if v.decoded !== decoded {
+                v.decoded = decoded
+                v.picture = nil
+                v.image.image = UIImage(cgImage: decoded)
+            }
+        } else if v.picture != picture || v.decoded != nil {
+            v.decoded = nil
             v.picture = picture
             v.image.image = picture.flatMap(UIImage.init(data:))
         }
@@ -170,6 +180,7 @@ final class ScreenView: UIView, UIGestureRecognizerDelegate {
     let image = UIImageView()
     let keys = KeyCatcher()
     var picture: Data?
+    var decoded: CGImage?
     var screen = (width: 1920.0, height: 1080.0)
     var control = false {
         didSet { for g in controlling { g.isEnabled = control } }
