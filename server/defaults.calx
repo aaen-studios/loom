@@ -23,6 +23,9 @@ module server.defaults
 //   picks, and the model is `haiku` until the person picks another.
 // - `computer_system`: the system a computer of an agent with none of its own is
 //   made on (server/computer.calx, `systems`), "" for loom's, Debian.
+// - `computer_screen`: the size of the person's agents' computers' screens, and of
+//   their browsers' pages, as WxH (server/systems.calx, `SCREENS`), "" for loom's,
+//   1920x1080.
 // - `new_topic`: what a message that starts something new in a long chat does
 //   (docs/acp.md, "One endless chat"): `fresh`, it goes on in a fresh session; `ask`,
 //   the person is asked first; or `keep`, it stays in the session it's in.
@@ -51,11 +54,11 @@ pub const WORKER_BUDGET: i64 = 1000000
 pub const WORKER_BUDGET_LEAST: i64 = 10000
 pub const WORKER_BUDGET_MOST: i64 = 1000000000
 
-const FIELDS: str = "brain backup config permission instructions busy workers worker_budget router_brain router_model computer_system new_topic suggest report_bugs"
+const FIELDS: str = "brain backup config permission instructions busy workers worker_budget router_brain router_model computer_system computer_screen new_topic suggest report_bugs"
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("new_topic", String("fresh")).b("suggest", false).b("report_bugs", true).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("computer_screen", String()).s("new_topic", String("fresh")).b("suggest", false).b("report_bugs", true).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -173,6 +176,12 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         let id = text_or(v, "") else fail "computer_system is a system's id, or null."
         if id.len() > 0 and not systems.known_system(id.copy()) { fail "There's no system {id} for computers: {system_ids()}." }
         o.m.insert(String("computer_system"), Json.Str(id))
+    }
+    if has(args.copy(), "computer_screen") {
+        let v = at(args.copy(), "computer_screen")
+        let id = text_or(v, "") else fail "computer_screen is a screen's size, such as 1920x1080, or null."
+        if id.len() > 0 and not systems.known_screen(id.copy()) { fail "There's no screen {id} for computers: {systems.SCREENS.replace(" ", ", ")}." }
+        o.m.insert(String("computer_screen"), Json.Str(id))
     }
     if has(args.copy(), "new_topic") {
         let v = at(args.copy(), "new_topic")
@@ -313,6 +322,13 @@ pub fn system_of(agent: Json, defaults: Json) -> String {
         if systems.known_system(id.copy()) { return id }
     }
     return systems.system(str_at(defaults, "computer_system")).id
+}
+
+// The size of the person's agents' computers' screens and browsers' pages, as WxH:
+// theirs, or loom's.
+pub fn screen_of(defaults: Json) -> String {
+    let id = str_at(defaults, "computer_screen") ?? String()
+    return if systems.known_screen(id.copy()) { id } else { String(systems.SCREEN) }
 }
 
 // The systems' ids, as a refusal lists them.
@@ -490,4 +506,17 @@ fn offering_bug_reports_is_on_until_turned_off() {
     assert(not reports_bugs(off.copy()) and not reports_bugs(filled(off.copy())))
     assert(reports_bugs(apply(off, Obj.new().j("report_bugs", Json.Null).done())!))
     assert(refused(Obj.new().s("report_bugs", String("no")).done()))
+}
+
+@test
+fn a_computer_screen_is_one_loom_offers() {
+    assert(screen_of(blank()) == "1920x1080")
+    let smaller = apply(blank(), Obj.new().s("computer_screen", String("1280x720")).done())!
+    assert(screen_of(smaller.copy()) == "1280x720")
+    assert(screen_of(apply(smaller, Obj.new().j("computer_screen", Json.Null).done())!) == "1920x1080")
+    let wrong = match apply(blank(), Obj.new().s("computer_screen", String("1280x800")).done()) {
+        ok(_) => String(),
+        err(e) => "{e}",
+    }
+    assert(wrong == "There's no screen 1280x800 for computers: 1280x720, 1600x900, 1920x1080.")
 }

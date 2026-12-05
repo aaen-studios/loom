@@ -7,7 +7,8 @@ module tests.bench.frames
 // browser over and moves the pointer once every 250 ms, for each way an app
 // watches: one of protocol version 1 (JSON text, the JPEG in base64, at the
 // page's size), and one of version 2 (binary) at the size the desktop's panel
-// shows it and at its small window's.
+// shows it and at its small window's. Then, for each, how many frames a second come
+// while something on the page moves all the time, as a video or an animation does.
 //
 //     calx run --release tests/bench/frames.calx -- [MOVES] [SERVER]
 //
@@ -71,7 +72,7 @@ fn page() -> String {
     for n in 0..24 {
         words.push_str("<p>Paragraph {n}: the agent reads this page while the person watches it in the panel beside the chat, where each frame is drawn as it comes. Prices, dates, a table of results and a form to fill in, as a shop's or a bank's page has them.</p>")
     }
-    return #"<!doctype html><title>Bench</title><style>body{font:16px system-ui;margin:24px;max-width:1100px}#box{position:fixed;width:80px;height:80px;background:#3b7;border-radius:12px}</style><div id=box></div><h1>A page to watch</h1>#{words}<script>addEventListener('mousemove',e=>{box.style.left=e.clientX+'px';box.style.top=e.clientY+'px';document.title=e.clientX+','+e.clientY})</script>"#
+    return #"<!doctype html><title>Bench</title><style>body{font:16px system-ui;margin:24px;max-width:1100px}#box{position:fixed;width:80px;height:80px;background:#3b7;border-radius:12px}#spin{position:fixed;right:40px;top:40px;width:160px;height:160px;background:#37b;color:#fff;font:24px monospace}</style><div id=box></div><div id=spin></div><h1>A page to watch</h1>#{words}<script>addEventListener('mousemove',e=>{box.style.left=e.clientX+'px';box.style.top=e.clientY+'px';document.title=e.clientX+','+e.clientY});let busy=false;function tick(){if(!busy)return;spin.style.transform='rotate('+(performance.now()/5%360)+'deg)';spin.textContent=performance.now().toFixed(0);requestAnimationFrame(tick)}addEventListener('keydown',e=>{if(e.key=='b'){busy=!busy;tick()}})</script>"#
 }
 
 // Reads frames until a browser.frame, giving its size on the wire, or none after `wait_ms`.
@@ -139,6 +140,22 @@ fn way(server: Child, base: String, token: String, agent: String, name: str, ver
     }
     let t1 = unsafe { Instant.now() }
     let c1 = cpu_ms(server)
+    // B starts the page moving all the time, and again stops it.
+    let key_b = Obj.new().s("t", String("cmd")).s("id", String("q_b")).s("name", String("browser.input")).j("args", Obj.new().s("agent", agent.copy()).s("kind", String("key")).s("key", String("b")).done()).done()
+    try s.send(key_b.copy())
+    unsafe { sleep(1000000000) }
+    while let _ = next_frame(mut s, 20) {}
+    var moving: usize = 0
+    let m0 = unsafe { Instant.now() }
+    loop {
+        let gone = ms(m0, unsafe { Instant.now() })
+        if gone >= 5000.0 { break }
+        if let _ = next_frame(mut s, u32.wrap(i64.round(5000.0 - gone).max(1))) { moving += 1 }
+    }
+    let moving_rate = f64.nearest(moving) / (ms(m0, unsafe { Instant.now() }) / 1000.0)
+    try s.send(key_b)
+    unsafe { sleep(500000000) }
+    while let _ = next_frame(mut s, 50) {}
     _ = try s.cmd("q_u", "browser.watch", Obj.new().s("agent", agent).b("on", false).done())
     s.close()
     let (p50, p90) = spread(waits.copy())
@@ -146,6 +163,7 @@ fn way(server: Child, base: String, token: String, agent: String, name: str, ver
     println("    first frame {pixels.width()} x {pixels.height()}, {first} bytes on the wire, JPEG {jpeg.len()} bytes ({keep})")
     println("    frames {sizes.len()}, {mean(sizes) / 1024.0:.1} KiB each on average")
     println("    input to frame: median {p50:.1} ms, p90 {p90:.1} ms ({missed} moves showed no frame)")
+    println("    while the page moves all the time: {moving_rate:.1} frames a second")
     println("    reading a frame: {ms(r0, r1) / 50.0 * 1000.0:.0} us; decoding its JPEG (std.image): {ms(r1, r2) / 20.0:.2} ms")
     println("    server CPU {(c1 - c0) / (ms(t0, t1) / 1000.0):.1} ms a second")
 }

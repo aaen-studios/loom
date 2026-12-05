@@ -170,7 +170,7 @@ final class ScreenView: UIView, UIGestureRecognizerDelegate {
     let image = UIImageView()
     let keys = KeyCatcher()
     var picture: Data?
-    var screen = (width: 1280.0, height: 800.0)
+    var screen = (width: 1920.0, height: 1080.0)
     var control = false {
         didSet { for g in controlling { g.isEnabled = control } }
     }

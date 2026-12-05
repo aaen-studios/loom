@@ -127,6 +127,13 @@ fn main() ! Error {
             println("{(try fs.read_text(made)) ?? String()}")
             return
         }
+        // Its screen's size, as its label says.
+        if line.contains("loom.computer.screen") {
+            let made = "{dir}/{last}.screen"
+            if not fs.exists(made.copy()) { exit(1) }
+            println("{(try fs.read_text(made)) ?? String()}")
+            return
+        }
         // The options it was made with (computer.options_tag), as its label says.
         if line.contains("loom.computer.options") {
             let made = "{dir}/{last}.options"
@@ -155,16 +162,19 @@ fn main() ! Error {
         var name = String()
         var image = String()
         var options = String()
+        var screen = String()
         var n: usize = 0
         while n + 1 < args.len() {
             if args[n] == "--name" { name = args[n + 1].copy() }
             if args[n] == "--entrypoint" and n + 2 < args.len() { image = args[n + 2].copy() }
             if args[n] == "--label" and args[n + 1].starts_with("loom.computer.options=") { options = args[n + 1]["loom.computer.options=".len()..].copy() }
+            if args[n] == "--label" and args[n + 1].starts_with("loom.computer.screen=") { screen = args[n + 1]["loom.computer.screen=".len()..].copy() }
             n += 1
         }
         try fs.write_text("{dir}/{name}", String(if verb == "run" { "running" } else { "created" }))
         try fs.write_text("{dir}/{name}.image", image)
         try fs.write_text("{dir}/{name}.options", options)
+        try fs.write_text("{dir}/{name}.screen", screen)
         return
     }
     if verb == "start" or verb == "unpause" {
@@ -183,18 +193,21 @@ fn main() ! Error {
         if fs.exists("{dir}/{last}") { try fs.remove_file("{dir}/{last}") }
         if fs.exists("{dir}/{last}.image") { try fs.remove_file("{dir}/{last}.image") }
         if fs.exists("{dir}/{last}.options") { try fs.remove_file("{dir}/{last}.options") }
+        if fs.exists("{dir}/{last}.screen") { try fs.remove_file("{dir}/{last}.screen") }
         return
     }
     if verb == "volume" or verb == "ps" or verb == "logs" { return }
     if verb == "exec" {
         if line.contains("ffmpeg") and line.contains("-framerate") {
-            // A watched screen's cast: two pictures, then a still screen, until it's ended.
+            // A watched screen's cast: two pictures, then a still screen, until its
+            // input ends, as the instance lets go of it (server/computer.calx, CAST).
             for shade in [180u8, 220] {
                 io.write(Image.new(64, 40, Kind.Rgb, Color.gray(shade)).encode_jpeg(75))
                 io.flush()
                 unsafe { sleep(200000000) }
             }
-            unsafe { sleep(60000000000) }
+            var input = io.Lines()
+            while let _ = input.next() {}
             return
         }
         if line.contains("ffmpeg") {

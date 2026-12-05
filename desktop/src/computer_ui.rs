@@ -223,8 +223,8 @@ impl Loom {
         screen_at(
             (at.x - b.origin.x).as_f32(),
             (at.y - b.origin.y).as_f32(),
-            b.size.width.as_f32(),
-            b.size.height.as_f32(),
+            (b.size.width.as_f32(), b.size.height.as_f32()),
+            self.model.screen_size(),
             clamp,
         )
     }
@@ -1202,6 +1202,41 @@ impl Loom {
         )
     }
 
+    /// Screen, under Computer in Agent defaults: the sizes the agents' computers'
+    /// screens and their browsers' pages can have, as segments, the picked one on
+    /// (docs/computers.md, "Its screen"). None where the instance names no sizes.
+    pub(super) fn screen_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let screens = self.model.computers.screens.clone();
+        if screens.is_empty() {
+            return None;
+        }
+        let picked = self.model.default_screen().map(|s| s.id.clone());
+        let items = screens
+            .into_iter()
+            .map(|s| {
+                let on = Some(&s.id) == picked.as_ref();
+                let id = s.id.clone();
+                self.segment(format!("default-screen-{}", s.id), &s.name, on)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            let f = this.model.set_default_screen(&id);
+                            this.send(f);
+                            cx.notify();
+                        }
+                    }))
+            })
+            .collect();
+        Some(
+            self.row(
+                None,
+                "Screen",
+                None,
+                Some(self.segments(items).into_any_element()),
+            )
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn computer_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(a) = self
             .model
@@ -1383,18 +1418,25 @@ fn held(m: &Modifiers) -> Vec<&'static str> {
     out
 }
 
-/// A point `x`, `y` on a screen drawn `w` × `h`, in the screen's own pixels: None off
-/// it, unless `clamp` holds it to its edge.
-fn screen_at(x: f32, y: f32, w: f32, h: f32, clamp: bool) -> Option<(i32, i32)> {
+/// A point `x`, `y` on a screen drawn `drawn` (width, height), as the screen's own
+/// pixels, `screen` (width, height): None off it, unless `clamp` holds it to its edge.
+fn screen_at(
+    x: f32,
+    y: f32,
+    drawn: (f32, f32),
+    screen: (f32, f32),
+    clamp: bool,
+) -> Option<(i32, i32)> {
+    let ((w, h), (sw, sh)) = (drawn, screen);
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
-    let (sx, sy) = (x / w * SCREEN_W, y / h * SCREEN_H);
-    if !clamp && (sx < 0.0 || sy < 0.0 || sx >= SCREEN_W || sy >= SCREEN_H) {
+    let (sx, sy) = (x / w * sw, y / h * sh);
+    if !clamp && (sx < 0.0 || sy < 0.0 || sx >= sw || sy >= sh) {
         return None;
     }
     let most = |v: f32, n: f32| (v.floor() as i32).clamp(0, n as i32 - 1);
-    Some((most(sx, SCREEN_W), most(sy, SCREEN_H)))
+    Some((most(sx, sw), most(sy, sh)))
 }
 
 /// How many whole notches the wheel's pixels make, taking them off what's left.
@@ -1532,17 +1574,23 @@ mod tests {
 
     #[test]
     fn a_point_on_the_screen_is_in_its_own_pixels() {
+        let (shown, screen) = ((640.0, 360.0), (1920.0, 1080.0));
         assert_eq!(
-            screen_at(320.0, 200.0, 640.0, 400.0, false),
-            Some((640, 400))
+            screen_at(320.0, 180.0, shown, screen, false),
+            Some((960, 540))
         );
-        assert_eq!(screen_at(0.0, 0.0, 640.0, 400.0, false), Some((0, 0)));
+        assert_eq!(screen_at(0.0, 0.0, shown, screen, false), Some((0, 0)));
         // Off it: nothing, or held to its edge while a drag goes on.
-        assert_eq!(screen_at(700.0, 10.0, 640.0, 400.0, false), None);
-        assert_eq!(screen_at(700.0, -5.0, 640.0, 400.0, true), Some((1279, 0)));
+        assert_eq!(screen_at(700.0, 10.0, shown, screen, false), None);
+        assert_eq!(screen_at(700.0, -5.0, shown, screen, true), Some((1919, 0)));
         assert_eq!(
-            screen_at(640.0, 400.0, 640.0, 400.0, true),
-            Some((1279, 799))
+            screen_at(640.0, 360.0, shown, screen, true),
+            Some((1919, 1079))
+        );
+        // A smaller screen, as its pictures say it is.
+        assert_eq!(
+            screen_at(320.0, 180.0, shown, (1280.0, 720.0), false),
+            Some((640, 360))
         );
     }
 

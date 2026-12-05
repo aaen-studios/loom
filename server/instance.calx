@@ -1217,6 +1217,7 @@ struct Browser {
     hinted: String?    // the host the agent was last told of secrets for, or none yet
     hinted_field: bool    // whether it's been told, on that host, that a page wants a password
     cast: (i64, i64)    // the size its frames are asked for now, as watch_changed last told it
+    page: (i64, i64)    // its page's size, as its person set it (the agent defaults' computer_screen)
 }
 
 // A view in a reply (docs/weft.md, "Weft"), as the agent that showed it reaches it: its
@@ -6284,8 +6285,9 @@ impl Instance {
         // now would find it in use and stop: the new one waits for it first.
         var before: Thread? = none
         if let m = i.closing_browsers.remove(key.copy()) { before = i.stopped_browsers.remove(m) }
-        let (to, thread) = browser.start(n, key.copy(), try fs.absolute(i.data.copy()), profile, guarded, proxy, reopen, before, browser.BackTo { to: i.browser_to.copy(), waker: i.waker })
-        i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, browsing: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0) })
+        let page = systems.screen_of(some(defaults.screen_of(try i.store.defaults(g.user.copy()))))
+        let (to, thread) = browser.start(n, key.copy(), try fs.absolute(i.data.copy()), profile, guarded, proxy, reopen, page, before, browser.BackTo { to: i.browser_to.copy(), waker: i.waker })
+        i.browsers.insert(key.copy(), Browser { to: to, thread: thread, n: n, busy: 0, used: now(), open: false, browsing: false, person: false, asked: String(), asks: List<String>(), held: List<browser.Op>(), actions: 0, secret_ask: Json.Null, site: String(), recording: false, steps: 0, record_by: String(), told: String(), hinted: none, hinted_field: false, cast: (0, 0), page: page })
         i.watch_changed(key)
         return none
     }
@@ -6488,8 +6490,10 @@ impl Instance {
             some(u) => if u > 0 { "{u}" } else { String("1000") },
             none => String("1000"),
         }
-        let sys = systems.system(some(defaults.system_of(agent.copy(), try i.store.defaults(user.copy()))))
-        let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: computer.images_for(i.computers.version.copy(), sys.id.copy()), system: sys, uid: uid, data: try fs.absolute(i.data.copy()) }
+        let kept_defaults = try i.store.defaults(user.copy())
+        let sys = systems.system(some(defaults.system_of(agent.copy(), kept_defaults.copy())))
+        let spec_screen = defaults.screen_of(kept_defaults)
+        let spec = computer.Spec { user: user.copy(), agent: id.copy(), folder: folder, images: computer.images_for(i.computers.version.copy(), sys.id.copy()), system: sys, uid: uid, data: try fs.absolute(i.data.copy()), screen: spec_screen.copy() }
         // Loom's WSL distro stays running while it has a computer.
         if rt.host == "wsl" {
             let kept = if let c = i.computers.keep.take() { some(c) } else { computer.keep_distro(computer.distro()) }
@@ -6506,7 +6510,7 @@ impl Instance {
         }
         let (to, thread) = computer.start(n, key.copy(), rt, spec, before, computer.BackTo { to: i.computers.to.copy(), waker: i.waker })
         i.computers.ending.insert(n, thread)
-        i.computers.machines.insert(key.copy(), computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>() })
+        i.computers.machines.insert(key.copy(), computer.Machine { to: to, n: n, busy: 0, used: now(), state: String(), paused_at: 0, person: false, asked: String(), asks: List<String>(), held: List<computer.Op>(), screen: systems.screen_of(some(spec_screen)) })
         // Those watching or following it see it from the start.
         try i.computer_watch_changed(key.copy())
         i.computer_state(key)
@@ -6528,6 +6532,33 @@ impl Instance {
         var ns = i.computers.closing.remove(key.copy()) ?? List<u64>()
         ns.push(n)
         i.computers.closing.insert(key.copy(), ns)
+    }
+
+    // `user` set their agents' computers' screens and browsers' pages to `screen`
+    // (WxH): each computer of theirs stops, and is made again at it when it next
+    // wakes, its disk kept (computer.calx, `awake`); each browser's page takes it now.
+    fn screen_changed(i: mut Instance, user: String, screen: String, device: String) {
+        var keys = List<String>()
+        for (k, _) in i.computers.machines {
+            if k.starts_with("{user}/") { keys.push(k.copy()) }
+        }
+        for k in keys {
+            i.stop_computer(k.copy())
+            if let (_, a) = k.split_once("/") { i.log(user.copy(), a.copy(), "computer", "Its screen is {screen.replace("x", " × ")} now: made again at that size on its next use, with its files", device.copy()) }
+        }
+        let (w, h) = systems.screen_of(some(screen.copy()))
+        var pages = List<String>()
+        for (k, _) in i.browsers {
+            if k.starts_with("{user}/") { pages.push(k.copy()) }
+        }
+        for k in pages {
+            if let b = mut i.browsers.find(k.copy()) {
+                b.page = (w, h)
+                b.to.send(browser.In.Screen(w, h))
+            }
+            // Its frames are asked for again, no bigger than the page is now.
+            i.watch_changed(k)
+        }
     }
 
     // `user`'s agent `id`'s computer moved from system `was` to `now_on`: it stops,
@@ -6587,7 +6618,7 @@ impl Instance {
                 let result = i.with_shot_as(key, "computer", done)
                 i.answer_call(call, result)
             },
-            computer.Back.Frame(key, jpeg) => i.computer_frame(key, jpeg),
+            computer.Back.Frame(key, jpeg, width, height) => i.computer_frame(key, jpeg, width, height),
             computer.Back.State(key, state) => {
                 if let m = mut i.computers.machines.find(key.copy()) {
                     m.state = state.copy()
@@ -6754,6 +6785,7 @@ impl Instance {
     // anyone has it open, which makes or wakes it; following only shows it while
     // the agent uses it.
     fn computer_watch_changed(i: mut Instance, key: String) ! Error {
+        let (sw, sh) = i.screen_of_computer(key.copy())
         var width: i64 = 0
         var height: i64 = 0
         var opened = false
@@ -6762,7 +6794,7 @@ impl Instance {
             if w.key != key { continue }
             any = true
             if not w.follow { opened = true }
-            let (cw, ch) = computer.cast_size(w.width, w.height)
+            let (cw, ch) = computer.cast_size(w.width, w.height, sw, sh)
             width = width.max(cw)
             height = height.max(ch)
         }
@@ -6781,6 +6813,18 @@ impl Instance {
         }
     }
 
+    // The size of `key`'s computer's screen: its own while it has a thread, or the
+    // one its person set, which it's made with next.
+    fn screen_of_computer(i: Instance, key: String) -> (i64, i64) {
+        if let m = i.computers.machines.find(key.copy()) { return m.screen }
+        let (user, _) = key.split_once("/") ?? (String(), String())
+        let kept = match i.store.defaults(user) {
+            ok(d) => d,
+            err(_) => Json.Null,
+        }
+        return systems.screen_of(some(defaults.screen_of(kept)))
+    }
+
     // A session that's gone watches no computer.
     fn unwatch_computer(i: mut Instance, session: u32) {
         let w = i.computers.watchers.remove(session) else return
@@ -6792,9 +6836,9 @@ impl Instance {
 
     // A picture of `key`'s screen, to the devices watching it: a binary message
     // to an app of protocol version 2 on, and JSON text to one of version 1.
-    fn computer_frame(i: Instance, key: String, jpeg: List<u8>) {
+    fn computer_frame(i: Instance, key: String, jpeg: List<u8>, width: i64, height: i64) {
         let (user, agent) = key.split_once("/") ?? (String(), String())
-        let head = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", computer.WIDTH).i("height", computer.HEIGHT).done()}"
+        let head = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", width).i("height", height).done()}"
         var binary = List<u8>()
         var text = String()
         for (id, s) in i.sessions {
@@ -6805,7 +6849,7 @@ impl Instance {
                 if binary.len() == 0 { binary = protocol.binary(head.copy(), jpeg.copy()) }
                 _ = i.server.send_binary(s.socket, binary.copy())
             } else {
-                if text.len() == 0 { text = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", computer.WIDTH).i("height", computer.HEIGHT).s("data", bytes.base64(jpeg.copy())).done()}" }
+                if text.len() == 0 { text = "{Obj.new().s("t", String("computer.frame")).s("agent", agent.copy()).i("width", width).i("height", height).s("data", bytes.base64(jpeg.copy())).done()}" }
                 _ = i.server.send_text(s.socket, text.copy())
             }
         }
@@ -6844,7 +6888,8 @@ impl Instance {
         if name != "computer.take" and name != "computer.give" and name != "computer.input" { return Answer.Refused(String("unknown_command"), "There's no command {name}.") }
         var line = String()
         if name == "computer.input" {
-            line = computer.input_line(args.copy()) ?? String()
+            let (sw, sh) = i.screen_of_computer(key.copy())
+            line = computer.input_line(args.copy(), sw, sh) ?? String()
             if line.len() == 0 { return Answer.Refused(String("bad_request"), String("That isn't a click, a key or text on the screen.")) }
         }
         var refused = (String("not_open"), String("Its computer isn't on."))
@@ -6855,6 +6900,7 @@ impl Instance {
                 if m.state == "running" {
                     m.person = true
                     m.used = now()
+                    m.to.send(computer.In.Held(true))
                 } else {
                     refused = (String("not_open"), String("Its computer isn't awake."))
                 }
@@ -6862,6 +6908,7 @@ impl Instance {
                 if m.person {
                     m.person = false
                     m.used = now()
+                    m.to.send(computer.In.Held(false))
                     // Its asks are answered, and the calls that waited go on, in order.
                     asks = m.asks.copy()
                     m.busy -= i64.wrap(asks.len())
@@ -8371,12 +8418,13 @@ impl Instance {
     // and in which forms they take its frames.
     fn watch_changed(i: mut Instance, key: String) {
         var w = browser.unwatched()
+        let (page_w, page_h) = if let b = i.browsers.find(key.copy()) { b.page } else { (browser.PAGE_WIDTH, browser.PAGE_HEIGHT) }
         w.width = 0
         w.height = 0
         for (session, k) in i.watchers {
             if k != key { continue }
             let s = i.sessions.find(session) else continue
-            let (width, height) = browser.frame_size(s.shown.0, s.shown.1)
+            let (width, height) = browser.frame_size(s.shown.0, s.shown.1, page_w, page_h)
             w.on = true
             w.width = w.width.max(width)
             w.height = w.height.max(height)
@@ -37001,6 +37049,9 @@ impl Instance {
                 let id = str_at(a.copy(), "id") ?? String()
                 try i.system_changed(user.copy(), id, defaults.system_of(a.copy(), old.copy()), defaults.system_of(a, kept.copy()), device.copy())
             }
+            // A new screen size: their computers are made again at it, and their browsers' pages take it.
+            let screen = defaults.screen_of(kept.copy())
+            if screen != defaults.screen_of(old.copy()) { i.screen_changed(user.copy(), screen, device.copy()) }
             // Suggesting turned on or off: the sessions of the agents that follow it start again saying so.
             if bool_at(kept.copy(), "suggest") != bool_at(defaults.filled(old.copy()), "suggest") { i.suggesting_changed(user.copy(), String()) }
             i.log(user.copy(), String(), "agent", "Changed the agent defaults: revision {int_at(kept.copy(), "revision") ?? 0}", device.copy())
@@ -37528,7 +37579,7 @@ impl Instance {
                 programs.push(program)
             }
             // Whether they're the owner, who gives programs and their settings to people.
-            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).s("computer_setup", if i.computers.on and not i.sandboxed(user.copy()) { i.computers.found.setup.copy() } else { String() }).b("computer_setting_up", i.computers.setting_up).j("computer_systems", systems.listed()).done())
+            return Answer.Value(Obj.new().j("programs", Json.Array(programs)).b("owner", not i.sandboxed(user)).b("sandboxes", i.boxes != none).b("private", i.keeps_private()).b("computers", i.computers.on and i.computers.found.runtime != none).s("computer_why", if i.computers.on { i.computers.found.why.copy() } else { String() }).s("computer_setup", if i.computers.on and not i.sandboxed(user.copy()) { i.computers.found.setup.copy() } else { String() }).b("computer_setting_up", i.computers.setting_up).j("computer_systems", systems.listed()).j("computer_screens", systems.screens_listed()).done())
         }
         if name == "acp.login" or name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.check" or name == "acp.api_key" {
             // Signing a brain in on the instance's computer (server/logins.calx).

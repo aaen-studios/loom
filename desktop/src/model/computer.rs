@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 
 use super::{s, Model, PageFrame};
 
-/// The screen's own size, which `computer.input`'s `x` and `y` are in.
-pub const SCREEN_W: f32 = 1280.0;
-pub const SCREEN_H: f32 = 800.0;
+/// A screen's size until its first picture says what it is: loom's own, 1920 × 1080.
+/// Every size a computer can have is 16:9, so its shape is this one's.
+pub const SCREEN_W: f32 = 1920.0;
+pub const SCREEN_H: f32 = 1080.0;
 
 /// An agent's computer, as `computer.state` says it.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -44,6 +45,15 @@ impl Computer {
     }
 }
 
+/// A size a computer's screen can have (docs/computers.md, "Its screen"), as acp.list
+/// gives it: `id` as `WxH`, its name, and whether it's loom's own.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Screen {
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
 /// A system a computer can have (docs/computers.md, "Its system"), as acp.list gives it.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct System {
@@ -61,6 +71,8 @@ pub struct Computers {
     pub of: HashMap<String, Computer>,
     /// The systems a computer can have, loom's default first.
     pub systems: Vec<System>,
+    /// The sizes its screen can have, smallest first.
+    pub screens: Vec<Screen>,
     /// Whether the instance runs computers, and why not, as acp.list said.
     pub here: bool,
     pub why: String,
@@ -139,9 +151,50 @@ impl Model {
                     .collect()
             })
             .unwrap_or_default();
+        self.computers.screens = v
+            .get("computer_screens")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|s_| Screen {
+                        id: s(s_, "id"),
+                        name: s(s_, "name"),
+                        default: s_.get("default").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                    .filter(|s_| !s_.id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
     }
 
-    /// The system `agent`'s computer is made on: its own, or the default's, or
+    /// The size the agents' computers' screens and browsers' pages are, as the
+    /// defaults say, or loom's own. None where the instance names no sizes.
+    pub fn default_screen(&self) -> Option<&Screen> {
+        let screens = &self.computers.screens;
+        screens
+            .iter()
+            .find(|s| s.id == self.defaults.computer_screen)
+            .or_else(|| screens.iter().find(|s| s.default))
+    }
+
+    /// Puts the agents' computers' screens and browsers' pages at size `id`. The
+    /// instance makes each computer again at it on its next use, with its files.
+    pub fn set_default_screen(&mut self, id: &str) -> Value {
+        self.defaults.computer_screen = id.to_string();
+        self.put_defaults(json!({"computer_screen": id}))
+    }
+
+    /// The watched screen's own size, which the person's clicks are in: its newest
+    /// picture's, or loom's own before one has come.
+    pub fn screen_size(&self) -> (f32, f32) {
+        self.computers
+            .frame
+            .as_ref()
+            .filter(|f| f.width > 0.0 && f.height > 0.0)
+            .map_or((SCREEN_W, SCREEN_H), |f| (f.width, f.height))
+    }
+
+    /// The system `agent`'s computer is made on): its own, or the default's, or
     /// loom's, the first. None where the instance names no systems.
     pub fn system_of(&self, agent: &str) -> Option<&System> {
         let known = |id: &str| self.computers.systems.iter().find(|s| s.id == id);

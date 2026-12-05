@@ -36,7 +36,7 @@ pub fn systems() -> List<System> {
 // What an agent whose computer is on `s` is told once a session (docs/computers.md, "Agent
 // computers"): its system and the package manager there among the rest.
 pub fn told(s: System) -> String {
-    return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, 1280 × 800, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. To sign in there, click the field and type a password your person keeps with computer_type_secret, or ask them for it on a card with computer_ask_secret, never in the chat; computer_run takes their secrets by name too. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
+    return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, which you see at 1280 × 720, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. To sign in there, click the field and type a password your person keeps with computer_type_secret, or ask them for it on a card with computer_ask_secret, never in the chat; computer_run takes their secrets by name too. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
 }
 
 // The computer's tools for an agent whose computer is on `s`, their
@@ -129,4 +129,46 @@ fn a_fedora_computer_is_told_as_fedora_with_dnf() {
     assert(shot.contains("(Fedora 42 with Xfce)") and run.contains("sudo dnf installs what you need"))
     let all = "{said}{shot}{run}"
     assert(not all.contains("Debian") and not all.contains("Ubuntu") and not all.contains("apt-get"))
+}
+
+// The sizes a computer's screen can have, all 16:9, as WxH (docs/computers.md, "Its
+// screen"), and the one it has unless its person picks another. A screen is
+// computer.calx's; this is here so the defaults can check one.
+pub const SCREENS: str = "1280x720 1600x900 1920x1080"
+pub const SCREEN: str = "1920x1080"
+
+// The screen `id` names (WxH), as its width and height, or the default's where it
+// names none of SCREENS.
+pub fn screen_of(id: String?) -> (i64, i64) {
+    var want = String(SCREEN)
+    if let s = id {
+        if known_screen(s.copy()) { want = s.copy() }
+    }
+    let (w, h) = want.split_once("x") ?? (String("1920"), String("1080"))
+    return (i64.parse(w) ?? 1920, i64.parse(h) ?? 1080)
+}
+
+// Whether `id` is one of SCREENS.
+pub fn known_screen(id: String) -> bool {
+    for s in SCREENS.split(" ") {
+        if s == id { return true }
+    }
+    return false
+}
+
+// The screens as acp.list gives them to the apps: each one's `id` (WxH) and
+// `name` (W × H), and whether it's loom's `default`, smallest first.
+pub fn screens_listed() -> Json {
+    var out = List<Json>()
+    for s in SCREENS.split(" ") {
+        out.push(Obj.new().s("id", s.copy()).s("name", s.replace("x", " × ")).b("default", s == SCREEN).done())
+    }
+    return Json.Array(out)
+}
+
+@test
+fn a_screen_is_one_loom_offers() {
+    assert(screen_of(none) == (1920, 1080) and screen_of(some(String("1600x900"))) == (1600, 900) and screen_of(some(String("1280x800"))) == (1920, 1080))
+    assert(known_screen(String("1280x720")) and not known_screen(String("1x1; reboot")) and not known_screen(String("")))
+    assert("{screens_listed()}" == #"[{"id":"1280x720","name":"1280 × 720","default":false},{"id":"1600x900","name":"1600 × 900","default":false},{"id":"1920x1080","name":"1920 × 1080","default":true}]"#)
 }
