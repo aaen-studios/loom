@@ -43,6 +43,34 @@ pub(super) struct ComputerView {
     moving: (Option<(i32, i32)>, bool),
     /// The wheel's pixels, across and down, not yet a notch.
     wheel: (f32, f32),
+    /// The tip under ⋯ after Copy from computer, and when it came.
+    copied: Option<(&'static str, Instant)>,
+}
+
+/// How long the tip under ⋯ shows after Copy from computer.
+const COPIED_SHOWN: Duration = Duration::from_millis(1500);
+
+/// How long after Ctrl+C (⌘C) on the screen its clipboard is read, for the program
+/// there to have put what it copied on it.
+const COPY_AFTER: Duration = Duration::from_millis(250);
+
+/// The tip under ⋯ once Copy from computer is done: a tick and `words`.
+fn copied_tip(p: Palette, words: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(space::XS))
+        .px(px(space::S))
+        .py(px(3.0))
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.line_strong)
+        .rounded(px(radius::ROW))
+        .shadow_sm()
+        .text_size(px(size::SMALL))
+        .text_color(p.ink)
+        .child(Icon::new(Ico::Check).xsmall())
+        .child(words)
 }
 
 struct Press {
@@ -312,6 +340,19 @@ impl Loom {
             }
         };
         self.send_computer(input);
+        // Ctrl+C or Ctrl+X (⌘C, ⌘X), with Shift as a terminal takes it: once the
+        // program there has copied, its clipboard comes to the app's (LOO-530).
+        if copies(&k.key, k.modifiers.secondary(cx), k.modifiers.alt) && !e.prefer_character_input {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(COPY_AFTER).await;
+                let _ = this.update(cx, |loom, _| {
+                    if let Some(f) = loom.model.copy_from_computer(false) {
+                        loom.send(f);
+                    }
+                });
+            })
+            .detach();
+        }
         true
     }
 
@@ -673,6 +714,7 @@ impl Loom {
         let p = self.p;
         let big = self.cv.big;
         let person = self.model.computer(&agent.id).person;
+        let copied = self.computer_copied(cx);
         let corner = |id: &'static str, icon: Ico, tooltip: &'static str| {
             div()
                 .id(id)
@@ -710,6 +752,21 @@ impl Loom {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.cv.menu = false;
                         this.hand_computer(!person, window, cx);
+                    })),
+                )
+                .child(
+                    self.menu_item(
+                        "computer-copy",
+                        Ico::ClipboardCopy,
+                        "Copy from computer",
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cv.menu = false;
+                        if let Some(f) = this.model.copy_from_computer(true) {
+                            this.send(f);
+                        }
+                        cx.notify();
                     })),
                 )
                 .child(
@@ -776,8 +833,35 @@ impl Loom {
                                 .snap_to_window_with_margin(px(space::S))
                                 .child(div().pt(px(space::XS)).child(menu)),
                         ))
+                    }))
+                    .children(copied.map(|words| {
+                        div().absolute().bottom_0().right_0().child(deferred(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(px(space::S))
+                                .child(div().pt(px(space::XS)).child(copied_tip(p, words))),
+                        ))
                     })),
             )
+    }
+
+    /// Copy from computer's answer came: the tip under ⋯ says so, for a moment.
+    fn computer_copied(&mut self, cx: &mut Context<Self>) -> Option<&'static str> {
+        if let Some(words) = self.model.computers.copied.take() {
+            let at = Instant::now();
+            self.cv.copied = Some((words, at));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(COPIED_SHOWN).await;
+                let _ = this.update(cx, |loom, cx| {
+                    if loom.cv.copied.is_some_and(|(_, shown)| shown == at) {
+                        loom.cv.copied = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        self.cv.copied.map(|(words, _)| words)
     }
 
     /// The agent's computer beside its chat: the head, and the screen as big as the
@@ -1446,6 +1530,13 @@ fn notches(acc: &mut f32) -> i32 {
     n as i32
 }
 
+/// Whether a key on the screen copies there, so its clipboard comes to the app's
+/// after: C or X with Ctrl (⌘ on a Mac, `secondary`), Shift or not, as a terminal
+/// takes Ctrl+Shift+C; not with Alt, as AltGr types with it.
+fn copies(key: &str, secondary: bool, alt: bool) -> bool {
+    secondary && !alt && matches!(key, "c" | "x")
+}
+
 /// A keystroke on the screen, as `computer.input` takes it: a named key, or a letter,
 /// digit or sign with what's held, or the text it types. A character typed with
 /// modifiers is text, as AltGr+2 types `@`. Keys alone, like Shift, aren't sent.
@@ -1523,12 +1614,20 @@ fn xdo_name(key: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{notches, screen_at, screen_input};
+    use super::{copies, notches, screen_at, screen_input};
     use gpui_kit::Keystroke;
     use serde_json::{json, Value};
 
     fn key(s: &'static str, prefer: bool) -> Option<Value> {
         screen_input(&Keystroke::parse(s).unwrap(), prefer)
+    }
+
+    #[test]
+    fn ctrl_c_on_the_screen_copies_to_the_app() {
+        assert!(copies("c", true, false) && copies("x", true, false));
+        assert!(!copies("v", true, false) && !copies("c", false, false));
+        // AltGr+C types a character, and copies nothing.
+        assert!(!copies("c", true, true));
     }
 
     #[test]

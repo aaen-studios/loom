@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use super::{s, Model, PageFrame};
+use super::{s, Copied, Model, PageFrame};
 
 /// A screen's size until its first picture says what it is: loom's own, 1920 × 1080.
 /// Every size a computer can have is 16:9, so its shape is this one's.
@@ -93,6 +93,9 @@ pub struct Computers {
     pub frame: Option<PageFrame>,
     /// A frame came since the window was last drawn.
     pub moved: bool,
+    /// What the tip under ⋯ says once Copy from computer's answer came, for the
+    /// window to show: "Copied", or "Nothing to copy" for a clipboard with no text.
+    pub copied: Option<&'static str>,
     rewatch: bool,
     /// The agents whose computer this device has asked about since it connected.
     asked: HashSet<String>,
@@ -102,6 +105,8 @@ const WATCH: &str = "computer.watch";
 const HAND: &str = "computer.hand";
 const INPUT: &str = "computer.input";
 const SETUP: &str = "computer.setup";
+const CLIP: &str = "app.computer_clip";
+const CLIP_SAID: &str = "app.computer_clip_said";
 
 impl Model {
     /// `agent`'s computer, as last heard.
@@ -385,6 +390,46 @@ impl Model {
         Some(json!({"t": "cmd", "id": id, "name": name, "args": {"agent": agent}}))
     }
 
+    /// Copy from computer (LOO-530): asks for the watched computer's clipboard, which
+    /// goes to the app's as it comes (`take_clip_answer`). From the ⋯ menu, `said`,
+    /// the tip under ⋯ says so; after Ctrl+C on the screen, nothing does. None when
+    /// it isn't awake.
+    pub fn copy_from_computer(&mut self, said: bool) -> Option<Value> {
+        let agent = self.computers.watching.clone()?;
+        if !self.computer(&agent).running() {
+            return None;
+        }
+        let id = self.id(if said { CLIP_SAID } else { CLIP });
+        Some(json!({"t": "cmd", "id": id, "name": "computer.clipboard", "args": {"agent": agent}}))
+    }
+
+    /// The answer to Copy from computer: its text to the app's clipboard, and the tip
+    /// for one from the menu. Whether `id` was one.
+    pub(super) fn take_clip_answer(&mut self, id: &str, f: &Value) -> bool {
+        if !id.starts_with(CLIP) {
+            return false;
+        }
+        if let Some(e) = f.get("error") {
+            self.notices.push(s(e, "message"));
+            return true;
+        }
+        let text = f
+            .pointer("/value/text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !text.is_empty() {
+            self.to_copy.push(Copied::Text(text.to_string()));
+        }
+        if id.starts_with(CLIP_SAID) {
+            self.computers.copied = Some(if text.is_empty() {
+                "Nothing to copy"
+            } else {
+                "Copied"
+            });
+        }
+        true
+    }
+
     /// The person's mouse, wheel, key or text, on the watched computer. A press takes
     /// control first, if they haven't yet, in the same go, as the instance handles a
     /// session's commands in order. Anything else waits for them to have it.
@@ -499,6 +544,37 @@ mod tests {
 
     fn running(m: &mut Model, agent: &str, person: bool) {
         m.take(&json!({"t": "computer.state", "agent": agent, "available": true, "why": "", "state": "running", "person": person, "asked": ""}));
+    }
+
+    #[test]
+    fn copy_from_computer_puts_its_clipboard_on_the_apps() {
+        let mut m = Model::new();
+        assert!(m.copy_from_computer(true).is_none());
+        m.watch_computer(Some("a_1".into()), false).unwrap();
+        // Not awake, there's nothing to ask.
+        assert!(m.copy_from_computer(true).is_none());
+        running(&mut m, "a_1", false);
+        let asked = m.copy_from_computer(true).unwrap();
+        assert_eq!(asked["name"], "computer.clipboard");
+        assert_eq!(asked["args"], json!({"agent": "a_1"}));
+        let id = asked["id"].as_str().unwrap().to_string();
+        m.take(&json!({"t": "result", "id": id, "value": {"text": "Tracking: 0037"}}));
+        assert_eq!(
+            m.to_copy,
+            vec![super::super::Copied::Text("Tracking: 0037".into())]
+        );
+        assert_eq!(m.computers.copied, Some("Copied"));
+        // After Ctrl+C, it's copied without a word; with no text, nothing is.
+        m.computers.copied = None;
+        m.to_copy.clear();
+        let quiet = m.copy_from_computer(false).unwrap();
+        m.take(&json!({"t": "result", "id": quiet["id"], "value": {"text": "again"}}));
+        assert_eq!(m.to_copy.len(), 1);
+        assert_eq!(m.computers.copied, None);
+        let empty = m.copy_from_computer(true).unwrap();
+        m.take(&json!({"t": "result", "id": empty["id"], "value": {"text": ""}}));
+        assert_eq!(m.to_copy.len(), 1);
+        assert_eq!(m.computers.copied, Some("Nothing to copy"));
     }
 
     #[test]

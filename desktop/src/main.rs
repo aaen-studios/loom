@@ -466,6 +466,8 @@ gpui_kit::assets::icon_assets!(
         LockOpen,
         Image,
         ClipboardPaste,
+        // Copy from computer, in its panel's menu (computer_ui.rs).
+        ClipboardCopy,
         ClipboardPen,
         FileClock,
         FolderInput,

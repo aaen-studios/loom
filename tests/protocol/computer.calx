@@ -205,6 +205,10 @@ fn main() ! Error {
     try check(until_logged(state.copy(), "helper: click 100 200 1 1 -", 5000) and until_logged(state.copy(), "helper: key ctrl+Return 1", 5000) and until_logged(state.copy(), "helper: type MTIzNDU2", 5000), "their clicks, keys and text go to its screen")
     let bad = try app.cmd("q_w7", "computer.input", Obj.new().s("agent", old.copy()).s("kind", String("key")).s("key", String("$(reboot)")).done())
     try check(str_at(at(bad, "error"), "code") == some(String("bad_request")) and not log_of(state.copy()).contains("reboot"), "and only what's a key")
+    // Copy from computer (LOO-530): its clipboard as text, for its person.
+    try fs.write_text("{state}/clipboard", String("Tracking: 0037 æøå"))
+    let copied = try app.cmd("q_w7c", "computer.clipboard", Obj.new().s("agent", old.copy()).done())
+    try check(str_at(at(copied, "value"), "text") == some(String("Tracking: 0037 æøå")) and until_logged(state.copy(), "helper: clipget", 5000), "Copy from computer gives its clipboard as text")
     let gave = try app.cmd("q_w8", "computer.give", Obj.new().s("agent", old.copy()).done())
     try check(bool_at(at(gave, "value"), "person") == some(false), "they give it back")
     // Cast again with it: a second cast with the cursor, after the one without.
@@ -221,6 +225,11 @@ fn main() ! Error {
     try check(until_logged(state.copy(), "loom 1 1920x1080 1920:1080 15 10", 5000), "a full-screen cast goes lighter while its screen changes")
     try check(until_logged(state.copy(), "-draw_mouse 1 -video_size 1920x1080 -i :0 -frames:v 1 -vf scale=1920:1080 -q:v 5 ", 5000), "and once it rests, a sharp picture goes after it")
     try check(log_of(state.copy()).contains("loom 1 1920x1080 640:360 15 5"), "while the panel's goes as sharp as it did")
+    try fs.write_text("{state}/clipboard", String())
+    let empty = try app.cmd("q_w8c", "computer.clipboard", Obj.new().s("agent", old.copy()).done())
+    try check(str_at(at(empty, "value"), "text") == some(String()), "and whether or not they have control, \"\" for a clipboard with no text")
+    let by_agent = try say(mut app, chat.copy(), String("m_w2"), "/mcp run_command \{\"name\":\"computer.clipboard\",\"args\":\{\"agent\":\"{old}\"\}\}")
+    try see(by_agent.contains("failed") and not by_agent.contains("Tracking"), "and never the agent's", by_agent.copy())
     let closed = try app.cmd("q_w9", "computer.watch", Obj.new().s("agent", old.copy()).b("on", false).done())
     try check(str_at(at(closed, "value"), "agent") == some(old.copy()), "they close its screen")
 
