@@ -489,8 +489,33 @@ fn put_in(me: &Path, target: &Path) -> io::Result<bool> {
         });
     if put.is_err() {
         let _ = std::fs::remove_file(&new);
+    } else if let Err(e) = bring_web(me, target) {
+        log(&format!("loom-web stays as it was: {e}"));
     }
     put.map(|()| kept)
+}
+
+/// The tarball's `loom-web` (panel_linux.rs), beside the new loom at `me`, put beside the
+/// program at `target` in place of the one there, if it's there: an AppImage carries its
+/// own. Copied beside it first, so it goes in with one rename.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn bring_web(me: &Path, target: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (Some(from), Some(to)) = (me.parent(), target.parent()) else {
+        return Ok(());
+    };
+    let web = from.join("loom-web");
+    if !web.is_file() {
+        return Ok(());
+    }
+    let part = to.join(".loom-web.new");
+    let done = std::fs::copy(&web, &part)
+        .and_then(|_| std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&part, to.join("loom-web")));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 /// A command for `program` that outlives this loom: one that gets none of the files
@@ -862,6 +887,15 @@ mod tests {
         assert!(super::put_in(&me, &nowhere).is_err());
         assert!(!dir.join("gone").exists());
         assert_eq!(std::fs::read_to_string(&me).unwrap(), "0.7.1");
+        // A tarball's loom brings its loom-web along, in place of the old one.
+        std::fs::write(dir.join("update/loom-web"), "web 0.7.1").unwrap();
+        std::fs::write(dir.join("loom-web"), "web 0.7.0").unwrap();
+        assert!(super::put_in(&me, &target).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("loom-web")).unwrap(),
+            "web 0.7.1"
+        );
+        assert!(!dir.join(".loom-web.new").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1879,6 +1879,11 @@ ACTA_KEY=secret:ACTA_KEY",
                     loom.pump_live_mic();
                     loom.tick_mics(cx);
                     loom.pump_door();
+                    // On Linux, what panels' and pages' `loom-web`s sent (panel_linux.rs).
+                    #[cfg(target_os = "linux")]
+                    if crate::panel::pump() {
+                        cx.notify();
+                    }
                     if loom.pump_away() {
                         cx.notify();
                     }
@@ -33553,6 +33558,10 @@ impl Render for Loom {
             .when_some(whole, |d, c| d.child(c))
             .when_some(splash, |d, s| d.child(s))
             .when_some(self.auto.at(), |d, at| d.child(auto_marker(p, at)))
+            // On Linux, panels and pages are drawn here (panel_linux.rs).
+            .when(cfg!(target_os = "linux"), |d| {
+                d.child(drawn_pages(window, cx))
+            })
             .child(motion_ticker())
             // Pages' places are drawn by this frame, or gone (crate::inline_page::sync).
             .child(
@@ -36523,4 +36532,16 @@ fn short_title(title: &str) -> String {
         .or_else(|| title.strip_suffix(" CLI"))
         .unwrap_or(title)
         .to_string()
+}
+
+/// Panels and agents' pages, drawn by the app on Linux (panel_linux.rs, `overlay`).
+#[cfg(target_os = "linux")]
+fn drawn_pages(window: &mut Window, cx: &mut App) -> Div {
+    crate::panel::overlay(window, cx)
+}
+
+/// Elsewhere their web views draw themselves.
+#[cfg(not(target_os = "linux"))]
+fn drawn_pages(_window: &mut Window, _cx: &mut App) -> Div {
+    div()
 }

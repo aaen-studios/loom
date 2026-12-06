@@ -2,7 +2,8 @@ name: Linux desktop
 description: >
   What building, packing and starting the Linux app needs on Ubuntu: the headers GPUI
   and the app's crates build against (xkbcommon, Wayland, X11 and xcb, fontconfig and
-  FreeType, Vulkan, ALSA, PipeWire, GBM), clang for their bindings, patchelf for the
+  FreeType, Vulkan, ALSA, PipeWire, GBM), GTK 3 and WebKitGTK 4.1 for loom-web
+  (desktop/web), clang for their bindings, patchelf for the
   AppImage (scripts/linux.calx), and Xvfb, sway, ImageMagick, x11-utils and Mesa's
   software Vulkan to start it with no screen (tests/setup/linux.calx).
 
@@ -18,4 +19,5 @@ runs:
           libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxrandr-dev libxi-dev \
           libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libssl-dev libdbus-1-dev \
           libpipewire-0.3-dev libspa-0.2-dev libgbm-dev libegl-dev libdrm-dev \
+          libgtk-3-dev libwebkit2gtk-4.1-dev \
           patchelf xvfb sway imagemagick x11-utils mesa-vulkan-drivers libvulkan1

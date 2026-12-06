@@ -81,8 +81,8 @@ ksni = { version = "0.3.8", default-features = false, features = ["async-io", "b
 
 # The tray, and panels' web views (src/panel.rs). Not on Linux, where tray-icon needs
 # GTK's loop, which GPUI doesn't run, and wry's WebKitGTK can't go in a Wayland window:
-# the Linux app has its own tray, no panels yet, and links no GTK or WebKitGTK
-# (src/panel_none.rs).
+# the Linux app has its own tray, and its panels' web views are each a `loom-web` of
+# their own (web/, src/panel_linux.rs), so it links no GTK or WebKitGTK.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.26.1"
 wry = "0.57.3"

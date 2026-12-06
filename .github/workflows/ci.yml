@@ -709,7 +709,7 @@ jobs:
       - uses: ./.github/actions/linux-desktop
 
       - name: Rust
-        run: rustup update stable && rustup default stable && rustup component add clippy
+        run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
 
       - uses: ./.github/actions/cargo
         with:
@@ -723,17 +723,37 @@ jobs:
         working-directory: desktop
         run: cargo test --locked
 
+      # loom-web, the web view of panels and pages on Linux (desktop/web): its checks, and
+      # its tests, which drive a page in it, under Xvfb.
+      - name: loom-web
+        working-directory: desktop/web
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          xvfb-run -a cargo test --locked
+          cargo build --locked --release
+
       - name: The AppImage and the tarball
         env:
           LOOM_VERSION: 0.0.1-dev
         run: |
           (cd desktop && cargo build --locked --release)
+          cp desktop/web/target/release/loom-web desktop/target/release/loom-web
           calx scripts/linux.calx tools "$RUNNER_TEMP/appimage"
           calx scripts/linux.calx pack desktop/target/release/loom "$LOOM_VERSION" "$RUNNER_TEMP/appimage" build/linux
           ls -l build/linux
 
       - name: Starts on X11 and Wayland
         run: calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage "$RUNNER_TEMP/pictures"
+
+      # The same break-out test as on Windows and the Mac (docs/plugins.md, "The panel
+      # sandbox"), with the loom-web beside the release build, under Xvfb.
+      - name: Panel break-out test
+        run: |
+          status=0
+          xvfb-run -a timeout 150 desktop/target/release/loom --panel-test panel-test.json || status=$?
+          cat panel-test.json || true
+          exit $status
 
       # Updates from end to end, as an AppImage and from the tarball, with a release that
       # can't start put back and one that can kept (tests/setup/linux_update.calx).

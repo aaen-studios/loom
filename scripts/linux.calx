@@ -7,12 +7,13 @@
 //         makes OUT_DIR/loom-linux-x86_64.AppImage and OUT_DIR/loom-linux-x86_64.tar.gz
 //         from the program LOOM (desktop/target/release/loom), with the tools in TOOLS.
 //
-// The AppImage holds loom, loom.desktop and the icon, and the libraries an Arch system
-// may not have (BUNDLED), found with ldd where the build ran, its program and theirs
-// pointed at them with patchelf; not the graphics drivers, Vulkan, Wayland, X11 or
-// audio, which are the system's. It runs as the runtime starts it: on Wayland where the
-// session has it, and on X11 otherwise. The tarball holds loom/loom, loom/loom.desktop
-// and loom/loom.png, for the person to put in place (desktop/README.md).
+// The AppImage holds loom, loom-web (desktop/web, when it's beside LOOM), loom.desktop
+// and the icon, and the libraries an Arch system may not have (BUNDLED), found with ldd
+// where the build ran, its program and theirs pointed at them with patchelf; not the
+// graphics drivers, Vulkan, Wayland, X11, audio or WebKitGTK, which are the system's.
+// It runs as the runtime starts it: on Wayland where the session has it, and on X11
+// otherwise. The tarball holds loom/loom, loom/loom-web, loom/loom.desktop and
+// loom/loom.png, for the person to put in place (desktop/README.md).
 //
 // Run it from the repository's root. The release takes both, which people download and
 // the app updates itself from (desktop/src/swap.rs).
@@ -95,6 +96,15 @@ fn fetch_tools(args: List<String>) ! Error {
     try fetch(RUNTIME_URL, RUNTIME_SHA256, "{dir}/runtime")
 }
 
+/// `loom-web`, the web view of loom's panels and pages on Linux, beside `program`, if it's
+/// there: CI puts desktop/web's build there before it packs.
+fn web_beside(program: String) -> String? {
+    let at = program.find_last("/") ?? 0
+    let web = "{program[..at]}/loom-web"
+    if fs.exists(web.copy()) { return some(web) }
+    return none
+}
+
 fn appimage(program: String, version: String, tools: String, out: String) ! Error {
     let root = try fs.temp_dir()
     let app = "{root}/loom.AppDir"
@@ -104,6 +114,11 @@ fn appimage(program: String, version: String, tools: String, out: String) ! Erro
     try fs.make_dir_all("{app}/usr/share/icons/hicolor/256x256/apps")
     try fs.copy(program.copy(), "{app}/usr/bin/loom")
     try fs.set_mode("{app}/usr/bin/loom", 0o755)
+    // The web view of its panels and pages, beside it (desktop/web), when it was built.
+    if let web = web_beside(program.copy()) {
+        try fs.copy(web, "{app}/usr/bin/loom-web")
+        try fs.set_mode("{app}/usr/bin/loom-web", 0o755)
+    }
     // The libraries it carries, and its program and each of them pointed at them.
     let ldd = try Command.new(String("ldd")).arg(program.copy()).read()
     for name in BUNDLED {
@@ -132,6 +147,9 @@ fn appimage(program: String, version: String, tools: String, out: String) ! Erro
 fn tarball(program: String, out: String) ! Error {
     var w = Writer.new()
     w.add_dir(String("loom"))
+    if let web = web_beside(program.copy()) {
+        w.add(String("loom/loom-web"), try fs.read(web), mode: 0o755)
+    }
     w.add(String("loom/loom"), try fs.read(program), mode: 0o755)
     w.add(String("loom/loom.desktop"), desktop_entry("loom").to_bytes(), mode: 0o644)
     w.add(String("loom/loom.png"), try fs.read(String(ICON)), mode: 0o644)

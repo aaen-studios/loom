@@ -256,6 +256,13 @@ jobs:
         working-directory: desktop
         run: cargo build --release
 
+      # loom-web, the web view of panels and pages, which the AppImage and the tarball
+      # carry beside loom (desktop/web).
+      - name: loom-web
+        run: |
+          (cd desktop/web && cargo build --locked --release)
+          cp desktop/web/target/release/loom-web desktop/target/release/loom-web
+
       - name: Pack
         run: |
           calx scripts/linux.calx tools "$RUNNER_TEMP/appimage"
