@@ -1,0 +1,5 @@
+# The push relay behind Caddy, which gets its certificate and gives it HTTPS
+# (push/README.md, "Running it"). Add this to the VPS's Caddyfile.
+push.loom.rip {
+	reverse_proxy 127.0.0.1:8791
+}
