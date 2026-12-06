@@ -665,6 +665,8 @@ struct Block: Equatable, Sendable {
     var fit: Fit = .across
     /// Words that are a piece of the answer, cut around what the agent placed in it.
     var answer = false
+    /// Someone else's ask from a chat app, as its line in the agent's chat (ChatApps.swift).
+    var chat: ChatLine?
 
     static func text(_ kind: String, _ text: String) -> Block {
         Block(kind: kind, text: text, call: nil, file: nil)
@@ -684,7 +686,8 @@ struct Block: Equatable, Sendable {
             app: kind == "app" ? AppChip(b["app"]) : nil,
             update: kind == "update" ? WatchLine(b) : nil,
             fit: Fit(rawValue: b["fit"].text) ?? .across,
-            answer: b["answer"].bool == true
+            answer: b["answer"].bool == true,
+            chat: kind == "chat" ? ChatLine(b) : nil
         )
     }
 }
@@ -843,6 +846,11 @@ struct Message: Identifiable, Equatable, Sendable {
     /// before it, which that card shows in place of a bubble (docs/agents-that-do-things.md, "An answer stays
     /// on its card").
     var answers = false
+    /// Where the person's ask came from on a chat app, and where a reply went back, and
+    /// for someone else's message from one, their name (ChatApps.swift).
+    var via: Via?
+    var sentTo: Via?
+    var outside: String?
 
     var isPerson: Bool { role == "person" }
 
@@ -1592,6 +1600,8 @@ func personJoins(_ messages: [Message]) -> [Joined] {
     let senders: [String?] = messages.map { m in
         guard m.isPerson, !m.deleted, m.watchLine == nil,
               m.blocks.contains(where: { $0.kind == "text" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
+        // Someone else's from a chat app, each their own (ChatApps.swift).
+        if let theirs = m.theirs { return "chat:\(theirs)" }
         return m.fromAgent.map { "agent:\($0)" } ?? "person"
     }
     return senders.indices.map { i in
@@ -3433,7 +3443,7 @@ final class Model {
             // desktop's; a watch's lines show here too, as quiet rows, the line a T3 thread
             // started from loom lands in shows as its card, and so does a routine's that
             // turned off on its own.
-            messages = items.filter { !routinePrompt($0) && ($0["role"].text != "loom" || isWatchLine($0) || !threadsOf($0).isEmpty || isRoutineOffLine($0) || isFallbackLine($0) || isMemberBackupLine($0)) }.map(messageOf)
+            messages = items.filter { !routinePrompt($0) && ($0["role"].text != "loom" || isWatchLine($0) || !threadsOf($0).isEmpty || isRoutineOffLine($0) || isFallbackLine($0) || isMemberBackupLine($0) || isChatLine($0)) }.map(messageOf)
             reaching = false
             placeQueued()
             // The tool calls these messages name.
@@ -3455,6 +3465,9 @@ final class Model {
         var message = Message(id: m["id"].text, role: m["role"].text, at: m["at"].int ?? 0, blocks: m["blocks"].array.map(Block.of), from: from(m["from"].text), fromAgent: m["from"].text.hasPrefix("a_") ? m["from"].text : nil, status: m["status"].text, sources: m["sources"].array.map(Source.of).filter { !$0.url.isEmpty }, links: PageLink.all(m["links"]), named: m["mentions"].array.map { NamedFile(path: $0["path"].text, name: $0["name"].text, size: $0["size"].int ?? 0, thumb: $0["thumb"].string) }.filter { !$0.path.isEmpty }, reply: ReplyTo.of(m), pinned: !m["pinned"].isNull, routed: Routed.of(m), deleted: !m["deleted"].isNull,
                               cards: cards, made: m["made_cards"].array.map { $0["id"].text }.filter { cards[$0] != nil }, threads: threadsOf(m))
         // A person's answer to a card or a view, which that card shows in its place.
+        message.via = Via(m["via"])
+        message.sentTo = Via(m["sent_to"])
+        message.outside = m["outside"]["name"].string
         message.answers = message.isPerson && ["answer", "form"].contains { k in
             if case .object = m[k] { return true }
             return false
@@ -3520,7 +3533,7 @@ final class Model {
     /// has come.
     private func placeMessage(_ kind: String, _ m: JSON) {
         guard messagesCame, kind == "message.created" || kind == "message.updated", case .object = m else { return }
-        guard !routinePrompt(m), m["role"].text != "loom" || isWatchLine(m) || !threadsOf(m).isEmpty || isRoutineOffLine(m) || isFallbackLine(m) || isMemberBackupLine(m) else { return }
+        guard !routinePrompt(m), m["role"].text != "loom" || isWatchLine(m) || !threadsOf(m).isEmpty || isRoutineOffLine(m) || isFallbackLine(m) || isMemberBackupLine(m) || isChatLine(m) else { return }
         let message = messageOf(m)
         if let i = messages.firstIndex(where: { !$0.queued && $0.id == message.id }) {
             messages[i] = message

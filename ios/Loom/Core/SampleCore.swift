@@ -97,6 +97,14 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         // `-joined` adds two messages of the person's in a row and a reply of the Builder's in
         // three blocks of words after its steps, for screenshots of joined bubbles (LOO-172).
         if args.contains("-joined") { messages["c_1", default: []] += Sample.joinedTurn }
+        // `-chatApps` adds asks from Discord to the Builder's chat: the person's own, with where it
+        // came from and where its reply went, and two of someone else's, each a line, whose
+        // thread has their message (LOO-709).
+        if args.contains("-chatApps") {
+            messages["c_1", default: []] += Sample.chatAppTurns
+            messages["c_dc"] = Sample.chatAppThread
+            conversations.append(["id": "c_dc", "agent": "a_1", "title": "#mc-admins · Ola", "asked_by": "discord:t_1", "at": 1795187500000, "last": 1795187500000, "replied": 1795187500000])
+        }
         // `-access` adds a turn of the Builder's whose tool on the Desk PC is off, with loom's
         // access card, as the phone sees it; `-access here` one for this iPhone's own tool,
         // which answers it here; and `-access allowed`, `ask`, `declined` or `closed` the
@@ -1637,8 +1645,6 @@ enum Sample {
     /// `-steps`' turn in the Builder's chat: a step of each kind in the agent's own words,
     /// with its answer once it's done. While `working`, the reply isn't stored yet: the
     /// chat draws it from its run's calls, still on the last.
-    /// A turn of the Builder's that failed, for `-failed`: loom's run_failed card where its
-    /// reply would be (RunFailed.swift).
     /// `-joined`'s turn: the person's two messages, then the Builder's answer in three
     /// blocks of words after a thought and a step.
     static let joinedTurn: [JSON] = [
@@ -1654,6 +1660,36 @@ enum Sample {
                     ["kind": "text", "text": "Want me to post it in #ops?"]]],
     ]
 
+    /// `-chatApps`' turns in the Builder's chat: the person's ask from #mc-admins and its
+    /// reply posted back, then Ola's ask, answered, and Kari's, waiting on the person.
+    static let chatAppTurns: [JSON] = [
+        ["id": "msg_dc_1", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187400000,
+         "via": ["app": "discord", "place": "#mc-admins", "url": "https://discord.com/channels/1/2/3"],
+         "blocks": [["kind": "text", "text": "Is the backup still running?"]]],
+        ["id": "msg_dc_2", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_dc", "at": 1795187420000, "status": "done",
+         "sent_to": ["app": "discord", "place": "#mc-admins", "url": "https://discord.com/channels/1/2/4"],
+         "blocks": [["kind": "text", "text": "Yes, 64% through. About ten more minutes."]]],
+        ["id": "msg_dc_3", "conversation": "c_1", "role": "loom", "at": 1795187500000,
+         "blocks": [["kind": "chat", "text": "Ola asked in #mc-admins: restart the minecraft server please",
+                     "chat": ["app": "discord", "place": "#mc-admins", "from": ["id": "discord:11", "name": "Ola"], "text": "restart the minecraft server please", "conversation": "c_dc", "status": "answered", "url": "https://discord.com/channels/1/2/5"]]]],
+        ["id": "msg_dc_4", "conversation": "c_1", "role": "loom", "at": 1795187600000,
+         "blocks": [["kind": "chat", "text": "Kari asked in #mc-admins: whitelist KariBuilds",
+                     "chat": ["app": "discord", "place": "#mc-admins", "from": ["id": "discord:12", "name": "Kari"], "text": "whitelist KariBuilds", "conversation": "c_dc", "status": "waiting", "url": "https://discord.com/channels/1/2/6"]]]],
+    ]
+
+    /// The thread of the Builder's that Ola's ask went in: their message, and its answer
+    /// posted back.
+    static let chatAppThread: [JSON] = [
+        ["id": "msg_dc_5", "conversation": "c_dc", "role": "person", "from": "discord:11", "at": 1795187500000, "outside": ["name": "Ola"],
+         "via": ["app": "discord", "place": "#mc-admins", "url": "https://discord.com/channels/1/2/5"],
+         "blocks": [["kind": "text", "text": "restart the minecraft server please"]]],
+        ["id": "msg_dc_6", "conversation": "c_dc", "role": "agent", "agent": "a_1", "run": "run_dc_2", "at": 1795187530000, "status": "done",
+         "sent_to": ["app": "discord", "place": "#mc-admins", "url": "https://discord.com/channels/1/2/7"],
+         "blocks": [["kind": "text", "text": "Restarted. It's back up with 3 players on."]]],
+    ]
+
+    /// A turn of the Builder's that failed, for `-failed`: loom's run_failed card where its
+    /// reply would be (RunFailed.swift).
     static let failedTurn: [JSON] = [
         ["id": "msg_failed_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187200000,
          "blocks": [["kind": "text", "text": "Open Composio on my PC"]]],
