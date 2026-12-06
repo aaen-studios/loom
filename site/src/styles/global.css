@@ -1,5 +1,6 @@
 /* loom.rip's base: the design tokens (generated from design/tokens.toml), then the few rules every
-   page shares. The look is the app's: near-monochrome, Geist, and colour only in agents' threads. */
+   page shares. The look is the app's: near-monochrome, Geist, and colour only in agents' threads,
+   with loom's own light blue for its knot, its threads and its bands. */
 @import '../../../design/generated/tokens.css';
 
 :root {
@@ -16,6 +17,20 @@
 	/* What's behind a dialog over a page, as the app dims it (desktop/src/vault_ui.rs,
 	   imported_popup). */
 	--dim: rgb(0 0 0 / 0.18);
+	/* loom's light blue: the colour itself, a wash of it for a band, a deeper one to read on the
+	   page (the knot, an icon), and the ink that reads on the colour. */
+	--sig: #7cc6f2;
+	--sig-soft: #e8f6fe;
+	--sig-deep: #1478b8;
+	--sig-ink: #062c44;
+	/* Its threads, in its own shades. */
+	--weave-1: #7cc6f2;
+	--weave-2: #4fa3d9;
+	--weave-3: #a9daf7;
+	--weave-4: #1f86c8;
+	--weave-5: #8fd0f5;
+	--weave-6: #2f8fd0;
+	--weave-7: #bfe6fb;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,6 +39,9 @@
 		--card: var(--raised);
 		--picked: var(--line-strong);
 		--dim: rgb(0 0 0 / 0.5);
+		--sig-soft: #0e1f2b;
+		--sig-deep: #7cc6f2;
+		--weave-7: #3d7fae;
 	}
 }
 :root[data-theme='dark'] {
@@ -31,6 +49,9 @@
 	--card: var(--raised);
 	--picked: var(--line-strong);
 	--dim: rgb(0 0 0 / 0.5);
+	--sig-soft: #0e1f2b;
+	--sig-deep: #7cc6f2;
+	--weave-7: #3d7fae;
 }
 
 @media (max-width: 640px) {

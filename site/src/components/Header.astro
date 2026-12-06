@@ -1,15 +1,16 @@
 ---
-// The bar across the top: the knot and the wordmark home, and the four places to go.
+// The bar across the top: the knot and the wordmark home, the places to go, and Download in ink at
+// its end.
 import Knot from './Knot.astro';
-import { GITHUB } from '../lib/site.mjs';
+import { GITHUB, GUIDES } from '../lib/site.mjs';
 
 const here = Astro.url.pathname;
 // The shop's pages show who's signed in to it at the end, or Sign in (src/scripts/shop.ts fills it).
 const shop = here.startsWith('/shop');
 const links = [
-	{ href: '/download/', label: 'Download' },
 	{ href: '/changelog/', label: 'Changelog' },
 	{ href: '/shop/', label: 'Shop' },
+	{ href: GUIDES, label: 'Guides' },
 ];
 ---
 
@@ -35,6 +36,7 @@ const links = [
 				</svg>
 				<span>GitHub</span>
 			</a>
+			<a href="/download/" class="download" data-link="Download" aria-current={here.startsWith('/download/') ? 'page' : undefined}>Download</a>
 			{shop && <a class="account" data-account href="/shop/sign-in" hidden></a>}
 		</nav>
 	</div>
@@ -58,7 +60,7 @@ const links = [
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		height: 60px;
+		height: 68px;
 	}
 	.home {
 		display: inline-flex;
@@ -68,7 +70,7 @@ const links = [
 		color: var(--ink);
 	}
 	.word {
-		font-size: 17.5px;
+		font-size: 18px;
 		font-weight: var(--weight-semibold);
 		letter-spacing: -0.035em;
 		line-height: 1;
@@ -76,16 +78,16 @@ const links = [
 	nav {
 		display: flex;
 		align-items: center;
-		gap: 4px;
+		gap: 2px;
 		font-size: 14.5px;
 	}
 	nav a {
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		height: 34px;
-		padding: 0 12px;
-		border-radius: 8px;
+		height: 36px;
+		padding: 0 13px;
+		border-radius: 999px;
 		color: var(--ink-2);
 		text-decoration: none;
 		transition:
@@ -98,6 +100,17 @@ const links = [
 	}
 	nav a[aria-current='page'] {
 		color: var(--ink);
+	}
+	nav a.download {
+		margin-left: 8px;
+		padding: 0 17px;
+		background: var(--button);
+		color: var(--button-ink);
+		font-weight: var(--weight-medium);
+	}
+	nav a.download:hover {
+		background: color-mix(in srgb, var(--button) 86%, var(--bg));
+		color: var(--button-ink);
 	}
 	.account[hidden] {
 		display: none;
@@ -113,26 +126,33 @@ const links = [
 		border-radius: 50%;
 		background: var(--raised);
 	}
-	@media (max-width: 420px) {
+	/* Narrower, the guides are left to the footer, then GitHub's name to its mark. */
+	@media (max-width: 560px) {
+		nav a[data-link='Guides'] {
+			display: none;
+		}
+	}
+	@media (max-width: 460px) {
 		nav a {
 			padding: 0 9px;
+		}
+		nav a.download {
+			padding: 0 14px;
+			margin-left: 4px;
 		}
 		.gh span {
 			display: none;
 		}
 	}
-	/* Narrower still, GitHub is left to the footer, and then the wordmark to the knot. */
+	/* Narrower still, the changelog goes too, and then the wordmark to the knot. */
 	@media (max-width: 380px) {
-		nav a.gh {
+		nav a[data-link='Changelog'] {
 			display: none;
 		}
 	}
-	@media (max-width: 350px) {
+	@media (max-width: 330px) {
 		.word {
 			display: none;
-		}
-		nav a {
-			padding: 0 7px;
 		}
 	}
 	/* On the shop's pages, the account at the end takes the changelog's room. */

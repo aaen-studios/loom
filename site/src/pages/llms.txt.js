@@ -8,7 +8,7 @@ export async function GET() {
 	const mac = carries(r, MAC_APP);
 	const text = `# loom
 
-> loom is a self-hostable agent app. You chat with your own AI agents from the desktop app; they work on your server, or on your own computer if you don't want one. Each agent runs on an agent program, such as Claude, Codex, OpenCode, Gemini CLI or goose, or any program that speaks the Agent Client Protocol. It's open source, under the MIT license.
+> loom is a self-hostable agent app. You chat with your own AI agents from the desktop app; they work on your server, or on your own computer if you don't want one. Each agent runs on an agent program, such as Claude, Codex, OpenCode or goose, or any program that speaks the Agent Client Protocol. It's open source, under the MIT license.
 
 ${r ? `The newest release is loom ${r.version}.` : ''}
 
@@ -18,7 +18,7 @@ ${r ? `The newest release is loom ${r.version}.` : ''}
 - Routines and webhooks, long tasks, a browser of its own for each agent, notes, skills and shared tables, a backup agent program, and plugins that agents write themselves.
 - The server and the app's core are written in Calx; the desktop app is native.
 
-loom is made by [Aaen Studios](https://aaenz.no/), which also makes [Calx](https://calxlang.com).
+loom is made by [Aaen Studios](https://aaen.studio/), which also makes [Calx](https://calxlang.com).
 
 ## Pages
 

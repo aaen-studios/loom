@@ -1,7 +1,40 @@
 ---
-// The foot of every page: where to go, the theme, the license, and the studio that makes loom.
+// The foot of every page: where to go, the cloth with loom woven into it, the theme, the license,
+// and the studio that makes loom.
 import Knot from './Knot.astro';
 import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
+
+const guide = (file: string) => `${GITHUB}/blob/main/site/docs/${file}`;
+const cols = [
+	{
+		name: 'loom',
+		links: [
+			{ href: '/download/', label: 'Download' },
+			{ href: '/changelog/', label: 'Changelog' },
+			{ href: '/shop/', label: 'Shop' },
+			{ href: '/stats/', label: 'Stats' },
+		],
+	},
+	{
+		name: 'Guides',
+		links: [
+			{ href: guide('running.md'), label: 'Running loom' },
+			{ href: guide('agents.md'), label: 'Agents and keys' },
+			{ href: guide('permissions.md'), label: 'Permissions' },
+			{ href: guide('phones.md'), label: 'Phones' },
+			{ href: GUIDES, label: 'Every guide' },
+		],
+	},
+	{
+		name: 'Source',
+		links: [
+			{ href: GITHUB, label: 'GitHub' },
+			{ href: `${GITHUB}/blob/main/protocol/protocol.md`, label: 'Protocol' },
+			{ href: 'https://calxlang.com', label: 'Calx' },
+			{ href: `${GITHUB}/blob/main/TRADEMARKS.md`, label: 'Trademarks' },
+		],
+	},
+];
 ---
 
 <footer class="foot">
@@ -9,25 +42,25 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 		<div class="cols">
 			<div class="about">
 				<a class="home" href="/" aria-label="loom, home">
-					<Knot size={20} />
+					<Knot size={22} />
 					<span>loom</span>
 				</a>
 				<p>Open source under the MIT license. The name and the knot aren't covered by it, so forks use their own.</p>
 			</div>
-			<div class="col">
-				<h2>loom</h2>
-				<a href="/download/">Download</a>
-				<a href="/changelog/">Changelog</a>
-				<a href="/stats/">Stats</a>
-				<a href={GUIDES}>Guides</a>
-			</div>
-			<div class="col">
-				<h2>Source</h2>
-				<a href={GITHUB}>GitHub</a>
-				<a href={`${GITHUB}/blob/main/protocol/protocol.md`}>Protocol</a>
-				<a href="https://calxlang.com">Calx</a>
-			</div>
+			{
+				cols.map((c) => (
+					<div class="col">
+						<h2>{c.name}</h2>
+						{c.links.map((l) => (
+							<a href={l.href}>{l.label}</a>
+						))}
+					</div>
+				))
+			}
 		</div>
+	</div>
+	<canvas class="cloth" aria-hidden="true"></canvas>
+	<div class="wrap">
 		<div class="base">
 			<a class="studio" href={STUDIO.url}>
 				<svg viewBox="79 74 720 720" fill="currentColor" aria-hidden="true">
@@ -56,13 +89,29 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 <style>
 	.foot {
 		margin-top: 120px;
+		padding: 64px 0 0;
+		overflow: hidden;
 		border-top: 1px solid var(--line);
-		padding: 48px 0 40px;
-		font-size: 14px;
+		font-size: 14.5px;
+	}
+	/* A page that ends on a band starts its foot straight after it. */
+	:global(main:has(> :last-child.band-end)) + .foot {
+		margin-top: 0;
+		border-top: 0;
+	}
+	/* The knot and the name woven into the cloth along the foot (src/scripts/cloth.ts): its warp,
+	   and the pale weft that shows between the picture's. */
+	.cloth {
+		display: block;
+		width: 100%;
+		height: 240px;
+		margin-top: 56px;
+		--cloth-warp: color-mix(in srgb, var(--sig) 28%, var(--bg));
+		--cloth-pale: color-mix(in srgb, var(--sig) 10%, var(--bg));
 	}
 	.cols {
 		display: grid;
-		grid-template-columns: 2fr 1fr 1fr;
+		grid-template-columns: 1.7fr repeat(3, minmax(0, 1fr));
 		gap: 32px;
 	}
 	.home {
@@ -71,28 +120,27 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 		gap: 6px;
 		color: var(--ink);
 		text-decoration: none;
-		font-size: 17px;
+		font-size: 18px;
 		font-weight: var(--weight-semibold);
 		letter-spacing: -0.035em;
 	}
 	.about p {
-		margin-top: 12px;
-		max-width: 320px;
+		margin-top: 14px;
+		max-width: 290px;
 		color: var(--ink-3);
 		font-size: 13.5px;
 	}
-	.about p a {
-		color: inherit;
-	}
 	h2 {
-		font-size: 13.5px;
-		font-weight: var(--weight-semibold);
+		margin: 3px 0 12px;
+		font-family: var(--mono);
+		font-size: 12.5px;
+		font-weight: var(--weight-regular);
 		letter-spacing: 0;
-		margin: 2px 0 10px;
+		color: var(--ink-3);
 	}
 	.col a {
 		display: block;
-		padding: 3px 0;
+		padding: 4px 0;
 		color: var(--ink-2);
 		text-decoration: none;
 	}
@@ -104,9 +152,7 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 		align-items: center;
 		justify-content: space-between;
 		gap: 16px;
-		margin-top: 40px;
-		padding-top: 20px;
-		border-top: 1px solid var(--line);
+		padding: 18px 0 28px;
 	}
 	.studio {
 		display: inline-flex;
@@ -132,19 +178,18 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 	/* The theme, as the app's Appearance page picks it: the system's, light or dark. */
 	.theme {
 		display: inline-flex;
-		padding: 2px;
+		padding: 3px;
 		gap: 2px;
-		border: 1px solid var(--line);
-		border-radius: 8px;
+		border-radius: 999px;
 		background: var(--raised);
 	}
 	.theme button {
 		display: grid;
 		place-items: center;
-		width: 28px;
-		height: 24px;
+		width: 30px;
+		height: 26px;
 		border: 0;
-		border-radius: 6px;
+		border-radius: 999px;
 		background: transparent;
 		color: var(--ink-3);
 		cursor: pointer;
@@ -155,7 +200,7 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 	.theme button[aria-checked='true'] {
 		background: var(--bg);
 		color: var(--ink);
-		box-shadow: 0 0 0 1px var(--line-strong);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--line);
 	}
 	.theme svg {
 		width: 15px;
@@ -166,7 +211,7 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
-	@media (max-width: 720px) {
+	@media (max-width: 860px) {
 		.cols {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
@@ -177,6 +222,12 @@ import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 </style>
 
 <script>
+	import { startCloth } from '../scripts/cloth';
+
+	// The cloth along the foot, woven as the page comes to its end.
+	const cloth = document.querySelector<HTMLCanvasElement>('.foot .cloth');
+	if (cloth) startCloth(cloth);
+
 	const root = document.documentElement;
 	const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]')];
 	const show = () => {
