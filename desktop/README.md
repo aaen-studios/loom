@@ -38,9 +38,10 @@ x86_64, on Wayland or X11: GPUI opens the window on Wayland when `WAYLAND_DISPLA
 calx scripts/linux.calx tools build/appimage
 calx scripts/linux.calx pack desktop/target/release/loom 0.0.1-dev build/appimage build/linux
 calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage
+calx tests/setup/linux_update.calx desktop/target/release/loom build/linux/loom-linux-x86_64.AppImage build/linux/loom-linux-x86_64.tar.gz build/appimage
 ```
 
-`loom-linux-x86_64.AppImage` carries `libxkbcommon-x11` and `libxcb-xkb`, which a Wayland-only system may lack, and uses the system's graphics drivers, Vulkan and audio. Run, it puts `loom.desktop` and its icon in `~/.local/share` (`shell::add_to_launchers`), starting itself and opening `loom://` links. The tarball's `loom/loom.desktop` starts `loom` from PATH: put `loom/loom` in `~/.local/bin`, `loom.desktop` in `~/.local/share/applications` and `loom.png` in `~/.local/share/icons/hicolor/256x256/apps`. The headless check (`tests/setup/linux.calx`) needs Xvfb, sway, ImageMagick and x11-utils.
+`loom-linux-x86_64.AppImage` carries `libxkbcommon-x11` and `libxcb-xkb`, which a Wayland-only system may lack, and uses the system's graphics drivers, Vulkan and audio. Run, it puts `loom.desktop` and its icon in `~/.local/share` (`shell::add_to_launchers`), starting itself and opening `loom://` links. The tarball's `loom/loom.desktop` starts `loom` from PATH: put `loom/loom` in `~/.local/bin`, `loom.desktop` in `~/.local/share/applications` and `loom.png` in `~/.local/share/icons/hicolor/256x256/apps`. The headless check (`tests/setup/linux.calx`) needs Xvfb, sway, ImageMagick and x11-utils, and the updates' (`tests/setup/linux_update.calx`) sway: releases served from a folder and signed with a test key, one that can't start put back and not tried again, and one that starts kept, as an AppImage and from the tarball.
 
 ## What's here
 

@@ -692,8 +692,9 @@ jobs:
           calx tests/setup/mac_signature.calx build/mac/loom.app
 
   # The Linux app: its checks on Linux, the AppImage and tarball made as a release's are,
-  # and started under Xvfb and sway (tests/setup/linux.calx), its pictures kept. In a
-  # full run, so its build is in the cache a release reads.
+  # started under Xvfb and sway (tests/setup/linux.calx), its pictures kept, and its
+  # updates from end to end (tests/setup/linux_update.calx). In a full run, so its build
+  # is in the cache a release reads.
   desktop-linux:
     name: desktop (ubuntu-24.04)
     needs: changes
@@ -733,6 +734,11 @@ jobs:
 
       - name: Starts on X11 and Wayland
         run: calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage "$RUNNER_TEMP/pictures"
+
+      # Updates from end to end, as an AppImage and from the tarball, with a release that
+      # can't start put back and one that can kept (tests/setup/linux_update.calx).
+      - name: Updates, end to end
+        run: calx tests/setup/linux_update.calx desktop/target/release/loom build/linux/loom-linux-x86_64.AppImage build/linux/loom-linux-x86_64.tar.gz "$RUNNER_TEMP/appimage"
 
       - uses: actions/upload-artifact@v7
         if: always()
