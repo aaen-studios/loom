@@ -5,21 +5,25 @@ import UserNotifications
 @main
 struct LoomApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var session = Session()
+    @State private var looms = Looms()
     @Environment(\.scenePhase) private var phase
     @State private var wasAway = false
 
     var body: some Scene {
         WindowGroup {
+            let session = looms.current
             RootView()
+                // Each loom's screens start afresh as it comes on screen.
+                .id(looms.here)
                 .environment(session)
+                .environment(looms)
                 .onAppear {
-                    delegate.session = session
+                    delegate.looms = looms
                     #if DEBUG
                     FrameMeter.shared.start()
                     #endif
                 }
-                .onOpenURL { session.opened($0) }
+                .onOpenURL { looms.opened($0) }
                 // A page for the person's browser, such as an app's link from Composio.
                 .onChange(of: session.model.toBrowse) { _, url in
                     guard let url else { return }
@@ -43,14 +47,20 @@ struct LoomApp: App {
                         session.model.toSave = nil
                     }
                 }
+                // Add a loom: the sign-in in a sheet, with a core of its own (LOO-811).
+                .sheet(isPresented: Binding(get: { looms.adding != nil }, set: { if !$0 { looms.cancelAdding() } })) {
+                    if let adding = looms.adding {
+                        AddLoomSheet().environment(adding).environment(looms)
+                    }
+                }
         }
         .onChange(of: phase) { _, phase in
             switch phase {
             case .active:
-                session.active(true, returning: wasAway)
+                looms.active(true, returning: wasAway)
                 wasAway = false
             case .background:
-                session.active(false, returning: false)
+                looms.active(false, returning: false)
                 wasAway = true
             default:
                 break
@@ -59,10 +69,30 @@ struct LoomApp: App {
     }
 }
 
+/// Add a loom: the sign-in screen in a sheet, signing in to a loom beside the ones the
+/// phone has. It closes once the new loom is in, which comes on screen.
+private struct AddLoomSheet: View {
+    @Environment(Session.self) private var session
+    @Environment(Looms.self) private var looms
+
+    var body: some View {
+        NavigationStack {
+            SignInView(dir: session.dir, adding: true)
+                .navigationTitle("Add a loom")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { looms.cancelAdding() }
+                    }
+                }
+        }
+    }
+}
+
 /// What the system hands the app outside SwiftUI: the APNs token, and the answer to a
 /// notification's Allow or Deny.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    @MainActor var session: Session?
+    @MainActor var looms: Looms?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -77,7 +107,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        MainActor.assumeIsolated { session?.registered(pushToken: deviceToken) }
+        MainActor.assumeIsolated { looms?.registered(pushToken: deviceToken) }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -90,24 +120,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        // One the core showed has `call` itself; a push has it under `loom`.
-        let info = response.notification.request.content.userInfo
-        let said = { (k: String) in info[k] as? String ?? (info["loom"] as? [String: Any])?[k] as? String ?? "" }
-        let call = said("call").isEmpty ? nil : said("call")
-        let (agent, message, view, app) = (said("agent"), said("message"), said("view"), said("app"))
-        let conversation = said("conversation")
+        // One a core showed says its loom by folder; a push says its instance.
+        let said = Said(response.notification.request.content.userInfo)
         let action = response.actionIdentifier
         await MainActor.run {
-            guard let session else { return }
+            // Its loom, on screen for a tap; Allow and Deny answer it where it is.
+            guard let looms, let session = action == UNNotificationDefaultActionIdentifier ? looms.opening(said) : looms.session(for: said) else { return }
             // A view's reminder tapped: its app open on its own, or its chat at its reply.
-            if action == UNNotificationDefaultActionIdentifier, !view.isEmpty {
-                if !app.isEmpty {
-                    session.showApp(app)
-                } else if !message.isEmpty {
-                    session.model.openReminded(conversation: conversation, agent: agent, message: message)
+            if action == UNNotificationDefaultActionIdentifier, !said.view.isEmpty {
+                if !said.app.isEmpty {
+                    session.showApp(said.app)
+                } else if !said.message.isEmpty {
+                    session.model.openReminded(conversation: said.conversation, agent: said.agent, message: said.message)
                 }
             }
-            guard let call else { return }
+            guard let call = said.call else { return }
             if action == Notifications.allowAction {
                 session.send(session.model.approve(call, allow: true))
             } else if action == Notifications.denyAction {

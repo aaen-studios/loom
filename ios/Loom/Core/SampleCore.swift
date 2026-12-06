@@ -51,11 +51,17 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private let uncached = ProcessInfo.processInfo.arguments.contains("-uncached")
     private var filled: [String: Bool] = [:]
 
-    init(inbox: Inbox, signedIn: Bool = true) {
+    /// Which loom it stands in for, by its folder: "" for the first, at loom.example.com,
+    /// and any other at work.example.com, with two of the agents, for the screens of a
+    /// phone signed in to several (`-looms` at launch, `Looms`).
+    private let loom: String
+
+    init(inbox: Inbox, signedIn: Bool = true, loom: String = "") {
         self.inbox = inbox
         self.signedIn = signedIn
+        self.loom = loom
         let s = Sample.self
-        agents = s.agents
+        agents = loom.isEmpty ? s.agents : s.agents.filter { ["a_2", "a_4"].contains($0["id"].text) }
         conversations = s.conversations
         messages = s.messages
         messages["c_2", default: []] += s.integrationMessages
@@ -160,7 +166,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             if self.signedIn {
                 connect()
             } else {
-                tell(["t": "core.conn", "state": "signed_out", "why": "not logged in"])
+                tell(conn("signed_out", why: "not logged in"))
             }
         }
     }
@@ -178,11 +184,23 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    /// `core.conn` as the core says it, with the loom's address and which instance it is
+    /// once it knows them.
+    private func conn(_ state: String, why: String? = nil) -> JSON {
+        var f: [String: JSON] = ["t": "core.conn", "state": JSON(state)]
+        if let why { f["why"] = JSON(why) }
+        if signedIn || state != "signed_out" {
+            f["server"] = JSON(loom.isEmpty ? "https://loom.example.com" : "https://work.example.com")
+            f["instance"] = JSON(loom.isEmpty ? "66687aadf862bd77" : "8f2c41d09a7be310")
+        }
+        return .object(f)
+    }
+
     private func connect() {
-        tell(["t": "core.conn", "state": "connecting"])
-        tell(["t": "core.conn", "state": "live"])
+        tell(conn("connecting"))
+        tell(conn("live"))
         // What's new, at launch with `-whatsNew`, for its screenshots.
-        var welcome: [String: JSON] = ["t": "welcome", "version": 1, "user": "u_1", "device": "d_4", "seq": JSON(seq), "reset": false, "has_password": false]
+        var welcome: [String: JSON] = ["t": "welcome", "version": 1, "user": "u_1", "username": "sam", "device": "d_4", "seq": JSON(seq), "reset": false, "has_password": false]
         if ProcessInfo.processInfo.arguments.contains("-whatsNew") { welcome["whatsnew"] = .array(Sample.releases) }
         tell(.object(welcome))
         tell(["t": "synced", "seq": JSON(seq)])
@@ -302,7 +320,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             }
         case "logout":
             signedIn = false
-            tell(["t": "core.conn", "state": "signed_out", "why": "logged out"])
+            tell(conn("signed_out", why: "logged out"))
         case "store.hide":
             tell(["t": "core.store"])
         case "core.get":

@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 /// press and a drag rearranges, and the hidden agents.
 struct AgentsView: View {
     @Environment(Session.self) private var session
+    /// The phone's looms, for the loom's yarn and its menu (none in previews).
+    @Environment(Looms.self) private var looms: Looms?
+    /// The loom's new name, while Rename is open.
+    @State private var renaming: String?
     @State private var path: [String] = []
     @State private var settings = false
     /// Whether the hidden agents show, and the folder being named.
@@ -141,6 +145,11 @@ struct AgentsView: View {
             .animation(.easeOut(duration: 0.25), value: model.storeBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
+                    // The loom on screen, under the title while the phone has several; iOS 26
+                    // says it as the title's subtitle.
+                    if #unavailable(iOS 26.0), let name = loomName {
+                        Text(name).font(Fonts.small).foregroundStyle(P.ink3)
+                    }
                     ConnLine(conn: model.conn)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,24 +157,36 @@ struct AgentsView: View {
                 .animation(.default, value: model.conn)
             }
             .navigationTitle("Agents")
+            .modifier(Subtitle(text: loomName))
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             // The person's apps, asked for again each time a search starts.
             .onChange(of: query.isEmpty) { _, empty in
                 if !empty { session.send(model.loadApps()) }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Settings", systemImage: "gearshape") {
-                        settings = true
-                    }
+            // Settings, the loom and New at the bottom, where a thumb reaches them.
+            .modifier(ListBar {
+                Button("Settings", systemImage: "gearshape") {
+                    settings = true
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        newItems()
-                    } label: {
-                        Label("New", systemImage: "square.and.pencil")
-                    }
+                if let looms, looms.several {
+                    LoomMenu(looms: looms, renaming: $renaming)
                 }
+            } trailing: {
+                Menu {
+                    newItems()
+                } label: {
+                    Label("New", systemImage: "square.and.pencil")
+                }
+            })
+            .alert("Rename loom", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: Binding(get: { renaming ?? "" }, set: { renaming = $0 }))
+                Button("Cancel", role: .cancel) { renaming = nil }
+                Button("Rename") {
+                    if let looms, let name = renaming { looms.rename(session, to: name) }
+                    renaming = nil
+                }
+            } message: {
+                Text("On this phone only")
             }
             .navigationDestination(for: String.self) { id in
                 if id.hasPrefix("room:") {
@@ -373,6 +394,12 @@ struct AgentsView: View {
         }
     }
 
+    /// The loom on screen's name, under the title while the phone has several.
+    private var loomName: String? {
+        guard let looms, looms.several else { return nil }
+        return looms.name(session)
+    }
+
     /// New group chat and New folder; from a folder's menu, the group chat is made in
     /// that folder (#428).
     @ViewBuilder
@@ -462,6 +489,91 @@ struct AgentsView: View {
                 try? await Task.sleep(for: .seconds(1.5))
                 session.showApp(app)
             }
+        }
+    }
+}
+
+/// The list's buttons at the bottom of the screen: `leading` at its left, as one group,
+/// and `trailing` at its right. iOS 26 draws each as its own glass, a flexible space
+/// between them; iOS 18 draws one toolbar.
+private struct ListBar<Leading: View, Trailing: View>: ViewModifier {
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.toolbar {
+                ToolbarItemGroup(placement: .bottomBar) { leading }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { trailing }
+            }
+        } else {
+            content.toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    leading
+                    Spacer()
+                    trailing
+                }
+            }
+        }
+    }
+}
+
+/// The title's subtitle on iOS 26: the loom on screen while the phone has several.
+private struct Subtitle: ViewModifier {
+    var text: String?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), let text {
+            content.navigationSubtitle(text)
+        } else {
+            content
+        }
+    }
+}
+
+/// The loom on screen as its yarn, beside Settings while the phone has several: a tap
+/// lists them, each with who's signed in and where, the one on screen ticked and a dot
+/// on one where something new waits, then Add a loom… and Rename (LOO-811).
+struct LoomMenu: View {
+    let looms: Looms
+    @Binding var renaming: String?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let here = looms.current
+        Menu {
+            // Toggles, which a menu ticks as a picker would, and which keep their second line.
+            Section {
+                ForEach(looms.listed, id: \.dir) { s in
+                    Toggle(isOn: Binding(get: { s.dir == looms.here }, set: { _ in looms.show(s.dir) })) {
+                        // A menu's item takes two words and a picture as its title, subtitle and icon.
+                        Text(looms.name(s))
+                        Text(looms.line(s))
+                        Image(uiImage: Yarn.image(s.model.server ?? "", state: LoomMenu.state(s), dot: s.dir != looms.here && looms.waiting(s), dark: scheme == .dark))
+                    }
+                }
+            }
+            Button("Add a loom…", systemImage: "plus") { looms.startAdding() }
+            Button("Rename \u{201c}\(looms.name(here))\u{201d}…", systemImage: "pencil") {
+                renaming = looms.name(here)
+            }
+        } label: {
+            // A picture, which a toolbar draws as the button, where it would draw a view's
+            // label as words.
+            Image(uiImage: Yarn.image(here.model.server ?? "", state: LoomMenu.state(here), dot: false, dark: scheme == .dark))
+        }
+        .accessibilityLabel("Looms")
+        .accessibilityValue(looms.name(here))
+    }
+
+    /// How a loom's yarn shows how it is: wound while it's connected or connecting, grey
+    /// while it can't be reached, and an empty ring signed out.
+    static func state(_ s: Session) -> Yarn.State {
+        switch s.model.conn {
+        case .signedOut: .empty
+        case .offline, .updateNeeded: .loose
+        default: .wound
         }
     }
 }

@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS resets (
     expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS push_tokens (
     device TEXT PRIMARY KEY REFERENCES devices(id), user TEXT NOT NULL REFERENCES users(id),
-    token TEXT NOT NULL, env TEXT NOT NULL, at INTEGER NOT NULL);
+    token TEXT NOT NULL, env TEXT NOT NULL, at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS plugins (
     user TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL, json TEXT NOT NULL,
     files TEXT NOT NULL, PRIMARY KEY (user, id));
@@ -639,6 +639,13 @@ impl Store {
             if text(r[1].copy()) == "site" { sited = true }
         }
         if not sited { try s.db.execute_script(String("ALTER TABLE memories ADD COLUMN site TEXT NOT NULL DEFAULT '';")) }
+        // Phones registered before a phone could name the loom get the column, empty
+        // for none.
+        var labelled = false
+        for r in try s.db.query(String("PRAGMA table_info(push_tokens)")) {
+            if text(r[1].copy()) == "label" { labelled = true }
+        }
+        if not labelled { try s.db.execute_script(String("ALTER TABLE push_tokens ADD COLUMN label TEXT NOT NULL DEFAULT '';")) }
         // ACP sessions from before a session kept its tools get the column,
         // empty for not known.
         // And from before it kept what loom has told it, the column, empty for
@@ -1400,8 +1407,10 @@ impl Store {
     // Keeps device `device`'s APNs token, `env` production or development,
     // in place of any it had. A phone that takes push through the relay keeps its
     // sealed token, base64, with `env` `relay:` and its X25519 key, base64.
-    pub fn set_push_token(self, user: String, device: String, token: String, env: String, time: i64) ! Error {
-        _ = try self.db.execute(String("INSERT INTO push_tokens (device, user, token, env, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (device) DO UPDATE SET token = excluded.token, env = excluded.env, at = excluded.at WHERE push_tokens.user = excluded.user"), [t(device), t(user), t(token), t(env), Value.Int(time)])
+    // `label` is what the phone calls this loom while it has several, which each
+    // notification to it names first; "" for none.
+    pub fn set_push_token(self, user: String, device: String, token: String, env: String, label: String, time: i64) ! Error {
+        _ = try self.db.execute(String("INSERT INTO push_tokens (device, user, token, env, at, label) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (device) DO UPDATE SET token = excluded.token, env = excluded.env, at = excluded.at, label = excluded.label WHERE push_tokens.user = excluded.user"), [t(device), t(user), t(token), t(env), Value.Int(time), t(label)])
     }
 
     pub fn delete_push_token(self, device: String) ! Error {
@@ -1415,10 +1424,10 @@ impl Store {
     }
 
     // `user`'s devices that take push: each one's id, token and env.
-    pub fn push_tokens(self, user: String) -> List<(String, String, String)> ! Error {
-        var out = List<(String, String, String)>()
-        for r in try self.db.query(String("SELECT device, token, env FROM push_tokens WHERE user = ? ORDER BY at"), [t(user)]) {
-            out.push((text(r[0].copy()), text(r[1].copy()), text(r[2].copy())))
+    pub fn push_tokens(self, user: String) -> List<(String, String, String, String)> ! Error {
+        var out = List<(String, String, String, String)>()
+        for r in try self.db.query(String("SELECT device, token, env, label FROM push_tokens WHERE user = ? ORDER BY at"), [t(user)]) {
+            out.push((text(r[0].copy()), text(r[1].copy()), text(r[2].copy()), text(r[3].copy())))
         }
         return out
     }

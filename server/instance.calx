@@ -9397,19 +9397,23 @@ impl Instance {
         let config = try i.store.apns() ?? Json.Null
         let relay_url = try i.store.meta("relay_url") ?? String()
         var phones = List<push.Phone>()
-        for (device, token, env) in try i.store.push_tokens(user.copy()) {
+        for (device, token, env, label) in try i.store.push_tokens(user.copy()) {
             if i.connected(device.copy()) { continue }
             let box = if env.starts_with("relay:") { env[6..].copy() } else { String() }
             if box.len() > 0 and relay_url.len() == 0 { continue }
             if box.len() == 0 and config == Json.Null { continue }
             let (kept, tz) = try i.store.device_sounds(device.copy())
             let sound = sounds.for_push(kept, cue.copy(), muted, now(), if tz.len() > 0 { tz } else { String("UTC") })
-            phones.push(push.Phone { user: user.copy(), device: device.copy(), token: token.copy(), env: env.copy(), box: box, sound: sound })
+            phones.push(push.Phone { user: user.copy(), device: device.copy(), token: token.copy(), env: env.copy(), box: box, sound: sound, label: label.copy() })
         }
         if phones.len() == 0 { return }
+        // Which instance it's from, as loom://chat links name it, so a phone signed in
+        // to several opens the one it came from.
+        let opens = merge(at(body.copy(), "loom"), Obj.new().s("instance", try i.chat_print()).done())
+        let sent = merge(body, Obj.new().j("loom", opens).done())
         let relay = if relay_url.len() > 0 { Obj.new().s("url", relay_url).s("seed", try i.store.meta("key") ?? String()).done() } else { Json.Null }
         var to = i.push_to.copy()
-        to.send(push.Job { config: config, relay: relay, body: body, collapse: collapse, to: phones })
+        to.send(push.Job { config: config, relay: relay, body: sent, collapse: collapse, to: phones })
     }
 
     // An entry in the activity log. A failure to write one is said, not
@@ -27223,7 +27227,7 @@ impl Instance {
         if since < 0 { since = 0 }
         // The instance's own version, and to an owner or admin, an update under way.
         try i.store.touch_device(device.id.copy(), now())
-        var welcome = Obj.new().s("t", String("welcome")).i("version", i64(version)).s("loom", i.version.copy()).s("user", user.copy()).s("device", device.id.copy()).i("seq", last).b("reset", reset).s("key", try i.public_key()).maybe("relay", try i.relay_key()).b("has_password", try i.store.has_password(user.copy()))
+        var welcome = Obj.new().s("t", String("welcome")).i("version", i64(version)).s("loom", i.version.copy()).s("user", user.copy()).maybe("username", try i.store.username(user.copy())).s("device", device.id.copy()).i("seq", last).b("reset", reset).s("key", try i.public_key()).maybe("relay", try i.relay_key()).b("has_password", try i.store.has_password(user.copy()))
         if i.updating.state.len() > 0 and i.updating.state != "latest" and try i.may_update(user.copy()) { welcome = welcome.j("update", i.update_json()) }
         // And the brains with a newer version, or whose update is under way or failed.
         if try i.may_update(user.copy()) {
@@ -37181,6 +37185,9 @@ impl Instance {
         if name == "push.register" or name == "push.unregister" {
             // A phone hands over its own APNs token, never another device's, and never an agent.
             if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only a device can take push.")) }
+            // What the phone calls this loom while it has several, which each notification to it names first.
+            let label = (str_at(args.copy(), "label") ?? String()).trim().copy()
+            if label.len() > 60 { return Answer.Refused(String("bad_request"), String("label is at most 60 bytes.")) }
             if name == "push.unregister" {
                 try i.store.delete_push_token(device)
                 return Answer.Value(empty)
@@ -37193,14 +37200,14 @@ impl Instance {
                 let opened = bytes.from_base64(sealed.copy()) ?? List<u8>()
                 if opened.len() < 72 or opened.len() > 1024 { return Answer.Refused(String("bad_request"), String("sealed is the APNs token sealed for the relay, in base64.")) }
                 if (bytes.from_base64(box.copy()) ?? List<u8>()).len() != 32 { return Answer.Refused(String("bad_request"), String("box is the phone's X25519 public key, in base64.")) }
-                try i.store.set_push_token(user, device, sealed, "relay:{box}", now())
+                try i.store.set_push_token(user, device, sealed, "relay:{box}", label, now())
                 return Answer.Value(empty)
             }
             let token = str_at(args.copy(), "token") ?? String()
             let env = str_at(args, "env") ?? String("production")
             if token.len() < 64 or token.len() > 200 or bytes.from_hex(token.copy()) == none { return Answer.Refused(String("bad_request"), String("The token is the device's APNs token, in hex.")) }
             if env != "production" and env != "development" { return Answer.Refused(String("bad_request"), String("env is production or development.")) }
-            try i.store.set_push_token(user, device, token, env, now())
+            try i.store.set_push_token(user, device, token, env, label, now())
             return Answer.Value(empty)
         }
         if name == "profile.get" {

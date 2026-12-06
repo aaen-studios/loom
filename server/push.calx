@@ -40,6 +40,7 @@ pub struct Phone {
     pub env: String    // production or development
     pub box: String    // for a phone that takes push through the relay: its X25519 key, base64, which each notification is sealed for; "" for one that doesn't
     pub sound: String    // its `aps.sound`, as its sound prefs have it (shared/sounds.calx): a bundled file, `default`, or "" for none
+    pub label: String    // what the phone calls this loom while it has several, which its notifications name first; "" for none
 }
 
 // A phone APNs says doesn't take push with this token any more.
@@ -70,7 +71,7 @@ impl Task for Worker {
 impl Worker {
     fn send(w: mut Worker, job: Job) {
         for phone in job.to {
-            let body = with_sound(job.body.copy(), phone.sound.copy())
+            let body = with_label(with_sound(job.body.copy(), phone.sound.copy()), phone.label.copy())
             let sent = if phone.box.len() > 0 { relayed(job.relay.copy(), body.copy(), job.collapse.copy(), phone.token.copy(), phone.box.copy()) } else if job.config == Json.Null { Sent.Failed(String("there's no APNs key")) } else { w.send_one(job.config.copy(), body, job.collapse.copy(), phone.token.copy(), phone.env.copy(), true) }
             match sent {
                 Sent.Ok => {},
@@ -227,6 +228,20 @@ pub fn with_sound(body: Json, sound: String) -> Json {
     return obj.merge(body, Obj.new().j("aps", given).done())
 }
 
+// `body` as a phone with several looms gets it: the loom it calls this one by, `label`,
+// before the alert's title, "work · Ops", and the lock screen's group kept apart from
+// another loom's conversation of the same id. As it was for "".
+pub fn with_label(body: own Json, label: String) -> Json {
+    if label.len() == 0 { return body }
+    let aps = obj.at(body.copy(), "aps")
+    let alert = obj.at(aps.copy(), "alert")
+    let title = str_at(alert.copy(), "title") ?? String()
+    let named = if title.len() > 0 { "{label} · {title}" } else { label.copy() }
+    var given = obj.merge(aps.copy(), Obj.new().j("alert", obj.merge(alert, Obj.new().s("title", named).done())).done())
+    if let thread = str_at(aps, "thread-id") { given = obj.merge(given, Obj.new().s("thread-id", "{label}/{thread}").done()) }
+    return obj.merge(body, Obj.new().j("aps", given).done())
+}
+
 // A notification's payload: the alert, grouped by `thread` on the lock
 // screen, with Allow and Deny when `category` is "approval", and what the app
 // needs to open it as `loom`.
@@ -278,4 +293,13 @@ fn each_phone_gets_its_own_sound() {
     let box = X25519Key.generate()
     let outer = sealed_payload(with_sound(p, String("loom-waiting.wav")), box.public_key().bytes())!
     assert(str_at(obj.at(outer, "aps"), "sound") == some(String("loom-waiting.wav")))
+}
+
+@test
+fn a_phone_with_several_looms_gets_this_ones_name_first() {
+    let p = payload(String("Ops"), String(), String("Deployed."), String("c_1"), String(), Obj.new().done())
+    let named = with_label(p.copy(), String("work"))
+    assert(str_at(obj.at(obj.at(named.copy(), "aps"), "alert"), "title") == some(String("work · Ops")))
+    assert(str_at(obj.at(named, "aps"), "thread-id") == some(String("work/c_1")))
+    assert("{with_label(p.copy(), String())}" == "{p}")
 }

@@ -121,7 +121,8 @@ fn sending(i: Instance, seen: mut Receiver<String>) ! Error {
     let (_, login) = try post_json(i.base.copy(), "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", device("iPhone")).done())
     let (_, old_login) = try post_json(i.base.copy(), "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", device("Old iPhone")).done())
     var old = try Session.connect(i.base.copy(), str_at(old_login, "token") ?? String(), 0)
-    _ = try old.cmd("q_1", "push.register", Obj.new().s("token", String(GONE)).done())
+    // A phone with several looms names this one, and its notifications say it first.
+    _ = try old.cmd("q_1", "push.register", Obj.new().s("token", String(GONE)).s("label", String("work")).done())
     old.close()
     let phone_token = str_at(login, "token") ?? String()
     var phone = try Session.connect(i.base.copy(), phone_token.copy(), 0)
@@ -138,8 +139,11 @@ fn sending(i: Instance, seen: mut Receiver<String>) ! Error {
     let first = try pushed(mut seen)
     let second = try pushed(mut seen)
     let (reply, gone) = if (str_at(first.copy(), "path") ?? String()).ends_with(TOKEN) { (first, second) } else { (second, first) }
-    try check(str_at(reply.copy(), "path") == some("/3/device/{TOKEN}") and (str_at(gone, "path") ?? String()).ends_with(GONE), "a reply comes to each phone when the person is on none of their devices")
+    try check(str_at(reply.copy(), "path") == some("/3/device/{TOKEN}") and (str_at(gone.copy(), "path") ?? String()).ends_with(GONE), "a reply comes to each phone when the person is on none of their devices")
     try check(alert(reply.copy(), "title") == "Main" and alert(reply.copy(), "body") == "All done." and loom_at(reply.copy(), "kind") == "reply" and loom_at(reply.copy(), "conversation") == conversation and str_at(at(at(reply.copy(), "body"), "aps"), "thread-id") == some(conversation.copy()), "with the agent's name and its words, and which conversation it's in")
+    let instance = loom_at(reply.copy(), "instance")
+    try check(instance.len() == 16 and instance == loom_at(gone.copy(), "instance"), "and which instance it's from, as loom://chat links name it, for a phone signed in to several")
+    try check(alert(gone.copy(), "title") == "work · Main" and str_at(at(at(gone.copy(), "body"), "aps"), "thread-id") == some("work/{conversation}"), "and a phone that names the loom gets its name first, grouped apart from another loom's")
     try check(str_at(reply.copy(), "topic") == some(String("no.aaenz.loom")) and str_at(reply.copy(), "type") == some(String("alert")) and signed_by(str_at(reply, "auth") ?? String(), key), "as an alert for the app, with a provider token signed with the key")
     try check(str_at(at(at(reply.copy(), "body"), "aps"), "sound") == some(String("loom-reply.wav")), "it sounds with loom's Reply arrived, for a phone that never said its sound prefs")
 
