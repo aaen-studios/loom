@@ -628,6 +628,12 @@ struct ChatView: View {
                 } else if let card = m.memberBackup {
                     // A group chat member on its backup program: its card, to move it back.
                     MemberBackupRow(card: card)
+                } else if let line = m.chatLine {
+                    // Someone else's ask from a chat app: one thin note across the chat (LOO-709).
+                    ChatAskLine(line: line)
+                } else if m.theirs != nil {
+                    // Their message, in the thread their ask went in.
+                    TheirMessage(message: m)
                 } else if m.isPerson {
                     PersonMessage(message: m, agent: agent, tint: tint, joined: row.joined)
                 } else {
@@ -1275,6 +1281,10 @@ struct PersonMessage: View {
             if waiting {
                 Text("Waiting to send").font(Fonts.caption).foregroundStyle(P.ink3)
             }
+            // Asked from a chat app: where (LOO-709).
+            if pin == nil, let via = message.via {
+                ViaLine(words: "in \(via.place)", via: via)
+            }
             // The T3 threads it names, each a card.
             if pin == nil {
                 ThreadCards(message: message)
@@ -1384,6 +1394,10 @@ struct Reply: View {
             // The T3 threads it started or names, each a card.
             if pin == nil {
                 ThreadCards(message: message)
+            }
+            // A reply posted back to a chat app: where it went (LOO-709).
+            if pin == nil, let to = message.sentTo {
+                ViaLine(words: "Sent to \(to.place)", via: to)
             }
             // An answer to another agent's message: it went back to that agent.
             if pin == nil, let asker = model.sentBack(message) {

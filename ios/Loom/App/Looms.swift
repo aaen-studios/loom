@@ -255,6 +255,16 @@ final class Looms {
     /// opens Add a loom with it. Everything else is the loom on screen's.
     func opened(_ url: URL) {
         let text = url.absoluteString
+        // A chat a link names (LOO-708): on the loom whose instance it names, brought on screen.
+        if let (conversation, instance) = chatLink(text) {
+            guard let s = sessions.first(where: { $0.model.instance == instance }) else {
+                current.model.notice = "That chat is in a loom this phone isn't signed in to."
+                return
+            }
+            if s.dir != here { show(s.dir) }
+            s.model.openChat(conversation)
+            return
+        }
         if text.hasPrefix("loom://add?") || text.hasPrefix("loom://link?"), current.model.conn != .signedOut {
             startAdding(link: text)
             return
