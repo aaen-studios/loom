@@ -3670,6 +3670,13 @@ final class Model {
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
+        // And each page itself, which the chat shows live over its picture (LOO-99).
+        for f in Dictionary(pages.map { ($0.file, $0) }, uniquingKeysWith: { a, _ in a }).values {
+            if files[f.file] != nil || getting.values.contains(where: { $0.key == f.file }) { continue }
+            let id = id("app.get")
+            getting[id] = (f.file, false)
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(f.file), "name": JSON(f.name.isEmpty ? "page.html" : f.name)])
+        }
         // The pictures views show, whole, and the app open on its own; a sound's or a
         // video's file by its own name, so its player knows its kind.
         let viewBlocks = shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)

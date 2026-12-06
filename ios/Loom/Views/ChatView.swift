@@ -2028,6 +2028,16 @@ struct PagePictureView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+        // The page itself, live over its picture once it's on the phone (LOO-99).
+        .overlay(alignment: .topLeading) {
+            if let page = session.model.files[file.file] {
+                GeometryReader { box in
+                    LivePage(path: page, zoom: min(1, box.size.width / CGFloat(picture.width)))
+                }
+                .aspectRatio(CGFloat(picture.width) / CGFloat(picture.height), contentMode: .fit)
+                .frame(maxWidth: CGFloat(picture.width), alignment: .leading)
+            }
+        }
         .accessibilityLabel("Page, \(file.name)")
         .task(id: path) {
             guard let path, Pictures.kept(path) == nil else { return }
