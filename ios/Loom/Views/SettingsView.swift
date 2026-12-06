@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("loom.username") private var username = ""
     @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
     @AppStorage(Prefs.vibrant) private var vibrant = false
+    @AppStorage(Prefs.thoughts) private var thoughts = Prefs.thoughtsHidden
     @AppStorage(Prefs.showContext) private var showContext = false
     @State private var notifications: UNAuthorizationStatus = .notDetermined
     @State private var confirmSignOut = false
@@ -160,6 +161,14 @@ struct SettingsView: View {
                         Toggle(isOn: $vibrant) {
                             Text("Vibrant bubbles").font(Fonts.body).foregroundStyle(P.ink)
                         }
+                        Picker(selection: $thoughts) {
+                            Text("Hidden").tag(Prefs.thoughtsHidden)
+                            Text("Folded").tag(Prefs.thoughtsFolded)
+                            Text("Open").tag(Prefs.thoughtsOpen)
+                        } label: {
+                            Text("Thoughts").font(Fonts.body).foregroundStyle(P.ink)
+                        }
+                        .tint(P.ink3)
                         Toggle(isOn: $showContext) {
                             Text("Show context").font(Fonts.body).foregroundStyle(P.ink)
                         }

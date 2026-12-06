@@ -25,6 +25,9 @@ struct MarkdownView: View {
     /// The colour of a list's items inside an item, each after a hollow dot, when they're
     /// quieter than the rest, as in What's new.
     var quiet: Color?
+    /// Whether it takes the column's whole width, or only as much as its words need, as
+    /// a bubble does, which hugs them.
+    var fill = true
 
     var body: some View {
         // A message of only one to three emoji shows them big (docs/chat.md, "Emoji").
@@ -47,7 +50,8 @@ struct MarkdownView: View {
                 PartView(part: parts[i], font: font, ink: ink, links: links, side: emojiSide, strongInk: strongInk, quiet: quiet).equatable()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Wide words take the column, a bubble's too (docs/chat.md, "Long messages and tables").
+        .frame(maxWidth: fill || parts.contains(where: \.wide) ? .infinity : nil, alignment: .leading)
     }
 
     enum Part: Equatable {
@@ -59,6 +63,14 @@ struct MarkdownView: View {
         case table(MarkdownTable)
         case raw(String)
         case rule
+
+        /// A table or a code block, which takes the column rather than hugging the words.
+        var wide: Bool {
+            switch self {
+            case .code, .table, .raw: true
+            default: false
+            }
+        }
     }
 
     /// A task list item's marks (`- [ ]`, `- [x]`), drawn as boxes.
@@ -530,7 +542,8 @@ extension MarkdownView {
 }
 
 extension MarkdownView {
-    init(_ text: String, keepBreaks: Bool = false, font: Font = Fonts.reply, ink: Color = P.ink, live: Bool = false, links: Inline = Inline(), emojiSide: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false, quiet: Color? = nil) {
+    init(_ text: String, keepBreaks: Bool = false, font: Font = Fonts.reply, ink: Color = P.ink, live: Bool = false, links: Inline = Inline(), emojiSide: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false, quiet: Color? = nil, fill: Bool = true) {
+        self.fill = fill
         self.emojiSide = emojiSide
         self.strongInk = strongInk
         self.quiet = quiet
