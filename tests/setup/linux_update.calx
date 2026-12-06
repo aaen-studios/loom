@@ -212,7 +212,7 @@ struct Session {
 /// on the test's compositor and no session bus, so no tray. What it says, and what the
 /// looms an update starts say, goes in `log`.
 fn start(s: Session, program: String, data: String, log: String) ! Error {
-    _ = try Command.new(String("sh")).args([String(#"exec "$0" --background 2>>"$1""#), program.copy(), log.copy()]).env(String("LOOM_DATA"), data.copy()).env(String("HOME"), s.home.copy()).env_remove(String("XDG_DATA_HOME")).env_remove(String("DISPLAY")).env_remove(String("DBUS_SESSION_BUS_ADDRESS")).env(String("WAYLAND_DISPLAY"), s.socket.copy()).env(String("XDG_RUNTIME_DIR"), s.run.copy()).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).env(String("LOOM_UPDATE"), "{s.base}/manifest.json").env(String("LOOM_UPDATE_KEY"), s.public.copy()).stdout(Stdio.Null).spawn()
+    _ = try Command.new(String("sh")).args([String("-c"), String(#"exec "$0" --background 2>>"$1""#), program.copy(), log.copy()]).env(String("LOOM_DATA"), data.copy()).env(String("HOME"), s.home.copy()).env_remove(String("XDG_DATA_HOME")).env_remove(String("DISPLAY")).env_remove(String("DBUS_SESSION_BUS_ADDRESS")).env(String("WAYLAND_DISPLAY"), s.socket.copy()).env(String("XDG_RUNTIME_DIR"), s.run.copy()).env(String("APPIMAGE_EXTRACT_AND_RUN"), String("1")).env(String("LOOM_UPDATE"), "{s.base}/manifest.json").env(String("LOOM_UPDATE_KEY"), s.public.copy()).stdout(Stdio.Null).spawn()
 }
 
 /// A loom's data folder, with updates put in on their own.
