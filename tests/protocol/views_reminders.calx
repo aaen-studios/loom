@@ -20,6 +20,8 @@ module tests.protocol.views_reminders
 // script is skipped, and it says so.
 //
 //     calx tests/protocol/views_reminders.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

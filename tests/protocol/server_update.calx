@@ -16,6 +16,8 @@ module tests.protocol.server_update
 // program on the same port, as one run by hand does.
 //
 //     calx tests/protocol/server_update.calx
+//
+// ci-area: updates
 import std.bytes
 import std.crypto.{Ed25519Key}
 import std.env

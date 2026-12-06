@@ -17,6 +17,8 @@ module tests.protocol.shop_publish
 // Cancel on a card waiting for its link makes it ask again.
 //
 //     calx tests/protocol/shop_publish.calx
+//
+// ci-area: weft
 import std.fs
 import std.http
 import std.http.{Header, Response, get, post}

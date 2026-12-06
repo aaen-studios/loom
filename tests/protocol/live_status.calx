@@ -12,6 +12,8 @@ module tests.protocol.live_status
 // stops there.
 //
 //     calx tests/protocol/live_status.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.{Header, get}
 import std.json.{Json, parse}

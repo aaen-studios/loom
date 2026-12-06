@@ -16,6 +16,8 @@ module tests.protocol.apps
 // it says so.
 //
 //     calx tests/protocol/apps.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

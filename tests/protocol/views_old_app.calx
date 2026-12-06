@@ -8,6 +8,8 @@ module tests.protocol.views_old_app
 // it says so.
 //
 //     calx tests/protocol/views_old_app.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

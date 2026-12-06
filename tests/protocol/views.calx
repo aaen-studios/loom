@@ -8,6 +8,8 @@ module tests.protocol.views
 // there's a browser.
 //
 //     calx tests/protocol/views.calx
+//
+// ci-area: weft
 import std.bytes
 import std.fs
 import std.http.server.{Response, Server}

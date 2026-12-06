@@ -20,6 +20,8 @@ module tests.protocol.views_logic
 // it says so.
 //
 //     calx tests/protocol/views_logic.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.server.{Response, Server}
 import std.image.{Color, Image, Kind}

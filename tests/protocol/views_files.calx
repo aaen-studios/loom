@@ -20,6 +20,8 @@ module tests.protocol.views_files
 // to fetch it, it's skipped, and it says so.
 //
 //     calx tests/protocol/views_files.calx
+//
+// ci-area: weft
 import std.fs
 import std.image.{Color, Image, Kind}
 import std.json.{Json}

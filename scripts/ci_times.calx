@@ -4,9 +4,12 @@
 //
 //     calx scripts/ci_times.calx          the last 30 runs
 //     calx scripts/ci_times.calx 100      the last 100
+//     calx scripts/ci_times.calx --tests  writes tests/protocol/times.txt from the
+//                                          last 3 green pushes to main (--tests N: N)
 //
 // It reads them with gh, which has to be signed in.
 import std.env.{args}
+import std.fs
 import std.json.{Json, parse}
 import std.process.{Command}
 
@@ -56,8 +59,60 @@ fn add(m: mut Map<String, List<i64>>, key: String, x: i64) {
     }
 }
 
+/// The name and seconds of a protocol test's line in the calx job's log, such as
+/// "✓ tests/protocol/views.calx  92.7 s", rounded up; none for any other line.
+fn test_time(line: String) -> (String, u64)? {
+    let at = line.find("tests/protocol/") else return none
+    let rest = line[at + 15..].copy()
+    let end = rest.find(".calx  ") else return none
+    let after = rest[end + 7..].copy()
+    let unit = after.find(" s") else return none
+    let secs = f64.parse(after[..unit].copy()) else return none
+    return some((rest[..end].copy(), u64.wrap(i64.saturate(secs.ceil()))))
+}
+
+/// Writes tests/protocol/times.txt: each protocol test's seconds in the calx job of the
+/// newest green pushes to main, the slowest of them, which scripts/check.calx splits its
+/// shards by and starts the slowest first with.
+fn write_test_times(runs: String) ! Error {
+    let listed = try Command.new(String("gh")).args([String("run"), String("list"), String("--workflow"), String("ci"), String("--branch"), String("main"), String("--event"), String("push"), String("--status"), String("success"), String("--limit"), runs.copy(), String("--json"), String("databaseId")]).read()
+    var most = Map<String, u64>()
+    var read: usize = 0
+    if let Json.Array(all) = try parse(listed) {
+        for run in all {
+            let id = "{(run.get(String("databaseId")) ?? Json.Null).as_i64() ?? 0}"
+            let seen = try Command.new(String("gh")).args([String("run"), String("view"), id, String("--json"), String("jobs")]).read()
+            let Json.Array(jobs) = (try parse(seen)).get(String("jobs")) ?? Json.Null else continue
+            for job in jobs {
+                if not text(job, "name").starts_with("calx (ubuntu") { continue }
+                let job_id = "{(job.get(String("databaseId")) ?? Json.Null).as_i64() ?? 0}"
+                let log = try Command.new(String("gh")).args([String("run"), String("view"), String("--job"), job_id, String("--log")]).read()
+                for line in log.lines() {
+                    let (name, secs) = test_time(line) else continue
+                    if secs > (most.get(name.copy()) ?? 0) { most.insert(name, secs) }
+                }
+                read += 1
+            }
+        }
+    }
+    if most.len() == 0 { fail "no protocol test's time in the calx jobs of the last {read} green pushes to main" }
+    var names = List<String>()
+    for (name, _) in most { names.push(name.copy()) }
+    names.sort()
+    var out = String("# Each protocol test's seconds in CI's calx job, the slowest of main's last green\n# pushes, which scripts/check.calx splits its shards by. Written by\n# `calx scripts/ci_times.calx --tests`; a test not here counts as 10.\n")
+    for name in names {
+        out = "{out}{name} {most.get(name.copy()) ?? 0}\n"
+    }
+    try fs.write_text(String("tests/protocol/times.txt"), out)
+    println("wrote tests/protocol/times.txt: {names.len()} tests, from {read} calx jobs")
+}
+
 fn main() ! Error {
     let a = args()
+    if a.len() > 0 and a[0] == "--tests" {
+        try write_test_times(if a.len() > 1 { a[1].copy() } else { String("3") })
+        return
+    }
     let limit = if a.len() > 0 { a[0].copy() } else { String("30") }
     let listed = try Command.new(String("gh")).args([String("run"), String("list"), String("--workflow"), String("ci"), String("--limit"), limit, String("--json"), String("databaseId,status,event,createdAt,updatedAt")]).read()
     var runs = Map<String, List<i64>>()

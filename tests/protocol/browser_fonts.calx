@@ -7,6 +7,8 @@ module tests.protocol.browser_fonts
 // more. Elsewhere, or without Chrome or Chromium, it says it was skipped.
 //
 //     calx tests/protocol/browser_fonts.calx
+//
+// ci-area: browser
 import std.env
 import std.fs
 import std.process.{Command, exit}

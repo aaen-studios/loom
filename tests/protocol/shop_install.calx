@@ -12,6 +12,8 @@ module tests.protocol.shop_install
 // takes down is turned off where it's installed, and its views say so.
 //
 //     calx tests/protocol/shop_install.calx
+//
+// ci-area: weft
 import std.crypto.{Ed25519Key}
 import std.fs
 import std.http.{Header, post}

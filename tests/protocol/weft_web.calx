@@ -20,6 +20,8 @@ module tests.protocol.weft_web
 // one it's skipped, and says so.
 //
 //     calx tests/protocol/weft_web.calx
+//
+// ci-area: weft
 import std.env
 import std.fs
 import std.http.{fetch}

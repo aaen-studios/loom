@@ -12,6 +12,8 @@ module tests.protocol.views_export
 // in server/exports.calx.
 //
 //     calx tests/protocol/views_export.calx
+//
+// ci-area: weft
 import std.fs
 import std.image.{Image}
 import std.json.{Json}

@@ -6,6 +6,8 @@ module tests.protocol.pages
 // browser can take them. html_preview, which needs one, is in browser.calx.
 //
 //     calx tests/protocol/pages.calx
+//
+// ci-area: browser
 import std.fs
 import std.image.{Color, Image}
 import std.json.{Json}

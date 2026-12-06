@@ -9,6 +9,8 @@ module tests.protocol.views_live
 // the view in its agent's chat with update_view.
 //
 //     calx tests/protocol/views_live.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}
