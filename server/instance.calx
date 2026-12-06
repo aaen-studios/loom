@@ -27473,15 +27473,18 @@ impl Instance {
             // the moment the turn has, as the lead's next turn, told which worker has
             // the turn that moved: whether the message is about that work is the
             // lead's to judge, and it passes it on with tell_worker if it is. A turn
-            // that can't move stops for it, as in Steer (hands_due).
+            // that can't move stops for it, as in Steer (hands_due). Anywhere but the
+            // lead's chat (a thread, a branch, a task) there's no lead to hand a turn
+            // to, so it steers, as Steer does: it still never waits.
             var reading = String()
             if busy == "background" and not compacting {
                 if let notes = i.inbox_runs.remove(running.copy()) { reading = notes }
             }
             let quiet = reading.len() > 0
             if quiet { try i.back_to_inbox(user.copy(), conversation_id.copy(), reading) }
-            let handing = busy == "background" and not compacting and not looking and not quiet and i.worker_role(user.copy(), str_at(conversation.copy(), "agent") ?? String(), conversation_id.copy()) == "lead"
-            let steer = looking or quiet or handing or (not compacting and busy == "steer")
+            let leads = busy == "background" and i.worker_role(user.copy(), str_at(conversation.copy(), "agent") ?? String(), conversation_id.copy()) == "lead"
+            let handing = leads and not compacting and not looking and not quiet
+            let steer = looking or quiet or handing or (not compacting and (busy == "steer" or (busy == "background" and not leads)))
             var queued = Obj.new().s("id", message_id.copy()).s("text", text).j("files", Json.Array(sent_files)).s("from", device.copy()).i("at", now())
             if form != Json.Null { queued = queued.j("form", form.copy()) }
             if answer != Json.Null { queued = queued.j("answer", answer.copy()) }
@@ -28289,13 +28292,16 @@ impl Instance {
     // Starts `w` in its group chat, unless its member is still answering there:
     // then it waits for that turn to end, or, where the member's `busy` (or the
     // person's default) says steer and `steer` lets it, that turn stops for it.
+    // Background steers too: a group chat has no lead to hand the turn to, and a
+    // member that works in the background never keeps its person waiting.
     // A member looking back over its part of the chat stops for it either way.
     fn room_start(i: mut Instance, w: RoomWait, steer: bool) ! Error {
         if let busy = i.member_run(w.user.copy(), w.conversation.copy(), w.agent.copy()) {
             let compacting = i.compacting.contains(busy.copy())
             let looking = i.looking_back.contains(busy.copy()) and not compacting
             let agent = try i.store.agent(w.user.copy(), w.agent.copy()) ?? Json.Null
-            let steers = looking or (steer and not compacting and defaults.busy_of(agent, try i.store.defaults(w.user.copy())) == "steer")
+            let mode = defaults.busy_of(agent, try i.store.defaults(w.user.copy()))
+            let steers = looking or (steer and not compacting and (mode == "steer" or mode == "background"))
             var waiting = w.copy()
             if steers and not looking {
                 let stopped = String("[loom: Your person stopped you to say this. Carry on from where you were, with it in mind.]")
@@ -28923,7 +28929,10 @@ impl Instance {
     // One that can't move (not a turn answering the person, or no room for another
     // worker) stops for the message instead, as Steer stops a turn, and that
     // message's turn is told so. A compaction the person asked for, and a turn
-    // whose message moves to a fresh session, end by themselves first.
+    // whose message moves to a fresh session, end by themselves first. For a
+    // message said in live mode a turn moves, or stops, only once no tool call of
+    // its is running, as a live steer waits (docs/voice.md, "Live mode"), so
+    // talking over the lead never cuts a command or a file's writing short.
     fn hands_due(i: mut Instance) ! Error {
         var k: usize = 0
         while k < i.hand_now.len() {
@@ -28931,25 +28940,39 @@ impl Instance {
             var user = String()
             var agent = String()
             var conversation = String()
+            var prompted: i64 = 0
             var movable = false
             if let r = i.runs.find(id.copy()) {
-                if r.prompted == 0 and not i.handed.contains(id.copy()) and not i.compacting.contains(id.copy()) and not i.topic_moves.contains(id.copy()) {
-                    k += 1
-                    continue
-                }
                 user = r.user.copy()
                 agent = r.agent.copy()
                 conversation = r.conversation.copy()
+                prompted = r.prompted
                 movable = r.starter == "person" and r.answering.len() > 0 and r.seat == r.conversation and not i.quiet_turns.contains(id.copy()) and not i.looking_back.contains(id.copy())
             }
+            let ends_alone = i.handed.contains(id.copy()) or i.compacting.contains(id.copy()) or i.topic_moves.contains(id.copy())
+            if conversation.len() > 0 and not ends_alone {
+                if prompted == 0 or (i.calls_running(id.copy()) and try i.live_waiting(user.copy(), conversation.copy())) {
+                    k += 1
+                    continue
+                }
+            }
             _ = i.hand_now.remove(k)
-            if conversation.len() == 0 or i.handed.contains(id.copy()) or i.compacting.contains(id.copy()) or i.topic_moves.contains(id.copy()) { continue }
+            if conversation.len() == 0 or ends_alone { continue }
             if movable and i.worker_role(user.copy(), agent, conversation.copy()) == "lead" {
                 if try i.hand_on(id.copy(), true) { continue }
             }
             try i.unquiet_first(user, conversation)
             try i.stop_run(id)
         }
+    }
+
+    // Whether a message said in live mode waits in a conversation's queue to go
+    // at once (steered).
+    fn live_waiting(i: Instance, user: String, conversation: String) -> bool ! Error {
+        for q in try i.store.queued(user, conversation) {
+            if bool_at(q.copy(), "steered") == some(true) and bool_at(q, "live") == some(true) { return true }
+        }
+        return false
     }
 
     // The first message waiting in a conversation's queue is told its agent was

@@ -9,7 +9,8 @@ module tests.protocol.background
 // answers never waits: the lead's turn moves to a worker at once and the message
 // goes as its next turn, which passes it on to that worker when it's about that
 // work; a turn waiting on the person's yes moves too, and one that can't move
-// stops for it. Steer and Queue go on as they were.
+// stops for it; one said in live mode waits for the call the lead is in the
+// middle of; anywhere but the lead's chat it steers. Steer and Queue go on as they were.
 //
 //     calx tests/protocol/background.calx
 import std.json.{Json}
@@ -22,6 +23,8 @@ import tests.kit.{Instance, check}
 const SOCKS: str = #"/mcp start_worker {"job":"Count the socks","prompt":"/nap 3000\n/mcp report {\"kind\":\"done\",\"text\":\"42 socks, all paired\"}\ncounted"}"#
 // A message about the work its lead's turn moved to a worker: the lead passes it
 // on to that worker, which the fake agent knows from loom's note (MOVED_WORKER).
+// A call that runs as long as /slow says.
+const COMMIT: str = #"/use Bash {"command":"git commit -m wip"}"#
 const THE_GATE: str = #"/mcp tell_worker {"worker":"MOVED_WORKER","text":"/mcp report {\"kind\":\"done\",\"text\":\"and the gate too\"}"}"#
 const PAINTER: str = #"/mcp start_worker {"job":"Paint the fence","prompt":"/mcp report {\"kind\":\"ask\",\"text\":\"Blue or red?\"}\nasked"}"#
 const SHED: str = #"/mcp start_worker {"job":"Tidy the shed","prompt":"/ask Move the rake\ntidied"}"#
@@ -31,7 +34,14 @@ const SPENDER: str = #"/mcp start_worker {"job":"Spend","prompt":"/tokens 20000\
 const MORE: str = #"/mcp start_worker {"job":"More","prompt":"more"}"#
 
 fn send(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
-    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+    return try send_as(mut app, conversation, cid, text, false)
+}
+
+// The same, said in live mode where `live` says so.
+fn send_as(app: mut Session, conversation: String, cid: str, text: String, live: bool) -> Json ! Error {
+    var frame = Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text)
+    if live { frame = frame.b("live", true) }
+    try app.send(frame.done())
     loop {
         let ack = try app.until("ack", "")
         if str_at(ack.copy(), "cid") == some(String(cid)) { return ack }
@@ -109,6 +119,19 @@ fn worker_run(app: mut Session, mark: usize, id: String) -> Json ! Error {
         }
         _ = try app.until("event", "run.started", 60000)
     }
+}
+
+// Whether an agent's reply came in `conversation` since `mark`.
+fn came_reply(app: Session, mark: usize, conversation: String) -> bool {
+    var n = mark
+    while n < app.frames.len() {
+        let f = app.frames[n].copy()
+        n += 1
+        if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m, "conversation") == some(conversation.copy()) { return true }
+    }
+    return false
 }
 
 // Once the run that started in `conversation` since `mark` has said something:
@@ -342,6 +365,35 @@ fn run(i: Instance) ! Error {
     _ = try app.cmd("t_13", "worker.stop_all", Obj.new().s("agent", lead.copy()).done())
     _ = try reply_saying(mut app, mark, chat.copy(), "was stopped by your person")
     _ = try app.cmd("t_14", "agent.update", Obj.new().s("agent", lead.copy()).j("workers", Json.Null).done())
+
+    // --- Said in live mode, it moves the turn only once its call has run to its end ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_25", "/slow 1500\n{COMMIT}\n/nap 60000\nnever")
+    let call = str_at(try app.until("event", "tool.started", 60000), "call") ?? String()
+    let spoken = try send_as(mut app, chat.copy(), "m_26", String("/context"), true)
+    try check(bool_at(spoken, "steered") == some(true), "a message said in live mode goes at once too")
+    let finished = try app.until("event", "tool.finished", 60000)
+    try check(str_at(finished.copy(), "call") == some(call) and str_at(finished, "status") == some(String("done")) and not came_reply(app, mark, chat.copy()), "but the call the lead is in the middle of runs to its end first")
+    let after_call = try reply_in(mut app, mark, chat.copy())
+    try check(moved_on(after_call), "and then its turn moves to a worker")
+    let heard_live = try reply_saying(mut app, mark, chat.copy(), "live voice mode")
+    try check(heard_live.contains("as worker"), "and the message goes, as said in live mode, told where the turn went")
+    mark = app.frames.len()
+    _ = try app.cmd("t_15", "worker.stop_all", Obj.new().s("agent", lead.copy()).done())
+    _ = try reply_saying(mut app, mark, chat.copy(), "was stopped by your person")
+
+    // --- Anywhere but the lead's chat it steers, as there's no lead to hand to ---
+    let made = try app.cmd("t_16", "conversation.create", Obj.new().s("agent", lead.copy()).done())
+    try check(str_at(at(made, "value"), "conversation") != some(chat.copy()), "a fresh chat with the agent leaves the old one a thread beside it")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_27", String("Thinking it over.\n/nap 60000\nnever"))
+    _ = try prompted(mut app, mark, chat.copy())
+    let beside = try send(mut app, chat.copy(), "m_28", String("/context"))
+    try check(bool_at(beside, "steered") == some(true), "a message there while the agent answers goes at once")
+    let stopped_there = try reply_in(mut app, mark, chat.copy())
+    try check(str_at(stopped_there.copy(), "status") == some(String("cancelled")) and not moved_on(stopped_there) and not came(app, mark, "running"), "its turn stops for it, as in Steer, and no worker starts")
+    _ = try reply_saying(mut app, mark, chat.copy(), "stopped you to say this")
+    try check(true, "and the agent is told it was stopped for it")
 
     // --- Steer and Queue are as they were ---
     let (_, steer_chat) = try agent(mut app, "t_8", "t_8c", "Steerer", "steer")

@@ -921,8 +921,18 @@ impl Agent {
 
     // The same, for session `session`'s turn, but what another session asks
     // meanwhile is played at once, as a program running sessions side by side
-    // does: a new session, its prompts and its close.
+    // does: a new session, its prompts and its close. So is what another session
+    // asked earlier in the turn, while a call ran (/slow), which waits in the backlog.
     fn nap(a: mut Agent, ms: u64, session: String) -> bool {
+        var k: usize = 0
+        while k < a.backlog.len() {
+            if side_by_side(a.backlog[k].copy(), session.copy()) {
+                let m = a.backlog.remove(k)
+                a.handle(m)
+                continue
+            }
+            k += 1
+        }
         let start = unsafe { Instant.now() }
         loop {
             let spent = unsafe { Instant.now() }.nanos_since(start) / 1000000
@@ -931,7 +941,7 @@ impl Agent {
             let name = method(m.copy())
             let of = ((m.get(String("params")) ?? Json.Null).get(String("sessionId")) ?? Json.Null).as_str() ?? String()
             if name == "session/cancel" and of == session { return true }
-            if of != session and (name == "session/new" or name == "session/prompt" or name == "session/close" or name == "session/set_config_option") {
+            if side_by_side(m.copy(), session.copy()) {
                 a.handle(m)
                 continue
             }
@@ -1834,6 +1844,14 @@ fn workers_said(context: String) -> String {
         if line.starts_with("- w_") { lines.push(line[2..].copy()) }
     }
     return "/say From workers: {lines.join(" | ")}"
+}
+
+// Whether `m` is another session's than `session`, of what a program running
+// sessions side by side plays while that one's turn waits (nap).
+fn side_by_side(m: Json, session: String) -> bool {
+    let name = method(m.copy())
+    let of = ((m.get(String("params")) ?? Json.Null).get(String("sessionId")) ?? Json.Null).as_str() ?? String()
+    return of != session and (name == "session/new" or name == "session/prompt" or name == "session/close" or name == "session/set_config_option")
 }
 
 // The worker a loom note says it moved the lead's turn to: the id after "as
