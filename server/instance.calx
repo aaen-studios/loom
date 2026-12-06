@@ -1143,13 +1143,18 @@ pub struct Instance {
     // chat's inbox goes (by "USER\nCONVERSATION", when it goes and when its first
     // note came); lead runs answering their inbox, with its notes; what a lead told a
     // worker that waits for its run to stop (a person, the worker, the words); and
-    // when the workers are next looked at.
+    // when the workers are next looked at. Lead runs their person wrote to while they
+    // ran, which move to a worker at once, or stop for the message where they can't,
+    // as soon as their program has the prompt (hands_due); and workers' runs their lead
+    // told something, which stop for it once their program has the prompt.
     handed: Map<String, String>
     hand_skip: List<String>
     inbox_due: Map<String, (i64, i64)>
     inbox_runs: Map<String, String>
     worker_tells: List<(String, String, String)>
     next_worker_tick: i64
+    hand_now: List<String>
+    tell_stops: List<String>
     // A new topic in a long chat (docs/acp.md, "One endless chat"): the runs that move
     // to a fresh session once they end, the seats whose next turn starts one for it,
     // and the messages to send again there, each a person, a conversation, the
@@ -4453,7 +4458,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, hand_now: List<String>(), tell_stops: List<String>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -27485,17 +27490,25 @@ impl Instance {
             let compacting = i.compacting.contains(running.copy())
             let looking = i.looking_back.contains(running.copy()) and not compacting
             let busy = defaults.busy_of(agent, try i.store.defaults(user.copy()))
-            // In Background mode it waits only for the lead's answer, which loom
-            // moves to a worker once it's run 30 s; a lead reading its workers'
-            // notes stops for it, quietly, and reads them again after (docs/agents.md,
-            // "The lead and its workers").
+            // In Background mode it never waits for the lead (docs/agents.md, "The lead
+            // and its workers"). A lead reading its workers' notes stops for it,
+            // quietly, and reads them again after. Any other turn of the lead's moves
+            // to a worker for it at once, as a turn that's run 30 s does, and it goes
+            // the moment the turn has, as the lead's next turn, told which worker has
+            // the turn that moved: whether the message is about that work is the
+            // lead's to judge, and it passes it on with tell_worker if it is. A turn
+            // that can't move stops for it, as in Steer (hands_due). Anywhere but the
+            // lead's chat (a thread, a branch, a task) there's no lead to hand a turn
+            // to, so it steers, as Steer does: it still never waits.
             var reading = String()
             if busy == "background" and not compacting {
                 if let notes = i.inbox_runs.remove(running.copy()) { reading = notes }
             }
             let quiet = reading.len() > 0
             if quiet { try i.back_to_inbox(user.copy(), conversation_id.copy(), reading) }
-            let steer = looking or quiet or (not compacting and busy == "steer")
+            let leads = busy == "background" and i.worker_role(user.copy(), str_at(conversation.copy(), "agent") ?? String(), conversation_id.copy()) == "lead"
+            let handing = leads and not compacting and not looking and not quiet
+            let steer = looking or quiet or handing or (not compacting and (busy == "steer" or (busy == "background" and not leads)))
             var queued = Obj.new().s("id", message_id.copy()).s("text", text).j("files", Json.Array(sent_files)).s("from", device.copy()).i("at", now())
             if form != Json.Null { queued = queued.j("form", form.copy()) }
             if answer != Json.Null { queued = queued.j("answer", answer.copy()) }
@@ -27503,14 +27516,21 @@ impl Instance {
             if live { queued = queued.b("live", true) }
             let item = queued.done()
             // One that stopped a lead reading its notes goes first, as a steered one
-            // does, with nothing said of what it stopped (`quiet`).
-            let marked = if quiet { merge(item, Obj.new().b("steered", true).b("quiet", true).done()) } else if steer and not looking { merge(item, Obj.new().b("steered", true).done()) } else { item }
-            try i.store.put_queued(user.copy(), conversation_id.copy(), marked, steer)
+            // does, with nothing said of what it stopped (`quiet`). One a lead's turn
+            // moves for goes once it has, after any that came before it, told where
+            // the turn went rather than that it stopped it.
+            let marked = if quiet or handing { merge(item, Obj.new().b("steered", true).b("quiet", true).done()) } else if steer and not looking { merge(item, Obj.new().b("steered", true).done()) } else { item }
+            try i.store.put_queued(user.copy(), conversation_id.copy(), marked, steer and not handing)
             try i.store.remember_sent(device, cid.copy(), message_id.copy(), String())
             var ack = Obj.new().s("t", String("ack")).s("cid", cid.copy()).s("message", message_id).b("queued", true)
             if steer and not looking and not quiet { ack = ack.b("steered", true) }
             _ = i.server.send_text(s, "{ack.done()}")
             try i.queue_changed(user, conversation_id)
+            if handing {
+                if not i.hand_now.contains(running.copy()) and not i.handed.contains(running.copy()) { i.hand_now.push(running) }
+                try i.hands_due()
+                return
+            }
             // A turn said in live mode never cuts a tool call short, as talking over the
             // agent would (docs/voice.md, "Live mode"): it stops the turn once no call of the
             // turn's is running (steers_due).
@@ -28296,13 +28316,16 @@ impl Instance {
     // Starts `w` in its group chat, unless its member is still answering there:
     // then it waits for that turn to end, or, where the member's `busy` (or the
     // person's default) says steer and `steer` lets it, that turn stops for it.
+    // Background steers too: a group chat has no lead to hand the turn to, and a
+    // member that works in the background never keeps its person waiting.
     // A member looking back over its part of the chat stops for it either way.
     fn room_start(i: mut Instance, w: RoomWait, steer: bool) ! Error {
         if let busy = i.member_run(w.user.copy(), w.conversation.copy(), w.agent.copy()) {
             let compacting = i.compacting.contains(busy.copy())
             let looking = i.looking_back.contains(busy.copy()) and not compacting
             let agent = try i.store.agent(w.user.copy(), w.agent.copy()) ?? Json.Null
-            let steers = looking or (steer and not compacting and defaults.busy_of(agent, try i.store.defaults(w.user.copy())) == "steer")
+            let mode = defaults.busy_of(agent, try i.store.defaults(w.user.copy()))
+            let steers = looking or (steer and not compacting and (mode == "steer" or mode == "background"))
             var waiting = w.copy()
             if steers and not looking {
                 let stopped = String("[loom: Your person stopped you to say this. Carry on from where you were, with it in mind.]")
@@ -28699,10 +28722,10 @@ impl Instance {
     // Starts a worker of `user`'s `agent`, from its chat `lead`: `job` in a few
     // words, `prompt` its first message, with `files`, at `place_kind` (and
     // `repo` for a worktree), on `model` and `effort` where they're given. One
-    // loom `handed` a lead's long turn is told what it had done (`steps`,
-    // `words`). It runs as the lead's turn was started (`starter`), for the
-    // person's rules. Gives its task, or why it can't start.
-    fn start_worker(i: mut Instance, user: String, agent: Json, lead: String, job: String, prompt: String, place_kind: String, repo: String, model: String, effort: String, steps: List<String>, words: String, handed: bool, given: List<Json>, starter: String) -> (Json, String) ! Error {
+    // loom `moved` a lead's turn to is told why, and what it had done. It runs as
+    // the lead's turn was started (`starter`), for the person's rules. Gives its
+    // task, or why it can't start.
+    fn start_worker(i: mut Instance, user: String, agent: Json, lead: String, job: String, prompt: String, place_kind: String, repo: String, model: String, effort: String, moved: workers.Moved?, given: List<Json>, starter: String) -> (Json, String) ! Error {
         let agent_id = str_at(agent.copy(), "id") ?? String()
         let d = try i.store.defaults(user.copy())
         let most = defaults.workers_of(agent.copy(), d.copy())
@@ -28754,7 +28777,7 @@ impl Instance {
         let message = Obj.new().s("id", message_id.copy()).s("conversation", conversation_id.copy()).s("role", String("person")).s("from", agent_id.copy()).i("at", t).j("blocks", Json.Array(blocks)).done()
         try i.store.put_message(user.copy(), message.copy())
         try i.event(user.copy(), "message.created", Obj.new().s("conversation", conversation_id).j("message", message).done())
-        let note = if handed { workers.handed_note(place, steps, words) } else { workers.first_note(place) }
+        let note = if let m = moved { workers.handed_note(place, m) } else { workers.first_note(place) }
         let run_id = try i.store.new_id("run")
         try i.start_run_as(user.copy(), marked, run_id, message_id, prompt, given.copy(), String(WORKER_FROM), note, starter, agent_id.copy(), Json.Null, List<String>())
         i.log(user.copy(), agent_id.copy(), "task", "Started worker {id}: {cut_short(job, 120)}", agent_id)
@@ -28857,12 +28880,15 @@ impl Instance {
         }
     }
 
-    // A lead's turn still going after HAND_ON_MS goes on in a worker (docs/agents.md,
-    // "The lead and its workers"): the worker starts with what the lead was
-    // asked and loom's summary of what it had done, the turn ends with a line
-    // saying so, and the lead's chat is free for the next message. A turn that
-    // can't be moved (no room for another worker) goes on as it is.
-    fn hand_on(i: mut Instance, run_id: String) ! Error {
+    // A lead's turn goes on in a worker (docs/agents.md, "The lead and its workers"),
+    // once it's run HAND_ON_MS, or at once `for_message`, a message its person wrote
+    // while it ran: the worker starts with what the lead was asked and loom's
+    // summary of what it had done, the turn ends with a line saying so, and the
+    // lead's chat is free for the next message, whose turn is told where it went.
+    // What the turn was waiting on the person's yes for is taken back, and the
+    // worker asks again. A turn that can't be moved (no room for another worker)
+    // goes on as it is, and false says so.
+    fn hand_on(i: mut Instance, run_id: String, for_message: bool) -> bool ! Error {
         var user = String()
         var agent_id = String()
         var conversation = String()
@@ -28883,34 +28909,105 @@ impl Instance {
                 if b.kind == "text" and b.parent.len() == 0 { words.push_str(b.text.copy()) }
             }
         } else {
-            return
+            return false
         }
         let agent = try i.store.agent(user.copy(), agent_id.copy()) else {
             i.hand_skip.push(run_id.copy())
-            return
+            return false
+        }
+        var withdrawn = List<String>()
+        for (_, a) in i.approvals {
+            if a.run == run_id and a.title.trim().len() > 0 { withdrawn.push(a.title.trim().copy()) }
         }
         let steps = workers.steps_of(try i.store.steps_in(user.copy(), conversation.copy(), since, workers.STEPS_MOST))
         let first = prompt.split("\n")[0].trim().copy()
         let job = cut_short(if first.len() > 0 { first } else { String("What your person asked") }, 60)
-        let (task, why) = try i.start_worker(user.copy(), agent, conversation.copy(), job.copy(), prompt, String(), String(), String(), String(), steps, words, true, sent, starter)
+        let moved = workers.Moved { for_message: for_message, steps: steps, words: words, withdrawn: withdrawn }
+        let (task, why) = try i.start_worker(user.copy(), agent, conversation.copy(), job.copy(), prompt, String(), String(), String(), String(), some(moved), sent, starter)
         if why.len() > 0 {
-            i.log(user, agent_id.copy(), "task", "Couldn't move a long answer to a worker: {why}", agent_id)
+            i.log(user, agent_id.copy(), "task", "Couldn't move an answer to a worker: {why}", agent_id)
             i.hand_skip.push(run_id.copy())
-            return
+            return false
         }
         let id = str_at(task, "id") ?? String()
         i.handed.insert(run_id.copy(), id.copy())
         i.notice(run_id.copy(), String(MOVED_LINE))
-        // The lead hears of it at its next turn there, as of a late answer.
+        // The lead hears of it at its next turn there, as of a late answer: moved
+        // for a message, that message's turn.
         let key = "asked:{user}:{conversation}"
         var notes = List<Json>()
         if let kept = try i.store.meta(key.copy()) {
             if let ok(Json.Array(l)) = parse(kept) { notes = l }
         }
-        notes.push(Json.Str(workers.moved_note(id.copy(), job)))
+        notes.push(Json.Str(workers.moved_note(id.copy(), job, for_message)))
         try i.store.set_meta(key, "{Json.Array(notes)}")
-        i.log(user, agent_id.copy(), "task", "Moved a long answer to worker {id}", agent_id)
+        i.log(user, agent_id.copy(), "task", if for_message { "Moved an answer to worker {id} for a new message" } else { "Moved a long answer to worker {id}" }, agent_id)
         try i.stop_run(run_id)
+        return true
+    }
+
+    // The lead turns their person wrote to while they ran (`hand_now`), as soon as
+    // their programs have the prompt, so a turn isn't stopped before it began:
+    // each moves to a worker for the message, and the message goes the moment it
+    // has, as the lead's next turn (docs/agents.md, "The lead and its workers").
+    // One that can't move (not a turn answering the person, or no room for another
+    // worker) stops for the message instead, as Steer stops a turn, and that
+    // message's turn is told so. A compaction the person asked for, and a turn
+    // whose message moves to a fresh session, end by themselves first. For a
+    // message said in live mode a turn moves, or stops, only once no tool call of
+    // its is running, as a live steer waits (docs/voice.md, "Live mode"), so
+    // talking over the lead never cuts a command or a file's writing short.
+    fn hands_due(i: mut Instance) ! Error {
+        var k: usize = 0
+        while k < i.hand_now.len() {
+            let id = i.hand_now[k].copy()
+            var user = String()
+            var agent = String()
+            var conversation = String()
+            var prompted: i64 = 0
+            var movable = false
+            if let r = i.runs.find(id.copy()) {
+                user = r.user.copy()
+                agent = r.agent.copy()
+                conversation = r.conversation.copy()
+                prompted = r.prompted
+                movable = r.starter == "person" and r.answering.len() > 0 and r.seat == r.conversation and not i.quiet_turns.contains(id.copy()) and not i.looking_back.contains(id.copy())
+            }
+            let ends_alone = i.handed.contains(id.copy()) or i.compacting.contains(id.copy()) or i.topic_moves.contains(id.copy())
+            if conversation.len() > 0 and not ends_alone {
+                if prompted == 0 or (i.calls_running(id.copy()) and try i.live_waiting(user.copy(), conversation.copy())) {
+                    k += 1
+                    continue
+                }
+            }
+            _ = i.hand_now.remove(k)
+            if conversation.len() == 0 or ends_alone { continue }
+            if movable and i.worker_role(user.copy(), agent, conversation.copy()) == "lead" {
+                if try i.hand_on(id.copy(), true) { continue }
+            }
+            try i.unquiet_first(user, conversation)
+            try i.stop_run(id)
+        }
+    }
+
+    // Whether a message said in live mode waits in a conversation's queue to go
+    // at once (steered).
+    fn live_waiting(i: Instance, user: String, conversation: String) -> bool ! Error {
+        for q in try i.store.queued(user, conversation) {
+            if bool_at(q.copy(), "steered") == some(true) and bool_at(q, "live") == some(true) { return true }
+        }
+        return false
+    }
+
+    // The first message waiting in a conversation's queue is told its agent was
+    // stopped for it: it was queued to go quietly, after a turn that moved.
+    fn unquiet_first(i: Instance, user: String, conversation: String) ! Error {
+        let items = try i.store.queued(user.copy(), conversation.copy())
+        if items.len() == 0 { return }
+        let first = items[0].copy()
+        if bool_at(first.copy(), "quiet") != some(true) { return }
+        try i.store.put_queued(user.copy(), conversation.copy(), without(first, "quiet"), false)
+        try i.queue_changed(user, conversation)
     }
 
     // Background mode's part of the loop, four times a second.
@@ -28922,6 +29019,20 @@ impl Instance {
     }
 
     fn workers_tick_in(i: mut Instance, t: i64) ! Error {
+        // Leads' turns their person wrote to, once their programs have the prompt.
+        try i.hands_due()
+        // Workers' runs their lead told something, the same way.
+        var k: usize = 0
+        while k < i.tell_stops.len() {
+            let run = i.tell_stops[k].copy()
+            let prompted = if let r = i.runs.find(run.copy()) { r.prompted } else { -1 }
+            if prompted == 0 {
+                k += 1
+                continue
+            }
+            _ = i.tell_stops.remove(k)
+            if prompted > 0 { try i.stop_run(run) }
+        }
         // Half a minute, as the instance counts minutes: less in tests.
         let hand_on_ms = workers.HAND_ON_MS * i.minute_ms / 60000
         // Leads' turns past HAND_ON_MS, answering their person, counted from when
@@ -28942,7 +29053,7 @@ impl Instance {
                 i.hand_skip.push(id.copy())
                 continue
             }
-            try i.hand_on(id)
+            _ = try i.hand_on(id, false)
         }
         // What leads told workers that were running, once their runs stopped.
         var waiting = List<(String, String, String)>()
@@ -29062,7 +29173,7 @@ impl Instance {
             let run = i.calling_run(g.copy())
             var starter = String("person")
             if let r = i.runs.find(run) { starter = r.starter.copy() }
-            let (task, why) = try i.start_worker(g.user.copy(), agent, g.conversation.copy(), job, prompt, str_at(args.copy(), "place") ?? String(), str_at(args.copy(), "repo") ?? String(), str_at(args.copy(), "model") ?? String(), str_at(args, "effort") ?? String(), List<String>(), String(), false, List<Json>(), starter)
+            let (task, why) = try i.start_worker(g.user.copy(), agent, g.conversation.copy(), job, prompt, str_at(args.copy(), "place") ?? String(), str_at(args.copy(), "repo") ?? String(), str_at(args.copy(), "model") ?? String(), str_at(args, "effort") ?? String(), none, List<Json>(), starter)
             if why.len() > 0 { return tool_error(why) }
             let id = str_at(task.copy(), "id") ?? String()
             let where = str_at(at(task, "place"), "path") ?? String("your computer")
@@ -29090,10 +29201,17 @@ impl Instance {
             let text = (str_at(args, "text") ?? String()).trim().copy()
             if text.len() == 0 { return tool_error(String("text is empty: say what to tell it.")) }
             let run = str_at(task.copy(), "run") ?? String()
-            if i.runs.contains(run.copy()) {
+            let prompted = if let r = i.runs.find(run.copy()) { r.prompted } else { -1 }
+            if prompted >= 0 {
                 i.worker_tells.push((g.user.copy(), id.copy(), text))
                 i.task_stops.insert(run.copy(), String("tell"))
-                try i.stop_run(run)
+                // One just started, as a turn loom moved to it a moment ago, stops once
+                // its program has its job, so it reads that first (workers_tick_in).
+                if prompted == 0 {
+                    if not i.tell_stops.contains(run.copy()) { i.tell_stops.push(run) }
+                } else {
+                    try i.stop_run(run)
+                }
                 return tool_text("Told {id}: it stops to read it, and carries on with it in mind.")
             }
             let d = try i.store.defaults(g.user.copy())
@@ -29222,6 +29340,10 @@ impl Instance {
             // It goes first, and the running turn stops for it.
             try i.store.put_queued(user.copy(), conversation.copy(), merge(item, Obj.new().b("steered", true).done()), true)
             try i.queue_changed(user.copy(), conversation.copy())
+            // A lead's turn moving to a worker for it already isn't stopped as well.
+            if let run = i.answering(user.copy(), conversation.copy()) {
+                if i.hand_now.contains(run.copy()) or i.handed.contains(run) { return Answer.Value(Obj.new().done()) }
+            }
             match i.answering(user.copy(), conversation.copy()) {
                 some(run) => try i.stop_run(run),
                 none => try i.next_queued(user, conversation, String("done")),
@@ -29369,6 +29491,17 @@ impl Instance {
         // A turn answering another agent's message: the apps notify of it quietly.
         if let a = i.asks.find(run_id.copy()) { started = started.s("asked_by", a.from.copy()) }
         try i.event(user.copy(), "run.started", started.maybe("routine", quiet_for).done())
+        // In Background mode, a lead's turn that starts with more of its person's
+        // messages waiting behind it, sent while the turn before was moving (steered),
+        // moves on for them as soon as its program has it, as it would for a message
+        // sent now (hands_due): none of them waits for it.
+        if starter == "person" and answering.len() > 0 and not in_room and not compacting and i.worker_role(user.copy(), agent_id.copy(), conversation_id.copy()) == "lead" {
+            var behind = false
+            for q in try i.store.queued(user.copy(), conversation_id.copy()) {
+                if bool_at(q, "steered") == some(true) { behind = true }
+            }
+            if behind { i.hand_now.push(run_id.copy()) }
+        }
         i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), prompted: 0, routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro, tool_in: Map<String, i64>(), tool_out: Map<String, i64>(), words: 0, running: List<String>() })
         if notice.len() > 0 { i.notice(run_id.copy(), notice) }
         let a = agent else {

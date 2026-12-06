@@ -5,17 +5,27 @@ module tests.protocol.background
 // it started, and the job's result comes as one plain message. A worker asks
 // and is answered, its risky step asks the person naming it, a lead's turn
 // still going after half a minute (six seconds here) moves to a worker, the
-// limits hold, and the person stops one worker or all. Steer and Queue go on
-// as they were.
+// limits hold, and the person stops one worker or all. A message while the lead
+// answers never waits: the lead's turn moves to a worker at once and the message
+// goes as its next turn, which passes it on to that worker when it's about that
+// work; a turn waiting on the person's yes moves too, and one that can't move
+// stops for it; one said in live mode waits for the call the lead is in the
+// middle of; anywhere but the lead's chat it steers. Steer and Queue go on as they were.
 //
 //     calx tests/protocol/background.calx
 import std.json.{Json}
 import std.process.{exit}
+import std.time.{Timestamp}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check}
 
 const SOCKS: str = #"/mcp start_worker {"job":"Count the socks","prompt":"/nap 3000\n/mcp report {\"kind\":\"done\",\"text\":\"42 socks, all paired\"}\ncounted"}"#
+// A message about the work its lead's turn moved to a worker: the lead passes it
+// on to that worker, which the fake agent knows from loom's note (MOVED_WORKER).
+// A call that runs as long as /slow says.
+const COMMIT: str = #"/use Bash {"command":"git commit -m wip"}"#
+const THE_GATE: str = #"/mcp tell_worker {"worker":"MOVED_WORKER","text":"/mcp report {\"kind\":\"done\",\"text\":\"and the gate too\"}"}"#
 const PAINTER: str = #"/mcp start_worker {"job":"Paint the fence","prompt":"/mcp report {\"kind\":\"ask\",\"text\":\"Blue or red?\"}\nasked"}"#
 const SHED: str = #"/mcp start_worker {"job":"Tidy the shed","prompt":"/ask Move the rake\ntidied"}"#
 const SLEEPER: str = #"/mcp start_worker {"job":"Sleep on it","prompt":"/nap 60000\nnever"}"#
@@ -24,7 +34,14 @@ const SPENDER: str = #"/mcp start_worker {"job":"Spend","prompt":"/tokens 20000\
 const MORE: str = #"/mcp start_worker {"job":"More","prompt":"more"}"#
 
 fn send(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
-    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+    return try send_as(mut app, conversation, cid, text, false)
+}
+
+// The same, said in live mode where `live` says so.
+fn send_as(app: mut Session, conversation: String, cid: str, text: String, live: bool) -> Json ! Error {
+    var frame = Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text)
+    if live { frame = frame.b("live", true) }
+    try app.send(frame.done())
     loop {
         let ack = try app.until("ack", "")
         if str_at(ack.copy(), "cid") == some(String(cid)) { return ack }
@@ -102,6 +119,62 @@ fn worker_run(app: mut Session, mark: usize, id: String) -> Json ! Error {
         }
         _ = try app.until("event", "run.started", 60000)
     }
+}
+
+// Whether an agent's reply came in `conversation` since `mark`.
+fn came_reply(app: Session, mark: usize, conversation: String) -> bool {
+    var n = mark
+    while n < app.frames.len() {
+        let f = app.frames[n].copy()
+        n += 1
+        if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m, "conversation") == some(conversation.copy()) { return true }
+    }
+    return false
+}
+
+// Once the run that started in `conversation` since `mark` has said something:
+// its program has the prompt. Gives the run's id.
+fn prompted(app: mut Session, mark: usize, conversation: String) -> String ! Error {
+    var n = mark
+    var started = String()
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if started.len() == 0 and str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f.copy(), "conversation") == some(conversation.copy()) { started = str_at(f.copy(), "run") ?? String() }
+            if started.len() > 0 and str_at(f.copy(), "t") == some(String("delta")) and str_at(f, "run") == some(started.copy()) { return started }
+        }
+        _ = try app.until("delta", "", 60000)
+    }
+}
+
+// Whether a reply ends with loom's line that its turn goes on in the background.
+fn moved_on(m: Json) -> bool {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("notice")) and str_at(b, "text") == some(String("Carrying on with this in the background.")) { return true }
+        }
+    }
+    return false
+}
+
+// The first approval.needed since `mark` for one of a worker's calls.
+fn worker_ask(app: mut Session, mark: usize) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") == some(String("approval.needed")) and at(f.copy(), "worker") != Json.Null { return f }
+        }
+        _ = try app.until("event", "approval.needed", 60000)
+    }
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
 }
 
 fn agent(app: mut Session, id: str, chat_id: str, name: str, busy: str) -> (String, String) ! Error {
@@ -203,13 +276,7 @@ fn run(i: Instance) ! Error {
     mark = app.frames.len()
     _ = try send(mut app, chat.copy(), "m_10", String("/nap 8000\nthe long way round"))
     let moved = try reply_in(mut app, mark, chat.copy())
-    var notice = false
-    if let Json.Array(blocks) = at(moved.copy(), "blocks") {
-        for b in blocks {
-            if str_at(b.copy(), "kind") == some(String("notice")) and str_at(b, "text") == some(String("Carrying on with this in the background.")) { notice = true }
-        }
-    }
-    try check(notice and str_at(moved, "status") == some(String("done")), "a lead's long turn ends with a line saying it goes on in the background")
+    try check(moved_on(moved.copy()) and str_at(moved, "status") == some(String("done")), "a lead's long turn ends with a line saying it goes on in the background")
     let carried = try wait_worker(mut app, mark, String(), "running")
     try check(str_at(carried, "job") == some(String("/nap 8000")), "and goes on in a worker, with what it was asked")
     let free = try send(mut app, chat.copy(), "m_11", String("meanwhile"))
@@ -217,7 +284,118 @@ fn run(i: Instance) ! Error {
     let back = try reply_saying(mut app, mark, chat.copy(), "the long way round")
     try check(back.contains("is done: the long way round"), "and the worker's answer comes back as one message")
 
-    // --- Steer and Queue are as they were; Background waits behind a short turn ---
+    // --- A message while the lead answers never waits: its turn moves on at once ---
+    mark = app.frames.len()
+    // Its program runs sessions side by side (/nap), as a real one does.
+    _ = try send(mut app, chat.copy(), "m_16", String("Reading the logs.\n/nap 60000\nnever"))
+    _ = try prompted(mut app, mark, chat.copy())
+    let sent_at = now_ms()
+    let going = try send(mut app, chat.copy(), "m_17", String("two and two is four\n/context"))
+    try check(bool_at(going.copy(), "queued") == some(true) and bool_at(going, "steered") == some(true), "a message while the lead answers goes at once, as a steered one does")
+    let left = try reply_in(mut app, mark, chat.copy())
+    let took = now_ms() - sent_at
+    try check(moved_on(left.copy()) and str_at(left, "status") == some(String("done")), "the lead's turn ends with the line saying it goes on in the background")
+    if took >= 4000 { eprintln("the turn moved {took} ms after the message") }
+    try check(took < 4000, "at once, not once it's run half a minute (six seconds here)")
+    let reading = try wait_worker(mut app, mark, String(), "running")
+    let reading_id = str_at(reading.copy(), "id") ?? String()
+    try check(str_at(reading, "job") == some(String("Reading the logs.")), "and goes on in a worker, with what it was asked")
+    let fresh = try reply_saying(mut app, mark, chat.copy(), "two and two is four")
+    try check(fresh.starts_with("two and two is four") and not came(app, mark, "done"), "the message is answered in a fresh turn of the lead's while that work runs on")
+    try check(fresh.contains("as worker {reading_id}") and fresh.contains("pass it on to {reading_id} with tell_worker"), "and that turn is told which worker has the turn that moved, to pass the message on if it's about it")
+    let sent = at(at(try app.cmd("t_10", "queue.list", Obj.new().s("conversation", chat.copy()).done()), "value"), "queue")
+    try check(sent.len() == 0, "nothing is left waiting in the queue")
+    var running = List<String>()
+    if let Json.Array(ws) = at(at(try app.cmd("t_10w", "worker.list", Obj.new().s("agent", lead.copy()).done()), "value"), "workers") {
+        for w in ws {
+            if str_at(w.copy(), "state") == some(String("running")) { running.push(str_at(w, "id") ?? String()) }
+        }
+    }
+    try check(running == [reading_id.copy()], "and the one worker running is the one with the turn that moved")
+    mark = app.frames.len()
+    _ = try app.cmd("t_11", "worker.stop", Obj.new().s("worker", reading_id.copy()).done())
+    _ = try wait_worker(mut app, mark, reading_id, "stopped")
+    _ = try reply_saying(mut app, mark, chat.copy(), "was stopped by your person")
+
+    // --- A message about the work that moved reaches that work, as a steer ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_18", String("Painting the fence.\n/nap 60000\nnever"))
+    _ = try prompted(mut app, mark, chat.copy())
+    _ = try send(mut app, chat.copy(), "m_19", String(THE_GATE))
+    let painting = try wait_worker(mut app, mark, String(), "running")
+    let painting_id = str_at(painting, "id") ?? String()
+    let passed = try reply_saying(mut app, mark, chat.copy(), "tell_worker")
+    try check(passed.contains("Told {painting_id}"), "the lead's fresh turn passes the message on to the worker that has the turn that moved")
+    _ = try wait_worker(mut app, mark, painting_id.copy(), "done")
+    let gate = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+    try check(gate.contains("{painting_id}, \"Painting the fence.\", is done: and the gate too"), "which stops to read it and carries on with it, as Steer would have the lead's own turn")
+
+    // --- A turn waiting on its person's yes moves too, and its worker asks again ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_20", String("/ask Sweep the yard\nswept"))
+    let yard = try app.until("event", "approval.needed", 60000)
+    try check(at(yard, "worker") == Json.Null, "the lead asks its person itself")
+    _ = try send(mut app, chat.copy(), "m_21", String("is it raining?"))
+    let again = try worker_ask(mut app, mark)
+    let sweeper = at(again.copy(), "worker")
+    try check(str_at(sweeper.copy(), "job") == some(String("/ask Sweep the yard")), "a message while it waits on a yes moves it too, and the worker that has it asks again")
+    // The fake agent waits on a yes with its other sessions held, as a real program doesn't.
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(again, "call") ?? String()).b("allow", true).done())
+    let rain = try reply_saying(mut app, mark, chat.copy(), "is it raining?")
+    try check(rain == "is it raining?", "and the message is answered in a turn of its own")
+    let swept = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+    try check(swept.contains("{str_at(sweeper, "id") ?? String()}, \"/ask Sweep the yard\", is done: swept"), "and carries on once it's allowed")
+
+    // --- A turn that can't move stops for the message, as in Steer ---
+    _ = try app.cmd("t_12", "agent.update", Obj.new().s("agent", lead.copy()).i("workers", 1).done())
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_22", String(SLEEPER))
+    _ = try wait_worker(mut app, mark, String(), "running")
+    _ = try reply_saying(mut app, mark, chat.copy(), "Started w_")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_23", String("Weighing the apples.\n/nap 60000\nnever"))
+    _ = try prompted(mut app, mark, chat.copy())
+    let full = try send(mut app, chat.copy(), "m_24", String("/context"))
+    try check(bool_at(full, "steered") == some(true), "with no room for another worker the message still goes at once")
+    let cut = try reply_in(mut app, mark, chat.copy())
+    try check(str_at(cut.copy(), "status") == some(String("cancelled")) and not moved_on(cut), "the lead's turn stops for it, as in Steer")
+    _ = try reply_saying(mut app, mark, chat.copy(), "stopped you to say this")
+    try check(true, "and the lead is told it was stopped for it")
+    mark = app.frames.len()
+    _ = try app.cmd("t_13", "worker.stop_all", Obj.new().s("agent", lead.copy()).done())
+    _ = try reply_saying(mut app, mark, chat.copy(), "was stopped by your person")
+    _ = try app.cmd("t_14", "agent.update", Obj.new().s("agent", lead.copy()).j("workers", Json.Null).done())
+
+    // --- Said in live mode, it moves the turn only once its call has run to its end ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_25", "/slow 1500\n{COMMIT}\n/nap 60000\nnever")
+    let call = str_at(try app.until("event", "tool.started", 60000), "call") ?? String()
+    let spoken = try send_as(mut app, chat.copy(), "m_26", String("/context"), true)
+    try check(bool_at(spoken, "steered") == some(true), "a message said in live mode goes at once too")
+    let finished = try app.until("event", "tool.finished", 60000)
+    try check(str_at(finished.copy(), "call") == some(call) and str_at(finished, "status") == some(String("done")) and not came_reply(app, mark, chat.copy()), "but the call the lead is in the middle of runs to its end first")
+    let after_call = try reply_in(mut app, mark, chat.copy())
+    try check(moved_on(after_call), "and then its turn moves to a worker")
+    let heard_live = try reply_saying(mut app, mark, chat.copy(), "live voice mode")
+    try check(heard_live.contains("as worker"), "and the message goes, as said in live mode, told where the turn went")
+    mark = app.frames.len()
+    _ = try app.cmd("t_15", "worker.stop_all", Obj.new().s("agent", lead.copy()).done())
+    _ = try reply_saying(mut app, mark, chat.copy(), "was stopped by your person")
+
+    // --- Anywhere but the lead's chat it steers, as there's no lead to hand to ---
+    let made = try app.cmd("t_16", "conversation.create", Obj.new().s("agent", lead.copy()).done())
+    try check(str_at(at(made, "value"), "conversation") != some(chat.copy()), "a fresh chat with the agent leaves the old one a thread beside it")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_27", String("Thinking it over.\n/nap 60000\nnever"))
+    _ = try prompted(mut app, mark, chat.copy())
+    let beside = try send(mut app, chat.copy(), "m_28", String("/context"))
+    try check(bool_at(beside, "steered") == some(true), "a message there while the agent answers goes at once")
+    let stopped_there = try reply_in(mut app, mark, chat.copy())
+    try check(str_at(stopped_there.copy(), "status") == some(String("cancelled")) and not moved_on(stopped_there) and not came(app, mark, "running"), "its turn stops for it, as in Steer, and no worker starts")
+    _ = try reply_saying(mut app, mark, chat.copy(), "stopped you to say this")
+    try check(true, "and the agent is told it was stopped for it")
+
+    // --- Steer and Queue are as they were ---
     let (_, steer_chat) = try agent(mut app, "t_8", "t_8c", "Steerer", "steer")
     _ = try send(mut app, steer_chat.copy(), "m_12", String("/sleep 20000\nslow"))
     _ = try app.until("event", "run.started")
@@ -228,13 +406,6 @@ fn run(i: Instance) ! Error {
     _ = try app.until("event", "run.started")
     let queued = try send(mut app, queue_chat.copy(), "m_15", String("later"))
     try check(bool_at(queued.copy(), "queued") == some(true) and bool_at(queued, "steered") == none, "Queue keeps the message for after it")
-    mark = app.frames.len()
-    _ = try send(mut app, chat.copy(), "m_16", String("/sleep 400\nshort"))
-    _ = try app.until("event", "run.started")
-    let waits = try send(mut app, chat.copy(), "m_17", String("after it"))
-    try check(bool_at(waits.copy(), "queued") == some(true) and bool_at(waits, "steered") == none, "Background never steers: a message waits only for the lead's short answer")
-    _ = try reply_saying(mut app, mark, chat.copy(), "after it")
-    try check(true, "and goes right after it")
 }
 
 fn main() ! Error {

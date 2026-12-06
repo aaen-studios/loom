@@ -6,7 +6,11 @@ module server.workers
 // in a place of its own. A worker reports to the lead's inbox only when it's
 // done, stuck or needs a decision, and the lead gets its inbox as one prompt.
 // A lead's turn still running HAND_ON_MS after its program had the prompt is moved
-// to a worker by loom.
+// to a worker by loom, and so is one its person writes to while it runs, at once,
+// so their message never waits: it goes as the lead's next turn, which is told
+// which worker has the turn that moved. Whether the message is about that work is
+// the lead's to judge, as everything its workers are told is: it passes it on
+// with tell_worker, which steers the worker, or answers it as a message of its own.
 //
 // The instance does the work, with the store. What's here only reads and
 // words JSON: where a worker works, what it and its lead are told, and what
@@ -100,21 +104,41 @@ pub fn first_note(place: Place) -> String {
     return "[loom: This is a job from your own chat with your person, which you set aside to work on here, in the background, while that chat goes on without you: they don't read this conversation, and nothing you say here reaches them. Work in {place.said()}. When you're done, when you're stuck, or when you need a decision only your person can make, call report (done, stuck or ask) with a short note of what matters: what you found or made, and for ask the question and its choices. Then end your turn; an answer comes back here.]"
 }
 
-// What a worker loom moved a lead's long turn to is told: that it carries on
-// its own turn, what it had done so far, and where it works.
-pub fn handed_note(place: Place, steps: List<String>, words: String) -> String {
-    var done = String()
-    if steps.len() > 0 {
-        var lines = List<String>()
-        for s in steps { lines.push("- {s}") }
-        done = "\n\nWhat you'd done so far:\n{lines.join("\n")}"
-    }
-    let said = if words.trim().len() > 0 { "\n\nWhat you'd said so far:\n{cut(words.trim().copy(), REPORT_MOST)}" } else { String() }
-    return "[loom: Your person asked this in your chat, below. Your answer there was still going after 30 seconds, so loom moved it here, to the background, where you carry it on while that chat goes on without you.{done}{said}\n\nCarry on from there, without starting over. Work in {place.said()}. Your person doesn't read this conversation: when you're done, stuck, or need a decision only they can make, call report (done, stuck or ask) with a short note of what matters, then end your turn.]"
+// A lead's turn loom moves to a worker: whether it moved for a message its person
+// wrote while it ran (`for_message`) or for running HAND_ON_MS, the steps it had
+// taken and what it had said, and what it was waiting on its person's yes for,
+// which the move takes back (each ask's title).
+pub struct Moved {
+    pub for_message: bool
+    pub steps: List<String>
+    pub words: String
+    pub withdrawn: List<String>
 }
 
-// What a lead's chat is told after loom moved its turn to worker `id`.
-pub fn moved_note(id: String, job: String) -> String {
+// What a worker loom moved a lead's turn to is told: that it carries on its own
+// turn, why it moved, what it had done so far, what it must ask again, and where
+// it works.
+pub fn handed_note(place: Place, moved: Moved) -> String {
+    var done = String()
+    if moved.steps.len() > 0 {
+        var lines = List<String>()
+        for s in moved.steps { lines.push("- {s}") }
+        done = "\n\nWhat you'd done so far:\n{lines.join("\n")}"
+    }
+    let said = if moved.words.trim().len() > 0 { "\n\nWhat you'd said so far:\n{cut(moved.words.trim().copy(), REPORT_MOST)}" } else { String() }
+    let asked = if moved.withdrawn.len() > 0 { "\n\nYou were waiting on your person's yes for: {moved.withdrawn.join("; ")}. That question went with the move, unanswered: ask again if you still need to." } else { String() }
+    let why = if moved.for_message { "They wrote to you again while you were still answering, so loom moved your answer here" } else { "Your answer there was still going after 30 seconds, so loom moved it here" }
+    return "[loom: Your person asked this in your chat, below. {why}, to the background, where you carry it on while that chat goes on without you.{done}{said}{asked}\n\nCarry on from there, without starting over. Work in {place.said()}. Your person doesn't read this conversation: when you're done, stuck, or need a decision only they can make, call report (done, stuck or ask) with a short note of what matters, then end your turn.]"
+}
+
+// What a lead's chat is told after loom moved its turn to worker `id`. Moved for
+// a message, it's told with that message, and it decides whether the message is
+// about the work that moved: if so it passes it on with tell_worker, which steers
+// the worker as Steer would have steered its own turn.
+pub fn moved_note(id: String, job: String, for_message: bool) -> String {
+    if for_message {
+        return "[loom: Your person wrote this while you were still answering \"{job}\", so loom moved that answer to the background, as worker {id}, with what you'd done and said. It goes on there, and its report comes to you when it's done: don't do it again here. If this message is about that work (an answer to a question you'd asked, a go-ahead, a change, or something to add to it), pass it on to {id} with tell_worker, with what it needs to make sense of it, and tell your person in a few words that you have. Otherwise answer it as you would any message.]"
+    }
     return "[loom: Your last answer was still going after 30 seconds, so loom moved it to the background, as worker {id} (\"{job}\"), with what you'd done. It goes on there, and its report comes to you when it's done: don't do it again here. Keep each answer short, and start a worker for anything longer.]"
 }
 
@@ -270,8 +294,18 @@ fn a_worker_is_listed_with_how_long_it_ran() {
 fn steps_read_as_the_apps_show_them() {
     let s = steps_of([Obj.new().s("doing", String("Reading quote-acme.pdf")).s("title", String("Read")).done(), Obj.new().s("title", String("Bash")).done(), Obj.new().done()])
     assert(s == [String("Reading quote-acme.pdf"), String("Bash")])
-    let n = handed_note(place_of(String("w_1"), String(), String())!, s, String("Looking now"))
-    assert(n.contains("- Reading quote-acme.pdf") and n.contains("Looking now") and n.contains("workers/w_1/"))
+    let n = handed_note(place_of(String("w_1"), String(), String())!, Moved { for_message: false, steps: s.copy(), words: String("Looking now"), withdrawn: List<String>() })
+    assert(n.contains("- Reading quote-acme.pdf") and n.contains("Looking now") and n.contains("workers/w_1/") and n.contains("after 30 seconds") and not n.contains("yes for"))
+    let m = handed_note(place_of(String("w_2"), String(), String())!, Moved { for_message: true, steps: List<String>(), words: String(), withdrawn: [String("Run rm -r build")] })
+    assert(m.contains("wrote to you again") and m.contains("yes for: Run rm -r build") and m.contains("ask again") and not m.contains("What you'd done"))
+}
+
+@test
+fn a_lead_is_told_where_its_turn_went() {
+    let long = moved_note(String("w_4"), String("Count the socks"), false)
+    assert(long.contains("as worker w_4") and long.contains("after 30 seconds") and not long.contains("tell_worker"))
+    let wrote = moved_note(String("w_5"), String("Count the socks"), true)
+    assert(wrote.contains("as worker w_5") and wrote.contains("\"Count the socks\"") and wrote.contains("pass it on to w_5 with tell_worker") and wrote.contains("Otherwise answer it"))
 }
 
 fn refused(kind: str, repo: str) -> bool {

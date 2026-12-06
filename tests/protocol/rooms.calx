@@ -310,6 +310,19 @@ fn run(i: Instance) ! Error {
         if str_at(m.copy(), "status") == some(String("cancelled")) { stopped = str_at(m, "agent") == some(ledger.copy()) } else if str_at(m.copy(), "agent") == some(ledger.copy()) { ledger_said = reply_text(m) }
     }
     try check(stopped and agents_of(steered).contains(hermes.copy()) and ledger_said.contains("and now") and not ledger_said.contains("slow done"), "a busy member stops for it, and the others answer alongside")
+    // One that works in the background stops for it too: a group chat has no lead
+    // to hand its turn to, and its person never waits (LOO-814).
+    _ = try app.cmd("q_24b", "agent.update", Obj.new().s("agent", ledger.copy()).s("busy", String("background")).done())
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_21b")).s("conversation", all.copy()).s("text", String("ROUTE:Ledger slow\n/sleep 3000\nslow done")).done())
+    _ = try app.until("event", "run.started")
+    let (_, behind) = try said_to(mut app, all.copy(), "m_22b", String("ROUTE:Ledger and then"), 2)
+    var cut_short = false
+    var then_said = String()
+    for m in behind {
+        if str_at(m.copy(), "status") == some(String("cancelled")) { cut_short = true } else { then_said = reply_text(m) }
+    }
+    try check(cut_short and then_said.contains("and then") and not then_said.contains("slow done"), "a member in Background mode stops for it as well")
+    _ = try app.cmd("q_24c", "agent.update", Obj.new().s("agent", ledger.copy()).j("busy", Json.Null).done())
 
     // --- One agent's chat never routes, and pins stay in their chat ---
     let single = str_at(at(try app.cmd("q_8", "conversation.create", Obj.new().s("agent", casper.copy()).done()), "value"), "conversation") ?? String()
