@@ -34,7 +34,7 @@ It needs no Calx beyond what APNs and the QR code already need (ES256, HTTP/2, X
 
 How it works ([protocol.md, "Through the push relay"](../protocol/protocol.md#through-the-push-relay)):
 
-- **The relay** is `loom-push` ([push/](../push/README.md)). It has an X25519 key that phones seal their tokens for, and an APNs key of its own, which `loom-push key` sets. It answers `GET /v1/key` and `POST /v1/push`, nothing else.
+- **The relay** is `loom-push` ([push/](../push/README.md)). Loom's own runs at `push.loom.rip` as push/README.md, "Running it", says, with its systemd unit and Caddy block in `push/deploy/`. It has an X25519 key that phones seal their tokens for, and an APNs key of its own, which `loom-push key` sets. It answers `GET /v1/key` and `POST /v1/push`, nothing else.
 - **The owner turns it on** with `instance.relay` and the relay's address. The instance asks the relay for its key once, keeps it, and gives it to every app in `welcome`.
 - **The core seals the token.** When the app hands it an APNs token, the core seals it for the relay's key. It sends that to the instance with the phone's own X25519 key, its box, which the credential store keeps.
 - **The instance seals the notification** for the phone's box, and signs each request to the relay with its Ed25519 key. The relay checks the signature and the time, counts the request against that key's limit, opens the token, and sends the notification on to APNs.

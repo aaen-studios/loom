@@ -329,3 +329,33 @@ fn main() {
         },
     }
 }
+
+// The service push/deploy runs is a serve this program takes, on the loopback, at the
+// port Caddy's block sends to (push/README.md, "Running it").
+@test
+fn the_deploy_files_run_a_serve_it_takes() {
+    let unit = match fs.read_text(String("push/deploy/loom-push.service")) {
+        ok(s) => s ?? String(),
+        err(_) => String(),
+    }
+    let caddy = match fs.read_text(String("push/deploy/Caddyfile")) {
+        ok(s) => s ?? String(),
+        err(_) => String(),
+    }
+    var exec = String()
+    for line in unit.lines() {
+        if line.starts_with("ExecStart=") { exec = line[10..].copy() }
+    }
+    let words = exec.split_whitespace()
+    assert(words.len() > 1 and words[0] == "/opt/loom-push/loom-push")
+    var given = List<String>()
+    var i: usize = 1
+    while i < words.len() {
+        given.push(words[i].copy())
+        i += 1
+    }
+    let a = read_args(given)!
+    assert(a.words.len() == 1 and a.words[0] == "serve")
+    assert(a.host == "127.0.0.1" and a.data == "/var/lib/loom-push")
+    assert(caddy.contains("push.loom.rip \{") and caddy.contains("reverse_proxy 127.0.0.1:{a.port}"))
+}

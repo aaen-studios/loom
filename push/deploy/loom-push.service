@@ -1,0 +1,38 @@
+# loom-push, the push relay, as a systemd service (push/README.md, "Running it").
+# It listens on 127.0.0.1:8791 only; Caddy in front of it gives it HTTPS at
+# push.loom.rip. Its data, the APNs key and seal.key, is in /var/lib/loom-push.
+
+[Unit]
+Description=loom push relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=loom-push
+Group=loom-push
+ExecStart=/opt/loom-push/loom-push serve --data /var/lib/loom-push --host 127.0.0.1 --port 8791
+Restart=on-failure
+RestartSec=5
+
+# It sends to APNs and reads its own folder, and nothing else.
+StateDirectory=loom-push
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/loom-push
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
