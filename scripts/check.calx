@@ -373,12 +373,13 @@ struct Picked {
     tests: List<String>
     left: usize
     problems: List<String>
+    slow: bool    // whether one of them has an area, as the slow tests do
 }
 
 fn pick(files: List<String>, o: Options) -> Picked {
     let changed = if o.since.len() > 0 { changed_since(o.since.copy()) } else { none }
     if o.since.len() > 0 and changed == none { println("git can't say what changed since {o.since}, so every protocol test runs") }
-    var p = Picked { tests: List<String>(), left: 0, problems: List<String>() }
+    var p = Picked { tests: List<String>(), left: 0, problems: List<String>(), slow: false }
     for f in share(files, o.shard, o.shards) {
         let ran = match picked(f.copy(), text_of(f.copy()), changed.copy()) {
             ok(r) => r,
@@ -388,6 +389,7 @@ fn pick(files: List<String>, o: Options) -> Picked {
             },
         }
         if ran {
+            if area_of(text_of(f.copy())).len() > 0 { p.slow = true }
             p.tests.push(f.copy())
         } else {
             p.left += 1
@@ -509,13 +511,14 @@ fn main() ! Error {
             }
         }
     }
-    // As many at once as there are processors, up to 6. With --since, twice as many, up
-    // to 12: most of the tests a change picks wait on their instance far longer than
-    // they compute. The slow ones, Chromium's and Deno's, only slow each other down, and
-    // on a Mac's 3 processors fail, so a run of every test doesn't.
+    // As many at once as there are processors, up to 6, and twice as many when none of
+    // them has an area: those wait on their instance far longer than they compute, and
+    // run in about 60% of the time that way. The slow ones with an area, in Chromium,
+    // Deno and Podman, only slow each other and the rest down, and on a Mac's 3
+    // processors fail.
     let cpus = usize(unsafe { processors() })
     let most = if cpus < 2 { 2usize } else if cpus > 6 { 6usize } else { cpus }
-    let at_once = if o.since.len() > 0 { most * 2 } else { most }
+    let at_once = if chosen.slow { most } else { most * 2 }
     println("running {protocol.len()} protocol tests{if shards > 1 { ", shard {shard} of {shards}," } else { "" }} {at_once} at once")
     if left > 0 { println("{left} more wait for the full run: what changed since {o.since} doesn't touch them") }
     let protocol_results = try output_all(runs, at_once)
