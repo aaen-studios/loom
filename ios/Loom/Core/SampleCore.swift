@@ -1494,6 +1494,7 @@ enum Sample {
             "sample-sprout": (CGSize(width: 600, height: 600), UIColor(red: 0.95, green: 0.85, blue: 0.6, alpha: 1),
                               UIColor(red: 0.5, green: 0.35, blue: 0.2, alpha: 1), UIColor(red: 0.5, green: 0.75, blue: 0.3, alpha: 1)),
         ]
+        if sha == "sample-forecast-page" { return forecastPage() }
         if sha.hasPrefix("sample-forecast") { return forecast(sha, dark: sha.hasSuffix("-dark")) }
         if let kept = galleryFiles[sha] { return kept }
         guard let look = looks[sha] else { return nil }
@@ -1514,6 +1515,40 @@ enum Sample {
         }
         guard let data = image.pngData(), (try? data.write(to: URL(fileURLWithPath: path))) != nil else { return nil }
         return path
+    }
+
+    /// Gardener's forecast page itself, which the chat shows live over its picture: three
+    /// days as its picture has them, and a tab between temperature and rain, which works.
+    static func forecastPage() -> String? {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("loom-sample-forecast.html").path
+        let html = """
+        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=644">
+        <style>
+        :root { color-scheme: light dark; --bg: #fff; --ink: #111113; --muted: #707079; --line: #ebebed; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #0b0b0c; --ink: #ededee; --muted: #86868f; --line: #222226; } }
+        html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px -apple-system, system-ui, sans-serif; }
+        .tabs { display: flex; gap: 6px; padding: 10px 12px 0; }
+        button { font: inherit; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 8px; padding: 3px 10px; }
+        button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+        .days { display: flex; gap: 10px; padding: 10px 12px; }
+        .day { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+        .day b { display: block; font-size: 13px; color: var(--muted); font-weight: 500; }
+        .day span { font-size: 22px; font-weight: 600; }
+        </style></head><body>
+        <div class="tabs"><button class="on" data-k="t">Coldest</button><button data-k="r">Rain</button></div>
+        <div class="days">
+          <div class="day"><b>Friday</b><span data-t="4°" data-r="8 mm">4°</span></div>
+          <div class="day"><b>Saturday</b><span data-t="2°" data-r="1 mm">2°</span></div>
+          <div class="day"><b>Sunday</b><span data-t="5°" data-r="0 mm">5°</span></div>
+        </div>
+        <script>
+        for (const b of document.querySelectorAll("button")) b.onclick = () => {
+          for (const o of document.querySelectorAll("button")) o.classList.toggle("on", o === b);
+          for (const s of document.querySelectorAll("span")) s.textContent = s.dataset[b.dataset.k];
+        };
+        </script></body></html>
+        """
+        return (try? html.write(toFile: path, atomically: true, encoding: .utf8)) != nil ? path : nil
     }
 
     /// The picture of Gardener's forecast page, in the light or the dark, as its browser
