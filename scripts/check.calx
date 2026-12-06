@@ -85,7 +85,7 @@ fn area_paths(area: String) -> str? {
         return some("shared/weft/ design/weft.js design/weft/ server/views.calx server/view_host.calx server/view_files.calx server/apps.calx server/live.calx server/outside.calx server/exports.calx server/reminders.calx server/tiles.calx server/weft_teach.calx server/answers.calx server/shop.calx shop/ tests/fake_outside/ tests/weft/")
     }
     if area == "browser" {
-        return some("server/browser.calx server/chrome.calx server/pages.calx server/page_theme.calx design/page.js design/page.css design/wheel.js tests/fake_fc_list/")
+        return some("server/browser.calx server/chrome.calx server/pages.calx server/page_theme.calx design/page.js design/page.css design/wheel.js")
     }
     if area == "updates" {
         return some("server/update.calx server/main.calx server/whatsnew.calx server/release_notes.calx shared/release.calx core/update.calx core/updates.calx")

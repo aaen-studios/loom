@@ -18,7 +18,6 @@ backup_brain 5
 brain_updates 4
 branch 2
 browser 66
-browser_fonts 22
 browser_stop 35
 cards 2
 catalog 5
