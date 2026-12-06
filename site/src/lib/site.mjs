@@ -25,4 +25,4 @@ export const IMAGE = 'ghcr.io/aaen-studios/loom';
 export const DOCKER = `docker run -d --name loom -p 127.0.0.1:8790:8790 -v loom-data:/data ${IMAGE}`;
 
 /** The studio, for the footer's credit and the structured data. */
-export const STUDIO = { name: 'Aaen Studios', url: 'https://aaenz.no/' };
+export const STUDIO = { name: 'Aaen Studios', url: 'https://aaen.studio/' };

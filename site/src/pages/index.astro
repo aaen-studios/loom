@@ -6,7 +6,7 @@ import AppDemo from '../components/AppDemo.astro';
 import Command from '../components/Command.astro';
 import Get from '../components/Get.astro';
 import Knot from '../components/Knot.astro';
-import { INSTALL } from '../lib/site.mjs';
+import { GITHUB, INSTALL } from '../lib/site.mjs';
 import { brains } from '../lib/registry.mjs';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import githubMark from '../../../server/catalog/github.svg?raw';
@@ -20,6 +20,72 @@ import openaiMark from '../../../shared/voice/openai.svg?raw';
 import groqMark from '../../../shared/voice/groq.svg?raw';
 import fishAudioMark from '../../../shared/voice/fish-audio.svg?raw';
 import nvidiaMark from '../../../shared/voice/nvidia.svg?raw';
+import gmailMark from '../../../server/catalog/gmail.svg?raw';
+import windowsMark from '../icons/windows.svg?raw';
+import appleMark from '../icons/apple.svg?raw';
+import linuxMark from '../icons/linux.svg?raw';
+
+// Lucide's server, laptop, arrow-left-right and clock, for what's drawn in this page's own words.
+const SERVER_PATHS = '<rect width="20" height="8" x="2" y="2" rx="2"></rect><rect width="20" height="8" x="2" y="14" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path>';
+const LAPTOP_PATHS =
+	'<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path>';
+const MOVE_PATHS = '<path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>';
+const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>';
+
+// The hero: where loom runs, the accounts its agents run on, and four of the demo's agents at work
+// beside it, each its thread in its shape and mood, what it's on, and Biscuit's draft waiting on you
+// (src/scripts/draft.ts).
+const RUNS_ON = [
+	{ name: 'Windows', mark: windowsMark },
+	{ name: 'macOS', mark: appleMark },
+	{ name: 'Linux', mark: linuxMark },
+	{ name: 'your server', mark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SERVER_PATHS}</svg>` },
+];
+const [claudeBrain, codexBrain] = await brains(['claude-acp', 'codex-acp']);
+const ACCOUNTS = [
+	{ name: 'Claude', icon: claudeBrain?.icon },
+	{ name: 'ChatGPT', icon: codexBrain?.icon },
+];
+const AT_WORK = [
+	{ name: 'Juniper', shape: 'yarn', color: 'sky', mood: 'writing', mark: actaMark, what: 'Moving your 15:00 to Friday', state: 'now' },
+	{ name: 'Moss', shape: 'heart', color: 'mint', mood: 'tool', mark: t3Mark, what: 'Fixing the login bug in a T3 thread', state: 'step 3' },
+	{ name: 'Biscuit', shape: 'star', color: 'apricot', mood: 'waiting', mark: gmailMark, what: 'Send the reply to the landlord?', state: 'waiting on you' },
+	{ name: 'Fern', shape: 'bow', color: 'pink', mood: 'idle', mark: CLOCK, what: 'Checks fares every morning at 6', state: 'routine' },
+];
+// The brains under the demo, and on the band further down, from the ACP Registry.
+const works = await brains(['claude-acp', 'codex-acp', 'opencode', 'goose', 'github-copilot-cli', 'grok-build']);
+const ribbon = await brains(['claude-acp', 'codex-acp', 'opencode', 'goose', 'github-copilot-cli', 'grok-build', 'amp-acp', 'cline', 'junie', 'qwen-code', 'kiro', 'mistral-vibe', 'factory-droid']);
+
+// The settings an agent works with, side by side in a row that goes sideways: each page's name with
+// its Lucide icon as the app's settings nav has it (gpui-kit's assets, in src/icons/settings/), a
+// line about it, and a live copy of the page.
+const ICON = Object.fromEntries(
+	Object.entries(import.meta.glob('../icons/settings/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>).map(([path, svg]) => [
+		path.replace(/^.*\/(.*)\.svg$/, '$1'),
+		svg,
+	]),
+);
+const SLIDE = {
+	brains: {
+		icon: 'brain',
+		title: 'A brain you pick',
+		text: 'Claude Agent, Codex, OpenCode, goose, or any other program that speaks the Agent Client Protocol, installed from the ACP Registry.',
+	},
+	rules: {
+		icon: 'sliders-horizontal',
+		title: 'Rules it follows',
+		text: "It asks first, asks when it's risky, or doesn't ask. Rules allow, ask or deny by site, path, command or tool.",
+	},
+	spools: { icon: 'spool', title: 'Your apps, through Spools', text: 'Acta, T3 Code, GitHub, Notion, Linear and more, and any MCP server.' },
+	voice: {
+		icon: 'mic',
+		title: 'Dictation and live mode',
+		text: 'Your words as you say them, replies read aloud, and talking with an agent, on a service or on your computer.',
+	},
+	secrets: { icon: 'key-round', title: 'Secrets it uses by name', text: "Passwords, keys, cards and notes, which agents use by name and never see." },
+};
+const SLIDES = Object.keys(SLIDE);
+
 
 // The Brains page as the app draws it (desktop/src/app.rs, programs_page): one column, a row for each
 // brain, its tile, name and how it's signed in, with Sign in on one that isn't, and Claude Agent's row
@@ -27,7 +93,7 @@ import nvidiaMark from '../../../shared/voice/nvidia.svg?raw';
 // registry's own names, versions, descriptions and icons. When the panel comes into view, the first
 // card installs and joins the brains, and the next card in the registry takes its place.
 const MINE = ['claude-acp', 'codex-acp'];
-const CARDS = ['opencode', 'gemini', 'github-copilot-cli', 'goose', 'cursor'];
+const CARDS = ['opencode', 'grok-build', 'github-copilot-cli', 'goose', 'amp-acp'];
 const listed = await brains([...MINE, ...CARDS]);
 const mine = listed.filter((b) => MINE.includes(b.id));
 const cards = listed.filter((b) => CARDS.includes(b.id));
@@ -177,8 +243,7 @@ const EYE_OFF =
 
 // The Secrets page as the app draws it (desktop/src/vault_ui.rs, secrets_page): the kinds as pills
 // over the list, and the secret picked beside it, its value hidden until Show, which asks Windows
-// Hello, Touch ID or Face ID first. Under it, the card Moss's first use of FIKEN_TOKEN in a command
-// puts in the chat (first_use_card), whose Allow adds Moss to the agents that may use it.
+// Hello, Touch ID or Face ID first.
 const SECRET_PILLS = [
 	['All', ''],
 	['Passwords', 'password'],
@@ -229,7 +294,6 @@ const kept = secrets.filter((s) => !s.later).length;
 // A secret's line in the list, as Secret::line words it (desktop/src/model/vault.rs).
 const secretLine = (s: Kept) =>
 	s.username ? [s.username, ...(s.sites ?? []).slice(0, 1)].join(' · ') : [KIND_WORDS[s.kind], ...(s.place ? [s.place] : [])].join(' · ');
-const FIRST_USE = 'curl -H "Authorization: Bearer $FIKEN_TOKEN" https://api.fiken.no/api/v2/companies/acme/invoices';
 
 // Each with an agent's thread, which works while the item is hovered.
 const more = [
@@ -258,7 +322,11 @@ const questions = [
 	},
 	{
 		q: 'Which AI agents does it work with?',
-		a: 'Any agent program in the ACP Registry, such as Claude Agent, Codex, Gemini CLI, OpenCode, goose, GitHub Copilot and Cursor, or any other program that speaks the Agent Client Protocol. loom installs them for you.',
+		a: 'Any agent program in the ACP Registry, such as Claude Agent, Codex, OpenCode, goose, GitHub Copilot and Grok Build, or any other program that speaks the Agent Client Protocol. loom installs them for you.',
+	},
+	{
+		q: 'Can several people share one loom?',
+		a: "Yes, on a server. Its owner invites people with a link, and each person has their own chats, agents, memory and secrets, with their agents running in a sandbox of their own. The owner decides which brains and shared keys each person can use.",
 	},
 	{
 		q: 'Where are my chats and files kept?',
@@ -266,7 +334,7 @@ const questions = [
 	},
 	{
 		q: 'Who makes loom?',
-		a: '[Aaen Studios](https://aaenz.no/), which also makes [Calx](https://calxlang.com), the language loom’s server and the app’s core are written in. The source is [on GitHub](https://github.com/aaen-studios/loom).',
+		a: '[Aaen Studios](https://aaen.studio/), which also makes [Calx](https://calxlang.com), the language loom’s server and the app’s core are written in. The source is [on GitHub](https://github.com/aaen-studios/loom).',
 	},
 ];
 // Whether loom sends anything, answered beside a copy of This server's Usage counts, the switch and
@@ -294,33 +362,97 @@ const faq = {
 	data={faq}
 >
 	<section class="hero">
-		<div class="wrap">
-			<div class="mark">
-				<h1>
-					<span class="wordmark">
-						<canvas class="weave" aria-hidden="true"></canvas>
-						<Knot size={64} class="hero-knot" />
-						<span class="word">loom<span class="base"></span></span>
-					</span>
-					<span class="kind">A self-hostable agent app.</span>
-				</h1>
+		<div class="wrap hero-grid">
+			<div class="hero-text">
+				<p class="runs">
+					<span>Runs on</span>
+					{
+						RUNS_ON.map((r) => (
+							<span class="os">
+								<span class="os-mark" set:html={r.mark} />
+								{r.name}
+							</span>
+						))
+					}
+				</p>
+				<div class="mark">
+					<h1>
+						<span class="wordmark">
+							<canvas class="weave" aria-hidden="true"></canvas>
+							<Knot size={64} class="hero-knot" />
+							<span class="word">loom<span class="base"></span></span>
+						</span>
+						<span class="visually-hidden">, a self-hostable agent app</span>
+					</h1>
+				</div>
+				<p class="lede">
+					Your own AI agents, on the {
+						ACCOUNTS.map((a, i) => (
+							<>
+								<span class="brand">
+									{a.icon && <span class="brand-mark" style={`--icon: url(${a.icon})`} />}
+									{a.name}
+								</span>
+								{i === 0 ? ', ' : ' '}
+							</>
+						))
+					}or other AI account you already have. Each has its own folder, browser and notes, on your computer or your server.
+				</p>
+				<Get />
 			</div>
-			<Get />
-		</div>
-		<div class="wrap demo-wrap">
-			<AppDemo />
+			<div class="at-work" aria-label="Agents at work">
+				{
+					AT_WORK.map((a) => (
+						<div class="at-row">
+							<svg data-thread data-shape={a.shape} data-color={a.color} data-mood={a.mood} width="36" height="36" aria-hidden="true" />
+							<span class="at-text">
+								<b>{a.name}</b>
+								<span class="at-what">
+									<span class="at-mark" set:html={a.mark} />
+									{a.what}
+								</span>
+							</span>
+							<span class:list={['at-state', { waiting: a.mood === 'waiting' }]}>{a.state}</span>
+						</div>
+					))
+				}
+			</div>
 		</div>
 	</section>
 
-	<section class="feature" aria-labelledby="f-programs">
-		<div class="wrap split">
-			<div class="copy" data-reveal>
-				<h2 id="f-programs">Every agent runs on an agent program</h2>
-				<p>
-					Claude Agent, Codex, OpenCode, goose, Gemini CLI, or any other program that speaks the Agent Client Protocol. loom installs them from the ACP Registry, and gives each agent a name, a colour, its instructions and a folder to work in.
-				</p>
+	<section class="band" aria-label="A live copy of the app">
+		<canvas class="strands" aria-hidden="true"></canvas>
+		<div class="wrap">
+			<p class="band-note">A live copy of the app. Click around.</p>
+			<AppDemo />
+			<p class="works">
+				<span class="works-label">Works with</span>
+				{
+					works.map((b) => (
+						<span class="works-brain">
+							<span class="brand-mark" style={`--icon: url(${b.icon})`} />
+							{b.name}
+						</span>
+					))
+				}
+				<span class="works-label">or any ACP program</span>
+			</p>
+		</div>
+	</section>
+
+	<section class="kit" aria-labelledby="f-kit">
+		<div class="wrap">
+			<div class="intro" data-reveal>
+				<h2 id="f-kit">What each agent works with</h2>
+				<p>These are the app's own settings, and they work: try them.</p>
 			</div>
-			<div class="visual" data-reveal>
+			<div class="slides" aria-label="loom's settings">
+			<div class="visual slide" id="kp-brains" aria-labelledby="ks-brains" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-brains"><span class="set-i" set:html={ICON[SLIDE.brains.icon]} />{SLIDE.brains.title}</h3>
+					<p>{SLIDE.brains.text}</p>
+				</div>
+				<div class="slide-frame">
 				<div class="page brains" aria-label="The Brains page in loom's settings">
 					<div class="page-head"><span class="page-title">Brains</span></div>
 					<div class="group">
@@ -400,19 +532,14 @@ const faq = {
 						</div>
 					</div>
 				</div>
+				</div>
 			</div>
-		</div>
-	</section>
-
-	<section class="feature" aria-labelledby="f-asks">
-		<div class="wrap split flip">
-			<div class="copy" data-reveal>
-				<h2 id="f-asks">It asks before anything that matters</h2>
-				<p>
-					Each agent asks about everything, about what's risky, or nothing, as you choose. Rules allow, ask or deny by site, file, command or tool, and every action is recorded before it happens.
-				</p>
-			</div>
-			<div class="visual" data-reveal>
+			<div class="visual slide" id="kp-rules" aria-labelledby="ks-rules" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-rules"><span class="set-i" set:html={ICON[SLIDE.rules.icon]} />{SLIDE.rules.title}</h3>
+					<p>{SLIDE.rules.text}</p>
+				</div>
+				<div class="slide-frame">
 				<div class="page rules" aria-label="Agent defaults in loom's settings, with the rules every agent follows">
 					<div class="page-head">
 						<span class="page-title">Agent defaults</span>
@@ -482,46 +609,14 @@ const faq = {
 						</div>
 					</div>
 				</div>
-			</div>
-		</div>
-	</section>
-
-	<section class="feature" aria-labelledby="f-where">
-		<div class="wrap split">
-			<div class="copy" data-reveal>
-				<h2 id="f-where">On your computer, or on a server</h2>
-				<p>
-					The desktop app can run everything itself, with no server. Or put loom on a Linux server with one command, invite people, and each person's agents run in a sandbox of their own. One app signs in to as many servers as you like, and a whole instance moves between machines.
-				</p>
-			</div>
-			<div class="visual" data-reveal>
-				<div class="panel servers">
-					{
-						servers.map((s) => (
-							<div class="server-row">
-								<svg data-yarn={s} width="32" height="32" aria-hidden="true" />
-								<span class="server-text">
-									<b>{s}</b>
-									<small>Connected</small>
-								</span>
-							</div>
-						))
-					}
 				</div>
-				<Command text={INSTALL} class="server-cmd" />
 			</div>
-		</div>
-	</section>
-
-	<section class="feature" aria-labelledby="f-spools">
-		<div class="wrap split flip">
-			<div class="copy" data-reveal>
-				<h2 id="f-spools">Spools connect agents to your apps</h2>
-				<p>
-					Acta, T3 Code, GitHub, Notion, Linear and more, each connected from its card: fill in what it needs, sign in, and pick the agents that get it, with each tool marked as reading or changing something. The search finds the MCP Registry's servers too, marked Community, and any other MCP server can be added by hand.
-				</p>
-			</div>
-			<div class="visual" data-reveal>
+			<div class="visual slide" id="kp-spools" aria-labelledby="ks-spools" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-spools"><span class="set-i" set:html={ICON[SLIDE.spools.icon]} />{SLIDE.spools.title}</h3>
+					<p>{SLIDE.spools.text}</p>
+				</div>
+				<div class="slide-frame">
 				<div class="page spools" aria-label="Spools in loom's settings">
 					<div class="spools-head">
 						<span class="page-title">Spools</span>
@@ -580,19 +675,14 @@ const faq = {
 						}
 					</div>
 				</div>
+				</div>
 			</div>
-		</div>
-	</section>
-
-	<section class="feature" aria-labelledby="f-voice">
-		<div class="wrap split">
-			<div class="copy" data-reveal>
-				<h2 id="f-voice">Dictation, replies read aloud, and live mode</h2>
-				<p>
-					The composer's mic writes your words as you say them, with ElevenLabs, Deepgram, OpenAI or Groq, and replies can be read aloud with ElevenLabs, Fish Audio, OpenAI or Deepgram. Each uses its newest model, and the one in use lets you pick another. Or download Parakeet, Whisper, Kokoro, Supertonic or Pocket TTS and run them on your computer, with no key. Live mode is talking with an agent: what you say goes once you stop, the reply is spoken as it's written, and talking over it stops it. A service's key is kept sealed on your instance, so one key works on every device of yours, and an agent can set it up for you.
-				</p>
-			</div>
-			<div class="visual" data-reveal>
+			<div class="visual slide" id="kp-voice" aria-labelledby="ks-voice" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-voice"><span class="set-i" set:html={ICON[SLIDE.voice.icon]} />{SLIDE.voice.title}</h3>
+					<p>{SLIDE.voice.text}</p>
+				</div>
+				<div class="slide-frame">
 				<div class="page voice" aria-label="Voice in loom's settings">
 					<div class="spools-head">
 						<span class="page-title">Voice</span>
@@ -877,19 +967,14 @@ const faq = {
 						))
 					}
 				</div>
+				</div>
 			</div>
-		</div>
-	</section>
-
-	<section class="feature" aria-labelledby="f-secrets">
-		<div class="wrap split flip">
-			<div class="copy" data-reveal>
-				<h2 id="f-secrets">Secrets agents use by name</h2>
-				<p>
-					Passwords, keys, cards and notes are sealed on your instance, and agents only see their names. An agent uses one by name, in a site's login, a command, an API call or an MCP server's settings, and loom puts the value in and hides it in whatever comes back. The first time an agent uses it somewhere new, you're asked, and when it needs one you haven't kept, it asks for it with a card in the chat. Showing a value, or exporting your secrets with their values, asks for Windows Hello, Touch ID or Face ID first.
-				</p>
-			</div>
-			<div class="visual" data-reveal>
+			<div class="visual slide" id="kp-secrets" aria-labelledby="ks-secrets" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-secrets"><span class="set-i" set:html={ICON[SLIDE.secrets.icon]} />{SLIDE.secrets.title}</h3>
+					<p>{SLIDE.secrets.text}</p>
+				</div>
+				<div class="slide-frame">
 				<div class="page secrets" aria-label="Secrets in loom's settings">
 					<div class="page-head">
 						<span class="page-title">Secrets</span>
@@ -1021,8 +1106,8 @@ const faq = {
 									<div class="vault-uses" data-uses>
 										<div class="vault-uses-label">Agents may use it</div>
 										{(s.uses ?? []).length === 0 && <div class="vault-nowhere">Nowhere yet. An agent asks you the first time.</div>}
-										{((s.uses ?? []).length > 0 || s.name === FIRST) && (
-											<div class="vault-agents" hidden={(s.uses ?? []).length === 0}>
+										{(s.uses ?? []).length > 0 && (
+											<div class="vault-agents">
 												{(s.uses ?? []).map((u) => (
 													<div class="vault-use">
 														<svg data-thread data-color={u.color} width="22" height="10" aria-hidden="true" />
@@ -1033,20 +1118,6 @@ const faq = {
 														<span class="btn-small">Take off</span>
 													</div>
 												))}
-												{s.name === FIRST &&
-													[
-														['always', 'Moss', 'mint'],
-														['every', 'Every agent', 'grey'],
-													].map(([how, who, color]) => (
-														<div class="vault-use" data-allowed={how} hidden>
-															<svg data-thread data-color={color} width="22" height="10" aria-hidden="true" />
-															<span class="vault-use-text">
-																<span class="vault-who">{who}</span>
-																<span class="vault-where">in commands, as FIKEN_TOKEN</span>
-															</span>
-															<span class="btn-small">Take off</span>
-														</div>
-													))}
 											</div>
 										)}
 									</div>
@@ -1074,48 +1145,25 @@ const faq = {
 						</div>
 					</div>
 				</div>
-				<div class="use-card" data-first-use aria-label="Moss asking to use FIKEN_TOKEN in a command">
-					<div class="use-head">
-						<span class="lead">
-							<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6-6-6"></path><path d="M12 19h8"></path></svg>
-						</span>
-						<span class="use-words">
-							<span class="use-title">
-								Use FIKEN_TOKEN in a command?
-								<svg data-thread data-color="mint" data-mood="waiting" width="26" height="10" aria-hidden="true" />
-							</span>
-							<span class="use-sub">Moss · first time here</span>
-						</span>
-					</div>
-					<div class="use-call">
-						{FIRST_USE.split('$FIKEN_TOKEN')[0]}<b>$FIKEN_TOKEN</b>{FIRST_USE.split('$FIKEN_TOKEN')[1]}
-					</div>
-					<p class="use-note">The value goes in as an environment variable. Moss sees ••••• in what the command prints.</p>
-					<div class="use-buttons">
-						<span class="use-allow">
-							<span class="btn-small primary" data-allow="always" role="button" tabindex="0">Allow</span>
-							<span class="btn-small primary use-more" data-allow-menu role="button" tabindex="0" aria-label="More ways to allow">
-								<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d={CHEVRON}></path></svg>
-							</span>
-							<span class="use-menu" hidden>
-								<span class="use-item" data-allow="once" role="button" tabindex="0">Allow once</span>
-								<span class="use-item" data-allow="every" role="button" tabindex="0">Allow every agent</span>
-							</span>
-						</span>
-						<span class="btn-small" data-allow="deny" role="button" tabindex="0">Deny</span>
-					</div>
 				</div>
-				<div class="use-done" data-use-done hidden>
-					<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d={CHECK}></path></svg>
-					<b>Allowed</b>
-					<span>· Use FIKEN_TOKEN in a command?</span>
+			</div>
 				</div>
+			<div class="slides-ctrl">
+				<span class="slides-dots" aria-hidden="true">{SLIDES.map((_, i) => <span class:list={['slides-dot', { on: i === 0 }]} />)}</span>
+				<span class="slides-arrows">
+					<button type="button" class="slides-arrow" data-slide="-1" aria-label="Back" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></button>
+					<button type="button" class="slides-arrow" data-slide="1" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
+				</span>
 			</div>
 		</div>
 	</section>
 
-	<section class="more" aria-label="More of what loom does">
+	<section class="more" aria-labelledby="f-more">
 		<div class="wrap">
+			<div class="intro" data-reveal>
+				<h2 id="f-more">More of what loom does</h2>
+				<p>Agents work on a schedule or when something happens, and post in the chat only when they have something to say.</p>
+			</div>
 			<ul class="grid">
 				{
 					more.map((m, i) => (
@@ -1132,75 +1180,209 @@ const faq = {
 		</div>
 	</section>
 
-	<section class="questions" aria-labelledby="f-questions">
+	<section class="brains-band" aria-labelledby="f-brains">
 		<div class="wrap">
-			<h2 id="f-questions" data-reveal>Questions</h2>
-			<dl>
+			<h2 id="f-brains" data-reveal>Use the AI account you already pay for</h2>
+		</div>
+		<div class="ribbon">
+			<div class="ribbon-track">
 				{
-					questions.map(({ q, a }) => (
-						<div data-reveal>
-							<dt>{q}</dt>
-							<dd set:html={linked(a)} />
-						</div>
+					[0, 1].map((copy) => (
+						<p class="ribbon-row" aria-hidden={copy === 1 ? 'true' : undefined}>
+							{ribbon.map((b) => (
+								<span class="ribbon-brain">
+									<span class="ribbon-tile">
+										<span class="brand-mark" style={`--icon: url(${b.icon})`} />
+									</span>
+									{b.name}
+								</span>
+							))}
+						</p>
 					))
 				}
-			</dl>
-			<div class="counts" data-reveal>
-				<div class="counts-qa">
-					<h3>{counts.q}</h3>
-					<p set:html={linked(counts.a)} />
+			</div>
+		</div>
+		<div class="wrap three">
+			<p>Sign in once with Claude or ChatGPT, and every agent on it can use it.</p>
+			<p>A different brain for each agent. When one runs out of usage, a backup brain takes the chat over, and the reply says so.</p>
+			<p>Or any other program that speaks the Agent Client Protocol, with an API key where it takes one.</p>
+		</div>
+	</section>
+
+	<section class="where" aria-labelledby="f-where">
+		<div class="wrap">
+			<div class="intro" data-reveal>
+				<h2 id="f-where">Where your agents run</h2>
+				<p>Start on your computer. Put loom on a server when you want your agents working while it's off.</p>
+			</div>
+			<div class="places">
+				<div class="place" data-reveal>
+					<svg class="place-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={LAPTOP_PATHS} />
+					<h3>On your computer</h3>
+					<p>The desktop app can run everything itself, with no server and no account.</p>
+					<a class="place-go" href="/download/">Download the app <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></a>
 				</div>
-				<div class="page counts-page" aria-label="Usage counts on This server, in loom's settings">
-					<div class="page-head"><span class="page-title">This server</span></div>
-					<div class="group">
-						<span class="group-label">Usage counts</span>
-						<div class="box">
-							<div class="row">
-								<span class="lead"
-									><svg class="i" viewBox="0 0 24 24" aria-hidden="true"
-										><path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"></path><path
-											d="M21.21 15.89A10 10 0 1 1 8 2.83"></path></svg
-									></span
-								>
-								<span class="row-text"><span class="row-title">Send anonymous daily counts</span></span>
-								<button type="button" class="switch" role="switch" aria-checked="true" aria-label="Send anonymous daily counts" data-counts-switch>
-									<span class="knob"></span>
-								</button>
-							</div>
-							<div class="row">
-								<span class="row-text"><span class="row-title">See exactly what's sent</span><span class="row-sub">Last sent 01:02</span></span>
-								<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
-							</div>
-						</div>
-					</div>
-					<div class="counts-report">
-						<span class="counts-said"><span>Last report</span><span>Sent 01:02 to loom.rip</span></span>
-						<code>{report}</code>
+				<div class="place" data-reveal style="--delay: 0.08s">
+					<svg class="place-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={SERVER_PATHS} />
+					<h3>On your server</h3>
+					<p>One command puts loom on a Linux server, over HTTPS or on your tailnet. Invite people, and each person's agents run in a sandbox of their own.</p>
+					<Command text={INSTALL} class="place-cmd" />
+				</div>
+				<div class="place" data-reveal style="--delay: 0.16s">
+					<svg class="place-icon" viewBox="0 0 24 24" aria-hidden="true" set:html={MOVE_PATHS} />
+					<h3>On all of them</h3>
+					<p>One app signs in to as many servers as you like, and a whole instance moves between machines.</p>
+					<div class="panel servers">
+						{
+							servers.map((s) => (
+								<div class="server-row">
+									<svg data-yarn={s} width="32" height="32" aria-hidden="true" />
+									<span class="server-text">
+										<b>{s}</b>
+										<small>Connected</small>
+									</span>
+								</div>
+							))
+						}
 					</div>
 				</div>
 			</div>
 		</div>
 	</section>
 
-	<section class="end" aria-labelledby="f-end">
+	<section class="questions" aria-labelledby="f-questions">
 		<div class="wrap">
-			<h2 id="f-end" data-reveal>Open source</h2>
-			<p>MIT licensed. The server and the app's core are written in <a href="https://calxlang.com">Calx</a>, and the desktop app is native.</p>
-			<Get compact />
+			<div class="questions-head" data-reveal>
+				<h2 id="f-questions">Questions</h2>
+				<p>Something else? <a href={`${GITHUB}/issues`}>Ask on GitHub</a>.</p>
+			</div>
+			<div class="qa">
+				{
+					[questions.slice(0, 4), questions.slice(4)].map((half, col) => (
+						<div class="qa-col">
+							{half.map(({ q, a }) => (
+								<details class="q" name="questions" data-reveal>
+									<summary>
+										{q}
+										<span class="q-sign" aria-hidden="true" />
+									</summary>
+									<p class="q-answer" set:html={linked(a)} />
+								</details>
+							))}
+							{col === 1 && (
+								<details class="q counts" name="questions" data-reveal>
+									<summary>
+										{counts.q}
+										<span class="q-sign" aria-hidden="true" />
+									</summary>
+									<p class="q-answer" set:html={linked(counts.a)} />
+									<div class="page counts-page" aria-label="Usage counts on This server, in loom's settings">
+										<div class="page-head">
+											<span class="page-title">This server</span>
+										</div>
+										<div class="group">
+											<span class="group-label">Usage counts</span>
+											<div class="box">
+												<div class="row">
+													<span class="lead">
+														<svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+															<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z" />
+															<path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+														</svg>
+													</span>
+													<span class="row-text">
+														<span class="row-title">Send anonymous daily counts</span>
+													</span>
+													<button type="button" class="switch" role="switch" aria-checked="true" aria-label="Send anonymous daily counts" data-counts-switch>
+														<span class="knob" />
+													</button>
+												</div>
+												<div class="row">
+													<span class="row-text">
+														<span class="row-title">See exactly what's sent</span>
+														<span class="row-sub">Last sent 01:02</span>
+													</span>
+													<svg class="i chevron" viewBox="0 0 24 24" aria-hidden="true">
+														<path d="m9 18 6-6-6-6" />
+													</svg>
+												</div>
+											</div>
+										</div>
+										<div class="counts-report">
+											<span class="counts-said">
+												<span>Last report</span>
+												<span>Sent 01:02 to loom.rip</span>
+											</span>
+											<code>{report}</code>
+										</div>
+									</div>
+								</details>
+							)}
+						</div>
+					))
+				}
+			</div>
 		</div>
+	</section>
+
+	<section class="band band-end" aria-labelledby="f-end">
+		<div class="wrap">
+			<h2 id="f-end">Download loom</h2>
+			<p>Free and open source under the MIT license. The server and the app's core are written in <a href="https://calxlang.com">Calx</a>, and the desktop app is native.</p>
+			<Get second="server" compact />
+		</div>
+		<canvas class="strands" aria-hidden="true"></canvas>
 	</section>
 </Base>
 
 <style>
+	/* The hero: where it runs, the wordmark with the agents' threads coming in from the left behind
+	   it, what loom is, and the downloads; beside it, four of the demo's agents at work. */
 	.hero {
-		padding-top: 72px;
-		text-align: center;
+		padding: 64px 0 96px;
 	}
-	/* The heading: the wordmark, and what loom is under it. */
-	h1 {
+	.hero-grid {
 		display: grid;
-		justify-items: center;
-		gap: 22px;
+		grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+		align-items: center;
+		gap: 56px;
+	}
+	.runs {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 10px;
+		padding: 7px 16px;
+		border-radius: 999px;
+		background: var(--raised);
+		font-size: 13.5px;
+		color: var(--ink-2);
+	}
+	.os {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--ink);
+	}
+	.os ~ .os::before {
+		content: '';
+		width: 3px;
+		height: 3px;
+		margin-right: 4px;
+		border-radius: 50%;
+		background: var(--ink-3);
+	}
+	.os-mark {
+		display: block;
+		width: 14px;
+		height: 14px;
+	}
+	.os-mark :global(svg) {
+		width: 100%;
+		height: 100%;
+	}
+	.mark {
+		margin-top: 34px;
 	}
 	/* The knot beside the wordmark: the app's proportions, a little tighter at this size. */
 	.wordmark {
@@ -1208,7 +1390,7 @@ const faq = {
 		display: inline-flex;
 		align-items: center;
 		gap: 0.3em;
-		font-size: clamp(64px, 12vw, 110px);
+		font-size: clamp(64px, 9vw, 104px);
 		letter-spacing: -0.035em;
 		line-height: 1;
 	}
@@ -1220,62 +1402,304 @@ const faq = {
 		/* design/logo/README.md: large uses go down to 2.2. */
 		stroke-width: 2.2;
 	}
-	/* Where the line sits, for the 3D letters to stand on. */
+	/* Where the line sits, for the threads to run along. */
 	.base {
 		display: inline-block;
 		width: 0;
 		height: 0;
 	}
-	/* The agents' threads across the page, behind the wordmark (src/scripts/hero.ts). */
+	/* The agents' threads, in from the page's edge to just past the word (src/scripts/hero.ts). */
 	.weave {
+		--edge: max(var(--gutter), (100vw - var(--page)) / 2);
 		position: absolute;
 		z-index: 0;
-		left: calc(50% - 50vw);
+		left: calc(-1 * var(--edge));
 		top: calc(50% - 1.7em);
-		width: 100vw;
+		width: calc(var(--edge) + 5.4em);
 		height: 3.4em;
 		pointer-events: none;
+		-webkit-mask-image: linear-gradient(90deg, #000 72%, transparent);
+		mask-image: linear-gradient(90deg, #000 72%, transparent);
 	}
 	.wordmark :global(.hero-knot),
 	.word {
 		position: relative;
 		z-index: 1;
 	}
-	.kind {
-		font-size: clamp(18px, 2.4vw, 21px);
-		font-weight: var(--weight-regular);
+	.lede {
+		margin-top: 28px;
+		max-width: 600px;
+		font-size: clamp(18px, 2vw, 20px);
+		line-height: 1.65;
 		color: var(--ink-2);
-		letter-spacing: -0.01em;
-		line-height: 1.4;
 	}
-	.hero :global(.get) {
-		margin-top: 32px;
+	/* A brain's mark, from the ACP Registry, in the text's ink. */
+	.brand {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 1.55em;
+		padding: 0 0.5em 0 0.42em;
+		border-radius: 8px;
+		background: var(--raised);
+		color: var(--ink);
+		font-size: 0.88em;
+		font-weight: var(--weight-semibold);
+		white-space: nowrap;
+		vertical-align: 0.06em;
 	}
-	.demo-wrap {
-		margin-top: 56px;
+	.brand-mark {
+		display: inline-block;
+		flex: none;
+		width: 15px;
+		height: 15px;
+		background: currentColor;
+		-webkit-mask: var(--icon) center / contain no-repeat;
+		mask: var(--icon) center / contain no-repeat;
+	}
+	.hero-text {
+		--get-align: start;
+	}
+	.hero-text :global(.get) {
+		margin-top: 34px;
+	}
+	.at-work {
+		display: grid;
+		gap: 10px;
+		padding: 16px;
+		border-radius: 28px;
+		background: var(--sig-soft);
+	}
+	.at-row {
+		display: grid;
+		grid-template-columns: 40px minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 14px;
+		padding: 14px 16px;
+		border-radius: 16px;
+		background: var(--bg);
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+	}
+	.at-row svg {
+		width: 36px;
+		height: 36px;
+	}
+	.at-text {
+		min-width: 0;
+	}
+	.at-text b {
+		display: block;
+		font-size: 15px;
+		font-weight: var(--weight-semibold);
+		line-height: 1.35;
+	}
+	.at-what {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		font-size: 13.5px;
+		color: var(--ink-2);
+	}
+	.at-mark {
+		display: block;
+		flex: none;
+		width: 13px;
+		height: 13px;
+		color: var(--ink);
+	}
+	.at-mark :global(svg) {
+		width: 100%;
+		height: 100%;
+	}
+	.at-state {
+		font-size: 12px;
+		color: var(--ink-3);
+		white-space: nowrap;
+	}
+	.at-state.waiting {
+		color: var(--warn);
+	}
+	/* The live copy of the app, on a band of loom's light blue with its threads drifting behind it
+	   (src/scripts/strands.ts). */
+	.band {
+		position: relative;
+		overflow: hidden;
+		padding: 76px 0 64px;
+		background: var(--sig-soft);
+	}
+	.band > .wrap {
+		position: relative;
+	}
+	.strands {
+		position: absolute;
+		left: 0;
+		top: 150px;
+		width: 100%;
+		height: 520px;
+		pointer-events: none;
+	}
+	.band-note {
+		margin-bottom: 18px;
+		font-family: var(--mono);
+		font-size: 13px;
+		color: var(--sig-deep);
+	}
+	.works {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 14px 24px;
+		margin-top: 52px;
+		font-size: 14.5px;
+		color: var(--ink);
+	}
+	.works-label {
+		color: var(--ink-3);
+	}
+	.works-brain {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
 	}
 
-	.feature {
-		margin-top: 140px;
-	}
-	.split {
+	/* A section's heading on the left and a line about it on the right. */
+	.intro {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		align-items: center;
-		gap: 64px;
+		align-items: end;
+		gap: 20px 60px;
 	}
-	.flip .copy {
-		order: 2;
+	.intro h2,
+	.brains-band h2,
+	.questions-head h2 {
+		font-size: clamp(34px, 4.6vw, 54px);
+		letter-spacing: -0.04em;
+		line-height: 1.05;
 	}
-	.copy h2 {
-		font-size: clamp(26px, 3.4vw, 34px);
-		letter-spacing: -0.03em;
-	}
-	.copy p {
-		margin-top: 16px;
+	.intro p {
+		justify-self: end;
+		max-width: 440px;
 		font-size: 17px;
 		color: var(--ink-2);
-		max-width: 480px;
+	}
+
+	/* What an agent works with: its settings' pages side by side in a row that goes sideways, from
+	   the page's edge to past the window's, each with its name and a line over it and the live page
+	   in a frame of loom's blue. Each page scrolls in its frame. */
+	.kit {
+		margin-top: 140px;
+	}
+	.slides {
+		--edge: max(var(--gutter), (100vw - var(--page)) / 2);
+		display: flex;
+		gap: 24px;
+		margin: 48px calc(-1 * var(--edge)) 0;
+		padding: 0 var(--edge) 4px;
+		overflow-x: auto;
+		scroll-snap-type: x mandatory;
+		scroll-padding: 0 var(--edge);
+		scrollbar-width: none;
+		overscroll-behavior-x: contain;
+	}
+	.slides::-webkit-scrollbar {
+		display: none;
+	}
+	.slide {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		width: min(600px, calc(100vw - 2 * var(--gutter)));
+		scroll-snap-align: start;
+	}
+	.slide-head h3 {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 19px;
+		letter-spacing: -0.02em;
+	}
+	.slide-head .set-i {
+		width: 20px;
+		height: 20px;
+		color: var(--sig-deep);
+	}
+	.slide-head p {
+		min-height: 3.2em;
+		margin: 8px 0 18px;
+		font-size: 15px;
+		color: var(--ink-2);
+	}
+	.slide-frame {
+		height: 640px;
+		padding: 24px;
+		overflow-y: auto;
+		border-radius: 24px;
+		background: var(--sig-soft);
+		scrollbar-width: thin;
+		overscroll-behavior-y: contain;
+	}
+	.set-i {
+		display: block;
+		flex: none;
+	}
+	.set-i :global(svg) {
+		width: 100%;
+		height: 100%;
+	}
+	.slides-ctrl {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 24px;
+	}
+	.slides-dots {
+		display: flex;
+		gap: 8px;
+	}
+	.slides-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 4px;
+		background: var(--line-strong);
+		transition:
+			width 0.25s,
+			background-color 0.25s;
+	}
+	.slides-dot.on {
+		width: 26px;
+		background: var(--ink);
+	}
+	.slides-arrows {
+		display: flex;
+		gap: 8px;
+	}
+	.slides-arrow {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border: 0;
+		border-radius: 50%;
+		background: var(--raised);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.slides-arrow:hover {
+		background: var(--hover);
+	}
+	.slides-arrow:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.slides-arrow svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 	.visual {
 		display: grid;
@@ -1836,9 +2260,6 @@ const faq = {
 		width: 32px;
 		height: 32px;
 		flex: none;
-	}
-	.visual :global(.server-cmd) {
-		background: var(--bg);
 	}
 
 	/* Spools' Find tab, as the app draws it (desktop/src/spools.rs): Find, Shop and Installed beside the
@@ -2579,7 +3000,10 @@ const faq = {
 	}
 
 	.more {
-		margin-top: 140px;
+		margin-top: 130px;
+	}
+	.more .grid {
+		margin-top: 48px;
 	}
 	.grid {
 		list-style: none;
@@ -2619,73 +3043,221 @@ const faq = {
 		color: var(--ink-3);
 	}
 
+	/* The brains: one line of them on a band of loom's blue across the page, a little turned, going
+	   by slowly (the page's script moves it a whole pixel at a time, so the turned words stay as
+	   sharp as the page's); it holds still under the pointer, and with reduced motion. The second
+	   copy is there so the line never runs out. */
+	.brains-band {
+		margin-top: 150px;
+		overflow: hidden;
+		padding-bottom: 8px;
+	}
+	.brains-band h2 {
+		max-width: 640px;
+	}
+	.ribbon {
+		margin: 56px -60px 0;
+		padding: 18px 0;
+		overflow: hidden;
+		background: var(--sig);
+		color: var(--sig-ink);
+		transform: rotate(-2deg);
+	}
+	.ribbon-track {
+		display: flex;
+		width: max-content;
+	}
+	.ribbon-row {
+		display: flex;
+		flex: none;
+		gap: 34px;
+		padding-right: 34px;
+		white-space: nowrap;
+	}
+	.ribbon-brain {
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		font-size: clamp(16px, 1.8vw, 21px);
+		font-weight: var(--weight-semibold);
+		letter-spacing: -0.02em;
+	}
+	.ribbon-tile {
+		display: grid;
+		place-items: center;
+		width: 34px;
+		height: 34px;
+		border-radius: 9px;
+		background: #fff;
+		color: #111113;
+	}
+	.ribbon-tile .brand-mark {
+		width: 18px;
+		height: 18px;
+	}
+	.three {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 40px;
+		margin-top: 64px;
+		font-size: 15.5px;
+		color: var(--ink-2);
+	}
+
+	/* Where agents run: the computer, a server, and the app that signs in to all of them. */
+	.where {
+		margin-top: 150px;
+	}
+	.places {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 16px;
+		margin-top: 48px;
+	}
+	.place {
+		display: flex;
+		flex-direction: column;
+		padding: 26px 24px 24px;
+		border-radius: 24px;
+		background: var(--raised);
+	}
+	.place-icon {
+		width: 28px;
+		height: 28px;
+		fill: none;
+		color: var(--sig-deep);
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.place h3 {
+		margin-top: 18px;
+		font-size: 18px;
+		letter-spacing: -0.02em;
+	}
+	.place p {
+		margin: 8px 0 22px;
+		font-size: 14.5px;
+		color: var(--ink-2);
+	}
+	.place-go {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: auto;
+		font-size: 14.5px;
+		font-weight: var(--weight-semibold);
+		text-decoration: none;
+	}
+	.place-go svg {
+		width: 15px;
+		height: 15px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.place :global(.place-cmd) {
+		margin-top: auto;
+		background: var(--bg);
+		font-size: 12.5px;
+	}
+	.place .servers {
+		margin-top: auto;
+		background: var(--bg);
+	}
+
+	/* Questions, each opening in place. */
 	.questions {
-		margin-top: 140px;
+		margin-top: 150px;
 	}
-	.questions h2 {
-		font-size: clamp(26px, 3.4vw, 34px);
-		letter-spacing: -0.03em;
+	.questions-head {
+		text-align: center;
 	}
-	.questions dl {
+	.questions-head p {
+		margin-top: 12px;
+		color: var(--ink-2);
+	}
+	.questions-head a,
+	.q-answer :global(a) {
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--line-strong);
+		text-underline-offset: 3px;
+	}
+	.qa {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0 56px;
-		margin: 28px 0 0;
-		border-top: 1px solid var(--line);
+		align-items: start;
+		gap: 10px 16px;
+		margin-top: 44px;
 	}
-	.questions dl > div {
-		padding: 24px 0 26px;
-		border-bottom: 1px solid var(--line);
+	.qa-col {
+		display: grid;
+		gap: 10px;
 	}
-	.questions dt {
+	.q {
+		border-radius: 18px;
+		background: var(--raised);
+	}
+	.q summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 16px 16px 16px 22px;
 		font-size: 16px;
 		font-weight: var(--weight-semibold);
 		letter-spacing: -0.01em;
+		list-style: none;
+		cursor: pointer;
 	}
-	.questions dd {
-		margin: 8px 0 0;
+	.q summary::-webkit-details-marker {
+		display: none;
+	}
+	.q-sign {
+		position: relative;
+		flex: none;
+		width: 30px;
+		height: 30px;
+		border-radius: 50%;
+		background: var(--sig-soft);
+	}
+	.q-sign::before,
+	.q-sign::after {
+		content: '';
+		position: absolute;
+		left: 9px;
+		top: 14px;
+		width: 12px;
+		height: 2px;
+		border-radius: 1px;
+		background: var(--sig-deep);
+		transition: transform 0.2s;
+	}
+	.q-sign::after {
+		transform: rotate(90deg);
+	}
+	.q[open] .q-sign::after {
+		transform: rotate(0deg);
+	}
+	.q-answer {
+		padding: 0 22px 20px;
 		font-size: 15px;
 		color: var(--ink-2);
-		max-width: 520px;
 	}
-	.questions dd :global(code) {
+	.q-answer :global(code) {
 		font-family: var(--mono);
 		font-size: 13px;
 		color: var(--ink);
 		overflow-wrap: anywhere;
 	}
-	.questions dd :global(a) {
-		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--line-strong);
-		text-underline-offset: 3px;
-	}
-	/* Whether loom sends anything, beside a copy of This server's Usage counts
+	/* Whether loom sends anything, with a copy of This server's Usage counts
 	   (desktop/src/counts_ui.rs): the switch, See exactly what's sent, and the last report. */
-	.counts {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 32px 56px;
-		align-items: start;
-		padding: 24px 0 26px;
-		border-bottom: 1px solid var(--line);
-	}
-	.counts h3 {
-		font-size: 16px;
-		font-weight: var(--weight-semibold);
-		letter-spacing: -0.01em;
-	}
-	.counts p {
-		margin: 8px 0 0;
-		font-size: 15px;
-		color: var(--ink-2);
-		max-width: 520px;
-	}
-	.counts p :global(a) {
-		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--line-strong);
-		text-underline-offset: 3px;
+	.counts .counts-page {
+		margin: 0 14px 14px;
 	}
 	.counts-page {
 		gap: var(--space-l);
@@ -2731,33 +3303,40 @@ const faq = {
 		color: var(--ink);
 		word-break: break-all;
 	}
-	.end {
-		margin-top: 140px;
+
+	/* The last band: download, with the threads drifting along its foot. */
+	.band-end {
+		margin-top: 150px;
+		padding: 120px 0 230px;
 		text-align: center;
 	}
-	.end h2 {
-		font-size: clamp(26px, 3.4vw, 34px);
-		letter-spacing: -0.03em;
+	.band-end h2 {
+		font-size: clamp(44px, 7vw, 84px);
+		letter-spacing: -0.05em;
 	}
-	.end p {
-		margin: 14px auto 0;
-		max-width: 520px;
+	.band-end p {
+		margin: 16px auto 0;
+		max-width: 560px;
 		font-size: 17px;
 		color: var(--ink-2);
 	}
-	.end p a {
+	.band-end p a {
+		color: var(--ink);
 		text-decoration: underline;
-		text-decoration-color: var(--line-strong);
+		text-decoration-color: var(--sig);
 		text-underline-offset: 4px;
 	}
-	.end :global(.get) {
-		margin-top: 28px;
+	.band-end :global(.get) {
+		margin-top: 32px;
+	}
+	.band-end .strands {
+		top: auto;
+		bottom: 0;
+		height: 210px;
 	}
 
 	/* Secrets: the pills over the list, the picked secret beside it (desktop/src/vault_ui.rs). */
-	.secrets .i,
-	.use-card .i,
-	.use-done .i {
+	.secrets .i {
 		width: 14px;
 		height: 14px;
 		flex: none;
@@ -3158,129 +3737,6 @@ const faq = {
 		justify-content: flex-end;
 		padding: var(--space-s) var(--space-m);
 	}
-	/* The card an agent's first use of a secret in a new place puts in the chat
-	   (desktop/src/vault_ui.rs, first_use_card), in the agent's colour. */
-	.use-card {
-		display: grid;
-		gap: var(--space-m);
-		padding: var(--space-l);
-		border: 1px solid color-mix(in srgb, var(--thread-mint) 55%, var(--line));
-		border-radius: 14px;
-		background: var(--bg);
-		box-shadow: var(--shadow);
-		text-align: left;
-	}
-	.use-card[hidden],
-	.use-done[hidden] {
-		display: none;
-	}
-	.use-head {
-		display: flex;
-		align-items: center;
-		gap: var(--space-m);
-	}
-	.use-head .lead {
-		width: 34px;
-		height: 34px;
-		border: 0;
-		background: var(--raised-2);
-		color: var(--ink);
-	}
-	.use-words {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-	.use-title {
-		display: flex;
-		align-items: center;
-		gap: var(--space-s);
-		font-size: var(--size-body);
-		font-weight: var(--weight-semibold);
-	}
-	.use-sub {
-		font-size: var(--size-caption);
-		color: var(--ink-3);
-	}
-	.use-call {
-		padding: var(--space-s) var(--space-m);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-input);
-		font-family: var(--mono);
-		font-size: var(--size-caption);
-		line-height: 1.55;
-		color: var(--ink-2);
-		overflow-wrap: anywhere;
-	}
-	.use-call b {
-		font-weight: var(--weight-medium);
-		color: var(--thread-mint);
-	}
-	.use-note {
-		font-size: var(--size-caption);
-		color: var(--ink-3);
-	}
-	.use-buttons {
-		display: flex;
-		align-items: center;
-		gap: var(--space-s);
-	}
-	.use-buttons .btn-small {
-		cursor: pointer;
-	}
-	.use-allow {
-		position: relative;
-		display: flex;
-		gap: 1px;
-	}
-	.use-allow > .btn-small:first-child {
-		border-top-right-radius: 0;
-		border-bottom-right-radius: 0;
-	}
-	.use-more {
-		padding: 0 7px;
-		border-top-left-radius: 0;
-		border-bottom-left-radius: 0;
-	}
-	.use-menu {
-		position: absolute;
-		z-index: 2;
-		top: calc(100% + 4px);
-		left: 0;
-		display: flex;
-		flex-direction: column;
-		min-width: 170px;
-		padding: 4px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-card);
-		background: var(--bg);
-		box-shadow: var(--shadow);
-	}
-	.use-menu[hidden] {
-		display: none;
-	}
-	.use-item {
-		padding: 6px var(--space-s);
-		border-radius: var(--radius-row);
-		font-size: var(--size-small);
-		cursor: pointer;
-	}
-	.use-item:hover {
-		background: var(--hover);
-	}
-	.use-done {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 0 var(--space-xs);
-		font-size: var(--size-small);
-		color: var(--ink-3);
-	}
-	.use-done b {
-		font-weight: var(--weight-medium);
-		color: var(--ink-2);
-	}
 	/* On a phone the list goes over the secret picked. */
 	@media (max-width: 560px) {
 		.vault {
@@ -3289,12 +3745,29 @@ const faq = {
 	}
 
 	@media (max-width: 900px) {
-		.split {
+		.hero-grid,
+		.intro,
+		.places,
+		.qa,
+		.three {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 32px;
 		}
-		.flip .copy {
-			order: 0;
+		.hero-grid {
+			gap: 44px;
+		}
+		.at-work {
+			max-width: 520px;
+		}
+		.intro p {
+			justify-self: start;
+		}
+		.three {
+			gap: 14px;
+		}
+		/* On a phone each page's frame takes its page's height. */
+		.slide-frame {
+			height: auto;
+			padding: 16px;
 		}
 		.grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3311,20 +3784,62 @@ const faq = {
 	}
 	@media (max-width: 640px) {
 		.hero {
-			padding-top: 56px;
+			padding: 44px 0 72px;
 		}
-		.demo-wrap {
-			margin-top: 44px;
+		.band {
+			padding: 48px 0 44px;
 		}
-		.questions dl,
-		.counts {
-			grid-template-columns: minmax(0, 1fr);
+		.strands {
+			top: 90px;
+			height: 360px;
 		}
-		.feature,
+		.works {
+			justify-content: flex-start;
+			gap: 10px 18px;
+			margin-top: 36px;
+			font-size: 13.5px;
+		}
+		.works-label:first-child {
+			width: 100%;
+		}
+		.kit,
 		.more,
+		.where,
 		.questions,
-		.end {
+		.brains-band,
+		.band-end {
 			margin-top: 96px;
+		}
+		.at-row {
+			grid-template-columns: 34px minmax(0, 1fr);
+			gap: 12px;
+			padding: 12px 14px;
+		}
+		.at-row svg {
+			width: 32px;
+			height: 32px;
+		}
+		.at-state {
+			display: none;
+		}
+		.ribbon-row {
+			gap: 22px;
+			padding-right: 22px;
+		}
+		.ribbon-tile {
+			width: 28px;
+			height: 28px;
+			border-radius: 8px;
+		}
+		.ribbon-tile .brand-mark {
+			width: 15px;
+			height: 15px;
+		}
+		.band-end {
+			padding: 84px 0 180px;
+		}
+		.band-end .strands {
+			height: 160px;
 		}
 		.grid {
 			grid-template-columns: minmax(0, 1fr);
@@ -3798,36 +4313,7 @@ const faq = {
 			});
 		}
 
-		// The first-use card: Allow lets Moss use FIKEN_TOKEN in commands from now on, and adds it to
-		// the agents that may use it; Allow every agent adds every agent; Allow once and Deny add no
-		// one. Answered, the card is one quiet line.
-		const card = document.querySelector<HTMLElement>('[data-first-use]');
-		const done = document.querySelector<HTMLElement>('[data-use-done]');
-		const menu = card?.querySelector<HTMLElement>('.use-menu');
-		const more = card?.querySelector<HTMLElement>('[data-allow-menu]');
-		const first = rows.find((r) => r.dataset.secret === 'FIKEN_TOKEN');
-		const uses = panes.find((p) => p.dataset.pane === 'FIKEN_TOKEN')?.querySelector<HTMLElement>('[data-uses]');
-		threadsIn(card ?? undefined);
 		threadsIn(vault);
-		if (more && menu) onPress(more, () => (menu.hidden = !menu.hidden));
-		const answer = (how: string) => {
-			if (!card || !done || !uses) return;
-			card.hidden = true;
-			done.hidden = false;
-			done.querySelector('b')!.textContent = { always: 'Allowed', every: 'Allowed', once: 'Allowed once', deny: 'Denied' }[how] ?? '';
-			if (how === 'deny') done.querySelector('path')?.setAttribute('d', 'M18 6 6 18M6 6l12 12');
-			if (how !== 'always' && how !== 'every') return;
-			const use = uses.querySelector<HTMLElement>(`[data-allowed="${how}"]`);
-			const box = uses.querySelector<HTMLElement>('.vault-agents');
-			if (!use || !box) return;
-			uses.querySelector('.vault-nowhere')?.remove();
-			box.hidden = false;
-			use.hidden = false;
-			use.classList.add('arrived');
-			const line = first?.querySelector('.row-sub');
-			if (line) line.textContent = 'Key or token · used just now';
-		};
-		card?.querySelectorAll<HTMLElement>('[data-allow]').forEach((b) => onPress(b, () => answer(b.dataset.allow ?? '')));
 
 		// The … menu by New secret. Export… opens the Export popup: Include values, off at first,
 		// puts the face check on Export, which then checks it's you for a moment, as Show does, before
@@ -3961,7 +4447,91 @@ const faq = {
 
 <script>
 	import { startHero } from '../scripts/hero';
+	import { startStrands } from '../scripts/strands';
+	import { threadsIn } from '../scripts/thread';
+
 	const mark = document.querySelector<HTMLElement>('.hero .mark');
 	const canvas = mark?.querySelector<HTMLCanvasElement>('canvas.weave');
 	if (mark && canvas) startHero(mark, canvas);
+
+	// The dark bands' threads: behind the demo, and along the last band's foot.
+	const [demoStrands, endStrands] = document.querySelectorAll<HTMLCanvasElement>('canvas.strands');
+	if (demoStrands) startStrands(demoStrands, { mid: 0.5, spread: 0.55, reach: 0.2 });
+	if (endStrands) startStrands(endStrands, { mid: 0.55, spread: 0.5, reach: 0.22 });
+
+	// The agents at work beside the wordmark, each in its mood.
+	threadsIn(document.querySelector('.at-work') ?? undefined);
+
+	// The brains going by: a whole pixel at a time, by its margin rather than a transform, so the
+	// turned band's words are drawn as sharp as the page's. It goes while it's on screen, the page
+	// is showing and the pointer isn't over it, and holds still with reduced motion.
+	const ribbon = document.querySelector<HTMLElement>('.ribbon');
+	const track = ribbon?.querySelector<HTMLElement>('.ribbon-track');
+	if (ribbon && track) {
+		const still = matchMedia('(prefers-reduced-motion: reduce)');
+		const SPEED = 24;
+		let shift = 0;
+		let shown = false;
+		let held = false;
+		let raf = 0;
+		let last = 0;
+		const step = (at: number) => {
+			raf = 0;
+			const half = track.scrollWidth / 2;
+			if (last && half > 0) shift = (shift + ((at - last) / 1000) * SPEED) % half;
+			last = at;
+			track.style.marginLeft = `${-Math.round(shift)}px`;
+			go();
+		};
+		const go = () => {
+			if (raf || !shown || held || document.hidden || still.matches) {
+				if (!raf) last = 0;
+				return;
+			}
+			raf = requestAnimationFrame(step);
+		};
+		new IntersectionObserver((entries) => {
+			shown = entries[entries.length - 1].isIntersecting;
+			go();
+		}).observe(ribbon);
+		ribbon.addEventListener('pointerenter', () => (held = true));
+		ribbon.addEventListener('pointerleave', () => {
+			held = false;
+			go();
+		});
+		document.addEventListener('visibilitychange', go);
+		still.addEventListener('change', go);
+	}
+
+	// The settings' pages in their row: the arrows go a page back or on, and the dots and arrows
+	// follow where the row is, however it got there.
+	const row = document.querySelector<HTMLElement>('.slides');
+	const slides = [...document.querySelectorAll<HTMLElement>('.slide')];
+	const dots = [...document.querySelectorAll<HTMLElement>('.slides-dot')];
+	const [back, next] = [...document.querySelectorAll<HTMLButtonElement>('.slides-arrow')];
+	if (row && slides.length && back && next) {
+		const at = () => {
+			const left = row.scrollLeft;
+			let best = 0;
+			slides.forEach((s, i) => {
+				if (Math.abs(s.offsetLeft - slides[0].offsetLeft - left) < Math.abs(slides[best].offsetLeft - slides[0].offsetLeft - left)) best = i;
+			});
+			return best;
+		};
+		const show = () => {
+			const i = at();
+			dots.forEach((d, j) => d.classList.toggle('on', j === i));
+			back.disabled = row.scrollLeft <= 2;
+			next.disabled = row.scrollLeft >= row.scrollWidth - row.clientWidth - 2;
+		};
+		const go = (by: number) => {
+			const to = slides[Math.min(slides.length - 1, Math.max(0, at() + by))];
+			row.scrollTo({ left: to.offsetLeft - slides[0].offsetLeft, behavior: 'smooth' });
+		};
+		back.addEventListener('click', () => go(-1));
+		next.addEventListener('click', () => go(1));
+		row.addEventListener('scroll', show, { passive: true });
+		addEventListener('resize', show);
+		show();
+	}
 </script>

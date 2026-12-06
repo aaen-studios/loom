@@ -26,11 +26,12 @@ export function startHero(mark: HTMLElement, canvas: HTMLCanvasElement) {
 	const ctx = canvas.getContext('2d');
 	if (!word || !base || !ctx) return;
 
-	// Colours from the page's tokens, so they follow the theme.
+	// Colours from the page's tokens, so they follow the theme: loom's own blues where the page sets
+	// them (--weave-1 to --weave-7), and the agents' thread colours otherwise.
 	let colors: string[] = [];
 	const paint = () => {
 		const css = getComputedStyle(document.documentElement);
-		colors = COLORS.map((c) => css.getPropertyValue(`--thread-${c}`).trim() || '#888');
+		colors = COLORS.map((c, k) => css.getPropertyValue(`--weave-${k + 1}`).trim() || css.getPropertyValue(`--thread-${c}`).trim() || '#888');
 	};
 
 	let W = 0;
