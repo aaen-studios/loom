@@ -81,19 +81,29 @@ fn run(i: Instance) ! Error {
     _ = try answer(mut app, "q_5", again, "allow")
     let allowed = reply_text(try reply_in(mut app, chat.copy()))
     try check(allowed.starts_with("attach_files: Attached 2026-11.pdf"), "Allow attaches it")
-    var kept = false
+    // The folder as loom keeps it, its real path: on Windows with backslashes, and
+    // the temporary folder's long name rather than the short one TEMP may give.
+    var granted = String()
     for fr in app.frames.copy() {
-        if str_at(fr.copy(), "kind") == some(String("agent.updated")) and "{at(at(fr, "agent"), "folders")}".contains(invoices.copy()) { kept = true }
+        if str_at(fr.copy(), "kind") == some(String("agent.updated")) {
+            if let Json.Array(kept) = at(at(fr, "agent"), "folders") {
+                for f in kept {
+                    if let Json.Str(p) = f {
+                        if p.replace("\\", "/").ends_with("/Invoices") { granted = p.copy() }
+                    }
+                }
+            }
+        }
     }
-    try check(kept, "and keeps the folder with the agent, which the apps hear")
+    try check(granted.len() > 0, "and keeps the folder with the agent, which the apps hear")
     let next = try say(mut app, chat.copy(), "m_3", attach("{invoices}/2026-12.pdf"))
     try check(next.starts_with("attach_files: Attached 2026-12.pdf"), "so another file there goes without asking")
 
     // --- Taken back, it asks again; Not now refuses it ---
-    let by_agent = try say(mut app, chat.copy(), "m_4", "/mcp run_command {Obj.new().s("name", String("agent.folder_remove")).j("args", Obj.new().s("agent", agent.copy()).s("folder", invoices.copy()).done()).done()}")
+    let by_agent = try say(mut app, chat.copy(), "m_4", "/mcp run_command {Obj.new().s("name", String("agent.folder_remove")).j("args", Obj.new().s("agent", agent.copy()).s("folder", granted.copy()).done()).done()}")
     try check(by_agent.contains("failed") and by_agent.contains("your person's to take back"), "an agent can't take it back, or give it")
-    let removed = try app.cmd("q_7", "agent.folder_remove", Obj.new().s("agent", agent.copy()).s("folder", invoices.copy()).done())
-    try check(not "{at(removed, "value")}".contains(invoices.copy()), "its person takes it back")
+    let removed = try app.cmd("q_7", "agent.folder_remove", Obj.new().s("agent", agent.copy()).s("folder", granted.copy()).done())
+    try check(not "{at(at(at(removed, "value"), "agent"), "folders")}".contains("Invoices"), "its person takes it back")
     try send(app, chat.copy(), "m_5", attach("{invoices}/2026-12.pdf"))
     let asked = try access_card(mut app)
     _ = try answer(mut app, "q_8", asked, "not_now")

@@ -26281,7 +26281,7 @@ impl Instance {
         let a = try i.store.agent(user.copy(), agent) else return
         var folders: List<Json> = List<Json>()
         for f in vault.texts(at(a.copy(), "folders")) {
-            if f != folder { folders.push(Json.Str(f.copy())) }
+            if path_key(f.copy()) != path_key(folder.copy()) { folders.push(Json.Str(f.copy())) }
         }
         folders.push(Json.Str(folder.copy()))
         let kept = merge(a, Obj.new().j("folders", Json.Array(folders)).done())
@@ -36698,7 +36698,7 @@ impl Instance {
             let gone = str_at(args, "folder") ?? String()
             var left = List<Json>()
             for f in vault.texts(at(old.copy(), "folders")) {
-                if f != gone { left.push(Json.Str(f.copy())) }
+                if path_key(f.copy()) != path_key(gone.copy()) { left.push(Json.Str(f.copy())) }
             }
             let kept = merge(old, Obj.new().j("folders", Json.Array(left)).done())
             try i.store.put_agent_json(user.copy(), kept.copy())
