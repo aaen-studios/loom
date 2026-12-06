@@ -13,6 +13,8 @@ module tests.protocol.views_maps
 //   empty, and kept too; one that isn't a tile 404.
 //
 //     calx tests/protocol/views_maps.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.{Header, get}
 import std.json.{Json, parse}

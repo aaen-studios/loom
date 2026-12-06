@@ -21,6 +21,8 @@ module tests.protocol.views_play
 // it, that part is skipped, and it says so.
 //
 //     calx tests/protocol/views_play.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

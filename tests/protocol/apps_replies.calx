@@ -16,6 +16,8 @@ module tests.protocol.apps_replies
 // isn't right (LOO-662).
 //
 //     calx tests/protocol/apps_replies.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.server.{Response, Server}
 import std.image.{Color, Image, Kind}

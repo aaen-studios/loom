@@ -13,6 +13,8 @@ module tests.protocol.views_clock
 // it says so.
 //
 //     calx tests/protocol/views_clock.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

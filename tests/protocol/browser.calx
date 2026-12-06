@@ -10,6 +10,8 @@ module tests.protocol.browser
 // skipped.
 //
 //     calx tests/protocol/browser.calx
+//
+// ci-area: browser
 import std.bytes
 import std.env
 import std.fs

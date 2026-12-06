@@ -1,11 +1,23 @@
 // Checks and tests all of loom's Calx code, as CI does.
 //
 //     calx scripts/check.calx
-//     calx scripts/check.calx --shard 2/3   steps 1 to 5 only in shard 1, and of the
-//                                         protocol tests every third, from the second
+//     calx scripts/check.calx --shard 2/3      steps 1 to 5 only in shard 1, and the
+//                                            second of three shares of the protocol tests
+//     calx scripts/check.calx --since REF      only the protocol tests what changed
+//                                            since REF can break
 //
 // CI runs it in shards side by side (ci.yml), so a pull request waits for a share
-// of the protocol tests, not all of them.
+// of the protocol tests, not all of them. The shares are even by how long each test
+// took in CI (tests/protocol/times.txt, `calx scripts/ci_times.calx --tests`), and
+// each shard starts its slowest first.
+//
+// A pull request runs it with --since, and so does scripts/ready.calx. Then a protocol
+// test runs only if the change can break it: a test whose header has a line
+// `// ci-area: NAME` runs when the change touches one of that area's paths (area_paths
+// below), and every other test when it touches the server's code (SERVER). Any test
+// runs when its own file changed, and all of them when what every test runs on did
+// (EVERY). The rest wait for the nightly full run, which runs everything, as do a push
+// to main and a run without --since.
 //
 // Run it from the repository's root, which is the source root of every
 // module: server/main.calx is `module server.main`, and imports shared.protocol
@@ -47,6 +59,42 @@ const TEST_LIMIT_MS: u64 = 600000
 // The run's temporary folders, in the system's, and the lock in each.
 const SCRATCH: str = "loom-check-"
 const LOCK: str = ".lock"
+// Each protocol test's seconds in CI, and what a test not listed there counts as.
+const TIMES: str = "tests/protocol/times.txt"
+const UNTIMED: u64 = 10
+// What steps 1 to 5 count as in the first shard's share, in a test's seconds: about
+// 45 s, while several protocol tests would have run at once.
+const FIRST_SHARE: u64 = 300
+
+// What a change has to touch for a protocol test to run with --since. Each is a list
+// of folders, ending in /, and files.
+//
+// The server's code, for a test with no area, but for what's in NOT_SERVER and
+// Markdown, which no test runs on.
+const SERVER: str = "shared/ server/ core/ push/ shop/ stats/ tests/ design/tokens.toml design/sounds/ design/twemoji/ .calx-version"
+const NOT_SERVER: str = "tests/protocol/ tests/setup/ tests/ios/ tests/bench/ tests/rooms/ tests/weft/"
+// What every test runs on, which runs them all.
+const EVERY: str = "tests/kit.calx tests/fake_agent/ shared/client.calx shared/obj.calx shared/protocol.calx .calx-version"
+
+/// The paths of the area a test's `// ci-area:` names, for those whose tests are slow
+/// in CI and break only with their own code: Weft's views, apps and component shop
+/// (Deno and Chromium draw them), the agent's browser and pages, the server's updates,
+/// and the sandboxes in Podman and Docker.
+fn area_paths(area: String) -> str? {
+    if area == "weft" {
+        return some("shared/weft/ design/weft.js design/weft/ server/views.calx server/view_host.calx server/view_files.calx server/apps.calx server/live.calx server/outside.calx server/exports.calx server/reminders.calx server/tiles.calx server/weft_teach.calx server/answers.calx server/shop.calx shop/ tests/fake_outside/ tests/weft/")
+    }
+    if area == "browser" {
+        return some("server/browser.calx server/chrome.calx server/pages.calx server/page_theme.calx design/page.js design/page.css design/wheel.js")
+    }
+    if area == "updates" {
+        return some("server/update.calx server/main.calx server/whatsnew.calx server/release_notes.calx shared/release.calx core/update.calx core/updates.calx")
+    }
+    if area == "sandboxes" {
+        return some("server/sandbox.calx server/fence.calx server/egress.calx server/gate.calx server/walls.calx server/computer.calx server/computer/ server/systems.calx tests/fake_runtime/")
+    }
+    return none
+}
 
 fn calx() -> String {
     return env.variable(String("CALX")) ?? String("calx")
@@ -73,9 +121,121 @@ fn sources() -> List<String> ! Error {
     return out
 }
 
+fn text_of(path: String) -> String {
+    return match fs.read_text(path) { ok(t) => t ?? String(), err(_) => String() }
+}
+
 fn has_tests(path: String) -> bool {
-    let text = match fs.read_text(path) { ok(t) => t ?? String(), err(_) => String() }
-    return text.contains("\n@test")
+    return text_of(path).contains("\n@test")
+}
+
+/// Whether `path` is under one of `prefixes`, each a folder ending in / or a file.
+fn under(path: String, prefixes: str) -> bool {
+    for p in prefixes.split(" ") {
+        if path == p or (p.ends_with("/") and path.starts_with(p.copy())) { return true }
+    }
+    return false
+}
+
+/// Whether any of `changed` is under `prefixes`, but for Markdown and what's in `but`.
+fn touches(changed: List<String>, prefixes: str, but: str) -> bool {
+    for c in changed {
+        if c.ends_with(".md") or under(c.copy(), but) { continue }
+        if under(c.copy(), prefixes) { return true }
+    }
+    return false
+}
+
+/// The lines of what `program args` prints, or none if it fails.
+fn lines_of(program: str, given: List<String>) -> List<String>? {
+    let out = match Command.new(String(program)).args(given).output() {
+        ok(o) => o,
+        err(_) => return none,
+    }
+    if not out.status.success() { return none }
+    var lines = List<String>()
+    for l in out.text().lines() {
+        let t = l.trim().copy()
+        if t.len() > 0 { lines.push(t) }
+    }
+    return some(lines)
+}
+
+/// The files changed since HEAD left `base`, committed or not, and new ones git
+/// doesn't ignore; none when git can't say, as in a checkout too shallow to have it.
+fn changed_since(base: String) -> List<String>? {
+    let from = lines_of("git", [String("merge-base"), String("HEAD"), base.copy()]) else return none
+    if from.len() == 0 { return none }
+    var all = lines_of("git", [String("diff"), String("--name-only"), from[0].copy()]) else return none
+    all.extend(lines_of("git", [String("ls-files"), String("--others"), String("--exclude-standard")]) ?? List<String>())
+    return some(all)
+}
+
+/// The area a protocol test's header names with `// ci-area: NAME`, or "".
+fn area_of(text: String) -> String {
+    let lines = "\n{text}"
+    let at = lines.find("\n// ci-area: ") else return String()
+    let rest = lines[at + 13..].copy()
+    let end = rest.find("\n") ?? rest.len()
+    return rest[..end].trim().copy()
+}
+
+/// Whether the protocol test `path`, its header `text`, runs for `changed`: everything
+/// runs when that's none. Fails for an area area_paths doesn't have.
+fn picked(path: String, text: String, changed: List<String>?) -> bool ! Error {
+    let c = changed else return true
+    if c.contains(path.copy()) or touches(c.copy(), EVERY, "") { return true }
+    let area = area_of(text)
+    if area.len() == 0 { return touches(c, SERVER, NOT_SERVER) }
+    let paths = area_paths(area.copy()) else { fail "{path} names the area {area}, which scripts/check.calx doesn't have" }
+    return touches(c, paths, "")
+}
+
+/// Each protocol test's seconds in CI, by its name, from TIMES.
+fn times() -> Map<String, u64> {
+    var out = Map<String, u64>()
+    for line in text_of(String(TIMES)).lines() {
+        if line.starts_with("#") { continue }
+        let parts = line.split_whitespace()
+        if parts.len() != 2 { continue }
+        if let s = u64.parse(parts[1].copy()) { out.insert(parts[0].copy(), s) }
+    }
+    return out
+}
+
+/// The name of a protocol test, from its path: tests/protocol/views.calx is views.
+fn test_name(path: String) -> String {
+    return path.trim_prefix("tests/protocol/").trim_suffix(".calx").copy()
+}
+
+/// Shard `shard` of `shards`' share of the protocol tests among `files`, the slowest
+/// first. Each test, the slowest first, goes to the shard with the least so far, the
+/// last of those with as little, the first shard starting with FIRST_SHARE, so the shares come out even; a test that's
+/// added or gets slower moves few others. The tests with no area go first, so what most
+/// pull requests run is even too, and those with one even out the rest.
+fn share(files: List<String>, shard: usize, shards: usize) -> List<String> {
+    let took = times()
+    var all = List<(bool, u64, String)>()
+    for f in files {
+        if not f.starts_with("tests/protocol/") { continue }
+        all.push((area_of(text_of(f.copy())).len() > 0, took.get(test_name(f.copy())) ?? UNTIMED, f.copy()))
+    }
+    all.sort_by(|a, b| if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { b.1.cmp(a.1) } else { a.2.cmp(b.2) })
+    var load = List<u64>()
+    for k in 0..shards { load.push(if k == 0 { FIRST_SHARE } else { 0u64 }) }
+    var mine = List<(u64, String)>()
+    for (_, took_s, f) in all {
+        var least: usize = 0
+        for k in 0..shards {
+            if load[k] <= load[least] { least = k }
+        }
+        load[least] += took_s
+        if least + 1 == shard { mine.push((took_s, f.copy())) }
+    }
+    mine.sort_by(|a, b| if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) })
+    var out = List<String>()
+    for (_, f) in mine { out.push(f.copy()) }
+    return out
 }
 
 fn show(out: Output) {
@@ -165,11 +325,9 @@ fn remove_all(dir: String) -> bool {
     }
 }
 
-/// `--shard K/N`, read: this is shard K of N, from 1, or 1 of 1 without it.
-fn shard_of(given: List<String>) -> (usize, usize)? {
-    if given.len() == 0 { return some((1usize, 1usize)) }
-    if given.len() != 2 or given[0] != "--shard" { return none }
-    let parts = given[1].split("/")
+/// `K/N` of `--shard K/N`, read: shard K of N, from 1.
+fn shard_of(given: String) -> (usize, usize)? {
+    let parts = given.split("/")
     if parts.len() != 2 { return none }
     let k = usize.parse(parts[0].copy()) ?? 0
     let n = usize.parse(parts[1].copy()) ?? 0
@@ -177,13 +335,86 @@ fn shard_of(given: List<String>) -> (usize, usize)? {
     return some((k, n))
 }
 
+/// What it's asked.
+struct Options {
+    shard: usize     // from 1
+    shards: usize
+    since: String    // what --since names, or ""
+    list: bool       // only say which protocol tests this shard would run
+}
+
+fn options(given: List<String>) -> Options? {
+    var o = Options { shard: 1, shards: 1, since: String(), list: false }
+    var k: usize = 0
+    while k < given.len() {
+        if given[k] == "--list" {
+            o.list = true
+            k += 1
+            continue
+        }
+        if k + 1 >= given.len() { return none }
+        if given[k] == "--shard" {
+            let (s, n) = shard_of(given[k + 1].copy()) else return none
+            o.shard = s
+            o.shards = n
+        } else if given[k] == "--since" {
+            o.since = given[k + 1].copy()
+        } else {
+            return none
+        }
+        k += 2
+    }
+    return some(o)
+}
+
+/// The protocol tests this shard runs, the slowest first, how many of its share wait
+/// for the full run, and what went wrong picking them.
+struct Picked {
+    tests: List<String>
+    left: usize
+    problems: List<String>
+    slow: bool    // whether one of them has an area, as the slow tests do
+}
+
+fn pick(files: List<String>, o: Options) -> Picked {
+    let changed = if o.since.len() > 0 { changed_since(o.since.copy()) } else { none }
+    if o.since.len() > 0 and changed == none { println("git can't say what changed since {o.since}, so every protocol test runs") }
+    var p = Picked { tests: List<String>(), left: 0, problems: List<String>(), slow: false }
+    for f in share(files, o.shard, o.shards) {
+        let ran = match picked(f.copy(), text_of(f.copy()), changed.copy()) {
+            ok(r) => r,
+            err(e) => {
+                p.problems.push("{e}")
+                true
+            },
+        }
+        if ran {
+            if area_of(text_of(f.copy())).len() > 0 { p.slow = true }
+            p.tests.push(f.copy())
+        } else {
+            p.left += 1
+        }
+    }
+    return p
+}
+
 fn main() ! Error {
-    let (shard, shards) = shard_of(env.args()) else {
-        eprintln("usage: calx scripts/check.calx [--shard K/N]")
+    let o = options(env.args()) else {
+        eprintln("usage: calx scripts/check.calx [--shard K/N] [--since REF] [--list]")
         exit(2)
     }
+    let shard = o.shard
+    let shards = o.shards
     let first = shard == 1
     let files = try sources()
+    if o.list {
+        let p = pick(files.copy(), o.copy())
+        for t in p.tests { println(t) }
+        println("{p.left} more wait for the full run")
+        for e in p.problems { eprintln("✗ {e}") }
+        if p.problems.len() > 0 { exit(1) }
+        return
+    }
     var failed = List<String>()
     var flaky = List<String>()
     let scratch = try make_scratch()
@@ -257,28 +488,39 @@ fn main() ! Error {
         if not site_views.success() { failed.push(String("the site's views")) }
     }
 
-    // 6. Protocol tests. The server and the fake agent are built once first, so the
-    // tests don't all build them at the same time; each test's own build reuses it.
-    for program in ["server/main.calx", "tests/fake_agent/main.calx"] {
-        let built = try calx_in(tmp.copy()).args([String("build"), String(program), String("-o"), "{tmp}/prebuilt"]).output()
-        if not built.status.success() {
-            show(built.copy())
-            failed.push("build {program}")
+    // 6. Protocol tests: this shard's share, of those what changed can break.
+    let chosen = pick(files.copy(), o.copy())
+    for e in chosen.problems.copy() {
+        eprintln("✗ {e}")
+        failed.push(e.copy())
+    }
+    let protocol = chosen.tests.copy()
+    let left = chosen.left
+    var runs = List<Command>()
+    for f in protocol.copy() {
+        runs.push(calx_in(tmp.copy()).arg(f).timeout(TEST_LIMIT_MS))
+    }
+    // The server and the fake agent are built once first, so the tests don't all build
+    // them at the same time; each test's own build reuses it.
+    if protocol.len() > 0 {
+        for program in ["server/main.calx", "tests/fake_agent/main.calx"] {
+            let built = try calx_in(tmp.copy()).args([String("build"), String(program), String("-o"), "{tmp}/prebuilt"]).output()
+            if not built.status.success() {
+                show(built.copy())
+                failed.push("build {program}")
+            }
         }
     }
-    var protocol = List<String>()
-    var nth: usize = 0
-    var runs = List<Command>()
-    for f in files {
-        if not f.starts_with("tests/protocol/") { continue }
-        nth += 1
-        if (nth - 1) % shards + 1 != shard { continue }
-        protocol.push(f.copy())
-        runs.push(calx_in(tmp.copy()).arg(f.copy()).timeout(TEST_LIMIT_MS))
-    }
+    // As many at once as there are processors, up to 6, and twice as many when none of
+    // them has an area: those wait on their instance far longer than they compute, and
+    // run in about 60% of the time that way. The slow ones with an area, in Chromium,
+    // Deno and Podman, only slow each other and the rest down, and on a Mac's 3
+    // processors fail.
     let cpus = usize(unsafe { processors() })
-    let at_once = if cpus < 2 { 2usize } else if cpus > 6 { 6usize } else { cpus }
+    let most = if cpus < 2 { 2usize } else if cpus > 6 { 6usize } else { cpus }
+    let at_once = if chosen.slow { most } else { most * 2 }
     println("running {protocol.len()} protocol tests{if shards > 1 { ", shard {shard} of {shards}," } else { "" }} {at_once} at once")
+    if left > 0 { println("{left} more wait for the full run: what changed since {o.since} doesn't touch them") }
     let protocol_results = try output_all(runs, at_once)
     var again = List<String>()
     var i: usize = 0
@@ -324,4 +566,47 @@ fn main() ! Error {
         exit(1)
     }
     println("\nall good")
+}
+
+fn words(given: List<str>) -> List<String> {
+    var out = List<String>()
+    for w in given { out.push(String(w)) }
+    return out
+}
+
+/// Which of views.calx, in the Weft area, and rooms.calx, in none, run for `changed`, as
+/// "views rooms", "views", "rooms" or "".
+fn run_for(changed: List<String>?) -> String {
+    let views = picked(String("tests/protocol/views.calx"), String("// ci-area: weft\nimport std.fs\n"), changed.copy())!
+    let rooms = picked(String("tests/protocol/rooms.calx"), String("// Group chats.\nimport std.fs\n"), changed)!
+    return "{if views { "views" } else { "" }}{if views and rooms { " " } else { "" }}{if rooms { "rooms" } else { "" }}"
+}
+
+@test
+fn a_change_runs_the_tests_it_can_break() {
+    assert(run_for(some(words(["server/rooms.calx"]))) == "rooms")
+    assert(run_for(some(words(["server/views.calx", "server/README.md"]))) == "views rooms")
+    assert(run_for(some(words(["shared/weft/tree.calx"]))) == "views rooms")
+    assert(run_for(some(words(["design/weft.js"]))) == "views")
+    assert(run_for(some(words(["release-notes/0.7.3.md", "server/README.md", "tests/protocol/times.txt", "scripts/release.calx"]))) == "")
+    assert(run_for(some(words(["tests/protocol/views.calx"]))) == "views")
+    assert(run_for(some(words(["tests/fake_mcp/main.calx"]))) == "rooms")
+    assert(run_for(some(words(["tests/kit.calx"]))) == "views rooms")
+    assert(run_for(none) == "views rooms")
+    let typo = match picked(String("tests/protocol/rooms.calx"), String("// ci-area: wft\n"), some(words(["server/rooms.calx"]))) {
+        ok(_) => false,
+        err(_) => true,
+    }
+    assert(typo)
+}
+
+@test
+fn the_shards_share_every_test_once() {
+    let files = words(["tests/protocol/a.calx", "tests/protocol/b.calx", "tests/protocol/c.calx", "tests/protocol/d.calx", "tests/protocol/e.calx", "shared/obj.calx"])
+    let one = share(files.copy(), 1, 2)
+    let two = share(files.copy(), 2, 2)
+    assert(one.len() + two.len() == 5)
+    for f in one { assert(not two.contains(f.copy())) }
+    assert(share(files.copy(), 1, 2) == one)
+    assert(share(files, 1, 1).len() == 5)
 }

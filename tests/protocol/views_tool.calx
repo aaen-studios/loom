@@ -17,6 +17,8 @@ module tests.protocol.views_tool
 // says so.
 //
 //     calx tests/protocol/views_tool.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.{Header, get, post}
 import std.json.{Json}

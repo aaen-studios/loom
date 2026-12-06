@@ -11,8 +11,9 @@
 // The steps:
 //
 // - Calx (shared, server, core, push, shop, tests, scripts, design, the site's Weft,
-//   the release notes, or CI and the pinned Calx): scripts/check.calx, every check and
-//   test, the protocol tests and the security ones among them, as CI's calx job runs it.
+//   the release notes, or CI and the pinned Calx): scripts/check.calx --since the base,
+//   every check and test, and the protocol tests the changes can break, the security
+//   ones among them, as CI's calx job runs it for a pull request.
 // - The site: its TypeScript check, with bun.
 // - The release notes: their credits (scripts/credits.calx), with gh.
 // - The desktop app: cargo fmt, clippy with warnings as errors, and its tests.
@@ -161,7 +162,14 @@ fn main() ! Error {
 
     var steps = List<Step>()
     if every or ci or touches(changed.copy(), ["shared/", "server/", "core/", "push/", "shop/", "tests/", "scripts/", "design/", "site/src/weft/", "release-notes/"]) {
-        steps.push(Step { name: "Calx: every check and test, the protocol tests among them", commands: [(String(), words(["calx", "scripts/check.calx"]))], needs: "calx" })
+        // The protocol tests the changes can break, as a pull request runs them; with
+        // --all, or when git can't say what changed, every one.
+        var check = words(["calx", "scripts/check.calx"])
+        if not every {
+            check.push(String("--since"))
+            check.push(base.copy())
+        }
+        steps.push(Step { name: "Calx: every check and test, and the protocol tests the changes can break", commands: [(String(), check)], needs: "calx" })
     }
     if every or ci or touches(changed.copy(), ["site/", "release-notes/"]) {
         steps.push(Step { name: "The site's TypeScript check", commands: [(String("site"), words(["bun", "install", "--frozen-lockfile"])), (String("site"), words(["bun", "run", "check"]))], needs: "bun" })

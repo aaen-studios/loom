@@ -9,6 +9,8 @@ module tests.protocol.browser_stop
 // it was skipped.
 //
 //     calx tests/protocol/browser_stop.calx
+//
+// ci-area: browser
 import std.env
 import std.fs
 import std.process.{Child, Command, Stdio, exit}

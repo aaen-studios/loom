@@ -14,6 +14,8 @@ module tests.protocol.live_views
 // parts are left out, saying so.
 //
 //     calx tests/protocol/live_views.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

@@ -11,6 +11,8 @@ module tests.protocol.views_fields
 // onEdit hears the row, the field and the value in place of the write.
 //
 //     calx tests/protocol/views_fields.calx
+//
+// ci-area: weft
 import std.fs
 import std.json.{Json}
 import std.process.{exit}

@@ -17,6 +17,8 @@ module tests.protocol.views_outside
 // - read_view gives the agent a view's data by name and size.
 //
 //     calx tests/protocol/views_outside.calx
+//
+// ci-area: weft
 import std.fs
 import std.http.{Header, get}
 import std.json.{Json, parse}

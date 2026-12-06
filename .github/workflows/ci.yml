@@ -1,12 +1,14 @@
 name: ci
 
-# A pull request runs the checks that take minutes, on Linux: the Calx checks and every
-# protocol test (the security ones among them: sign-in, tokens and keys, the sandboxes
-# of views, scripts and computers, permissions, the updater's signatures, the API's
-# access), the release notes, the site, an install, and a computer on Debian in Podman
-# and in Docker. Windows checks the desktop app, and the Calx that's Windows' own, only
-# when a pull request changes them, and nothing runs on macOS. A push to main runs the
-# same Linux checks, which keep main's caches warm for pull requests.
+# A pull request runs the checks that take minutes, on Linux, for what it changes: the
+# Calx checks and the protocol tests its change can break (scripts/check.calx --since,
+# which runs a slow test of Weft, the browser, updates or the sandboxes only when the
+# change touches its code, and the rest, the security ones among them, when it touches
+# the server's), the site, and the release notes' step, an install, and a computer on
+# Debian in Podman and in Docker, each only when it changes their code. Windows checks
+# the desktop app, and the Calx that's Windows' own, only when a pull request changes
+# them, and nothing runs on macOS. A push to main runs the Linux checks with every
+# protocol test, which keep main's caches warm for pull requests.
 #
 # Everything, on every platform (the Mac and iPhone apps, Calx on all three systems,
 # every computer image), runs as full.yml each night and before every release
@@ -59,6 +61,8 @@ jobs:
     outputs:
       calx: ${{ steps.pick.outputs.calx }}
       calx_matrix: ${{ steps.pick.outputs.calx_matrix }}
+      podman: ${{ steps.pick.outputs.podman }}
+      notes_step: ${{ steps.pick.outputs.notes_step }}
       site: ${{ steps.pick.outputs.site }}
       install: ${{ steps.pick.outputs.install }}
       docker: ${{ steps.pick.outputs.docker }}
@@ -94,9 +98,24 @@ jobs:
             site:
               - 'site/**'
               - 'release-notes/**'
+            # What install.sh and `loom install` put on a server, the service's own copy
+            # and its updates.
             install:
-              - 'shared/**'
-              - 'server/**'
+              - 'server/install.sh'
+              - 'server/setup.calx'
+              - 'server/main.calx'
+              - 'server/update.calx'
+              - 'server/chrome.calx'
+              - 'server/sandbox.calx'
+              - 'shared/release.calx'
+              - 'tests/setup/server_follow.calx'
+            # The release's notes step and what the server makes of its notes.
+            notes_step:
+              - 'release-notes/**'
+              - 'scripts/notes.calx'
+              - '.github/actions/notes/**'
+              - 'server/release_notes.calx'
+              - 'server/whatsnew.calx'
             docker:
               - 'Dockerfile'
               - '.dockerignore'
@@ -118,10 +137,38 @@ jobs:
               - 'server/computer.calx'
               - 'server/computer/**'
               - 'tests/setup/computer.calx'
-            # What keeps a computer in: Debian's, in Podman and in Docker.
+            # What keeps a computer or a sandbox in: Debian's computer, in Podman and in
+            # Docker. The sandboxes area of scripts/check.calx, which has the same paths.
             fence:
-              - 'shared/**'
-              - 'server/**'
+              - 'server/sandbox.calx'
+              - 'server/fence.calx'
+              - 'server/egress.calx'
+              - 'server/gate.calx'
+              - 'server/walls.calx'
+              - 'server/computer.calx'
+              - 'server/computer/**'
+              - 'server/systems.calx'
+              - 'tests/fake_runtime/**'
+            # What has the protocol tests run tests/protocol/sandbox.calx, which needs
+            # Podman with pasta: the sandboxes area, the test, and what every test runs on
+            # (scripts/check.calx, EVERY).
+            podman:
+              - 'server/sandbox.calx'
+              - 'server/fence.calx'
+              - 'server/egress.calx'
+              - 'server/gate.calx'
+              - 'server/walls.calx'
+              - 'server/computer.calx'
+              - 'server/computer/**'
+              - 'server/systems.calx'
+              - 'tests/fake_runtime/**'
+              - 'tests/protocol/sandbox.calx'
+              - 'tests/kit.calx'
+              - 'tests/fake_agent/**'
+              - 'shared/client.calx'
+              - 'shared/obj.calx'
+              - 'shared/protocol.calx'
+              - '.calx-version'
 
       # Calx code that branches on Windows: a line a pull request adds or removes in a
       # .calx file that names it (`env.os() == "windows"`). A diff GitHub won't give, as
@@ -153,7 +200,9 @@ jobs:
           DESKTOP: ${{ steps.filter.outputs.desktop }}
           COMPUTER: ${{ steps.filter.outputs.computer }}
           FENCE: ${{ steps.filter.outputs.fence }}
+          PODMAN: ${{ steps.filter.outputs.podman }}
           NOTES: ${{ steps.filter.outputs.notes }}
+          NOTES_STEP: ${{ steps.filter.outputs.notes_step }}
         run: |
           every='{"system":["debian","ubuntu","fedora"],"runtime":["podman","docker"]}'
           debian='{"system":["debian"],"runtime":["podman","docker"]}'
@@ -164,12 +213,12 @@ jobs:
           macos='{"os":"macos-latest","shard":"","slot":"","first":true}'
           {
             if [ "$FULL" = true ]; then
-              printf 'calx=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
+              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
               echo "computer_matrix=$every"
               echo "calx_matrix={\"include\":[$linux,$windows,$macos]}"
             elif [ "$PR" != true ]; then
-              # A push to main: the Linux checks.
-              printf 'calx=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
+              # A push to main: the Linux checks, with every protocol test.
+              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
               echo "computer_matrix=$debian"
               echo "calx_matrix={\"include\":[$linux]}"
             else
@@ -178,6 +227,8 @@ jobs:
               on() { if [ "$CI_CHANGED" = true ] || [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
               own() { if [ "$2" = true ]; then echo "$1=true"; else echo "$1=false"; fi; }
               on calx "$CALX"
+              own podman "$PODMAN"
+              on notes_step "$NOTES_STEP"
               on site "$SITE"
               on install "$INSTALL"
               own docker "$DOCKER"
@@ -200,7 +251,9 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
   # Every Calx check and test (scripts/check.calx). On Linux in two shards side by side,
-  # each with half the protocol tests, so a pull request waits for half of them.
+  # each with half the protocol tests by their time, so a pull request waits for half of
+  # them; and of those, on a pull request, only what its change can break (--since the
+  # commit it merges into).
   calx:
     name: calx (${{ matrix.os }}${{ matrix.shard != '' && format(', {0}', matrix.shard) || '' }})
     needs: changes
@@ -213,7 +266,10 @@ jobs:
     # without the object cache (#568).
     timeout-minutes: 30
     steps:
+      # With the commit a pull request merges into, HEAD^1, for what it changed.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - uses: ./.github/actions/calx
         with:
@@ -221,7 +277,7 @@ jobs:
 
       # The sandbox test runs members' agents in rootless Podman, with pasta.
       - name: Podman and pasta (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.podman == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y passt
@@ -231,7 +287,8 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-        run: calx scripts/check.calx ${SHARD:+--shard "$SHARD"}
+          SINCE: ${{ github.event_name == 'pull_request' && !inputs.full && 'HEAD^1' || '' }}
+        run: calx scripts/check.calx ${SHARD:+--shard "$SHARD"} ${SINCE:+--since "$SINCE"}
 
       - name: The browser a server fetches for itself (Linux)
         if: runner.os == 'Linux' && matrix.first
@@ -251,11 +308,12 @@ jobs:
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the
   # server built after the step carries that release's notes. A version with no tag fails
-  # the step, and a dry run's isn't checked.
+  # the step, and a dry run's isn't checked. On a pull request, when it changes the step or
+  # the notes.
   release-notes:
     name: release notes (ubuntu-latest)
     needs: changes
-    if: needs.changes.outputs.calx == 'true'
+    if: needs.changes.outputs.notes_step == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -331,9 +389,9 @@ jobs:
   # with none of its processes crashing (LOO-577), Chromium installed with sudo on
   # Debian, a document made in LibreOffice and saved, a document opened, the
   # terminal and the file manager, then paused, woken, stopped and removed. Its
-  # pictures are kept as an artifact. A pull request that changes the server runs
-  # Debian's in both runtimes, for the fence; every system's runs in a full run, and on
-  # a pull request that changes the computers themselves.
+  # pictures are kept as an artifact. A pull request that changes what keeps a computer
+  # or a sandbox in runs Debian's in both runtimes, for the fence; every system's runs in
+  # a full run, and on a pull request that changes the computers themselves.
   computer:
     name: computer, Firefox and apps (${{ matrix.system }} on ${{ matrix.runtime }})
     needs: changes
@@ -394,7 +452,8 @@ jobs:
         run: bun run check
 
   # loom install on a fresh server, through install.sh as a person runs it, with a
-  # release served from a folder: the user, the service, and the instance answering.
+  # release served from a folder: the user, the service, and the instance answering. On
+  # a pull request, when it changes what an install puts on a server.
   install:
     name: install (ubuntu-latest)
     needs: changes

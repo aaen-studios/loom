@@ -21,6 +21,8 @@ module tests.protocol.sandbox
 // built in the image where this system's C library is newer than the image's.
 //
 //     calx tests/protocol/sandbox.calx
+//
+// ci-area: sandboxes
 import std.env
 import std.fs
 import std.json.{Json}

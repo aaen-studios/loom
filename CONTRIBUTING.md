@@ -17,7 +17,7 @@ From the repository's root:
 
 ```sh
 calx scripts/ready.calx                  # what a pull request's CI runs, for what you changed
-calx scripts/check.calx                  # every Calx check and test, as CI runs them
+calx scripts/check.calx                  # every Calx check and test, as the nightly run runs them
 calx build server/main.calx -o loom      # the server: loom serve, loom install, …
 cd desktop && cargo run --release        # the desktop app; it builds the core itself
 cd site && bun install && bun run check  # loom.rip's checks
