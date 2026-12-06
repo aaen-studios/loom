@@ -96,6 +96,11 @@ pub struct Computers {
     /// What the tip under ⋯ says once Copy from computer's answer came, for the
     /// window to show: "Copied", or "Nothing to copy" for a clipboard with no text.
     pub copied: Option<&'static str>,
+    /// Whether the screen comes as H.264, and its access units the window's decoder
+    /// hasn't taken yet, in order, from a key frame (LOO-805).
+    pub video: bool,
+    pub units: Vec<Vec<u8>>,
+    keyed: bool,
     rewatch: bool,
     /// The agents whose computer this device has asked about since it connected.
     asked: HashSet<String>,
@@ -107,6 +112,18 @@ const INPUT: &str = "computer.input";
 const SETUP: &str = "computer.setup";
 const CLIP: &str = "app.computer_clip";
 const CLIP_SAID: &str = "app.computer_clip_said";
+/// The most access units that wait for the window's decoder (LOO-805): eight seconds' worth.
+const UNITS_MOST: usize = 120;
+
+impl Computers {
+    /// The window's decoder couldn't go on: what's come drops, and it watches again,
+    /// which starts the cast again at a key frame (LOO-805).
+    pub fn watch_again(&mut self) {
+        self.units.clear();
+        self.keyed = false;
+        self.rewatch = true;
+    }
+}
 
 impl Model {
     /// `agent`'s computer, as last heard.
@@ -298,6 +315,8 @@ impl Model {
         }
         if c.watching != agent {
             c.frame = None;
+            c.units.clear();
+            c.keyed = false;
         }
         c.follows = follow;
         let frame = if let Some(a) = agent.clone() {
@@ -313,7 +332,8 @@ impl Model {
 
     fn computer_watch_frame(&mut self, agent: &str) -> Value {
         let id = self.id(WATCH);
-        let mut args = json!({"agent": agent, "on": true, "follow": self.computers.follows});
+        // It decodes H.264, so its screen comes as video where the computer can (LOO-805).
+        let mut args = json!({"agent": agent, "on": true, "follow": self.computers.follows, "codecs": ["h264"]});
         if let Some((w, h)) = self.computers.size {
             args["width"] = json!(w);
             args["height"] = json!(h);
@@ -342,12 +362,35 @@ impl Model {
         }
         let seq = self.computers.frame.as_ref().map_or(0, |p| p.seq) + 1;
         let size = |k: &str, or: f32| head.get(k).and_then(Value::as_f64).map_or(or, |v| v as f32);
+        // As video (LOO-805): each access unit waits, in order, for the window's
+        // decoder, the frame keeping only the screen's size. Too many waiting, the
+        // window has fallen behind: they go, and it watches again, which starts the
+        // cast again at a key frame.
+        let video = head.get("codec").and_then(Value::as_str) == Some("h264");
+        let jpeg = if video {
+            let key = head.get("key").and_then(Value::as_bool) == Some(true);
+            if key || self.computers.units.len() >= UNITS_MOST {
+                if !key && self.computers.keyed {
+                    self.computers.rewatch = true;
+                }
+                self.computers.units.clear();
+                self.computers.keyed = key;
+            }
+            if self.computers.keyed {
+                self.computers.units.push(jpeg);
+            }
+            Vec::new()
+        } else {
+            self.computers.units.clear();
+            jpeg
+        };
         self.computers.frame = Some(PageFrame {
             jpeg,
             width: size("width", SCREEN_W),
             height: size("height", SCREEN_H),
             seq,
         });
+        self.computers.video = video;
         self.computers.moved = true;
     }
 
@@ -575,6 +618,45 @@ mod tests {
         m.take(&json!({"t": "result", "id": empty["id"], "value": {"text": ""}}));
         assert_eq!(m.to_copy.len(), 1);
         assert_eq!(m.computers.copied, Some("Nothing to copy"));
+    }
+
+    #[test]
+    fn the_screen_as_video_waits_in_order_from_a_key_frame() {
+        let mut m = Model::new();
+        let watched = m.watch_computer(Some("a_1".into()), false).unwrap();
+        assert_eq!(watched["args"]["codecs"], json!(["h264"]));
+        let head = |key: bool| json!({"t": "computer.frame", "agent": "a_1", "width": 1920, "height": 1080, "codec": "h264", "key": key});
+        // Before a key frame, there's nothing to decode from.
+        m.take_screen(&head(false), vec![1]);
+        assert!(m.computers.video && m.computers.units.is_empty());
+        m.take_screen(&head(true), vec![2]);
+        m.take_screen(&head(false), vec![3]);
+        assert_eq!(m.computers.units, vec![vec![2], vec![3]]);
+        assert!(m
+            .computers
+            .frame
+            .as_ref()
+            .is_some_and(|f| f.jpeg.is_empty() && f.width == 1920.0));
+        // Fallen too far behind, it watches again, for a key frame.
+        for _ in 0..super::UNITS_MOST {
+            m.take_screen(&head(false), vec![4]);
+        }
+        assert!(m.computers.units.is_empty());
+        let mut out = Vec::new();
+        m.computer_fetches(&mut out);
+        assert!(out.iter().any(|f| f["name"] == "computer.watch"));
+        // A JPEG after it is a picture again.
+        m.take_screen(
+            &json!({"t": "computer.frame", "agent": "a_1", "width": 1920, "height": 1080}),
+            vec![255, 216],
+        );
+        assert!(
+            !m.computers.video
+                && m.computers
+                    .frame
+                    .as_ref()
+                    .is_some_and(|f| f.jpeg == vec![255, 216])
+        );
     }
 
     #[test]

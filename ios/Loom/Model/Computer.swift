@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // Each agent's computer on the phone (docs/computers.md, "Agent computers", "Watching and taking
@@ -55,6 +56,11 @@ struct ComputerState {
     /// The screen's newest picture, and the screen's own size, which input is in.
     var picture: Data?
     var screen = (width: 1920.0, height: 1080.0)
+    /// As video (LOO-805): the newest picture its access units made, the decoder they
+    /// go through in order, and whether it's had a key frame to start from.
+    var decoded: CGImage?
+    var video: ScreenVideo?
+    var keyed = false
     /// What was watched is watched again after a reconnect.
     var rewatch = false
     /// The agents whose computer this phone has asked about since it connected.
@@ -100,6 +106,7 @@ extension Model {
         // A screen that went to sleep or off isn't the screen any more.
         if !c.running && c.state != "waking" && computers.watching == agent {
             computers.picture = nil
+            computers.decoded = nil
         }
         computers.of[agent] = c
     }
@@ -112,8 +119,28 @@ extension Model {
 
     private func takeScreen(head: JSON, jpeg: Data) {
         guard computers.watching == head["agent"].text else { return }
-        computers.picture = jpeg
         computers.screen = (head["width"].double ?? 1920, head["height"].double ?? 1080)
+        guard head["codec"].text == "h264" else {
+            computers.picture = jpeg
+            computers.decoded = nil
+            return
+        }
+        // As video (LOO-805): each access unit through the decoder in order, from a key
+        // frame. One it can't decode has the phone watch again, which starts the cast
+        // again at a key frame.
+        if head["key"].bool == true {
+            computers.keyed = true
+            if computers.video == nil { computers.video = ScreenVideo() }
+        }
+        guard computers.keyed, let video = computers.video else { return }
+        if let image = video.decode(jpeg) {
+            computers.decoded = image
+            computers.picture = nil
+        } else if head["key"].bool == true {
+            computers.keyed = false
+            computers.video = nil
+            computers.rewatch = true
+        }
     }
 
     /// After a reconnect: what was watched is watched again, and each agent's computer
@@ -140,6 +167,9 @@ extension Model {
     func watchComputer(_ agent: String?) -> JSON? {
         guard computers.watching != agent else { return nil }
         computers.picture = nil
+        computers.decoded = nil
+        computers.video = nil
+        computers.keyed = false
         let old = computers.watching
         computers.watching = agent
         if let agent { return watchFrame(agent) }
@@ -148,7 +178,8 @@ extension Model {
     }
 
     private func watchFrame(_ agent: String) -> JSON {
-        var args: [String: JSON] = ["agent": JSON(agent), "on": true, "follow": false]
+        // It decodes H.264, so its screen comes as video where the computer can (LOO-805).
+        var args: [String: JSON] = ["agent": JSON(agent), "on": true, "follow": false, "codecs": ["h264"]]
         if let size = computers.size {
             args["width"] = JSON(size.0)
             args["height"] = JSON(size.1)

@@ -844,7 +844,7 @@ pub struct Op {
 
 pub enum In {
     Do(Op)
-    Watch(i64, i64, bool)    // the biggest any watcher shows its screen at, 0 by 0 for no one; whether to wake it for them
+    Watch(i64, i64, bool, bool)    // the biggest any watcher shows its screen at, 0 by 0 for no one; whether to wake it for them; whether each watcher decodes H.264, so it's cast as video (LOO-805)
     Held(bool)    // whether the person has control, so its screen goes out without its own cursor, theirs being the one they see
     Input(String)    // a line for the helper from what the person does, checked by input_line
     Clip(String)    // the person asks for its clipboard, Copy from computer, answered by its id with Back.Clip
@@ -863,6 +863,7 @@ pub enum Back {
     SetUp(String)    // what runs computers here was set up, or why it couldn't be
     Frame(String, List<u8>, i64, i64)    // a picture of its screen for those watching, a JPEG, when it changed; and the screen's own size, which the person's clicks are in
     Clip(String, String, String?)    // its clipboard as text, for the person who asked (In.Clip): its key, the ask's id, and the text, or none when it couldn't be read
+    Video(String, List<u8>, i64, i64, bool)    // one access unit of its screen as H.264 for those watching (CAST_VIDEO), the screen's own size, and whether it's a key frame
     Ended(u64)    // the thread numbered so is ending, for the loop to join
 }
 
@@ -1025,6 +1026,112 @@ fn a_wide_cast_moves_lighter_and_rests_sharp() {
     assert(still.contains("loom-computer-u_1-a_2 ffmpeg") and still.contains("-draw_mouse 0 -video_size 1920x1080 -i :0 -frames:v 1 -vf scale=1920:1080 -q:v 5 "))
 }
 
+// --- Its screen as video (LOO-805) ---
+//
+// Where everyone watching decodes H.264 (computer.watch's `codecs`), a computer
+// whose ffmpeg has libx264 casts its screen as video rather than a JPEG a picture:
+// only what changed goes, so a screen where a line of text changes sends a few
+// kilobytes, not a whole picture. Each access unit goes out as it's whole, the
+// first of a cast a key frame; a view that opens starts the cast again, so it
+// begins at one.
+
+// The same as CAST, as H.264 in Annex B: $5 is its CRF (VIDEO_CRF). x264 with
+// zerolatency holds no frame back, and puts a delimiter before each access unit,
+// which units() splits them at; a key frame only every minute, as a new view gets
+// its own.
+pub const CAST_VIDEO: str = #"exec 3<&0; ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse "$1" -framerate "$4" -video_size "$2" -i :0 -vf "scale=$3,format=yuv420p" -c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -g 900 -crf "$5" -x264-params aud=1 -flush_packets 1 -f h264 - </dev/null & p=$!; (cat <&3 >/dev/null; kill $p 2>/dev/null) & wait $p"#
+
+// The CRF a video cast goes at: lower is sharper, for small text.
+const VIDEO_CRF: i64 = 21
+
+// How long a video cast's reader waits for more of an access unit before it takes
+// what it has as whole: ffmpeg writes each in one go.
+const UNIT_GAP_MS: u64 = 15
+
+// Whether a computer on `system` casts video for those who decode it: Debian's and
+// Ubuntu's ffmpeg have libx264; Fedora's ffmpeg-free hasn't, so those cast JPEGs.
+pub fn video_system(system: String) -> bool {
+    return system == "debian" or system == "ubuntu"
+}
+
+// The NAL unit types in `au`, an access unit in Annex B, in order.
+fn nal_types(au: List<u8>) -> List<u8> {
+    var out = List<u8>()
+    var k: usize = 0
+    while k + 3 < au.len() {
+        if au[k] == 0 and au[k + 1] == 0 and au[k + 2] == 1 {
+            out.push(au[k + 3] & 31)
+            k += 3
+        } else {
+            k += 1
+        }
+    }
+    return out
+}
+
+// Whether access unit `au` is a key frame: it has an IDR picture.
+pub fn key_unit(au: List<u8>) -> bool {
+    return nal_types(au).contains(5)
+}
+
+// The whole access units at the front of `buf`, an H.264 stream in Annex B with a
+// delimiter before each, taken off it: each the next one's delimiter ends; and
+// with `all`, the last one too, once it has a picture, when nothing more came for
+// a moment. What's before the first delimiter is dropped.
+pub fn units(buf: mut List<u8>, all: bool) -> List<List<u8>> {
+    var starts = List<usize>()
+    var k: usize = 0
+    while k + 3 < buf.len() {
+        if buf[k] == 0 and buf[k + 1] == 0 and buf[k + 2] == 1 and (buf[k + 3] & 31) == 9 {
+            starts.push(if k > 0 and buf[k - 1] == 0 { k - 1 } else { k })
+            k += 4
+        } else {
+            k += 1
+        }
+    }
+    var out = List<List<u8>>()
+    if starts.len() == 0 { return out }
+    var j: usize = 0
+    while j + 1 < starts.len() {
+        out.push(buf[starts[j]..starts[j + 1]].copy())
+        j += 1
+    }
+    let last = starts[starts.len() - 1]
+    let tail = buf[last..].copy()
+    let types = nal_types(tail.copy())
+    if all and (types.contains(1) or types.contains(5)) {
+        out.push(tail)
+        buf.clear()
+    } else {
+        buf.clear()
+        buf.extend(tail)
+    }
+    return out
+}
+
+@test
+fn a_video_cast_goes_an_access_unit_at_a_time() {
+    let aud: List<u8> = [0u8, 0, 0, 1, 9, 16]
+    let idr: List<u8> = [0u8, 0, 0, 1, 103, 66, 0, 0, 0, 1, 104, 206, 0, 0, 1, 101, 136, 132]
+    let p: List<u8> = [0u8, 0, 0, 1, 65, 154, 2]
+    var buf: List<u8> = [7u8, 7]
+    buf.extend(aud.copy())
+    buf.extend(idr.copy())
+    buf.extend(aud.copy())
+    buf.extend(p.copy())
+    // The second's delimiter ends the first; the second waits for more.
+    let first = units(mut buf, false)
+    assert(first.len() == 1 and key_unit(first[0].copy()) and first[0].len() == aud.len() + idr.len())
+    assert(buf.len() == aud.len() + p.len())
+    // Nothing more came: the last is whole, as it has its picture.
+    let second = units(mut buf, true)
+    assert(second.len() == 1 and not key_unit(second[0].copy()) and buf.len() == 0)
+    // A delimiter alone isn't one yet.
+    var lone = aud.copy()
+    assert(units(mut lone, true).len() == 0 and lone.len() == aud.len())
+    assert(video_system(String("debian")) and video_system(String("ubuntu")) and not video_system(String("fedora")))
+}
+
 // A watched screen's cast, while it runs: the thread reading it, numbered `n`, and
 // what tells it to go on or end.
 struct Cast {
@@ -1056,6 +1163,7 @@ struct Caster {
     // the runtime that runs it; empty for one at CAST_Q already.
     rt: Runtime
     still: List<String>
+    video: bool    // whether it's H.264 (CAST_VIDEO), going an access unit at a time
 }
 
 impl Caster {
@@ -1087,6 +1195,17 @@ impl Task for Caster {
                 }
             }
             if stop { break }
+            if k.video {
+                // Each access unit as soon as it's whole: once the next begins, or
+                // when nothing more of it comes for a moment.
+                let more = k.child.read(if buf.len() > 0 { UNIT_GAP_MS } else { 1000 })
+                if more.len() == 0 and k.child.ended() { break }
+                if more.len() > 0 { buf.extend(more.copy()) }
+                for au in units(mut buf, more.len() == 0) {
+                    k.back.send(Back.Video(k.key.copy(), au.copy(), k.width, k.height, key_unit(au)))
+                }
+                continue
+            }
             let got = k.child.read(if rested { 1000 } else { 100 })
             var changed = false
             if got.len() == 0 {
@@ -1146,6 +1265,7 @@ struct Worker {
     cast_size: (i64, i64)    // the biggest any watcher shows it at, 0 by 0 for no one
     next_cast: i64    // when to start the cast again after it ended
     held: bool    // whether the person has control, so its cast leaves out its cursor
+    video: bool    // whether its cast is H.264, for watchers who all decode it, on a system whose ffmpeg encodes it (LOO-805)
     said_running: bool    // whether this thread has said it's running since it last said otherwise
     fenced: bool    // whether this thread has fenced its network since it last started (server/fence.calx)
     before: List<Thread>    // this agent's computer threads still ending, waited for before anything
@@ -1167,7 +1287,7 @@ impl Task for Worker {
             let wait: u64 = if w.runs.len() > 0 { 50000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
                 some(In.Do(op)) => w.op(op),
-                some(In.Watch(width, height, wake)) => w.watch(width, height, wake),
+                some(In.Watch(width, height, wake, video)) => w.watch(width, height, wake, video),
                 some(In.Held(on)) => w.hold(on),
                 some(In.Input(line)) => w.input(line),
                 some(In.Clip(id)) => w.clip(id),
@@ -1203,7 +1323,7 @@ pub fn start(n: u64, key: String, rt: Runtime, spec: Spec, before: own List<Thre
     let to = inbox.sender()
     let box = box_name(spec.user.copy(), spec.agent.copy())
     let (width, height) = screen_of(some(spec.screen.copy()))
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, width: width, height: height, cast: none, casts: 0, cast_ended: Receiver<u64>(), cast_size: (0, 0), next_cast: 0, held: false, said_running: false, fenced: false, before: before, seen: none, next_watch: 0, log_since: 0, firefox_crashes: 0 }) }
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), rt: rt.copy(), spec: spec.copy(), box: box, inbox: inbox, back: back.copy(), helper: none, runs: List<Running>(), next_log: 0, width: width, height: height, cast: none, casts: 0, cast_ended: Receiver<u64>(), cast_size: (0, 0), next_cast: 0, held: false, video: false, said_running: false, fenced: false, before: before, seen: none, next_watch: 0, log_since: 0, firefox_crashes: 0 }) }
     return (to, t)
 }
 
@@ -1393,10 +1513,14 @@ impl Worker {
 
     // Who watches it now: the biggest view, or no one. `wake` makes or wakes it
     // for them, as opening its screen does; otherwise only a running one is cast.
-    fn watch(self: mut Worker, width: i64, height: i64, wake: bool) {
+    // With `video`, everyone watching decodes H.264, and it's cast so where its
+    // system's ffmpeg encodes it.
+    fn watch(self: mut Worker, width: i64, height: i64, wake: bool, video: bool) {
         let size = if width > 0 or height > 0 { cast_size(width, height, self.width, self.height) } else { (0, 0) }
-        if size != self.cast_size { self.close_cast() }
+        let as_video = video and video_system(self.spec.system.id.copy())
+        if size != self.cast_size or as_video != self.video { self.close_cast() }
         self.cast_size = size
+        self.video = as_video
         if size == (0, 0) { return }
         if wake {
             match self.awake() {
@@ -1410,8 +1534,11 @@ impl Worker {
             }
         }
         self.next_cast = 0
-        // The newest picture at once, for a view that opens on a still screen.
-        if let c = self.cast.take() {
+        // The newest picture at once, for a view that opens on a still screen; a
+        // video cast starts again, so the view that opened begins at a key frame.
+        if self.video {
+            self.close_cast()
+        } else if let c = self.cast.take() {
             var cast = c
             cast.to.send(CastIn.Again)
             self.cast = some(cast)
@@ -1456,16 +1583,18 @@ impl Worker {
         if self.cast_size == (0, 0) or self.cast != none or not self.said_running or now() < self.next_cast { return }
         self.next_cast = now() + 2000
         let (w, h) = self.cast_size
-        let q = cast_q(w)
-        let args: List<String> = [String("exec"), String("-i"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(CAST), String("loom"), String(if self.held { "0" } else { "1" }), "{self.width}x{self.height}", "{w}:{h}", "{CAST_FPS}", "{q}"]
+        // A video cast goes at its CRF; a JPEG one at its quality, with a still after it
+        // where that's MOTION_Q.
+        let q = if self.video { VIDEO_CRF } else { cast_q(w) }
+        let args: List<String> = [String("exec"), String("-i"), String("--user"), String("agent"), self.box.copy(), String("sh"), String("-c"), String(if self.video { CAST_VIDEO } else { CAST }), String("loom"), String(if self.held { "0" } else { "1" }), "{self.width}x{self.height}", "{w}:{h}", "{CAST_FPS}", "{q}"]
         match self.rt.command().args(args).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Null).spawn() {
             ok(child) => {
                 self.casts += 1
                 let inbox = Receiver<CastIn>()
                 let to = inbox.sender()
                 let waker = child.waker()
-                let still = if q == CAST_Q { List<String>() } else { still_args(self.box.copy(), "{self.width}x{self.height}", w, h, self.held) }
-                let t = unsafe { Thread.spawn(Caster { n: self.casts, key: self.key.copy(), child: child, inbox: inbox, back: self.back.copy(), ended: self.cast_ended.sender(), width: self.width, height: self.height, rt: self.rt.copy(), still: still }) }
+                let still = if self.video or q == CAST_Q { List<String>() } else { still_args(self.box.copy(), "{self.width}x{self.height}", w, h, self.held) }
+                let t = unsafe { Thread.spawn(Caster { n: self.casts, key: self.key.copy(), child: child, inbox: inbox, back: self.back.copy(), ended: self.cast_ended.sender(), width: self.width, height: self.height, rt: self.rt.copy(), still: still, video: self.video }) }
                 self.cast = some(Cast { n: self.casts, to: to, waker: waker, thread: t })
             },
             err(e) => eprintln("loom: casting {self.box}: {e}"),
@@ -2337,6 +2466,7 @@ pub struct Watcher {
     pub follow: bool
     pub width: i64
     pub height: i64
+    pub video: bool    // whether its app decodes H.264 (computer.watch's `codecs`)
 }
 
 // A computer whose thread is running.

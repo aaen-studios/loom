@@ -6672,6 +6672,7 @@ impl Instance {
                     none => i.answer_cmd(w, Answer.Refused(String("failed"), String("Its clipboard couldn't be read."))),
                 }
             },
+            computer.Back.Video(key, au, width, height, keyed) => i.computer_video(key, au, width, height, keyed),
             computer.Back.State(key, state) => {
                 if let m = mut i.computers.machines.find(key.copy()) {
                     m.state = state.copy()
@@ -6843,9 +6844,12 @@ impl Instance {
         var height: i64 = 0
         var opened = false
         var any = false
+        // Cast as video only while everyone watching decodes it (LOO-805).
+        var video = true
         for (_, w) in i.computers.watchers {
             if w.key != key { continue }
             any = true
+            video = video and w.video
             if not w.follow { opened = true }
             let (cw, ch) = computer.cast_size(w.width, w.height, sw, sh)
             width = width.max(cw)
@@ -6862,7 +6866,7 @@ impl Instance {
         }
         if let m = mut i.computers.machines.find(key.copy()) {
             if opened { m.used = now() }
-            m.to.send(computer.In.Watch(if any { width } else { 0 }, if any { height } else { 0 }, opened))
+            m.to.send(computer.In.Watch(if any { width } else { 0 }, if any { height } else { 0 }, opened, any and video))
         }
     }
 
@@ -6928,6 +6932,21 @@ impl Instance {
         return none
     }
 
+    // One access unit of `key`'s screen as H.264 (LOO-805), to the devices watching
+    // it, each of which decodes it: a binary message, its head saying so, and
+    // whether it's a key frame.
+    fn computer_video(i: Instance, key: String, au: List<u8>, width: i64, height: i64, keyed: bool) {
+        let (user, agent) = key.split_once("/") ?? (String(), String())
+        let head = "{Obj.new().s("t", String("computer.frame")).s("agent", agent).i("width", width).i("height", height).s("codec", String("h264")).b("key", keyed).done()}"
+        let binary = protocol.binary(head, au)
+        for (id, s) in i.sessions {
+            if not s.live or s.user != user { continue }
+            let w = i.computers.watchers.find(id) else continue
+            if w.key != key or not w.video { continue }
+            _ = i.server.send_binary(s.socket, binary.copy())
+        }
+    }
+
     // computer.watch, computer.take, computer.give and computer.input.
     fn computer_cmd(i: mut Instance, s: ServerSocket, user: String, name: String, args: Json) -> Answer ! Error {
         let agent = str_at(args.copy(), "agent") ?? String()
@@ -6938,7 +6957,12 @@ impl Instance {
                 if let old = i.computers.watchers.remove(s.id()) {
                     if old.key != key { try i.computer_watch_changed(old.key.copy()) }
                 }
-                let w = computer.Watcher { key: key.copy(), follow: bool_at(args.copy(), "follow") ?? false, width: int_at(args.copy(), "width") ?? 0, height: int_at(args, "height") ?? 0 }
+                // What it decodes besides JPEGs: "h264" has its screen cast as video
+                // (LOO-805), which goes only as binary messages.
+                var binary = false
+                if let session = i.sessions.find(s.id()) { binary = session.version >= protocol.BINARY_FRAMES }
+                let video = binary and vault.texts(at(args.copy(), "codecs")).contains(String("h264"))
+                let w = computer.Watcher { key: key.copy(), follow: bool_at(args.copy(), "follow") ?? false, width: int_at(args.copy(), "width") ?? 0, height: int_at(args, "height") ?? 0, video: video }
                 i.computers.watchers.insert(s.id(), w)
                 try i.computer_watch_changed(key.copy())
             } else {

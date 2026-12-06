@@ -27,6 +27,7 @@ mod perf;
 mod place;
 mod prefs;
 mod rail;
+mod screen_video;
 mod shell;
 mod signin;
 mod single;

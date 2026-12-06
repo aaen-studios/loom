@@ -34,6 +34,9 @@ pub(super) struct ComputerView {
     old: Vec<Arc<RenderImage>>,
     decoding: bool,
     tried: u64,
+    /// As video (LOO-805): its decoder, and the access units waiting for it.
+    video: crate::screen_video::ScreenVideo,
+    units: Vec<Vec<u8>>,
     /// Where the screen is drawn, and how tall the panel is, as last drawn.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     panel_h: Rc<Cell<f32>>,
@@ -169,8 +172,16 @@ impl Loom {
     /// Decodes the screen's newest frame off the UI thread, one at a time.
     pub(super) fn decode_screen(&mut self, cx: &mut Context<Self>) {
         let Some(f) = &self.model.computers.frame else {
+            // Nothing watched: a cast after this starts its own decoder, at a key frame.
+            self.cv.units.clear();
+            self.cv.video = Default::default();
             return;
         };
+        if self.model.computers.video {
+            self.cv.units.append(&mut self.model.computers.units);
+            self.decode_video(cx);
+            return;
+        }
         if self.cv.decoding || self.cv.tried == f.seq {
             return;
         }
@@ -190,6 +201,46 @@ impl Loom {
                         loom.cv.old.push(old);
                     }
                     cx.notify();
+                }
+                loom.decode_screen(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The screen as video (LOO-805): the access units that came, decoded off the UI
+    /// thread in order, a batch at a time, and the newest picture they make drawn. One
+    /// that can't be decoded has the window watch again, which starts the cast again at
+    /// a key frame.
+    fn decode_video(&mut self, cx: &mut Context<Self>) {
+        if self.cv.decoding || self.cv.units.is_empty() {
+            return;
+        }
+        let units = std::mem::take(&mut self.cv.units);
+        let video = self.cv.video.clone();
+        let seq = self.model.computers.frame.as_ref().map_or(0, |f| f.seq);
+        self.cv.decoding = true;
+        let task = cx.background_executor().spawn(async move {
+            video
+                .decode(&units)
+                .map(|p| p.map(|bgra| Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]))))
+        });
+        cx.spawn(async move |this, cx| {
+            let render = task.await;
+            let _ = this.update(cx, |loom, cx| {
+                loom.cv.decoding = false;
+                match render {
+                    Ok(Some(render)) => {
+                        if let Some((_, old)) = loom.cv.image.replace((seq, render)) {
+                            loom.cv.old.push(old);
+                        }
+                        cx.notify();
+                    }
+                    Ok(None) => {}
+                    Err(()) => {
+                        loom.cv.units.clear();
+                        loom.model.computers.watch_again();
+                    }
                 }
                 loom.decode_screen(cx);
             });

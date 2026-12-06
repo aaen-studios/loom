@@ -198,6 +198,21 @@ fn main() ! Error {
     }
     if verb == "volume" or verb == "ps" or verb == "logs" { return }
     if verb == "exec" {
+        if line.contains("ffmpeg") and line.contains("libx264") {
+            // A watched screen's cast as video (CAST_VIDEO): an access unit with a key
+            // frame, then one without, each after its delimiter, then a still screen
+            // until its input ends.
+            let key_frame: List<u8> = [0u8, 0, 0, 1, 9, 16, 0, 0, 0, 1, 103, 66, 0, 0, 0, 1, 104, 206, 0, 0, 1, 101, 136, 132]
+            let next_frame: List<u8> = [0u8, 0, 0, 1, 9, 48, 0, 0, 0, 1, 65, 154, 2]
+            for au in [key_frame, next_frame] {
+                io.write(au)
+                io.flush()
+                unsafe { sleep(200000000) }
+            }
+            var input = io.Lines()
+            while let _ = input.next() {}
+            return
+        }
         if line.contains("ffmpeg") and line.contains("-framerate") {
             // A watched screen's cast: two pictures, then a still screen, until its
             // input ends, as the instance lets go of it (server/computer.calx, CAST).

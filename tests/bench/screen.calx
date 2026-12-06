@@ -96,11 +96,19 @@ fn next_frame(s: mut Session, wait_ms: u32) -> usize? {
     return some(if s.binary { head + 1 + s.body.len() } else { head })
 }
 
-// Frames for `BUSY_S` seconds, watched `width` wide, while the screen changes all the time.
-fn busy(server: Child, s: mut Session, rt: String, name: String, agent: String, label: str, width: i64) ! Error {
-    _ = try s.cmd("q_wb", "computer.watch", Obj.new().s("agent", agent.copy()).b("on", true).i("width", width).i("height", width * 9 / 16).done())
+// Frames for `BUSY_S` seconds, watched `width` wide, while the screen changes all the time;
+// with `video`, by an app that decodes H.264 (LOO-805), whose access units go to the file
+// LOOM_SCREEN_H264 names, when it names one, for ffmpeg to check they decode.
+fn busy(server: Child, s: mut Session, rt: String, name: String, agent: String, label: str, width: i64, video: bool) ! Error {
+    let codecs = if video { Json.Array([Json.Str(String("h264"))]) } else { Json.Array(List<Json>()) }
+    _ = try s.cmd("q_wb", "computer.watch", Obj.new().s("agent", agent.copy()).b("on", true).i("width", width).i("height", width * 9 / 16).j("codecs", codecs).done())
+    let keep = if video { env.variable(String("LOOM_SCREEN_H264")) ?? String() } else { String() }
+    if keep.len() > 0 { try fs.write(keep.copy(), List<u8>()) }
     unsafe { sleep(1500000000) }
-    while let _ = next_frame(mut s, 50) {}
+    // What came meanwhile, its key frame among it.
+    while let _ = next_frame(mut s, 50) {
+        if keep.len() > 0 and s.binary { try fs.append(keep.copy(), s.body.copy()) }
+    }
     var count: usize = 0
     var bytes: usize = 0
     var shown = String()
@@ -113,6 +121,7 @@ fn busy(server: Child, s: mut Session, rt: String, name: String, agent: String, 
         if let size = next_frame(mut s, u32.wrap(i64.round(BUSY_S * 1000.0 - gone).max(1))) {
             count += 1
             bytes += size
+            if keep.len() > 0 and s.binary { try fs.append(keep.copy(), s.body.copy()) }
             if shown.len() == 0 { shown = "{at(s.frames[s.frames.len() - 1].copy(), "width")} x {at(s.frames[s.frames.len() - 1].copy(), "height")}" }
         }
     }
@@ -141,8 +150,10 @@ fn bench(server: Child, base: String, token: String, keys: usize, rt: String) ! 
     // while a page scrolls or a video plays.
     _ = try run(rt.copy(), [String("exec"), String("-d"), String("--user"), String("agent"), String("-e"), String("DISPLAY=:0"), name.copy(), String("xfce4-terminal"), String("--disable-server"), String("--maximize"), String("-e"), String(#"sh -c "while :; do date +%T.%N; ls -la /usr/bin | head -40; sleep 0.01; done""#)])
     unsafe { sleep(3000000000) }
-    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "the panel (720 px wide, as 480 at 150%)", 720)
-    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "full screen (1920 px wide)", 1920)
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "the panel (720 px wide, as 480 at 150%)", 720, false)
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "full screen (1920 px wide)", 1920, false)
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "the panel as H.264", 720, true)
+    try busy(server, mut app, rt.copy(), name.copy(), agent.copy(), "full screen as H.264", 1920, true)
     _ = quiet(rt.copy(), [String("exec"), name.copy(), String("pkill"), String("-f"), String("xfce4-terminal")])
     // A quiet terminal, which has the focus, for the person's keys.
     _ = try run(rt.copy(), [String("exec"), String("-d"), String("--user"), String("agent"), String("-e"), String("DISPLAY=:0"), name.copy(), String("xfce4-terminal"), String("--disable-server"), String("--maximize")])
