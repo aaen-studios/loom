@@ -21,7 +21,7 @@ pub(super) fn card(
 ) -> Div {
     if !a.live() {
         let icon = match a.state.as_str() {
-            "allowed" | "ask" => Ico::Check,
+            "allowed" | "ask" | "once" => Ico::Check,
             "declined" => Ico::X,
             _ => Ico::Minus,
         };
@@ -62,6 +62,9 @@ pub(super) fn card(
     };
     let note = if !a.here {
         Some(quiet(a.elsewhere()))
+    } else if !a.folder.is_empty() {
+        // A folder's card: the folder, as the person reads it (LOO-804).
+        Some(quiet(a.folder.clone()).font_family(crate::prefs::mono_font()))
     } else {
         (!a.note.is_empty()).then(|| quiet(a.note.clone()))
     };
@@ -94,7 +97,15 @@ pub(super) fn card(
                         .items_center()
                         .gap(px(space::S))
                         .text_size(px(size::BODY * scale))
-                        .child(Icon::new(Ico::KeyRound).small().text_color(tint))
+                        .child(
+                            Icon::new(if a.kind == "folder" {
+                                Ico::Folder
+                            } else {
+                                Ico::KeyRound
+                            })
+                            .small()
+                            .text_color(tint),
+                        )
                         .child(
                             div()
                                 .min_w_0()

@@ -204,6 +204,9 @@ pub struct Agent {
     pub computer: bool,
     /// The system its computer is made on, "" for the default's.
     pub computer_system: String,
+    /// The folders outside its own its person let it attach files from, on an access
+    /// card (LOO-804), each as the instance has it.
+    pub folders: Vec<String>,
 }
 
 /// One of the things an agent's program lets the person pick, such as its model.
@@ -3774,6 +3777,44 @@ fn escape_tags(line: &str, out: &mut String) {
                 rest = &rest[c.len_utf8()..];
             }
         }
+    }
+}
+
+/// A folder's path as the person reads it, their home as `~`, where the instance runs
+/// on this computer.
+pub fn home_shown(path: &str) -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    shown_under(path, &home)
+}
+
+fn shown_under(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with(['/', '\\'])) => {
+            format!("~{rest}")
+        }
+        _ => path.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::shown_under;
+
+    #[test]
+    fn a_folder_under_home_reads_with_a_tilde() {
+        assert_eq!(
+            shown_under("/home/ann/Documents/Invoices", "/home/ann/"),
+            "~/Documents/Invoices"
+        );
+        assert_eq!(shown_under("/home/anna/x", "/home/ann"), "/home/anna/x");
+        assert_eq!(
+            shown_under("C:\\Users\\Ann\\Documents", "C:\\Users\\Ann"),
+            "~\\Documents"
+        );
+        assert_eq!(shown_under("/srv/files", ""), "/srv/files");
     }
 }
 
@@ -11673,6 +11714,14 @@ impl Model {
                         }),
                         computer: a.get("computer").and_then(Value::as_bool) != Some(false),
                         computer_system: s(a, "computer_system"),
+                        folders: a
+                            .get("folders")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect(),
                     })
                     .collect::<Vec<_>>()
                     .into();
@@ -13622,6 +13671,13 @@ impl Model {
     /// Sets what agents may do on a host: `off`, `ask` or `allow`.
     pub fn set_ssh_host(&self, name: &str, mode: &str) -> Value {
         json!({"t": "host.set", "name": name, "mode": mode})
+    }
+
+    /// Takes back a folder `agent` was let attach files from (LOO-804). The agent's own
+    /// update follows, without it.
+    pub fn remove_agent_folder(&mut self, agent: &str, folder: &str) -> Value {
+        let id = self.id("app.folder_remove");
+        json!({"t": "cmd", "id": id, "name": "agent.folder_remove", "args": {"agent": agent, "folder": folder}})
     }
 
     /// Takes a host away.

@@ -36,6 +36,21 @@ import Testing
         #expect(c.accessActions.map(\.label) == ["Allow", "Ask each time", "Not now"])
     }
 
+    @Test func anyDeviceAnswersAFoldersCard() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        came(m, [["id": "msg_9", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1_795_187_000_000,
+                  "blocks": [["kind": "card", "card": ["id": "access_tc_4", "type": "access", "title": "Let Builder attach files from Invoices", "kind": "folder", "call": "tc_4", "agent": "a_1",
+                                                       "folder": "~/Documents/Invoices", "file": "2026-11.pdf", "device": "", "device_name": "", "host": "", "tool": "",
+                                                       "note": "", "actions": ["allow", "once", "not_now"], "state": "asking"]]]]])
+        let c = try card(m)
+        #expect(c.access?.here == true)
+        #expect(c.access?.folder == "~/Documents/Invoices")
+        #expect(c.accessActions.map(\.label) == ["Allow", "Just this file", "Not now"])
+        let f = m.answerAccess(c, .once)
+        #expect(f["args"]["answer"].text == "once")
+    }
+
     @Test func onAnotherDeviceItHasNotNowAlone() throws {
         let m = caughtUp()
         m.select("a_1")

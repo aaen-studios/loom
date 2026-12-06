@@ -21,7 +21,7 @@ struct AccessCard: View {
             VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                        Image(systemName: "key")
+                        Image(systemName: access.kind == "folder" ? "folder" : "key")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(tint)
                         Text(card.title)
@@ -29,10 +29,10 @@ struct AccessCard: View {
                             .foregroundStyle(P.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    let line = access.here ? access.note : "Allow it on \(access.deviceName)."
+                    let line = !access.here ? "Allow it on \(access.deviceName)." : access.folder.isEmpty ? access.note : access.folder
                     if !line.isEmpty {
                         Text(line)
-                            .font(Fonts.small)
+                            .font(access.folder.isEmpty ? Fonts.small : Fonts.mono(Tokens.PhoneSize.small))
                             .foregroundStyle(P.ink3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
