@@ -14,9 +14,16 @@ import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check, fetch}
 
+// How long a reply is waited on. Its pictures are taken in the agent's browser, which
+// closes when a turn ends, so each turn may start it again: up to the browser's own 60 s
+// for a start (server/browser.calx's LAUNCH_MS) and its 30 s for a call. On a busy
+// runner, as macOS CI's with every protocol test at once, a turn can take past 30 s
+// within those (LOO-749); one past them says what the browser said.
+const TURN_MS: u32 = 120000
+
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
     loop {
-        let created = try app.until("event", "message.created")
+        let created = try app.until("event", "message.created", TURN_MS)
         let m = at(created, "message")
         if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
     }
