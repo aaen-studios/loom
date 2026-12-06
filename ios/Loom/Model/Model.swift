@@ -2253,6 +2253,11 @@ final class Model {
     var routedLive: [String: Routed] = [:]
     /// This device's id and the account's, from `welcome`.
     var me: (user: String, device: String)?
+    /// The messages the agents list's search found (`messages.search`), and the search
+    /// they're for, which a newer one takes the place of (LOO-643).
+    var hits: [MessageHit] = []
+    var hitsFor = ""
+    var searchID = ""
     /// The person's username, from `welcome`, kept once heard (an instance before 0.7.4
     /// doesn't say it).
     var username: String?
@@ -3215,6 +3220,7 @@ final class Model {
     private func result(_ f: JSON) {
         if weftResult(f) || appResult(f) || liveResult(f) { return }
         if whatsNewResult(f) { return }
+        if searchResult(f) { return }
         if countsResult(f) { return }
         if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.

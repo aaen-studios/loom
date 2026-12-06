@@ -187,6 +187,37 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    /// What `messages.search` finds, as the instance finds it (protocol.md): messages with
+    /// every word of `query`, the last as a prefix, in their text, newest first, each
+    /// with the words around the match on one line and each matched word between U+0002
+    /// and U+0003.
+    private func searched(_ query: String) -> [JSON] {
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return [] }
+        var out: [(at: Int, json: JSON)] = []
+        for (_, list) in messages {
+            for m in list {
+                let text = m["blocks"].array.filter { $0["kind"].text == "text" }.map(\.["text"].text).joined(separator: " ")
+                let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacingOccurrences(of: "**", with: "")
+                let tokens = flat.split(separator: " ").map(String.init)
+                let found = words.enumerated().allSatisfy { n, w in
+                    tokens.contains { t in
+                        let bare = t.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                        return n == words.count - 1 ? bare.hasPrefix(w) : bare == w
+                    }
+                }
+                guard found else { continue }
+                let first = tokens.firstIndex { t in words.contains { t.lowercased().trimmingCharacters(in: .punctuationCharacters).hasPrefix($0) } } ?? 0
+                let shown = tokens[max(0, first - 4)..<min(tokens.count, first + 10)].map { t -> String in
+                    let bare = t.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                    return words.contains { bare.hasPrefix($0) } ? "\u{2}\(t)\u{3}" : t
+                }
+                out.append((m["at"].int ?? 0, ["message": m, "snippet": JSON(shown.joined(separator: " "))]))
+            }
+        }
+        return out.sorted { $0.at > $1.at }.prefix(30).map(\.json)
+    }
+
     /// `core.conn` as the core says it, with the loom's address and which instance it is
     /// once it knows them.
     private func conn(_ state: String, why: String? = nil) -> JSON {
@@ -358,6 +389,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             // sign-in, which sample servers can't do. The files the composer's @ picker
             // finds, and a file a message mentions, kept as the person's.
             switch f["name"].text {
+            case "messages.search":
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["results": .array(searched(f["args"]["query"].text))]])
             case "link.create":
                 // A code to add a device, and a Mac asking to be added with it soon after.
                 let code = "K7QF-M2XD"
