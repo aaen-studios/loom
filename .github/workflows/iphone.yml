@@ -4,20 +4,25 @@ name: iphone
 # loom's distribution certificate and uploaded with an App Store Connect API key
 # (scripts/appstore.calx):
 #
-# - A push to main that changes the app: a build for TestFlight's internal testers,
-#   as the next patch after the newest release (0.7.1 after v0.7.0).
-# - A tag v…: that release's build, sent to TestFlight's public group (Friends) and,
-#   once it's processed, to App Review. One review at a time: a newer release takes
-#   the place of one waiting for review or in review.
-# - Run by hand with `friends`: main built, and sent to the public group too.
+# - A push to main that changes the app: the app built and signed as for the App
+#   Store, so a change that breaks that shows at once. Nothing is uploaded.
+# - A tag v…: the only builds uploaded. That release's build goes to TestFlight's
+#   internal testers and its public group (Friends) and, once it's processed, to App
+#   Review. One review at a time: a newer release takes the place of one waiting for
+#   review or in review.
+# - Run by hand with `build`: main built as a push builds it. With `review`: App Review
+#   looked at now.
 # - Every six hours: App Review looked at again, so a release that waited for the one
 #   before it to be approved goes then.
+#
+# Each build's number is the run's number and attempt (48.1): rising, and a tag's run
+# says which number its release got.
 #
 # The repository variable LOOM_APP_REVIEW set to `off` keeps everything from App
 # Review: a tag still goes to TestFlight and the public group.
 #
 # Pull requests don't run it: they never wait on macOS runners (ci.yml). A change to how
-# the app is built shows in the next push to main's TestFlight build, and the app's own
+# the app is built shows in the next push to main's build, and the app's own
 # checks run in the nightly full run (full.yml).
 #
 # Without the secrets ios/RELEASING.md's setup gives, it says so and does nothing.
@@ -44,10 +49,10 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "testflight builds main for TestFlight; friends also sends it to the public group; review sends the newest release to App Review"
+        description: "build builds main and uploads nothing; review sends the newest release to App Review"
         type: choice
-        options: [testflight, friends, review]
-        default: testflight
+        options: [build, review]
+        default: build
 
 permissions:
   contents: read
@@ -104,14 +109,13 @@ jobs:
               if [ "$GITHUB_REF_TYPE" = tag ]; then
                 build=true; upload=true; review=true; friends=true; tag=true; version="${GITHUB_REF_NAME#v}"
               else
-                build=true; upload=true
+                build=true
               fi ;;
             schedule) review=true ;;
             workflow_dispatch)
               case "$WHAT" in
                 review) review=true ;;
-                friends) build=true; upload=true; friends=true ;;
-                *) build=true; upload=true ;;
+                *) build=true ;;
               esac ;;
           esac
           if [ "$friends" = true ] && [ -z "$BETA" ]; then
@@ -122,11 +126,13 @@ jobs:
             echo "::notice::LOOM_APP_REVIEW is off, so nothing goes to App Review (ios/RELEASING.md)."
             review=false
           fi
-          # Main's builds are the next patch after the newest release, so TestFlight's
-          # version is always newer than the App Store's.
+          # Main's builds, which go nowhere, are the next patch after the newest release.
           if [ -z "$version" ]; then
             IFS=. read -r major minor patch <<< "${newest:-0.0.0}"
             version="$major.$minor.$((patch + 1))"
+          fi
+          if [ "$upload" = true ]; then
+            echo "::notice::loom $version for the iPhone is build $NUMBER."
           fi
           {
             echo "build=$build"
@@ -139,7 +145,8 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
   # The app with the core, archived for a phone, signed by hand with the distribution
-  # certificate and the profiles `sign` makes, and uploaded to App Store Connect.
+  # certificate and the profiles `sign` makes, and for a tag uploaded to App Store
+  # Connect.
   build:
     name: build (macos-latest)
     needs: plan
@@ -204,6 +211,7 @@ jobs:
           codesign -d --entitlements - build/ios/Loom.xcarchive/Products/Applications/Loom.app
 
       - name: Upload
+        if: needs.plan.outputs.upload == 'true'
         run: |
           # In PEM's own lines, which xcodebuild's CryptoKit needs, however the secret kept them.
           key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
