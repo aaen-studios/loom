@@ -1,0 +1,31 @@
+[package]
+name = "loom-web"
+version = "0.2.0"
+edition = "2021"
+# The code. The name isn't MIT (TRADEMARKS.md).
+license = "MIT"
+publish = false
+description = "The web view of loom's panels and agents' pages on Linux"
+
+[[bin]]
+name = "loom-web"
+path = "src/main.rs"
+
+# wry's WebKitGTK, as Windows and the Mac have wry's WebView2 and WKWebView, in a GTK
+# offscreen window of its own (src/web.rs), and webkit2gtk for what wry doesn't set:
+# the rule list, the proxy and the page's settings. The same webkit2gtk wry pins.
+[target.'cfg(target_os = "linux")'.dependencies]
+wry = "0.57.4"
+gtk = "0.18.2"
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+webkit2gtk-sys = { version = "=2.0.2", features = ["v2_38"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+base64 = "0.23.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[profile.dev.package."*"]
+debug = false
+incremental = false

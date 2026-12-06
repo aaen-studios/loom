@@ -12,12 +12,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::panel::{self, Message, Panel, Source};
 use gpui_kit::*;
 use serde_json::{json, Value};
-use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::Rect;
-
-use crate::panel::{self, Message, Panel, Source};
 
 const PAGE: &str = include_str!("../panels/breakout/index.html");
 const GIVE_UP: Duration = Duration::from_secs(90);
@@ -45,8 +42,12 @@ struct BreakOut {
 }
 
 impl Render for BreakOut {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full()
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = div().size_full();
+        // On Linux the app draws the panel, from its `loom-web`'s frames (panel_linux.rs).
+        #[cfg(target_os = "linux")]
+        let panel = panel.child(panel::overlay(_window, _cx));
+        panel
     }
 }
 
@@ -131,10 +132,7 @@ pub fn run(out: std::path::PathBuf) {
                     // (app.rs, sync_panel): making one runs the main thread's loop.
                     cx.spawn(async move |this, cx| {
                         let mut context = panel::context(&data);
-                        let bounds = Rect {
-                            position: LogicalPosition::new(0.0, 0.0).into(),
-                            size: LogicalSize::new(800.0, 600.0).into(),
-                        };
+                        let bounds = panel::logical([0.0, 0.0, 800.0, 600.0]);
                         match Panel::open(&parent, &mut context, &source, bounds, door, stopped) {
                             Ok(p) => {
                                 let keys = keys(&p, handle);
@@ -153,7 +151,15 @@ pub fn run(out: std::path::PathBuf) {
                                 .timer(Duration::from_millis(50))
                                 .await;
                             let finished = this
-                                .update(cx, |t: &mut BreakOut, _| t.step())
+                                .update(cx, |t: &mut BreakOut, _cx| {
+                                    // On Linux, what the panel's `loom-web` sent comes in here, and
+                                    // its frames are drawn.
+                                    #[cfg(target_os = "linux")]
+                                    if panel::pump() {
+                                        _cx.notify();
+                                    }
+                                    t.step()
+                                })
                                 .unwrap_or(true);
                             if finished {
                                 break;

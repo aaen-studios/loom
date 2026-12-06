@@ -18,10 +18,15 @@ mod mac;
 mod meter;
 mod model;
 mod motion;
-// Linux has no panels yet, and links no web view (panel_none.rs).
-#[cfg_attr(target_os = "linux", path = "panel_none.rs")]
+// On Linux each panel is a `loom-web` of its own, and loom links no web view
+// (panel_linux.rs).
+#[cfg_attr(target_os = "linux", path = "panel_linux.rs")]
 mod panel;
-#[cfg(not(target_os = "linux"))]
+// What a panel is everywhere, and what its web view is held to, which `loom-web` takes in
+// too (desktop/web).
+mod panel_common;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod panel_policy;
 mod panel_test;
 mod perf;
 mod place;
@@ -179,7 +184,6 @@ fn main() {
         std::process::exit(core::mcp());
     }
     // The panel break-out test, which CI runs.
-    #[cfg(not(target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--panel-test") {
         let out = std::env::args()
             .nth(2)

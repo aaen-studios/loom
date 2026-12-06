@@ -39,7 +39,7 @@ Each git worktree builds the desktop app in its own `desktop/target`. A debug bu
 | [`core/`](core/) | The apps' core, as a static library |
 | [`shared/`](shared/) | Code the server and the core share: the protocol's types, the command list, the tools |
 | [`protocol/`](protocol/) | The wire protocol |
-| [`desktop/`](desktop/) | The GPUI app for Windows and macOS, and its installer in `desktop/setup/` |
+| [`desktop/`](desktop/) | The GPUI app for Windows, macOS and Linux, its installer in `desktop/setup/`, and `loom-web`, the web view of its panels on Linux, in `desktop/web/` |
 | [`ios/`](ios/) | The iPhone app |
 | [`push/`](push/) | The opt-in push relay |
 | [`shop/`](shop/) | The component shop's server, on loom.rip |

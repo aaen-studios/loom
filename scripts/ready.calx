@@ -16,6 +16,7 @@
 // - The site: its TypeScript check, with bun.
 // - The release notes: their credits (scripts/credits.calx), with gh.
 // - The desktop app: cargo fmt, clippy with warnings as errors, and its tests.
+// - loom-web, on Linux (desktop/web): the same.
 //
 // What needs root, Docker or another system is left to CI, and listed at the end: the
 // install under systemd, the Docker image, computers, the release notes' tag step, and
@@ -24,7 +25,7 @@
 //
 // Before the steps it deletes the desktop builds of the repository's other worktrees
 // whose pull request is merged or closed (`calx scripts/builds.calx clean`).
-import std.env.{args}
+import std.env.{args, os}
 import std.fs
 import std.process.{Command, exit, which}
 
@@ -170,6 +171,11 @@ fn main() ! Error {
     }
     if every or touches(changed.copy(), ["desktop/", ".github/actions/cargo/"]) {
         steps.push(Step { name: "The desktop app: format, lint and tests", commands: [(String("desktop"), words(["cargo", "fmt", "--check"])), (String("desktop"), words(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])), (String("desktop"), words(["cargo", "test", "--locked"]))], needs: "cargo" })
+    }
+    // loom-web, the web view of panels and pages on Linux, and its tests, which need the
+    // display this computer has.
+    if os() == "linux" and (every or touches(changed.copy(), ["desktop/web/", "desktop/src/panel_policy.rs"])) {
+        steps.push(Step { name: "loom-web: format, lint and tests", commands: [(String("desktop/web"), words(["cargo", "fmt", "--check"])), (String("desktop/web"), words(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])), (String("desktop/web"), words(["cargo", "test", "--locked"]))], needs: "cargo" })
     }
 
     if plan {
