@@ -2643,7 +2643,8 @@ final class Model {
                     // Only the device the tool is on says yes.
                     let on = c.access?.device ?? ""
                     // Any device answers a folder's card (LOO-804); a device's tool, only that device.
-                    c.access?.here = c.access?.kind == "folder" || (!on.isEmpty && on == me?.device)
+                    let folder = c.access?.kind == "folder"
+                    c.access?.here = folder || (!on.isEmpty && on == me?.device)
                 }
                 if c.type == "routine_off" {
                     c.sending = routineOnSending.contains(c.routine)
