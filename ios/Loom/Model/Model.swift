@@ -2206,6 +2206,8 @@ final class Model {
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
+    /// The agent programs the person has, in the instance's order, for a new agent's brain.
+    var programNames: [String] = []
     /// Whether the instance runs sandboxes, as `acp.list` says.
     var sandboxes = false
     /// Whether the instance keeps a secluded agent to its own folder, so an agent can be
@@ -3242,6 +3244,7 @@ final class Model {
                 if let title = p["title"].string { titles[p["name"].text] = title }
             }
             programTitles = titles
+            programNames = f["value"]["programs"].array.map { $0["name"].text }.filter { !$0.isEmpty }
             sandboxes = f["value"]["sandboxes"].bool ?? false
             canPrivate = f["value"]["private"].bool ?? false
             computers.here = f["value"]["computers"].bool ?? false

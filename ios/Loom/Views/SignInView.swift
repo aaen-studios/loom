@@ -32,11 +32,13 @@ struct SignInView: View {
             VStack(alignment: .leading, spacing: Tokens.Space.xl) {
                 if !adding {
                     VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                        ThreadView(mood: .writing, color: P.thread("periwinkle"), large: true)
-                            .frame(width: 120, height: 16)
+                        // The welcome: loom's thread colours woven across the screen (LOO-71).
+                        WelcomeWeave()
+                            .frame(height: 96)
+                            .padding(.horizontal, -(Tokens.PhoneSpace.gutter + 4))
                         Text("loom").font(Fonts.hero).foregroundStyle(P.ink)
                     }
-                    .padding(.top, 56)
+                    .padding(.top, 40)
                 }
 
                 if let check = model.adding {

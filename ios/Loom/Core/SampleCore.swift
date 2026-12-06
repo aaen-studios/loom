@@ -528,7 +528,17 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 }
                 tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
             case "acp.list":
-                tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [], "computers": true]])
+                // Two brains, for a new agent's (LOO-71).
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [["name": "claude", "title": "Claude Code"], ["name": "codex", "title": "Codex"]], "computers": true]])
+            case "agent.create":
+                // Made as the instance makes it, its thread idle at first.
+                let a = f["args"]
+                let id = "a_new_\(agents.count + 1)"
+                let agent: JSON = ["id": JSON(id), "name": a["name"], "color": JSON(a["color"].string ?? "periwinkle"), "acp_agent": a["acp_agent"], "permission": "ask", "revision": 1]
+                agents.append(agent)
+                conversations.append(["id": JSON("c_\(id)"), "agent": JSON(id), "title": "", "at": JSON(Sample.now()), "last": JSON(Sample.now())])
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["agent": agent]])
+                event("agent.created", ["agent": agent])
             case "computer.watch", "computer.take", "computer.give", "computer.input":
                 computerCmd(f)
             case "agent.file":
