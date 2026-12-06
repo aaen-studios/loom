@@ -163,6 +163,12 @@ struct AgentsView: View {
             .onChange(of: query.isEmpty) { _, empty in
                 if !empty { session.send(model.loadApps()) }
             }
+            // Messages, a quarter second after the typing stops (LOO-643).
+            .task(id: query) {
+                if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+                guard !Task.isCancelled else { return }
+                session.send(model.searchMessages(query))
+            }
             // Settings, the loom and New at the bottom, where a thumb reaches them.
             .modifier(ListBar {
                 Button("Settings", systemImage: "gearshape") {
@@ -241,6 +247,8 @@ struct AgentsView: View {
         let apps = model.appsFound(query)
         let q = query.trimmingCharacters(in: .whitespaces)
         let agents = model.shownAgents.filter { $0.name.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        // Messages from every chat, for this search only (LOO-643).
+        let hits = model.hitsFor == q ? model.hits : []
         if !apps.isEmpty {
             Section {
                 GroupHead(title: "Apps")
@@ -255,10 +263,25 @@ struct AgentsView: View {
                 }
             }
         }
+        if !hits.isEmpty {
+            Section {
+                GroupHead(title: "Messages")
+                    .padding(.top, apps.isEmpty ? 0 : Tokens.Space.s)
+                    .listRowBackground(P.bg)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(Self.insets)
+                ForEach(hits) { hit in
+                    MessageHitRow(hit: hit)
+                        .listRowBackground(P.bg)
+                        .listRowSeparatorTint(P.line)
+                        .listRowInsets(Self.insets)
+                }
+            }
+        }
         if !agents.isEmpty {
             Section {
                 GroupHead(title: "Agents")
-                    .padding(.top, apps.isEmpty ? 0 : Tokens.Space.s)
+                    .padding(.top, apps.isEmpty && hits.isEmpty ? 0 : Tokens.Space.s)
                     .listRowBackground(P.bg)
                     .listRowSeparator(.hidden)
                     .listRowInsets(Self.insets)

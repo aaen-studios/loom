@@ -221,3 +221,58 @@ struct UnreadDot: View {
             .accessibilityLabel("Unread")
     }
 }
+
+/// A message the agents list's search found (LOO-643): its agent's thread and name, when
+/// it was written, and the words around the
+/// match with the typed words in bold. A tap opens the chat at the message.
+struct MessageHitRow: View {
+    @Environment(Session.self) private var session
+    var hit: MessageHit
+
+    var body: some View {
+        let model = session.model
+        let agent = model.agent(hit.agent)
+        Button {
+            model.openHit(hit)
+        } label: {
+            HStack(alignment: .top, spacing: Tokens.Space.m + 2) {
+                if let agent {
+                    AgentThread(agent: agent, width: 30)
+                        .frame(width: 36, height: 36)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(agent?.name ?? "")
+                            .font(Fonts.ui(Tokens.PhoneSize.body, .medium))
+                            .foregroundStyle(P.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: Tokens.Space.s)
+                        ListTime(at: hit.at, color: P.ink3)
+                    }
+                    // The person's own as the list says them, after "You: ".
+                    Text((hit.person ? AttributedString("You: ") : AttributedString()) + MessageHitRow.bolded(hit))
+                        .font(Fonts.small)
+                        .foregroundStyle(P.ink3)
+                        .lineLimit(2)
+                }
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(hit.person ? "You" : agent?.name ?? ""): \(hit.snippet)")
+    }
+
+    /// The snippet with the words that matched in bold, in the list's ink.
+    static func bolded(_ hit: MessageHit) -> AttributedString {
+        var out = AttributedString(hit.snippet)
+        let chars = Array(hit.snippet)
+        for r in hit.marks where r.upperBound <= chars.count {
+            let lower = out.index(out.startIndex, offsetByCharacters: r.lowerBound)
+            let upper = out.index(out.startIndex, offsetByCharacters: r.upperBound)
+            out[lower..<upper].font = Fonts.ui(Tokens.PhoneSize.small, .semibold)
+            out[lower..<upper].foregroundColor = P.ink
+        }
+        return out
+    }
+}
