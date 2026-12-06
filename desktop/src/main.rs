@@ -253,9 +253,19 @@ fn main() {
         ));
         theme(cx, dark);
         let bounds = Bounds::centered(None, size(px(1120.), px(760.)), cx);
+        // On Linux the window opens where it was, as GPUI places it (place.rs); Windows and
+        // the Mac put it there once it's made (app.rs).
+        #[cfg(target_os = "linux")]
+        let window_bounds = shell::opening_bounds(
+            place::Place::load(&app::data_dir()),
+            bounds,
+            &shell::screens_of(cx),
+        );
+        #[cfg(not(target_os = "linux"))]
+        let window_bounds = WindowBounds::Windowed(bounds);
         let (window, _) = gpui_kit::open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 // As narrow as the rail beside the chat at its narrowest: below the
                 // whole sidebar's room, the sidebar is a rail (rail.rs).
                 window_min_size: Some(size(px(tokens::layout::RAIL + app::CHAT_LEAST), px(480.))),

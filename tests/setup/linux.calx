@@ -4,8 +4,9 @@ module tests.setup.linux
 // no screen: on X11 under Xvfb, an X server in memory, and on Wayland under sway with
 // wlroots' headless backend, a compositor in memory. Each time the AppImage starts with its data
 // and its home in folders of the test's own, opens its window, and is still running ten
-// seconds later. On X11 the window is found by its class, loom, and a picture of the
-// screen has more in it than the empty screen's black. On Wayland, the log libwayland
+// seconds later. On X11 the window is found by its class, loom, at the place and size
+// window.json kept from the last time, and a picture of the screen has more in it than
+// the empty screen's black. On Wayland, the log libwayland
 // writes with WAYLAND_DEBUG shows the window made with its app id, loom, and a picture
 // attached to it. And the AppImage put loom in the launchers, starting itself.
 //
@@ -107,12 +108,29 @@ fn x11(appimage: String, dir: String, pictures: String?) ! Error {
     let screen = String(":99")
     let server = try Command.new(String("Xvfb")).args([screen.copy(), String("-screen"), String("0"), String("1280x800x24"), String("-nolisten"), String("tcp")]).stdout(Stdio.Null).stderr(Stdio.Null).own_group().ends_with_this().spawn()
     try check(answers(screen.copy()), "Xvfb is up")
+    // Where the window was when it last closed (desktop/src/place.rs): with no window
+    // manager to place it, it opens just there.
+    try fs.make_dir_all("{dir}/x11/data")
+    try fs.write_text("{dir}/x11/data/window.json", String(#"{"left":100,"top":60,"right":1000,"bottom":660,"maximized":false}"#))
     let app = try start(appimage.copy(), dir.copy(), "x11", [(String("DISPLAY"), screen.copy())].to_list())
     let (running, said) = runs(app)
     if not running { eprintln(tail(said.copy(), 40)) }
     try check(running, "on X11, loom is still running 10 s after it started")
     let tree = try Command.new(String("xwininfo")).args([String("-root"), String("-tree")]).env(String("DISPLAY"), screen.copy()).read()
     try check(tree.contains("\"loom\""), "on X11, loom's window is there, of the class loom")
+    var placed = String()
+    for line in tree.lines() {
+        if line.contains("(\"loom\" \"loom\")") { placed = line.trim().copy() }
+    }
+    // xwininfo says "900x600+X+Y": the size exactly, and the place within a few pixels,
+    // as GPUI and the X server may move it by its border.
+    let at = placed[placed.find("900x600+") ?? placed.len()..].copy()
+    let parts = at.split("+")
+    let x = if parts.len() > 2 { i64.parse(parts[1].trim().copy()) ?? -100 } else { -100 }
+    let y = if parts.len() > 2 { i64.parse(parts[2].split(" ")[0].trim().copy()) ?? -100 } else { -100 }
+    let near = (x - 100).abs() <= 4 and (y - 60).abs() <= 4
+    if not near { eprintln("loom's window: {placed}") }
+    try check(near, "on X11, loom opens where it was, the size it was")
     let shot = "{dir}/x11.png"
     try Command.new(String("import")).args([String("-display"), screen.copy(), String("-window"), String("root"), shot.copy()]).run()
     let colours = try Command.new(String("identify")).args([String("-format"), String("%k"), shot.copy()]).read()

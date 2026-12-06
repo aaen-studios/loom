@@ -2020,7 +2020,10 @@ ACTA_KEY=secret:ACTA_KEY",
             shell::put_window(hwnd, p, !background);
         }
         // Kept once the window stops moving, not at each step of a drag.
-        cx.observe_window_bounds(window, |this: &mut Loom, _, cx| {
+        cx.observe_window_bounds(window, |this: &mut Loom, _window, cx| {
+            // On Linux, GPUI says where it is (shell.rs, `note_place`).
+            #[cfg(target_os = "linux")]
+            shell::note_place(_window, cx);
             this.place_gen += 1;
             let gen = this.place_gen;
             cx.spawn(async move |this, cx| {
