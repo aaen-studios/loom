@@ -216,6 +216,11 @@ fn main() ! Error {
     try check(log_of(state.copy()).split("loom 1 1920x1080 640:360 15").len() >= 3, "and the computer's cursor is in it again, for the agent")
     let answered = try reply_in(mut app, chat.copy())
     try see(answered.contains("gave your computer back"), "and the agent's ask is answered", answered.copy())
+    // Full screen on a big display (LOO-805): lighter pictures while it changes, then a sharp one once it rests.
+    _ = try app.cmd("q_w8f", "computer.watch", Obj.new().s("agent", old.copy()).i("width", 2560).i("height", 1440).done())
+    try check(until_logged(state.copy(), "loom 1 1920x1080 1920:1080 15 10", 5000), "a full-screen cast goes lighter while its screen changes")
+    try check(until_logged(state.copy(), "-draw_mouse 1 -video_size 1920x1080 -i :0 -frames:v 1 -vf scale=1920:1080 -q:v 5 ", 5000), "and once it rests, a sharp picture goes after it")
+    try check(log_of(state.copy()).contains("loom 1 1920x1080 640:360 15 5"), "while the panel's goes as sharp as it did")
     let closed = try app.cmd("q_w9", "computer.watch", Obj.new().s("agent", old.copy()).b("on", false).done())
     try check(str_at(at(closed, "value"), "agent") == some(old.copy()), "they close its screen")
 
