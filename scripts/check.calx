@@ -210,7 +210,7 @@ fn test_name(path: String) -> String {
 
 /// Shard `shard` of `shards`' share of the protocol tests among `files`, the slowest
 /// first. Each test, the slowest first, goes to the shard with the least so far, the
-/// first shard starting with FIRST_SHARE, so the shares come out even; a test that's
+/// last of those with as little, the first shard starting with FIRST_SHARE, so the shares come out even; a test that's
 /// added or gets slower moves few others. The tests with no area go first, so what most
 /// pull requests run is even too, and those with one even out the rest.
 fn share(files: List<String>, shard: usize, shards: usize) -> List<String> {
@@ -227,7 +227,7 @@ fn share(files: List<String>, shard: usize, shards: usize) -> List<String> {
     for (_, took_s, f) in all {
         var least: usize = 0
         for k in 0..shards {
-            if load[k] < load[least] { least = k }
+            if load[k] <= load[least] { least = k }
         }
         load[least] += took_s
         if least + 1 == shard { mine.push((took_s, f.copy())) }
@@ -509,10 +509,13 @@ fn main() ! Error {
             }
         }
     }
-    // Most protocol tests wait on their instance far longer than they compute, so twice
-    // as many run at once as there are processors.
+    // As many at once as there are processors, up to 6. With --since, twice as many, up
+    // to 12: most of the tests a change picks wait on their instance far longer than
+    // they compute. The slow ones, Chromium's and Deno's, only slow each other down, and
+    // on a Mac's 3 processors fail, so a run of every test doesn't.
     let cpus = usize(unsafe { processors() })
-    let at_once = if cpus < 1 { 2usize } else if cpus > 6 { 12usize } else { cpus * 2 }
+    let most = if cpus < 2 { 2usize } else if cpus > 6 { 6usize } else { cpus }
+    let at_once = if o.since.len() > 0 { most * 2 } else { most }
     println("running {protocol.len()} protocol tests{if shards > 1 { ", shard {shard} of {shards}," } else { "" }} {at_once} at once")
     if left > 0 { println("{left} more wait for the full run: what changed since {o.since} doesn't touch them") }
     let protocol_results = try output_all(runs, at_once)
