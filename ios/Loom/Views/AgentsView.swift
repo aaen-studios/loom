@@ -18,6 +18,8 @@ struct AgentsView: View {
     @State private var naming: Naming?
     /// The sheet that makes a group chat.
     @State private var newRoom = false
+    /// The sheet that makes the first agent.
+    @State private var newAgent = false
     /// The agent Make secluded asks about, saying what it loses, in the system's dialog.
     @State private var makingPrivate: Agent?
     /// What's typed in the search, which finds apps and agents.
@@ -130,8 +132,16 @@ struct AgentsView: View {
                             Text("No agents yet").font(Fonts.ui(Tokens.PhoneSize.body + 2, .semibold)).foregroundStyle(P.ink)
                         }
                     } description: {
-                        Text("Make one in loom on your computer.")
-                            .font(Fonts.small).foregroundStyle(P.ink3)
+                        if model.programNames.isEmpty {
+                            Text("Make one in loom on your computer.")
+                                .font(Fonts.small).foregroundStyle(P.ink3)
+                        }
+                    } actions: {
+                        // The first agent, made here (LOO-71).
+                        if !model.programNames.isEmpty {
+                            Button("Make your first agent") { newAgent = true }
+                                .buttonStyle(LoomButtonStyle(primary: true, wide: false))
+                        }
                     }
                 }
             }
@@ -208,6 +218,9 @@ struct AgentsView: View {
         }
         .sheet(isPresented: $newRoom) {
             NewRoomSheet()
+        }
+        .sheet(isPresented: $newAgent) {
+            NewAgentSheet()
         }
         .sheet(isPresented: $countsOpen) {
             NavigationStack { CountsView() }

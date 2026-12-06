@@ -11,17 +11,29 @@ struct ThreadView: View {
     var large = false
     /// The snap that's over, so the timeline stops once it is.
     @State private var settled: Date?
+    /// The mood it was in before this one, and when it changed, so it eases from one
+    /// movement into the next over `ThreadView.ease` rather than jumping (LOO-71).
+    @State private var from: Mood?
+    @State private var changed = Date.distantPast
+    /// Turned once the easing is over, so a still thread's timeline stops then.
+    @State private var eased = false
+
+    /// How long a thread takes to ease from one mood's movement into the next.
+    static let ease = 0.45
 
     /// A thread that moves is its line redrawn each frame by a timeline that runs; a
     /// still one is the line as a plain shape, with no timeline, so it draws once laid
     /// out wherever it is, as in a pinned card's row that scrolls sideways (#585).
     var body: some View {
         let style = StrokeStyle(lineWidth: large ? Tokens.ThreadStroke.large : Tokens.ThreadStroke.small, lineCap: .round, lineJoin: .round)
+        // Read, so the view is drawn again once the easing is over.
+        let _ = eased
         Group {
-            if moves(mood, snapped, settled: settled) {
+            if moves(mood, snapped, settled: settled) || Date.now.timeIntervalSince(changed) < ThreadView.ease {
                 TimelineView(.animation(minimumInterval: 1 / 60)) { context in
                     ThreadLine(mood: mood, stroke: style.lineWidth, t: context.date.timeIntervalSinceReferenceDate,
-                               sinceSnap: snapped.map { context.date.timeIntervalSince($0) } ?? .infinity)
+                               sinceSnap: snapped.map { context.date.timeIntervalSince($0) } ?? .infinity,
+                               from: from, blend: context.date.timeIntervalSince(changed) / ThreadView.ease)
                         .stroke(color, style: style)
                 }
             } else {
@@ -30,7 +42,25 @@ struct ThreadView: View {
             }
         }
         .settles(snapped, into: $settled)
+        .onChange(of: mood) { old, _ in
+            from = old
+            changed = .now
+        }
+        .task(id: changed) {
+            guard changed != .distantPast else { return }
+            try? await Task.sleep(for: .seconds(ThreadView.ease))
+            eased.toggle()
+        }
         .accessibilityHidden(true)
+    }
+
+    /// A lift eased from `from`'s into `to`'s, `blend` of the way (0 to 1), smoothly
+    /// at both ends; `to`'s alone once it's there.
+    nonisolated static func eased(from: Mood?, to: Mood, blend: Double, _ lift: (Mood) -> Double) -> Double {
+        guard let from, from != to, blend < 1 else { return lift(to) }
+        let k = max(0, blend)
+        let s = k * k * (3 - 2 * k)
+        return lift(from) * (1 - s) + lift(to) * s
     }
 
     /// How far up the thread is at `u` (0 to 1 along it), as a fraction of the room it
@@ -86,6 +116,9 @@ struct ThreadLine: Shape {
     var stroke: CGFloat
     var t: Double
     var sinceSnap: Double
+    /// The mood it's easing from, and how far it is from it into `mood`, 0 to 1.
+    var from: Mood? = nil
+    var blend: Double = 1
 
     func path(in rect: CGRect) -> Path {
         let width = rect.width
@@ -97,7 +130,7 @@ struct ThreadLine: Shape {
         let end = mood == .failed ? 0.62 : 1.0
         for i in 0...steps {
             let u = end * Double(i) / Double(steps)
-            let up = ThreadView.lift(mood, u: u, width: width, t: t, sinceSnap: sinceSnap)
+            let up = ThreadView.eased(from: from, to: mood, blend: blend) { ThreadView.lift($0, u: u, width: width, t: t, sinceSnap: sinceSnap) }
             let p = CGPoint(x: rect.minX + u * width, y: mid - up * (half - stroke))
             if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
         }
