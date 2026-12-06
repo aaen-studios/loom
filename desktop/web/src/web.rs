@@ -164,6 +164,12 @@ pub fn run() -> i32 {
         eprintln!("loom-web: GTK didn't start: {e}");
         return 3;
     }
+    // On X11, GTK asks X about the pointer over a window that has none of its own, as the
+    // offscreen window is, and X answers with an error, which GDK ends the program for. Its
+    // windows are never on screen, so X's errors are nothing to it: they're caught for as
+    // long as it runs.
+    // SAFETY: GDK's own call, after it started, on its thread; the trap is never popped.
+    unsafe { gdk::ffi::gdk_error_trap_push() };
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut out = std::io::stdout().lock();
