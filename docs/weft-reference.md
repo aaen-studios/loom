@@ -17,7 +17,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - Attributes are `name="text"`, `name='text'`, a bare `name` (true), or `name={…}` holding JSON (`data={[3, 5, 8]}`, or written as JavaScript, `items={[{title: 'Lint', state: 'done'}]}`), or in a view with logic a TypeScript expression. `class` and `className` both work, and `style="…"` takes CSS. `id="art"` on an element names it for an export.
 - export_view keeps a view you showed as your person's file, in your reply: a png, a pdf, or an html page that opens anywhere, in the light or the dark, or one element of it by its `id`.
 - Text collapses its spaces as HTML does, except in `pre` and `code`. Entities (`&amp;`, `&#…;`) and `<!-- comments -->` work.
-- Every mistake comes back with its line and what to write instead. Unknown elements, attributes and classes are mistakes, never dropped.
+- Every mistake comes back with its line and what to write instead. Unknown elements, attributes and classes are mistakes, never dropped: [Attributes](#attributes) lists what each element takes.
 - A view is as tall as what's in it and never scrolls as a whole; a `scroll` in it does. Its place is about 708 px wide on the desktop, 670 inside your words, 320 beside them, and about 350 on a phone.
 
 ## Elements
@@ -73,13 +73,13 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 ### Controls
 
 - `button`: `variant` is `primary`, `secondary` (the default), `ghost` or `danger`; `action` and `value` say what it does; `confirm="…"` asks first; `disabled`.
-- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`. `email`, `tel` and `url` get the phone's keyboard for each.
+- `input`: `type` is `text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime-local`, `month`, `color`, `search`, `email`, `tel`, `url` or `file` ([Files](#files)); `name`, `value`, `placeholder`, `min`, `max`, `step`. A `range` is a slider, `min` 0, `max` 100 and `step` 1 unless it says. A `color` is a colour picker, its value `#rrggbb`. `email`, `tel` and `url` get the phone's keyboard for each. A `checkbox` is ticked by `checked`, and `label="Fixed rate"` draws its words beside it, which tick it too.
 - Dates are ISO whatever the app shows: `2026-12-19`, `14:30`, `2026-12-19T14:30`, `2026-12`, and so are `min` and `max`. `step` counts days, seconds (`step={900}` is quarter hours) or months. `<input type="date" range />` picks two days, its value `{from, to}`. See `gallery trip-dates`.
 - `textarea`: `name`, `value`, `rows`.
 - `select`, `option`: a choice from a list; `name`, `value`. `multiple` makes it check boxes, its value a list.
 - `radio`, `option`: a choice of one, as round marks one under the other; `name`, `value`.
 - Checks a form makes before it sends: `required`, `minlength`, `maxlength`, `pattern` (the whole value), `min`, `max`, `step`, and the type's own (an email, a phone number, a date). `error="Say if you're coming"` says what's wrong in your words. A form that fails sends nothing: your person sees the words under each wrong field, and you hear nothing. See `gallery rsvp`.
-- `toggle`: a switch; `name`, `on`.
+- `toggle`: a switch; `name`, `on`, and its words, `label="Boots"` or its text, `<toggle name="boots">Boots</toggle>`. The words go beside the switch and wrap under themselves, and a press on them flips it.
 - `segmented`: a few choices side by side; `name`, `value`, `option`s.
 - `form`: fields sent together; `action` (`reply` or `agent`) and a `button type="submit"`.
 - `label`: a field's label, with the field in it, its words over the field. With something after the field (`<label>Rate<input type="number" /> %</label>`) it's one row, and the labels beside each other line their fields up.
@@ -90,6 +90,124 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 ### Refused
 
 `iframe`, `object`, `embed`, `style`, `link`, `meta`, `template` and `dialog` (use `sheet`) are refused, each saying what to use instead. `web`, an HTML region, isn't on yet: show a page with html_render for what Weft can't draw.
+
+## Attributes
+
+What each element takes. One it doesn't take is a mistake, told with its line and what to write instead, never dropped. A component's props are its own, and a capitalised name takes what its component says.
+
+- Every element: `class`, `className`, `style`, `id`, `key`, `title`, `aria-label`, `action`, `value`, `confirm`, `onClick`, `onPress`, `sheet`, `sound`, `haptic`, `burst`, `step`, `drag`, `drop`, `onDrop`, `sortable`, `onSort`, `slot`, `onPointerDown`, `onPointerMove`, `onPointerUp`, `onHover`, `onWheel`, `onKeyDown`, `onKeyUp`.
+- In a component's body, every element also: `if`, `each`, `as`.
+- `view`: `title`, `width`, `actions`, `keyframes`, `theme`, `keep`, `agents`, `tools`.
+- `box`, `div`, `row`, `col`, `stack`, `spacer`, `section`, `header`, `footer`, `article`, `aside`, `nav`, `main`, `figure`, `card`, `fieldset`, `dl`: `accept`, `multiple`.
+- `grid`: `cols`, `accept`, `multiple`.
+- `scroll`: `dir`, `accept`, `multiple`.
+- `form`: `onSubmit`.
+- `text`, `span`, `p`, `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `strong`, `b`, `em`, `i`, `u`, `s`, `del`, `ins`, `mark`, `small`, `sub`, `sup`, `kbd`, `abbr`, `cite`, `q`, `time`, `var`, `blockquote`, `md`, `figcaption`, `legend`, `dt`, `dd`, `label`, `ul`, `ol`, `divider`, `hr`, `skeleton`, `br`: nothing.
+- `a`: `href`.
+- `pre`, `code`: `lang`.
+- `li` (only these): `class`, `className`, `style`.
+- `summary` (only these): nothing.
+- `img`: `src`, `alt`, `fit`, `width`, `height`, `zoom`, `onZoom`.
+- `icon`: `name`, `size`.
+- `badge`: `tone`.
+- `avatar`: `name`, `src`, `alt`, `fit`.
+- `progress`: `max`, `tone`.
+- `ring`: `max`, `tone`, `size`, `width`.
+- `audio`: `src`, `loop`, `autoplay`.
+- `video`: `src`, `poster`, `loop`, `autoplay`, `controls`, `fit`.
+- `table`: `data`, `columns`, `limit`, `order`, `sort`, `sticky`, `edit`, `add`, `delete`, `options`, `onEdit`, `onDelete`.
+- `caption` (only these): `class`, `className`, `style`.
+- `thead`, `tbody`, `tfoot`, `tr`, `colgroup` (only these): nothing.
+- `th` (only these): `class`, `className`, `style`, `align`, `colspan`, `rowspan`, `sort`.
+- `td` (only these): `class`, `className`, `style`, `align`, `colspan`, `rowspan`.
+- `button`: `variant`, `type`, `disabled`.
+- `input`: `type`, `name`, `placeholder`, `checked`, `label`, `min`, `max`, `step`, `range`, `multiple`, `accept`, `required`, `minlength`, `maxlength`, `pattern`, `error`, `filter`, `onInput`, `onChange`, `onPick`.
+- `textarea`: `name`, `placeholder`, `rows`, `required`, `minlength`, `maxlength`, `pattern`, `error`, `onInput`, `onChange`.
+- `select`: `name`, `multiple`, `filter`, `required`, `error`, `onChange`, `onInput`.
+- `segmented`, `radio`: `name`, `filter`, `required`, `error`, `onChange`, `onInput`.
+- `option` (only these): `value`.
+- `toggle`: `name`, `on`, `label`, `required`, `error`, `onToggle`, `onChange`.
+- `tabs`: `picked`.
+- `tab` (only these): `title`, `class`, `className`, `style`.
+- `details`: `open`.
+- `tooltip` (only these): `text`.
+- `menu` (only these): `context`.
+- `item` (only these): `icon`, `keys`, `checked`, `disabled`, `danger`, `onClick`, `onPress`, `action`, `value`, `sheet`, `confirm`.
+- `sheet` (only these): `name`, `title`, `open`, `onClose`, `class`, `className`, `style`, `key`.
+- `chart`: `data`, `type`, `x`, `y`, `series`, `label`, `colors`, `stacked`, `curve`, `points`, `legend`, `grid`, `min`, `max`, `unit`, `format`, `goal`, `pick`, `picked`, `onPick`, `brush`, `range`, `onBrush`.
+- `map`: `markers`, `route`, `area`, `place`, `lat`, `lon`, `zoom`, `data`, `onPick`.
+- `canvas`: `draw`, `viewBox`, `fit`, `zoom`, `onZoom`.
+- `svg`: `viewBox`, `width`, `height`, `xmlns`, `zoom`, `onZoom`, and what every part of it takes ([In an svg](#in-an-svg)).
+- `particles`: `name`, `spill`, `emit`.
+- `data` (only these): `name`, `table`, `where`, `order`, `limit`, `fields`, `write`, `rows`, `source`, `url`, `place`, `lat`, `lon`, `pick`, `every`.
+- `component` (only these): `name`, `props`.
+- `slot` (only these): `name`.
+- `script` (only these): nothing.
+- `sound` (only these): `name`, `src`, `synth`, `volume`.
+- `sequencer` (only these): `name`, `bpm`, `steps`, `swing`, `playing`, `volume`, `loop`, `tracks`.
+
+### In an svg
+
+What each part of an `svg` takes. A part isn't pressed on its own: the `svg` hears the pointer, in its `viewBox`.
+
+- Every part: `class`, `style`, `id`, `key`, `transform`, `fill`, `fill-rule`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `opacity`, `font-size`, `font-weight`, `text-anchor`, `filter`, `mix-blend-mode`.
+- `g`: nothing.
+- `path`: `d`.
+- `rect`: `x`, `y`, `width`, `height`, `rx`, `ry`.
+- `circle`: `cx`, `cy`, `r`.
+- `ellipse`: `cx`, `cy`, `rx`, `ry`.
+- `line`: `x1`, `y1`, `x2`, `y2`.
+- `polyline`, `polygon`: `points`.
+- `text`, `tspan`: `x`, `y`, `dominant-baseline`.
+- `use`: `href`, `xlink:href`.
+- `defs`, `title`, `desc` (only these): nothing.
+- `clipPath`, `mask`, `marker`, `filter` (only these): `id`.
+- `linearGradient` (only these): `id`, `x1`, `y1`, `x2`, `y2`, `gradientUnits`.
+- `radialGradient` (only these): `id`, `cx`, `cy`, `r`, `gradientUnits`.
+- `stop` (only these): `offset`, `stop-color`.
+- `feGaussianBlur` (only these): `stdDeviation`.
+- `feDropShadow` (only these): `dx`, `dy`, `stdDeviation`, `flood-color`, `flood-opacity`.
+
+### Instead
+
+What to write for an attribute Weft doesn't take.
+
+- `label` on `select`, `segmented`, `radio`, `textarea`: put the field in a `<label>`: `<label>Size<select name="size">…</select></label>`.
+- `checked` on `toggle`: write `on`, as `<toggle name="lights" on>Lights</toggle>`.
+- `selected` on `option`: give its `<select>` the value, `value="Large"`.
+- `for` on `label`: put the field in the label, `<label>Name<input name="name" /></label>`.
+- `htmlFor` on `label`: put the field in the label, `<label>Name<input name="name" /></label>`.
+- `disabled` anywhere: a field can't be locked; leave it out, or show the value as text.
+- `placeholder` on `select`: make the first `<option>` empty, `<option value="">Pick one</option>`.
+- `href` on `button`: write `action="open" value="https://…"`, or use `<a href="https://…">`.
+- `target` on `a`: a link always opens in your person's browser; leave `target` out.
+- `hidden` anywhere: write `class="hidden"`.
+- `width` anywhere: write a class, `w-40` or `w-[160px]`.
+- `height` anywhere: write a class, `h-40` or `h-[160px]`.
+- `color` anywhere: write a class, `text-ok` or `bg-raised`.
+- `src` on `icon`: give its Lucide name, `name="check"`; a picture is an `<img>`.
+- `role` anywhere: loom tells a screen reader what each element is; `aria-label` names one.
+- `aria-hidden` anywhere: loom tells a screen reader what each element is; leave it out.
+- `tabindex` anywhere: leave it out; fields, buttons and anything pressable are reached by the keyboard as they are.
+- `tabIndex` anywhere: leave it out; fields, buttons and anything pressable are reached by the keyboard as they are.
+- `each` anywhere: `each` repeats an element in a `<component>`'s body; with a script, use `{list.map((x) => …)}`.
+- `if` anywhere: `if` keeps an element in a `<component>`'s body; with a script, use `{cond && …}`.
+- `as` anywhere: `as` names `each`'s item in a `<component>`'s body.
+- `poster` on `audio`: `poster` is a video's picture; an `<audio>` has none.
+- `zoom` anywhere: `zoom` goes on a `canvas`, an `svg` or an `img`.
+- `onZoom` anywhere: `onZoom` goes on a `canvas`, an `svg` or an `img`, with `zoom`.
+- `onChange` on `button`: write `onClick`.
+- `lang` on `script`: a view's script is always TypeScript; leave `lang` out.
+- `type` on `script`: a view's script is always TypeScript; leave `type` out.
+- `onClick` in an svg: a part isn't pressed on its own: give the `svg` `onPointerDown`, which hears `x` and `y` in its `viewBox`.
+- `onPress` in an svg: a part isn't pressed on its own: give the `svg` `onPointerDown`, which hears `x` and `y` in its `viewBox`.
+- `clip-path` in an svg: a drawing isn't clipped; draw the shape you want with a `path`.
+- `mask` in an svg: a drawing isn't masked; draw the shape you want with a `path`.
+- `marker-end` in an svg: a line gets no marker; draw its arrowhead as a `path` or a `polygon`.
+- `marker-start` in an svg: a line gets no marker; draw its arrowhead as a `path` or a `polygon`.
+- `fill-opacity` in an svg: write `opacity`, or a colour that sees through, `fill="#16a34a80"`.
+- `stroke-opacity` in an svg: write `opacity`, or a colour that sees through, `stroke="#16a34a80"`.
+- `stop-opacity` in an svg: write a `stop-color` that sees through, `stop-color="#ffffff00"`.
 
 ## Classes
 
@@ -112,7 +230,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 - `data`: rows as JSON, a list of numbers, or a `<data>`'s name.
 - `x`: the field along the bottom (words, numbers or dates); `y`: one field or several by spaces, a series each; `series`: the field that splits long data into series.
 - `label` and `value`: a pie's or donut's names and numbers; a heatmap's `x`, `y` and `value`.
-- `colors` (tokens or colours, in order), `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `right`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal={{"value": 250, "label": "SLO"}}`, `labels`.
+- `colors` (tokens or colours, in order), `stacked`, `curve` (`linear`, `smooth`, `step`), `points`, `legend` (`top`, `bottom`, `right`, `none`), `grid` (`y`, `x`, `both`, `none`), `min`, `max`, `unit` (`%`, `kr`, `ms`…), `format` (`number`, `percent`, `compact`, `currency:NOK`, `date`, `time`), `goal={{"value": 250, "label": "SLO"}}`.
 - As wide as its place, and as tall as its class says (200 px otherwise; 32 for a sparkline). Up to 12 series and 2,000 points: sum bigger data first.
 - `pick="sales.region"` (a `<data>`'s name and the field along x): pressing a bar, a slice or a point filters that data by its x for every chart, table and figure that shows it, as a `segmented` filter does, for that device alone. The chart itself keeps every bar, the picked one marked and the rest faded; pressing it again lets go. With logic, `onPick={(p) => …}` hears `{x, series, value, row}`, and `picked={state.region}` marks one.
 - `brush` on a `line`, `area`, `bar` or `scatter` chart with numbers or dates along x: dragging across it (pinching on the iPhone) picks a range, and the chart zooms to it, its ticks worked out again, with a Reset. `brush="visits.day"` also filters the rest of the view to the range. With logic, `onBrush={(r) => …}` hears `{from, to}`, or null for Reset, and `range={state.range}` shows the Reset. See `gallery sales-explorer`.
@@ -132,7 +250,7 @@ All of Weft an agent writes, as `weft_guide` gives it: by topic, or all at once.
 
 ### svg
 
-`svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use`, `title` and `marker`, with their usual attributes (`viewBox`, `d`, `x`, `y`, `cx`, `r`, `points`, `transform`, `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `opacity`, `font-size`, `text-anchor`, `marker-end`…). `fill` and `stroke` take tokens (`fill="var(--accent)"`, `class="fill-ok stroke-line"`) and `currentColor`. No scripts, `foreignObject`, outside references or SMIL.
+`svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `defs`, `linearGradient`, `radialGradient`, `stop`, `use` and `title`, with their usual attributes (`viewBox`, `d`, `x`, `y`, `cx`, `r`, `points`, `transform`, `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `opacity`, `font-size`, `text-anchor`…: [In an svg](#in-an-svg) lists each part's). `fill` and `stroke` take tokens (`fill="var(--accent)"`, `class="fill-ok stroke-line"`) and `currentColor`. No scripts, `foreignObject`, outside references or SMIL; `clipPath`, `mask` and `marker` draw nothing.
 
 Effects on a part or a `g`: `filter="url(#id)"` of a `<filter>` with `feGaussianBlur` or `feDropShadow`, `style="filter: blur(2px)"`, `blur-…`, `shadow-…`, `glow-…`, and `mix-blend-mode` or `mix-blend-…` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `plus-lighter`, `difference`), which mixes with the drawing only. A `g` with effects is one layer.
 

@@ -189,11 +189,6 @@ pub fn sequencer(el: Json) -> Taken {
     var problems = List<String>()
     let name = words(el.copy(), "name") ?? String()
     if name.len() == 0 { problems.push(said(el.copy(), String("<sequencer> needs a name, as <sequencer name=\"beat\" …>"))) }
-    for k in attr_names(el.copy()) {
-        if not listed("name bpm steps swing playing volume loop tracks", k.copy()) {
-            problems.push(said(el.copy(), "<sequencer> has \"{k}\", which isn't one of its: name, bpm, steps, swing, playing, volume, loop, tracks"))
-        }
-    }
     let bpm = ranged(el.copy(), attr(el.copy(), "bpm"), "bpm", 20.0, 300.0, 120.0, mut problems)
     let steps = i64.saturate(ranged(el.copy(), attr(el.copy(), "steps"), "steps", 1.0, f64.nearest(MOST_STEPS), 16.0, mut problems).rint())
     let swing = ranged(el.copy(), attr(el.copy(), "swing"), "swing", 0.0, 0.5, 0.0, mut problems)
@@ -210,14 +205,6 @@ pub fn sequencer(el: Json) -> Taken {
     }
     let o = Obj.new().j("bpm", num(round(bpm))).i("steps", steps).j("swing", num(round(swing))).b("playing", yes(attr(el.copy(), "playing")) ?? false).j("volume", num(volume)).b("loop", yes(attr(el.copy(), "loop")) ?? true).j("tracks", Json.Array(tracks))
     return Taken { name: name, value: o.done(), problems: problems }
-}
-
-fn attr_names(el: Json) -> List<String> {
-    var out = List<String>()
-    if let Json.Object(m) = el.get(String("a")) ?? Json.Null {
-        for (k, _) in m { out.push(k.copy()) }
-    }
-    return out
 }
 
 // One track: its sound and each step's strength, 0 to 1, as long as the bar.

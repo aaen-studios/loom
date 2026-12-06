@@ -212,6 +212,10 @@ struct WText {
         let want = lhpx ?? lh.map { $0 * size } ?? natural
         return max(want - natural, 0)
     }
+
+    /// One line of words as WWords draws it, its font's and its leading: a mark beside
+    /// words that wrap goes in the middle of their first line.
+    var line: Double { Double(weftUIFont(size, weight, mono: mono).lineHeight) + leading }
 }
 
 /// What drawing a node needs from the view and the boxes around it.
@@ -1565,15 +1569,30 @@ struct WInputView: View {
             }
         case "checkbox":
             let on = node.disabled ? input.value == "true" : ctx.ui.values[node.id]?.bool ?? (input.value == "true")
-            Button {
-                ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil, keep: node.keep)
-            } label: {
+            let tick = { ctx.ui.picked(node.id, value: .bool(!on), raw: .bool(!on), handler: node.on, filter: nil, keep: node.keep) }
+            let box = Button(action: tick) {
                 Image(systemName: on ? "checkmark.square.fill" : "square")
                     .font(.system(size: 16))
                     .foregroundStyle(on ? ctx.theme.tint : P.ink3)
             }
             .buttonStyle(.plain)
             .accessibilityValue(on ? "On" : "Off")
+            if input.runs.isEmpty {
+                box
+            } else {
+                // Its words beside it, as a switch has them: the box in the middle of their
+                // first line, and a press on them ticks it.
+                WeftLeafLayout(least: 0) {
+                    HStack(alignment: .top, spacing: 10) {
+                        box.frame(height: max(t.line, 16))
+                        WWords(runs: input.runs, s: WStyle(), t: t, theme: ctx.theme)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: tick)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         case "color":
             // The system's colour picker; its logic hears `#rrggbb` as it's picked.
             let hex = node.disabled ? input.value : plain(ctx.ui.values[node.id] ?? .string(input.value))
@@ -1747,6 +1766,8 @@ struct WSelectView: View {
 struct WSwitch: UIViewRepresentable {
     var on: Bool
     var flip: (Bool) -> Void
+    /// How tall the system draws it.
+    @MainActor static let height = Double(UISwitch().intrinsicContentSize.height)
 
     func makeUIView(context: Context) -> UISwitch {
         let s = UISwitch()
@@ -1782,12 +1803,19 @@ struct WToggleView: View {
         // Locked, as an answered view has it: what was sent, taking no input.
         let on = node.disabled ? value : ctx.ui.values[node.id]?.bool ?? value
         let flip = Binding(get: { on }, set: { v in ctx.ui.picked(node.id, value: .bool(v), raw: .bool(v), handler: node.on, filter: nil, keep: node.keep) })
+        let line = ctx.text.line
         WeftLeafLayout(least: 51) {
-            HStack(spacing: 10) {
+            // Its words beside it, wrapping under themselves, the switch in the middle of
+            // their first line.
+            HStack(alignment: .top, spacing: 10) {
                 WSwitch(on: on) { flip.wrappedValue = $0 }
                     .fixedSize()
+                    .padding(.top, max(0, (line - WSwitch.height) / 2))
                 if !runs.isEmpty {
                     WWords(runs: runs, s: WStyle(), t: ctx.text, theme: ctx.theme)
+                        .padding(.top, max(0, (WSwitch.height - line) / 2))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                         .onTapGesture { flip.wrappedValue.toggle() }
                 }
             }

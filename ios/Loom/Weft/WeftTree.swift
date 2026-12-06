@@ -1836,6 +1836,8 @@ struct WInput: Equatable, Sendable {
     var span = false
     var from = ""
     var to = ""
+    /// A check box's words, beside it (`label`), which tick it too.
+    var runs: [WRun] = []
 }
 
 /// What a table the person changes does with a change (docs/weft-ir.md, "Tables"): its
@@ -2142,7 +2144,7 @@ struct WNode: Equatable, Sendable, Identifiable {
             let files = k == "file" ? v["value"].array.filter { !$0["file"].text.isEmpty } : []
             kind = .input(WInput(kind: k, name: v["name"].text, value: k == "file" || span ? "" : plain(v["value"]), placeholder: v["placeholder"].text, min: v["min"].double, max: v["max"].double, step: v["step"].double, rows: max(v["rows"].int ?? 3, 1),
                                  accept: v["accept"].text, multiple: v["multiple"].bool == true, files: files,
-                                 least: v["min"].string ?? "", most: v["max"].string ?? "", span: span, from: v["value"]["from"].text, to: v["value"]["to"].text))
+                                 least: v["min"].string ?? "", most: v["max"].string ?? "", span: span, from: v["value"]["from"].text, to: v["value"]["to"].text, runs: WRun.all(v["runs"])))
         case "select":
             let options = v["options"].array.map { WOption(value: plain($0["value"]), label: $0["label"].string ?? plain($0["value"]), raw: $0["value"]) }
             let style = v["style"].string

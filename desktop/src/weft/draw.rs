@@ -1727,6 +1727,21 @@ fn refine(t: Theme, r: &mut StyleRefinement, s: &Style, fg: Hsla, scale: f32) {
     }
 }
 
+/// What a press on a switch or a check box does, which a press on its words does too.
+type OnFlip = Rc<dyn Fn(&mut App)>;
+
+/// `mark` (a switch, a check box, a radio's round) in the middle of a box one line of
+/// its words tall: beside words that wrap, it lines up with their first line.
+fn first_line(mark: AnyElement) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(mark)
+        // A letter cut to no width: a line of the words' height, which shows nothing.
+        .child(div().w(px(0.0)).overflow_hidden().child("M"))
+}
+
 fn cased(text: &str, case: Option<&str>) -> String {
     match case {
         Some("upper") => text.to_uppercase(),
@@ -4295,33 +4310,53 @@ impl Draw {
                 }
             })
             .child(mark);
-        let (ui, id, heard) = (self.ui.clone(), n.id.clone(), n.on.clone());
-        // In a table's cell, ticking it writes it, or its logic's onEdit hears it.
+        let (ui, id, heard, kept) = (self.ui.clone(), n.id.clone(), n.on.clone(), n.keep.clone());
+        // In a table's cell, ticking it writes it, or its logic's onEdit hears it; in a
+        // view that keeps its fields, it's kept, as a switch is.
         let writes = self.in_cell(n, &l).then(|| {
             let handler = l.outer.edits.as_ref().and_then(|(_, e)| e.handler.clone());
             (handler, self.on_act.clone())
         });
+        let flip: OnFlip = Rc::new(move |cx: &mut App| {
+            Draw::set_value(&ui, &id, Value::Bool(!on), cx);
+            if let Some((handler, on_act)) = &writes {
+                Draw::sent(&ui, &id, (!on).to_string(), cx);
+                on_act(
+                    match handler {
+                        Some(h) => Act::event(&id, h, Value::Bool(!on)),
+                        None => Act::action("rows", Value::Bool(!on), &id),
+                    },
+                    cx,
+                );
+            } else if let Some(h) = &heard {
+                Draw::sent(&ui, &id, (!on).to_string(), cx);
+                Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
+            } else if let Some(name) = &kept {
+                Draw::sent(&ui, &id, (!on).to_string(), cx);
+                Draw::keep(&ui, name, Value::Bool(!on), cx);
+            }
+        });
         let square = if n.disabled {
             square.cursor_default()
         } else {
-            square.cursor_pointer().on_click(move |_, _, cx| {
-                Draw::set_value(&ui, &id, Value::Bool(!on), cx);
-                if let Some((handler, on_act)) = &writes {
-                    Draw::sent(&ui, &id, (!on).to_string(), cx);
-                    on_act(
-                        match handler {
-                            Some(h) => Act::event(&id, h, Value::Bool(!on)),
-                            None => Act::action("rows", Value::Bool(!on), &id),
-                        },
-                        cx,
-                    );
-                } else if let Some(h) = &heard {
-                    Draw::sent(&ui, &id, (!on).to_string(), cx);
-                    Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
-                }
-            })
+            let flip = flip.clone();
+            square.cursor_pointer().on_click(move |_, _, cx| flip(cx))
         };
-        let d = self.start(&l).flex().items_center().child(square);
+        // Its words (`label`) beside it, as a switch has them.
+        let runs: &[Run] = match &n.kind {
+            Kind::Input { runs, .. } => runs,
+            _ => &[],
+        };
+        let words = self.mark_words(n, runs, &l.base, &l.inner, &flip, "check-words");
+        let d = self.start(&l).flex().flex_row();
+        let d = if words.is_some() {
+            d.items_start()
+                .gap(px(10.0 * s))
+                .child(first_line(square.into_any_element()))
+                .children(words)
+        } else {
+            d.items_center().child(square)
+        };
         self.done(d, n, l)
     }
 
@@ -5033,10 +5068,11 @@ impl Draw {
                     format!("{}-{}-c{i}", self.key, n.id).into(),
                 ))
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(10.0 * s))
-                .child(square)
-                .child(div().min_w_0().child(label.clone()));
+                // Its mark on the first line of its words, which wrap under themselves.
+                .child(first_line(square.into_any_element()))
+                .child(div().flex_1().min_w_0().child(label.clone()));
             let row = if n.disabled {
                 row.cursor_default()
             } else {
@@ -6645,30 +6681,66 @@ impl Draw {
             self.value_of(&n.id, Value::Bool(value), cx).as_bool() == Some(true)
         };
         let (ui, id, heard, kept) = (self.ui.clone(), n.id.clone(), n.on.clone(), n.keep.clone());
+        let flip: OnFlip = Rc::new(move |cx: &mut App| {
+            Draw::set_value(&ui, &id, Value::Bool(!on), cx);
+            if let Some(h) = &heard {
+                Draw::sent(&ui, &id, (!on).to_string(), cx);
+                Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
+            } else if let Some(name) = &kept {
+                Draw::sent(&ui, &id, (!on).to_string(), cx);
+                Draw::keep(&ui, name, Value::Bool(!on), cx);
+            }
+        });
         // The app's own switch, as settings has it; locked, it only shows.
         let knob = crate::app::switch(p, format!("{}-{}-sw", self.key, n.id), on);
         let knob = if n.disabled {
             knob.cursor_default()
         } else {
-            knob.on_click(move |_, _, cx| {
-                Draw::set_value(&ui, &id, Value::Bool(!on), cx);
-                if let Some(h) = &heard {
-                    Draw::sent(&ui, &id, (!on).to_string(), cx);
-                    Draw::tell(&ui, &id, h, Value::Bool(!on), cx);
-                } else if let Some(name) = &kept {
-                    Draw::sent(&ui, &id, (!on).to_string(), cx);
-                    Draw::keep(&ui, name, Value::Bool(!on), cx);
-                }
-            })
+            let flip = flip.clone();
+            knob.on_click(move |_, _, cx| flip(cx))
         };
+        let words = self.mark_words(n, runs, base, ctx, &flip, "sw-words");
+        // Its words beside it, wrapping under themselves, the switch on their first
+        // line, unless its classes line them up otherwise.
         d.flex()
             .flex_row()
-            .items_center()
+            .when(base.align.is_none(), |d| d.items_start())
             .gap(px(10.0))
-            .child(knob)
-            .when(!runs.is_empty(), |d| {
-                d.child(self.text(n, runs, base, ctx, false))
-            })
+            .child(first_line(knob.into_any_element()))
+            .children(words)
+    }
+
+    /// A switch's or a check box's words, beside it: they wrap under themselves, and a
+    /// press on them flips it as a press on it does, unless it's locked. None when it
+    /// has none.
+    fn mark_words(
+        &self,
+        n: &Node,
+        runs: &[Run],
+        base: &Style,
+        ctx: &Ctx,
+        flip: &OnFlip,
+        part: &str,
+    ) -> Option<AnyElement> {
+        if runs.is_empty() {
+            return None;
+        }
+        let words = div()
+            .id(ElementId::Name(
+                format!("{}-{}-{part}", self.key, n.id).into(),
+            ))
+            .flex_1()
+            .min_w_0()
+            .child(self.text(n, runs, base, ctx, false));
+        Some(if n.disabled {
+            words.into_any_element()
+        } else {
+            let flip = flip.clone();
+            words
+                .cursor_pointer()
+                .on_click(move |_, _, cx| flip(cx))
+                .into_any_element()
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

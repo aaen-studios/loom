@@ -54,9 +54,9 @@ Every node has `t`, what it is, and `id`, unique in the view (`n0`, `n1`, …), 
 | `draw` | `vb` (`[x, y, w, h]`), `fit` (`contain`, the default, or `fill`), `ops`, `zoom` and `on_zoom` ([Zoom](#zoom)) | None |
 | `chart` | as [Charts](#charts) says | None |
 | `table` | `cols` (how many), `rows` (each `{cells, head?, adds?}`, each cell `{c, span?, rowspan?, align?, head?, s?, sort?}`), `sticky`, `mins`, `scroll` and `edit` ([Tables](#tables)). Its `id` is `t0`, `t1`, … by its place among the view's tables, the same whatever its rows | In the cells |
-| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime`, `month`, `color`, `search`, `email`, `tel`, `url`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `range` (true for two days), `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `check`, `on` (a handler, for logic), `filter`, `keep`, `edit` | None |
+| `input` | `kind` (`text`, `number`, `range`, `checkbox`, `date`, `time`, `datetime`, `month`, `color`, `search`, `email`, `tel`, `url`, `area`, `file`), `name`, `value`, `placeholder`, `min`, `max`, `step`, `range` (true for two days), `rows` (for `area`), `accept` and `multiple` (for `file`, [Files](#files)), `runs` (a `checkbox`'s words, beside it, which tick it too), `check`, `on` (a handler, for logic), `filter`, `keep`, `edit` | None |
 | `select` | `name`, `value`, `options` (each `{value, label}`), `on`, `style` (`menu`, `segmented`, `radio` or `checks`), `check`, `filter`, `keep`, `edit` | None |
-| `toggle` | `name`, `value` (true or false), `on`, `runs` (its label), `check`, `keep` | None |
+| `toggle` | `name`, `value` (true or false), `on`, `runs` (its words, beside the switch, which flip it too), `check`, `keep` | None |
 | `tabs` | `titles` (each tab's words), `picked` (which shows first) | One `box` for each tab |
 | `details` | `open` (whether it starts open), `summary` (runs) | Its content |
 | `progress` | `value` (0 to 1), `color` | None |
