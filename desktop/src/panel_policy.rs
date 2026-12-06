@@ -14,6 +14,8 @@ pub const CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; st
 /// URLs its policy allows, which never leave the web view: WebKit's content rule list,
 /// on a Mac and on Linux. A panel's web view has its own scheme and no other panel's,
 /// so the one rule list does for all.
+/// Windows has WebView2's request filter instead (panel.rs, `refuse_the_rest`).
+#[cfg_attr(windows, allow(dead_code))]
 pub const RULES: &str = r#"[
   {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
   {"trigger": {"url-filter": "^panel-[a-z0-9]*://localhost/"}, "action": {"type": "ignore-previous-rules"}},
