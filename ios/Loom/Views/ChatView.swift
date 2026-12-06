@@ -584,14 +584,16 @@ struct ChatView: View {
         let gap = Tokens.Space.l + 2
         var rows: [ChatRow] = []
         var seen = Set<String>()
-        func add(_ id: String, _ kind: ChatRow.Kind, gap: CGFloat) {
+        func add(_ id: String, _ kind: ChatRow.Kind, gap: CGFloat, joined: Joined = Joined()) {
             guard seen.insert(id).inserted else { return }
-            rows.append(ChatRow(id: id, kind: kind, gap: rows.isEmpty ? 0 : gap))
+            rows.append(ChatRow(id: id, kind: kind, gap: rows.isEmpty ? 0 : gap, joined: joined))
         }
         if model.moreMessages && !messages.isEmpty { add("earlier", .earlier, gap: 0) }
-        for m in messages {
+        // The person's messages one after another join, 2 pt apart (LOO-172).
+        let joins = personJoins(messages)
+        for (n, m) in messages.enumerated() {
             // A watch's line sits tight under the one before.
-            add(model.row(m.id), .message(m), gap: stacked.contains(m.id) ? 6 : gap)
+            add(model.row(m.id), .message(m), gap: joins[n].above ? joinedGap : stacked.contains(m.id) ? 6 : gap, joined: joins[n])
         }
         for spot in places.follow { add("live:" + spot.key, .live(spot), gap: gap) }
         for a in approvals { add("approval:" + a.call, .approval(a), gap: gap) }
@@ -627,7 +629,7 @@ struct ChatView: View {
                     // A group chat member on its backup program: its card, to move it back.
                     MemberBackupRow(card: card)
                 } else if m.isPerson {
-                    PersonMessage(message: m, agent: agent, tint: tint)
+                    PersonMessage(message: m, agent: agent, tint: tint, joined: row.joined)
                 } else {
                     Reply(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent, openThoughts: $openThoughts)
                 }
@@ -1201,6 +1203,8 @@ struct PersonMessage: View {
     var pin: PinCut? = nil
     /// In a group chat, its colour, or grey with none: no one member's.
     var tint: String? = nil
+    /// How it joins the person's messages beside it: the corners where they meet small.
+    var joined = Joined()
     /// Still waiting to go a second after it was sent: only then does it say so, as one
     /// that goes at once is stored a moment later.
     @State private var late = false
@@ -1260,12 +1264,12 @@ struct PersonMessage: View {
                 }
             }
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                MarkdownView(titledLinks(withCardPills(words, message.cards), message.links), keepBreaks: true, font: Fonts.body, links: model.inline(message))
+                MarkdownView(titledLinks(withCardPills(words, message.cards), message.links), keepBreaks: true, font: Fonts.body, links: model.inline(message), fill: false)
                     .fixedSize(horizontal: false, vertical: true)
                     .foldLong(message.came, key: message.id, pin: pin)
                     .padding(.horizontal, Tokens.Space.l)
                     .padding(.vertical, Tokens.Space.s + 3)
-                    .background(bubble(sender), in: RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous))
+                    .background(bubble(sender), in: UnevenRoundedRectangle(topLeadingRadius: corners.topLeading, bottomLeadingRadius: corners.bottomLeading, bottomTrailingRadius: corners.bottomTrailing, topTrailingRadius: corners.topTrailing, style: .continuous))
                     .opacity(waiting ? 0.6 : 1)
             }
             if waiting {
@@ -1286,6 +1290,10 @@ struct PersonMessage: View {
             withAnimation(.easeOut(duration: 0.2)) { late = true }
         }
     }
+
+    /// Its bubble's corners: small on the right where it joins the person's message before
+    /// or after it, and all round in a pin.
+    private var corners: Corners { Corners(mine: true, joined: pin == nil ? joined : Joined()) }
 
     /// The person's own bubble in the agent's colour; another agent's, a breath of the
     /// sender's, or grey for one that's gone.
@@ -1323,6 +1331,7 @@ private struct ContinueButton: View {
 struct Reply: View {
     @Environment(Session.self) private var session
     @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
+    @AppStorage(Prefs.thoughts) private var thoughts = Prefs.thoughtsHidden
     var message: Message
     var agent: Agent?
     @Binding var openThoughts: Set<String>
@@ -1357,7 +1366,7 @@ struct Reply: View {
                     Text(message.live ? "now" : When.time(message.at)).font(Fonts.caption).foregroundStyle(P.ink3)
                 }
             }
-            let laid = parts(message, tools: model.tools)
+            let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden)
             ForEach(Array(laid.enumerated()), id: \.offset) { _, part in
                 self.part(part, onTheWay: false)
             }
@@ -1400,7 +1409,7 @@ struct Reply: View {
     private var links: Inline { session.model.inline(message) }
 
     /// The block whose bubble the reply's sources hang from: its last words.
-    private var sourcesAt: Int? { message.sources.isEmpty || pin != nil ? nil : sourcesAt(parts(message, tools: session.model.tools)) }
+    private var sourcesAt: Int? { message.sources.isEmpty || pin != nil ? nil : sourcesAt(parts(message, tools: session.model.tools, thoughts: thoughts != Prefs.thoughtsHidden)) }
 
     private func sourcesAt(_ laid: [Part]) -> Int? {
         for part in laid.reversed() {
@@ -1530,9 +1539,49 @@ struct Reply: View {
         }
     }
 
-    /// Words one after another, a bubble each, or on the way to the answer, quieter.
+    /// Words one after another, a bubble each, joined as one answer, or on the way to the
+    /// answer, quieter.
     @ViewBuilder
     private func words(_ run: [Int], onTheWay: Bool) -> some View {
+        if !onTheWay && replies == Prefs.bubbles {
+            // Bubbles one after another join, as a messaging app's do (LOO-172): 2 pt apart,
+            // with the corners where they meet small on the thread's side.
+            VStack(alignment: .leading, spacing: joinedGap) {
+                ForEach(Array(run.enumerated()), id: \.element) { n, i in
+                    bubble(i, corners: Corners(mine: false, joined: .at(n, of: run.count)))
+                }
+            }
+        } else {
+            plainWords(run, onTheWay: onTheWay)
+        }
+    }
+
+    /// Block `i`'s words in a grey bubble, never the agent's colour, which is the
+    /// person's, with its sources on a tab hanging from its bottom-left corner when they
+    /// hang from it.
+    @ViewBuilder
+    private func bubble(_ i: Int, corners c: Corners) -> some View {
+        let b = message.blocks[i]
+        // Only the last block grows while a reply is written.
+        let live = message.live && i == message.blocks.count - 1
+        let bubble = MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links, fill: live)
+            .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
+            .padding(.horizontal, Tokens.Space.l)
+            .padding(.vertical, Tokens.Space.s + 3)
+            .background(P.bubble, in: UnevenRoundedRectangle(topLeadingRadius: c.topLeading, bottomLeadingRadius: c.bottomLeading, bottomTrailingRadius: c.bottomTrailing, topTrailingRadius: c.topTrailing, style: .continuous))
+        if i == sourcesAt {
+            ZStack(alignment: .bottomLeading) {
+                SourcesTab(message: message).padding(.leading, 14)
+                bubble.padding(.bottom, SourcesTab.hang)
+            }
+        } else {
+            bubble
+        }
+    }
+
+    /// Words as they are where replies aren't bubbles, or on the way to the answer.
+    @ViewBuilder
+    private func plainWords(_ run: [Int], onTheWay: Bool) -> some View {
         ForEach(run, id: \.self) { i in
             let b = message.blocks[i]
             // Only the last block grows while a reply is written.
@@ -1541,24 +1590,6 @@ struct Reply: View {
                 // What it said on its way to the answer: smaller and quieter, never a
                 // bubble, so it doesn't read as a message.
                 MarkdownView(withCardPills(session.model.replyWords(message, b.text), message.cards), font: Fonts.small, ink: P.ink2, live: live, links: links)
-            } else if replies == Prefs.bubbles {
-                // Grey, never the agent's colour, which is the person's: its corner by
-                // the thread small, as a speech bubble's tail.
-                let bubble = MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
-                    .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
-                    .padding(.horizontal, Tokens.Space.l)
-                    .padding(.vertical, Tokens.Space.s + 3)
-                    .background(P.bubble, in: UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.bubbleJoined, bottomLeadingRadius: Tokens.Radius.bubble, bottomTrailingRadius: Tokens.Radius.bubble, topTrailingRadius: Tokens.Radius.bubble, style: .continuous))
-                if i == sourcesAt {
-                    // Its sources on a tab hanging from its bottom-left corner, tucked
-                    // under it.
-                    ZStack(alignment: .bottomLeading) {
-                        SourcesTab(message: message).padding(.leading, 14)
-                        bubble.padding(.bottom, SourcesTab.hang)
-                    }
-                } else {
-                    bubble
-                }
             } else {
                 MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: live, links: links)
                     .foldLong(message.came, key: "\(message.id)/\(i)", pin: pin)
@@ -1577,7 +1608,8 @@ struct Reply: View {
         case "thought" where pin != nil, "tool" where pin != nil, "plan" where pin != nil:
             EmptyView()
         case "thought" where !b.text.isEmpty:
-            Thought(text: b.text, open: openThoughts.contains(key)) {
+            // Open at first with Thoughts set to Open; a tap folds it either way.
+            Thought(text: b.text, open: openThoughts.contains(key) != (thoughts == Prefs.thoughtsOpen)) {
                 if openThoughts.contains(key) { openThoughts.remove(key) } else { openThoughts.insert(key) }
             }
         case "tool":
@@ -1609,6 +1641,9 @@ struct Reply: View {
         }
     }
 }
+
+/// The space between bubbles from the same sender, one after another, as the desktop's.
+let joinedGap: CGFloat = 2
 
 /// The height of a reply's steps lines, each step's too.
 private let stepRow: CGFloat = 22

@@ -94,6 +94,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
+        // `-joined` adds two messages of the person's in a row and a reply of the Builder's in
+        // three blocks of words after its steps, for screenshots of joined bubbles (LOO-172).
+        if args.contains("-joined") { messages["c_1", default: []] += Sample.joinedTurn }
         // `-access` adds a turn of the Builder's whose tool on the Desk PC is off, with loom's
         // access card, as the phone sees it; `-access here` one for this iPhone's own tool,
         // which answers it here; and `-access allowed`, `ask`, `declined` or `closed` the
@@ -1568,6 +1571,21 @@ enum Sample {
     /// chat draws it from its run's calls, still on the last.
     /// A turn of the Builder's that failed, for `-failed`: loom's run_failed card where its
     /// reply would be (RunFailed.swift).
+    /// `-joined`'s turn: the person's two messages, then the Builder's answer in three
+    /// blocks of words after a thought and a step.
+    static let joinedTurn: [JSON] = [
+        ["id": "msg_joined_1", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187300000,
+         "blocks": [["kind": "text", "text": "Deploy the new build"]]],
+        ["id": "msg_joined_2", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187302000,
+         "blocks": [["kind": "text", "text": "and run the migration"]]],
+        ["id": "msg_joined_3", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_joined", "at": 1795187340000, "status": "done",
+         "blocks": [["kind": "thought", "text": "**Checking the services** before the migration."],
+                    ["kind": "tool", "call": "tc_joined", "title": "Run deploy.sh", "status": "done"],
+                    ["kind": "text", "text": "The deploy is done: three services restarted, all healthy."],
+                    ["kind": "text", "text": "The migration took 41 seconds. Nothing was locked longer than a second."],
+                    ["kind": "text", "text": "Want me to post it in #ops?"]]],
+    ]
+
     static let failedTurn: [JSON] = [
         ["id": "msg_failed_ask", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187200000,
          "blocks": [["kind": "text", "text": "Open Composio on my PC"]]],

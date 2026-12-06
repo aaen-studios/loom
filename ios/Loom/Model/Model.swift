@@ -1461,14 +1461,15 @@ enum Part: Equatable, Sendable {
 }
 
 /// How a reply reads, as a chat does (docs/design.md, "Words in order, steps folded"), as
-/// desktop/src/model.rs's `parts` lays it out with every step shown. Once its turn is
+/// desktop/src/model.rs's `parts` lays it out with every tool call shown, and its thoughts
+/// only while the person's prefs show them (`thoughts`). Once its turn is
 /// done, its words are the answer, wherever they came, in the order they came: each run
 /// of steps between them (its thoughts and tool calls) folds under a line of its own,
 /// where it happened. While it works, what it said and did so far are steps, folded
 /// under one line that is the latest step. Files, plans, notices and words that ask the
 /// person something stay in view. A turn cut short keeps all it had in view, and so does
 /// a person's message.
-func parts(_ m: Message, tools: [Tool]) -> [Part] {
+func parts(_ m: Message, tools: [Tool], thoughts: Bool = true) -> [Part] {
     let n = m.blocks.count
     // A subagent's calls and words aren't the reply's: the phone leaves them out.
     let nested = insideACall(m)
@@ -1480,7 +1481,9 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
         if nested[i] { return false }
         switch b.kind {
         case "text": return said(i)
-        case "thought", "plan": return !b.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !b.plan.isEmpty
+        // Thoughts only while the person's prefs show them (Settings → Chat → Thoughts).
+        case "thought": return thoughts && !b.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "plan": return !b.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !b.plan.isEmpty
         case "tool", "notice": return true
         case "file": return b.file != nil
         case "card": return b.card != nil
@@ -1543,6 +1546,58 @@ func parts(_ m: Message, tools: [Tool]) -> [Part] {
     }
     fold()
     return out + layOut(m, kept)
+}
+
+/// Where a bubble sits in its group of bubbles from the same sender, one after another:
+/// whether one comes just before it and just after it, as desktop/src/model.rs's `Joined`.
+struct Joined: Equatable, Sendable {
+    var above = false
+    var below = false
+
+    /// The bubble at `i` of a group of `n`.
+    static func at(_ i: Int, of n: Int) -> Joined {
+        Joined(above: i > 0, below: i + 1 < n)
+    }
+}
+
+/// A bubble's corners, as radii, as desktop/src/model.rs's `corners`: the person's own
+/// (`mine`) on the right, an agent's on the left. The corners on the sender's side are
+/// small where the bubble joins another, as a messaging app's are; an agent's first is
+/// small at the top anyway, its corner by the thread squared off as a speech bubble's tail.
+struct Corners: Equatable, Sendable {
+    var topLeading: CGFloat
+    var topTrailing: CGFloat
+    var bottomTrailing: CGFloat
+    var bottomLeading: CGFloat
+}
+
+extension Corners {
+    init(mine: Bool, joined: Joined) {
+        let round = Tokens.Radius.bubble, small = Tokens.Radius.bubbleJoined
+        let top = joined.above || !mine ? small : round
+        let bottom = joined.below ? small : round
+        if mine {
+            (topLeading, topTrailing, bottomTrailing, bottomLeading) = (round, top, bottom, round)
+        } else {
+            (topLeading, topTrailing, bottomTrailing, bottomLeading) = (top, round, round, bottom)
+        }
+    }
+}
+
+/// How each message in the chat joins the ones beside it, as desktop/src/model.rs's
+/// `person_joins`: the person's messages next to each other, each with words, are one
+/// group, and so are those another agent sent with message_agent, each its own sender's.
+/// An agent's reply joins only its own bubbles (`parts`).
+func personJoins(_ messages: [Message]) -> [Joined] {
+    let senders: [String?] = messages.map { m in
+        guard m.isPerson, !m.deleted, m.watchLine == nil,
+              m.blocks.contains(where: { $0.kind == "text" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
+        return m.fromAgent.map { "agent:\($0)" } ?? "person"
+    }
+    return senders.indices.map { i in
+        guard let me = senders[i] else { return Joined() }
+        return Joined(above: i > 0 && senders[i - 1] == me, below: i + 1 < senders.count && senders[i + 1] == me)
+    }
 }
 
 /// Words that ask the person something, which stay in view though they came mid-turn.

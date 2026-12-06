@@ -24,4 +24,10 @@ enum Prefs {
     /// The + sheet's Camera → Save to Photos: what's taken is saved to the phone's Photos
     /// too (off), as the person last left it.
     static let saveTaken = "loom.save_taken"
+    /// Settings → Chat → Thoughts: whether a reply shows its agent's thoughts among its
+    /// steps, `hidden` (the default, as on the desktop), `folded` or `open`.
+    static let thoughts = "loom.thoughts"
+    static let thoughtsHidden = "hidden"
+    static let thoughtsFolded = "folded"
+    static let thoughtsOpen = "open"
 }

@@ -15,6 +15,8 @@ struct ChatRow: Identifiable, Equatable {
     var kind: Kind
     /// The space over it, from the row before.
     var gap: CGFloat
+    /// How a message joins those from the same sender beside it (`personJoins`).
+    var joined = Joined()
 }
 
 /// What every row is drawn with besides itself: the chat's agent, a group chat's colour,
