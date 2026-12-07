@@ -53,6 +53,7 @@ final class Session {
         }
         // The sound prefs, which the core decides every sound by.
         core?.send(SoundPrefs.load().frame)
+        readDrafts()
         watchNetwork()
         flush()
     }
@@ -125,6 +126,50 @@ final class Session {
         for f in model.fetches() {
             core?.send(f)
         }
+        if model.unsentChanged { draftsChanged() }
+    }
+
+    // MARK: Drafts
+
+    /// Where the loom's folder keeps the chats' drafts (Unsent.swift). The sample keeps
+    /// them only while it runs, so a test starts with every composer empty, but for
+    /// `-keepDrafts` at launch, which keeps them apart from a loom's.
+    private var draftsFile: URL? {
+        if sample && !ProcessInfo.processInfo.arguments.contains("-keepDrafts") { return nil }
+        return Session.dataFolder(dir).appendingPathComponent(sample ? "sample-drafts.json" : "drafts.json")
+    }
+    @ObservationIgnored private var draftsDue: Task<Void, Never>?
+    @ObservationIgnored private var draftsKept: Data?
+
+    /// The drafts the loom's folder kept, for the model as the loom starts.
+    private func readDrafts() {
+        guard let file = draftsFile, let data = try? Data(contentsOf: file) else { return }
+        draftsKept = data
+        model.unsent = Unsent.read(data)
+    }
+
+    /// Keeps the drafts in the loom's folder a second after they last changed, so typing
+    /// writes them once.
+    func draftsChanged() {
+        model.unsentChanged = false
+        draftsDue?.cancel()
+        draftsDue = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.keepDrafts()
+        }
+    }
+
+    /// Writes the drafts to the loom's folder, if they changed since it last had them.
+    func keepDrafts() {
+        draftsDue?.cancel()
+        draftsDue = nil
+        model.unsentChanged = false
+        guard let file = draftsFile else { return }
+        let data = Unsent.saved(model.unsentNow)
+        guard data != draftsKept else { return }
+        draftsKept = data
+        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func receive(_ frames: [JSON], _ pictures: [Picture]) {
@@ -300,6 +345,8 @@ final class Session {
         if !active {
             stopDictation()
             endLive()
+            // The system may close the app from the background: the drafts are kept first.
+            keepDrafts()
         }
         send(["t": "app.active", "active": JSON(active)])
         // What's open is read only while the app is in front of the person, and this

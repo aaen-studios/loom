@@ -156,7 +156,7 @@ struct ChatView: View {
                         WorkersLine(agent: agent)
                             .background(P.bg)
                     }
-                    Composer(agentName: room?.name ?? agent?.name ?? "the agent") {
+                    Composer(agentName: room?.name ?? agent?.name ?? "the agent", draftKey: warming ? nil : Unsent.key(agent: agentId, thread: thread?.id, room: roomId)) {
                         scroll.toEnd()
                     }
                 }

@@ -12,8 +12,13 @@ struct Composer: View {
     @Environment(Session.self) private var session
     @Environment(\.colorScheme) private var scheme
     var agentName: String
+    /// The chat it writes in, as its draft's key (`Unsent.key`), or nil for one that keeps
+    /// no draft, as the chat drawn ahead of time.
+    var draftKey: String?
     var sent: () -> Void
     @State private var box = ComposerBox()
+    /// Whether the chat's draft was put back in it, once the model had that chat open.
+    @State private var restored = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
@@ -117,6 +122,23 @@ struct Composer: View {
             NavigationStack { VoiceView(kind: session.model.voice.openKind) }
         }
         .onChange(of: box.attached) { _, ids in model.syncAttachments(ids) }
+        // The chat's draft back in it, once the model has the chat open with its files
+        // and reply (`Model.swapUnsent`).
+        .onChange(of: draftKey != nil && model.unsentFor == draftKey, initial: true) { _, here in
+            guard here, !restored, let key = draftKey else { return }
+            restored = true
+            let parts = model.unsentParts(key)
+            guard !parts.isEmpty else { return }
+            box.restore(parts)
+            // A link's preview and a card's pill, looked up again.
+            for case .piece(let p) in parts {
+                if p.id.hasPrefix(PieceKind.link) {
+                    session.send(model.previewLink(String(p.id.dropFirst(PieceKind.link.count))))
+                } else if p.id.hasPrefix(PieceKind.card) {
+                    session.send(model.previewCard(String(p.id.dropFirst(PieceKind.card.count))))
+                }
+            }
+        }
         // Starting a reply puts the cursor in the composer.
         .onChange(of: model.replying) { _, now in
             if now != nil { box.view?.becomeFirstResponder() }
@@ -135,6 +157,12 @@ struct Composer: View {
             box.pictureFailed = { model.notice = "That picture couldn't be read." }
             // The keyboard coming back for the field takes the emoji picker's place.
             box.focused = { closeEmoji() }
+            // Each change is kept as the chat's draft, once its draft is back in the field.
+            box.edited = {
+                guard restored, let key = draftKey else { return }
+                model.keepUnsent(key, parts: box.parts())
+                if model.unsentChanged { session.draftsChanged() }
+            }
             #if DEBUG
             // Once the chat has selected its agent and the field is made.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { fromLaunch() }
@@ -765,8 +793,11 @@ final class ComposerBox {
     @ObservationIgnored var picturePasted: (Data) -> Void = { _ in }
     @ObservationIgnored var pictureFailed: () -> Void = {}
     @ObservationIgnored var focused: () -> Void = {}
-    /// The pieces put in before the field was made.
+    /// Hears each change to what the field holds, to keep it as the chat's draft.
+    @ObservationIgnored var edited: () -> Void = {}
+    /// The pieces put in before the field was made, and a draft put back before it was.
     @ObservationIgnored private var waiting: [Piece] = []
+    @ObservationIgnored private var waitingDraft: [Either]?
 
     /// Reads the field again after it changed.
     func changed() {
@@ -780,6 +811,29 @@ final class ComposerBox {
         }
         if att != attached { attached = att }
         if lin != links { links = lin }
+        edited()
+    }
+
+    /// A chat's draft back in the empty field, as it was left, with the caret after it.
+    /// It's no edit for the field's undo to take back.
+    func restore(_ parts: [Either]) {
+        guard let v = view else {
+            waitingDraft = parts
+            return
+        }
+        guard v.textStorage.length == 0 else { return }
+        let made = NSMutableAttributedString()
+        for part in parts {
+            switch part {
+            case .words(let w): made.append(NSAttributedString(string: w, attributes: v.typingAttributes))
+            case .piece(let p): made.append(v.piece(p))
+            }
+        }
+        v.attributedText = made
+        v.selectedRange = NSRange(location: made.length, length: 0)
+        v.undoManager?.removeAllActions()
+        v.redraw()
+        changed()
     }
 
     /// The field's words and pieces, in order.
@@ -851,9 +905,13 @@ final class ComposerBox {
         changed()
     }
 
-    /// The pieces waiting for the field, once it's made.
+    /// The draft and the pieces waiting for the field, once it's made.
     func adopt(_ v: PieceTextView) {
         view = v
+        if let d = waitingDraft {
+            waitingDraft = nil
+            restore(d)
+        }
         for p in waiting { put(p) }
         waiting = []
         changed()

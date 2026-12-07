@@ -37,6 +37,12 @@
 - **In Usage.** A turn counts what its session spent since its last turn, where the program says so by model (Claude's adapter does), so a suggestion's tokens are in the turn after it, in the agent's Tokens and the context card, and so are a turn's subagents'.
 - **Only where the person writes.** The router, tasks, routines, side questions and a run's own sessions never ask for them, and one after a turn the person doesn't see (a routine's, or a look back over the chat) isn't passed on.
 
+## What isn't sent yet
+
+- **Each chat keeps its own.** What's written in a chat's composer and not sent stays in that chat, with its pieces, its files and the message it replies to, and comes back with the caret after it when the chat opens again. An agent's chat, a thread beside it and a group chat each have their own. The app keeps them on the device, not on the instance, so each device has its own.
+- **On the iPhone it outlasts the app** (GitHub #676): the words, their pieces and the reply are kept in the loom's folder, so they're back after the app is closed or the phone restarts. Files go with their chat while the app runs, not after it closes. Signing out forgets them.
+- **The desktop app** keeps them while it runs.
+
 ## Cards in messages
 
 An Acta card a message names shows as a live pill, in the person's messages and the agents' replies, once the person has Acta connected (LOO-342). The iPhone draws the same pills, as words with the pill's frame drawn behind them so they wrap with the rest, and a tap opens the card's preview in a sheet.
