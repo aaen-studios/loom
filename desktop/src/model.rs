@@ -3874,6 +3874,8 @@ pub struct Message {
     pub deleted: bool,
     /// Pinned in its conversation.
     pub pinned: bool,
+    /// The emoji on it, in the order they came (docs/chat.md, "Reactions").
+    pub reactions: Vec<Reaction>,
     /// Files the reply names that are in its agent's folder, shown as chips.
     pub mentions: Vec<Mention>,
     /// The Sources list the instance took off the end of a reply's words, shown on a tab
@@ -5463,6 +5465,7 @@ mod card_tests {
                 routine_name: String::new(),
                 deleted: false,
                 pinned: false,
+                reactions: Vec::new(),
                 mentions: Vec::new(),
                 sources: Vec::new(),
                 links: HashMap::new(),
@@ -9309,6 +9312,7 @@ impl Model {
             queued: false,
             came: Came::Before,
             pinned: m.get("pinned").is_some_and(|p| !p.is_null()),
+            reactions: reactions_of(m),
             reply: ReplyTo::of(m),
             mentions: mentions_of(m),
             sources: sources_of(m),
@@ -12016,6 +12020,7 @@ impl Model {
                     threads: Default::default(),
                     status: String::new(),
                     pinned: false,
+                    reactions: Vec::new(),
                     reply: q.reply.clone(),
                 });
             }
@@ -12089,6 +12094,7 @@ impl Model {
                 threads: Default::default(),
                 status: String::new(),
                 pinned: false,
+                reactions: Vec::new(),
                 reply: None,
             });
         }
@@ -16345,6 +16351,7 @@ mod tests {
             threads: Default::default(),
             status: String::new(),
             pinned: false,
+            reactions: Vec::new(),
             reply: None,
         };
         // While it's written, its choices don't answer and their keys don't pick.
@@ -17056,6 +17063,7 @@ mod tests {
             threads: Default::default(),
             status: String::new(),
             pinned: false,
+            reactions: Vec::new(),
             reply: None,
         };
         assert!(reply(Vec::new()).is_empty_reply());
@@ -17105,6 +17113,7 @@ mod tests {
             cards: Default::default(),
             threads: Default::default(),
             pinned: false,
+            reactions: Vec::new(),
             reply: None,
             status: status.into(),
         }
@@ -22480,5 +22489,73 @@ mod tests {
         m.take(&json!({"t": "core.space", "free": false, "images": [], "downloads": [], "disk_free": 41_000_000_000i64, "disk_total": 150_000_000_000i64}));
         assert_eq!(m.space.as_ref().unwrap().freed, Some(3_616_000_000));
         assert_eq!(m.space.as_ref().unwrap().disk_free, Some(41_000_000_000));
+    }
+}
+
+/// An emoji on a message (docs/chat.md, "Reactions"): the person's, or an agent's by its
+/// id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reaction {
+    pub emoji: String,
+    pub by: String,
+}
+
+impl Reaction {
+    /// Whether it's the person's own, which a click takes off.
+    pub fn mine(&self) -> bool {
+        !self.by.starts_with("a_")
+    }
+}
+
+/// A message's reactions, as it's kept.
+fn reactions_of(m: &Value) -> Vec<Reaction> {
+    m.get("reactions")
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .map(|r| Reaction {
+                    emoji: s(r, "emoji"),
+                    by: s(r, "by"),
+                })
+                .filter(|r| !r.emoji.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Model {
+    /// Puts the person's `emoji` on `message`, or takes it off.
+    pub fn react(&mut self, message: &str, emoji: &str, on: bool) -> Value {
+        let id = self.id("app.react");
+        json!({"t": "cmd", "id": id, "name": "message.react", "args": {"message": message, "emoji": emoji, "on": on}})
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::{reactions_of, Model};
+    use serde_json::json;
+
+    #[test]
+    fn a_message_keeps_its_reactions_and_knows_the_persons() {
+        let r = reactions_of(&json!({"reactions": [
+            {"emoji": "👍", "by": "u_1", "at": 1},
+            {"emoji": "✅", "by": "a_1", "at": 2},
+            {"emoji": "", "by": "u_1", "at": 3},
+        ]}));
+        assert_eq!(r.len(), 2);
+        assert!(r[0].mine() && !r[1].mine());
+        assert!(reactions_of(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_reaction_is_a_command() {
+        let mut m = Model::default();
+        let f = m.react("msg_1", "👍", false);
+        assert_eq!(f["name"], "message.react");
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "emoji": "👍", "on": false})
+        );
     }
 }

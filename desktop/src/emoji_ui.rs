@@ -37,6 +37,9 @@ pub(super) const PIECE: &str = model::EMOJI;
 #[derive(Default)]
 pub(super) struct EmojiUi {
     pub picker: Option<Picker>,
+    /// The message the picker was opened from React for: a pick reacts to it, rather
+    /// than going in the composer (docs/chat.md, "Reactions").
+    pub react_to: Option<String>,
     /// What was typed when the suggestion row was shut with Escape: it opens again once
     /// that changes.
     shut_at: Option<String>,
@@ -626,6 +629,7 @@ impl Loom {
     /// takes them where it was made.
     pub(super) fn close_emoji_picker(&mut self, cx: &mut Context<Self>) {
         self.emoji_ui.picker = None;
+        self.emoji_ui.react_to = None;
         self.model.emoji.shut_picker();
         cx.notify();
     }
@@ -989,6 +993,15 @@ impl Loom {
     /// Picks an emoji in the picker: it goes in the composer at the cursor, and the
     /// picker stays open for another, its search keeping the keys.
     fn pick_from_picker(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+        // Opened from a message's React: the pick reacts to it, and the picker shuts.
+        if let Some(message) = self.emoji_ui.react_to.take() {
+            let f = self.model.react(&message, &item.emoji, true);
+            self.send(f);
+            let used = self.model.emoji.used(&item.emoji);
+            self.send(used);
+            self.shut_emoji_picker(window, cx);
+            return;
+        }
         self.put_emoji(item, None, false, false, window, cx);
         self.emoji_search.update(cx, |s, cx| s.focus(window, cx));
     }

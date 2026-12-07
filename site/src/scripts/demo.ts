@@ -11,7 +11,7 @@
 // What opens by hand is the app's: a card's pill opens its preview under the pointer and its
 // side preview on a click (acta_ui.rs, card_side); the ring in the header opens the context card,
 // with the plan's limits under it (app.rs, context_ring); the header's pin opens the chat's pins
-// (pins_pop); a message's Reply and ⋯ by its corner, or words selected in it, put a reply bar
+// (pins_pop); a message's bar puts the person's reactions on it (message_bar), and its Reply and ⋯, or words selected in it, put a reply bar
 // over the composer or open its menu (reply_bar, ctx_menu); the + opens its menu (plus_menu,
 // plus_sub); a row drags to a new place (droppable); and the sidebar collapses to the rail, as
 // it is anyway in a narrow window (rail.rs), or with no room for the rail, as on a phone, opens
@@ -177,6 +177,8 @@ function writing(said: HTMLElement) {
 					const upTo = words.slice(0, i).join('');
 					steps.push(() => (n.data = upTo));
 				}
+			} else if (n instanceof HTMLElement && n.matches('.msg-bar, .reacts')) {
+				// The message's bar and reactions, which aren't its words.
 			} else if (n instanceof HTMLElement && n.matches('.acta-pill, .mention, .link')) {
 				pieces.push(n);
 				steps.push(() => (n.style.display = ''));
@@ -520,6 +522,7 @@ export function play(app: HTMLElement) {
 	 *  Acta card's pill as its id, as it was written (docs/chat.md, "Cards in messages"). */
 	const wordsOf = (row: HTMLElement) => {
 		const said = row.querySelector('.said, .bubble')?.cloneNode(true) as HTMLElement | undefined;
+		for (const extra of said?.querySelectorAll(':scope > .msg-bar, :scope > .reacts') ?? []) extra.remove();
 		for (const pill of said?.querySelectorAll<HTMLElement>('.acta-pill') ?? []) pill.replaceWith(pill.dataset.card ?? '');
 		return said?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 	};
@@ -588,13 +591,76 @@ export function play(app: HTMLElement) {
 	document.addEventListener('pointerdown', (e) => {
 		if (picked && !picked.contains(e.target as Node)) unpick();
 	});
-	// A message's ⋯ by its corner opens its menu: Reply, Copy, Pin or Unpin, Branch from here,
-	// Make a card… and, after a line, Delete, which goes at once and leaves a quiet mark where it
-	// was (docs/chat.md, "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view
-	// in it opens the same menu with the view's own items first, Copy as picture, Save as
-	// picture… and Save as app…, then a line (view_menu.rs), and a live view's controls before
-	// those, then a line. Branch from here, Make a card… and the view's picture and app items
-	// only close it here.
+	// Reactions (docs/chat.md, "Reactions"; app.rs, reaction_marks): on the bubble's bottom-left
+	// edge, each emoji once, with no count or name. A click on one, or on an emoji in the
+	// message's bar or menu, puts the person's own on or takes it off; one an agent put there
+	// too stays when the person's goes. The bar's 👍 ❤️ 😂 show which are the person's.
+	/** Puts the person's `emoji` on a message, or takes it off. */
+	const react = (row: HTMLElement, emoji: string, on: boolean) => {
+		const bubble = row.querySelector<HTMLElement>('.said, .bubble');
+		if (!bubble) return;
+		let marks = bubble.querySelector<HTMLElement>(':scope > .reacts');
+		let mark = [...(marks?.children ?? [])].find((m) => (m as HTMLElement).dataset.emoji === emoji) as HTMLElement | undefined;
+		if (on && !mark) {
+			if (!marks) {
+				marks = document.createElement('span');
+				marks.className = 'reacts';
+				bubble.append(marks);
+			}
+			const made = document.createElement('button');
+			made.type = 'button';
+			made.className = 'react';
+			made.dataset.emoji = emoji;
+			made.setAttribute('aria-label', emoji);
+			made.addEventListener('click', () => react(row, emoji, !('mine' in made.dataset)));
+			marks.append(made);
+			mark = made;
+		}
+		if (mark) {
+			mark.toggleAttribute('data-mine', on);
+			if (!on && !mark.dataset.by) mark.remove();
+		}
+		if (marks && !marks.children.length) marks.remove();
+		mineOn(row);
+	};
+	/** The person's own reactions on a message. */
+	const mineOf = (row: HTMLElement) => new Set([...row.querySelectorAll<HTMLElement>('.reacts > .react[data-mine]')].map((m) => m.dataset.emoji!));
+	/** The bar's quick reactions, lit where they're the person's. */
+	const mineOn = (row: HTMLElement) => {
+		const mine = mineOf(row);
+		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) b.setAttribute('aria-pressed', String(mine.has(b.dataset.emoji!)));
+	};
+	/** Where a message's bar sits (docs/design.md, "A message's bar"): on its bubble's top right
+	 * corner, the person's or a reply's first, or, with none or a reply that starts with
+	 * something else, on the message's own box, the row. */
+	const barHome = (row: HTMLElement) => {
+		if (!row.classList.contains('reply')) return row.querySelector<HTMLElement>(':scope > .bubble');
+		const first = [...(row.querySelector('.body')?.children ?? [])].find((c) => !c.matches('.who, .routed'));
+		return first?.matches('.said') ? (first as HTMLElement) : null;
+	};
+	/** A message's bar and its reactions: the bar put on its bubble, each quick emoji on or off,
+	 * and the smiley, which here puts 👀 on or off where the app opens the whole picker. */
+	const reactsOf = (row: HTMLElement) => {
+		const bar = row.querySelector<HTMLElement>(':scope > .msg-bar');
+		const home = barHome(row);
+		if (bar && home) home.append(bar);
+		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) {
+			b.addEventListener('click', () => react(row, b.dataset.emoji!, !mineOf(row).has(b.dataset.emoji!)));
+		}
+		row.querySelector('.msg-bar .bar-pick')?.addEventListener('click', () => react(row, '👀', !mineOf(row).has('👀')));
+		for (const m of row.querySelectorAll<HTMLElement>('.reacts > .react')) {
+			m.addEventListener('click', () => react(row, m.dataset.emoji!, !('mine' in m.dataset)));
+		}
+		mineOn(row);
+	};
+	app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]').forEach(reactsOf);
+	// A message's ⋯ on its bar opens its menu: its quick reactions on top, then a line, Reply,
+	// Copy, Pin or Unpin, Branch from here, Make a card… and, after a line, Delete, which goes at
+	// once and leaves a quiet mark where it was (docs/chat.md, "Deleting a message"; app.rs,
+	// ctx_menu, deleted_mark). A right click on a view in it opens the same menu with the view's
+	// own items after the reactions, Copy as picture, Save as picture… and Save as app…, then a
+	// line (view_menu.rs), and a live view's controls before those, then a line. Branch from
+	// here, Make a card… and the view's picture and app items only close it here.
 	let menu: HTMLElement | null = null;
 	const unmenu = () => {
 		menu?.remove();
@@ -627,8 +693,24 @@ export function play(app: HTMLElement) {
 			line.setAttribute('role', 'separator');
 			menu.prepend(...items, line);
 		}
+		// Its quick reactions over everything, each the person's own on or off, and the smiley,
+		// which puts 👀 on or off here (app.rs, react_strip). A pick shuts the menu.
+		const strip = menu.querySelector<HTMLElement>('.menu-reacts')!;
+		menu.prepend(strip, strip.nextElementSibling!);
+		const mine = mineOf(row);
+		for (const b of strip.querySelectorAll<HTMLButtonElement>('[data-react]')) {
+			b.classList.toggle('on', mine.has(b.dataset.react!));
+			b.addEventListener('click', () => {
+				react(row, b.dataset.react!, !mine.has(b.dataset.react!));
+				unmenu();
+			});
+		}
+		strip.querySelector('[data-react-pick]')!.addEventListener('click', () => {
+			react(row, '👀', !mine.has('👀'));
+			unmenu();
+		});
 		const at = app.getBoundingClientRect();
-		menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
+		menu.style.left = `${Math.min(e.clientX - at.left, at.width - 240)}px`;
 		menu.style.top = `${e.clientY - at.top + 6}px`;
 		// Pin, or Unpin with its crossed-out pin while it's pinned.
 		if (pinned.has(row)) {
@@ -940,6 +1022,8 @@ export function play(app: HTMLElement) {
 			pin.style.setProperty('--from', `var(--thread-${mark.dataset.color ?? 'sky'})`);
 		}
 		const bubble = row.querySelector('.said, .bubble')!.cloneNode(true) as HTMLElement;
+		// A pin is the message's words, without its reactions or its bar.
+		for (const extra of bubble.querySelectorAll(':scope > .reacts, :scope > .msg-bar')) extra.remove();
 		const clip = document.createElement('div');
 		clip.style.overflow = 'hidden';
 		clip.append(...bubble.childNodes);
@@ -974,13 +1058,7 @@ export function play(app: HTMLElement) {
 	/** The popover's list, with how many there are on it and on the header's pin, and each
 	 * message's own pin by its corner, there while it's pinned. A message not sent yet has none. */
 	const drawPins = () => {
-		for (const r of pinRows) {
-			const on = pinned.has(r);
-			r.classList.toggle('pinned', on);
-			const b = r.querySelector<HTMLButtonElement>(':scope > .pin-btn')!;
-			b.setAttribute('aria-label', on ? 'Unpin' : 'Pin');
-			b.title = on ? 'Unpin' : 'Pin';
-		}
+		for (const r of pinRows) r.classList.toggle('pinned', pinned.has(r));
 		const shown = pinRows
 			.filter((r) => pinned.has(r) && chatOf(r) === chat && !r.classList.contains('unsent'))
 			.sort((a, b) => pinAt.get(a)! - pinAt.get(b)!);
@@ -1065,7 +1143,7 @@ export function play(app: HTMLElement) {
 			drawPins();
 		}
 	};
-	/** Pins a message, newest of all, or takes its pin off, from its corner or its menu. */
+	/** Pins a message, newest of all, or takes its pin off, from its menu or, pinned, its corner. */
 	const pin = (row: HTMLElement, on: boolean) => {
 		if (on) {
 			pinned.add(row);
@@ -1074,16 +1152,17 @@ export function play(app: HTMLElement) {
 		drawPins();
 	};
 	for (const row of pinRows) {
-		row.querySelector(':scope > .pin-btn')!.addEventListener('click', () => pin(row, !pinned.has(row)));
+		row.querySelector(':scope > .pin-btn')!.addEventListener('click', () => pin(row, false));
 	}
-	/** A message come into a chat since the page was made, as live mode leaves its talk: its pin,
-	 * Reply and ⋯ by its corner, as every other message has. */
+	/** A message come into a chat since the page was made, as live mode leaves its talk: its pin
+	 * while it's pinned, and its bar with the reactions, Reply and ⋯, as every other message has. */
 	const wire = (row: HTMLElement) => {
 		pinRows.push(row);
-		row.querySelector(':scope > .pin-btn')?.addEventListener('click', () => pin(row, !pinned.has(row)));
-		row.querySelector(':scope > .reply-btn')?.addEventListener('click', () => replyTo(row));
-		const more = row.querySelector<HTMLElement>(':scope > .more-btn');
+		row.querySelector(':scope > .pin-btn')?.addEventListener('click', () => pin(row, false));
+		row.querySelector('.msg-bar .reply-btn')?.addEventListener('click', () => replyTo(row));
+		const more = row.querySelector<HTMLElement>('.msg-bar .more-btn');
 		if (more) moreOf(more);
+		reactsOf(row);
 	};
 	drawPins();
 	pinsBtn.addEventListener('click', () => showPins(pop.hidden === true));

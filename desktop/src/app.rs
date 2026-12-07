@@ -12501,6 +12501,78 @@ ACTA_KEY=secret:ACTA_KEY",
             )
     }
 
+    /// The quick reactions for message `id`, each `side` square, each the person's own on
+    /// or off, then the whole picker (docs/chat.md, "Reactions"): its React's strip, and
+    /// the top of its right-click menu. A pick shuts the menu.
+    fn react_strip(&self, id: &str, side: f32, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let mine: Vec<String> = self
+            .model
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| {
+                m.reactions
+                    .iter()
+                    .filter(|r| r.mine())
+                    .map(|r| r.emoji.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut strip = div().flex().items_center().justify_between().gap(px(2.0));
+        for (k, e) in REACT_QUICK.iter().enumerate() {
+            let on = mine.iter().any(|m| m == e);
+            let (id, e) = (id.to_string(), e.to_string());
+            strip = strip.child(
+                div()
+                    .id(SharedString::from(format!("react-quick-{k}")))
+                    .size(px(side))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(p.active))
+                    .soft_hover(
+                        if on { p.active } else { transparent_black() },
+                        p.hover,
+                        None,
+                    )
+                    .child(emoji_ui::picture(&e, None, (side * 0.6).round()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let f = this.model.react(&id, &e, !on);
+                        this.send(f);
+                        this.ctx = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        let more = id.to_string();
+        strip
+            .child(div().flex_none().w(px(1.0)).h(px(side * 0.6)).bg(p.line))
+            .child(
+                div()
+                    .id("react-more")
+                    .size(px(side))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_color(p.ink_3)
+                    .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
+                    .tooltip(tip("More emoji"))
+                    .child(Icon::new(Ico::FaceSlightlySmiling).small())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ctx = None;
+                        this.emoji_ui.react_to = Some(more.clone());
+                        this.open_emoji_picker(window, cx);
+                    })),
+            )
+    }
+
     /// The menu a right-click opened, at the pointer, with what can be done to what was
     /// clicked: the same things its buttons and the agent menu do.
     fn ctx_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -12584,6 +12656,17 @@ ACTA_KEY=secret:ACTA_KEY",
                         _ => None,
                     })
                     .filter(|m| !m.deleted)?;
+                // Its quick reactions first, as React has them, then a line.
+                if !m.live && !m.queued {
+                    panel = panel
+                        .child(
+                            div()
+                                .px(px(2.0))
+                                .pb(px(space::XS))
+                                .child(self.react_strip(&m.id, 28.0, cx)),
+                        )
+                        .child(div().mb(px(space::XS)).h(px(1.0)).bg(p.line));
+                }
                 // The view the right click was on: its own items first, then a line.
                 let v = view.and_then(|view| {
                     m.blocks
@@ -22789,6 +22872,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 &self.open_thoughts,
                 this.clone(),
                 show.pin,
+                None,
             )
         } else {
             reply(
@@ -22806,6 +22890,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 this.clone(),
                 None,
                 &[],
+                None,
                 None,
             )
         };
@@ -24489,7 +24574,13 @@ fn person(
     open: &HashSet<String>,
     this: WeakEntity<Loom>,
     pin: Option<bool>,
+    bar: Option<AnyElement>,
 ) -> Div {
+    let marks = if pin.is_none() {
+        reaction_marks(p, m, REACT_HANG, this.clone())
+    } else {
+        None
+    };
     let text: String = m
         .blocks
         .iter()
@@ -24687,43 +24778,54 @@ fn person(
     // A table or a code block takes the column's width, as a reply's does, rather than
     // squeezing into the bubble's narrowest (LOO-534).
     let wide = model::wide_words(&text);
-    out.when(!text.trim().is_empty(), |d| {
-        d.child(
-            div()
-                // In a pin, as wide as the popover lets it be.
-                .map(|d| {
-                    if pin.is_some() {
-                        d.max_w_full()
-                    } else if wide {
-                        d.w(relative(0.94)).max_w(relative(0.94))
-                    } else {
-                        d.max_w(px(520.0))
-                    }
-                })
-                .px(px(space::L))
-                .py(px(space::S + 2.0))
-                .rounded_tl(px(c.tl))
-                .rounded_tr(px(c.tr))
-                .rounded_br(px(c.br))
-                .rounded_bl(px(c.bl))
-                .bg(bg)
-                .when(theirs, |d| d.border_1().border_color(p.line))
-                .text_size(px(size::BODY * scale))
-                .text_color(ink)
-                .when(m.queued, |d| d.opacity(0.6))
-                .child(said)
-                // Its time on hover, just left of it.
-                .when_some(beside, |d, t| d.relative().child(t)),
-        )
-    })
-    .when(m.queued, |d| {
-        d.child(
-            div()
-                .text_size(px(size::CAPTION))
-                .text_color(p.ink_3)
-                .child("Waiting to send"),
-        )
-    })
+    // Its bar goes on its bubble, or on the message where it has no words.
+    let (bar_on, bar_off) = if text.trim().is_empty() {
+        (None, bar)
+    } else {
+        (bar, None)
+    };
+    out.when_some(bar_off, |d, b| d.relative().child(b))
+        .when(!text.trim().is_empty(), |d| {
+            d.child(
+                div()
+                    // In a pin, as wide as the popover lets it be.
+                    .map(|d| {
+                        if pin.is_some() {
+                            d.max_w_full()
+                        } else if wide {
+                            d.w(relative(0.94)).max_w(relative(0.94))
+                        } else {
+                            d.max_w(px(520.0))
+                        }
+                    })
+                    .px(px(space::L))
+                    .py(px(space::S + 2.0))
+                    .rounded_tl(px(c.tl))
+                    .rounded_tr(px(c.tr))
+                    .rounded_br(px(c.br))
+                    .rounded_bl(px(c.bl))
+                    .bg(bg)
+                    .when(theirs, |d| d.border_1().border_color(p.line))
+                    .text_size(px(size::BODY * scale))
+                    .text_color(ink)
+                    .when(m.queued, |d| d.opacity(0.6))
+                    .child(said)
+                    // Its time on hover, just left of it.
+                    .when_some(beside, |d, t| d.relative().child(t))
+                    // Its reactions, on its bottom edge.
+                    .when_some(marks, |d, r| d.relative().mb(px(REACT_HANG)).child(r))
+                    // Its bar on hover, over its top right corner.
+                    .when_some(bar_on, |d, b| d.relative().child(b)),
+            )
+        })
+        .when(m.queued, |d| {
+            d.child(
+                div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child("Waiting to send"),
+            )
+        })
 }
 
 /// A file in a message: a picture for an image, its name and size for anything else.
@@ -30066,6 +30168,9 @@ struct ReplyDraw<'a> {
     sources_at: Option<usize>,
     /// How the worker each of its handed-on lines names stands, by its id.
     handed: &'a [(String, model::Handed)],
+    /// The message's bar, for its first part's first bubble to hold over its top right
+    /// corner (docs/design.md, "A message's bar").
+    bar: RefCell<Option<AnyElement>>,
 }
 
 impl ReplyDraw<'_> {
@@ -30170,7 +30275,12 @@ impl ReplyDraw<'_> {
                     .rounded_tr(px(c.tr))
                     .rounded_br(px(c.br))
                     .rounded_bl(px(c.bl))
-                    .bg(p.bubble);
+                    .bg(p.bubble)
+                    // The message's bar over the first one's top right corner.
+                    .when(k == 0, |d| {
+                        let bar = self.bar.borrow_mut().take();
+                        d.when_some(bar, |d, b| d.relative().child(b))
+                    });
                 // Its sources on a tab hanging from its bottom-left corner, tucked
                 // under it: drawn first, so the bubble lies over its top.
                 div().flex().child(match sources {
@@ -30186,7 +30296,10 @@ impl ReplyDraw<'_> {
                         .when(wide, |d| d.w(relative(0.94))),
                 })
             } else {
-                let words = words.when(wide, |d| d.w_full());
+                let words = words.when(wide, |d| d.w_full()).when(k == 0, |d| {
+                    let bar = self.bar.borrow_mut().take();
+                    d.when_some(bar, |d, b| d.relative().child(b))
+                });
                 match sources {
                     Some(tab) => div()
                         .flex()
@@ -31412,6 +31525,7 @@ fn reply(
     sent_back: Option<&str>,
     handed: &[(String, model::Handed)],
     time: Option<Div>,
+    bar: Option<AnyElement>,
 ) -> Div {
     let mut body = div().flex().flex_col().gap(px(space::S)).flex_1().min_w_0();
     // What shows in the reply, and how it reads: its words, and each run of steps between
@@ -31476,6 +31590,7 @@ fn reply(
         this: &this,
         sources_at,
         handed,
+        bar: RefCell::new(bar),
     };
     // A message_agent call is its own line under the steps (`fold`). With the steps
     // hidden, or none folded, it still shows, before the answer: the answer it brought
@@ -31494,8 +31609,14 @@ fn reply(
     // such as a bare chart, is as tall as it draws.
     let anchor = thread_part(m, &parts, head);
     let mut time = time;
+    // Its bar goes on its first part's first bubble; with something else first, such
+    // as its steps, over the reply's top right corner instead.
+    let mut bar = None;
     for (k, part) in parts.iter().enumerate() {
         let drawn = drawing.part(part);
+        if k == 0 {
+            bar = drawing.bar.borrow_mut().take();
+        }
         if anchor != Some(k) || k == 0 {
             body = body.child(drawn);
             continue;
@@ -31639,9 +31760,16 @@ fn reply(
     // The body spans the column, edge to edge, as the person's messages do, and what's
     // across the reply with it; the thread hangs out left of it. A negative margin
     // would take the body's right edge in with it (LOO-600).
-    let reply = div().w_full().relative().flex();
+    // In the padding under the reply, so a reply at the chat's end has room for them.
+    let marks = reaction_marks(p, m, 0.0, this.clone());
+    let reply = div()
+        .w_full()
+        .relative()
+        .flex()
+        // Room under it for its reactions, drawn over its body, on its bottom edge.
+        .when(marks.is_some(), |d| d.pb(px(REACT_HANG)));
     if anchor.is_some_and(|k| k > 0) {
-        return reply.child(body);
+        return reply.child(body).children(marks).children(bar);
     }
     // Its thread beside the name, or else on its first part, as `thread_offset` says.
     let thread_at = match (head, parts.first()) {
@@ -31669,6 +31797,8 @@ fn reply(
                 .top(px(thread_at + REPLY_THREAD / 2.0 - size::CAPTION * 0.65))
         }))
         .child(body)
+        .children(marks)
+        .children(bar)
 }
 
 /// Which of a reply's `parts` its thread, and its time on hover, hang beside: none when
@@ -34789,6 +34919,7 @@ mod row_tests {
             routine_name: String::new(),
             deleted: false,
             pinned: false,
+            reactions: Vec::new(),
             reply: None,
             mentions: Vec::new(),
             sources: Vec::new(),
@@ -36136,6 +36267,23 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             }),
         ),
     };
+    // On hover, its bar over its top right corner, held by the message itself so it sits
+    // on its bubble (docs/design.md, "A message's bar"): its quick reactions, the
+    // person's own on, and the picker, then Reply and More.
+    let bar = match row {
+        Row::Message(m)
+            if !m.live && !m.queued && !m.deleted && !model::live_views::is_follow(&m.id) =>
+        {
+            let mine: Vec<String> = m
+                .reactions
+                .iter()
+                .filter(|r| r.mine())
+                .map(|r| r.emoji.clone())
+                .collect();
+            Some(message_bar(p, &m.id, &mine, this.clone()).into_any_element())
+        }
+        _ => None,
+    };
     let inner = match row {
         Row::Message(m) if m.deleted => deleted_mark(p, m, name, show.text_scale),
         Row::Message(m) if m.role == "person" => person(
@@ -36151,6 +36299,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             open,
             this.clone(),
             None,
+            bar,
         )
         .children(t3_view::thread_cards(p, m, show.text_scale, false, &this))
         // Someone else's on a chat app: their avatar left of it, and their name over
@@ -36175,6 +36324,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             here.sent_back.as_deref(),
             &i.handed,
             reply_time,
+            bar,
         ),
         Row::Approval(a) => approval(
             p,
@@ -36199,11 +36349,9 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         }
         _ => None,
     };
-    // Under it, a link to each branch that goes on from it; and beside it, on
-    // hover, a way to branch there.
+    // Under it, a link to each branch that goes on from it.
     let gone_on = i.gone_on.clone();
     let branch_at = pin.as_ref().map(|(id, _)| id.clone());
-    let to_branch = this.clone();
     let mut links =
         div()
             .flex()
@@ -36242,11 +36390,6 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             });
         }
     });
-    // Beside it, on hover, a way to reply to it, and its menu (LOO-208).
-    let reply_at = branch_at.clone();
-    let to_reply = this.clone();
-    let more_at = branch_at.clone();
-    let to_more = this.clone();
     let lit = i.lit;
     // Under it, the pills of the cards made from it (LOO-342).
     let made = match &row {
@@ -36308,103 +36451,13 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                 .child(links)
                 // Over the message, where it's in the corner.
                 .children(when)
-                .when_some(reply_at, |d, id| {
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("reply-row-{id}")))
-                            .role(Role::Button)
-                            .aria_label("Reply")
-                            .absolute()
-                            .top(px(space::XS + 28.0))
-                            .right(px(HOVER_REACH - 30.0))
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(radius::ROW))
-                            .cursor_pointer()
-                            .text_color(p.ink_3)
-                            .opacity(0.0)
-                            .group_hover("row", |s| s.opacity(1.0))
-                            .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
-                            .tooltip(tip("Reply"))
-                            .child(Icon::new(Ico::Reply).xsmall())
-                            .on_click(move |_, window, cx| {
-                                let _ = to_reply.update(cx, |loom, cx| {
-                                    loom.start_reply(&id, None, false, window, cx)
-                                });
-                            }),
-                    )
-                })
-                .when_some(branch_at, |d, id| {
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("branch-row-{id}")))
-                            .role(Role::Button)
-                            .aria_label("Branch from here")
-                            .absolute()
-                            .top(px(space::XS + 56.0))
-                            .right(px(HOVER_REACH - 30.0))
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(radius::ROW))
-                            .cursor_pointer()
-                            .text_color(p.ink_3)
-                            .opacity(0.0)
-                            .group_hover("row", |s| s.opacity(1.0))
-                            .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
-                            .tooltip(tip("Branch from here"))
-                            .child(Icon::new(Ico::GitBranch).xsmall())
-                            .on_click(move |_, _, cx| {
-                                let _ = to_branch.update(cx, |loom, _| {
-                                    let f = loom.model.branch(&id);
-                                    loom.send(f);
-                                });
-                            }),
-                    )
-                })
-                .when_some(more_at, |d, id| {
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("more-row-{id}")))
-                            .role(Role::Button)
-                            .aria_label("More")
-                            .absolute()
-                            .top(px(space::XS + 84.0))
-                            .right(px(HOVER_REACH - 30.0))
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(radius::ROW))
-                            .cursor_pointer()
-                            .text_color(p.ink_3)
-                            .opacity(0.0)
-                            .group_hover("row", |s| s.opacity(1.0))
-                            .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
-                            .tooltip(tip("More"))
-                            .child(Icon::new(Ico::Ellipsis).xsmall())
-                            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
-                                cx.stop_propagation();
-                                let _ = to_more.update(cx, |loom, cx| {
-                                    loom.picked = None;
-                                    loom.open_ctx(
-                                        e.position,
-                                        Ctx::Message(id.clone(), None, None),
-                                        cx,
-                                    )
-                                });
-                            }),
-                    )
-                })
-                .when_some(pin, |d, (id, pinned)| {
+                // A pinned message keeps its pin beside it, which unpins it.
+                .when_some(pin.filter(|(_, pinned)| *pinned), |d, (id, _)| {
                     d.child(
                         div()
                             .id(SharedString::from(format!("pin-row-{id}")))
                             .role(Role::Button)
-                            .aria_label(if pinned { "Unpin" } else { "Pin" })
+                            .aria_label("Unpin")
                             .absolute()
                             .top(px(space::XS))
                             .right(px(HOVER_REACH - 30.0))
@@ -36414,20 +36467,14 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                             .justify_center()
                             .rounded(px(radius::ROW))
                             .cursor_pointer()
-                            .text_color(if pinned { p.ink_2 } else { p.ink_3 })
-                            .when(!pinned, |d| {
-                                d.opacity(0.0).group_hover("row", |s| s.opacity(1.0))
-                            })
-                            .soft_hover(
-                                transparent_black(),
-                                p.hover,
-                                Some((if pinned { p.ink_2 } else { p.ink_3 }, p.ink)),
-                            )
-                            .tooltip(tip(if pinned { "Unpin" } else { "Pin" }))
+                            .text_color(p.ink_2)
+                            .group_hover("row", |s| s.opacity(0.0))
+                            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                            .tooltip(tip("Unpin"))
                             .child(Icon::new(Ico::Pin).xsmall())
                             .on_click(move |_, _, cx| {
                                 let _ = this.update(cx, |loom, _| {
-                                    let f = loom.model.pin(&id, !pinned);
+                                    let f = loom.model.pin(&id, false);
                                     loom.send(f);
                                 });
                             }),
@@ -36818,4 +36865,166 @@ fn drawn_pages(window: &mut Window, cx: &mut App) -> Div {
 #[cfg(not(target_os = "linux"))]
 fn drawn_pages(_window: &mut Window, _cx: &mut App) -> Div {
     div()
+}
+
+/// How far a message's reactions hang below its bubble, half their height, so they sit on
+/// its edge (docs/chat.md, "Reactions").
+const REACT_HANG: f32 = 12.0;
+
+/// The emoji a message's React offers at once, before the whole picker.
+const REACT_QUICK: [&str; 6] = ["👍", "❤️", "😂", "🎉", "👎", "❓"];
+
+/// A message's reactions, on its bubble's bottom-left edge, `below` past the bottom of what
+/// holds them: each emoji once, in the order
+/// it first came, on a disc of the chat's own colour, with no count or name. A click puts
+/// the person's own of it on, or takes theirs off.
+fn reaction_marks(
+    p: Palette,
+    m: &Message,
+    below: f32,
+    this: WeakEntity<Loom>,
+) -> Option<AnyElement> {
+    if m.reactions.is_empty() || m.deleted {
+        return None;
+    }
+    let mut shown: Vec<(String, bool)> = Vec::new();
+    for r in &m.reactions {
+        match shown.iter_mut().find(|(e, _)| *e == r.emoji) {
+            Some((_, mine)) => *mine |= r.mine(),
+            None => shown.push((r.emoji.clone(), r.mine())),
+        }
+    }
+    let mut row = div()
+        .absolute()
+        .left(px(space::S + 2.0))
+        .bottom(px(-below))
+        .flex()
+        .gap(px(2.0));
+    for (k, (emoji, mine)) in shown.into_iter().enumerate() {
+        let (this, id, e) = (this.clone(), m.id.clone(), emoji.clone());
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("react-{}-{k}", m.id)))
+                .size(px(2.0 * REACT_HANG))
+                .flex_none()
+                .rounded_full()
+                .bg(p.bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(emoji_ui::picture(&emoji, None, 16.0))
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| {
+                        let f = loom.model.react(&id, &e, !mine);
+                        loom.send(f);
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    Some(row.into_any_element())
+}
+
+/// The quick reactions a message's bar has, before the picker.
+const BAR_QUICK: [&str; 3] = ["👍", "❤️", "😂"];
+
+/// A message's bar, on hover over its bubble's top right corner (docs/design.md, "A message's
+/// bar"): its quick reactions, each the person's own on or off (`mine`), and the whole
+/// picker, then Reply and More, whose menu has Pin, Branch and the rest.
+fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) -> Stateful<Div> {
+    let button = |key: String, tip_words: &'static str| {
+        div()
+            .id(SharedString::from(key))
+            .size(px(30.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::ROW + 1.0))
+            .cursor_pointer()
+            .text_color(p.ink_2)
+            .tooltip(tip(tip_words))
+    };
+    let mut bar = div()
+        .id(SharedString::from(format!("bar-{id}")))
+        .absolute()
+        .top(px(-space::L - space::XS))
+        .right(px(-space::S))
+        .flex()
+        .items_center()
+        .gap(px(1.0))
+        .p(px(3.0))
+        .rounded(px(radius::CARD))
+        .bg(card_fill(p))
+        .border_1()
+        .border_color(if p.dark { p.line_strong } else { p.line })
+        .shadow(card_shadow(p))
+        .opacity(0.0)
+        .group_hover("row", |s| s.opacity(1.0))
+        .occlude();
+    for (k, e) in BAR_QUICK.iter().enumerate() {
+        let on = mine.iter().any(|m| m == e);
+        let (this, id, e) = (this.clone(), id.to_string(), e.to_string());
+        bar = bar.child(
+            button(format!("bar-{id}-react-{k}"), "React")
+                .when(on, |d| d.bg(p.active))
+                .soft_hover(
+                    if on { p.active } else { transparent_black() },
+                    p.hover,
+                    None,
+                )
+                .child(emoji_ui::picture(&e, None, 18.0))
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| {
+                        let f = loom.model.react(&id, &e, !on);
+                        loom.send(f);
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    let (to_pick, to_reply, to_more) = (this.clone(), this.clone(), this);
+    let (pick, reply, more) = (id.to_string(), id.to_string(), id.to_string());
+    bar.child(
+        button(format!("bar-{id}-pick"), "More emoji")
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+            .child(Icon::new(Ico::FaceSlightlySmiling).small())
+            .on_click(move |_, window, cx| {
+                let _ = to_pick.update(cx, |loom, cx| {
+                    loom.emoji_ui.react_to = Some(pick.clone());
+                    loom.open_emoji_picker(window, cx);
+                });
+            }),
+    )
+    .child(
+        div()
+            .flex_none()
+            .mx(px(3.0))
+            .w(px(1.0))
+            .h(px(18.0))
+            .bg(p.line),
+    )
+    .child(
+        button(format!("bar-{id}-reply"), "Reply")
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+            .child(Icon::new(Ico::Reply).small())
+            .on_click(move |_, window, cx| {
+                let _ = to_reply.update(cx, |loom, cx| {
+                    loom.start_reply(&reply, None, false, window, cx)
+                });
+            }),
+    )
+    .child(
+        button(format!("bar-{id}-more"), "More")
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+            .child(Icon::new(Ico::Ellipsis).small())
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                cx.stop_propagation();
+                let _ = to_more.update(cx, |loom, cx| {
+                    loom.picked = None;
+                    loom.open_ctx(e.position, Ctx::Message(more.clone(), None, None), cx)
+                });
+            }),
+    )
 }

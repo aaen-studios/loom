@@ -26,7 +26,7 @@ struct Command {
     does: str
 }
 
-const COMMANDS: [Command; 116] = [
+const COMMANDS: [Command; 117] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
@@ -38,6 +38,7 @@ const COMMANDS: [Command; 116] = [
     Command { name: "messages.list", args: "conversation, before? (a message id), limit? (up to 100)", does: "A conversation's messages, newest last." },
     Command { name: "messages.search", args: "query, agent?, after?, before? (Unix ms), conversation?, limit?", does: "Finds words in every chat, and in file names, or in one chat, oldest first." },
     Command { name: "message.pin", args: "message, pinned? (false unpins it), at? (when it was pinned, to put a pin back)", does: "Pins a message in its conversation, for every device to see." },
+    Command { name: "message.react", args: "message, emoji, on? (false takes it off)", does: "Puts an emoji on a message, as a reaction, or takes it off, for every device to see. Use react_to_message to react to the message you're answering." },
     Command { name: "room.create", args: "name, members (two or more agent ids), color?, default? (a member), group? (a sidebar folder's id to put it in)", does: "Makes a group chat: a chat with several of your person's agents, where each message goes to the one a router picks." },
     Command { name: "room.update", args: "conversation, name?, members?, color?, default?, at_once?", does: "Changes a group chat's name, members, colour, default agent or how many answer at once." },
     Command { name: "messages.pinned", args: "conversation, before? (a pinned message id), limit? (up to 100)", does: "The pinned messages in a conversation, the newest pin first, how many there are, and whether there are more." },
@@ -181,7 +182,7 @@ pub fn access(name: String) -> Access {
     if name == "app.open" or name == "app.close" { return Access.Never(String("Opening an app on its own is your person's, in their apps. To show one in your reply, use show_view with app.")) }
     if name == "app.save" { return Access.Never(String("Saving a view as an app from its menu is your person's. To keep one of your views as their app, use save_view.")) }
     if name.starts_with("worker.") { return Access.Never(String("Your workers are yours to look after with list_workers, read_worker, tell_worker and stop_worker, in Background mode. The worker commands are your person's apps'.")) }
-    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "app.list", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
+    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "message.react", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "app.list", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
     if name.starts_with("proposal.") { return Access.Never(String("Proposals are your person's to keep or drop, in the app. Use propose_skill or propose_note to make one.")) }
     for r in runs {
         if name == r { return Access.Runs }
@@ -334,7 +335,7 @@ fn reading_runs_and_harm_asks() {
     for c in COMMANDS {
         if let Access.Never(_) = access(String(c.name)) { panic("{c.name} is listed but never runs") }
     }
-    assert(catalog().len() == 116 and access(String("acp.update")) == Access.Asks(String("other")) and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(catalog().len() == 117 and access(String("message.react")) == Access.Runs and access(String("acp.update")) == Access.Asks(String("other")) and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
     assert(access(String("user.computers")) == Access.Asks(String("other")))
     assert(access(String("watch.put")) == Access.Runs and access(String("watch.remove")) == Access.Asks(String("delete")))
     assert(access(String("message.delete")) == Access.Asks(String("delete")))
