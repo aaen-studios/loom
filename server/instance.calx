@@ -4269,23 +4269,30 @@ fn a_confined_agent_is_at_home_in_its_folder() {
     assert(str_at(e.copy(), "HOME") == some(String("/d/private/u_1/a_2")) and str_at(e.copy(), "USERPROFILE") == some(String("/d/private/u_1/a_2")) and str_at(e, "TEMP") == some(String("/d/private/u_1/a_2/.tmp")))
 }
 
-// The folder Git for Windows is in, for the git at `git`, where it has Git Bash:
-// `bin/bash.exe` in the folder above git's own, as Claude Code looks for it from
-// git (`cmd\git.exe` beside `bin\bash.exe`). None where there's no Git Bash there.
+// The folder Git for Windows is in, for the git at `git`, where it has Git Bash: the
+// one with `bin/bash.exe` and `usr/bin`, git's own folder's parent or the one above
+// it, as git is `cmd\git.exe`, `bin\git.exe` or `mingw64\bin\git.exe` there. None
+// where there's no Git Bash.
 fn git_root(git: String) -> String? {
-    let dir = parent_dir(git) else return none
-    let root = parent_dir(dir) else return none
-    return if fs.is_file("{root}/bin/bash.exe") { some(root) } else { none }
+    var here = parent_dir(git)
+    for _ in 0..2 {
+        let d = here.copy() else return none
+        let up = parent_dir(d) else return none
+        if fs.is_file("{up}/bin/bash.exe") and fs.is_dir("{up}/usr/bin") { return some(up) }
+        here = some(up)
+    }
+    return none
 }
 
 @test
-fn git_bash_is_found_beside_git() {
+fn git_bash_is_found_from_git() {
     let scratch = fs.temp_dir()!
-    fs.make_dir_all("{scratch}/Git/cmd")!
-    fs.make_dir_all("{scratch}/Git/bin")!
-    fs.make_dir_all("{scratch}/other/bin")!
+    let made: List<str> = ["Git/cmd", "Git/bin", "Git/usr/bin", "Git/mingw64/bin", "other/bin"]
+    for m in made { fs.make_dir_all("{scratch}/{m}")! }
     fs.write_text("{scratch}/Git/bin/bash.exe", String(""))!
     assert(git_root("{scratch}/Git/cmd/git.exe") == some("{scratch}/Git"))
+    assert(git_root("{scratch}/Git/bin/git.exe") == some("{scratch}/Git"))
+    assert(git_root("{scratch}/Git/mingw64/bin/git.exe") == some("{scratch}/Git"))
     assert(git_root("{scratch}/other/bin/git.exe") == none)
     fs.remove_dir_all(scratch)!
 }
