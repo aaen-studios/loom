@@ -103,4 +103,18 @@ import Testing
         m.take(["t": "core.conn", "state": "signed_out"])
         #expect(m.unsent.isEmpty)
     }
+
+    @Test func theListSaysAChatHasADraft() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        m.keepUnsent("a_1", parts: words)
+        let agent = try #require(m.agent("a_1"))
+        let line = m.listLine(agent)
+        #expect(line.kind == .draft)
+        #expect(line.text == "Check the @Scribe draft")
+        // VoiceOver says it's a draft, as the pencil shows it.
+        #expect(line.by == "Draft")
+        m.keepUnsent("a_1", parts: [])
+        #expect(m.listLine(agent).kind != .draft)
+    }
 }

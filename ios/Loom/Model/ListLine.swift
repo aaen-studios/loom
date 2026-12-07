@@ -46,6 +46,8 @@ struct ListLine: Equatable, Sendable {
         case said
         /// Nothing said yet: what it's for, or its program.
         case about
+        /// What the person wrote in its chat and didn't send (Unsent.swift), after a pencil.
+        case draft
     }
 
     var kind: Kind
@@ -69,6 +71,7 @@ extension Model {
             return ListLine(kind: .working, text: t.map { $0.doing.isEmpty ? $0.title : $0.doing } ?? "Thinking", at: at)
         }
         if mood(agent.id) == .failed { return ListLine(kind: .failed, text: "Couldn't finish", at: at) }
+        if let d = draftLine(agent.id, at: at) { return d }
         if let n = newest, let said = said(n) {
             let by: String? = n.role == "person" ? (n.from.flatMap { self.agent($0)?.name } ?? "You") : nil
             return ListLine(kind: .said, text: said, by: by, at: n.at)
@@ -87,11 +90,20 @@ extension Model {
         if room.members.contains(where: { m in runs.contains { $0.conversation == room.id && $0.agent == m && !$0.quiet } }) {
             return ListLine(kind: .working, text: "Answering", at: newest?.at)
         }
+        if let d = draftLine(Unsent.key(agent: "", thread: nil, room: room.id), at: newest?.at) { return d }
         if let n = newest, let said = said(n) {
             let by = n.role == "person" ? "You" : n.agent.flatMap { self.agent($0)?.name }
             return ListLine(kind: .said, text: said, by: by, at: n.at)
         }
         return ListLine(kind: .about, text: room.members.compactMap { self.agent($0)?.name }.joined(separator: ", "))
+    }
+
+    /// A chat's draft as its line (GitHub #676), its words and pieces as copying gives
+    /// them, on one line; nil while it has none.
+    private func draftLine(_ key: String, at: Int?) -> ListLine? {
+        guard let d = unsent[key], !Unsent.blank(d.parts) else { return nil }
+        let text = Self.oneLine(copiedText(d.parts))
+        return text.isEmpty ? nil : ListLine(kind: .draft, text: text, by: "Draft", at: at)
     }
 
     /// A newest message's words on one line, or a file's name, or nil for neither.

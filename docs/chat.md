@@ -41,6 +41,7 @@
 
 - **Each chat keeps its own.** What's written in a chat's composer and not sent stays in that chat, with its pieces, its files and the message it replies to, and comes back with the caret after it when the chat opens again. An agent's chat, a thread beside it and a group chat each have their own. The app keeps them on the device, not on the instance, so each device has its own.
 - **On the iPhone it outlasts the app** (GitHub #676): the words, their pieces and the reply are kept in the loom's folder, so they're back after the app is closed or the phone restarts. Files go with their chat while the app runs, not after it closes. Signing out forgets them.
+- **The iPhone's list shows it.** A chat with a draft says so under its name: a pencil and the draft's first words, in place of its newest message, below what it waits on, what it's doing or "Couldn't finish".
 - **The desktop app** keeps them while it runs.
 
 ## Cards in messages
