@@ -4,11 +4,12 @@
 // release's, so they stay right between builds; the version and sizes are this build's. The
 // visitor's system (html[data-os], set in Base.astro) puts its own app first, or the server, on
 // anything else. The Mac app shows once the newest release has its disk image, and the Linux app
-// once it has its AppImage.
+// once it has its AppImage: on an Arm machine (html[data-arch]) the Arm one once the release has
+// it, each with the other as a link.
 import Base from '../layouts/Base.astro';
 import Command from '../components/Command.astro';
 import { carries, latest, sizeOf, day } from '../lib/releases.mjs';
-import { DOCKER, DOWNLOAD, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
+import { DOCKER, DOWNLOAD, GITHUB, GUIDES, INSTALL, LINUX_APP, LINUX_ARM_APP, MAC_APP, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
 
 const release = await latest();
 const version = release?.version;
@@ -20,6 +21,7 @@ const programs = [
 ];
 const mac = carries(release, MAC_APP);
 const linux = carries(release, LINUX_APP);
+const linuxArm = carries(release, LINUX_ARM_APP);
 const apps = ['Windows', ...(mac ? ['Mac'] : []), ...(linux ? ['Linux'] : [])];
 const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`, ...parts].filter(Boolean).join(' · ');
 ---
@@ -73,13 +75,29 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 							<h3>Linux</h3>
 							<p>Runs your agents on this computer, or signs in to loom on your servers. An AppImage, on Wayland or X11: make it executable, open it, and it keeps itself up to date.</p>
 						</div>
-						<div class="app-get">
+						<div class="app-get linux-x64">
 							<a class="btn btn-quiet" href={`${DOWNLOAD}/${LINUX_APP}`} download>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
 								Download for Linux
 							</a>
-							<span class="meta">{meta(sizeOf(release, LINUX_APP), 'x64')}</span>
+							<span class="meta">
+								{meta(sizeOf(release, LINUX_APP), 'x64')}
+								{linuxArm && <> · <a href={`${DOWNLOAD}/${LINUX_ARM_APP}`} download>for Arm instead</a></>}
+							</span>
 						</div>
+						{
+							linuxArm && (
+								<div class="app-get linux-arm">
+									<a class="btn btn-quiet" href={`${DOWNLOAD}/${LINUX_ARM_APP}`} download>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path></svg>
+										Download for Linux
+									</a>
+									<span class="meta">
+										{meta(sizeOf(release, LINUX_ARM_APP), 'Arm')} · <a href={`${DOWNLOAD}/${LINUX_APP}`} download>for x64 instead</a>
+									</span>
+								</div>
+							)
+						}
 					</div>
 				)
 			}
@@ -249,6 +267,22 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 	.meta {
 		color: var(--ink-3);
 		font-size: 13px;
+	}
+	.meta a {
+		color: inherit;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	/* The Linux app for the visitor's own machine (html[data-arch], set in Base.astro), and the
+	   other machine's as a link under it. */
+	.linux-arm {
+		display: none;
+	}
+	:global(html[data-arch='arm']) .linux-arm {
+		display: flex;
+	}
+	:global(html[data-arch='arm']) .linux-x64 {
+		display: none;
 	}
 	.ways {
 		display: grid;

@@ -23,7 +23,7 @@ interface Summary {
 }
 
 // The files a download link names (stats/count.calx, ASSETS), each a card even with none.
-const FILES = ['loom-setup.exe', 'loom-mac.dmg', 'loom-linux-x86_64.AppImage', 'loom-linux-x86_64.tar.gz', 'install.sh', 'loom-linux', 'loom-linux-arm64', 'loom-macos', 'loom-windows.exe'];
+const FILES = ['loom-setup.exe', 'loom-mac.dmg', 'loom-linux-x86_64.AppImage', 'loom-linux-x86_64.tar.gz', 'loom-linux-aarch64.AppImage', 'loom-linux-aarch64.tar.gz', 'install.sh', 'loom-linux', 'loom-linux-arm64', 'loom-macos', 'loom-windows.exe'];
 // Each kind of instance, in the order of the page's colours.
 const KINDS: [string, string, string][] = [
 	['desktop', 'Desktop', '--c1'],

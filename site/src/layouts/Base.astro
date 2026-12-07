@@ -7,7 +7,7 @@ import '../styles/global.css';
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import Nudge from '../components/Nudge.astro';
-import { DOWNLOAD, GITHUB, LINUX_APP, MAC_APP, ORIGIN, STUDIO, WINDOWS_APP } from '../lib/site.mjs';
+import { DOWNLOAD, GITHUB, LINUX_APP, LINUX_ARM_APP, MAC_APP, ORIGIN, STUDIO, WINDOWS_APP } from '../lib/site.mjs';
 import { carries, latest } from '../lib/releases.mjs';
 // The UI font's Latin file, fetched before the CSS asks for it, so the wordmark is drawn in it at once.
 import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
@@ -30,6 +30,7 @@ const image = new URL('/og.png', ORIGIN).href;
 const release = await latest();
 const mac = carries(release, MAC_APP);
 const linux = carries(release, LINUX_APP);
+const linuxArm = carries(release, LINUX_ARM_APP);
 
 const graph = {
 	'@context': 'https://schema.org',
@@ -78,7 +79,7 @@ const graph = {
 						softwareVersion: release.version,
 						datePublished: release.date,
 						releaseNotes: `${ORIGIN}/changelog/#${release.tag}`,
-						downloadUrl: [`${DOWNLOAD}/${WINDOWS_APP}`, ...(mac ? [`${DOWNLOAD}/${MAC_APP}`] : []), ...(linux ? [`${DOWNLOAD}/${LINUX_APP}`] : []), `${ORIGIN}/download/`],
+						downloadUrl: [`${DOWNLOAD}/${WINDOWS_APP}`, ...(mac ? [`${DOWNLOAD}/${MAC_APP}`] : []), ...(linux ? [`${DOWNLOAD}/${LINUX_APP}`] : []), ...(linuxArm ? [`${DOWNLOAD}/${LINUX_ARM_APP}`] : []), `${ORIGIN}/download/`],
 					}
 				: {}),
 			featureList: [
@@ -168,9 +169,9 @@ const graph = {
 			} catch {}
 		</script>
 		<!-- Which app's download comes first (Get.astro, download.astro): Windows', the Mac's
-		     or Linux's once a release has it, on an iPhone or iPad the TestFlight beta, or on anything
+		     or Linux's once a release has it, for x86_64 or Arm, on an iPhone or iPad the TestFlight beta, or on anything
 		     else, as Android, the server. -->
-		<script is:inline define:vars={{ mac, linux }}>
+		<script is:inline define:vars={{ mac, linux, linuxArm }}>
 			const platform = navigator.userAgentData?.platform ?? navigator.platform ?? '';
 			// An iPad says it's a Mac, but has a touch screen.
 			const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
@@ -178,6 +179,15 @@ const graph = {
 			const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
 			if (mobile) document.documentElement.dataset.device = ios ? 'ios' : 'other';
 			document.documentElement.dataset.os = mobile ? 'other' : /Win/i.test(platform) ? 'windows' : mac && /Mac/i.test(platform) ? 'mac' : linux && /Linux/i.test(platform) ? 'linux' : 'other';
+			// On Linux, an Arm machine gets the Arm build first once a release has it (Get.astro,
+			// download.astro): Firefox says aarch64 in its user agent, and Chromium, whose user agent
+			// always says x86_64, says arm when asked for the architecture.
+			if (linuxArm && document.documentElement.dataset.os === 'linux') {
+				if (/aarch64|arm64|armv/i.test(navigator.userAgent + ' ' + navigator.platform)) document.documentElement.dataset.arch = 'arm';
+				navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((v) => {
+					if (v.architecture === 'arm') document.documentElement.dataset.arch = 'arm';
+				}).catch(() => {});
+			}
 		</script>
 	</head>
 	<body>

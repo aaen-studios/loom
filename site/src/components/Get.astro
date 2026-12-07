@@ -4,9 +4,10 @@
 // set in Base.astro): on Windows the Windows app, on a Mac the Mac app, on Linux the Linux app, on an
 // iPhone or iPad the TestFlight beta (html[data-device]) with the server second and a line that the
 // app needs one, and elsewhere, as on Android, the server. The Mac app shows once the newest release
-// has its disk image, and the Linux app once it has its AppImage.
+// has its disk image, and the Linux app once it has its AppImage, on an Arm machine the Arm one once
+// the release has it (html[data-arch]).
 import { carries, latest, sizeOf } from '../lib/releases.mjs';
-import { DOWNLOAD, GITHUB, LINUX_APP, MAC_APP, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
+import { DOWNLOAD, GITHUB, LINUX_APP, LINUX_ARM_APP, MAC_APP, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
 import windowsMark from '../icons/windows.svg?raw';
 import appleMark from '../icons/apple.svg?raw';
 import linuxMark from '../icons/linux.svg?raw';
@@ -24,17 +25,20 @@ const { second = 'github', dark = false, compact = false } = Astro.props;
 const release = await latest();
 const mac = carries(release, MAC_APP);
 const linux = carries(release, LINUX_APP);
+const linuxArm = carries(release, LINUX_ARM_APP);
 const line = (...parts: (string | undefined)[]) => [release && `loom ${release.version}`, ...parts].filter(Boolean).join(' · ');
 const windowsMeta = line(sizeOf(release, WINDOWS_APP));
 const macMeta = line(sizeOf(release, MAC_APP), 'Apple silicon');
 const linuxMeta = line(sizeOf(release, LINUX_APP), 'x64');
+const linuxArmMeta = line(sizeOf(release, LINUX_ARM_APP), 'Arm');
 // Lucide's download, server and chevron-down.
 const DOWN = '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"></path>';
 const SERVER = '<rect width="20" height="8" x="2" y="2" rx="2"></rect><rect width="20" height="8" x="2" y="14" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path>';
 const others = [
 	{ name: 'Windows', detail: sizeOf(release, WINDOWS_APP), href: `${DOWNLOAD}/${WINDOWS_APP}`, mark: windowsMark, download: true },
 	...(mac ? [{ name: 'Mac', detail: 'Apple silicon', href: `${DOWNLOAD}/${MAC_APP}`, mark: appleMark, download: true }] : []),
-	...(linux ? [{ name: 'Linux', detail: 'AppImage', href: `${DOWNLOAD}/${LINUX_APP}`, mark: linuxMark, download: true }] : []),
+	...(linux ? [{ name: 'Linux', detail: linuxArm ? 'AppImage, x64' : 'AppImage', href: `${DOWNLOAD}/${LINUX_APP}`, mark: linuxMark, download: true }] : []),
+	...(linuxArm ? [{ name: 'Linux', detail: 'AppImage, Arm', href: `${DOWNLOAD}/${LINUX_ARM_APP}`, mark: linuxMark, download: true }] : []),
 	{ name: 'A Linux server', detail: 'One command', href: '/download/#server', icon: SERVER },
 	{ name: 'Docker', detail: 'Any server', href: '/download/#server', mark: dockerMark },
 ];
@@ -58,6 +62,14 @@ const others = [
 			{
 				linux && (
 					<a class="main get-linux" href={`${DOWNLOAD}/${LINUX_APP}`} download>
+						<span class="mark" set:html={linuxMark} />
+						Download for Linux
+					</a>
+				)
+			}
+			{
+				linuxArm && (
+					<a class="main get-linux-arm" href={`${DOWNLOAD}/${LINUX_ARM_APP}`} download>
 						<span class="mark" set:html={linuxMark} />
 						Download for Linux
 					</a>
@@ -115,6 +127,7 @@ const others = [
 	{!compact && windowsMeta && <p class="meta meta-windows">{windowsMeta}</p>}
 	{!compact && mac && macMeta && <p class="meta meta-mac">{macMeta}</p>}
 	{!compact && linux && linuxMeta && <p class="meta meta-linux">{linuxMeta}</p>}
+	{!compact && linuxArm && linuxArmMeta && <p class="meta meta-linux-arm">{linuxArmMeta}</p>}
 	<p class="ios-note">
 		The app connects to a loom server or the desktop app, so set one up first. <a href="/download/">How to install</a>
 	</p>
@@ -307,6 +320,21 @@ const others = [
 	:global(html[data-os='other']) .get-windows,
 	:global(html[data-os='other']) .meta,
 	:global(html[data-os='other']) .get-server-too {
+		display: none;
+	}
+	/* On Linux on an Arm machine (html[data-arch]), once the release has it: the Arm app. */
+	.get-linux-arm,
+	.meta-linux-arm {
+		display: none;
+	}
+	:global(html[data-os='linux'][data-arch='arm']) .get-linux-arm {
+		display: inline-flex;
+	}
+	:global(html[data-os='linux'][data-arch='arm']) .meta-linux-arm {
+		display: block;
+	}
+	:global(html[data-arch='arm']) .get-linux,
+	:global(html[data-arch='arm']) .meta-linux {
 		display: none;
 	}
 	/* On an iPhone or iPad (html[data-device='ios'], set in Base.astro): the TestFlight beta
