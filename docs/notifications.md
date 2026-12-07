@@ -27,7 +27,7 @@ A small Calx service at `push.<domain>` that only sends notifications. It passes
 - **It can't read notifications.** Each one is encrypted for the phone it goes to. A small Swift notification service extension on the iPhone decrypts it before it shows, so neither the relay nor Apple sees the text.
 - **It can't be used to spam phones.** The app seals its Apple device token with the relay's public key before giving it to the instance. The instance never sees the real token, and can push only to phones that joined it. Each instance signs its requests with its own key, and the relay limits how many each can send.
 - **It keeps almost nothing.** No accounts, no stored tokens, no logs of content. It opens the sealed token, sends the push to Apple, and forgets it. The only thing it keeps is a counter per instance key for the rate limit. It still sees the instance's IP address while a request comes in, so it gets a short privacy policy.
-- **The key is kept apart.** The relay uses an Apple push key of its own, separate from the one Elliot's instance uses, on its own small server. If it were ever stolen, Elliot revokes that key in Apple's developer portal and makes a new one, and nothing else is touched.
+- **The key is kept apart.** The relay uses an Apple push key of its own, separate from the one Elliot's instance uses. If it were ever stolen, Elliot revokes that key in Apple's developer portal and makes a new one, and nothing else is touched.
 - **It's cheap.** Pushes are tiny and Apple charges nothing for them, so one small server carries a lot.
 
 It needs no Calx beyond what APNs and the QR code already need (ES256, HTTP/2, X25519 and AEAD).

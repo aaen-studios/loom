@@ -24,7 +24,7 @@ It answers two requests:
 
 ## Running it
 
-Loom's own relay runs at `push.loom.rip`, on a VPS of its own with Caddy in front ([docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay-opt-in)). [`deploy/`](deploy/) has its systemd unit and Caddy block. To set it up on a Debian or Ubuntu server with Caddy:
+Loom's own relay runs at `push.loom.rip`, on a VPS with Caddy in front ([docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay-opt-in)). [`deploy/`](deploy/) has its systemd unit and Caddy block. To set it up on a Debian or Ubuntu server with Caddy:
 
 1. **DNS.** An A record, and AAAA where the server has IPv6, for `push.loom.rip` to the server.
 2. **Its own APNs key.** On developer.apple.com: Keys, a new key with Apple Push Notifications service, *Sandbox & Production*, *Team Scoped*. Keep it apart from any instance's, so either can be revoked alone. Note its key id and the team id.
