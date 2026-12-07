@@ -511,7 +511,21 @@ pub fn view(doc: Json, state: String, error: String, today: i64) -> Json {
     o = o.j("you", at(doc.copy(), "you")).j("code", code.copy()).s("link", link_url(username, str_at(code, "code") ?? String()))
     let groups = at(doc.copy(), "groups")
     o = o.j("groups", if groups == Json.Null { Json.Array(List<Json>()) } else { groups })
-    return o.j("places", chats.places_used(doc, today)).done()
+    // Each place says its agents' commands in its group, by agent, for the apps to show.
+    var places = List<Json>()
+    if let Json.Array(ps) = chats.places_used(doc.copy(), today) {
+        for p in ps {
+            let id = str_at(p.copy(), "id") ?? String()
+            var by_agent = LinkedMap<String, Json>()
+            if let Json.Object(m) = at(doc.copy(), "commands").get(id) ?? Json.Null {
+                for (c, a) in m {
+                    if let agent = a.as_str() { by_agent.insert(agent, Json.Str("/{c}")) }
+                }
+            }
+            places.push(merge(p, Obj.new().j("commands", Json.Object(by_agent)).done()))
+        }
+    }
+    return o.j("places", Json.Array(places)).done()
 }
 
 /// A chat Telegram gave, as a group loom keeps: {id, name, kind, forum}.
@@ -912,4 +926,5 @@ fn groups_are_kept() {
     assert("{bot}" == #"{"id":"777","name":"loom","username":"aaen_loom_bot","reads":false}"#)
     let v = view(doc_for_test(), String("connected"), String(), 0)
     assert(str_at(v.copy(), "invite") == some(String("https://t.me/aaen_loom_bot?startgroup=true")))
+    assert("{v}".contains(#""commands":{"a_1":"/casper","a_2":"/minecraft"}"#))
 }

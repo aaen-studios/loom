@@ -19586,7 +19586,23 @@ ACTA_KEY=secret:ACTA_KEY",
         action: Option<AnyElement>,
         groups: Vec<AnyElement>,
     ) -> Div {
-        let p = self.p;
+        let head = div()
+            .text_size(px(size::HEADING - 2.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.p.ink)
+            .child(title.to_string())
+            .into_any_element();
+        self.settings_page_head(id, head, action, groups)
+    }
+
+    /// A settings page under a head of its own, such as a title with the way back.
+    pub(super) fn settings_page_head(
+        &self,
+        id: &'static str,
+        head: AnyElement,
+        action: Option<AnyElement>,
+        groups: Vec<AnyElement>,
+    ) -> Div {
         let column = div()
             .w_full()
             .when(!self.list_ui.wide, |d| d.max_w(px(layout::SETTINGS)))
@@ -19600,13 +19616,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .items_center()
                     .justify_between()
                     .gap(px(space::M))
-                    .child(
-                        div()
-                            .text_size(px(size::HEADING - 2.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.ink)
-                            .child(title.to_string()),
-                    )
+                    .child(head)
                     .children(action),
             )
             .children(groups);

@@ -159,7 +159,7 @@ const PAGES: [string, string, string, string][] = [
 	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],
 	['Skills', 'Agents', 'book', 'how to proposals suggestions'],
 	['Spools', 'Agents', 'plus', 'integrations catalog mcp servers tools connectors shop components weft packages publish install'],
-	['Chat apps', 'Agents', 'chats', 'discord bot token server channels direct messages invite link account people asks tokens a day'],
+	['Chat apps', 'Agents', 'chats', 'discord telegram botfather bot token server group groups channels direct messages invite link account people asks tokens a day commands'],
 	['Secrets', 'Agents', 'key', 'keys passwords sites sealed'],
 	['Routines', 'Work', 'clock', 'schedule every day cron webhook history'],
 	['Tasks', 'Work', 'list', 'jobs long work'],
