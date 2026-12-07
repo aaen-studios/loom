@@ -38189,7 +38189,8 @@ impl Instance {
             if data.len() > HANDOFF_BYTES_MOST { return Answer.Refused(String("too_large"), "{given} is {data.len()} bytes, and a file opened from an agent's folder is {HANDOFF_BYTES_MOST} at most.") }
             let file_name = if let cut = path.replace("\\", "/").find_last("/") { path[cut + 1..].copy() } else { path.copy() }
             let mime = files.sniff(data.copy()) ?? content_type(file_name.copy())
-            return Answer.Value(Obj.new().j("file", try i.agent_file(user, file_name, mime, data)).done())
+            // Where it really is too, for Show in folder in an app on the instance's own computer.
+            return Answer.Value(Obj.new().j("file", try i.agent_file(user, file_name, mime, data)).s("path", path.copy()).done())
         }
         if name == "agent.files" {
             // The files in the agent's folder and the shared one whose path has
