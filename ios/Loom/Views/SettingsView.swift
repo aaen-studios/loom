@@ -253,7 +253,7 @@ struct SettingsView: View {
                             Text(signOutWords).font(Fonts.body).foregroundStyle(P.bad)
                         }
                     } footer: {
-                        Text("loom \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")\(session.sample ? ", on sample data" : "")")
+                        Text("loom \(AppVersion.loom), build \(AppVersion.build)\(session.sample ? ", on sample data" : "")")
                             .font(Fonts.caption)
                     }
                 }

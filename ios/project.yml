@@ -18,9 +18,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # CI gives each build its version and number (ios/RELEASING.md).
-    MARKETING_VERSION: "0.1.0"
+    # CI gives each build its version and number, and loom's release (ios/RELEASING.md,
+    # "Versions"): MARKETING_VERSION is the release's major and minor, as 0.7.
+    MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
+    LOOM_VERSION: "0.1.0"
     CODE_SIGN_STYLE: Automatic
     # The APNs environment the push entitlement names: production for the App Store's
     # and TestFlight's builds (signing.yml).

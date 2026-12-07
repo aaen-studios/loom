@@ -42,7 +42,7 @@ x86_64, on Wayland or X11, with glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fe
 
 ### iPhone
 
-The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC): open the link on your iPhone to install it. It connects to a loom server or the desktop app, so set up one of those first. You can also [build it on a Mac](site/docs/iphone.md) and put it on your phone with your own Apple account.
+The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC): open the link on your iPhone to install it. It connects to a loom server or the desktop app, so set up one of those first. You can also [build it on a Mac](site/docs/iphone.md#building-it-yourself) and put it on your phone with your own Apple account.
 
 ### On a Linux server
 

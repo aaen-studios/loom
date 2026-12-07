@@ -26,3 +26,6 @@ export const DOCKER = `docker run -d --name loom -p 127.0.0.1:8790:8790 -v loom-
 
 /** The studio, for the footer's credit and the structured data. */
 export const STUDIO = { name: 'Aaen Studios', url: 'https://aaen.studio/' };
+
+/** The iPhone app's public TestFlight link, the only way to get it until it's on the App Store. */
+export const TESTFLIGHT = 'https://testflight.apple.com/join/WEZXwdPC';

@@ -1,6 +1,6 @@
 # Adding a device
 
-> The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC). You can also [build it yourself](iphone.md).
+> The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC). You can also [build it yourself](iphone.md#building-it-yourself).
 
 Add a phone or a computer from a device that's already signed in:
 

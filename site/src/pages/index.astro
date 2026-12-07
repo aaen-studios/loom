@@ -6,7 +6,7 @@ import AppDemo from '../components/AppDemo.astro';
 import Command from '../components/Command.astro';
 import Get from '../components/Get.astro';
 import Knot from '../components/Knot.astro';
-import { GITHUB, INSTALL } from '../lib/site.mjs';
+import { GITHUB, INSTALL, TESTFLIGHT } from '../lib/site.mjs';
 import { brains } from '../lib/registry.mjs';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import githubMark from '../../../server/catalog/github.svg?raw';
@@ -32,9 +32,11 @@ const LAPTOP_PATHS =
 const MOVE_PATHS = '<path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>';
 const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>';
 
-// The hero: where loom runs, the accounts its agents run on, and four of the demo's agents at work
-// beside it, each its thread in its shape and mood, what it's on, and Biscuit's draft waiting on you
-// (src/scripts/draft.ts).
+// The hero: where loom runs (and on a computer, the iPhone beta at the end of the row), the accounts
+// its agents run on, and four of the demo's agents at work beside it, each its thread in its shape
+// and mood, what it's on, and Biscuit's draft waiting on you (src/scripts/draft.ts).
+// Lucide's smartphone, for the iPhone beta.
+const PHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg>';
 const RUNS_ON = [
 	{ name: 'Windows', mark: windowsMark },
 	{ name: 'macOS', mark: appleMark },
@@ -374,6 +376,10 @@ const faq = {
 							</span>
 						))
 					}
+					<a class="os os-ios" href={TESTFLIGHT}>
+						<span class="os-mark" set:html={PHONE} />
+						iPhone beta
+					</a>
 				</p>
 				<div class="mark">
 					<h1>
@@ -1346,6 +1352,20 @@ const faq = {
 		grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
 		align-items: center;
 		gap: 56px;
+	}
+	/* The iPhone beta, a link in the row, on a computer: a phone or tablet doesn't get it, as an
+	   iPhone's Get puts the beta first. */
+	a.os-ios {
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--line-strong);
+		text-underline-offset: 3px;
+	}
+	a.os-ios:hover {
+		text-decoration-color: currentColor;
+	}
+	:global(html[data-device]) .os-ios {
+		display: none;
 	}
 	.runs {
 		display: inline-flex;
@@ -3764,10 +3784,21 @@ const faq = {
 		.three {
 			gap: 14px;
 		}
-		/* On a phone each page's frame takes its page's height. */
+		/* On a phone each page's frame is a fixed height that doesn't scroll, and what's past its
+		   foot fades into the blue. */
 		.slide-frame {
-			height: auto;
+			position: relative;
+			height: 460px;
 			padding: 16px;
+			overflow: hidden;
+		}
+		.slide-frame::after {
+			content: '';
+			position: absolute;
+			inset: auto 0 0;
+			height: 120px;
+			background: linear-gradient(to bottom, transparent, var(--sig-soft) 85%);
+			pointer-events: none;
 		}
 		.grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3785,6 +3816,26 @@ const faq = {
 	@media (max-width: 640px) {
 		.hero {
 			padding: 44px 0 72px;
+		}
+		/* On a phone the hero's pill, wordmark and download sit in the middle. The threads still
+		   end just past the word, and run in from beyond the screen's left edge however far the
+		   word now sits from it. */
+		.hero-text {
+			--get-align: center;
+		}
+		.runs {
+			display: flex;
+			justify-content: center;
+			width: fit-content;
+			margin-inline: auto;
+		}
+		.mark {
+			text-align: center;
+		}
+		.weave {
+			left: auto;
+			right: calc(100% - 5.4em);
+			width: calc(100vw + 5.4em);
 		}
 		.band {
 			padding: 48px 0 44px;
@@ -3841,13 +3892,28 @@ const faq = {
 		.band-end .strands {
 			height: 160px;
 		}
-		.grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
+		/* On a phone still two across: the thread over the title, and the words under it, not
+		   set in. */
 		.grid li,
-		.grid li:nth-child(2n) {
-			padding: 22px 0 24px;
+		.grid li:not(:nth-child(3n + 1)) {
+			padding: 18px 14px 20px 0;
 			border-left: 0;
+		}
+		.grid li:nth-child(2n) {
+			padding-left: 14px;
+			padding-right: 0;
+			border-left: 1px solid var(--line);
+		}
+		.grid h3 {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 8px;
+			font-size: 14.5px;
+		}
+		.grid p {
+			padding-left: 0;
+			font-size: 13px;
+			line-height: 1.5;
 		}
 	}
 </style>

@@ -8,7 +8,7 @@
 import Base from '../layouts/Base.astro';
 import Command from '../components/Command.astro';
 import { carries, latest, sizeOf, day } from '../lib/releases.mjs';
-import { DOCKER, DOWNLOAD, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, WINDOWS_APP } from '../lib/site.mjs';
+import { DOCKER, DOWNLOAD, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
 
 const release = await latest();
 const version = release?.version;
@@ -83,6 +83,20 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 					</div>
 				)
 			}
+		</section>
+
+		<section aria-labelledby="iphone-app" id="iphone" class="apps">
+			<h2 id="iphone-app">iPhone app</h2>
+			<div class="app">
+				<div class="app-text">
+					<h3>iPhone and iPad</h3>
+					<p>In beta on TestFlight. It connects to a loom server or the desktop app, so set one of those up first.</p>
+				</div>
+				<div class="app-get">
+					<a class="btn btn-quiet" href={TESTFLIGHT}>Get the iPhone beta</a>
+					<span class="meta">TestFlight</span>
+				</div>
+			</div>
 		</section>
 
 		<section aria-labelledby="server" id="server">
@@ -216,6 +230,15 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 	}
 	:global(html[data-os='other']) #server {
 		order: -1;
+	}
+	/* On an iPhone or iPad, the iPhone app first, as the primary button, and then the server. */
+	:global(html[data-device='ios']) #iphone {
+		order: -2;
+	}
+	:global(html[data-device='ios']) #iphone .btn {
+		background: var(--button);
+		color: var(--button-ink);
+		border-color: transparent;
 	}
 	.app-get {
 		display: flex;
