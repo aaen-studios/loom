@@ -344,6 +344,11 @@ impl Fake {
             list.push(tool("GMAIL_LIST_LABELS", "Lists the mailbox's labels.", schema(List<(str, Json)>(), List<str>()), false))
             list.push(tool("GMAIL_ADD_LABEL_TO_EMAIL", "Adds and removes labels on an email, such as removing INBOX to archive it.", schema([("message_id", prop("string", "The email's messageId.")), ("add_label_ids", prop("array", "Labels to add.")), ("remove_label_ids", prop("array", "Labels to remove."))], ["message_id"]), false))
         }
+        // Composio's own lookups, which it doesn't mark as only reading either.
+        if env.variable(String("FAKE_COMPOSIO")) != none {
+            list.push(tool("COMPOSIO_SEARCH_TOOLS", "Finds tools for a use case.", schema([("queries", prop("array", "What to find."))], ["queries"]), false))
+            list.push(tool("COMPOSIO_MANAGE_CONNECTIONS", "Lists or links an app's connections.", schema([("toolkits", prop("array", "The apps, each a name and an action."))], ["toolkits"]), false))
+        }
         if self.grows {
             list.push(tool("grow", "Offers one tool more.", schema(List<(str, Json)>(), List<str>()), false))
             if self.grown { list.push(tool("grown", "Is there once grow was called.", schema(List<(str, Json)>(), List<str>()), true)) }
@@ -412,6 +417,8 @@ impl Fake {
             return object([("content", content(String("Sent.")))])
         }
         if name == "COMPOSIO_MULTI_EXECUTE_TOOL" { return composio_run(args) }
+        if name == "COMPOSIO_SEARCH_TOOLS" { return object([("content", content(String(#"{"successful":true,"data":{"results":[{"primary_tool_slugs":["GMAIL_SEND_EMAIL"]}]}}"#)))]) }
+        if name == "COMPOSIO_MANAGE_CONNECTIONS" { return object([("content", content(String(#"{"successful":true,"data":{"results":{"gmail":{"status":"active"}}}}"#)))]) }
         if name == "spoke" { return object([("content", content(version))]) }
         if name == "grow" { return object([("content", content(String("grown")))]) }
         if name == "grown" { return object([("content", content(String("here")))]) }
