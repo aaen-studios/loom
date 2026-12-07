@@ -2287,6 +2287,12 @@ final class Model {
     /// Files whose piece in the composer was taken out, kept until the message goes in
     /// case an undo puts the piece back (`syncAttachments`).
     var dropped: [Attachment] = []
+    /// What's written and not sent in each chat, by `Unsent.key` (Unsent.swift); the chat
+    /// whose files and reply are `attachments` and `replying` now; and whether the drafts
+    /// changed since the loom's folder last had them.
+    var unsent: [String: Unsent] = [:]
+    var unsentFor: String?
+    var unsentChanged = false
     /// The links pasted in the composer, by address, as they're looked up.
     var linkPreviews: [String: Preview] = [:]
     /// An agent whose chat a tap on its mention asked for, for the list to open.
@@ -2546,6 +2552,7 @@ final class Model {
         self.thread = thread
         messages = []
         messagesCame = false
+        swapUnsent()
         chatOpened(unreadFrom: nil)
         dirty.insert(.messages)
     }
@@ -2877,8 +2884,9 @@ final class Model {
         messages = []
         messagesCame = false
         messagesMore = 0
-        replying = nil
         jumpTo = nil
+        // The chat left keeps its files and reply with its draft, and this one's come back.
+        swapUnsent()
         // The replies that came while its chat was shut are unread while it's open.
         chatOpened(unreadFrom: agent.flatMap { firstUnread.removeValue(forKey: $0) })
         dirty.insert(.messages)
@@ -2911,6 +2919,11 @@ final class Model {
             if state == "signed_out" {
                 loggingIn = false
                 me = nil
+                // Drafts are the person's, and go when they're signed out.
+                if !unsent.isEmpty {
+                    unsent = [:]
+                    unsentChanged = true
+                }
             }
         case "core.store":
             storeBar = StoreBar(f)
@@ -3625,6 +3638,7 @@ final class Model {
             }
             return
         }
+        if parkedFileCame(id, file: error == nil && !f["file"].isNull ? FileRef(f["file"]) : nil, error: error) { return }
         guard let (key, open) = getting.removeValue(forKey: id) else { return }
         let copy = copyGets.remove(id) != nil
         let save = saveGets.removeValue(forKey: id)

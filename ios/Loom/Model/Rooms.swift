@@ -157,7 +157,7 @@ extension Model {
         room = id
         messages = []
         messagesCame = false
-        replying = nil
+        swapUnsent()
         chatOpened(unreadFrom: nil)
         dirty.insert(.messages)
     }
