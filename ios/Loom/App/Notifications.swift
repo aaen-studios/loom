@@ -26,6 +26,18 @@ enum Notifications {
         return yes
     }
 
+    /// Registers with APNs on each launch while notifications are allowed, since the token
+    /// can change and a phone that allowed them before never taps Turn on again.
+    @MainActor
+    static func registerIfAllowed() async {
+        switch await status() {
+        case .authorized, .provisional, .ephemeral:
+            UIApplication.shared.registerForRemoteNotifications()
+        default:
+            break
+        }
+    }
+
     /// The categories, with Allow and Deny on an approval.
     static func setUp() {
         let allow = UNNotificationAction(identifier: allowAction, title: "Allow", options: [.authenticationRequired])

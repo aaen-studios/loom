@@ -28,6 +28,8 @@ final class Looms {
     @ObservationIgnored private let sample: Bool?
     @ObservationIgnored private var leaving: Set<String> = []
     @ObservationIgnored private var active = true
+    /// The phone's APNs token once the system gave it, for a loom added after.
+    @ObservationIgnored private var pushToken: Data?
     /// Whether the list of looms is kept on the phone: not for sample frames, whose looms
     /// come from the launch.
     @ObservationIgnored private let kept: Bool
@@ -141,6 +143,7 @@ final class Looms {
                 let s = Session(sample: sample, signedIn: false, dir: dir)
                 s.onScreen = false
                 watch(s)
+                if let pushToken { s.registered(pushToken: pushToken) }
                 adding = s
             }
         }
@@ -246,6 +249,7 @@ final class Looms {
     /// The phone's APNs token, for every loom to register (`push.register` on each
     /// `welcome`).
     func registered(pushToken token: Data) {
+        pushToken = token
         for s in sessions { s.registered(pushToken: token) }
         adding?.registered(pushToken: token)
     }
