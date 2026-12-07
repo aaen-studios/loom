@@ -107,6 +107,12 @@ impl Loom {
             "shortcuts" => self.toggle_keys(window, cx),
             "shop" => self.open(Screen::Shop, cx),
             "chat-apps" => self.open(Screen::ChatApps, cx),
+            "chat-apps:discord" | "chat-apps:telegram" => {
+                self.open(Screen::ChatApps, cx);
+                self.model.chat.open_app(Some(crate::model::chat::App::of(
+                    &open["chat-apps:".len()..],
+                )));
+            }
             "server" => self.open(Screen::Server, cx),
             "counts" => {
                 self.open(Screen::Server, cx);

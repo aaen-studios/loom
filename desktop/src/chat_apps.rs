@@ -72,8 +72,11 @@ pub(super) struct ChatUi {
     pub token_in: Entity<InputState>,
     pub person_in: Entity<InputState>,
     pub person_for: Option<String>,
-    /// The perf build took its made-up connection (`LOOM_CHAT`).
+    /// The perf build took its made-up connection (`LOOM_CHAT`), and what it is.
     sampled: bool,
+    sample: Option<Value>,
+    /// The app the list's find field was last worded for.
+    pub find_app: Option<App>,
 }
 
 impl ChatUi {
@@ -117,37 +120,54 @@ impl ChatUi {
             person_in,
             person_for: None,
             sampled: false,
+            sample: None,
+            find_app: None,
         }
     }
 }
 
 impl Loom {
     /// The perf build's look at Chat apps before an instance has them (`LOOM_CHAT`, a
-    /// file holding a `chat` object as `chat.get` gives it): taken once it's caught up.
+    /// file holding a `chat` object as `chat.get` gives it, or every app's as `chats`):
+    /// taken once it's caught up, and again over what the instance says, so the page
+    /// shows it.
     pub(super) fn sample_chat(&mut self) {
-        if !cfg!(feature = "perf") || self.chat_ui.sampled || !self.model.synced {
+        if !cfg!(feature = "perf") || !self.model.synced {
             return;
         }
-        self.chat_ui.sampled = true;
-        let Some(path) = std::env::var_os("LOOM_CHAT") else {
-            return;
-        };
-        let read = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        if let Some(chat) = read {
-            // A file with every app's connection, as `chats`, or Discord's alone.
-            if chat.get("chats").is_some() {
-                self.model.chat_event(&chat);
-            } else {
-                self.model.chat_event(&json!({"chat": chat}));
-            }
+        if !self.chat_ui.sampled {
+            self.chat_ui.sampled = true;
+            let read = std::env::var_os("LOOM_CHAT")
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            self.chat_ui.sample = read.map(|chat| {
+                if chat.get("chats").is_some() {
+                    chat
+                } else {
+                    json!({"chat": chat})
+                }
+            });
+        }
+        if let Some(sample) = self.chat_ui.sample.clone() {
+            self.model.chat_event(&sample);
         }
     }
 
     /// Readies the page before it's drawn: the field that adds someone holds the draft of
     /// the place shown.
     pub(super) fn ready_chat_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = self.model.chat.app();
+        if self.chat_ui.find_app != Some(app) {
+            self.chat_ui.find_app = Some(app);
+            let words = if app == App::Telegram {
+                "Find a group"
+            } else {
+                "Find a channel"
+            };
+            self.list_ui
+                .find_in
+                .update(cx, |s, cx| s.set_placeholder(words, window, cx));
+        }
         let shows = self.model.chat.shows(self.list_split());
         let shown = self.model.chat.shown_place(shows).map(|p| p.id);
         if shown != self.chat_ui.person_for {
@@ -297,7 +317,7 @@ impl Loom {
     /// it's connected; outlined in ink once it is. Slack, faded, says it comes later.
     fn chat_tiles(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
-        let mut grid = div().w_full().flex().flex_wrap().gap(px(space::M));
+        let mut grid = div().w_full().flex().gap(px(space::M));
         for app in self.model.chat.apps() {
             let (line, connected) = self.model.chat_tile(app);
             let button = self
@@ -359,7 +379,8 @@ impl Loom {
         let p = self.p;
         div()
             .id(SharedString::from(format!("chat-tile-{key}")))
-            .w(px(layout::CARD_LEAST))
+            .flex_1()
+            .min_w_0()
             .min_h(px(150.0))
             .p(px(space::L))
             .flex()

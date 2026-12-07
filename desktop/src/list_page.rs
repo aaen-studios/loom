@@ -124,6 +124,7 @@ impl Loom {
                 s.set_value("", window, cx);
                 s.set_placeholder(find_words(open), window, cx);
             });
+            self.chat_ui.find_app = None;
         }
         self.keep_draft(cx);
         let split = self.list_split();
