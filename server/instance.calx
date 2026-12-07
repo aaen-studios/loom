@@ -3475,6 +3475,100 @@ fn best_found(found: List<(i64, Json)>) -> List<Json> {
     return out
 }
 
+// --- An agent's files (docs/chat.md, "An agent's files") ---
+
+// How many entries agent.folder gives of one folder.
+const LISTED_MOST: usize = 2000
+
+// The folder `given` names, as agent.file names a file: relative in `mine`, the
+// agent's folder ("" for its top), or absolute in it or in `shared`, with links
+// followed and each `..` resolved. Gives where it really is and the real path of
+// the folder it's in, or none for a path that isn't a folder in either, or one on
+// another computer, or one a link leads there from, before anything goes there.
+fn folder_in(given: String, mine: String, shared: String) -> (String, String)? {
+    let raw = given.trim().copy()
+    if remote_path(raw.copy()) { return none }
+    let absolute = raw.starts_with("/") or raw.starts_with("\\") or (raw.len() > 1 and raw[1..].starts_with(":"))
+    let joined = if raw.len() == 0 { mine.copy() } else if absolute { raw } else { "{mine}/{raw}" }
+    if leads_away(joined.copy(), 40) { return none }
+    let real = match fs.real_path(joined) {
+        ok(p) => p,
+        err(_) => return none,
+    }
+    if not fs.is_dir(real.copy()) { return none }
+    let found = path_key(real.copy())
+    for root in [mine.copy(), shared.copy()] {
+        let base = match fs.real_path(root) {
+            ok(p) => p,
+            err(_) => continue,
+        }
+        let key = path_key(base.copy())
+        if found == key or found.starts_with("{key}/") { return some((real.copy(), base)) }
+    }
+    return none
+}
+
+// `real`, a path in the folder `base` (both real paths), as agent.file and
+// agent.folder take it: inside `base` with forward slashes when `relative`,
+// for the agent's own folder ("" for its top), or else whole.
+fn shown_path(real: String, base: String, relative: bool) -> String {
+    let full = real.replace("\\", "/")
+    if not relative { return full }
+    let top = base.replace("\\", "/")
+    if full.len() <= top.len() { return String() }
+    return full[top.len()..].trim_prefix("/").copy()
+}
+
+// What's in the folder `real`, which is in `base`: each entry's `name`, `kind`
+// (`folder` or `file`) and `path`, as agent.folder and agent.file take it
+// (`relative` in the agent's own folder, or else whole), and a file's `size`,
+// `at` (when it last changed, in ms) and `mime` (by its name). Folders first,
+// then by name in any case. Hidden ones are left out, and a link that leads to
+// another computer is never looked at. At most LISTED_MOST, and whether there
+// were more.
+fn listing(real: String, base: String, relative: bool) -> (List<Json>, bool) {
+    var found = List<(bool, String, Json)>()
+    let names = match fs.list(real.copy()) {
+        ok(n) => n,
+        err(_) => return (List<Json>(), false),
+    }
+    var more = false
+    for name in names {
+        if name.starts_with(".") { continue }
+        if found.len() >= LISTED_MOST {
+            more = true
+            break
+        }
+        let full = "{real}/{name}"
+        let kind = match fs.kind(full.copy()) {
+            ok(some(k)) => k,
+            _ => continue,
+        }
+        match kind {
+            fs.Kind.Link => if leads_away(full.copy(), 40) { continue },
+            _ => {},
+        }
+        let meta = match fs.metadata(full.copy()) {
+            ok(m) => m,
+            err(_) => continue,
+        }
+        let path = shown_path(full.copy(), base.copy(), relative)
+        match meta.kind {
+            fs.Kind.Dir => found.push((true, name.to_lower_root(), Obj.new().s("name", name.copy()).s("kind", String("folder")).s("path", path).done())),
+            fs.Kind.File => found.push((false, name.to_lower_root(), Obj.new().s("name", name.copy()).s("kind", String("file")).s("path", path).i("size", i64.wrap(meta.size)).i("at", meta.modified.unix_ms).s("mime", content_type(name.copy()).split(";")[0].trim().copy()).done())),
+            _ => {},
+        }
+    }
+    found.sort_by(|a, b| {
+        if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1.copy()) }
+    })
+    var out = List<Json>()
+    for (_, _, e) in found {
+        out.push(e.copy())
+    }
+    return (out, more)
+}
+
 // What a mention in a message's words is: `[@Casper](loom:agent/a_2)` names
 // an agent by its id, `[hours.md](loom:file/a_1/notes%2Fhours.md)` a file
 // in an agent's folder or the shared one, its path as a reply would name it,
@@ -38109,12 +38203,36 @@ impl Instance {
             if not private { found.extend(files_matching(shared.copy(), shared.replace("\\", "/"), String("shared"), query)) }
             return Answer.Value(Obj.new().j("files", Json.Array(best_found(found))).done())
         }
+        if name == "agent.folder" {
+            // One folder of the agent's own or the shared one, for the app's
+            // Files page (docs/chat.md, "An agent's files").
+            let id = str_at(args.copy(), "agent") ?? String()
+            if try i.store.agent(user.copy(), id.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {id}.") }
+            let given = str_at(args, "path") ?? String()
+            let mine = i.folder_of(user.copy(), id.copy())
+            let private = i.is_private(user.copy(), id.copy())
+            let shared = if private { mine.copy() } else { i.shared_of(user.copy(), id.copy()) }
+            let shared_shown = if private { String() } else { (match fs.real_path(shared.copy()) { ok(p) => p, err(_) => shared.copy() }).replace("\\", "/") }
+            // A new agent's folder is made with its first session: until then it's empty.
+            if given.trim().len() == 0 and not fs.exists(mine.copy()) {
+                return Answer.Value(Obj.new().s("where", String("own")).s("path", String()).s("shared", shared_shown).j("entries", Json.Array(List<Json>())).b("more", false).done())
+            }
+            let (real, base) = folder_in(given.copy(), mine.copy(), shared) else return Answer.Refused(String("not_found"), "{given} isn't a folder in the agent's folder or the shared folder.")
+            let in_own = match fs.real_path(mine) {
+                ok(p) => path_key(p) == path_key(base.copy()),
+                err(_) => false,
+            }
+            let (entries, more) = listing(real.copy(), base.copy(), in_own)
+            return Answer.Value(Obj.new().s("where", String(if in_own { "own" } else { "shared" })).s("path", shown_path(real, base, in_own)).s("shared", shared_shown).j("entries", Json.Array(entries)).b("more", more).done())
+        }
         if name == "files.recent" {
             // The files sent or received lately in any chat, for the composer's
             // + menu (docs/chat.md, "The composer's + menu").
             let limit = int_at(args, "limit") ?? 20
             let n: i64 = if limit < 1 { 1 } else if limit > 50 { 50 } else { limit }
-            return Answer.Value(Obj.new().j("files", Json.Array(try i.store.recent_files(user, usize.try_from(n) ?? 20))).done())
+            // With `agent`, its own chats alone, for its Files (docs/chat.md, "An agent's files").
+            let agent = str_at(args, "agent") ?? String()
+            return Answer.Value(Obj.new().j("files", Json.Array(try i.store.recent_files_of(user, agent, usize.try_from(n) ?? 20))).done())
         }
         if name == "agent.summary" {
             // What the agent's settings panel shows, counted: what it knows

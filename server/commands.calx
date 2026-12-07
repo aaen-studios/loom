@@ -261,7 +261,7 @@ pub fn listed(name: String, filter: String) -> (String, bool) {
 // The commands the instance has that list_commands doesn't list: the app's own, which
 // an agent reaches only by asking its person. The test below reads the instance's
 // commands, so a new one is here or in COMMANDS from its first day.
-const UNLISTED: [str; 40] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "app.close", "app.open", "app.save", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
+const UNLISTED: [str; 41] = ["acta.board", "acta.boards", "acta.tasks", "agent.file", "agent.files", "agent.folder", "agent.group", "agent.hide", "agent.mute", "agent.order", "agent.pin", "agent.summary", "app.close", "app.open", "app.save", "card.comment", "card.create", "card.get", "card.preview", "card.update", "cards.refresh", "code.call", "device.call", "emoji.add", "emoji.delete", "emoji.list", "emoji.rename", "emoji.restore", "files.recent", "group.create", "group.delete", "group.list", "group.update", "link.preview", "room.summary", "run.retry", "sidebar.order", "status.since", "tool.call", "topic.fresh", "view.action"]
 
 // The commands that only read. What reads decides a rule's `effect` and what a
 // permission mode lets through at once, so it's said here, by name: a new command
