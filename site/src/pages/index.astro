@@ -62,12 +62,12 @@ const SLIDE = {
 		title: 'A brain you pick',
 		text: 'Claude Agent, Codex, OpenCode, goose, or any other program that speaks the Agent Client Protocol, installed from the ACP Registry.',
 	},
+	spools: { icon: 'spool', title: 'Your apps, through Spools', text: 'Acta, T3 Code, GitHub, Notion, Linear and more, and any MCP server.' },
 	rules: {
 		icon: 'sliders-horizontal',
 		title: 'Rules it follows',
 		text: "It asks first, asks when it's risky, or doesn't ask. Rules allow, ask or deny by site, path, command or tool.",
 	},
-	spools: { icon: 'spool', title: 'Your apps, through Spools', text: 'Acta, T3 Code, GitHub, Notion, Linear and more, and any MCP server.' },
 	voice: {
 		icon: 'mic',
 		title: 'Dictation and live mode',
@@ -484,6 +484,72 @@ const faq = {
 				</div>
 				</div>
 			</div>
+			<div class="visual slide" id="kp-spools" aria-labelledby="ks-spools" data-reveal>
+				<div class="slide-head">
+					<h3 id="ks-spools"><span class="set-i" set:html={ICON[SLIDE.spools.icon]} />{SLIDE.spools.title}</h3>
+					<p>{SLIDE.spools.text}</p>
+				</div>
+				<div class="slide-frame">
+				<div class="page spools" aria-label="Spools in loom's settings">
+					<div class="spools-head">
+						<span class="page-title">Spools</span>
+						<span class="tabs">
+							<span class="tab on">Find</span>
+							<span class="tab">Shop</span>
+							<span class="tab" data-installed="2">Installed · 2</span>
+						</span>
+					</div>
+					<div class="find">
+						<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+						<span>Search Spools</span>
+					</div>
+					<div class="spool-cards">
+						{
+							featured.map((e) => (
+								<div class="spool-card" data-spool={e.id}>
+									<div class="tie">
+										<span class="knot-box">
+											<Knot size={20} />
+										</span>
+										<svg data-tie data-taut={e.connected ? '' : undefined} height="28" aria-hidden="true" />
+										<span class="badge ink" set:html={e.mark} />
+									</div>
+									<span class="card-text">
+										<span class="spool-name">{e.name}</span>
+										<span class="spool-sub">{e.text}</span>
+									</span>
+									<div class="spool-foot">
+										<span class="spool-state" hidden={!e.connected}>
+											<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
+											Connected
+										</span>
+										<span class="spool-actions">{e.connected ? <span class="btn-small">Manage</span> : <span class="btn-small primary">Connect</span>}</span>
+									</div>
+								</div>
+							))
+						}
+					</div>
+					<div class="pills">{PILLS.map((p, i) => <span class:list={['pill', { on: i === 0 }]}>{p}</span>)}</div>
+					<div class="spool-tiles">
+						{
+							tiles.map((t) => (
+								<div class:list={['spool-tile', { on: t.connected }]}>
+									<span class="spool-tile-top">
+										<span class="tile-mark" set:html={t.mark} />
+										{t.connected && (
+											<span class="tile-check">
+												<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
+											</span>
+										)}
+									</span>
+									<span class="spool-tile-name">{t.name}</span>
+								</div>
+							))
+						}
+					</div>
+				</div>
+				</div>
+			</div>
 			<div class="visual slide" id="kp-rules" aria-labelledby="ks-rules" data-reveal>
 				<div class="slide-head">
 					<h3 id="ks-rules"><span class="set-i" set:html={ICON[SLIDE.rules.icon]} />{SLIDE.rules.title}</h3>
@@ -557,72 +623,6 @@ const faq = {
 								<span class="btn-small primary" data-check>Check</span>
 							</div>
 						</div>
-					</div>
-				</div>
-				</div>
-			</div>
-			<div class="visual slide" id="kp-spools" aria-labelledby="ks-spools" data-reveal>
-				<div class="slide-head">
-					<h3 id="ks-spools"><span class="set-i" set:html={ICON[SLIDE.spools.icon]} />{SLIDE.spools.title}</h3>
-					<p>{SLIDE.spools.text}</p>
-				</div>
-				<div class="slide-frame">
-				<div class="page spools" aria-label="Spools in loom's settings">
-					<div class="spools-head">
-						<span class="page-title">Spools</span>
-						<span class="tabs">
-							<span class="tab on">Find</span>
-							<span class="tab">Shop</span>
-							<span class="tab" data-installed="2">Installed · 2</span>
-						</span>
-					</div>
-					<div class="find">
-						<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-						<span>Search Spools</span>
-					</div>
-					<div class="spool-cards">
-						{
-							featured.map((e) => (
-								<div class="spool-card" data-spool={e.id}>
-									<div class="tie">
-										<span class="knot-box">
-											<Knot size={20} />
-										</span>
-										<svg data-tie data-taut={e.connected ? '' : undefined} height="28" aria-hidden="true" />
-										<span class="badge ink" set:html={e.mark} />
-									</div>
-									<span class="card-text">
-										<span class="spool-name">{e.name}</span>
-										<span class="spool-sub">{e.text}</span>
-									</span>
-									<div class="spool-foot">
-										<span class="spool-state" hidden={!e.connected}>
-											<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
-											Connected
-										</span>
-										<span class="spool-actions">{e.connected ? <span class="btn-small">Manage</span> : <span class="btn-small primary">Connect</span>}</span>
-									</div>
-								</div>
-							))
-						}
-					</div>
-					<div class="pills">{PILLS.map((p, i) => <span class:list={['pill', { on: i === 0 }]}>{p}</span>)}</div>
-					<div class="spool-tiles">
-						{
-							tiles.map((t) => (
-								<div class:list={['spool-tile', { on: t.connected }]}>
-									<span class="spool-tile-top">
-										<span class="tile-mark" set:html={t.mark} />
-										{t.connected && (
-											<span class="tile-check">
-												<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
-											</span>
-										)}
-									</span>
-									<span class="spool-tile-name">{t.name}</span>
-								</div>
-							))
-						}
 					</div>
 				</div>
 				</div>
@@ -1134,23 +1134,27 @@ const faq = {
 		<div class="wrap">
 			<h2 id="f-brains" data-reveal>Use the AI account you already pay for</h2>
 		</div>
-		<div class="ribbon">
-			<div class="ribbon-track">
-				{
-					[0, 1].map((copy) => (
-						<p class="ribbon-row" aria-hidden={copy === 1 ? 'true' : undefined}>
-							{ribbon.map((b) => (
-								<span class="ribbon-brain">
-									<span class="ribbon-tile">
-										<span class="brand-mark" style={`--icon: url(${b.icon})`} />
-									</span>
-									{b.name}
-								</span>
+		<div class="ribbons">
+			{
+				[ribbon, [...ribbon].reverse()].map((line, i) => (
+					<div class="ribbon" aria-hidden={i === 1 ? 'true' : undefined}>
+						<div class="ribbon-track">
+							{[0, 1].map((copy) => (
+								<p class="ribbon-row" aria-hidden={i === 0 && copy === 1 ? 'true' : undefined}>
+									{line.map((b) => (
+										<span class="ribbon-brain">
+											<span class="ribbon-tile">
+												<span class="brand-mark" style={`--icon: url(${b.icon})`} />
+											</span>
+											{b.name}
+										</span>
+									))}
+								</p>
 							))}
-						</p>
-					))
-				}
-			</div>
+						</div>
+					</div>
+				))
+			}
 		</div>
 		<div class="wrap three">
 			<p>Sign in once with Claude or ChatGPT, and every agent on it can use it.</p>
@@ -1449,7 +1453,9 @@ const faq = {
 
 	/* What an agent works with: its settings' pages side by side in a row that goes sideways, from
 	   the page's edge to past the window's, each with its name and a line over it and the live page
-	   in a frame of loom's blue. Each page scrolls in its frame. */
+	   in a frame of loom's blue. The row goes only sideways: its foot has room for a page that hasn't
+	   risen into place yet. No page scrolls in its frame, and one longer than its frame fades into the
+	   blue at its foot (the page's script says which are longer). */
 	.kit {
 		margin-top: 140px;
 	}
@@ -1458,8 +1464,9 @@ const faq = {
 		display: flex;
 		gap: 24px;
 		margin: 48px calc(-1 * var(--edge)) 0;
-		padding: 0 var(--edge) 4px;
+		padding: 0 var(--edge) 24px;
 		overflow-x: auto;
+		overflow-y: hidden;
 		scroll-snap-type: x mandatory;
 		scroll-padding: 0 var(--edge);
 		scrollbar-width: none;
@@ -1494,13 +1501,24 @@ const faq = {
 		color: var(--ink-2);
 	}
 	.slide-frame {
+		position: relative;
 		height: 640px;
 		padding: 24px;
-		overflow-y: auto;
+		overflow: clip;
 		border-radius: 24px;
 		background: var(--sig-soft);
-		scrollbar-width: thin;
-		overscroll-behavior-y: contain;
+	}
+	.slide-frame::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		height: 120px;
+		background: linear-gradient(to bottom, transparent, var(--sig-soft) 85%);
+		pointer-events: none;
+		transition: opacity 0.2s;
+	}
+	.js .slide-frame:not(.long)::after {
+		opacity: 0;
 	}
 	.set-i {
 		display: block;
@@ -1514,7 +1532,7 @@ const faq = {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-top: 24px;
+		margin-top: 4px;
 	}
 	.slides-dots {
 		display: flex;
@@ -2906,29 +2924,45 @@ const faq = {
 		color: var(--ink-3);
 	}
 
-	/* The brains: one line of them on a band of loom's blue across the page, a little turned, going
-	   by slowly (the page's script moves it a whole pixel at a time, so the turned words stay as
-	   sharp as the page's); it holds still under the pointer, and with reduced motion. The second
-	   copy is there so the line never runs out. */
+	/* The brains: two lines of them going by slowly, the other way from each other, each on a band
+	   across the page: the first of the light blue from the page's left edge, fading out a way short
+	   of the right, and the second of loom's blue from the right edge, fading out a way short of the
+	   left, its brains the other way round and half a brain along. They hold still under the pointer,
+	   and with reduced motion. Each line's second copy is there so it never runs out. */
 	.brains-band {
 		margin-top: 150px;
 		overflow: hidden;
-		padding-bottom: 8px;
 	}
 	.brains-band h2 {
 		max-width: 640px;
 	}
+	.ribbons {
+		--short: 24vw;
+		--fade: clamp(80px, 16vw, 220px);
+		display: grid;
+		gap: 10px;
+		margin-top: 56px;
+	}
 	.ribbon {
-		margin: 56px -60px 0;
 		padding: 18px 0;
 		overflow: hidden;
+		background: var(--sig-soft);
+		color: var(--ink);
+		margin-right: var(--short);
+		-webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent);
+		mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent);
+	}
+	.ribbon + .ribbon {
 		background: var(--sig);
 		color: var(--sig-ink);
-		transform: rotate(-2deg);
+		margin: 0 0 0 var(--short);
+		-webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--fade)), transparent);
+		mask-image: linear-gradient(to left, #000 calc(100% - var(--fade)), transparent);
 	}
 	.ribbon-track {
 		display: flex;
 		width: max-content;
+		will-change: transform;
 	}
 	.ribbon-row {
 		display: flex;
@@ -3620,21 +3654,9 @@ const faq = {
 		.three {
 			gap: 14px;
 		}
-		/* On a phone each page's frame is a fixed height that doesn't scroll, and what's past its
-		   foot fades into the blue. */
 		.slide-frame {
-			position: relative;
 			height: 460px;
 			padding: 16px;
-			overflow: hidden;
-		}
-		.slide-frame::after {
-			content: '';
-			position: absolute;
-			inset: auto 0 0;
-			height: 120px;
-			background: linear-gradient(to bottom, transparent, var(--sig-soft) 85%);
-			pointer-events: none;
 		}
 		.grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4356,12 +4378,12 @@ const faq = {
 	if (demoStrands) startStrands(demoStrands, { mid: 0.5, spread: 0.55, reach: 0.2 });
 	if (endStrands) startStrands(endStrands, { mid: 0.55, spread: 0.5, reach: 0.22 });
 
-	// The brains going by: a whole pixel at a time, by its margin rather than a transform, so the
-	// turned band's words are drawn as sharp as the page's. It goes while it's on screen, the page
-	// is showing and the pointer isn't over it, and holds still with reduced motion.
-	const ribbon = document.querySelector<HTMLElement>('.ribbon');
-	const track = ribbon?.querySelector<HTMLElement>('.ribbon-track');
-	if (ribbon && track) {
+	// The brains going by, the first line to the left and the second to the right, half a brain along.
+	// They go while they're on screen, the page is showing and the pointer isn't over them, and hold
+	// still with reduced motion.
+	const ribbon = document.querySelector<HTMLElement>('.ribbons');
+	const tracks = [...(ribbon?.querySelectorAll<HTMLElement>('.ribbon-track') ?? [])];
+	if (ribbon && tracks.length) {
 		const still = matchMedia('(prefers-reduced-motion: reduce)');
 		const SPEED = 24;
 		let shift = 0;
@@ -4369,12 +4391,20 @@ const faq = {
 		let held = false;
 		let raf = 0;
 		let last = 0;
+		const place = () => {
+			tracks.forEach((track, i) => {
+				const half = track.scrollWidth / 2;
+				if (half <= 0) return;
+				const brains = track.firstElementChild?.childElementCount || 1;
+				const x = i === 0 ? -(shift % half) : -half + ((shift + half / brains / 2) % half);
+				track.style.transform = `translate3d(${x}px, 0, 0)`;
+			});
+		};
 		const step = (at: number) => {
 			raf = 0;
-			const half = track.scrollWidth / 2;
-			if (last && half > 0) shift = (shift + ((at - last) / 1000) * SPEED) % half;
+			if (last) shift += ((at - last) / 1000) * SPEED;
 			last = at;
-			track.style.marginLeft = `${-Math.round(shift)}px`;
+			place();
 			go();
 		};
 		const go = () => {
@@ -4395,6 +4425,9 @@ const faq = {
 		});
 		document.addEventListener('visibilitychange', go);
 		still.addEventListener('change', go);
+		addEventListener('resize', place);
+		document.fonts.ready.then(place);
+		place();
 	}
 
 	// The settings' pages in their row: the arrows go a page back or on, and the dots and arrows
@@ -4427,5 +4460,21 @@ const faq = {
 		row.addEventListener('scroll', show, { passive: true });
 		addEventListener('resize', show);
 		show();
+	}
+
+	// A page that runs past its frame's foot, as it opens a row or shows more, fades into the blue there.
+	const frames = [...document.querySelectorAll<HTMLElement>('.slide-frame')];
+	const measure = (frame: HTMLElement) => {
+		const page = frame.firstElementChild as HTMLElement | null;
+		if (!page) return;
+		const foot = parseFloat(getComputedStyle(frame).paddingBottom) || 0;
+		frame.classList.toggle('long', page.offsetTop + page.offsetHeight > frame.clientHeight - foot + 0.5);
+	};
+	const sizes = new ResizeObserver((entries) => {
+		for (const e of entries) measure((e.target.closest('.slide-frame') as HTMLElement | null) ?? (e.target as HTMLElement));
+	});
+	for (const frame of frames) {
+		sizes.observe(frame);
+		if (frame.firstElementChild) sizes.observe(frame.firstElementChild);
 	}
 </script>
