@@ -89,6 +89,8 @@ import shared.open as opening
 import server.discord
 import server.telegram
 import server.voicenote
+import server.voicecall
+import server.meetings
 import server.acta_panels
 import server.links
 import server.outside
@@ -1752,7 +1754,39 @@ struct ChatState {
     voice_done: Receiver<voicenote.Done>
     voice_at: String    // a test's fake voice services, or ""
     hearing: Map<i64, ChatHearing>    // voice notes being fetched or heard, by their key
+    calls: LinkedMap<String, ChatCall>    // the calls agents take notes in, by id
+    call_back: Receiver<voicecall.CallEv>    // what the calls say
+    call_back_to: Sender<voicecall.CallEv>
+    turns: Map<i64, (String, String, i64)>    // a call's turn being heard, by its key: the call, who spoke, and when
     saying: Map<i64, (String, telegram.Voice)>    // replies being said as voice notes, by their key, with whose they are and where they go
+}
+
+// A call an agent takes notes in (docs/integrations.md, "Call transcripts"): where, how it
+// stands, what the Gateway gave to reach it, the call itself once it's reached, and its
+// transcript so far.
+struct ChatCall {
+    id: String
+    key: i64
+    user: String
+    agent: String
+    name: String    // the agent's name
+    guild: String
+    channel: String
+    where: String    // the voice channel's name
+    state: String    // joining, listening, leaving, ended
+    why: String
+    started: i64
+    ended: i64
+    session: String
+    token: String
+    endpoint: String
+    call: voicecall.Call?
+    engine: Json    // the person's dictation engine, with its key, that hears each turn
+    lines: List<Json>    // {user, name, at, text}
+    names: Map<String, String>    // who's who in the call, by user id
+    others: List<String>    // who else is in the call
+    alone_since: i64
+    hearing: i64    // turns still being heard
 }
 
 // A voice note on its way to being an ask: who it's for, the ask it came as, and how
@@ -1787,6 +1821,7 @@ struct ChatBot {
     code: String    // what kind of failing: bad_token, intents, conflict, closed or unreachable
     guilds: LinkedMap<String, Json>    // Discord's servers the bot is in: {id, name, channels: [{id, name}]}
     parents: Map<String, String>    // a Discord thread's channel
+    voices: Map<String, List<Json>>    // Discord's voice channels the bot sees, by server: {id, name}
 }
 
 // An ask, or the person's "start a job on this", on its way to an agent: while
@@ -1816,6 +1851,7 @@ enum ChatKey {
     Post(String, String, String, String)    // an agent's post in a Discord channel (chat_post): the place, the agent, its name and colour
     Placed(String)    // an agent's post in a Telegram group (chat_post), whose failing shows on the place
     Mapped(String, String)    // a Telegram post a reply to goes on to its agent: the meta key it's kept under, without the message, and "AGENT\nROOT"
+    Speaker(String, String)    // who someone in a call is: the call and their user id
     Member(String, String, String, String)    // someone added to a place by name, looked up in its server: the person, the place, the name and the server's name
     Nothing
 }
@@ -1873,11 +1909,13 @@ struct ChatQuestion {
 
 fn chat_state(api: String, tg_api: String, voice_at: String) -> ChatState {
     let (voice_to, voice_done) = voicenote.start()
+    let call_back = Receiver<voicecall.CallEv>()
+    let call_back_to = call_back.sender()
     let back = Receiver<chats.Ev>()
     let back_to = back.sender()
     let taps = Receiver<ChatTap>()
     let tap_to = taps.sender()
-    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, tg_api: if tg_api.len() > 0 { tg_api.trim_suffix("/").copy() } else { String(telegram.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), tokens: Map<String, String>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), making: Map<String, i64>(), key: random_bytes(32), voice_to: voice_to, voice_done: voice_done, voice_at: voice_at.trim_suffix("/").copy(), hearing: Map<i64, ChatHearing>(), saying: Map<i64, (String, telegram.Voice)>() }
+    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, tg_api: if tg_api.len() > 0 { tg_api.trim_suffix("/").copy() } else { String(telegram.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), tokens: Map<String, String>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), making: Map<String, i64>(), key: random_bytes(32), voice_to: voice_to, voice_done: voice_done, voice_at: voice_at.trim_suffix("/").copy(), hearing: Map<i64, ChatHearing>(), calls: LinkedMap<String, ChatCall>(), call_back: call_back, call_back_to: call_back_to, turns: Map<i64, (String, String, i64)>(), saying: Map<i64, (String, telegram.Voice)>() }
 }
 
 // A bot's key in `bots` and `connecting`.
@@ -11796,6 +11834,9 @@ impl Instance {
             try i.event(g.user, "notify", Obj.new().s("agent", g.agent).s("title", title).s("body", body).done())
             return some(tool_text(String("Sent.")))
         }
+        if name == "meeting_join" { return some(try i.call_join(g, str_at(args.copy(), "channel") ?? String())) }
+        if name == "meeting_status" { return some(i.call_status(g)) }
+        if name == "meeting_leave" { return some(try i.call_leave_tool(g)) }
         if name == "chat_post" {
             return some(try i.chat_post_tool(g, str_at(args.copy(), "channel") ?? String(), str_at(args, "text") ?? String()))
         }
@@ -16910,7 +16951,7 @@ impl Instance {
                 note = "{wake_alone_note(said)}\n\n{told}"
                 where = String("in a session of its own, its chat's having gone quiet")
             }
-            let (by, kind) = if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM or woken.from == PLAY_FROM { ("a view", "watch") } else if woken.from == SIGN_IN_WOKEN_FROM { ("a Sign in card", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
+            let (by, kind) = if woken.from == meetings.FROM { ("a call that ended", "watch") } else if woken.from == DRAFT_FROM { ("a draft's card", "draft") } else if woken.from == views.FROM or woken.from == PLAY_FROM { ("a view", "watch") } else if woken.from == SIGN_IN_WOKEN_FROM { ("a Sign in card", "watch") } else if woken.from.len() > 0 { ("a spool's card", "watch") } else { ("a watch", "watch") }
             i.log(user.copy(), woken.agent.copy(), "routine", "Woken by {by}, {where}: {cut_short(woken.came.copy(), 120)}", String(kind))
             let from = if woken.from.len() > 0 { woken.from.copy() } else { String(WOKEN_FROM) }
             // A view that woke it to play keeps its reply only if it has words.
@@ -34193,7 +34234,7 @@ impl Instance {
         let token = i.chat_token(user.copy(), app.copy())
         if token.len() == 0 { return }
         let client = if app == "telegram" { ChatClient.Telegram(telegram.start(user.copy(), i.chat.tg_api.copy(), token, i.chat.back_to.copy())) } else { ChatClient.Discord(discord.start(user.copy(), i.chat.api.copy(), token, i.chat.back_to.copy())) }
-        i.chat.bots.insert(key, ChatBot { app: app.copy(), client: client, state: String("connecting"), error: String(), code: String(), guilds: LinkedMap<String, Json>(), parents: Map<String, String>() })
+        i.chat.bots.insert(key, ChatBot { app: app.copy(), client: client, state: String("connecting"), error: String(), code: String(), guilds: LinkedMap<String, Json>(), parents: Map<String, String>(), voices: Map<String, List<Json>>() })
     }
 
     fn chat_stop(i: mut Instance, user: String, app: String) {
@@ -34471,6 +34512,7 @@ impl Instance {
         while let d = i.chat.voice_done.next() {
             if let err(x) = i.chat_voice_done(d) { eprintln("loom: voice notes: {x}") }
         }
+        i.call_tick()
         if i.chat.posts.len() > 0 { i.chat_steps() }
         if i.chat.connecting.len() > 0 {
             var late = List<String>()
@@ -34550,6 +34592,10 @@ impl Instance {
 
     // What Discord said happened, as the bot sees it.
     fn chat_dispatch(i: mut Instance, user: String, t: String, d: Json) ! Error {
+        if t == "VOICE_STATE_UPDATE" or t == "VOICE_SERVER_UPDATE" {
+            try i.call_voice(user, t, d)
+            return
+        }
         if t == "MESSAGE_CREATE" {
             try i.chat_message(user, d)
             return
@@ -34567,6 +34613,7 @@ impl Instance {
                     if let g = b.guilds.find(guild.copy()) { channels = chat_channels_of(at(g.copy(), "channels")) }
                 } else {
                     channels = chat_text_channels(at(d.copy(), "channels"))
+                    b.voices.insert(guild.copy(), meetings.voice_channels(at(d.copy(), "channels")))
                     if let Json.Array(ts) = at(d.copy(), "threads") {
                         for th in ts { b.parents.insert(str_at(th.copy(), "id") ?? String(), str_at(th, "parent_id") ?? String()) }
                     }
@@ -34579,6 +34626,18 @@ impl Instance {
                     changed = true
                 }
             } else if t == "CHANNEL_CREATE" or t == "CHANNEL_UPDATE" or t == "CHANNEL_DELETE" {
+                // A voice channel's list changes with it.
+                let changed_id = str_at(d.copy(), "id") ?? String()
+                var voices = List<Json>()
+                if let vs = b.voices.find(guild.copy()) {
+                    for v in vs {
+                        if str_at(v.copy(), "id") != some(changed_id.copy()) { voices.push(v.copy()) }
+                    }
+                }
+                if t != "CHANNEL_DELETE" {
+                    for v in meetings.voice_channels(Json.Array([d.copy()])) { voices.push(v.copy()) }
+                }
+                b.voices.insert(guild.copy(), voices)
                 var kept = Json.Null
                 if let g = b.guilds.find(guild.copy()) {
                     let id = str_at(d.copy(), "id") ?? String()
@@ -34814,7 +34873,7 @@ impl Instance {
         }
         i.chat.next_key += 1
         let key = i.chat.next_key
-        let hear = voicenote.Hear { key: key, service: str_at(engine.copy(), "engine") ?? String(), api_key: str_at(engine.copy(), "key") ?? String(), model: str_at(engine.copy(), "model") ?? String(), language: str_at(engine.copy(), "language") ?? String(), streams: at(engine, "streams") == Json.Bool(true), place: i.chat_voice_place(), audio: List<u8>(), url: str_at(ask.voice.copy(), "url") ?? String() }
+        let hear = voicenote.Hear { key: key, service: str_at(engine.copy(), "engine") ?? String(), api_key: str_at(engine.copy(), "key") ?? String(), model: str_at(engine.copy(), "model") ?? String(), language: str_at(engine.copy(), "language") ?? String(), streams: at(engine, "streams") == Json.Bool(true), place: i.chat_voice_place(), audio: List<u8>(), url: str_at(ask.voice.copy(), "url") ?? String(), pcm: List<u8>() }
         let file = str_at(ask.voice.copy(), "file") ?? String()
         i.chat.hearing.insert(key, ChatHearing { user: user.copy(), ask: ask.copy(), hear: hear.copy() })
         if ask.app == "telegram" and file.len() > 0 {
@@ -34843,6 +34902,7 @@ impl Instance {
     // What the voice worker did: a note heard, which asks with its words, or a reply
     // said, which goes to Telegram as a voice note under the answer.
     fn chat_voice_done(i: mut Instance, d: voicenote.Done) ! Error {
+        if i.call_heard(d.copy()) { return }
         if let (user, v) = i.chat.saying.remove(d.key) {
             if d.error.len() > 0 {
                 eprintln("loom: a voice reply couldn't be said: {d.error}")
@@ -35470,6 +35530,15 @@ impl Instance {
             try i.chat_job_read(w, status, at(data, "body"))
             return
         }
+        if let ChatKey.Speaker(call, who) = k.copy() {
+            if status == 200 {
+                let m = at(data, "body")
+                let u = at(m.copy(), "user")
+                let name = str_at(m, "nick") ?? str_at(u.copy(), "global_name") ?? str_at(u, "username") ?? who.copy()
+                if let c = mut i.chat.calls.find(call) { c.names.insert(who, name) }
+            }
+            return
+        }
         if let ChatKey.Member(owner, place, name, server) = k.copy() {
             let found = if status == 200 { chats.member_named(at(data, "body"), name.copy()) } else { none }
             let doc = try i.store.chat_app(owner.copy(), String("discord"))
@@ -35485,6 +35554,287 @@ impl Instance {
             let doc = try i.store.chat_app(owner.copy(), String("discord"))
             try i.store.put_chat_app(owner, String("discord"), chats.with_name(chats.with_role(doc, guild, agent.copy(), role), agent, name, color))
         }
+    }
+
+    // --- Call transcripts (docs/integrations.md, "Call transcripts") ---
+
+    // meeting_join: the agent joins a voice channel of a server it answers in, through
+    // its person's bot, as a notetaker. The Gateway's answers start the call.
+    fn call_join(i: mut Instance, g: Grant, given: String) -> Json ! Error {
+        let user = g.user.copy()
+        let key = chat_bot_key(user.copy(), String("discord"))
+        let doc = try i.store.chat_app(user.copy(), String("discord"))
+        if doc == Json.Null or not i.chat.bots.contains(key.copy()) { return tool_error(String("Your person hasn't connected Discord to loom. They do that in loom's Settings, under Chat apps.")) }
+        if at(doc.copy(), "you") == Json.Null { return tool_error(String("Your person hasn't linked their Discord account to loom yet, in Settings › Chat apps: they do that before you join their calls.")) }
+        for (_, c) in i.chat.calls {
+            if c.user == user and c.agent == g.agent and c.state != "ended" { return tool_error("You're in {c.where} already. Leave it with meeting_leave first.") }
+        }
+        // The voice channels of the servers the agent answers in.
+        var guilds = List<String>()
+        for p in chats.places_of(doc.copy()) {
+            let guild = str_at(p.copy(), "guild") ?? String()
+            if guild.len() > 0 and chats.agents_of(p).contains(g.agent.copy()) and not guilds.contains(guild.copy()) { guilds.push(guild) }
+        }
+        var channels = List<Json>()
+        if let b = i.chat.bots.find(key.copy()) {
+            for guild in guilds {
+                if let vs = b.voices.find(guild.copy()) {
+                    for v in vs { channels.push(merge(v.copy(), Obj.new().s("guild", guild.copy()).done())) }
+                }
+            }
+        }
+        let (found, why) = meetings.pick(channels, given)
+        let c = found else return tool_error(why)
+        let guild = str_at(c.copy(), "guild") ?? String()
+        let channel = str_at(c.copy(), "id") ?? String()
+        let where = str_at(c, "name") ?? String("the call")
+        for (_, other) in i.chat.calls {
+            if other.user == user and other.guild == guild and other.state != "ended" { return tool_error("Your person's bot is in a call in that server already, {other.where}: a bot is in one call a server at a time.") }
+        }
+        let (engine, no_engine) = try i.chat_engine(user.copy(), "dictation")
+        if engine == Json.Null { return tool_error("loom can't hear the call: {no_engine}.") }
+        let a = try i.store.agent(user.copy(), g.agent.copy()) else return tool_error(String("You aren't one of your person's agents."))
+        let name = str_at(a, "name") ?? String("Agent")
+        let id = try i.store.new_id("call")
+        i.chat.next_key += 1
+        let call_key = i.chat.next_key
+        var names = Map<String, String>()
+        let you_id = str_at(at(doc.copy(), "you"), "id") ?? String()
+        if you_id.len() > 0 { names.insert(you_id, str_at(at(doc, "you"), "name") ?? String("your person")) }
+        i.chat.calls.insert(id.copy(), ChatCall { id: id.copy(), key: call_key, user: user.copy(), agent: g.agent.copy(), name: name.copy(), guild: guild.copy(), channel: channel.copy(), where: where.copy(), state: String("joining"), why: String(), started: now(), ended: 0, session: String(), token: String(), endpoint: String(), call: none, engine: engine, lines: List<Json>(), names: names, others: List<String>(), alone_since: 0, hearing: 0 })
+        let join = Obj.new().i("op", 4).j("d", Obj.new().s("guild_id", guild).s("channel_id", channel.copy()).b("self_mute", true).b("self_deaf", false).done()).done()
+        if let b = mut i.chat.bots.find(key) {
+            if let ChatClient.Discord(d) = mut b.client { d.gateway.send(join) }
+        }
+        i.chat_say(String("discord"), user.copy(), channel, String(), meetings.consent(name))
+        i.log(user, g.agent.copy(), "message", "Joined the call in {where} to take notes", g.agent.copy())
+        return tool_text("Joining {where} as a notetaker. Everyone there is told it's being transcribed. When the call ends, or you call meeting_leave, its transcript comes to this chat.")
+    }
+
+    // meeting_status: the agent's calls, as they stand.
+    fn call_status(i: Instance, g: Grant) -> Json {
+        var out = List<String>()
+        for (_, c) in i.chat.calls {
+            if c.user != g.user or c.agent != g.agent { continue }
+            let since = (now() - c.started) / 60000
+            out.push("{c.where}: {c.state}{if c.why.len() > 0 { " (" } else { "" }}{c.why}{if c.why.len() > 0 { ")" } else { "" }}, for {since} min, {c.lines.len()} lines so far")
+        }
+        if out.len() == 0 { return tool_text(String("You aren't in a call.")) }
+        return tool_text(out.join("\n"))
+    }
+
+    // meeting_leave: the agent leaves its call, whose transcript then comes to its chat.
+    fn call_leave_tool(i: mut Instance, g: Grant) -> Json ! Error {
+        var id = String()
+        for (k, c) in i.chat.calls {
+            if c.user == g.user and c.agent == g.agent and c.state != "ended" { id = k.copy() }
+        }
+        if id.len() == 0 { return tool_error(String("You aren't in a call.")) }
+        try i.call_leave(id, String())
+        return tool_text(String("Leaving the call. Its transcript comes to this chat once its last words are heard."))
+    }
+
+    // Leaves call `id`: the bot leaves the voice channel, and the call ends, its last
+    // turns still heard.
+    fn call_leave(i: mut Instance, id: String, why: String) ! Error {
+        var user = String()
+        var guild = String()
+        var listening: voicecall.Call? = none
+        if let c = mut i.chat.calls.find(id.copy()) {
+            if c.state == "ended" or c.state == "leaving" { return }
+            c.state = String("leaving")
+            if why.len() > 0 { c.why = why.copy() }
+            user = c.user.copy()
+            guild = c.guild.copy()
+            listening = c.call.take()
+        }
+        if user.len() == 0 { return }
+        let leave = Obj.new().i("op", 4).j("d", Obj.new().s("guild_id", guild).j("channel_id", Json.Null).b("self_mute", true).b("self_deaf", false).done()).done()
+        if let b = mut i.chat.bots.find(chat_bot_key(user, String("discord"))) {
+            if let ChatClient.Discord(d) = mut b.client { d.gateway.send(leave) }
+        }
+        match listening {
+            some(l) => l.end(),
+            none => try i.call_ended(id),
+        }
+    }
+
+    // What the Gateway said of the bot's voice state and its call's server: once both
+    // have come, the call starts. The bot taken out of the channel ends it.
+    fn call_voice(i: mut Instance, user: String, t: String, d: Json) ! Error {
+        let doc = try i.store.chat_app(user.copy(), String("discord"))
+        let bot = str_at(at(doc, "bot"), "id") ?? String()
+        let guild = str_at(d.copy(), "guild_id") ?? String()
+        var id = String()
+        for (k, c) in i.chat.calls {
+            if c.user == user and c.guild == guild and c.state != "ended" { id = k.copy() }
+        }
+        if id.len() == 0 { return }
+        if t == "VOICE_STATE_UPDATE" {
+            if str_at(d.copy(), "user_id") != some(bot.copy()) { return }
+            if str_at(d.copy(), "channel_id") == none {
+                // Disconnected by someone in the call: it ends with what was heard.
+                try i.call_leave(id, String("disconnected"))
+                return
+            }
+            if let c = mut i.chat.calls.find(id.copy()) { c.session = str_at(d, "session_id") ?? String() }
+        } else {
+            if let c = mut i.chat.calls.find(id.copy()) {
+                c.token = str_at(d.copy(), "token") ?? String()
+                c.endpoint = str_at(d, "endpoint") ?? String()
+            }
+        }
+        var join: voicecall.Join? = none
+        if let c = i.chat.calls.find(id.copy()) {
+            if c.call == none and c.state == "joining" and c.session.len() > 0 and c.token.len() > 0 and c.endpoint.len() > 0 {
+                join = some(voicecall.Join { key: c.key, bot: bot, guild: c.guild.copy(), channel: c.channel.copy(), session: c.session.copy(), token: c.token.copy(), endpoint: c.endpoint.copy() })
+            }
+        }
+        let j = join else return
+        let started = voicecall.start(j, i.chat.call_back_to.copy())
+        if let c = mut i.chat.calls.find(id) { c.call = some(started) }
+    }
+
+    // The call of a key.
+    fn call_of(i: Instance, key: i64) -> String {
+        for (k, c) in i.chat.calls {
+            if c.key == key { return k.copy() }
+        }
+        return String()
+    }
+
+    // What the calls said, and calls that waited too long, ran too long or were left
+    // with no one else in them.
+    fn call_tick(i: mut Instance) {
+        while let e = i.chat.call_back.next() {
+            if let err(x) = i.call_ev(e) { eprintln("loom: calls: {x}") }
+        }
+        if i.chat.calls.len() == 0 { return }
+        let t = now()
+        var leave = List<(String, String)>()
+        var done = List<String>()
+        for (k, c) in i.chat.calls {
+            if c.state == "joining" and t - c.started > meetings.JOIN_MS { leave.push((k.copy(), String("couldn't join"))) }
+            if c.state == "listening" and t - c.started > meetings.CALL_MOST_MS { leave.push((k.copy(), String("three hours"))) }
+            if c.state == "listening" and c.alone_since > 0 and t - c.alone_since > meetings.ALONE_MS { leave.push((k.copy(), String("everyone left"))) }
+            if c.state == "ended" and c.hearing == 0 { done.push(k.copy()) }
+        }
+        for (k, why) in leave {
+            if let err(x) = i.call_leave(k, why) { eprintln("loom: calls: {x}") }
+        }
+        for k in done {
+            if let err(x) = i.call_finished(k) { eprintln("loom: calls: {x}") }
+        }
+    }
+
+    fn call_ev(i: mut Instance, e: voicecall.CallEv) ! Error {
+        match e {
+            voicecall.CallEv.State(key, state, why) => {
+                let id = i.call_of(key)
+                if id.len() == 0 { return }
+                if state == "listening" {
+                    if let c = mut i.chat.calls.find(id) { if c.state == "joining" { c.state = String("listening") } }
+                    return
+                }
+                if state == "failed" {
+                    if let c = mut i.chat.calls.find(id.copy()) { c.why = why.copy() }
+                    if let c = mut i.chat.calls.find(id.copy()) { _ = c.call.take() }
+                    try i.call_leave(id, String())
+                    return
+                }
+                try i.call_ended(id)
+            },
+            voicecall.CallEv.Turn(key, who, at_ms, pcm) => {
+                let id = i.call_of(key)
+                if id.len() == 0 { return }
+                var hear: voicenote.Hear? = none
+                if let c = mut i.chat.calls.find(id.copy()) {
+                    i.chat.next_key += 1
+                    hear = some(voicenote.Hear { key: i.chat.next_key, service: str_at(c.engine.copy(), "engine") ?? String(), api_key: str_at(c.engine.copy(), "key") ?? String(), model: str_at(c.engine.copy(), "model") ?? String(), language: str_at(c.engine.copy(), "language") ?? String(), streams: at(c.engine.copy(), "streams") == Json.Bool(true), place: none, audio: List<u8>(), url: String(), pcm: pcm.copy() })
+                    c.hearing += 1
+                }
+                var h = hear else return
+                h.place = i.chat_voice_place()
+                i.chat.turns.insert(h.key, (id.copy(), who.copy(), at_ms))
+                i.chat.voice_to.send(voicenote.Job.Hearing(h))
+                try i.call_name(id, who)
+            },
+            voicecall.CallEv.Here(key, who, here) => {
+                let id = i.call_of(key)
+                if let c = mut i.chat.calls.find(id) {
+                    if here {
+                        if not c.others.contains(who.copy()) { c.others.push(who.copy()) }
+                        c.alone_since = 0
+                    } else {
+                        var left = List<String>()
+                        for o in c.others {
+                            if o != who { left.push(o.copy()) }
+                        }
+                        c.others = left
+                        if c.others.len() == 0 { c.alone_since = now() }
+                    }
+                }
+            },
+        }
+    }
+
+    // Asks who someone in the call is, the first time they speak.
+    fn call_name(i: mut Instance, id: String, who: String) ! Error {
+        var ask = String()
+        var user = String()
+        if let c = i.chat.calls.find(id.copy()) {
+            if not c.names.contains(who.copy()) {
+                ask = "/guilds/{c.guild}/members/{who}"
+                user = c.user.copy()
+            }
+        }
+        if ask.len() == 0 { return }
+        if let c = mut i.chat.calls.find(id.copy()) { c.names.insert(who.copy(), who.copy()) }
+        i.chat_call(user, ChatKey.Speaker(id.copy(), who.copy()), "GET", ask, Json.Null)
+    }
+
+    // A call's turn heard: a line of its transcript, in order of when it was said.
+    fn call_heard(i: mut Instance, d: voicenote.Done) -> bool {
+        let (id, who, at_ms) = i.chat.turns.remove(d.key) else return false
+        if let c = mut i.chat.calls.find(id) {
+            c.hearing -= 1
+            let words = d.words.trim().copy()
+            if d.error.len() == 0 and words.len() > 0 {
+                var name = who.copy()
+                if let n = c.names.find(who.copy()) { name = n.copy() }
+                c.lines.push(Obj.new().s("user", who).s("name", name).i("at", at_ms).s("text", words).done())
+            }
+        }
+        return true
+    }
+
+    // The call ended: once its last turns are heard (call_tick), it's done.
+    fn call_ended(i: mut Instance, id: String) ! Error {
+        if let c = mut i.chat.calls.find(id) {
+            c.state = String("ended")
+            c.ended = now()
+            _ = c.call.take()
+        }
+    }
+
+    // A call done: its transcript goes in the agent's chat, kept there, and the agent is
+    // woken with it to write the summary.
+    fn call_finished(i: mut Instance, id: String) ! Error {
+        let c = i.chat.calls.remove(id) else return
+        var lines = List<Json>()
+        for l in c.lines {
+            let who = str_at(l.copy(), "user") ?? String()
+            var name = str_at(l.copy(), "name") ?? String("someone")
+            if let n = c.names.find(who) { name = n.copy() }
+            lines.push(merge(l.copy(), Obj.new().s("name", name).done()))
+        }
+        let text = meetings.transcript(c.where.copy(), c.started, if c.ended > 0 { c.ended } else { now() }, lines)
+        let chat = try i.agent_chat(c.user.copy(), c.agent.copy(), c.name.copy())
+        let conversation = str_at(chat, "id") ?? String()
+        _ = try i.chat_line(c.user.copy(), conversation.copy(), Obj.new().s("kind", String("text")).s("text", text.copy()).done())
+        i.log(c.user.copy(), c.agent.copy(), "message", "Took notes in the call in {c.where}: {c.lines.len()} lines", c.agent.copy())
+        i.watch.wakes.push(Wake { user: c.user.copy(), agent: c.agent.copy(), conversation: conversation, came: text, until: now() + ROUTINE_WAIT_MINUTES * i.minute_ms, from: String(meetings.FROM), told: meetings.note(c.where, c.why), play: false, files: List<Json>() })
+        try i.wakes_waited()
     }
 
     // --- Composio's apps (docs/acp.md, "Composio's apps") ---

@@ -32,9 +32,9 @@ import shared.obj.{Obj, at, int_at, merge, str_at}
 
 /// Discord's HTTP API, which a test points at a fake (`--discord-api`).
 pub const API: str = "https://discord.com/api/v10"
-/// The Gateway intents the bot asks for: guilds, their messages, direct
-/// messages, and what messages say.
-pub const INTENTS: i64 = 37377
+/// The Gateway intents the bot asks for: guilds, their voice states (for joining a
+/// call), their messages, direct messages, and what messages say.
+pub const INTENTS: i64 = 37505
 /// The permissions the invite asks for: add reactions, view channels, send
 /// messages, embed links, attach files, read history, manage roles and
 /// webhooks, make public threads and send in threads.

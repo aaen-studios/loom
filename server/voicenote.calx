@@ -37,6 +37,7 @@ pub struct Hear {
     pub place: String?
     pub audio: List<u8>
     pub url: String
+    pub pcm: List<u8>    // or the sound already as 24 kHz mono PCM, as a call's turn is
 }
 
 /// Words to say as a voice note, with the person's speech `service`, its `key`,
@@ -142,6 +143,7 @@ pub fn note_of(pcm: List<u8>) -> List<u8> {
 // A voice note heard: fetched where it's at an address, decoded, and written by the
 // service.
 fn heard(h: Hear) -> Done {
+    if h.pcm.len() > 0 { return words_of(h.copy(), h.pcm.copy(), f64.nearest(h.pcm.len()) / 2.0 / f64(engines.RATE)) }
     var ogg = h.audio.copy()
     if ogg.len() == 0 and h.url.len() > 0 {
         var req = get(h.url.copy(), List<Header>(), 60000, NOTE_BYTES)
@@ -156,6 +158,11 @@ fn heard(h: Hear) -> Done {
         ok(p) => p,
         err(why) => return failed(h.key, "It isn't a voice note loom can read: {why}"),
     }
+    return words_of(h, pcm, seconds)
+}
+
+// The words in 24 kHz mono PCM, as the service writes them.
+fn words_of(h: Hear, pcm: List<u8>, seconds: f64) -> Done {
     if h.streams {
         return match streamed(h.copy(), pcm) {
             ok(w) => Done { key: h.key, words: w, audio: List<u8>(), seconds: seconds, error: String() },
