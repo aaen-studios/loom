@@ -9732,7 +9732,7 @@ impl Instance {
         // Each phone through the instance's own APNs key, or through the relay, with
         // its notifications sealed for it, once the owner has set up one or the other.
         let config = try i.store.apns() ?? Json.Null
-        let relay_url = try i.store.meta("relay_url") ?? String()
+        let (relay_url, _) = try i.relay()
         var phones = List<push.Phone>()
         for (device, token, env, label) in try i.store.push_tokens(user.copy()) {
             if i.connected(device.copy()) { continue }
@@ -27204,11 +27204,24 @@ impl Instance {
         return bytes.base64(key.public_key().bytes())
     }
 
+    // The push relay the instance sends through and its key, or two empty strings:
+    // the one its owner set, none once they turned it off, and otherwise loom's own,
+    // unless the instance has an APNs key of its own (docs/notifications.md, "The
+    // push relay").
+    fn relay(i: Instance) -> (String, String) ! Error {
+        if let set = try i.store.meta("relay_url") {
+            if set.len() == 0 { return (String(), String()) }
+            return (set, try i.store.meta("relay_key") ?? String())
+        }
+        if try i.store.apns() != none { return (String(), String()) }
+        return (String(pushrelay.LOOM_URL), String(pushrelay.LOOM_KEY))
+    }
+
     // The push relay's key, base64, when the instance pushes through it: a phone
     // seals its APNs token for it (docs/architecture.md, "The push relay").
     fn relay_key(i: Instance) -> String? ! Error {
-        if (try i.store.meta("relay_url") ?? String()).len() == 0 { return none }
-        let key = try i.store.meta("relay_key") ?? String()
+        let (address, key) = try i.relay()
+        if address.len() == 0 { return none }
         if key.len() == 0 { return none }
         return some(key)
     }
@@ -38508,9 +38521,9 @@ impl Instance {
         // its key, to seal their phone's token with; only the owner turns it on or off.
         if name == "instance.relay" {
             if at(args.copy(), "url") == Json.Null {
-                let relay_address = try i.store.meta("relay_url") ?? String()
+                let (relay_address, relay_key) = try i.relay()
                 if relay_address.len() == 0 { return Answer.Value(Obj.new().b("on", false).done()) }
-                return Answer.Value(Obj.new().b("on", true).s("url", relay_address).s("key", try i.store.meta("relay_key") ?? String()).done())
+                return Answer.Value(Obj.new().b("on", true).s("url", relay_address).s("key", relay_key).done())
             }
             if try i.store.role(user.copy()) != some(String("owner")) { return Answer.Refused(String("not_allowed"), String("Only the instance's owner turns the push relay on or off.")) }
             if not device.starts_with("d_") { return Answer.Refused(String("forbidden"), String("Only the owner, on one of their devices, turns the push relay on or off.")) }
@@ -38550,7 +38563,8 @@ impl Instance {
             // Through the relay: the token sealed for it, which only it opens, and the
             // phone's key, which each notification is sealed for.
             if let sealed = str_at(args.copy(), "sealed") {
-                if (try i.store.meta("relay_url") ?? String()).len() == 0 { return Answer.Refused(String("not_here"), String("This instance doesn't push through the relay: its owner turns it on with instance.relay.")) }
+                let (through, _) = try i.relay()
+                if through.len() == 0 { return Answer.Refused(String("not_here"), String("This instance doesn't push through the relay: its owner turned it off, or it has an APNs key of its own.")) }
                 let box = str_at(args, "box") ?? String()
                 let opened = bytes.from_base64(sealed.copy()) ?? List<u8>()
                 if opened.len() < 72 or opened.len() > 1024 { return Answer.Refused(String("bad_request"), String("sealed is the APNs token sealed for the relay, in base64.")) }

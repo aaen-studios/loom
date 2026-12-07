@@ -43,6 +43,7 @@ import std.thread.{sleep}
 import shared.client
 import shared.obj.{Obj, at, bool_at, merge, str_at}
 import shared.protocol
+import shared.pushrelay
 import shared.release.{RELEASE_KEY, newer}
 import shared.weft.package as wpkg
 import shared.weft.package.{Package}
@@ -98,7 +99,8 @@ usage: loom <command>
   files limit MB|off        cap the files each person can keep, in megabytes
   push key FILE KEY_ID TEAM_ID BUNDLE_ID
                             send push to the iPhone app through APNs, signed with Apple's AuthKey_<id>.p8
-  push off                  send no push
+  push off                  stop sending push with the APNs key: it goes through the push relay, loom's own unless
+                            the owner set another or turned it off
   export FILE               write the whole instance to FILE, a .tar.zst, while it runs or not: a backup, which
                             holds the key to its secrets, so keep it as safe
   import FILE               make a new instance in --data from a backup
@@ -896,7 +898,9 @@ fn run(a: Args) -> Said ! Error {
     if cmd == "push" and sub == "off" {
         let store = try open_store(a.copy())
         try store.delete_meta("apns")
-        return said(String("no push; phones get notifications while the app is open"), Obj.new().j("push", Json.Null).done())
+        let through = try relay_shown(store)
+        let text = if through.len() > 0 { "push goes through the push relay at {through}" } else { String("no push: the push relay is off, so phones get notifications while the app is open") }
+        return said(text, Obj.new().j("push", Json.Null).s("relay", through).done())
     }
     if cmd == "files" and sub == "limit" and a.words.len() == 3 {
         let store = try open_store(a.copy())
@@ -995,7 +999,8 @@ fn run(a: Args) -> Said ! Error {
         let programs = try store.acp_agents()
         let apns = try store.apns()
         let topic = if let c = apns.copy() { str_at(c, "topic") ?? String() } else { String() }
-        let pushing = if apns != none { "APNs, for {topic}" } else { String("off") }
+        let through = try relay_shown(store)
+        let pushing = if apns != none { "APNs, for {topic}" } else if through.len() > 0 { "the push relay at {through}" } else { String("off") }
         // The agents' browser, and what this computer lacks for it.
         let browser_exe = browser.find() ?? String()
         let gaps = browser.missing()
@@ -1410,4 +1415,12 @@ fn follow_service(a: Args) -> Said ! Error {
         update.Followed.Took(v) => said("{setup.BIN} is loom {v} now, the release the service updated itself to, rather than {VERSION}", answer.s("now", v).b("updated", true).done()),
         _ => said(String(), answer.b("updated", false).done()),
     }
+}
+
+// The push relay an instance with no APNs key of its own sends through: the one its
+// owner set, loom's own if they never set one, or "" once they turned it off
+// (Instance.relay).
+fn relay_shown(store: Store) -> String ! Error {
+    if let url = try store.meta("relay_url") { return url }
+    return String(pushrelay.LOOM_URL)
 }

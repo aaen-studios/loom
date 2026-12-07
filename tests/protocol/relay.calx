@@ -176,10 +176,14 @@ fn ask_relay(url: String, seed: List<u8>, time: i64, token: String, sent_body: s
 }
 
 fn through(inst: Instance, relay_url: String, relay_key: String, apns_base: String, service: String, key: P256Key, seen: mut Receiver<String>) ! Error {
-    // The owner turns it on, at a relay, and anyone sees it.
+    // At first it pushes through loom's own relay. The owner turns it off, then on at
+    // another, and anyone sees it.
     var desk = try Session.connect(inst.base.copy(), inst.token.copy(), 0)
-    let off = try desk.cmd("q_1", "instance.relay", Obj.new().done())
-    try check(bool_at(at(off, "value"), "on") == some(false), "the push relay is off at first")
+    let first = try desk.cmd("q_1", "instance.relay", Obj.new().done())
+    try check(bool_at(at(first.copy(), "value"), "on") == some(true) and str_at(at(first.copy(), "value"), "url") == some(String(pushrelay.LOOM_URL)) and str_at(at(first, "value"), "key") == some(String(pushrelay.LOOM_KEY)), "with no APNs key, it pushes through loom's own relay at first")
+    let off = try desk.cmd("q_1o", "instance.relay", Obj.new().s("url", String()).done())
+    let still_off = try desk.cmd("q_1s", "instance.relay", Obj.new().done())
+    try check(bool_at(at(off, "value"), "on") == some(false) and bool_at(at(still_off, "value"), "on") == some(false), "the owner turns it off, and it stays off")
     let wrong = try desk.cmd("q_2", "instance.relay", Obj.new().s("url", apns_base).done())
     try check(str_at(at(wrong, "error"), "code") == some(String("unreachable")), "an address that isn't a push relay is refused")
     _ = try pushed(mut seen)    // it asked the fake APNs for a key

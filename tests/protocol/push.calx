@@ -96,12 +96,12 @@ fn set_up(i: Instance) ! Error {
 
     // The owner's APNs key, from the command line.
     let before = try loom(i.data.copy(), [String("status")]).output()
-    try check(before.text().contains("push: off"), "with no APNs key, there's no push")
+    try check(before.text().contains("push: the push relay at https://push.loom.rip"), "with no APNs key, push goes through loom's own relay")
     let not_key = "{i.data}/not-a-key.txt"
     try fs.write_text(not_key.copy(), String("-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----\n"))
     let refused = try loom(i.data.copy(), [String("push"), String("key"), not_key, String("K"), String("T"), String("B")]).output()
     let still = try loom(i.data.copy(), [String("status")]).output()
-    try check(not refused.status.success() and still.text().contains("push: off"), "a file that isn't a P-256 key is refused")
+    try check(not refused.status.success() and still.text().contains("push: the push relay at"), "a file that isn't a P-256 key is refused")
 }
 
 fn sending(i: Instance, seen: mut Receiver<String>) ! Error {

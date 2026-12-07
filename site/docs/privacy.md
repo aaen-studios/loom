@@ -1,6 +1,6 @@
 # Privacy
 
-The loom app for iPhone, and loom's push relay. Updated 4 December 2026.
+The loom app for iPhone, and loom's push relay. Updated 8 December 2026.
 
 loom is made by Aaen Studios. Aaen Studios collects nothing about you through loom: there's no account with Aaen Studios, no analytics, no tracking and no ads.
 
@@ -28,7 +28,7 @@ Apple's own privacy policy covers these.
 
 ## The push relay
 
-An instance's owner can send notifications through loom's push relay, which Aaen Studios runs at push.loom.rip, instead of with an Apple key of their own. Then:
+Instances send iPhone notifications through loom's push relay, which Aaen Studios runs at push.loom.rip, unless their owner turns it off or uses a relay or Apple key of their own. Then:
 
 - The app seals your phone's push token so only the relay can open it. Your instance never sees it.
 - Your instance encrypts each notification so only your phone can read it. The relay and Apple see only that something is new.
