@@ -9,6 +9,7 @@ import Footer from '../components/Footer.astro';
 import Nudge from '../components/Nudge.astro';
 import { DOWNLOAD, GITHUB, LINUX_APP, LINUX_ARM_APP, MAC_APP, ORIGIN, STUDIO, WINDOWS_APP } from '../lib/site.mjs';
 import { carries, latest } from '../lib/releases.mjs';
+import PLAN_LIST from '../lib/plans.json';
 // The UI font's Latin file, fetched before the CSS asks for it, so the wordmark is drawn in it at once.
 import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
 
@@ -26,7 +27,10 @@ interface Props {
 const { title, description, crumb, hidden, data } = Astro.props;
 const full = title ? `${title} | loom` : 'loom';
 const canonical = new URL(Astro.url.pathname, ORIGIN).href;
-const image = new URL('/og.png', ORIGIN).href;
+// The link preview, public/og.gif, which scripts/site_og.calx makes: the hero's words going through its plans.
+const image = new URL('/og.gif', ORIGIN).href;
+const plans = PLAN_LIST.map((p) => p.name);
+const imageAlt = `A Grok Bot replacement on your ${plans.slice(0, -1).join(', ')} or ${plans.at(-1)} plan.`;
 const release = await latest();
 const mac = carries(release, MAC_APP);
 const linux = carries(release, LINUX_APP);
@@ -146,15 +150,15 @@ const graph = {
 		<meta property="og:description" content={description} />
 		<meta property="og:url" content={canonical} />
 		<meta property="og:image" content={image} />
-		<meta property="og:image:type" content="image/png" />
+		<meta property="og:image:type" content="image/gif" />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
-		<meta property="og:image:alt" content="loom's knot and wordmark" />
+		<meta property="og:image:alt" content={imageAlt} />
 		<meta name="twitter:card" content="summary_large_image" />
 		<meta name="twitter:title" content={full} />
 		<meta name="twitter:description" content={description} />
 		<meta name="twitter:image" content={image} />
-		<meta name="twitter:image:alt" content="loom's knot and wordmark" />
+		<meta name="twitter:image:alt" content={imageAlt} />
 
 		<script type="application/ld+json" set:html={JSON.stringify(graph)} />
 

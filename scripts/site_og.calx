@@ -1,0 +1,161 @@
+module scripts.site_og
+
+// loom.rip's link preview, site/public/og.gif: site/og.html drawn a frame at a time by a
+// headless Chromium, Chrome or Edge, and made into a GIF with ffmpeg. It goes through the
+// hero's plans, site/src/lib/plans.json, each with its mark from the ACP Registry, as the
+// site has them.
+//
+//     calx scripts/site_og.calx [--browser PROGRAM]
+//
+// Run it from the repository's root, after `bun install` in site/, which has og.html's
+// font. It needs ffmpeg, and Chromium, Chrome or Edge on PATH or named with --browser.
+// Many apps show only a GIF's first frame, so the first is the whole card, on the first plan.
+import std.env.{args}
+import std.fs
+import std.http.{fetch}
+import std.json.{Json, json, from_text, parse}
+import std.process.{Command, exit, output_all, which}
+import std.url.{encode, form_encode}
+
+const CARD: str = "site/og.html"
+const PLANS: str = "site/src/lib/plans.json"
+const OUT: str = "site/public/og.gif"
+const FONT: str = "site/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2"
+const REGISTRY: str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json"
+const BROWSERS: [str; 6] = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "msedge"]
+
+// How long each plan shows, as the hero has it, and the frames a second: at 20 each is 5
+// hundredths of a second, which a GIF keeps exactly.
+const HOLD: f64 = 1.6
+const FPS: i32 = 20
+// X takes pictures of up to 5 MB.
+const MOST: u64 = 5242880
+
+@json
+struct Plan {
+    id: String
+    name: String
+}
+
+/// How many frames the loop has with `plans` plans, each HOLD long.
+fn frame_count(plans: usize) -> i32 {
+    return i32.saturate(f64.nearest(plans) * HOLD * f64(FPS))
+}
+
+/// og.html's query, but for the moment drawn: how long each plan shows, the plans, and the
+/// folder with their marks.
+fn card_query(plans: List<Plan>, marks: String) -> String {
+    let each = plans.map(|p| p.to_json_text())
+    return form_encode([(String("hold"), "{HOLD}"), (String("plans"), "[{each.join(",")}]"), (String("marks"), "file://{encode(marks)}/")])
+}
+
+/// The browser --browser names, or the first of BROWSERS on PATH.
+fn browser(a: List<String>) -> String ! Error {
+    if a.len() == 2 and a[0] == "--browser" { return a[1].copy() }
+    if a.len() > 0 {
+        eprintln("usage: calx scripts/site_og.calx [--browser PROGRAM]")
+        exit(2)
+    }
+    for name in BROWSERS {
+        if which(String(name)) != none { return String(name) }
+    }
+    fail "there's no Chromium, Chrome or Edge on PATH: name one with --browser"
+}
+
+/// Each plan's mark from the ACP Registry, written into `dir` as ID.svg.
+fn fetch_marks(plans: List<Plan>, dir: String) ! Error {
+    let r = try fetch(String(REGISTRY)).context("fetching the ACP Registry")
+    if r.status != 200 { fail "the ACP Registry answered {r.status}" }
+    let Json.Array(agents) = (try parse(String.from_utf8(r.body) ?? String())).get(String("agents")) ?? Json.Null else { fail "the ACP Registry has no agents" }
+    try fs.make_dir_all(dir.copy())
+    for p in plans {
+        var icon = String()
+        for agent in agents {
+            if (agent.get(String("id")) ?? Json.Null).as_str() == some(p.id.copy()) {
+                icon = (agent.get(String("icon")) ?? Json.Null).as_str() ?? String()
+            }
+        }
+        if icon.len() == 0 { fail "the ACP Registry has no mark for {p.id}" }
+        let got = try fetch(icon.copy()).context("fetching {icon}")
+        if got.status != 200 { fail "{icon} answered {got.status}" }
+        try fs.write("{dir}/{p.id}.svg", got.body)
+    }
+}
+
+/// The GIF, from frames og.html draws in `tmp`. Gives how many frames it has.
+fn make(program: String, plans: List<Plan>, tmp: String) -> i32 ! Error {
+    let marks = "{tmp}/marks"
+    try fetch_marks(plans.copy(), marks.copy())
+    let frames = "{tmp}/frames"
+    try fs.make_dir_all(frames.copy())
+    let card = "file://{encode(try fs.real_path(String(CARD)))}?{card_query(plans.copy(), marks)}"
+    let count = frame_count(plans.len())
+    var runs: List<Command> = []
+    for i in 0..count {
+        let t = f64(i) / f64(FPS)
+        runs.push(Command.new(program.copy()).args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--force-device-scale-factor=1",
+            "--window-size=1200,630",
+            "--allow-file-access-from-files",
+            "--virtual-time-budget=3000",
+            "--screenshot={frames}/f{i:04}.png",
+            "{card}&t={t:.4}",
+        ]))
+    }
+    let outs = try output_all(runs, 12)
+    for i in 0..count {
+        if not fs.exists("{frames}/f{i:04}.png") {
+            fail "{program} didn't draw frame {i}: {outs[usize.wrap(i)].error_text().trim()}"
+        }
+    }
+    try Command.new(String("ffmpeg")).args([
+        "-y",
+        "-loglevel",
+        "error",
+        "-framerate",
+        "{FPS}",
+        "-i",
+        "{frames}/f%04d.png",
+        "-filter_complex",
+        "[0:v]split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle",
+        "-loop",
+        "0",
+        String(OUT),
+    ]).run()
+    return count
+}
+
+fn main() ! Error {
+    let program = try browser(args())
+    if which(String("ffmpeg")) == none { fail "ffmpeg isn't on PATH" }
+    if not fs.exists(String(FONT)) { fail "{FONT} isn't there: run `bun install` in site/ first" }
+    let text = (try fs.read_text(String(PLANS))) ?? String()
+    let plans = try from_text<List<Plan>>(text).context("reading {PLANS}")
+    let tmp = try fs.temp_dir()
+    let count = match make(program, plans, tmp.copy()) {
+        ok(n) => n,
+        err(e) => {
+            try fs.remove_dir_all(tmp.copy())
+            fail "{e}"
+        },
+    }
+    try fs.remove_dir_all(tmp)
+    let size = (try fs.metadata(String(OUT))).size
+    if size > MOST { fail "{OUT} is {size / 1024} KB, more than X takes (5 MB)" }
+    println("wrote {OUT}: {count} frames, {size / 1024} KB")
+}
+
+@test
+fn draws_each_plan_for_its_hold() {
+    assert(frame_count(7) == 224)
+    assert(frame_count(1) == 32)
+}
+
+@test
+fn gives_the_card_its_plans_and_marks() {
+    let q = card_query([Plan { id: String("kimi-code"), name: String("Kimi K2") }], String("/tmp/a b"))
+    assert(q == "hold=1.6&plans=%5B%7B%22id%22%3A%22kimi-code%22%2C%22name%22%3A%22Kimi+K2%22%7D%5D&marks=file%3A%2F%2F%2Ftmp%2Fa%2520b%2F")
+}

@@ -8,6 +8,7 @@ import Get from '../components/Get.astro';
 import Knot from '../components/Knot.astro';
 import { GITHUB, INSTALL } from '../lib/site.mjs';
 import { brains } from '../lib/registry.mjs';
+import PLAN_LIST from '../lib/plans.json';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import githubMark from '../../../server/catalog/github.svg?raw';
 import notionMark from '../../../server/catalog/notion.svg?raw';
@@ -29,16 +30,9 @@ const MOVE_PATHS = '<path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path
 
 // The hero: what loom is, then the AI plans its agents run on, one after another, each the name the
 // plan goes by with its agent program's mark from the ACP Registry; then a line under it and the
-// downloads, over the live copy of the app.
-const PLAN_NAMES: Record<string, string> = {
-	'claude-acp': 'Claude',
-	'codex-acp': 'ChatGPT',
-	'grok-build': 'xAI',
-	'github-copilot-cli': 'Copilot',
-	kiro: 'Kiro',
-	'kimi-code': 'Kimi',
-	'glm-acp-agent': 'GLM',
-};
+// downloads, over the live copy of the app. The plans are in src/lib/plans.json, which the link
+// preview goes through too (scripts/site_og.calx).
+const PLAN_NAMES = Object.fromEntries(PLAN_LIST.map((p) => [p.id, p.name]));
 const PLANS = (await brains(Object.keys(PLAN_NAMES))).map((b) => ({ name: PLAN_NAMES[b.id], icon: b.icon }));
 const plansSaid = `${PLANS.slice(0, -1)
 	.map((p) => p.name)

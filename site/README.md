@@ -62,7 +62,7 @@ bun run preview  # serves dist/
 bun run check    # the TypeScript check, as CI runs it
 ```
 
-`public/og.png`, the picture link previews show, is made from [`og.html`](og.html); its first lines say how.
+`public/og.gif`, the picture link previews show, is [`og.html`](og.html) drawn a frame at a time: the hero's words going through its plans, from [`src/lib/plans.json`](src/lib/plans.json), which the hero reads too. `calx scripts/site_og.calx` makes it again, from the repository's root; its first lines say what it needs. Many apps show only a GIF's first frame, so that one is the whole card, on Claude.
 
 ## Publishing it
 
