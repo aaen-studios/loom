@@ -5,13 +5,13 @@
   "thread": {"0%": {"stroke": "periwinkle"}, "20%": {"stroke": "mint"}, "40%": {"stroke": "apricot"}, "60%": {"stroke": "pink"}, "80%": {"stroke": "sky"}, "100%": {"stroke": "periwinkle"}}
 }}>
   <box class="w-[260px] h-[260px] rounded-2xl border border-line bg-raised flex items-center justify-center">
-    <svg viewBox="0 0 32 32" class="size-40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <svg viewBox="0 0 32 32" class="size-40" fill="none" stroke="currentColor" stroke-width="3.12" stroke-linecap="round" stroke-linejoin="round">
       <g class="animate-[thread_6s_linear_infinite]">
-        <path class="animate-[rise_2.4s_linear]" d="M3 24.5 H12 C 19 24.5, 22 18.5, 22 14 C 22 9.5, 19 7, 16 7 C 13 7, 10 9.5, 10 14" />
+        <path class="animate-[rise_2.4s_linear]" d="M5.8 26.25 H11.2 C 19.6 26.25, 23.2 19.05, 23.2 13.65 C 23.2 8.25, 19.6 5.25, 16 5.25 C 12.4 5.25, 8.8 8.25, 8.8 13.65" />
       </g>
-      <path class="animate-[gap_2.4s_linear]" stroke="var(--raised)" stroke-width="5.6" stroke-linecap="butt" d="M13.67 22.24 C 14.8 23.3, 16.3 24.1, 18.14 24.34" />
+      <path class="animate-[gap_2.4s_linear]" stroke="var(--raised)" stroke-width="6.72" stroke-linecap="round" d="M11.3 21.46 C 13.31 24.25, 16.51 26.25, 20.8 26.25 H23.6" />
       <g class="animate-[thread_6s_linear_infinite]">
-        <path class="animate-[fall_2.4s_linear]" d="M10 14 C 10 19, 13.5 24.5, 20 24.5 H29" />
+        <path class="animate-[fall_2.4s_linear]" d="M8.8 13.65 C 8.8 19.65, 13 26.25, 20.8 26.25 H26.2" />
       </g>
     </svg>
   </box>

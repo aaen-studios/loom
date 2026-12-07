@@ -54721,10 +54721,7 @@
            "ease": "linear",
            "iter": "inf"
           },
-          "origin": [
-           12.5,
-           15.75
-          ]
+          "origin": [ 14.5, 15.75 ]
          },
          {
           "op": "push",
@@ -54743,54 +54740,15 @@
            "ease": "linear",
            "iter": 1
           },
-          "origin": [
-           12.5,
-           15.75
-          ]
+          "origin": [ 14.5, 15.75 ]
          },
          {
           "op": "path",
           "d": [
-           [
-            "M",
-            3,
-            24.5
-           ],
-           [
-            "L",
-            12,
-            24.5
-           ],
-           [
-            "C",
-            19,
-            24.5,
-            22,
-            18.5,
-            22,
-            14
-           ],
-           [
-            "C",
-            22,
-            9.5,
-            19,
-            7,
-            16,
-            7
-           ],
-           [
-            "C",
-            13,
-            7,
-            10,
-            9.5,
-            10,
-            14
-           ]
+           [ "M", 5.8, 26.25 ], [ "L", 11.2, 26.25 ], [ "C", 19.6, 26.25, 23.2, 19.05, 23.2, 13.65 ], [ "C", 23.2, 8.25, 19.6, 5.25, 16, 5.25 ], [ "C", 12.4, 5.25, 8.8, 8.25, 8.8, 13.65 ]
           ],
           "stroke": "current",
-          "sw": 2.6,
+          "sw": 3.12,
           "cap": "round",
           "join": "round"
          },
@@ -54817,31 +54775,15 @@
            "ease": "linear",
            "iter": 1
           },
-          "origin": [
-           15.905,
-           23.29
-          ]
+          "origin": [ 17.45, 23.855 ]
          },
          {
           "op": "path",
           "d": [
-           [
-            "M",
-            13.67,
-            22.24
-           ],
-           [
-            "C",
-            14.8,
-            23.3,
-            16.3,
-            24.1,
-            18.14,
-            24.34
-           ]
-          ],
+           [ "M", 11.3, 21.46 ], [ "C", 13.31, 24.25, 16.51, 26.25, 20.8, 26.25 ], [ "L", 23.6, 26.25 ] ],
           "stroke": "@raised",
-          "sw": 5.6,
+          "sw": 6.72,
+          "cap": "round",
           "join": "round"
          },
          {
@@ -54864,10 +54806,7 @@
            "ease": "linear",
            "iter": "inf"
           },
-          "origin": [
-           19.5,
-           19.25
-          ]
+          "origin": [ 17.5, 19.95 ]
          },
          {
           "op": "push",
@@ -54886,36 +54825,15 @@
            "ease": "linear",
            "iter": 1
           },
-          "origin": [
-           19.5,
-           19.25
-          ]
+          "origin": [ 17.5, 19.95 ]
          },
          {
           "op": "path",
           "d": [
-           [
-            "M",
-            10,
-            14
-           ],
-           [
-            "C",
-            10,
-            19,
-            13.5,
-            24.5,
-            20,
-            24.5
-           ],
-           [
-            "L",
-            29,
-            24.5
-           ]
+           [ "M", 8.8, 13.65 ], [ "C", 8.8, 19.65, 13, 26.25, 20.8, 26.25 ], [ "L", 26.2, 26.25 ]
           ],
           "stroke": "current",
-          "sw": 2.6,
+          "sw": 3.12,
           "cap": "round",
           "join": "round"
          },
@@ -54933,7 +54851,7 @@
    },
    "id": "view_1",
    "rev": 0,
-   "source": "<view title=\"loom\" width=\"fit\" keyframes={{\n  \"rise\": {\"0%\": {\"draw\": 0}, \"50%\": {\"draw\": 1}},\n  \"fall\": {\"0%\": {\"draw\": 0}, \"50%\": {\"draw\": 0}, \"100%\": {\"draw\": 1}},\n  \"gap\": {\"0%\": {\"draw\": 0}, \"68%\": {\"draw\": 0}, \"78%\": {\"draw\": 1}},\n  \"thread\": {\"0%\": {\"stroke\": \"periwinkle\"}, \"20%\": {\"stroke\": \"mint\"}, \"40%\": {\"stroke\": \"apricot\"}, \"60%\": {\"stroke\": \"pink\"}, \"80%\": {\"stroke\": \"sky\"}, \"100%\": {\"stroke\": \"periwinkle\"}}\n}}>\n  <box class=\"w-[260px] h-[260px] rounded-2xl border border-line bg-raised flex items-center justify-center\">\n    <svg viewBox=\"0 0 32 32\" class=\"size-40\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n      <g class=\"animate-[thread_6s_linear_infinite]\">\n        <path class=\"animate-[rise_2.4s_linear]\" d=\"M3 24.5 H12 C 19 24.5, 22 18.5, 22 14 C 22 9.5, 19 7, 16 7 C 13 7, 10 9.5, 10 14\" />\n      </g>\n      <path class=\"animate-[gap_2.4s_linear]\" stroke=\"var(--raised)\" stroke-width=\"5.6\" stroke-linecap=\"butt\" d=\"M13.67 22.24 C 14.8 23.3, 16.3 24.1, 18.14 24.34\" />\n      <g class=\"animate-[thread_6s_linear_infinite]\">\n        <path class=\"animate-[fall_2.4s_linear]\" d=\"M10 14 C 10 19, 13.5 24.5, 20 24.5 H29\" />\n      </g>\n    </svg>\n  </box>\n</view>\n"
+   "source": "<view title=\"loom\" width=\"fit\" keyframes={{\n  \"rise\": {\"0%\": {\"draw\": 0}, \"50%\": {\"draw\": 1}},\n  \"fall\": {\"0%\": {\"draw\": 0}, \"50%\": {\"draw\": 0}, \"100%\": {\"draw\": 1}},\n  \"gap\": {\"0%\": {\"draw\": 0}, \"68%\": {\"draw\": 0}, \"78%\": {\"draw\": 1}},\n  \"thread\": {\"0%\": {\"stroke\": \"periwinkle\"}, \"20%\": {\"stroke\": \"mint\"}, \"40%\": {\"stroke\": \"apricot\"}, \"60%\": {\"stroke\": \"pink\"}, \"80%\": {\"stroke\": \"sky\"}, \"100%\": {\"stroke\": \"periwinkle\"}}\n}}>\n  <box class=\"w-[260px] h-[260px] rounded-2xl border border-line bg-raised flex items-center justify-center\">\n    <svg viewBox=\"0 0 32 32\" class=\"size-40\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3.12\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n      <g class=\"animate-[thread_6s_linear_infinite]\">\n        <path class=\"animate-[rise_2.4s_linear]\" d=\"M5.8 26.25 H11.2 C 19.6 26.25, 23.2 19.05, 23.2 13.65 C 23.2 8.25, 19.6 5.25, 16 5.25 C 12.4 5.25, 8.8 8.25, 8.8 13.65\" />\n      </g>\n      <path class=\"animate-[gap_2.4s_linear]\" stroke=\"var(--raised)\" stroke-width=\"6.72\" stroke-linecap=\"round\" d=\"M11.3 21.46 C 13.31 24.25, 16.51 26.25, 20.8 26.25 H23.6\" />\n      <g class=\"animate-[thread_6s_linear_infinite]\">\n        <path class=\"animate-[fall_2.4s_linear]\" d=\"M8.8 13.65 C 8.8 19.65, 13 26.25, 20.8 26.25 H26.2\" />\n      </g>\n    </svg>\n  </box>\n</view>\n"
   }
  },
  {

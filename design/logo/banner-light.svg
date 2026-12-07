@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1851 -50 4443 1408" width="420" height="133">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1487 -50 4079 1408" width="385" height="133">
   <!-- The knot and the wordmark side by side, in ink (#111113) for light backgrounds: knot.svg on
        wordmark.svg's grid, its loop's top on the l's top and its line on the baseline, 0.3 em from
        the word, as loom.rip's heading sets them. banner-dark.svg is the same in #ededee. -->
-  <g transform="translate(-1528 11) scale(40.57)" fill="none" stroke="#111113" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(-1237.28 117.5) scale(33.81)" fill="none" stroke="#111113" stroke-width="2.64" stroke-linecap="round" stroke-linejoin="round">
     <mask id="loom-knot-over" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
       <rect width="32" height="32" fill="white"/>
-      <path d="M13.67 22.24 C 14.8 23.3, 16.3 24.1, 18.14 24.34" stroke="black" stroke-width="5.6"/>
+      <path d="M11.3 21.46 C 13.31 24.25, 16.51 26.25, 20.8 26.25 H23.6" stroke="black" stroke-width="6.72"/>
     </mask>
-    <path d="M3 24.5 H12 C 19 24.5, 22 18.5, 22 14 C 22 9.5, 19 7, 16 7 C 13 7, 10 9.5, 10 14" mask="url(#loom-knot-over)"/>
-    <path d="M10 14 C 10 19, 13.5 24.5, 20 24.5 H29"/>
+    <path d="M5.8 26.25 H11.2 C 19.6 26.25, 23.2 19.05, 23.2 13.65 C 23.2 8.25, 19.6 5.25, 16 5.25 C 12.4 5.25, 8.8 8.25, 8.8 13.65" mask="url(#loom-knot-over)"/>
+    <path d="M8.8 13.65 C 8.8 19.65, 13 26.25, 20.8 26.25 H26.2"/>
   </g>
   <path fill="#111113" d="M 198 1005 Q 139 1005 104.5 975 Q 70 945 70 879 L 70 295 L 198 295 L 198 866 Q 198 906 238 906 L 277 906 L 277 1005 L 198 1005 Z M 556 1017 Q 477 1017 417.5 982.5 Q 358 948 325.5 885.5 Q 293 823 293 738 Q 293 653 325.5 590.5 Q 358 528 417.5 493.5 Q 477 459 556 459 Q 635 459 694 493.5 Q 753 528 785.5 590.5 Q 818 653 818 738 Q 818 823 785.5 885.5 Q 753 948 694 982.5 Q 635 1017 556 1017 Z M 556 913 Q 617 913 651 867 Q 685 821 685 738 Q 685 655 651 609 Q 617 563 556 563 Q 494 563 460 609 Q 426 655 426 738 Q 426 821 460 867 Q 494 913 556 913 Z M 1114 1017 Q 1035 1017 975.5 982.5 Q 916 948 883.5 885.5 Q 851 823 851 738 Q 851 653 883.5 590.5 Q 916 528 975.5 493.5 Q 1035 459 1114 459 Q 1193 459 1252 493.5 Q 1311 528 1343.5 590.5 Q 1376 653 1376 738 Q 1376 823 1343.5 885.5 Q 1311 948 1252 982.5 Q 1193 1017 1114 1017 Z M 1114 913 Q 1175 913 1209 867 Q 1243 821 1243 738 Q 1243 655 1209 609 Q 1175 563 1114 563 Q 1052 563 1018 609 Q 984 655 984 738 Q 984 821 1018 867 Q 1052 913 1114 913 Z M 1440 1005 L 1440 471 L 1556 471 L 1559 560 Q 1579 512 1617.5 485.5 Q 1656 459 1706 459 Q 1765 459 1804.5 488 Q 1844 517 1861 569 Q 1879 515 1918.5 487 Q 1958 459 2014 459 Q 2097 459 2144.5 511 Q 2192 563 2192 662 L 2192 1005 L 2064 1005 L 2064 695 Q 2064 563 1973 563 Q 1927 563 1901 598.5 Q 1875 634 1875 699 L 1875 1005 L 1756 1005 L 1756 699 Q 1756 634 1736 598.5 Q 1716 563 1667 563 Q 1621 563 1594.5 599 Q 1568 635 1568 699 L 1568 1005 L 1440 1005 Z"/>
 </svg>
