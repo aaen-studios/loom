@@ -168,11 +168,15 @@ const graph = {
 			} catch {}
 		</script>
 		<!-- Which app's download comes first (Get.astro, download.astro): Windows', the Mac's
-		     or Linux's once a release has it, or on anything else, as a phone, the server. -->
+		     or Linux's once a release has it, on an iPhone or iPad the TestFlight beta, or on anything
+		     else, as Android, the server. -->
 		<script is:inline define:vars={{ mac, linux }}>
 			const platform = navigator.userAgentData?.platform ?? navigator.platform ?? '';
 			// An iPad says it's a Mac, but has a touch screen.
-			const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
+			const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
+			// On a phone or tablet, which: an iPhone or iPad gets the TestFlight beta first (Get.astro).
+			const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
+			if (mobile) document.documentElement.dataset.device = ios ? 'ios' : 'other';
 			document.documentElement.dataset.os = mobile ? 'other' : /Win/i.test(platform) ? 'windows' : mac && /Mac/i.test(platform) ? 'mac' : linux && /Linux/i.test(platform) ? 'linux' : 'other';
 		</script>
 	</head>
