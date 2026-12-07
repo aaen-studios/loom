@@ -94,7 +94,13 @@ private struct AddLoomSheet: View {
 /// What the system hands the app outside SwiftUI: the APNs token, and the answer to a
 /// notification's Allow or Deny.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    @MainActor var looms: Looms?
+    @MainActor var looms: Looms? {
+        didSet {
+            guard looms != nil, let tap = waiting else { return }
+            waiting = nil
+            answer(tap.said, action: tap.action)
+        }
+    }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -117,31 +123,48 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // token. Notifications still show while the app runs.
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+    // Each completion handler is called on the main thread: called from another, as the async
+    // forms of these did, UIKit stops the app, which crashed it on a tapped push.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { completionHandler([.banner, .sound, .list]) }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         // One a core showed says its loom by folder; a push says its instance.
         let said = Said(response.notification.request.content.userInfo)
         let action = response.actionIdentifier
-        await MainActor.run {
-            // Its loom, on screen for a tap; Allow and Deny answer it where it is.
-            guard let looms, let session = action == UNNotificationDefaultActionIdentifier ? looms.opening(said) : looms.session(for: said) else { return }
-            // A view's reminder tapped: its app open on its own, or its chat at its reply.
-            if action == UNNotificationDefaultActionIdentifier, !said.view.isEmpty {
-                if !said.app.isEmpty {
-                    session.showApp(said.app)
-                } else if !said.message.isEmpty {
-                    session.model.openReminded(conversation: said.conversation, agent: said.agent, message: said.message)
-                }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.answer(said, action: action) }
+            completionHandler()
+        }
+    }
+
+    /// A notification tapped, or answered with Allow or Deny, before the app's screens are up,
+    /// as when a push opens it: handled once they are.
+    @MainActor private var waiting: (said: Said, action: String)?
+
+    @MainActor private func answer(_ said: Said, action: String) {
+        guard let looms else {
+            waiting = (said, action)
+            return
+        }
+        // Its loom, on screen for a tap; Allow and Deny answer it where it is.
+        guard let session = action == UNNotificationDefaultActionIdentifier ? looms.opening(said) : looms.session(for: said) else { return }
+        // A view's reminder tapped: its app open on its own, or its chat at its reply.
+        if action == UNNotificationDefaultActionIdentifier, !said.view.isEmpty {
+            if !said.app.isEmpty {
+                session.showApp(said.app)
+            } else if !said.message.isEmpty {
+                session.model.openReminded(conversation: said.conversation, agent: said.agent, message: said.message)
             }
-            guard let call = said.call else { return }
-            if action == Notifications.allowAction {
-                session.send(session.model.approve(call, allow: true))
-            } else if action == Notifications.denyAction {
-                session.send(session.model.approve(call, allow: false))
-            }
+        }
+        guard let call = said.call else { return }
+        if action == Notifications.allowAction {
+            session.send(session.model.approve(call, allow: true))
+        } else if action == Notifications.denyAction {
+            session.send(session.model.approve(call, allow: false))
         }
     }
 }

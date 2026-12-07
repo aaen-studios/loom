@@ -6,12 +6,15 @@ name: iphone
 #
 # - A push to main that changes the app: the app built and signed as for the App
 #   Store, so a change that breaks that shows at once. Nothing is uploaded.
-# - A tag v…: the only builds uploaded, and every one is. That release's build goes to
+# - A tag v…: every one is uploaded. That release's build goes to
 #   TestFlight's internal testers and its public group (Public Testflight, and
 #   Friends) through Beta App Review, and, once it's processed, to App Review.
 #   One App Review at a time: a newer release takes the place of one waiting for review
 #   or in review.
-# - Run by hand with `build`: main built as a push builds it. With `review`: App Review
+# - Run by hand with `build`: main built as a push builds it. With `testflight`: main
+#   built and uploaded to TestFlight's internal testers alone, a build between releases
+#   with no release notes of its own: its version is the newest release's, its build
+#   number higher, and What to Test is main's newest commit. With `review`: App Review
 #   looked at now. With `status`: how TestFlight and Beta App Review stand, changing
 #   nothing.
 # - Every six hours: App Review looked at again, so a release that waited for the one
@@ -55,9 +58,9 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "build builds main and uploads nothing; review sends the newest release to App Review; status says how TestFlight and Beta App Review stand"
+        description: "build builds main and uploads nothing; testflight builds main for TestFlight's internal testers; review sends the newest release to App Review; status says how TestFlight and Beta App Review stand"
         type: choice
-        options: [build, review, status]
+        options: [build, testflight, review, status]
         default: build
 
 permissions:
@@ -111,7 +114,7 @@ jobs:
           fi
           newest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
           newest="${newest#v}"
-          build=false; upload=false; review=false; public=false; status=false; tag=false; version=""
+          build=false; upload=false; review=false; public=false; status=false; tag=false; between=false; version=""
           case "$EVENT" in
             push)
               if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -122,6 +125,7 @@ jobs:
             schedule) review=true; public=true ;;
             workflow_dispatch)
               case "$WHAT" in
+                testflight) build=true; upload=true; between=true ;;
                 review) review=true ;;
                 status) status=true ;;
                 *) build=true ;;
@@ -135,7 +139,9 @@ jobs:
             echo "::notice::LOOM_APP_REVIEW is off, so nothing goes to App Review (ios/RELEASING.md)."
             review=false
           fi
-          # Main's builds, which go nowhere, are the next patch after the newest release.
+          # A build between releases keeps the newest release's version; main's builds, which
+          # go nowhere, are the next patch after it.
+          if [ "$between" = true ]; then version="${newest:-0.0.0}"; fi
           if [ -z "$version" ]; then
             IFS=. read -r major minor patch <<< "${newest:-0.0.0}"
             version="$major.$minor.$((patch + 1))"
@@ -266,10 +272,17 @@ jobs:
 
       - name: Processed, and in TestFlight
         env:
+          TAG: ${{ needs.plan.outputs.tag }}
           VERSION: ${{ needs.plan.outputs.version }}
           APP: ${{ needs.plan.outputs.app }}
           NUMBER: ${{ needs.plan.outputs.number }}
-        run: calx scripts/appstore.calx wait "$APP" "$NUMBER" --release "$VERSION" --notes "$(git log -1 --format=%s)"
+        # A release's notes as What to Test; a build between releases has its commit's.
+        run: |
+          if [ "$TAG" = true ]; then
+            calx scripts/appstore.calx wait "$APP" "$NUMBER" --release "$VERSION" --notes "$(git log -1 --format=%s)"
+          else
+            calx scripts/appstore.calx wait "$APP" "$NUMBER" --notes "$(git log -1 --format=%s)"
+          fi
 
   # A tag's build to TestFlight's public groups, Public Testflight and Friends, through
   # Beta App Review (scripts/appstore.calx, `beta`). On the schedule,
