@@ -767,15 +767,19 @@ jobs:
           calx scripts/mac.calx check build/mac/loom.app
           calx tests/setup/mac_signature.calx build/mac/loom.app
 
-  # The Linux app: its checks on Linux, the AppImage and tarball made as a release's are,
-  # started under Xvfb and sway (tests/setup/linux.calx), its pictures kept, and its
-  # updates from end to end (tests/setup/linux_update.calx). In a full run, so its build
-  # is in the cache a release reads.
+  # The Linux app, on x86_64 and on Arm: its checks on Linux, the AppImage and tarball made
+  # as a release's are, started under Xvfb and sway (tests/setup/linux.calx), its pictures
+  # kept, and its updates from end to end (tests/setup/linux_update.calx). In a full run,
+  # so its build is in the cache a release reads.
   desktop-linux:
-    name: desktop (ubuntu-24.04)
+    name: desktop (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.desktop_linux == 'true'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -820,7 +824,7 @@ jobs:
           ls -l build/linux
 
       - name: Starts on X11 and Wayland
-        run: calx tests/setup/linux.calx build/linux/loom-linux-x86_64.AppImage "$RUNNER_TEMP/pictures"
+        run: calx tests/setup/linux.calx "build/linux/loom-linux-$(uname -m).AppImage" "$RUNNER_TEMP/pictures"
 
       # The same break-out test as on Windows and the Mac (docs/plugins.md, "The panel
       # sandbox"), with the loom-web beside the release build, under Xvfb.
@@ -834,12 +838,12 @@ jobs:
       # Updates from end to end, as an AppImage and from the tarball, with a release that
       # can't start put back and one that can kept (tests/setup/linux_update.calx).
       - name: Updates, end to end
-        run: calx tests/setup/linux_update.calx desktop/target/release/loom build/linux/loom-linux-x86_64.AppImage build/linux/loom-linux-x86_64.tar.gz "$RUNNER_TEMP/appimage"
+        run: calx tests/setup/linux_update.calx desktop/target/release/loom "build/linux/loom-linux-$(uname -m).AppImage" "build/linux/loom-linux-$(uname -m).tar.gz" "$RUNNER_TEMP/appimage"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: desktop-linux-pictures
+          name: desktop-linux-pictures-${{ matrix.os }}
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
 

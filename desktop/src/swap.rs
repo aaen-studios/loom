@@ -10,7 +10,7 @@
 //!
 //! On Linux it's the same with one file in place of the bundle. The core downloads the
 //! release's `loom-linux-x86_64.AppImage` for a loom run as an AppImage, or its
-//! `loom-linux-x86_64.tar.gz` for one run from the tarball. `stage` makes the AppImage
+//! `loom-linux-x86_64.tar.gz` for one run from the tarball (`loom-linux-aarch64.*` on Arm). `stage` makes the AppImage
 //! runnable, or unpacks the tarball beside it; the new loom copies itself beside the
 //! old program (the AppImage, `$APPIMAGE`, or the tarball's `loom`), and swaps and
 //! watches as on a Mac. An AppImage moved since loom started updates the one loom's
@@ -416,13 +416,15 @@ fn program(
 }
 
 /// The release's file a Linux loom updates from, as the manifest names it: the
-/// AppImage for a loom run as one, the tarball for the rest.
+/// AppImage for a loom run as one, the tarball for the rest, each for x86_64 or, with
+/// `arm`, for Arm (aarch64).
 #[cfg(any(target_os = "linux", test))]
-fn platform_of(appimage: bool) -> &'static str {
-    if appimage {
-        "linux-desktop"
-    } else {
-        "linux-desktop-tarball"
+fn platform_of(arm: bool, appimage: bool) -> &'static str {
+    match (arm, appimage) {
+        (false, true) => "linux-desktop",
+        (false, false) => "linux-desktop-tarball",
+        (true, true) => "linux-arm64-desktop",
+        (true, false) => "linux-arm64-desktop-tarball",
     }
 }
 
@@ -581,7 +583,7 @@ mod linux {
 
     /// What the core fetches for an update (`platform` in its config).
     pub fn platform() -> &'static str {
-        platform_of(appimage())
+        platform_of(cfg!(target_arch = "aarch64"), appimage())
     }
 
     /// Why this loom can't update itself where it is, or none when it can: its
@@ -782,8 +784,13 @@ mod tests {
         );
         assert_eq!(super::program(None, exe.clone()), exe);
         assert_eq!(super::program(Some("".into()), exe.clone()), exe);
-        assert_eq!(super::platform_of(true), "linux-desktop");
-        assert_eq!(super::platform_of(false), "linux-desktop-tarball");
+        assert_eq!(super::platform_of(false, true), "linux-desktop");
+        assert_eq!(super::platform_of(false, false), "linux-desktop-tarball");
+        assert_eq!(super::platform_of(true, true), "linux-arm64-desktop");
+        assert_eq!(
+            super::platform_of(true, false),
+            "linux-arm64-desktop-tarball"
+        );
         let (new, aside) = super::beside(Path::new("/home/a/Applications/loom.AppImage"));
         assert_eq!(new, Path::new("/home/a/Applications/.loom.AppImage.new"));
         assert_eq!(

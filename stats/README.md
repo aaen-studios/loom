@@ -16,7 +16,7 @@ loom-stats version
 
 | Request | Answer |
 |---|---|
-| `GET /download/FILE` | Counts the download, then `302` to `RELEASES/FILE`, with `Cache-Control: no-store`. `FILE` is one of `loom-setup.exe`, `loom-mac.dmg`, `loom-linux-x86_64.AppImage`, `loom-linux-x86_64.tar.gz`, `loom-linux`, `loom-linux-arm64`, `loom-macos`, `loom-windows.exe` and `install.sh`; anything else is `404`. `HEAD` is sent on too |
+| `GET /download/FILE` | Counts the download, then `302` to `RELEASES/FILE`, with `Cache-Control: no-store`. `FILE` is one of `loom-setup.exe`, `loom-mac.dmg`, `loom-linux-x86_64.AppImage`, `loom-linux-x86_64.tar.gz`, `loom-linux-aarch64.AppImage`, `loom-linux-aarch64.tar.gz`, `loom-linux`, `loom-linux-arm64`, `loom-macos`, `loom-windows.exe` and `install.sh`; anything else is `404`. `HEAD` is sent on too |
 | `POST /t/v1/daily` | An opted-in instance's report for a day, at most 1 KB: `204`, also for a repeat, which isn't counted again. `400` with `{"error": {"code": "bad_report", "message"}}` for one that isn't as below, `413` for one over 1 KB. A page may send it (`OPTIONS` answers CORS) |
 | `GET /t/v1/summary` | The last 90 days, oldest first: `{"v": 1, "from", "to", "days": [...]}`, each day as it's stored (below). Cached for 5 minutes |
 
