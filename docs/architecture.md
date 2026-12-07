@@ -40,7 +40,7 @@ void      loom_core_stop(uint8_t *core);
 bool      loom_push_open(const uint8_t *keyring, size_t klen, const uint8_t *sealed, size_t slen, loom_event_fn on_text, uint8_t *ctx);
 ```
 
-- `loom_push_open` is the one call that needs no core. The iPhone's notification service extension uses it to open a notification that came [through the push relay](notifications.md#the-push-relay-opt-in).
+- `loom_push_open` is the one call that needs no core. The iPhone's notification service extension uses it to open a notification that came [through the push relay](notifications.md#the-push-relay).
 - The app calls `calx_init` once, which starts the Calx runtime (`calx build --staticlib` makes it and the header). `loom_core_start` then starts the core's own thread, which runs std.net's event loop. The config holds the data folder and the server's address. It gives back the core: Calx has no global variables, so what the core keeps lives in a box the app holds and passes to the other two calls.
 - The app passes JSON to `loom_core_send`, and the core answers through `on_event` on its own thread. The app hands each event to its UI thread: a GPUI entity update on desktop, the main actor on iPhone.
 - What happens to the app (sleep, going to the background on iPhone, a new network) comes in as messages too, such as `{"t":"app.background"}`.
@@ -160,7 +160,7 @@ loom/
   core/       Calx: connection, login, sync, cache, built with the server as a static library
   desktop/    Rust: the GPUI app for Windows and macOS
   ios/        Swift: the iPhone app, its widgets, push extension and the Xcode project
-  push/       Calx: the opt-in push relay
+  push/       Calx: the push relay
   shop/       Calx: the component shop's server, on loom.rip
   stats/      Calx: loom.rip's download counts and opt-in usage counts
   site/       the website, loom.rip, and the user guides

@@ -32,7 +32,7 @@ Turn the switch off to stop other devices reaching it again.
 While the loom app is open, it shows notifications as they come. Notifications while it's closed aren't in the app yet. For those, the instance needs Apple's push service, and Apple takes only pushes signed with the key of the account that built the app. So an instance does one of these:
 
 - **It has that key itself.** `loom push key AuthKey_….p8 KEY_ID TEAM_ID BUNDLE_ID` sets it up, if you build the app with your own Apple account.
-- **It uses a push relay.** On **Add a device**, under **Notifications on iPhone**, the owner gives the relay's address beside **Push relay** and chooses **Use**. **Stop** turns it off. Phones that connect after that use it. The relay never reads a notification:
+- **It uses a push relay**, loom's own at push.loom.rip unless the owner chose otherwise. On **Add a device**, under **Notifications on iPhone**, **Stop** beside **Push relay** turns it off, and the owner can give another relay's address and choose **Use**. Phones that connect after that use it. The relay never reads a notification:
   - Each phone seals its push token for the relay, so your instance never has it.
   - Your instance seals each notification for the phone it goes to, so the relay and Apple see only that something is new.
   - Your instance signs every request, and the relay takes only so many an hour from each instance.

@@ -21,6 +21,12 @@ pub const INSTANCE: str = "X-Loom-Instance"
 pub const TIME: str = "X-Loom-Time"
 pub const SIGNATURE: str = "X-Loom-Signature"
 
+// Loom's own relay (push/README.md, "Running it"), and its X25519 key: what an
+// instance pushes through when its owner hasn't set a relay or turned it off, and
+// has no APNs key of its own.
+pub const LOOM_URL: str = "https://push.loom.rip"
+pub const LOOM_KEY: str = "zIUVncQV5v1Wvy5FK7Cx/viYmU/nVqHtpDBhzIV7KwA="
+
 // How far a request's time may be from the relay's clock.
 pub const SKEW_MS: i64 = 300000
 

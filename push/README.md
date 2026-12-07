@@ -1,6 +1,6 @@
 # push
 
-Calx: `loom-push`, the opt-in push relay, for instances that can't send to Apple themselves. It sends only notifications, sealed for the phone they go to, and keeps nothing but a rate-limit counter per instance key, in memory. See [docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay-opt-in), and [the protocol's Push section](../protocol/protocol.md#through-the-push-relay) for what goes over the wire.
+Calx: `loom-push`, the push relay every instance sends through by default, since no instance has an APNs key of its own. It sends only notifications, sealed for the phone they go to, and keeps nothing but a rate-limit counter per instance key, in memory. See [docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay), and [the protocol's Push section](../protocol/protocol.md#through-the-push-relay) for what goes over the wire.
 
 ```
 loom-push key AuthKey_ABC123.p8 --key-id ABC123 --team TEAM123456 --topic no.aaenz.loom [--data DIR]
@@ -24,7 +24,7 @@ It answers two requests:
 
 ## Running it
 
-Loom's own relay runs at `push.loom.rip`, on a VPS of its own with Caddy in front ([docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay-opt-in)). [`deploy/`](deploy/) has its systemd unit and Caddy block. To set it up on a Debian or Ubuntu server with Caddy:
+Loom's own relay runs at `push.loom.rip`, on a VPS with Caddy in front ([docs/notifications.md: The push relay](../docs/notifications.md#the-push-relay)). [`deploy/`](deploy/) has its systemd unit and Caddy block. To set it up on a Debian or Ubuntu server with Caddy:
 
 1. **DNS.** An A record, and AAAA where the server has IPv6, for `push.loom.rip` to the server.
 2. **Its own APNs key.** On developer.apple.com: Keys, a new key with Apple Push Notifications service, *Sandbox & Production*, *Team Scoped*. Keep it apart from any instance's, so either can be revoked alone. Note its key id and the team id.
@@ -44,7 +44,7 @@ Loom's own relay runs at `push.loom.rip`, on a VPS of its own with Caddy in fron
    Then delete the `.p8` file from wherever it was copied to.
 5. **The service.** `sudo cp deploy/loom-push.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now loom-push`. It makes `/var/lib/loom-push/seal.key` on its first start.
 6. **Caddy.** Add [`deploy/Caddyfile`](deploy/Caddyfile)'s block to `/etc/caddy/Caddyfile` and `sudo systemctl reload caddy`. Caddy gets the certificate.
-7. **Check.** `curl https://push.loom.rip/v1/key` answers `{"key": "…"}`. An instance with no APNs key of its own then turns it on with `instance.relay` and `https://push.loom.rip`.
+7. **Check.** `curl https://push.loom.rip/v1/key` answers `{"key": "…"}`. An instance with no APNs key of its own uses it with nothing to set up. If the relay's `seal.key` ever changes, `LOOM_KEY` in `shared/pushrelay.calx` changes in the next release.
 8. **Back up `seal.key`.** Phones seal their tokens with its public key, so a phone registered with it stops getting push if it changes. Keep a copy of `/var/lib/loom-push/seal.key` somewhere safe.
 
 To update it, put the newer release's `loom-push-linux` in `/opt/loom-push` and `sudo systemctl restart loom-push`.
