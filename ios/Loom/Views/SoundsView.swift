@@ -36,11 +36,10 @@ struct SoundsView: View {
                         Button {
                             session.send(["t": "sound.try", "cue": JSON(cue)])
                         } label: {
-                            Image(systemName: "play")
-                                .font(.system(size: 12, weight: .medium))
+                            Image(systemName: "play.circle")
+                                .font(.system(size: 22))
                                 .foregroundStyle(P.ink2)
                                 .frame(width: 30, height: 30)
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(P.line))
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Play \(label)")
@@ -65,8 +64,6 @@ struct SoundsView: View {
             }
         }
         .tint(P.ink)
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Sounds")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: prefs) { _, now in

@@ -218,7 +218,7 @@ struct ShopPackageSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(P.side)
+            .background(P.grouped)
             .navigationTitle(open?.short ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

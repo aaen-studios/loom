@@ -54,8 +54,6 @@ struct VoiceView: View {
             }
         }
         .tint(P.ink)
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .safeAreaInset(edge: .top, spacing: 0) {
             Picker("Voice", selection: $tab) {
                 Text("Dictation").tag("dictation")
@@ -65,7 +63,7 @@ struct VoiceView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, Tokens.PhoneSpace.gutter)
             .padding(.vertical, Tokens.Space.s)
-            .background(P.side)
+            .background(P.grouped)
         }
         .navigationTitle("Voice")
         .navigationBarTitleDisplayMode(.inline)
@@ -134,11 +132,10 @@ struct VoiceView: View {
                     Button {
                         session.send(session.model.voicePreview(engine: s.speechEngine, voice: s.voice, name: current?.name ?? s.voiceName))
                     } label: {
-                        Image(systemName: "play")
-                            .font(.system(size: 12, weight: .medium))
+                        Image(systemName: "play.circle")
+                            .font(.system(size: 22))
                             .foregroundStyle(P.ink2)
                             .frame(width: 30, height: 30)
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(P.line))
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Play \(current?.name ?? "the voice")")

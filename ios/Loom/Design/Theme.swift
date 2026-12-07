@@ -22,6 +22,8 @@ enum P {
     typealias D = Tokens.ColorDark
     static let bg = Color.loom(L.bg, D.bg)
     static let side = Color.loom(L.side, D.side)
+    /// The system's grouped background, under Settings' pages and forms (LOO-554).
+    static let grouped = Color(uiColor: .systemGroupedBackground)
     static let raised = Color.loom(L.raised, D.raised)
     static let raised2 = Color.loom(L.raised2, D.raised2)
     static let hover = Color.loom(L.hover, D.hover)

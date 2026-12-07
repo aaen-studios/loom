@@ -213,8 +213,6 @@ struct AppsSettingsView: View {
                 Text("No apps yet").font(Fonts.body).foregroundStyle(P.ink3)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Apps")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(removing.map { "Remove \($0.mark.name)?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { app in

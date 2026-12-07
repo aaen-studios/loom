@@ -412,10 +412,10 @@ struct LiveViewPage: View {
             if let e = entry {
                 page(e)
             } else {
-                P.side
+                P.grouped
             }
         }
-        .background(P.side)
+        .background(P.grouped)
         .navigationTitle(entry?.title ?? "Live view")
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -43,7 +43,7 @@ struct SpoolsView: View {
             case .installed: installed
             }
         }
-        .background(P.side)
+        .background(P.grouped)
         .safeAreaInset(edge: .top, spacing: 0) {
             Picker("Spools", selection: $tab) {
                 Text("Find").tag(SpoolsTab.find)
@@ -53,7 +53,7 @@ struct SpoolsView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, Tokens.PhoneSpace.gutter)
             .padding(.vertical, Tokens.Space.s)
-            .background(P.side)
+            .background(P.grouped)
         }
         .navigationTitle("Spools")
         .navigationBarTitleDisplayMode(.inline)
@@ -232,26 +232,8 @@ struct SpoolsSearch: View {
     @Binding var text: String
 
     var body: some View {
-        HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
-            TextField(prompt, text: $text)
-                .font(Fonts.ui(Tokens.PhoneSize.small))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(P.ink3)
-                }
-                .accessibilityLabel("Clear")
-            }
-        }
-        .padding(.horizontal, Tokens.Space.m)
-        .frame(height: 40)
-        .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).strokeBorder(P.line, lineWidth: 1))
+        SystemSearchField(prompt: prompt, text: $text)
+            .frame(height: 36)
     }
 }
 
@@ -703,7 +685,7 @@ private struct InstalledDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(P.side)
+        .background(P.grouped)
         .navigationTitle(row?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -752,8 +734,6 @@ struct ServerForm: View {
                 Text("Needs a name, and a command or an address").font(Fonts.small).foregroundStyle(P.bad)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle(server == nil ? "Add by hand" : "Edit \(server?.name ?? "")")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
