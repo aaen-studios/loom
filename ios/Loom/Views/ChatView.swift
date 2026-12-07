@@ -1354,8 +1354,15 @@ struct Reply: View {
         let _ = FrameMeter.row()
         #endif
         let model = session.model
+        let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden)
+        // A reply that's only the line saying its turn went on in the background is
+        // loom's words across the chat, with no name or thread of the agent's.
+        let onlyHanded = !laid.isEmpty && laid.allSatisfy { part in
+            if case .block(let i) = part { return message.blocks[i].kind == "notice" && message.blocks[i].worker != nil }
+            return false
+        }
         VStack(alignment: .leading, spacing: Tokens.Space.s + 2) {
-            if pin == nil {
+            if pin == nil && !onlyHanded {
                 HStack(spacing: Tokens.Space.s) {
                     Group {
                         if message.live {
@@ -1376,7 +1383,6 @@ struct Reply: View {
                     Text(message.live ? "now" : When.time(message.at)).font(Fonts.caption).foregroundStyle(P.ink3)
                 }
             }
-            let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden)
             ForEach(Array(laid.enumerated()), id: \.offset) { _, part in
                 self.part(part, onTheWay: false)
             }
@@ -1647,6 +1653,13 @@ struct Reply: View {
             WeftInChat(message: message.id, view: b.view, tint: P.thread(agent?.color ?? ""))
         case "app":
             if let c = b.app { AppChipView(chip: c, tint: P.thread(session.model.agent(c.agent)?.color ?? agent?.color ?? "")) }
+        case "notice" where b.worker != nil && pin == nil:
+            // The line of a lead's turn handed on to a worker, across the chat.
+            if let agent {
+                HandedLine(worker: b.worker ?? "", agent: agent)
+            } else {
+                Text(b.text).font(Fonts.caption).foregroundStyle(P.ink3)
+            }
         case "notice" where !b.text.isEmpty:
             // One line from loom, not the agent's own words: small and quiet.
             Text(b.text).font(Fonts.caption).foregroundStyle(P.ink3)

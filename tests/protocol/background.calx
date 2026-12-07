@@ -160,6 +160,16 @@ fn moved_on(m: Json) -> bool {
     return false
 }
 
+// The worker a reply's line about the background names, or "".
+fn moved_to(m: Json) -> String {
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("notice")) { return str_at(b, "worker") ?? String() }
+        }
+    }
+    return String()
+}
+
 // The first approval.needed since `mark` for one of a worker's calls.
 fn worker_ask(app: mut Session, mark: usize) -> Json ! Error {
     var n = mark
@@ -276,9 +286,10 @@ fn run(i: Instance) ! Error {
     mark = app.frames.len()
     _ = try send(mut app, chat.copy(), "m_10", String("/nap 8000\nthe long way round"))
     let moved = try reply_in(mut app, mark, chat.copy())
-    try check(moved_on(moved.copy()) and str_at(moved, "status") == some(String("done")), "a lead's long turn ends with a line saying it goes on in the background")
+    try check(moved_on(moved.copy()) and str_at(moved.copy(), "status") == some(String("done")), "a lead's long turn ends with a line saying it goes on in the background")
     let carried = try wait_worker(mut app, mark, String(), "running")
-    try check(str_at(carried, "job") == some(String("/nap 8000")), "and goes on in a worker, with what it was asked")
+    try check(str_at(carried.copy(), "job") == some(String("/nap 8000")), "and goes on in a worker, with what it was asked")
+    try check(moved_to(moved) == (str_at(carried, "id") ?? String("none")), "and the line names that worker, for the apps to link to")
     let free = try send(mut app, chat.copy(), "m_11", String("meanwhile"))
     try check(str_at(free, "run") != none, "the lead's chat is free at once")
     let back = try reply_saying(mut app, mark, chat.copy(), "the long way round")

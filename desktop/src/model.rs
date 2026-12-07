@@ -2364,6 +2364,8 @@ pub struct Block {
     /// Someone else's ask from a chat app, a `loom` message's `chat` block
     /// (`model/chat.rs`).
     pub chat: Option<std::sync::Arc<chat::ChatLine>>,
+    /// A notice's worker: the one a lead's turn was handed on to, which its line links to.
+    pub worker: Option<String>,
 }
 
 /// What a view's script copied from a press on this device (protocol.md, "Views",
@@ -2423,6 +2425,7 @@ impl Block {
             invalid: None,
             app: None,
             chat: None,
+            worker: None,
         }
     }
 
@@ -2474,6 +2477,11 @@ impl Block {
                 None
             },
             chat: (kind == "chat").then(|| std::sync::Arc::new(chat::ChatLine::of(b))),
+            worker: b
+                .get("worker")
+                .and_then(Value::as_str)
+                .filter(|w| !w.is_empty())
+                .map(str::to_string),
             kind,
         }
     }
@@ -7284,6 +7292,38 @@ impl Worker {
     }
 }
 
+/// How the worker a handed-on turn's line names stands (docs/agents.md, "The lead and
+/// its workers"): what the line says after "Carried on in the background".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// Not among the workers this app has heard of, as one that ended over a day ago.
+    Unknown,
+    /// Running or waiting on its lead: the line has Peek.
+    Working,
+    /// Ended `done`, `failed` or `stopped`, and how long it ran, in ms.
+    Ended(String, i64),
+}
+
+impl Handed {
+    /// How `id` stands among `workers`.
+    pub fn of(workers: &[Worker], id: &str) -> Handed {
+        match workers.iter().find(|w| w.id == id) {
+            None => Handed::Unknown,
+            Some(w) if w.open() => Handed::Working,
+            Some(w) => Handed::Ended(w.state.clone(), w.ms),
+        }
+    }
+}
+
+/// Whether a reply is nothing but lines saying its turn went on in the background:
+/// loom's words, not the agent's, which the chat draws across the column with no
+/// thread or name of the agent's beside them.
+pub fn only_handed(m: &Message, parts: &[Part]) -> bool {
+    !parts.is_empty()
+        && parts.iter().all(|p| {
+            matches!(p, Part::Block(i) if m.blocks[*i].kind == "notice" && m.blocks[*i].worker.is_some())
+        })
+}
 /// An agent's workers' limits, as `worker.list` says: how many at once, and the
 /// day's tokens used and allowed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -10082,6 +10122,10 @@ impl Model {
         // A subagent's words, which go inside the call that started it.
         if let Some(parent) = f.get("parent").and_then(Value::as_str) {
             b.parent = Some(parent.to_string());
+        }
+        // A handed-on turn's line, and the worker it went to.
+        if let Some(worker) = f.get("worker").and_then(Value::as_str) {
+            b.worker = Some(worker.to_string());
         }
         if pos <= b.text.len() {
             b.text.truncate(pos);

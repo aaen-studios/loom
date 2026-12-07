@@ -43,13 +43,67 @@ struct WorkersLine: View {
     }
 }
 
+/// The line of a lead's turn handed on to a worker (docs/agents.md, "The lead and its
+/// workers"): loom's words, not the agent's, across the chat as the desktop draws it,
+/// with Peek while the worker is at work, which opens the sheet on its steps, and how
+/// it ended once it has.
+struct HandedLine: View {
+    @Environment(Session.self) private var session
+    let worker: String
+    let agent: Agent
+    @State private var open = false
+
+    var body: some View {
+        let w = session.model.workers.all.first { $0.id == worker }
+        HStack(spacing: Tokens.Space.m) {
+            Rectangle().fill(P.line).frame(height: 1)
+            HStack(spacing: Tokens.Space.xs + 2) {
+                Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold))
+                Text("Carried on in the background")
+                if let w, w.open {
+                    Text("·")
+                    Button("Peek") { open = true }
+                        .buttonStyle(.plain)
+                        .fontWeight(.medium)
+                        .foregroundStyle(P.thread(agent.color))
+                        .accessibilityIdentifier("handed-peek")
+                } else if let w {
+                    Text("·")
+                    Text(Self.ended(w))
+                }
+            }
+            .font(Fonts.caption)
+            .foregroundStyle(P.ink3)
+            .lineLimit(1)
+            .fixedSize()
+            Rectangle().fill(P.line).frame(height: 1)
+        }
+        .frame(minHeight: 22)
+        .sheet(isPresented: $open) {
+            WorkersSheet(agent: agent, peek: worker)
+        }
+    }
+
+    /// How a worker that's no longer at work ended, and how long it ran.
+    static func ended(_ w: Worker) -> String {
+        let ran = w.when()
+        switch w.state {
+        case "done": return "done, took \(ran)"
+        case "failed": return "failed after \(ran)"
+        default: return "stopped after \(ran)"
+        }
+    }
+}
+
 /// A lead's workers: one row each, its job and how long it's run. A tap peeks at its
 /// steps, or shows its computer for one on the computer; a swipe stops it, and Stop
-/// Everything stops them all.
+/// Everything stops them all. Opened from a handed-on turn's line, it starts on that
+/// worker (`peek`).
 struct WorkersSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     let agent: Agent
+    var peek: String? = nil
     @State private var path: [String] = []
     @State private var computer = false
 
@@ -111,6 +165,16 @@ struct WorkersSheet: View {
             if empty { dismiss() }
         }
         .onAppear {
+            if let peek, let w = workers.first(where: { $0.id == peek }) {
+                if w.place == "computer" {
+                    computer = true
+                } else {
+                    model.peekWorker(w.id)
+                    session.flush()
+                    path = [w.id]
+                }
+                return
+            }
             let args = ProcessInfo.processInfo.arguments
             if let i = args.firstIndex(of: "-workers"), i + 1 < args.count, args[i + 1] == "peek", let first = workers.first {
                 model.peekWorker(first.id)
