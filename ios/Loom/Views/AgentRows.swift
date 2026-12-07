@@ -65,6 +65,7 @@ struct LineText: View {
         case .waiting: return Text(line.text).foregroundStyle(P.ink)
         case .working: return Text(line.text).foregroundStyle(tint)
         case .failed: return Text(line.text).foregroundStyle(P.bad)
+        case .draft: return Text("\(Image(systemName: "pencil")) \(Text(line.text))").foregroundStyle(P.ink2)
         case .said, .about:
             let ink = unread ? P.ink2 : P.ink3
             if let by = line.by {
