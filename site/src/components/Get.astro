@@ -348,12 +348,20 @@ const others = [
 	:global(html[data-device='ios']) .star {
 		display: none;
 	}
+	/* On a phone: the buttons one above the other across the whole column, and the lines under
+	   them in its middle. */
 	@media (max-width: 480px) {
+		.get {
+			justify-items: center;
+		}
 		.buttons {
 			flex-direction: column;
 			align-items: stretch;
 			width: 100%;
-			max-width: 340px;
+		}
+		.meta,
+		.ios-note {
+			text-align: center;
 		}
 		.main {
 			flex: 1;
