@@ -9,11 +9,14 @@ module tests.fake_telegram.main
 //     sendMessage            a message as the bot: 100, 101, …
 //     editMessageText        that message changed
 //     setMyCommands, deleteMyCommands, answerCallbackQuery   taken
+//     getFile                where a file is: voice/ID.oga, served at /file/botTOKEN/ as what /test/file set
+//     sendVoice              a voice note as the bot, a form, kept as its fields and whether its file is Ogg
 //
 // It listens on 127.0.0.1 and prints `fake telegram: http://127.0.0.1:PORT` once it
 // does. For tests:
 //
 //     POST /test/update     adds the update in the body, numbered, for getUpdates
+//     POST /test/file       sets what every file the bot fetches is
 //     GET /test/calls       every call of the Bot API but getUpdates so far, {method, body}
 //
 //     calx tests/fake_telegram/main.calx
@@ -32,6 +35,7 @@ struct Waiting {
 
 struct Fake {
     calls: List<Json>
+    file: List<u8>    // what every file is, as /test/file set it
     updates: List<Json>
     next_update: i64
     next_message: i64
@@ -100,6 +104,21 @@ impl Fake {
             self.waiting.push(Waiting { req: req.copy(), offset: offset, until: now_ms() + 1000 })
             return
         }
+        // A voice note comes as a form: what it says, and whether its file is Ogg.
+        if method == "sendVoice" {
+            let raw = ascii_of(req.body.copy())
+            let fields = object([("chat_id", Json.Str(form_field(raw.copy(), "chat_id"))), ("caption", Json.Str(form_field(raw.copy(), "caption"))), ("reply_parameters", Json.Str(form_field(raw.copy(), "reply_parameters"))), ("ogg", Json.Bool(raw.contains("OggS")))])
+            self.calls.push(object([("method", Json.Str(method.copy())), ("body", fields)]))
+            self.next_message += 1
+            server.respond(req, answer(object([("message_id", Json.Int(self.next_message))])))
+            return
+        }
+        if method == "getFile" {
+            let id = (body.get(String("file_id")) ?? Json.Null).as_str() ?? String()
+            self.calls.push(object([("method", Json.Str(method.copy())), ("body", body.copy())]))
+            server.respond(req, answer(object([("file_id", Json.Str(id.copy())), ("file_path", Json.Str("voice/{id}.oga"))])))
+            return
+        }
         self.calls.push(object([("method", Json.Str(method.copy())), ("body", body.copy())]))
         if method == "sendMessage" {
             self.next_message += 1
@@ -132,7 +151,7 @@ fn main() ! Error {
     var server = try Server.listen(0)
     server.log = false
     let base = server.url().trim_suffix("/").copy()
-    var fake = Fake { calls: List<Json>(), updates: List<Json>(), next_update: 0, next_message: 99, waiting: List<Waiting>() }
+    var fake = Fake { calls: List<Json>(), file: List<u8>(), updates: List<Json>(), next_update: 0, next_message: 99, waiting: List<Waiting>() }
     println("fake telegram: {base}")
     io.flush()
     loop {
@@ -153,6 +172,11 @@ fn main() ! Error {
                     }
                     fake.updates.push(Json.Object(m))
                     server.respond(req, json(200, object([("update_id", Json.Int(fake.next_update))])))
+                } else if req.path == "/test/file" {
+                    fake.file = req.body.copy()
+                    server.respond(req, json(200, object(List<(str, Json)>())))
+                } else if req.path.starts_with("/file/bot{TOKEN}/") {
+                    server.respond(req, Response.new(200, String("audio/ogg"), fake.file.copy()))
                 } else if req.path.starts_with("/bot") {
                     fake.api(mut server, req)
                 } else {
@@ -163,4 +187,20 @@ fn main() ! Error {
         }
         fake.flush(mut server)
     }
+}
+
+// A form field's value in a multipart body, or "".
+fn form_field(raw: String, name: str) -> String {
+    let head = "name=\"{name}\"\r\n\r\n"
+    let k = raw.find(head.copy()) else return String()
+    let rest = raw[k + head.len()..].copy()
+    let end = rest.find("\r\n") ?? rest.len()
+    return rest[..end].copy()
+}
+
+// Bytes as text, each that isn't ASCII as `?`: enough to read a form's fields beside a file.
+fn ascii_of(b: List<u8>) -> String {
+    var clean = List<u8>()
+    for x in b { clean.push(if x < 128 { x } else { 63 }) }
+    return String.from_utf8(clean) ?? String()
 }
