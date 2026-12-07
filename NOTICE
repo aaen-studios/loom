@@ -8,6 +8,7 @@ material. They belong to Aaen Studios (Elliot Aaen), all rights reserved:
 
 - the name "loom", and the logo (the knot and the wordmark) in any form
 - design/logo/
+- design/readme/, the README's pictures of the app
 - site/public/'s favicons and link preview, site/og.html, and the text of
   loom.rip's home and download pages (site/LICENSE.md)
 - media/, and everything on the repository's media branch

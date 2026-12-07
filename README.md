@@ -9,6 +9,11 @@ loom is an app for your own AI agents. Ask them for something and they make the 
 
 [Download for Windows](https://loom.rip/download/loom-setup.exe) · [Download for Mac](https://loom.rip/download/loom-mac.dmg) · [Download for Linux](https://loom.rip/download/loom-linux-x86_64.AppImage) · [Put it on a server](#on-a-linux-server) · [loom.rip](https://loom.rip)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/readme/app-dark.png">
+  <img alt="loom's desktop app: an agent answers a question about 5 km times with a live chart" src="design/readme/app-light.png">
+</picture>
+
 ## What it does
 
 - **Views in the chat.** Agents answer with charts, tables, forms, dashboards, checklists and small tools, drawn natively in the chat on the desktop and the iPhone, in light and dark. A view can run its own logic, such as a calculator or a game, walled off from everything else. Views are written in [Weft](docs/weft-spec.md), loom's own UI language.
