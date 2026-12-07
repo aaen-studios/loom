@@ -15,7 +15,8 @@
 ## An agent's files
 
 - **Beside the chat.** Files in an agent's settings opens its files in the panel beside the chat, as one tree: its folder, the shared folder (for an agent that isn't secluded) and the files sent and received in its chats. Each section and folder opens in place, listed as it opens (`agent.folder`, and `files.recent` with `agent` for the chats'). Hidden files and folders are left out, and a folder shows its first 2,000 things.
-- **A file** opens with a click: a picture in the viewer, anything else in its own program. On hover, Attach puts it on the next message and Save saves it where the person picks. Each is kept as the person's first (`agent.file`), as a file a reply names is.
+- **A file** opens with a click in the tree's place, as its preview, with ‹ Files back. On hover in the tree, Attach puts it on the next message and Save saves it where the person picks. Each is kept as the person's first (`agent.file`), as a file a reply names is.
+- <a id="previews"></a>**Previews.** A file from the tree, a file chip in the chat or a file a reply names opens beside the chat where loom draws its kind: Markdown, text and code (with the chat's highlighting), CSV and TSV as a table (its first 500 rows), and pictures. Anything else opens in its own program, as before; a PDF too, for now. Its bar has Attach, Save as…, Show in folder (where the instance runs on this computer, by the path `agent.file` gives) and Open, in its program. A file over 2 MB shows its bar alone.
 - **Only those two folders.** Nothing outside the agent's folder and the shared one lists or opens, by `..` or by a link, and a link to another computer is never looked at.
 
 ## Links and sources

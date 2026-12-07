@@ -4574,7 +4574,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::EditAgent => self.edit_agent(cx),
             Screen::Activity => self.activity_page(cx),
             Screen::Memory => self.memory_page(cx),
-            Screen::Files => self.files_panel(cx),
+            Screen::Files => self.files_panel(width, cx),
             Screen::Room => self.room_panel(window, cx),
             Screen::Tables => self.tables_panel(cx),
             Screen::T3Start => self.t3_start_panel(cx),
@@ -24624,11 +24624,7 @@ fn person(
         }
         // A file it mentions opens as one a reply names does.
         None if url.starts_with("loom:file/") => {
-            let _ = opener.update(cx, |loom, _| {
-                if let Some(frame) = loom.model.open_file_mention(url) {
-                    loom.send(frame);
-                }
-            });
+            let _ = opener.update(cx, |loom, cx| loom.open_file_link(url, cx));
         }
         // An agent it mentions opens its chat (LOO-301).
         None if url.starts_with("loom:agent/") => {
@@ -24911,7 +24907,7 @@ fn file_view(
             .into_any_element();
     }
     let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        let _ = this.update(cx, |loom, cx| loom.open_file(&file, cx));
+        let _ = this.update(cx, |loom, cx| loom.open_chat_file(&file, cx));
     };
     div()
         .id(id)
@@ -30091,11 +30087,7 @@ impl ReplyDraw<'_> {
                 with_links(v.selectable(true).on_link_click(
                     move |url: &SharedString, _: &ClickEvent, _: &mut Window, cx: &mut App| {
                         if url.starts_with("loom:file/") {
-                            let _ = opener.update(cx, |loom, _| {
-                                if let Some(frame) = loom.model.open_file_mention(url) {
-                                    loom.send(frame);
-                                }
-                            });
+                            let _ = opener.update(cx, |loom, cx| loom.open_file_link(url, cx));
                         } else if let Some(agent) = url.strip_prefix("loom:agent/") {
                             // An agent it mentions opens its chat (LOO-301).
                             let agent = agent.to_string();
@@ -31604,7 +31596,9 @@ fn reply(
                             .child(mention.kind()),
                     )
                     .on_click(move |_, _, cx| {
-                        let _ = this.update(cx, |loom, _| loom.open_mention(&opened));
+                        let _ = this.update(cx, |loom, cx| {
+                            loom.open_named(&opened.agent, &opened.path, &opened.name, cx)
+                        });
                     }),
             );
         }
