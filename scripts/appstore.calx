@@ -11,18 +11,22 @@ module scripts.appstore
 //         when there's no good one and installed, and DIR/ExportOptions.plist, which
 //         uploads the build (TestFlight's internal testers only, with --internal);
 //         DIR/team holds the team's ID
-//     calx scripts/appstore.calx wait <VERSION> <BUILD> [--notes TEXT]
-//         CI: waits until App Store Connect has processed that build, then gives it to
-//         every internal TestFlight group that doesn't get every build by itself, with
-//         TEXT as What to Test
-//     calx scripts/appstore.calx submit [VERSION [BUILD]]
-//         CI: sends the newest release, or VERSION (its build BUILD, or its newest),
+//     calx scripts/appstore.calx wait <VERSION> <BUILD> [--release X.Y.Z] [--notes TEXT]
+//         CI: waits until App Store Connect has processed build BUILD of the app's
+//         version VERSION (0.7, see `minor`), then gives it to every internal TestFlight
+//         group that doesn't get every build by itself, with release X.Y.Z's notes, or
+//         TEXT, as What to Test
+//     calx scripts/appstore.calx submit [RELEASE [BUILD]]
+//         CI: sends the newest release, or RELEASE (its build BUILD, or its newest),
 //         to App Review, one at a time
-//     calx scripts/appstore.calx beta [VERSION BUILD] [--notes TEXT]
-//         CI: TestFlight's public group, Friends, with its link on, its test
-//         information, and that build, or the newest, sent to Beta App Review
+//     calx scripts/appstore.calx beta [VERSION BUILD] [--release X.Y.Z] [--notes TEXT]
+//         CI: that build, or the newest, to TestFlight's public group (Public
+//         Testflight) and Friends, with the test information, What to Test from the
+//         release's notes, and sent to Beta App Review
 //     calx scripts/appstore.calx status
-//         what's on the App Store, in review, the newest builds, and Friends' link
+//         what's on the App Store, the newest builds and how outside testing stands,
+//         every TestFlight group with its link, and whether Beta App Review has a
+//         contact, a demo account and a demo server that answers
 //     calx scripts/appstore.calx key <FILE>
 //         CI: APPLE_API_KEY written to FILE (mode 600) as a .p8 in PEM's own lines,
 //         which xcodebuild and notarytool take, however the secret's lines were kept
@@ -744,7 +748,9 @@ fn submission_of(api: mut Api, app: String, v: Version) -> String? ! Error {
 }
 
 fn submit(given: String?, number: String) ! Error {
-    let target = if let v = given { v.copy() } else { try newest_tag() }
+    // The release, as 0.7.4, and the app's version it's a build of, as 0.7 (`minor`).
+    let release = if let v = given { v.copy() } else { try newest_tag() }
+    let target = minor(release.copy())
     var api = try Api.from_env()
     let app = try app_id(mut api)
     let b = match find_release_build(mut api, app.copy(), target.copy(), number) {
@@ -803,7 +809,7 @@ fn submit(given: String?, number: String) ! Error {
     }
     _ = try api.must("PATCH", "/v1/appStoreVersions/{version}/relationships/build", some(one("builds", id_of(b.copy()))))
     println("version {target} has build {attr(b, "version")}")
-    try words(mut api, version.copy(), target.copy(), first)
+    try words(mut api, version.copy(), release.copy(), first)
 
     // The submission: the one being put together, or a new one, with this version in it.
     let drafts = try api.all("/v1/reviewSubmissions?filter[app]={app}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW&limit=5")
@@ -928,10 +934,31 @@ fn unmark(line: String) -> String {
 
 // MARK: TestFlight's public link
 
-/// The public group's name, and how many people its link takes.
+/// The public group, whose link loom.rip gives (site/src/lib/site.mjs, TESTFLIGHT). It's
+/// made by hand in App Store Connect, and every tag's build goes to it.
+const PUBLIC: str = "Public Testflight"
+/// The first public group, which gets each build too for as long as it's there.
 const FRIENDS: str = "Friends"
-const FRIENDS_LIMIT: i64 = 100
 const PRIVACY_URL: str = "https://github.com/aaen-studios/loom/blob/main/site/docs/privacy.md"
+
+/// The iPhone app's version for loom `version`: its major and minor, as 0.7 for 0.7.4.
+/// TestFlight reviews a version's first build for outside testers, and lets the later
+/// ones through, so a version per minor release means a review per minor release.
+pub fn minor(version: String) -> String {
+    let parts = version.split(".")
+    if parts.len() < 2 { return version.copy() }
+    return "{parts[0]}.{parts[1]}"
+}
+
+/// What to Test for loom `release`'s build: its notes as plain text, or `fallback` when
+/// there's no release or it has no notes.
+fn release_text(release: String, fallback: String) -> String ! Error {
+    if release.len() == 0 { return fallback.copy() }
+    let notes = plain_notes(try text_if_there("release-notes/{release}.md"))
+    if notes.len() > 0 { return "loom {release}\n\n{notes}" }
+    if fallback.len() > 0 { return "loom {release}: {fallback}" }
+    return "loom {release}"
+}
 
 /// What Beta App Review needs that only Elliot has, from LOOM_BETA_REVIEW.
 struct Review {
@@ -969,6 +996,15 @@ fn review_notes(r: Review) -> String {
     return "loom needs a loom instance to sign in to, which people run themselves. This one is for review.\n\nTo sign in: open the app, choose Sign in with a password, and enter\nServer: {r.demo_server}\nUsername: {r.demo_user}\nPassword: the one in the demo account's password field.\n\nThen open an agent from the list and write to it."
 }
 
+/// The demo server's address in the reviewer's note, or "".
+fn server_in(notes: String) -> String {
+    for line in notes.split("\n") {
+        let t = line.trim()
+        if t.starts_with("Server:") { return t[7..t.len()].trim() }
+    }
+    return String()
+}
+
 /// The text of `file` in ios/store/, trimmed, or "" when there's no such file.
 fn store_text(file: str) -> String ! Error {
     return (try text_if_there("{STORE}/{file}")).trim()
@@ -979,6 +1015,35 @@ fn store_text(file: str) -> String ! Error {
 fn text_if_there(path: String) -> String ! Error {
     if not fs.exists(path.copy()) { return String() }
     return (try fs.read_text(path)) ?? String()
+}
+
+/// The build put in a TestFlight group.
+fn add_to_group(api: mut Api, group: String, build: String) -> Reply ! Error {
+    return try api.call("POST", "/v1/betaGroups/{group}/relationships/builds", some(Obj.new().j("data", Json.Array([Obj.new().s("type", String("builds")).s("id", build).done()])).done()))
+}
+
+/// The number of another build of version `train` that's waiting for Beta App Review or
+/// in it, or none.
+fn build_in_review(api: mut Api, app: String, train: String, besides: String) -> String? ! Error {
+    let builds = items(try api.get("/v1/builds?filter[app]={app}&filter[preReleaseVersion.version]={train}&sort=-uploadedDate&limit=20"))
+    for b in builds {
+        let id = id_of(b.copy())
+        if id == besides { continue }
+        let r = try api.call("GET", "/v1/builds/{id}/betaAppReviewSubmission", none)
+        if not r.ok() { continue }
+        let state = attr(at(r.json, "data"), "betaReviewState")
+        if state == "WAITING_FOR_REVIEW" or state == "IN_REVIEW" { return some(attr(b, "version")) }
+    }
+    return none
+}
+
+/// The version a build belongs to (its train, as 0.7), from a build read with
+/// `include=preReleaseVersion`.
+fn train_of(j: Json) -> String {
+    return match at(j, "included") {
+        Json.Array(list) => if list.len() > 0 { attr(list[0].copy(), "version") } else { String() },
+        _ => String(),
+    }
 }
 
 fn beta(version: String, number: String, notes: String) ! Error {
@@ -1007,52 +1072,57 @@ fn beta(version: String, number: String, notes: String) ! Error {
     _ = try api.must("PATCH", "/v1/betaAppReviewDetails/{detail}", some(change("betaAppReviewDetails", detail, reviewing)))
     println("the test information and Beta App Review's details are set")
 
-    // The public group, with its link on.
+    // The public group, with its link on, and Friends while it's there.
     var group = Json.Null
+    var friends = Json.Null
     for g in try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=false&limit=200") {
-        if attr(g.copy(), "name") == FRIENDS { group = g.copy() }
+        let name = attr(g.copy(), "name")
+        if name == PUBLIC { group = g.copy() }
+        if name == FRIENDS { friends = g.copy() }
     }
-    let linked = Obj.new().b("publicLinkEnabled", true).b("publicLinkLimitEnabled", true).i("publicLinkLimit", FRIENDS_LIMIT).b("feedbackEnabled", true).done()
-    if group == Json.Null {
-        group = at(try api.must("POST", String("/v1/betaGroups"), some(body("betaGroups", merge(Obj.new().s("name", String(FRIENDS)).done(), linked), Obj.new().j("app", one("apps", app.copy())).done()))), "data")
-        println("made the group {FRIENDS}, its public link taking {FRIENDS_LIMIT} people")
-    } else if (at(at(group.copy(), "attributes"), "publicLinkEnabled").as_bool() ?? false) == false {
-        group = at(try api.must("PATCH", "/v1/betaGroups/{id_of(group.copy())}", some(change("betaGroups", id_of(group.copy()), linked))), "data")
-    }
+    if group == Json.Null { fail "TestFlight has no outside group named {PUBLIC}: make it in App Store Connect, with its public link on (ios/RELEASING.md, \"TestFlight's public link\")" }
     let gid = id_of(group.copy())
+    if (at(at(group.copy(), "attributes"), "publicLinkEnabled").as_bool() ?? false) == false {
+        group = at(try api.must("PATCH", "/v1/betaGroups/{gid}", some(change("betaGroups", gid.copy(), Obj.new().b("publicLinkEnabled", true).done()))), "data")
+        println("turned on {PUBLIC}'s public link")
+    }
 
-    // The build: its What to Test, in the group, and sent to Beta App Review.
+    // The build: its What to Test, in the groups, and sent to Beta App Review.
     let b = match find_release_build(mut api, app.copy(), version.copy(), number.copy()) {
         ok(found) => found,
         err(e) => fail e,
     }
     let build_id = id_of(b.copy())
-    let what = try store_text("what-to-test.txt")
-    try what_to_test(mut api, build_id.copy(), if notes.len() > 0 { "{what}\n\nIn this build: {notes}" } else { what })
-    let added = try api.call("POST", "/v1/betaGroups/{gid}/relationships/builds", some(Obj.new().j("data", Json.Array([Obj.new().s("type", String("builds")).s("id", build_id.copy()).done()])).done()))
-    if not added.ok() { fail "couldn't give the build to {FRIENDS}, App Store Connect says {added.why()}" }
-    let shown = "{attr(at(try api.get("/v1/builds/{build_id}?include=preReleaseVersion"), "data"), "version")}"
+    if notes.len() > 0 {
+        let what = try store_text("what-to-test.txt")
+        try what_to_test(mut api, build_id.copy(), "{what}\n\n{notes}")
+    }
+    let added = try add_to_group(mut api, gid.copy(), build_id.copy())
+    if not added.ok() { fail "couldn't give the build to {PUBLIC}, App Store Connect says {added.why()}" }
+    if friends != Json.Null {
+        let also = try add_to_group(mut api, id_of(friends.copy()), build_id.copy())
+        if not also.ok() { println("::warning::couldn't give the build to {FRIENDS}: {also.why()}") }
+    }
+    let read = try api.get("/v1/builds/{build_id}?include=preReleaseVersion")
+    let shown = attr(at(read.copy(), "data"), "version")
+    let train = train_of(read)
     let sub = try api.call("GET", "/v1/builds/{build_id}/betaAppReviewSubmission", none)
     let state = if sub.ok() { attr(at(sub.json, "data"), "betaReviewState") } else { String() }
-    if state.len() == 0 {
-        let r = try api.call("POST", String("/v1/betaAppReviewSubmissions"), some(body("betaAppReviewSubmissions", Json.Null, Obj.new().j("build", one("builds", build_id.copy())).done())))
-        if not r.ok() { fail "build {shown} can't go to Beta App Review yet, App Store Connect says {r.why()}" }
-        println("sent build {shown} to Beta App Review")
+    if state.len() > 0 {
+        println("build {train} ({shown}) is {state} in Beta App Review")
     } else {
-        println("build {shown} is {state} in Beta App Review")
+        let r = try api.call("POST", String("/v1/betaAppReviewSubmissions"), some(body("betaAppReviewSubmissions", Json.Null, Obj.new().j("build", one("builds", build_id.copy())).done())))
+        if r.ok() {
+            println("sent build {train} ({shown}) to Beta App Review: a version's first build waits for Apple, and its later ones go through")
+        } else if let other = try build_in_review(mut api, app.copy(), train.copy(), build_id.copy()) {
+            // One build of a version in review at a time: this one goes once that's done.
+            println("::notice::build {train} ({other}) is still waiting for Beta App Review, so build {shown} is in {PUBLIC} and goes to review on a later run (App Store Connect says {r.why()})")
+        } else {
+            fail "build {train} ({shown}) can't go to Beta App Review yet, App Store Connect says {r.why()}"
+        }
     }
-    try friends_link(mut api, app)
-}
-
-/// Says the Friends group's public link, and whether it takes people yet.
-fn friends_link(api: mut Api, app: String) ! Error {
-    for g in try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=false&limit=200") {
-        if attr(g.copy(), "name") != FRIENDS { continue }
-        let link = attr(g.copy(), "publicLink")
-        println("{FRIENDS}: {if link.len() > 0 { link } else { String("no public link yet") }}")
-        return
-    }
-    println("{FRIENDS}: no such group yet (calx scripts/appstore.calx beta makes it)")
+    let link = attr(group, "publicLink")
+    println("{PUBLIC}: {if link.len() > 0 { link } else { String("no public link yet") }}")
 }
 
 // MARK: Status
@@ -1061,31 +1131,49 @@ fn status() ! Error {
     var api = try Api.from_env()
     let app = try app_id(mut api)
     for v in try versions(mut api, app.copy()) {
-        println("version {v.version}: {v.state}")
+        println("App Store version {v.version}: {v.state}")
     }
-    let builds = try api.all("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5&include=buildBetaDetail")
+    let builds = try api.all("/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=5&include=preReleaseVersion")
     var shown = 0
     for b in builds {
         if shown >= 5 { break }
         shown += 1
-        let detail = try api.call("GET", "/v1/builds/{id_of(b.copy())}/buildBetaDetail", none)
+        let id = id_of(b.copy())
+        let detail = try api.call("GET", "/v1/builds/{id}/buildBetaDetail", none)
         let outside = if detail.ok() { attr(at(detail.json, "data"), "externalBuildState") } else { String() }
-        println("build {attr(b.copy(), "version")}: {attr(b.copy(), "processingState")}, uploaded {attr(b.copy(), "uploadedDate")}{if outside.len() > 0 { ", outside testers {outside}" } else { String() }}")
+        let train = try api.call("GET", "/v1/builds/{id}/preReleaseVersion", none)
+        let of = if train.ok() { attr(at(train.json, "data"), "version") } else { String("?") }
+        println("build {of} ({attr(b.copy(), "version")}): {attr(b.copy(), "processingState")}, uploaded {attr(b.copy(), "uploadedDate")}{if outside.len() > 0 { ", outside testers {outside}" } else { String() }}")
     }
-    try friends_link(mut api, app)
-}
-
-/// Every TestFlight group the app has: its name, ID, whether it's internal, and its
-/// public link. Reads only.
-fn list_groups() ! Error {
-    var api = try Api.from_env()
-    let app = try app_id(mut api)
     for g in try api.all("/v1/betaGroups?filter[app]={app}&limit=200") {
         let a = at(g.copy(), "attributes")
         let internal = at(a.copy(), "isInternalGroup").as_bool() ?? false
         let enabled = at(a.copy(), "publicLinkEnabled").as_bool() ?? false
         let link = attr(g.copy(), "publicLink")
-        println("{attr(g.copy(), "name")}: id {id_of(g.copy())}, {if internal { "internal" } else { "external" }}, public link {if link.len() > 0 { link } else { String("none") }}{if enabled { "" } else { " (off)" }}")
+        println("group {attr(g.copy(), "name")}: id {id_of(g.copy())}, {if internal { "internal" } else { "outside testers" }}, public link {if link.len() > 0 { link } else { String("none") }}{if enabled { "" } else { " (off)" }}")
+    }
+    try review_details(mut api, app)
+}
+
+/// Whether Beta App Review has what it needs, and whether the demo server answers. It
+/// says which fields are empty, never what's in them.
+fn review_details(api: mut Api, app: String) ! Error {
+    let d = at(at(try api.get("/v1/apps/{app}/betaAppReviewDetail"), "data"), "attributes")
+    var missing = List<String>()
+    for k in ["contactFirstName", "contactLastName", "contactEmail", "contactPhone", "demoAccountName", "demoAccountPassword", "notes"] {
+        if (str_at(d.copy(), k) ?? String()).trim().len() == 0 { missing.push(String(k)) }
+    }
+    let required = at(d.copy(), "demoAccountRequired").as_bool() ?? false
+    println("Beta App Review: {if missing.len() == 0 { String("every field filled in") } else { "empty: {missing.join(", ")}" }}; a demo account {if required { "required" } else { "not required" }}")
+    let server = server_in(str_at(d, "notes") ?? String())
+    if server.len() == 0 {
+        println("::warning::Beta App Review's notes give no demo server")
+        return
+    }
+    var req = http.request(String("GET"), server, List<Header>(), List<u8>(), 20000, 1 << 20)
+    match req.wait() {
+        ok(r) => println("the demo server in Beta App Review's notes answers HTTP {r.status}"),
+        err(_) => println("::warning::the demo server in Beta App Review's notes doesn't answer"),
     }
 }
 
@@ -1118,20 +1206,18 @@ fn main() ! Error {
         try sign(a[1].copy(), a.contains("--internal"))
     } else if what == "wait" {
         if a.len() < 3 { fail "wait takes the version and the build number" }
-        try wait(a[1].copy(), a[2].copy(), value_of(a.copy(), "--notes") ?? String())
+        try wait(a[1].copy(), a[2].copy(), try release_text(value_of(a.copy(), "--release") ?? String(), value_of(a.copy(), "--notes") ?? String()))
     } else if what == "submit" {
         let p = positional(a.copy())
         try submit(if p.len() > 0 { some(p[0].copy()) } else { none }, if p.len() > 1 { p[1].copy() } else { String() })
     } else if what == "beta" {
         let p = positional(a.copy())
-        try beta(if p.len() > 0 { p[0].copy() } else { String() }, if p.len() > 1 { p[1].copy() } else { String() }, value_of(a.copy(), "--notes") ?? String())
+        try beta(if p.len() > 0 { p[0].copy() } else { String() }, if p.len() > 1 { p[1].copy() } else { String() }, try release_text(value_of(a.copy(), "--release") ?? String(), value_of(a.copy(), "--notes") ?? String()))
     } else if what == "key" {
         if a.len() < 2 { fail "key takes the file to write the key to" }
         try write_key(a[1].copy())
     } else if what == "status" {
         try status()
-    } else if what == "groups" {
-        try list_groups()
     } else {
         eprintln("appstore: unknown command {what}")
         exit(2)
@@ -1290,4 +1376,34 @@ fn a_key_on_one_line_is_written_in_pems_own_lines() {
     // CRLFs and the lines it already had give the same.
     assert(pem_lines(pem.replace("\n", "\r\n")) == some(lines.copy()))
     assert(pem_lines(String("not a key")) == none)
+}
+
+@test
+fn the_apps_version_is_the_releases_minor() {
+    assert(minor(String("0.7.4")) == "0.7")
+    assert(minor(String("1.12.0")) == "1.12")
+    assert(minor(String("0.8")) == "0.8")
+}
+
+@test
+fn the_demo_server_is_read_from_the_reviewers_note() {
+    let r = Review { first_name: String("A"), last_name: String("B"), email: String("a@example.com"), phone: String("+47 000"), feedback_email: String("f@example.com"), demo_server: String("https://demo.example.com"), demo_user: String("review"), demo_password: String("pw") }
+    assert(server_in(review_notes(r)) == "https://demo.example.com")
+    assert(server_in(String("no server here")) == "")
+}
+
+@test
+fn what_to_test_is_the_releases_notes() {
+    match release_text(String("0.7.3"), String("A fix")) {
+        ok(t) => assert(t.starts_with("loom 0.7.3\n\n") and t.contains("Grant access from the chat.") and not t.contains("**")),
+        err(e) => panic("{e}"),
+    }
+    match release_text(String("0.0.0"), String("A fix")) {
+        ok(t) => assert(t == "loom 0.0.0: A fix"),
+        err(e) => panic("{e}"),
+    }
+    match release_text(String(), String("A fix")) {
+        ok(t) => assert(t == "A fix"),
+        err(e) => panic("{e}"),
+    }
 }
