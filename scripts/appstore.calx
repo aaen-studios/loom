@@ -1171,10 +1171,12 @@ fn review_details(api: mut Api, app: String) ! Error {
         return
     }
     let kind = server_kind(server.copy())
-    var req = http.request(String("GET"), server.copy(), List<Header>(), List<u8>(), 20000, 1 << 20)
+    // An address without http:// or https://, as the app takes it, is tried with https://.
+    let address = if server.starts_with("http://") or server.starts_with("https://") { server.copy() } else { "https://{server}" }
+    var req = http.request(String("GET"), address.copy(), List<Header>(), List<u8>(), 20000, 1 << 20)
     match req.wait() {
         ok(r) => println("the demo server in Beta App Review's notes ({kind}) answers HTTP {r.status}"),
-        err(e) => println("::warning::the demo server in Beta App Review's notes ({kind}) doesn't answer from the internet: {"{e}".replace(server, "<server>")}"),
+        err(e) => println("::warning::the demo server in Beta App Review's notes ({kind}) doesn't answer from the internet: {"{e}".replace(address, "<server>").replace(server, "<server>")}"),
     }
 }
 
