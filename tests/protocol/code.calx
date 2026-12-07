@@ -9,8 +9,10 @@ module tests.protocol.code
 // the agent's permission mode doesn't allow waits for the person's yes, and a
 // no throws in the script. The agent program is told not to ask before
 // search_tools and run_code (their annotations, Claude's allowedTools,
-// OpenCode's config), so in auto the person is asked only about the calls, and
-// in ask about the script too, before it runs. Only what the script logs and returns comes back,
+// OpenCode's config), so the person is asked only about the calls, each as
+// it's made, never about a script as a whole: in auto a script whose calls only
+// read (Composio's lookups among them) runs at once, and in ask each call asks,
+// loom's own tools too. Only what the script logs and returns comes back,
 // cut at its limit, and a script that runs too long or calls too often is
 // stopped. Turned off for an agent, its session gets every tool plainly again.
 //
@@ -115,6 +117,39 @@ const NOT_IN_SCRIPTS: str = #"
     return await loom.search_tools({ query: "x" });
     "#
 
+// What an agent looks up on its way to a draft: Composio's search for a tool
+// and its list of connections, which Composio doesn't mark as only reading,
+// and a tool that is.
+const LOOKS_UP: str = #"
+    const found = await mcp.fake.COMPOSIO_SEARCH_TOOLS({ queries: [{ use_case: "send an email" }] });
+    const linked = await mcp.fake.COMPOSIO_MANAGE_CONNECTIONS({ toolkits: [{ name: "gmail", action: "list" }] });
+    const r = await mcp.fake.echo({ text: "hi" });
+    return [found.successful, linked.data.results.gmail.status, r.said].join(",");
+    "#
+
+// Lookups, and one call that changes something.
+const LOOKS_UP_THEN_ADDS: str = #"
+    await mcp.fake.COMPOSIO_SEARCH_TOOLS({ queries: [{ use_case: "add numbers" }] });
+    await mcp.fake.echo({ text: "hi" });
+    return await mcp.fake.add({ a: 2, b: 3 });
+    "#
+
+// A lookup, then one of loom's own tools.
+const ASKS_EACH: str = #"
+    const linked = await mcp.fake.COMPOSIO_MANAGE_CONNECTIONS({ toolkits: [{ name: "gmail", action: "list" }] });
+    await loom.notify({ title: "Asked first", body: "hello" });
+    return linked.data.results.gmail.status;
+    "#
+
+// How many questions the person was asked after frame `from`.
+fn asks_after(frames: List<Json>, from: usize) -> i64 {
+    var n: i64 = 0
+    for frame in frames[from..] {
+        if str_at(frame.copy(), "kind") == some(String("approval.needed")) { n += 1 }
+    }
+    return n
+}
+
 const KEEPS: str = #"
     await keep("seen", { ids: [1, 2] });
     return "kept";
@@ -129,7 +164,7 @@ fn run(i: Instance) ! Error {
     var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
     _ = try app.cmd("q_1", "secret.put", Obj.new().s("name", String("FAKE_KEY")).s("value", String("s3cret")).done())
     let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
-    let fake = Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().j("FAKE_KEY", Obj.new().s("secret", String("FAKE_KEY")).done()).done()).done()
+    let fake = Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().j("FAKE_KEY", Obj.new().s("secret", String("FAKE_KEY")).done()).s("FAKE_COMPOSIO", String("1")).done()).done()
     _ = try app.cmd("q_2", "mcp.put", fake)
     let made = try app.cmd("q_3", "agent.create", Obj.new().s("name", String("Coder")).s("acp_agent", String("fake")).s("instructions", String("Test.")).j("mcp", Json.Array([Json.Str(String("fake"))])).done())
     let agent = at(at(made, "value"), "agent")
@@ -252,6 +287,26 @@ fn run(i: Instance) ! Error {
     }
     try check(asked_about == 3, "in auto, the person was asked only about add_server and the two calls, never about a script itself")
 
+    // --- Each call is decided as it's made, never the script as a whole (0.7.4) ---
+    n += 1
+    let quiet_from = app.frames.len()
+    try check(try say(mut app, chat.copy(), "m_{n}", script(LOOKS_UP)) == "run_code: Returned:\ntrue,active,hi", "a script that only looks things up, Composio's search for tools and its list of connections among them, runs")
+    try check(asks_after(app.frames.copy(), quiet_from) == 0, "without asking the person anything")
+    n += 1
+    let one_from = app.frames.len()
+    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(LOOKS_UP_THEN_ADDS)).done())
+    let only = try app.until("event", "approval.needed", LONG)
+    try check(str_at(only.copy(), "title") == some(String("Use add on the MCP server fake")) and not "{at(only.copy(), "detail")}".contains("await"), "a script with one call that changes something asks about that call alone, never showing the script")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(only, "call") ?? String()).b("allow", true).done())
+    try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\n5", "and a yes lets it go on")
+    try check(asks_after(app.frames.copy(), one_from) == 1, "with that one question")
+    let deny = try app.cmd("q_deny", "rule.put", Obj.new().s("then", String("deny")).s("tool", String("fake.add")).s("agent", id.copy()).done())
+    n += 1
+    let denied_from = app.frames.len()
+    let denied = try say(mut app, chat.copy(), "m_{n}", script(REFUSED))
+    try check(denied.starts_with("run_code: Returned:\nrefused:") and not denied.contains("said no") and asks_after(app.frames.copy(), denied_from) == 0, "a tool a rule denies is still refused in a script, without asking")
+    _ = try app.cmd("q_undeny", "rule.delete", Obj.new().s("id", str_at(at(at(deny, "value"), "rule"), "id") ?? String()).done())
+
     // --- Always allow keeps allowing the tool, with a rule the Rules page shows ---
     n += 1
     try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(ADDS)).done())
@@ -285,19 +340,33 @@ fn run(i: Instance) ! Error {
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(asks_again, "call") ?? String()).b("allow", false).done())
     try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\nrefused: Your person said no.", "and a no still throws")
 
-    // --- In ask, which asks about everything, a script waits for a yes first ---
+    // --- In ask, which asks about everything, each call asks, never the script ---
     _ = try app.cmd("q_9", "agent.update", Obj.new().s("agent", id.copy()).s("permission", String("ask")).done())
     n += 1
-    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(#"return 6 * 7;"#)).done())
-    let first_ask = try app.until("event", "approval.needed", LONG)
-    try check(str_at(first_ask.copy(), "title") == some(String("Run a script")) and "{at(first_ask.copy(), "detail")}".contains("6 * 7") and bool_at(first_ask.copy(), "can_always") == some(false), "in ask, the person is asked before a script runs, and sees it, with no always, since each script differs")
-    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(first_ask, "call") ?? String()).b("allow", true).done())
-    try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\n42", "a yes runs it")
+    let bare_from = app.frames.len()
+    try check(try say(mut app, chat.copy(), "m_{n}", script(#"return 6 * 7;"#)) == "run_code: Returned:\n42", "in ask, a script that calls nothing has nothing to ask about, so it runs")
+    try check(asks_after(app.frames.copy(), bare_from) == 0, "and the person isn't shown a script")
     n += 1
-    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(#"return 6 * 7;"#)).done())
+    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(ASKS_EACH)).done())
+    let first_ask = try app.until("event", "approval.needed", LONG)
+    try check(str_at(first_ask.copy(), "title") == some(String("Use COMPOSIO_MANAGE_CONNECTIONS on the MCP server fake")) and str_at(first_ask.copy(), "tool") == some(String("read")) and not "{at(first_ask.copy(), "detail")}".contains("await"), "in ask, each call asks on its own, a lookup too, as a read, never with the script's code")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(first_ask, "call") ?? String()).b("allow", true).done())
     let second_ask = try app.until("event", "approval.needed", LONG)
-    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(second_ask, "call") ?? String()).b("allow", false).done())
-    try check(try reply_in(mut app, chat.copy()) == "run_code failed: Your person said no.", "and a no doesn't")
+    let second_detail = at(second_ask.copy(), "detail")
+    try check(str_at(second_ask.copy(), "title") == some(String("Use notify")) and str_at(second_detail.copy(), "server") == some(String("loom")) and str_at(second_detail, "tool") == some(String("notify")), "and so does a call of loom's own tools, which the agent program never asked about")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(second_ask, "call") ?? String()).b("allow", true).done())
+    try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\nactive", "a yes runs it, and the script goes on")
+    var asked_note = Json.Null
+    for frame in app.frames {
+        if str_at(frame.copy(), "kind") == some(String("notify")) and str_at(frame.copy(), "title") == some(String("Asked first")) { asked_note = frame.copy() }
+    }
+    try check(asked_note != Json.Null, "and loom's tool did what it does")
+    n += 1
+    try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(ASKS_EACH)).done())
+    let refused_ask = try app.until("event", "approval.needed", LONG)
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(refused_ask, "call") ?? String()).b("allow", false).done())
+    let refused_reply = try reply_in(mut app, chat.copy())
+    try check(refused_reply.starts_with("run_code failed") and refused_reply.contains("Your person said no."), "and a no throws in the script, so what came after it never ran")
     _ = try app.cmd("q_10", "agent.update", Obj.new().s("agent", id.copy()).s("permission", String("auto")).done())
 
     // --- Limits ---

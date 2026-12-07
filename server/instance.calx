@@ -11048,6 +11048,8 @@ impl Instance {
         }
         let name = str_at(body.copy(), "name") ?? String()
         if live_script and not " {tools.SCRIPT_TOOLS} ".contains(" {name} ") { return some(json_response(200, tool_error("A live view's script calls loom's tools that only read: {tools.SCRIPT_TOOLS.replace(" ", ", ")}. To change something, wake your agent: return wake."))) }
+        // A call from a Code Mode script, which the agent program never sees.
+        let in_script = bool_at(body.copy(), "script") == some(true) and grant.gate.len() == 0
         // The line a tool takes for its step (shared/tools.calx) is the agent's
         // words for its person, not one of the tool's arguments.
         let args = without(at(body, "arguments"), "doing")
@@ -11068,10 +11070,24 @@ impl Instance {
             i.settle(act, status, why)
             return some(i.tool_response(req.copy(), without(refused, "loom_rule")))
         }
-        if v.then == "ask" {
-            let action = Obj.new().s("name", String("tool.call")).j("args", Obj.new().s("name", name.copy()).j("arguments", args.copy()).done()).done()
+        // From a script, in `ask`, the person says yes to each call of loom's own
+        // tools, as they would to the agent program's request for it: what the
+        // tool does, on its own card (docs/acp.md, "Code Mode").
+        var script_asks = false
+        if in_script and v.then != "allow" {
+            let agent = try i.store.agent(grant.user.copy(), grant.agent.copy()) ?? Json.Null
+            let mode = i.mode_in_run(defaults.mode_of(agent, try i.store.defaults(grant.user.copy())), i.run_in(grant.user.copy(), grant.conversation.copy()))
+            script_asks = acp.asks_in_scripts(mode, name.copy())
+        }
+        if v.then == "ask" or script_asks {
+            // A script's is named as a server's tool is, loom's, so its card says
+            // what it does in words.
+            var called = Obj.new().s("name", name.copy())
+            if v.then != "ask" { called = called.s("server", String("loom")).s("tool", name.copy()) }
+            let action = Obj.new().s("name", String("tool.call")).j("args", called.j("arguments", args.copy()).done()).done()
+            let title = if v.then == "ask" { "Use {name}, as rule {str_at(v.rule, "id") ?? String()} asks" } else { "Use {name}" }
             i.acting = act
-            let asked = try i.ask_person(req.copy(), grant.copy(), "Use {name}, as rule {str_at(v.rule, "id") ?? String()} asks", if tool_reads(name.copy(), args.copy()) { "read" } else { "other" }, action)
+            let asked = try i.ask_person(req.copy(), grant.copy(), title, if tool_reads(name.copy(), args.copy()) { "read" } else { "other" }, action)
             i.acting = 0
             match asked {
                 some(result) => {
@@ -11248,14 +11264,19 @@ impl Instance {
         }
         let server = i.server_now(g.user.copy(), str_at(body.copy(), "server") ?? String())
         let tool = str_at(body.copy(), "tool") ?? String()
-        let read_only = bool_at(body.copy(), "read_only") ?? false
+        let marked = bool_at(body.copy(), "read_only") ?? false
         let args = at(body, "arguments")
         let agent = try i.store.agent(g.user.copy(), g.agent.copy()) else return some(json_response(200, tool_error(String("You were deleted."))))
         let mode = i.mode_in_run(defaults.mode_of(agent.copy(), try i.store.defaults(g.user.copy())), i.run_in(g.user.copy(), g.conversation.copy()))
-        if g.gate.len() > 0 { return some(try i.gate_allow(g, token, agent, mode, server, tool, read_only, args, body)) }
-        // A script itself, before it runs: the agent program doesn't ask about
-        // run_code (acp.session_meta), so in `ask`, which asks about
-        // everything, loom does. Any other mode puts each call in it instead.
+        if g.gate.len() > 0 { return some(try i.gate_allow(g, token, agent, mode, server, tool, marked, args, body)) }
+        // A call only reads when its tool is marked readOnlyHint, or its name
+        // says so, as a routine's gate reads it (gates.reads_by_name): Composio's
+        // GMAIL_FETCH_EMAILS, its search for tools and their schemas, and its
+        // MANAGE_CONNECTIONS only listing, which Composio doesn't mark.
+        let read_only = marked or gates.reads_by_name(tool.copy(), args.copy())
+        // A script itself, before it runs, from a `loom mcp` from before 0.7.4:
+        // in `ask`, loom asks about it as it did then. Since then no script is
+        // asked about as a whole: each call in it is, below and in /api/mcp/call.
         if bool_at(body.copy(), "script") == some(true) {
             if not acp.asks_before_scripts(mode) { return some(json_response(200, merge(tool_text(String("Allowed by your permission mode.")), Obj.new().i("act", 0).done()))) }
             let action = Obj.new().s("name", String("code.call")).j("args", Obj.new().s("server", String("loom")).s("tool", String("run_code")).j("arguments", args).i("act", 0).done()).done()
@@ -11285,7 +11306,7 @@ impl Instance {
                 let said = try i.judge(g.user.copy(), g.agent.copy(), run_id.copy(), sending)
                 if said.then == "deny" { return some(json_response(200, tool_error(said.why))) }
                 if said.then != "allow" {
-                    let (id, why) = try i.put_draft(g.user.copy(), run_id, server.copy(), tool.copy(), args.copy(), props, says, String(), String())
+                    let (id, why) = try i.put_draft(g.user.copy(), run_id, server.copy(), tool.copy(), args.copy(), props, says, String(), String(), String())
                     if why.len() == 0 {
                         i.log(g.user.copy(), g.agent.copy(), "tool", "Put {server}: {tool} on a draft card, {id}", g.agent.copy())
                         return some(json_response(200, tool_error("Not sent: loom put it on a draft card, {id}, at the end of your reply, for your person to send, edit or reject; loom sends it as them if they do, and you're woken with what they did. Don't send it again, this way or another.{i.draft_said}")))
@@ -23246,15 +23267,25 @@ impl Instance {
     // A draft at the end of the run `run_id`'s reply, made from the call that
     // sends (`tool` on the person's server `server`, with `args`), shown once
     // the reply's done, as a question is: its card's id, or why it can't be.
-    fn put_draft(i: mut Instance, user: String, run_id: String, server: String, tool: String, args: Json, props: List<String>, says: String, thread: String, answers: String) -> (String, String) ! Error {
+    fn put_draft(i: mut Instance, user: String, run_id: String, server: String, tool: String, args: Json, props: List<String>, says: String, thread: String, answers: String, account: String) -> (String, String) ! Error {
         let name = i.server_now(user.copy(), server.copy())
-        let s = try i.store.mcp_server(user.copy(), name.copy()) else return (String(), "Your person has no MCP server named {server}. mcp.list names theirs.")
+        let s = try i.store.mcp_server(user.copy(), name.copy()) else {
+            // Named, so the agent's next try is the right one without a search.
+            var theirs = List<String>()
+            for each in try i.store.mcp_servers(user.copy()) { theirs.push(str_at(each, "name") ?? String()) }
+            let named = if theirs.is_empty() { String("They have none.") } else { "Theirs: {theirs.join(", ")}." }
+            return (String(), "Your person has no MCP server named {server}. {named}")
+        }
         let from = try i.catalog_of(user.copy(), s)
         let (send, kind, why) = drafts.send_of(name.copy(), from, tool.copy(), args.copy(), props.copy(), says.copy())
         if why.len() > 0 { return (String(), why) }
         let (icon, dark) = i.icon_of(user, name)
         let id = try i.store.new_id("draft")
         var card = drafts.card_of(id.copy(), kind, send, thread, answers, icon, dark)
+        // The account the agent named, as the address its person said: kept
+        // apart from the step, and matched to theirs once loom knows who each
+        // is, so Composio never hears an account that isn't one.
+        if account.trim().len() > 0 { card = merge(card, Obj.new().s("account_named", account.trim().copy()).done()) }
         // Which account it goes from, where the app has several (LOO-529):
         // those known put on it at once, else looked for, and put on it once found.
         var agent = String()
@@ -23302,6 +23333,15 @@ impl Instance {
         if all.is_empty() { return drafts.shown(card) }
         let chosen = drafts.account_in(card.copy())
         if chosen.len() > 0 and drafts.has_account(card.copy(), chosen.copy()) { return drafts.shown(card) }
+        // The one its agent named by who it is, as the address the person said.
+        // One that's none of theirs, with several, is theirs to pick, never
+        // swapped for another unsaid.
+        let wanted = str_at(card.copy(), "account_named") ?? String()
+        if wanted.len() > 0 {
+            let named = drafts.account_named(card.copy(), wanted)
+            if named.len() > 0 { return drafts.with_account(card, named) }
+            if all.len() > 1 { return drafts.shown(card) }
+        }
         let (s, _) = drafts.send_in(card.copy())
         let toolkit = drafts.toolkit_of(s)
         let (_, to) = drafts.line_of(card.copy())
@@ -23438,7 +23478,7 @@ impl Instance {
         if server.len() == 0 or tool.len() == 0 { return tool_error(String("Give server and tool: your person's MCP server and its tool that sends it, such as gmail and send_email.")) }
         let given = at(args.copy(), "arguments")
         if let Json.Object(_) = given {} else { return tool_error(String("arguments is the send tool's arguments, as an object, exactly as they'd go out.")) }
-        let (id, why) = try i.put_draft(g.user.copy(), run_id, server, tool, given, List<String>(), String(), str_at(args.copy(), "thread") ?? String(), str_at(args, "answers") ?? String())
+        let (id, why) = try i.put_draft(g.user.copy(), run_id, server, tool, given, List<String>(), String(), str_at(args.copy(), "thread") ?? String(), str_at(args.copy(), "answers") ?? String(), str_at(args, "account") ?? String())
         if why.len() > 0 { return tool_error(why) }
         return tool_text("It's a draft card, {id}, at the end of your reply, and nothing has gone out. Your person sends it, edits it or rejects it there, and loom sends it as them; you're woken with what they did. Don't send it yourself, and don't ask them whether to send it.{i.draft_said}")
     }
@@ -32311,7 +32351,7 @@ impl Instance {
         if v.then != "allow" and writes {
             if let (server, tool, args) = mcp {
                 if server != "loom" and i.sends(user.copy(), server.copy(), tool.copy(), args.copy(), List<String>(), String()) {
-                    let (id, why) = try i.put_draft(user.copy(), run.copy(), server.copy(), tool.copy(), args, List<String>(), String(), String(), String())
+                    let (id, why) = try i.put_draft(user.copy(), run.copy(), server.copy(), tool.copy(), args, List<String>(), String(), String(), String(), String())
                     if why.len() == 0 {
                         let option = acp.pick_option(options, false, false) ?? String("reject_once")
                         p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))

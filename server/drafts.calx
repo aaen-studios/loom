@@ -762,6 +762,19 @@ pub fn accounts_words(card: Json) -> String {
     return " {goes} Their {app} accounts through Composio: {each.join(", ")}. To pick one yourself, give the step its account: \{ tool_slug, arguments, account \}."
 }
 
+// The id of the card's account that `named` names, by its id or by who it
+// is, such as the address the person said ("send it from work@example.com"),
+// any case; or "".
+pub fn account_named(card: Json, named: String) -> String {
+    let said = lower(named.trim().copy())
+    if said.len() == 0 { return String() }
+    for a in accounts_of(card) {
+        let id = str_at(a.copy(), "id") ?? String()
+        if lower(id.copy()) == said or lower(str_at(a, "who") ?? String()) == said { return id }
+    }
+    return String()
+}
+
 // Whether `account` is one of the card's.
 pub fn has_account(card: Json, account: String) -> bool {
     if let Json.Array(xs) = at(card, "accounts") {
@@ -943,5 +956,8 @@ fn goes_from_the_account_picked() {
     assert(str_at(at(card.copy(), "rows").at(0) ?? Json.Null, "value") == some(String("home@example.com")))
     let (again, _) = send_in(card.copy())
     assert("{arguments_of(again)}".contains(#""tool_slug":"GMAIL_SEND_EMAIL","arguments":"#) and "{at(at(card.copy(), "call"), "arguments")}".contains(#""account":"gmail_rosin-ethan""#))
-    assert(has_account(card.copy(), String("gmail_surd-church")) and not has_account(card, String("gmail_other")))
+    assert(has_account(card.copy(), String("gmail_surd-church")) and not has_account(card.copy(), String("gmail_other")))
+    // The account the person names, by its address or its id, is the one it goes from.
+    assert(account_named(card.copy(), String(" Work@Example.com ")) == "gmail_surd-church" and account_named(card.copy(), String("gmail_rosin-ethan")) == "gmail_rosin-ethan")
+    assert(account_named(card.copy(), String("other@example.com")) == "" and account_named(card, String()) == "")
 }
