@@ -1,0 +1,915 @@
+module server.telegram
+
+// A person's own Telegram bot (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"):
+// the Bot API's long polling (`getUpdates`), where Telegram says what happens, on one
+// thread, and its other calls on another, so the instance's loop never waits on
+// Telegram. Both only reach out, so an instance with no address of its own runs a bot
+// as well as one on a server does. What a Telegram message is to loom, and how loom's
+// posts look there, is the rest of this file; what's done with them is the instance's.
+//
+// A person's Telegram connection is kept as one JSON document, as Discord's is
+// (server/chats.calx), with what's Telegram's own:
+//
+//     {"app": "telegram", "bot": {id, name, username, reads}, "you": {id, name} | null,
+//      "code": {code, until} | null, "places": [...],
+//      "groups": [{id, name, kind, forum}], "commands": {CHAT: {COMMAND: AGENT}},
+//      "used": {"day": DAY, PLACE: TOKENS}}
+//
+// A bot can't list the groups it's in, so `groups` are the ones it heard of: added to
+// one, or a message in one. Each agent of a place is a bot command in its group, as
+// `commands` says, since Telegram has no roles to mention.
+import std.http.{Header, request}
+import std.json.{Json, parse}
+import std.thread.{Task, sleep}
+import std.time.{Timestamp}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import server.chats
+
+/// The Bot API, which a test points at a fake (`--test-telegram`).
+pub const API: str = "https://api.telegram.org"
+/// The secret the bot's token is kept as.
+pub const TOKEN_SECRET: str = "TELEGRAM_BOT_TOKEN"
+/// The most of an answer one Telegram message holds, in bytes, with room for the
+/// agent's name over it: Telegram takes 4096 characters.
+pub const SAY_MOST: usize = 3800
+/// How long one `getUpdates` waits for something to happen, in seconds.
+pub const POLL_S: i64 = 25
+/// What the bot asks Telegram to tell it of.
+const UPDATES: str = "message,callback_query,my_chat_member"
+/// The most commands a chat's menu holds.
+const COMMANDS_MOST: usize = 100
+
+/// A post: in `chat` (in forum topic `topic`, or ""), as a reply to `reply_to`, or
+/// with `edit`, that message changed. `name` is the agent's, over its words, or ""
+/// for the bot's own. `body` is in Discord's shape, `content` and `components`, as
+/// every app's posts are written (server/chats.calx), and made Telegram's here.
+pub struct Post {
+    pub chat: String
+    pub topic: String
+    pub reply_to: String
+    pub edit: String
+    pub name: String
+    pub body: Json
+}
+
+pub enum Job {
+    Call(i64, String, Json)    // a call of the Bot API: its key, method and parameters
+    Posting(i64, Post)
+}
+
+/// A running bot: what it's told to do, and how it's stopped.
+pub struct Bot {
+    pub to: Sender<Job>
+    stop: Sender<bool>
+}
+
+impl Bot {
+    /// Stops the bot: its polling ends once the poll it's in comes back, and its
+    /// HTTP thread once what it was told is done.
+    pub fn end(own self) {
+        var s = self.stop.copy()
+        s.send(true)
+    }
+}
+
+/// Starts `user`'s bot, with `token`, against the Bot API at `api`, telling the
+/// instance what happens on `back`: `state`, `ready` (data: `getMe`'s result),
+/// `update` (an update), `done` (a call's answer: {status, body}) and `posted`
+/// (a post's: {message, error}).
+pub fn start(user: String, api: String, token: String, back: Sender<chats.Ev>) -> Bot {
+    let orders = Receiver<Job>()
+    let to = orders.sender()
+    let stop = Receiver<bool>()
+    let stop_to = stop.sender()
+    _ = unsafe { Thread.spawn(Poll { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), stop: stop }) }
+    _ = unsafe { Thread.spawn(Rest { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), orders: orders }) }
+    return Bot { to: to, stop: stop_to }
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn nap(ms: i64) {
+    if ms > 0 { unsafe { sleep(u64.wrap(ms) * 1000000) } }
+}
+
+fn ev(user: String, kind: str, key: i64, data: Json) -> chats.Ev {
+    return chats.Ev { app: String("telegram"), user: user.copy(), kind: String(kind), key: key, data: data.copy() }
+}
+
+fn state_ev(user: String, s: str, error: String, code: String) -> chats.Ev {
+    return ev(user, "state", 0, Obj.new().s("state", String(s)).s("error", error.copy()).s("code", code.copy()).done())
+}
+
+const BAD_TOKEN: str = "Telegram turned the bot's token away. Copy it again from @BotFather (/token)."
+
+// --- Polling ---
+
+struct Poll {
+    user: String
+    api: String
+    token: String
+    back: Sender<chats.Ev>
+    stop: Receiver<bool>
+}
+
+impl Task for Poll {
+    fn run(own self) {
+        var failures: i64 = 0
+        // Who the bot is, until Telegram says or the token is turned away.
+        loop {
+            if self.stop.next() != none { return }
+            let (status, j) = call(self.api.copy(), self.token.copy(), String("getMe"), Json.Null, 20000)
+            if status == 401 or status == 404 {
+                self.back.send(state_ev(self.user.copy(), "failing", String(BAD_TOKEN), String("bad_token")))
+                return
+            }
+            if status == 200 {
+                self.back.send(ev(self.user.copy(), "ready", 0, at(j, "result")))
+                break
+            }
+            failures += 1
+            self.back.send(state_ev(self.user.copy(), "failing", "{failed_words(status, j)}. loom tries again.", String("unreachable")))
+            if self.rest(failures) { return }
+        }
+        // What was sent to the bot before loom started reading isn't acted on, as
+        // Discord's Gateway gives nothing from before it connects.
+        var offset: i64 = 0
+        let (first, latest) = call(self.api.copy(), self.token.copy(), String("getUpdates"), Obj.new().i("offset", -1).i("timeout", 0).done(), 20000)
+        if first == 200 {
+            if let Json.Array(us) = at(latest, "result") {
+                for u in us { offset = (int_at(u, "update_id") ?? -1) + 1 }
+            }
+        }
+        failures = 0
+        var failing = false
+        loop {
+            if self.stop.next() != none { return }
+            let params = Obj.new().i("offset", offset).i("timeout", POLL_S).j("allowed_updates", strings(String(UPDATES))).done()
+            let (status, j) = call(self.api.copy(), self.token.copy(), String("getUpdates"), params, (POLL_S + 15) * 1000)
+            if self.stop.next() != none { return }
+            if status == 401 or status == 404 {
+                self.back.send(state_ev(self.user.copy(), "failing", String(BAD_TOKEN), String("bad_token")))
+                return
+            }
+            // Someone else reads this bot's updates: a webhook, or another program
+            // polling. Telegram gives them to one reader only.
+            if status == 409 {
+                let why = if (str_at(j, "description") ?? String()).contains("webhook") { String("This bot sends its updates to a webhook, so loom can't read them. Make a new bot for loom with @BotFather, or delete the webhook.") } else { String("Another program reads this bot's updates. A bot works for one program only: make a new one for loom with @BotFather.") }
+                self.back.send(state_ev(self.user.copy(), "failing", why, String("conflict")))
+                return
+            }
+            if status != 200 {
+                failures += 1
+                failing = true
+                self.back.send(state_ev(self.user.copy(), "failing", "{failed_words(status, j)}. loom tries again.", String("unreachable")))
+                if self.rest(failures) { return }
+                continue
+            }
+            if failing {
+                failing = false
+                failures = 0
+                self.back.send(state_ev(self.user.copy(), "connected", String(), String()))
+            }
+            if let Json.Array(us) = at(j, "result") {
+                for u in us {
+                    let id = int_at(u.copy(), "update_id") ?? -1
+                    if id + 1 > offset { offset = id + 1 }
+                    self.back.send(ev(self.user.copy(), "update", 0, u.copy()))
+                }
+            }
+        }
+    }
+}
+
+impl Poll {
+    // Waits before trying again, longer each time, up to a minute. Gives whether
+    // the bot was stopped meanwhile.
+    fn rest(self: mut Poll, failures: i64) -> bool {
+        var wait: i64 = 1000
+        var k: i64 = 1
+        while k < failures and wait < 60000 {
+            wait *= 2
+            k += 1
+        }
+        let until = now_ms() + wait
+        while now_ms() < until {
+            if self.stop.next() != none { return true }
+            nap(200)
+        }
+        return false
+    }
+}
+
+fn strings(csv: String) -> Json {
+    var out = List<Json>()
+    for s in csv.split(",") { out.push(Json.Str(s.copy())) }
+    return Json.Array(out)
+}
+
+// Why a call failed, as people read it.
+fn failed_words(status: u32, j: Json) -> String {
+    if let d = str_at(j, "description") {
+        if d.len() > 0 { return "Telegram said: {d}" }
+    }
+    if status == 0 { return String("Telegram can't be reached") }
+    return "Telegram answered {status}"
+}
+
+// --- Calls ---
+
+struct Rest {
+    user: String
+    api: String
+    token: String
+    back: Sender<chats.Ev>
+    orders: Receiver<Job>
+}
+
+impl Task for Rest {
+    fn run(own self) {
+        loop {
+            let order = self.orders.wait() else break
+            match order {
+                Job.Call(key, method, params) => {
+                    let (status, j) = call(self.api.copy(), self.token.copy(), method, params, 20000)
+                    self.back.send(ev(self.user.copy(), "done", key, Obj.new().i("status", i64(status)).j("body", j).done()))
+                },
+                Job.Posting(key, p) => {
+                    let data = posted(self.api.copy(), self.token.copy(), p)
+                    self.back.send(ev(self.user.copy(), "posted", key, data))
+                },
+            }
+        }
+    }
+}
+
+/// A call of the Bot API: its status (0 when Telegram couldn't be reached) and its
+/// answer, `{ok, result}` or `{ok: false, description}`. A 429 is tried again after
+/// as long as Telegram says, up to three times. The token is in the address, so an
+/// error that names the address never carries it out.
+fn call(api: String, token: String, method: String, params: Json, ms: i64) -> (u32, Json) {
+    var tries = 0
+    loop {
+        var headers = List<Header>()
+        var data = List<u8>()
+        if params != Json.Null {
+            headers.push(Header { name: String("Content-Type"), value: String("application/json") })
+            data = "{params}".to_bytes()
+        }
+        var req = request(String(if params == Json.Null { "GET" } else { "POST" }), "{api}/bot{token}/{method}", headers, data, u32.wrap(ms), 16777216)
+        let r = match req.wait() {
+            ok(r) => r,
+            err(e) => return (0, Obj.new().s("description", "{e}".replace(token.copy(), "…")).done()),
+        }
+        let text = String.from_utf8(r.body.copy()) ?? String()
+        let j = match parse(text) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        if r.status == 429 and tries < 3 {
+            tries += 1
+            let secs = int_at(at(j.copy(), "parameters"), "retry_after") ?? 1
+            nap(secs * 1000 + 50)
+            continue
+        }
+        return (r.status, j)
+    }
+}
+
+// A chat's or a message's id as the Bot API takes it: a number where it is one.
+pub fn id_json(id: String) -> Json {
+    if let n = i64.parse(id.copy()) { return Json.Int(n) }
+    return Json.Str(id.copy())
+}
+
+/// The Bot API's parameters for a post: `sendMessage`'s, or `editMessageText`'s for
+/// one that changes a message, as HTML.
+pub fn post_params(p: Post, plain: bool) -> Json {
+    let content = str_at(p.body.copy(), "content") ?? String()
+    var o = Obj.new().j("chat_id", id_json(p.chat.copy()))
+    if p.edit.len() > 0 { o = o.j("message_id", id_json(p.edit.copy())) }
+    if plain {
+        let words = if p.name.len() > 0 { "{p.name}\n{plain_of(content)}" } else { plain_of(content) }
+        o = o.s("text", words)
+    } else {
+        o = o.s("text", html_of(p.name.copy(), content)).s("parse_mode", String("HTML"))
+    }
+    o = o.j("link_preview_options", Obj.new().b("is_disabled", true).done())
+    if p.edit.len() == 0 {
+        if p.reply_to.len() > 0 { o = o.j("reply_parameters", Obj.new().j("message_id", id_json(p.reply_to.copy())).b("allow_sending_without_reply", true).done()) }
+        if p.topic.len() > 0 { o = o.j("message_thread_id", id_json(p.topic.copy())) }
+    }
+    let keys = keyboard_of(at(p.body, "components"))
+    if keys != Json.Null { o = o.j("reply_markup", keys) }
+    return o.done()
+}
+
+// A post: sent, or the message changed. {message, error ("" when it went)}. One
+// whose HTML Telegram can't read goes again as plain words.
+fn posted(api: String, token: String, p: Post) -> Json {
+    let method = String(if p.edit.len() > 0 { "editMessageText" } else { "sendMessage" })
+    var plain = false
+    loop {
+        let (status, j) = call(api.copy(), token.copy(), method.copy(), post_params(p.copy(), plain), 20000)
+        if status == 200 {
+            let id = int_at(at(j, "result"), "message_id")
+            let message = if let n = id { "{n}" } else { p.edit.copy() }
+            return Obj.new().s("message", message).s("error", String()).done()
+        }
+        let why = str_at(j.copy(), "description") ?? String()
+        // A change to what it says already isn't one.
+        if why.contains("message is not modified") { return Obj.new().s("message", p.edit.copy()).s("error", String()).done() }
+        if not plain and why.contains("can't parse entities") {
+            plain = true
+            continue
+        }
+        return Obj.new().s("message", String()).s("error", failed_words(status, j)).done()
+    }
+}
+
+// --- How loom's posts look on Telegram ---
+
+fn esc(s: String) -> String {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// A post's words as Telegram's HTML: the agent's name in bold over them, and
+/// the Markdown agents write made Telegram's (code, bold, links, headings, and
+/// Discord's quiet `-# ` lines in italics). Anything else is said as written.
+pub fn html_of(name: String, content: String) -> String {
+    var out = List<String>()
+    if name.len() > 0 { out.push("<b>{esc(name)}</b>") }
+    var in_pre = false
+    var pre = List<String>()
+    for line in content.split("\n") {
+        if line.trim_start().starts_with("```") {
+            if in_pre {
+                out.push("<pre>{esc(pre.join("\n"))}</pre>")
+                pre = List<String>()
+                in_pre = false
+            } else {
+                in_pre = true
+            }
+            continue
+        }
+        if in_pre {
+            pre.push(line.copy())
+            continue
+        }
+        if line.starts_with("-# ") {
+            out.push("<i>{inline(line["-# ".len()..].copy())}</i>")
+            continue
+        }
+        var bare = line.copy()
+        while bare.starts_with("#") { bare = bare[1..].copy() }
+        if bare.len() < line.len() and bare.starts_with(" ") {
+            out.push("<b>{inline(bare.trim().copy())}</b>")
+            continue
+        }
+        out.push(inline(line.copy()))
+    }
+    // A code block cut where an answer was split closes where its part ends.
+    if in_pre { out.push("<pre>{esc(pre.join("\n"))}</pre>") }
+    return out.join("\n")
+}
+
+// A line's inline Markdown as Telegram's HTML: `code`, **bold** and [words](address).
+fn inline(s: String) -> String {
+    var out = String()
+    var i: usize = 0
+    while i < s.len() {
+        let rest = s[i..].copy()
+        if rest.starts_with("`") {
+            if let k = rest[1..].find("`") {
+                if k > 0 {
+                    out = "{out}<code>{esc(rest[1..k + 1].copy())}</code>"
+                    i += k + 2
+                    continue
+                }
+            }
+        }
+        if rest.starts_with("**") {
+            if let k = rest[2..].find("**") {
+                if k > 0 {
+                    out = "{out}<b>{inline(rest[2..k + 2].copy())}</b>"
+                    i += k + 4
+                    continue
+                }
+            }
+        }
+        if rest.starts_with("[") {
+            if let k = rest.find("](") {
+                if let e = rest[k + 2..].find(")") {
+                    let address = rest[k + 2..k + 2 + e].copy()
+                    if address.starts_with("https://") or address.starts_with("http://") {
+                        out = "{out}<a href=\"{esc(address).replace("\"", "&quot;")}\">{esc(rest[1..k].copy())}</a>"
+                        i += k + 3 + e
+                        continue
+                    }
+                }
+            }
+        }
+        for r in rest.runes() {
+            out = "{out}{esc("{r}")}"
+            i += "{r}".len()
+            break
+        }
+    }
+    return out
+}
+
+/// A post's words as plain text, for when Telegram can't read its HTML.
+pub fn plain_of(content: String) -> String {
+    var out = List<String>()
+    for line in content.split("\n") { out.push(if line.starts_with("-# ") { line["-# ".len()..].copy() } else { line.copy() }) }
+    return out.join("\n")
+}
+
+/// A post's buttons, in Discord's shape (rows of components), as Telegram's inline
+/// keyboard: a link button opens its address, any other sends its custom id back as
+/// the press's data. Null when it has none; no rows at all takes the buttons away.
+pub fn keyboard_of(components: Json) -> Json {
+    let Json.Array(rows) = components else return Json.Null
+    var out = List<Json>()
+    for row in rows {
+        var keys = List<Json>()
+        if let Json.Array(bs) = at(row, "components") {
+            for b in bs {
+                let label = str_at(b.copy(), "label") ?? String()
+                if let address = str_at(b.copy(), "url") {
+                    keys.push(Obj.new().s("text", label).s("url", address).done())
+                } else {
+                    keys.push(Obj.new().s("text", label).s("callback_data", str_at(b, "custom_id") ?? String()).done())
+                }
+            }
+        }
+        if keys.len() > 0 { out.push(Json.Array(keys)) }
+    }
+    return Obj.new().j("inline_keyboard", Json.Array(out)).done()
+}
+
+/// An approval button's data, which Telegram holds to 64 bytes: `l:TOKEN:y|n`,
+/// where the instance knows the call by its token.
+pub fn button_data(token: String, allow: bool) -> String {
+    return "l:{token}:{if allow { "y" } else { "n" }}"
+}
+
+/// The token and the answer a press's data is for, when it's one of loom's.
+pub fn button_of(data: String) -> (String, bool)? {
+    let parts = data.split(":")
+    if parts.len() != 3 or parts[0] != "l" or parts[1].len() == 0 { return none }
+    if parts[2] == "y" { return some((parts[1].copy(), true)) }
+    if parts[2] == "n" { return some((parts[1].copy(), false)) }
+    return none
+}
+
+/// A message's link, where Telegram gives one: a supergroup's message, which its
+/// members open; none for a direct message or an old basic group.
+pub fn url_of(chat: String, message: String) -> String {
+    if chat.starts_with("-100") and message.len() > 0 { return "https://t.me/c/{chat["-100".len()..]}/{message}" }
+    return String()
+}
+
+// --- The connection ---
+
+/// The bot as `getMe` gives it: its id, its name, its username, and whether it reads
+/// every message in its groups (privacy mode off, or an admin).
+pub fn bot_of(me: Json) -> Json {
+    return Obj.new().s("id", "{int_at(me.copy(), "id") ?? 0}").s("name", str_at(me.copy(), "first_name") ?? String()).s("username", str_at(me.copy(), "username") ?? String()).b("reads", bool_at(me, "can_read_all_group_messages") ?? false).done()
+}
+
+/// A new connection's document, for the bot Telegram says the token is: the same
+/// bot keeps who the person is and the groups it heard of, any bot the places.
+pub fn fresh(bot: Json, old: Json) -> Json {
+    let same = str_at(at(old.copy(), "bot"), "id") == str_at(bot.copy(), "id")
+    var o = Obj.new().s("app", String("telegram")).j("bot", bot).j("places", at(old.copy(), "places")).j("used", at(old.copy(), "used"))
+    if same { o = o.j("you", at(old.copy(), "you")).j("code", at(old.copy(), "code")).j("groups", at(old.copy(), "groups")).j("commands", at(old, "commands")) }
+    return o.done()
+}
+
+/// The address that adds the bot to a group.
+pub fn invite(username: String) -> String {
+    if username.len() == 0 { return String() }
+    return "https://t.me/{username}?startgroup=true"
+}
+
+/// The address that opens the bot with the link code as its start, which sends it.
+pub fn link_url(username: String, code: String) -> String {
+    if username.len() == 0 or code.len() == 0 { return String() }
+    return "https://t.me/{username}?start=link{code}"
+}
+
+/// The connection as the apps see it (protocol.md, "Chat apps").
+pub fn view(doc: Json, state: String, error: String, today: i64) -> Json {
+    let bot = at(doc.copy(), "bot")
+    let username = str_at(bot.copy(), "username") ?? String()
+    var o = Obj.new().s("app", String("telegram")).s("state", state).s("error", error)
+    if bot != Json.Null { o = o.j("bot", bot.copy()).s("invite", invite(username.copy())) }
+    let code = at(doc.copy(), "code")
+    o = o.j("you", at(doc.copy(), "you")).j("code", code.copy()).s("link", link_url(username, str_at(code, "code") ?? String()))
+    let groups = at(doc.copy(), "groups")
+    o = o.j("groups", if groups == Json.Null { Json.Array(List<Json>()) } else { groups })
+    return o.j("places", chats.places_used(doc, today)).done()
+}
+
+/// A chat Telegram gave, as a group loom keeps: {id, name, kind, forum}.
+pub fn group_of(chat: Json) -> Json {
+    return Obj.new().s("id", "{int_at(chat.copy(), "id") ?? 0}").s("name", str_at(chat.copy(), "title") ?? String("Group")).s("kind", str_at(chat.copy(), "type") ?? String("group")).b("forum", bool_at(chat, "is_forum") ?? false).done()
+}
+
+/// The groups the bot heard of.
+pub fn groups_of(doc: Json) -> List<Json> {
+    if let Json.Array(gs) = at(doc, "groups") { return gs }
+    return List<Json>()
+}
+
+/// The group `id`, or none.
+pub fn group_in(doc: Json, id: String) -> Json? {
+    for g in groups_of(doc) {
+        if str_at(g.copy(), "id") == some(id.copy()) { return some(g.copy()) }
+    }
+    return none
+}
+
+/// The document with `g` in place of the group of its id, or added, and the place
+/// in it renamed as the group is; and whether anything changed.
+pub fn with_group(doc: Json, g: Json) -> (Json, bool) {
+    let id = str_at(g.copy(), "id") ?? String()
+    let name = str_at(g.copy(), "name") ?? String()
+    var out = List<Json>()
+    var found = false
+    var changed = false
+    for q in groups_of(doc.copy()) {
+        if str_at(q.copy(), "id") == some(id.copy()) {
+            found = true
+            if q != g { changed = true }
+            out.push(g.copy())
+        } else {
+            out.push(q.copy())
+        }
+    }
+    if not found {
+        out.push(g.copy())
+        changed = true
+    }
+    var d = merge(doc, Obj.new().j("groups", Json.Array(out)).done())
+    if let p = chats.place_in(d.copy(), id.copy()) {
+        if str_at(p.copy(), "name") != some(name.copy()) { d = chats.with_place(d, merge(p, Obj.new().s("name", name).done())) }
+    }
+    return (d, changed)
+}
+
+/// The document without the group `id`, which the bot left or was taken out of.
+pub fn without_group(doc: Json, id: String) -> Json {
+    var out = List<Json>()
+    for q in groups_of(doc.copy()) {
+        if str_at(q.copy(), "id") != some(id.copy()) { out.push(q.copy()) }
+    }
+    return merge(doc, Obj.new().j("groups", Json.Array(out)).done())
+}
+
+/// The document once group `old` became the supergroup `new`, as Telegram moves a
+/// group that grows: its place, its group and its commands go with it.
+pub fn moved(doc: Json, old: String, new: String) -> Json {
+    var d = doc.copy()
+    if let p = chats.place_in(d.copy(), old.copy()) { d = chats.with_place(chats.without_place(d, old.copy()), merge(p, Obj.new().s("id", new.copy()).done())) }
+    if let g = group_in(d.copy(), old.copy()) {
+        let (with_new, _) = with_group(without_group(d, old.copy()), merge(g, Obj.new().s("id", new.copy()).s("kind", String("supergroup")).done()))
+        d = with_new
+    }
+    let commands = at(d.copy(), "commands")
+    if let c = commands.get(old.copy()) {
+        var m = LinkedMap<String, Json>()
+        if let Json.Object(was) = commands {
+            for (k, v) in was {
+                if k != old { m.insert(k.copy(), v.copy()) }
+            }
+        }
+        m.insert(new.copy(), c.copy())
+        d = merge(d, Obj.new().j("commands", Json.Object(m)).done())
+    }
+    return d
+}
+
+// --- Agents as commands ---
+
+/// The command an agent's name makes: its letters and digits, lower case, with `_`
+/// for the gaps, at most 32 long, as Telegram takes them.
+pub fn command_of(name: String) -> String {
+    var c = String()
+    for r in name.to_lower_root().runes() {
+        if (r >= 'a' and r <= 'z') or (r >= '0' and r <= '9') {
+            c.push(r)
+        } else if c.len() > 0 and not c.ends_with("_") {
+            c.push('_')
+        }
+    }
+    while c.ends_with("_") { c = c[..c.len() - 1].copy() }
+    if c.len() > 32 { c = c[..32].copy() }
+    while c.ends_with("_") { c = c[..c.len() - 1].copy() }
+    if c.len() == 0 { return String("agent") }
+    return c
+}
+
+/// Each agent's command in a group, for `agents` as (id, name): its name's, with a
+/// number after it where another agent's, or one of loom's own (`loom`, `start`,
+/// `help`), is the same.
+pub fn commands_for(agents: List<(String, String)>) -> Json {
+    var m = LinkedMap<String, Json>()
+    let taken: List<String> = [String("loom"), String("start"), String("help")]
+    for (id, name) in agents {
+        let base = command_of(name.copy())
+        var c = base.copy()
+        var n = 2
+        while taken.contains(c.copy()) or m.contains(c.copy()) {
+            let tail = "{n}"
+            c = "{if base.len() + tail.len() > 32 { base[..32 - tail.len()].copy() } else { base.copy() }}{tail}"
+            n += 1
+        }
+        m.insert(c, Json.Str(id.copy()))
+    }
+    return Json.Object(m)
+}
+
+/// The menu `setMyCommands` gives a group: `/loom` first, then each agent's command,
+/// with `names` its agents' names by id.
+pub fn menu(commands: Json, names: Map<String, String>, loom: String) -> Json {
+    var who = String("whoever fits")
+    if loom.len() > 0 {
+        who = String("an agent")
+        if let n = names.find(loom.copy()) { who = n.copy() }
+    }
+    var out = List<Json>()
+    out.push(Obj.new().s("command", String("loom")).s("description", "Ask {who}").done())
+    if let Json.Object(m) = commands {
+        for (c, a) in m {
+            if out.len() >= COMMANDS_MOST { break }
+            let id = a.as_str() ?? String()
+            var shown = id.copy()
+            if let n = names.find(id) { shown = n.copy() }
+            out.push(Obj.new().s("command", c.copy()).s("description", "Ask {shown}").done())
+        }
+    }
+    return Json.Array(out)
+}
+
+// --- What a message is to loom ---
+
+// Someone's name as Telegram gives it: their first and last name, or their username.
+fn name_of(from: Json) -> String {
+    let first = str_at(from.copy(), "first_name") ?? String()
+    let last = str_at(from.copy(), "last_name") ?? String()
+    let full = if last.len() > 0 { "{first} {last}" } else { first }
+    if full.trim().len() > 0 { return full.trim().copy() }
+    return str_at(from, "username") ?? String("someone")
+}
+
+// What's attached to a message: its name, size and kind. Its download address
+// holds the bot's token, so it stays with loom.
+fn files_of(m: Json) -> List<Json> {
+    var out = List<Json>()
+    for kind in ["document", "audio", "video", "voice", "video_note", "animation", "sticker"] {
+        let f = at(m.copy(), kind)
+        if f == Json.Null { continue }
+        let name = str_at(f.copy(), "file_name") ?? String(kind)
+        out.push(Obj.new().s("url", String()).s("name", name).i("size", int_at(f.copy(), "file_size") ?? 0).s("mime", str_at(f, "mime_type") ?? String()).done())
+    }
+    if let Json.Array(sizes) = at(m, "photo") {
+        if sizes.len() > 0 {
+            let biggest = sizes[sizes.len() - 1].copy()
+            out.push(Obj.new().s("url", String()).s("name", String("photo")).i("size", int_at(biggest, "file_size") ?? 0).s("mime", String("image/jpeg")).done())
+        }
+    }
+    return out
+}
+
+/// The link code in `/start link482177`, as the app's link sends it.
+pub fn start_code(text: String) -> String? {
+    let t = text.trim().copy()
+    if not t.starts_with("/start") { return none }
+    let rest = t["/start".len()..].trim().copy()
+    return chats.code_in(rest)
+}
+
+// The command a message starts with, and the bot it's for ("" for any): `/name@bot`.
+fn command_in(text: String) -> (String, String, String)? {
+    if not text.starts_with("/") { return none }
+    var head = String()
+    var end: usize = 1
+    for r in text[1..].runes() {
+        if r == ' ' or r == '\n' { break }
+        head.push(r)
+        end += "{r}".len()
+    }
+    if head.len() == 0 { return none }
+    let (name, to) = if let k = head.find("@") { (head[..k].to_lower_root(), head[k + 1..].copy()) } else { (head.to_lower_root(), String()) }
+    return some((name, to, text[end..].trim_start().copy()))
+}
+
+/// What Telegram's message `m` is to loom, given the connection's document, and, for
+/// a reply to one of loom's posts, the agent that posted it and the ask its thread
+/// started from.
+pub fn came(doc: Json, m: Json, replied: String, root: String) -> chats.Came {
+    let from = at(m.copy(), "from")
+    if from == Json.Null or bool_at(from.copy(), "is_bot") == some(true) { return chats.Came.Nothing }
+    let author = "{int_at(from.copy(), "id") ?? 0}"
+    let username = str_at(from.copy(), "username") ?? String()
+    let name = name_of(from)
+    let chat = at(m.copy(), "chat")
+    let chat_id = "{int_at(chat.copy(), "id") ?? 0}"
+    let kind = str_at(chat, "type") ?? String()
+    let text = (str_at(m.copy(), "text") ?? str_at(m.copy(), "caption") ?? String()).trim().copy()
+    let message = "{int_at(m.copy(), "message_id") ?? 0}"
+    let topic = if bool_at(m.copy(), "is_topic_message") == some(true) { "{int_at(m.copy(), "message_thread_id") ?? 0}" } else { String() }
+    let bot = at(doc.copy(), "bot")
+    let bot_name = (str_at(bot, "username") ?? String()).to_lower_root()
+    let you = str_at(at(doc.copy(), "you"), "id") ?? String()
+    let is_person = you.len() > 0 and author == you
+    let link = url_of(chat_id.copy(), message.copy())
+    if kind == "private" {
+        if let code = start_code(text.copy()) ?? chats.code_in(text.copy()) { return chats.Came.Link(code, author, name) }
+        if not is_person { return chats.Came.Nothing }
+        let p = chats.place_in(doc.copy(), String("dm")) else return chats.Came.Nothing
+        var words = text.copy()
+        var named = List<String>()
+        if let (c, _, rest) = command_in(text.copy()) {
+            if let a = commanded(doc.copy(), String("dm"), p.copy(), c.copy()) {
+                named.push(a)
+                words = rest
+            } else if c == "loom" {
+                words = rest
+            }
+        }
+        let agents = chats.target(p, named, true, String())
+        return chats.Came.Asked(chats.Ask { app: String("telegram"), person: true, place: String("dm"), guild: String(), channel: chat_id, thread: String(), topic: String(), message: message, author: author, name: name, agents: agents, text: words, files: files_of(m), url: String() })
+    }
+    if kind != "group" and kind != "supergroup" { return chats.Came.Nothing }
+    let p = chats.place_in(doc.copy(), chat_id.copy()) else return chats.Came.Nothing
+    if not is_person and not chats.may_ask_named(p.copy(), author.copy(), username) { return chats.Came.Nothing }
+    // Who it names: an agent's command, /loom or the bot's mention for @loom, or,
+    // as a reply to an agent's post, that agent.
+    var named = List<String>()
+    var mentions_bot = false
+    var words = text.copy()
+    if let (c, to, rest) = command_in(text.copy()) {
+        if to.len() == 0 or to.to_lower_root() == bot_name {
+            if c == "loom" {
+                mentions_bot = true
+                words = rest
+            } else if let a = commanded(doc.copy(), chat_id.copy(), p.copy(), c.copy()) {
+                named.push(a)
+                words = rest
+            }
+        }
+    }
+    let mention = "@{bot_name}"
+    if bot_name.len() > 0 {
+        let low = words.to_lower_root()
+        if low.starts_with(mention.copy()) {
+            mentions_bot = true
+            words = words[mention.len()..].trim_start().copy()
+        } else if low.contains(mention.copy()) {
+            mentions_bot = true
+        }
+    }
+    if named.len() == 0 and not mentions_bot and replied.len() == 0 { return chats.Came.Nothing }
+    let agents = chats.target(p.copy(), named, mentions_bot, replied.copy())
+    let said = mention_words(words, bot_name)
+    return chats.Came.Asked(chats.Ask { app: String("telegram"), person: is_person, place: chat_id.copy(), guild: String(), channel: chat_id, thread: if replied.len() > 0 and not mentions_bot { root.copy() } else { String() }, topic: topic, message: message, author: author, name: name, agents: agents, text: said, files: files_of(m), url: link })
+}
+
+// The agent of place `p` that command `c` reaches in chat `chat`, if any.
+fn commanded(doc: Json, chat: String, p: Json, c: String) -> String? {
+    let m = at(doc, "commands").get(chat) ?? Json.Null
+    let agent = (m.get(c) ?? Json.Null).as_str() ?? String()
+    if agent.len() > 0 and chats.agents_of(p).contains(agent.copy()) { return some(agent) }
+    return none
+}
+
+// The bot's mention, anywhere in what's said, as @loom.
+fn mention_words(words: String, bot_name: String) -> String {
+    if bot_name.len() == 0 { return words.trim().copy() }
+    var out = String()
+    var rest = words.copy()
+    let mention = "@{bot_name}"
+    loop {
+        let low = rest.to_lower_root()
+        let k = low.find(mention.copy()) else break
+        out = "{out}{rest[..k]}@loom"
+        rest = rest[k + mention.len()..].copy()
+    }
+    return "{out}{rest}".trim().copy()
+}
+
+/// What was said in a group, by who, as one line, for the instance to remember:
+/// none for bots'.
+pub fn heard_line(m: Json) -> String? {
+    let from = at(m.copy(), "from")
+    if from == Json.Null or bool_at(from.copy(), "is_bot") == some(true) { return none }
+    let text = (str_at(m.copy(), "text") ?? str_at(m.copy(), "caption") ?? String()).trim().copy()
+    let files = files_of(m)
+    if text.len() == 0 and files.len() == 0 { return none }
+    var line = "{name_of(from)}: {chats.cut(text, 1500)}"
+    for f in files { line = "{line} [{str_at(f, "name") ?? String()}]" }
+    return some(line)
+}
+
+@test
+fn posts_look_like_telegram() {
+    assert(html_of(String("Minecraft"), String("Done, **Sondre_09** is on.\n-# Took 2 steps")) == "<b>Minecraft</b>\nDone, <b>Sondre_09</b> is on.\n<i>Took 2 steps</i>")
+    assert(html_of(String(), String("Run `ls <dir>` & see [the docs](https://loom.rip/docs).")) == "Run <code>ls &lt;dir&gt;</code> &amp; see <a href=\"https://loom.rip/docs\">the docs</a>.")
+    assert(html_of(String(), String("## Plan\n```\nif a < b\n```\n* not bold")) == "<b>Plan</b>\n<pre>if a &lt; b</pre>\n* not bold")
+    // A block cut in two by a split closes where its part ends.
+    assert(html_of(String(), String("```\nfn main()")) == "<pre>fn main()</pre>")
+    assert(plain_of(String("Done.\n-# Took 1 step")) == "Done.\nTook 1 step")
+    let q = chats.with_open(chats.question(String("Restart the server"), String("elliot"), true, button_data(String("ab12"), true), button_data(String("ab12"), false)), String("https://loom.rip/open/#c=c_9&i=1"))
+    let keys = "{keyboard_of(at(q.copy(), "components"))}"
+    assert(keys == #"{"inline_keyboard":[[{"text":"Allow","callback_data":"l:ab12:y"},{"text":"Deny","callback_data":"l:ab12:n"}],[{"text":"Open in loom","url":"https://loom.rip/open/#c=c_9&i=1"}]]}"#)
+    assert(keyboard_of(at(chats.say(String("x")), "components")) == Json.Null)
+    assert("{keyboard_of(at(chats.answered(String("x"), true, String("elliot")), "components"))}" == #"{"inline_keyboard":[]}"#)
+    assert(button_of(String("l:ab12:n")) == some((String("ab12"), false)) and button_of(String("loom:x:y:1")) == none)
+    let p = Post { chat: String("-1001234"), topic: String("7"), reply_to: String("42"), edit: String(), name: String("Casper"), body: chats.say(String("hi")) }
+    let params = "{post_params(p, false)}"
+    assert(params.contains(#""chat_id":-1001234"#) and params.contains(#""reply_parameters":{"message_id":42,"allow_sending_without_reply":true}"#) and params.contains(#""message_thread_id":7"#) and params.contains(#""parse_mode":"HTML""#))
+    assert(url_of(String("-1001234"), String("42")) == "https://t.me/c/1234/42" and url_of(String("9001"), String("42")) == "")
+}
+
+@test
+fn agents_are_commands() {
+    assert(command_of(String("Minecraft")) == "minecraft" and command_of(String("Bug bot 2!")) == "bug_bot_2" and command_of(String("Æøå")) == "agent")
+    let c = commands_for([(String("a_1"), String("Loom")), (String("a_2"), String("Casper")), (String("a_3"), String("casper"))])
+    assert("{c}" == #"{"loom2":"a_1","casper":"a_2","casper2":"a_3"}"#)
+    var names = Map<String, String>()
+    names.insert(String("a_2"), String("Casper"))
+    let m = "{menu(Obj.new().s("casper", String("a_2")).done(), names, String())}"
+    assert(m == #"[{"command":"loom","description":"Ask whoever fits"},{"command":"casper","description":"Ask Casper"}]"#)
+}
+
+fn doc_for_test() -> Json {
+    let group = Obj.new().s("id", String("-1001234")).s("name", String("Minecraft crew")).j("agents", Json.Array([Json.Str(String("a_1")), Json.Str(String("a_2"))])).s("loom", String()).j("people", Json.Array([Obj.new().s("id", String("9002")).s("name", String("ola")).done(), Obj.new().s("id", String()).s("name", String("sondre")).done()])).s("everyone", String("reads")).i("budget", 100).done()
+    let dm = Obj.new().s("id", String("dm")).j("agents", Json.Array([Json.Str(String("a_1"))])).s("loom", String("a_1")).j("people", Json.Array(List<Json>())).done()
+    let commands = Obj.new().j("-1001234", Obj.new().s("casper", String("a_1")).s("minecraft", String("a_2")).done()).done()
+    return Obj.new().j("bot", Obj.new().s("id", String("777")).s("username", String("aaen_loom_bot")).done()).j("you", Obj.new().s("id", String("9001")).s("name", String("Elliot")).done()).j("places", Json.Array([group, dm])).j("commands", commands).done()
+}
+
+fn msg_for_test(from: i64, username: str, text: str, chat: i64, kind: str) -> Json {
+    return Obj.new().i("message_id", 50).j("from", Obj.new().i("id", from).b("is_bot", false).s("first_name", String("Someone")).s("username", String(username)).done()).j("chat", Obj.new().i("id", chat).s("type", String(kind)).done()).s("text", String(text)).done()
+}
+
+@test
+fn asks_go_to_who_they_name() {
+    let doc = doc_for_test()
+    // An agent's command, for someone the place lets ask.
+    match came(doc.copy(), msg_for_test(9002, "ola", "/minecraft@aaen_loom_bot whitelist Sondre_09", -1001234, "supergroup"), String(), String()) {
+        chats.Came.Asked(a) => assert(not a.person and a.agents == [String("a_2")] and a.text == "whitelist Sondre_09" and a.place == "-1001234" and a.url == "https://t.me/c/1234/50"),
+        _ => panic("not what it came as"),
+    }
+    // Someone added by username asks once they write.
+    match came(doc.copy(), msg_for_test(9004, "Sondre", "@aaen_loom_bot why did it restart?", -1001234, "supergroup"), String(), String()) {
+        chats.Came.Asked(a) => assert(a.agents.len() == 0 and a.text == "why did it restart?"),
+        _ => panic("not what it came as"),
+    }
+    // A command for another bot, or nothing named, isn't one; a reply to an agent's post is its.
+    match came(doc.copy(), msg_for_test(9001, "elliot", "/minecraft@other_bot hi", -1001234, "supergroup"), String(), String()) {
+        chats.Came.Nothing => {},
+        _ => panic("not what it came as"),
+    }
+    match came(doc.copy(), msg_for_test(9001, "elliot", "and the log?", -1001234, "supergroup"), String("a_2"), String("40")) {
+        chats.Came.Asked(a) => assert(a.person and a.agents == [String("a_2")] and a.thread == "40"),
+        _ => panic("not what it came as"),
+    }
+    // Someone the place doesn't let ask, and bots, never.
+    match came(doc.copy(), msg_for_test(5555, "x", "/minecraft hi", -1001234, "supergroup"), String(), String()) {
+        chats.Came.Nothing => {},
+        _ => panic("not what it came as"),
+    }
+    // A direct message: the person's goes to the dm place; a code links, from the app's link too.
+    match came(doc.copy(), msg_for_test(9001, "elliot", "hello", 9001, "private"), String(), String()) {
+        chats.Came.Asked(a) => assert(a.place == "dm" and a.agents == [String("a_1")] and a.text == "hello"),
+        _ => panic("not what it came as"),
+    }
+    match came(doc.copy(), msg_for_test(7777, "x", "/start link482177", 7777, "private"), String(), String()) {
+        chats.Came.Link(code, who, _) => assert(code == "482177" and who == "7777"),
+        _ => panic("not what it came as"),
+    }
+    assert(mention_words(String("ask @AAEN_loom_bot now"), String("aaen_loom_bot")) == "ask @loom now")
+}
+
+@test
+fn groups_are_kept() {
+    let g = group_of(Obj.new().i("id", -1001234).s("title", String("Minecraft crew")).s("type", String("supergroup")).done())
+    let (d1, changed) = with_group(doc_for_test(), g.copy())
+    assert(changed and group_in(d1.copy(), String("-1001234")) != none)
+    let (_, again) = with_group(d1.copy(), g)
+    assert(not again)
+    let (renamed, _) = with_group(d1.copy(), group_of(Obj.new().i("id", -1001234).s("title", String("MC")).s("type", String("supergroup")).done()))
+    assert(str_at(chats.place_in(renamed, String("-1001234")) ?? Json.Null, "name") == some(String("MC")))
+    let m = moved(d1, String("-1001234"), String("-1009999"))
+    assert(chats.place_in(m.copy(), String("-1009999")) != none and chats.place_in(m.copy(), String("-1001234")) == none and "{at(m, "commands")}".contains("-1009999"))
+    let bot = bot_of(Obj.new().i("id", 777).s("first_name", String("loom")).s("username", String("aaen_loom_bot")).b("can_read_all_group_messages", false).done())
+    assert("{bot}" == #"{"id":"777","name":"loom","username":"aaen_loom_bot","reads":false}"#)
+    let v = view(doc_for_test(), String("connected"), String(), 0)
+    assert(str_at(v.copy(), "invite") == some(String("https://t.me/aaen_loom_bot?startgroup=true")))
+}

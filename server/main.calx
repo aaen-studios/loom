@@ -203,11 +203,12 @@ struct Args {
     outside: String    // for tests only: a fake that views' reads from outside go to
     counts: String    // for tests only: a fake of loom.rip that usage reports go to
     discord: String    // for tests only: a fake Discord's HTTP API
+    telegram: String    // for tests only: a fake Telegram Bot API
     test_panic: String    // for tests only: a step titled with it panics while it's worded
 }
 
 fn read_args(given: List<String>) -> Args ! Error {
-    var a = Args { words: List<String>(), data: String("loom-data"), port: 8790, host: String("127.0.0.1"), fast_hashes: false, keep_events: none, registry: String(installer.REGISTRY), mcp_registry: String(mcpregistry.REGISTRY), minute_ms: 60000, private_unconfined: false, allow_root: false, json: false, domain: String(), apns: String(), backups: String(), backups_keep: 7, backup_every_ms: 86400000, lan: false, sandboxes: String(), sandbox_image: String(), no_sandboxes: false, url: String(), token: String(), conversation: String(), release: String(), release_key: String(), version: String(), env: List<String>(), from_user: String(), from_home: String(), carry_provider: false, https_port: 0, no_tailscale: false, import_from: String(), acta: String(), t3_home: String(), composio: String(), outside: String(), discord: String(), counts: String(), test_panic: String() }
+    var a = Args { words: List<String>(), data: String("loom-data"), port: 8790, host: String("127.0.0.1"), fast_hashes: false, keep_events: none, registry: String(installer.REGISTRY), mcp_registry: String(mcpregistry.REGISTRY), minute_ms: 60000, private_unconfined: false, allow_root: false, json: false, domain: String(), apns: String(), backups: String(), backups_keep: 7, backup_every_ms: 86400000, lan: false, sandboxes: String(), sandbox_image: String(), no_sandboxes: false, url: String(), token: String(), conversation: String(), release: String(), release_key: String(), version: String(), env: List<String>(), from_user: String(), from_home: String(), carry_provider: false, https_port: 0, no_tailscale: false, import_from: String(), acta: String(), t3_home: String(), composio: String(), outside: String(), discord: String(), telegram: String(), counts: String(), test_panic: String() }
     var i: usize = 0
     while i < given.len() {
         let w = given[i].copy()
@@ -376,6 +377,14 @@ fn read_args(given: List<String>) -> Args ! Error {
             i += 2
             continue
         }
+        // For tests only: a fake Telegram, whose Bot API is at this address, that the
+        // people's bots use instead of api.telegram.org (server/telegram.calx).
+        if w == "--test-telegram" {
+            if i + 1 >= given.len() { fail "{w} needs an address" }
+            a.telegram = given[i + 1].copy()
+            i += 2
+            continue
+        }
         if w == "--test-t3-home" {
             if i + 1 >= given.len() { fail "{w} needs a folder" }
             a.t3_home = given[i + 1].copy()
@@ -515,7 +524,7 @@ fn serve(a: Args) ! Error {
     // A panic nothing caught says which loom it was and what it does to the runs
     // going, after the runtime writes it (server/panics.calx).
     unsafe { on_panic(panics.Report { version: version.copy() }) }
-    let config = Config { data: a.data.copy(), port: a.port, host: a.host.copy(), hasher: hasher(a.copy()), events: event_life(a.copy()), registry: a.registry.copy(), mcp_registry: a.mcp_registry.copy(), minute_ms: a.minute_ms, apns: a.apns.copy(), version: version, lan: a.lan, sandboxes: a.sandboxes.copy(), sandbox_image: a.sandbox_image.copy(), release: source, in_app: false, mcp: String(), acta: a.acta.copy(), t3_home: a.t3_home.copy(), composio: a.composio.copy(), outside: a.outside.copy(), discord: a.discord.copy(), counts: a.counts.copy(), private_unconfined: a.private_unconfined, test_panic: a.test_panic.copy() }
+    let config = Config { data: a.data.copy(), port: a.port, host: a.host.copy(), hasher: hasher(a.copy()), events: event_life(a.copy()), registry: a.registry.copy(), mcp_registry: a.mcp_registry.copy(), minute_ms: a.minute_ms, apns: a.apns.copy(), version: version, lan: a.lan, sandboxes: a.sandboxes.copy(), sandbox_image: a.sandbox_image.copy(), release: source, in_app: false, mcp: String(), acta: a.acta.copy(), t3_home: a.t3_home.copy(), composio: a.composio.copy(), outside: a.outside.copy(), discord: a.discord.copy(), telegram: a.telegram.copy(), counts: a.counts.copy(), private_unconfined: a.private_unconfined, test_panic: a.test_panic.copy() }
     var i = try open_waiting(config)
     if a.backups.len() > 0 {
         // Backups inside the instance's folder would go into the next one.

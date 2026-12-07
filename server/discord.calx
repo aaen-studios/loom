@@ -14,17 +14,14 @@ import std.time.{Timestamp}
 import shared.obj.{Obj, at, int_at, str_at}
 import server.chats
 
-/// What the bot tells the instance, for person `user`: `kind` is `state`
-/// (data: {state, error}: connecting, or failing and why, with `bad_token` or
+/// What the bot tells the instance, for person `user`, is a `chats.Ev`: `state`
+/// (data: {state, error, code}: connecting, or failing and why, with `bad_token` or
 /// `intents` as `code` where the person has something to fix), `ready` (data:
 /// READY's `d`), `dispatch` (data: {t, d}, any other event), `done` (an order's
 /// answer, data: {status, body}) or `posted` (a post's: {thread, message, hook,
-/// error}). `key` is the order's.
-pub struct Ev {
-    pub user: String
-    pub kind: String
-    pub key: i64
-    pub data: Json
+/// error}).
+fn ev(user: String, kind: str, key: i64, data: Json) -> chats.Ev {
+    return chats.Ev { app: String("discord"), user: user.copy(), kind: String(kind), key: key, data: data.copy() }
 }
 
 /// A post as one of the person's agents: through its webhook in `channel`,
@@ -67,7 +64,7 @@ impl Bot {
 
 /// Starts `user`'s bot, with `token`, against Discord's API at `api`, telling
 /// the instance what happens on `back`.
-pub fn start(user: String, api: String, token: String, back: Sender<Ev>) -> Bot {
+pub fn start(user: String, api: String, token: String, back: Sender<chats.Ev>) -> Bot {
     let orders = Receiver<Job>()
     let to = orders.sender()
     let stop = Receiver<bool>()
@@ -85,8 +82,8 @@ fn nap(ms: i64) {
     if ms > 0 { unsafe { sleep(u64.wrap(ms) * 1000000) } }
 }
 
-fn state(user: String, s: str, error: String, code: String) -> Ev {
-    return Ev { user: user.copy(), kind: String("state"), key: 0, data: Obj.new().s("state", String(s)).s("error", error.copy()).s("code", code.copy()).done() }
+fn state(user: String, s: str, error: String, code: String) -> chats.Ev {
+    return ev(user, "state", 0, Obj.new().s("state", String(s)).s("error", error.copy()).s("code", code.copy()).done())
 }
 
 // --- The Gateway ---
@@ -95,7 +92,7 @@ struct Gateway {
     user: String
     api: String
     token: String
-    back: Sender<Ev>
+    back: Sender<chats.Ev>
     stop: Receiver<bool>
 }
 
@@ -268,11 +265,11 @@ impl Gateway {
                 if t == "READY" {
                     session = str_at(d.copy(), "session_id") ?? String()
                     resume_url = str_at(d.copy(), "resume_gateway_url") ?? String()
-                    self.back.send(Ev { user: self.user.copy(), kind: String("ready"), key: 0, data: d })
+                    self.back.send(ev(self.user.copy(), "ready", 0, d))
                 } else if t == "RESUMED" {
-                    self.back.send(Ev { user: self.user.copy(), kind: String("ready"), key: 0, data: Obj.new().b("resumed", true).done() })
+                    self.back.send(ev(self.user.copy(), "ready", 0, Obj.new().b("resumed", true).done()))
                 } else {
-                    self.back.send(Ev { user: self.user.copy(), kind: String("dispatch"), key: 0, data: Obj.new().s("t", t).j("d", d).done() })
+                    self.back.send(ev(self.user.copy(), "dispatch", 0, Obj.new().s("t", t).j("d", d).done()))
                 }
             }
         }
@@ -294,7 +291,7 @@ struct Rest {
     user: String
     api: String
     token: String
-    back: Sender<Ev>
+    back: Sender<chats.Ev>
     orders: Receiver<Job>
 }
 
@@ -309,11 +306,11 @@ impl Task for Rest {
             match order {
                 Job.Call(key, method, path, body) => {
                     let (status, j) = call(self.api.copy(), self.token.copy(), method, path, body, mut buckets)
-                    self.back.send(Ev { user: self.user.copy(), kind: String("done"), key: key, data: Obj.new().i("status", i64(status)).j("body", j).done() })
+                    self.back.send(ev(self.user.copy(), "done", key, Obj.new().i("status", i64(status)).j("body", j).done()))
                 },
                 Job.Posting(key, p) => {
                     let data = posted(self.api.copy(), self.token.copy(), p, mut buckets, mut hooks)
-                    self.back.send(Ev { user: self.user.copy(), kind: String("posted"), key: key, data: data })
+                    self.back.send(ev(self.user.copy(), "posted", key, data))
                 },
             }
         }
