@@ -19,6 +19,8 @@ struct LoomApp: App {
                 .environment(looms)
                 .onAppear {
                     delegate.looms = looms
+                    // Once the delegate can hand the token on.
+                    Task { await Notifications.registerIfAllowed() }
                     #if DEBUG
                     FrameMeter.shared.start()
                     #endif
