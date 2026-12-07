@@ -111,7 +111,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "spools integrations catalog connect installed mcp servers tools connectors add by hand command url address headers env client acta t3 github notion linear vercel cloudflare playwright home assistant shop components weft packages publish install"
         }
         Screen::ChatApps => {
-            "discord bot token server guild channel channels direct messages dm invite link account people ask asks everyone tokens a day budget"
+            "discord telegram botfather bot token server guild group groups channel channels direct messages dm invite link account people ask asks everyone tokens a day budget commands"
         }
         Screen::Secrets => "secrets keys passwords sites bank sealed",
         Screen::Plugins => "plugins panels",

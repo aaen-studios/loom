@@ -12,8 +12,8 @@ const MARK_W: f32 = 14.0;
 /// The asker's avatar on the line.
 const AVATAR: f32 = 16.0;
 
-/// Where a message came from or went: Discord's mark and the words, quiet, opening the
-/// Discord message where there's its link.
+/// Where a message came from or went: its app's mark and the words, quiet, opening the
+/// app's message where there's its link.
 fn where_line(p: Palette, id: String, via: &Via, words: String, mark: f32) -> Stateful<Div> {
     let url = via.url.clone();
     let open = !url.is_empty();
@@ -24,7 +24,7 @@ fn where_line(p: Palette, id: String, via: &Via, words: String, mark: f32) -> St
         .gap(px(space::XS + 1.0))
         .text_size(px(size::CAPTION - 0.5))
         .text_color(p.ink_3)
-        .child(chat_apps::discord_mark(mark, p.ink_3))
+        .child(chat_apps::app_mark(&via.app, mark, p.ink_3))
         .child(words)
         .when(open, |d| {
             d.role(Role::Link)
@@ -95,7 +95,7 @@ fn status_look(p: Palette, s: Status) -> (Hsla, bool) {
 }
 
 /// Someone else's ask in the agent's chat: one quiet line where a reply's thread would be,
-/// Discord's mark, the asker's initial in a small round avatar, their name, the ask cut to
+/// its app's mark, the asker's initial in a small round avatar, their name, the ask cut to
 /// one line, how it stands and a chevron. A click opens the thread of the agent's it went
 /// in, in the chat's place, with the way back. Lines one after another sit tight
 /// (`joined`).
@@ -200,7 +200,7 @@ pub(super) fn line_row(
                         .flex_none()
                         .flex()
                         .justify_center()
-                        .child(chat_apps::discord_mark(13.0, p.ink_3)),
+                        .child(chat_apps::app_mark(&line.app, 13.0, p.ink_3)),
                 )
                 .child(row),
         )
@@ -257,7 +257,11 @@ pub(super) fn theirs(
                     .gap(px(space::XS))
                     .text_size(px(size::CAPTION))
                     .text_color(p.ink_3)
-                    .child(chat_apps::discord_mark(12.0, p.ink_3))
+                    .child(chat_apps::app_mark(
+                        m.via.as_ref().map_or("discord", |v| v.app.as_str()),
+                        12.0,
+                        p.ink_3,
+                    ))
                     .child(chat::on_app(m.via.as_ref())),
             )
     });

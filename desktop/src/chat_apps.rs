@@ -1,17 +1,32 @@
-//! Settings › Chat apps (docs/integrations.md, "Chat apps"), as `model::chat` works it out: with no
-//! place linked and the steps not done, the connect card alone, loom's knot tied to
-//! Discord's mark by a thread that pulls taut once the bot is connected, then its steps;
-//! after that, a list page of the places the bot answers in, the connection first, and
-//! the one picked beside them: its agents and where `@loom` goes, who can ask, and what
-//! others' asks may spend a day. Add, beside the find field, links another channel.
+//! Settings › Chat apps (docs/integrations.md, "Chat apps"), as `model::chat` works it out: a
+//! tile per app, as Spools' Find draws them, each opening that app's page (design C,
+//! LOO-205). On an app's page, with no place linked and the steps not done, the connect
+//! card alone, loom's knot tied to the app's mark by a thread that pulls taut once the bot
+//! is connected, then its steps; after that, a list page of the places the bot answers
+//! in, the connection first, and the one picked beside them: its agents and what reaches
+//! each, where `@loom` goes, who can ask, and what others' asks may spend a day. Add,
+//! beside the find field, links another channel or group. The arrow by the app's name
+//! goes back to the tiles.
 
 use super::*;
-use crate::model::chat::{self, Everyone, Menu as ChatMenu, PageShows, Pick, Place, StepEnd};
+use crate::model::chat::{self, App, Everyone, Menu as ChatMenu, PageShows, Pick, Place, StepEnd};
 use crate::model::popup::{self, Pane};
 
-/// Discord's mark, one colour (`server/catalog/discord.svg`, Simple Icons, CC0), drawn in
-/// the ink as Spools' marks are.
+/// Discord's and Telegram's marks, one colour (`server/catalog/`, Simple Icons, CC0),
+/// drawn in the ink as Spools' marks are.
 const DISCORD_MARK: &str = include_str!("../../server/catalog/discord.svg");
+const TELEGRAM_MARK: &str = include_str!("../../server/catalog/telegram.svg");
+
+/// An app's mark, its runtime path and its SVG.
+fn mark_of(app: App) -> (&'static str, &'static str) {
+    match app {
+        App::Discord => ("chat/discord.svg", DISCORD_MARK),
+        App::Telegram => ("chat/telegram.svg", TELEGRAM_MARK),
+    }
+}
+
+/// What "Copy prompt" on a Telegram connect card gives.
+const TELEGRAM_PROMPT: &str = "Help me connect my own Telegram bot to loom. Walk me through making it with @BotFather, and have me paste its token into Settings › Chat apps › Telegram myself. Then help me add it to my group, turn off its privacy mode if I want it to read the group, link my Telegram account, and pick the groups it answers in and the agents that answer there.";
 
 /// The card's numbers and ticks.
 const STEP_DOT: f32 = 18.0;
@@ -24,10 +39,11 @@ const MENU_MOST: f32 = 280.0;
 /// through it.
 const CHAT_PROMPT: &str = "Help me connect my own Discord bot to loom. Walk me through making it in Discord's developer portal (discord.com/developers/applications) with the Message Content intent on, and have me paste its token into Settings › Chat apps myself. Then help me add it to my server, link my Discord account, and pick the channels it answers in and the agents that answer there.";
 
-/// Discord's mark alone, `size` square, in `ink`.
-pub(super) fn discord_mark(size: f32, ink: Hsla) -> Svg {
+/// An app's mark alone, `size` square, in `ink`: Discord's for an app it doesn't know.
+pub(super) fn app_mark(app: &str, size: f32, ink: Hsla) -> Svg {
+    let (path, mark) = mark_of(App::of(app));
     svg()
-        .path(crate::runtime_svg("chat/discord.svg", DISCORD_MARK))
+        .path(crate::runtime_svg(path, mark))
         .flex_none()
         .size(px(size))
         .text_color(ink)
@@ -56,8 +72,11 @@ pub(super) struct ChatUi {
     pub token_in: Entity<InputState>,
     pub person_in: Entity<InputState>,
     pub person_for: Option<String>,
-    /// The perf build took its made-up connection (`LOOM_CHAT`).
+    /// The perf build took its made-up connection (`LOOM_CHAT`), and what it is.
     sampled: bool,
+    sample: Option<Value>,
+    /// The app the list's find field was last worded for.
+    pub find_app: Option<App>,
 }
 
 impl ChatUi {
@@ -67,7 +86,8 @@ impl ChatUi {
                 .placeholder("Bot token")
                 .masked(true)
         });
-        let person_in = cx.new(|cx| InputState::new(window, cx).placeholder("Discord name or id"));
+        let person_in =
+            cx.new(|cx| InputState::new(window, cx).placeholder(chat::App::Discord.person_hint()));
         cx.subscribe_in(
             &token_in,
             window,
@@ -100,36 +120,62 @@ impl ChatUi {
             person_in,
             person_for: None,
             sampled: false,
+            sample: None,
+            find_app: None,
         }
     }
 }
 
 impl Loom {
     /// The perf build's look at Chat apps before an instance has them (`LOOM_CHAT`, a
-    /// file holding a `chat` object as `chat.get` gives it): taken once it's caught up.
+    /// file holding a `chat` object as `chat.get` gives it, or every app's as `chats`):
+    /// taken once it's caught up, and again over what the instance says, so the page
+    /// shows it.
     pub(super) fn sample_chat(&mut self) {
-        if !cfg!(feature = "perf") || self.chat_ui.sampled || !self.model.synced {
+        if !cfg!(feature = "perf") || !self.model.synced {
             return;
         }
-        self.chat_ui.sampled = true;
-        let Some(path) = std::env::var_os("LOOM_CHAT") else {
-            return;
-        };
-        let read = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        if let Some(chat) = read {
-            self.model.chat_event(&json!({"chat": chat}));
+        if !self.chat_ui.sampled {
+            self.chat_ui.sampled = true;
+            let read = std::env::var_os("LOOM_CHAT")
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            self.chat_ui.sample = read.map(|chat| {
+                if chat.get("chats").is_some() {
+                    chat
+                } else {
+                    json!({"chat": chat})
+                }
+            });
+        }
+        if let Some(sample) = self.chat_ui.sample.clone() {
+            self.model.chat_event(&sample);
         }
     }
 
     /// Readies the page before it's drawn: the field that adds someone holds the draft of
     /// the place shown.
     pub(super) fn ready_chat_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = self.model.chat.app();
+        if self.chat_ui.find_app != Some(app) {
+            self.chat_ui.find_app = Some(app);
+            let words = if app == App::Telegram {
+                "Find a group"
+            } else {
+                "Find a channel"
+            };
+            self.list_ui
+                .find_in
+                .update(cx, |s, cx| s.set_placeholder(words, window, cx));
+        }
         let shows = self.model.chat.shows(self.list_split());
         let shown = self.model.chat.shown_place(shows).map(|p| p.id);
         if shown != self.chat_ui.person_for {
             self.chat_ui.person_for = shown.clone();
+            let hint = self.model.chat.app().person_hint();
+            self.chat_ui
+                .person_in
+                .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
             let draft = shown
                 .map(|id| self.model.chat.draft(&id))
                 .unwrap_or_default();
@@ -169,11 +215,20 @@ impl Loom {
         cx.notify();
     }
 
-    /// Settings › Chat apps: the connect card alone, or the places as a list page.
+    /// Settings › Chat apps: a tile per app; or on an app's page, its connect card alone,
+    /// or its places as a list page.
     pub(super) fn chat_apps_page(&mut self, cx: &mut Context<Self>) -> Div {
-        if self.model.chat.page() == PageShows::Card {
-            let card = self.chat_card(cx);
-            return self.settings_page("chat-apps-page", "Chat apps", None, vec![card]);
+        match self.model.chat.page() {
+            PageShows::Tiles => {
+                let tiles = self.chat_tiles(cx);
+                return self.settings_page("chat-apps-page", "Chat apps", None, vec![tiles]);
+            }
+            PageShows::Card => {
+                let head = self.chat_app_head(cx);
+                let card = self.chat_card(cx);
+                return self.settings_page_head("chat-apps-page", head, None, vec![card]);
+            }
+            PageShows::List => {}
         }
         let split = self.list_split();
         let shows = self.model.chat.shows(split);
@@ -201,7 +256,9 @@ impl Loom {
                 }))
                 .into_any_element(),
         );
-        self.list_detail(
+        let title = self.chat_app_head(cx);
+        self.list_layout(
+            title,
             ListPage {
                 id: "chat-apps-page",
                 title: "Chat apps",
@@ -216,6 +273,142 @@ impl Loom {
             },
             cx,
         )
+    }
+
+    /// An app's page's head: the way back to the tiles, and the app's name.
+    fn chat_app_head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let back = div()
+            .id("chat-apps-back")
+            .role(Role::Button)
+            .aria_label("Chat apps")
+            .size(px(control::ICON))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::ROW))
+            .text_color(p.ink_2)
+            .cursor_pointer()
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+            .child(Icon::new(Ico::ArrowLeft).small())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.model.chat.open_app(None);
+                cx.notify();
+            }));
+        div()
+            .min_h(px(control::BUTTON))
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .child(back)
+            .child(
+                div()
+                    .text_size(px(size::HEADING - 2.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(self.model.chat.app().name()),
+            )
+            .into_any_element()
+    }
+
+    /// The tiles: one per app the instance has, as Spools' Find draws an entry, its mark
+    /// in ink on a tile, its name, one quiet line, and Open, or Connect, filled, before
+    /// it's connected; outlined in ink once it is. Slack, faded, says it comes later.
+    fn chat_tiles(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let mut grid = div().w_full().flex().gap(px(space::M));
+        for app in self.model.chat.apps() {
+            let (line, connected) = self.model.chat_tile(app);
+            let button = self
+                .small_button(
+                    format!("chat-tile-open-{}", app.key()),
+                    if connected { "Open" } else { "Connect" },
+                    !connected,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model.chat.open_app(Some(app));
+                    cx.notify();
+                }));
+            grid = grid.child(self.chat_tile_box(
+                app.key(),
+                self.app_tile(app, control::TILE * 0.5),
+                app.name(),
+                line,
+                Some(button.into_any_element()),
+                connected,
+                false,
+            ));
+        }
+        let slack = div()
+            .size(px(control::TILE * 0.5))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::CARD - 1.0))
+            .bg(p.ink)
+            .text_color(p.bg)
+            .text_size(px(size::BODY))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("#")
+            .into_any_element();
+        grid = grid.child(self.chat_tile_box(
+            "slack",
+            slack,
+            "Slack",
+            "Later".into(),
+            None,
+            false,
+            true,
+        ));
+        grid.into_any_element()
+    }
+
+    /// One app's tile.
+    #[allow(clippy::too_many_arguments)]
+    fn chat_tile_box(
+        &self,
+        key: &str,
+        mark: AnyElement,
+        name: &str,
+        line: String,
+        button: Option<AnyElement>,
+        lit: bool,
+        faded: bool,
+    ) -> AnyElement {
+        let p = self.p;
+        div()
+            .id(SharedString::from(format!("chat-tile-{key}")))
+            .flex_1()
+            .min_w_0()
+            .min_h(px(150.0))
+            .p(px(space::L))
+            .flex()
+            .flex_col()
+            .gap(px(space::S + 2.0))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(if lit { p.ink } else { p.line })
+            .bg(self.card_fill())
+            .when(faded, |d| d.opacity(0.45))
+            .child(mark)
+            .child(
+                div()
+                    .text_size(px(size::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child(name.to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .line_clamp(2)
+                    .child(line),
+            )
+            .children(button.map(|b| div().flex().child(b)))
+            .into_any_element()
     }
 
     /// A small button with an icon before its words: Add, Open in Discord.
@@ -243,20 +436,28 @@ impl Loom {
             .child(label.to_string())
     }
 
-    /// Discord's mark on a tile in ink, as Spools draws one of its own: a place's lead in
-    /// the list, and the connection's.
-    fn discord_tile(&self, size: f32) -> AnyElement {
-        spools::mark_ink(self.p, "discord-chat", Some(DISCORD_MARK), "Discord", size)
-            .into_any_element()
+    /// An app's mark on a tile in ink, as Spools draws one of its own: its tile, a place's
+    /// lead in the list, and the connection's.
+    fn app_tile(&self, app: App, size: f32) -> AnyElement {
+        let (_, mark) = mark_of(app);
+        spools::mark_ink(
+            self.p,
+            &format!("{}-chat", app.key()),
+            Some(mark),
+            app.name(),
+            size,
+        )
+        .into_any_element()
     }
 
-    /// The list's first row: the connection, Discord with the bot's tag or how it stands.
+    /// The list's first row: the connection, the app with the bot's tag or how it stands.
     fn chat_connection_row(&self, lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let (line, dot) = self.model.chat_connection_row();
+        let app = self.model.chat.app();
         self.list_row(
             "chat-connection",
-            self.discord_tile(control::LEAD),
-            "Discord",
+            self.app_tile(app, control::LEAD),
+            app.name(),
             line,
             dot,
             lit,
@@ -269,8 +470,8 @@ impl Loom {
         .into_any_element()
     }
 
-    /// A place as a row of the list: Discord's mark, `#name`, its server and agents, a dot
-    /// while someone typed to add isn't added, and its state's dot.
+    /// A place as a row of the list: the app's mark, its name, its server and agents, a
+    /// dot while someone typed to add isn't added, and its state's dot.
     fn chat_place_row(&mut self, ix: usize, picked: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.model.chat_rows().get(ix).cloned() else {
             return div().into_any_element();
@@ -278,7 +479,7 @@ impl Loom {
         let id = row.id.clone();
         self.list_row_unsaved(
             format!("chat-place-{}", row.id),
-            self.discord_tile(control::LEAD),
+            self.app_tile(self.model.chat.app(), control::LEAD),
             row.title,
             row.line,
             row.dot,
@@ -293,22 +494,29 @@ impl Loom {
         .into_any_element()
     }
 
-    /// The connect card (docs/integrations.md, "Chat apps"): loom's knot tied to Discord's mark, slack
-    /// and dashed until the bot is connected, then taut; why it's failing; the four steps;
-    /// and at its foot Copy prompt, quiet, with Unlink and Disconnect once there's
+    /// The connect card (docs/integrations.md, "Chat apps"): loom's knot tied to the app's mark,
+    /// slack and dashed until the bot is connected, then taut; why it's failing; the four
+    /// steps; and at its foot Copy prompt, quiet, with Unlink and Disconnect once there's
     /// something to undo.
     fn chat_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
+        let app = self.model.chat.app();
         let conn = self.model.chat.conn.clone().unwrap_or_default();
         let taut = conn.state == chat::State::Connected;
+        let (_, mark) = mark_of(app);
         let tie = spools::spool_link(
             p,
-            "chat-tie/discord",
-            "discord-chat",
-            Some(DISCORD_MARK),
-            "Discord",
+            &format!("chat-tie/{}", app.key()),
+            &format!("{}-chat", app.key()),
+            Some(mark),
+            app.name(),
             taut,
         );
+        let prompt = if app == App::Telegram {
+            TELEGRAM_PROMPT
+        } else {
+            CHAT_PROMPT
+        };
         let failing = (conn.state == chat::State::Failing && !conn.error.is_empty()).then(|| {
             div()
                 .text_size(px(size::SMALL))
@@ -327,8 +535,8 @@ impl Loom {
             .cursor_pointer()
             .soft_ink(p.ink_3, p.ink)
             .child("Copy prompt")
-            .on_click(cx.listener(|this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(CHAT_PROMPT.to_string()));
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(prompt.to_string()));
                 this.notice = Some((
                     "Copied. Paste it to one of your agents.".into(),
                     Instant::now(),
@@ -374,7 +582,7 @@ impl Loom {
                     .text_size(px(size::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
-                    .child("Discord"),
+                    .child(app.name()),
             )
             .children(failing)
             .child(steps)
@@ -439,8 +647,11 @@ impl Loom {
                     .text_size(px(size::CAPTION))
                     .cursor_pointer()
                     .soft_ink(p.ink_3, p.ink)
-                    .child("Open Discord")
-                    .on_click(|_, _, cx| cx.open_url(chat::DEVELOPERS))
+                    .child(self.model.chat.app().make().1)
+                    .on_click({
+                        let to = self.model.chat.app().make().0;
+                        move |_, _, cx| cx.open_url(to)
+                    })
                     .into_any_element(),
             ),
             StepEnd::Token(why) => {
@@ -489,9 +700,17 @@ impl Loom {
                     .map(|c| c.invite.clone())
                     .unwrap_or_default();
                 Some(
-                    self.small_button("chat-invite", "Invite", true)
-                        .on_click(move |_, _, cx| cx.open_url(&invite))
-                        .into_any_element(),
+                    self.small_button(
+                        "chat-invite",
+                        if self.model.chat.app() == App::Telegram {
+                            "Add to group"
+                        } else {
+                            "Invite"
+                        },
+                        true,
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&invite))
+                    .into_any_element(),
                 )
             }
             StepEnd::Link => Some(
@@ -544,7 +763,7 @@ impl Loom {
                             .flex_none()
                             .text_size(px(size::BODY - 0.5))
                             .text_color(p.ink)
-                            .child(s.step.title()),
+                            .child(s.step.title(self.model.chat.app())),
                     )
                     .when(!wide, |d| d.child(div().flex_1()))
                     .children(end),
@@ -574,7 +793,17 @@ impl Loom {
             .as_ref()
             .map(|c| c.invite.clone())
             .unwrap_or_default();
-        let mut out = vec![self.pane_head(None, "Add a channel", None, None)];
+        let telegram = self.model.chat.app() == App::Telegram;
+        let mut out = vec![self.pane_head(
+            None,
+            if telegram {
+                "Add a group"
+            } else {
+                "Add a channel"
+            },
+            None,
+            None,
+        )];
         let add_button = |this: &Self, id: String, cx: &mut Context<Self>| {
             let place = id.clone();
             this.small_button(format!("chat-add-{id}"), "Add", false)
@@ -586,20 +815,33 @@ impl Loom {
                 }))
                 .into_any_element()
         };
+        // Telegram's groups are one list, each by its title; Discord's channels go under their server.
+        let mut groups = Vec::new();
         for (guild, channels) in &add.guilds {
-            let rows = channels
+            let rows: Vec<AnyElement> = channels
                 .iter()
                 .map(|(id, name)| {
                     self.row(
                         None,
-                        format!("#{}", name.trim_start_matches('#')),
+                        if telegram {
+                            name.clone()
+                        } else {
+                            format!("#{}", name.trim_start_matches('#'))
+                        },
                         None,
                         Some(add_button(self, id.clone(), cx)),
                     )
                     .into_any_element()
                 })
                 .collect();
-            out.push(self.group(Some(guild), rows));
+            if telegram {
+                groups.extend(rows);
+            } else {
+                out.push(self.group(Some(guild), rows));
+            }
+        }
+        if !groups.is_empty() {
+            out.push(self.group(None, groups));
         }
         if add.dm {
             let row = self
@@ -615,19 +857,40 @@ impl Loom {
         if add.guilds.is_empty() && !add.dm {
             let action = (!invite.is_empty()).then(|| {
                 let to = invite.clone();
-                self.small_button("chat-add-invite", "Invite", true)
-                    .on_click(move |_, _, cx| cx.open_url(&to))
-                    .into_any_element()
+                self.small_button(
+                    "chat-add-invite",
+                    if telegram { "Add to group" } else { "Invite" },
+                    true,
+                )
+                .on_click(move |_, _, cx| cx.open_url(&to))
+                .into_any_element()
             });
-            out.push(self.empty(Ico::MessagesSquare, "Every channel is linked", None, action));
+            out.push(self.empty(
+                Ico::MessagesSquare,
+                if telegram {
+                    "Every group is linked"
+                } else {
+                    "Every channel is linked"
+                },
+                None,
+                action,
+            ));
         } else if add.guilds.is_empty() && !invite.is_empty() {
             let to = invite.clone();
             out.push(
                 div()
                     .flex()
                     .child(
-                        self.small_button("chat-add-invite", "Add the bot to a server", false)
-                            .on_click(move |_, _, cx| cx.open_url(&to)),
+                        self.small_button(
+                            "chat-add-invite",
+                            if telegram {
+                                "Add the bot to a group"
+                            } else {
+                                "Add the bot to a server"
+                            },
+                            false,
+                        )
+                        .on_click(move |_, _, cx| cx.open_url(&to)),
                     )
                     .into_any_element(),
             );
@@ -642,11 +905,13 @@ impl Loom {
     fn chat_place_pane(&mut self, place: &Place, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.p;
         let link = place.link();
-        let open = self
-            .icon_button("chat-open-discord", Ico::ExternalLink, "Open in Discord")
-            .on_click(move |_, _, cx| cx.open_url(&link))
-            .into_any_element();
-        let mut out = vec![self.pane_head(None, place.title(), None, Some(open))];
+        let words = format!("Open in {}", self.model.chat.app().name());
+        let open = (!link.is_empty()).then(|| {
+            self.icon_button("chat-open-app", Ico::ExternalLink, &words)
+                .on_click(move |_, _, cx| cx.open_url(&link))
+                .into_any_element()
+        });
+        let mut out = vec![self.pane_head(None, place.title(), None, open)];
         if !place.error.is_empty() {
             out.push(
                 div()
@@ -731,7 +996,7 @@ impl Loom {
                 .text_size(px(size::CAPTION))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tint)
-                .child(format!("@{name}"));
+                .child(place.tag(&id, &name));
             let (pl, agent) = (place.id.clone(), id.clone());
             let remove = div()
                 .id(SharedString::from(format!("chat-agent-out-{id}")))

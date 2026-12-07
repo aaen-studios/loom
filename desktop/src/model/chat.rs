@@ -1,8 +1,9 @@
 //! Chat apps in the app (docs/integrations.md, "Chat apps"; protocol.md, "Chat apps"): the person's
-//! own Discord bot, connected to loom, and the places it answers in, as Settings → Chat
-//! apps shows them; and in an agent's chat, the person's own ask from Discord, the reply
-//! sent back there, and the quiet line someone else's ask leaves. The instance talks to
-//! Discord; this reads what it says and puts what the person picks into its commands.
+//! own Discord and Telegram bots, connected to loom, and the places they answer in, as
+//! Settings → Chat apps shows them: a tile per app, each opening its page; and in an
+//! agent's chat, the person's own ask from an app, the reply sent back there, and the
+//! quiet line someone else's ask leaves. The instance talks to the apps; this reads what
+//! it says and puts what the person picks into its commands.
 
 use std::collections::HashMap;
 
@@ -14,8 +15,69 @@ use super::{now_ms, s, tokens_short, Message, Model};
 /// A place's id for the person's direct messages with the bot.
 pub const DM: &str = "dm";
 
-/// Where to make a bot.
+/// Where to make a Discord bot.
 pub const DEVELOPERS: &str = "https://discord.com/developers/applications";
+/// Where to make a Telegram bot.
+pub const BOTFATHER: &str = "https://t.me/BotFather";
+
+/// A chat app loom connects to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum App {
+    #[default]
+    Discord,
+    Telegram,
+}
+
+/// The apps, as the page's tiles show them.
+pub const APPS: [App; 2] = [App::Discord, App::Telegram];
+
+impl App {
+    pub fn of(s: &str) -> App {
+        if s == "telegram" {
+            App::Telegram
+        } else {
+            App::Discord
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            App::Discord => "discord",
+            App::Telegram => "telegram",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            App::Discord => "Discord",
+            App::Telegram => "Telegram",
+        }
+    }
+
+    /// Where a bot is made, and the words that open it.
+    pub fn make(self) -> (&'static str, &'static str) {
+        match self {
+            App::Discord => (DEVELOPERS, "Open Discord"),
+            App::Telegram => (BOTFATHER, "Open BotFather"),
+        }
+    }
+
+    /// Its tile's line before it's connected.
+    pub fn line(self) -> &'static str {
+        match self {
+            App::Discord => "Your own bot, in servers and direct messages",
+            App::Telegram => "Your own bot, in groups and direct messages",
+        }
+    }
+
+    /// What the field that adds someone to a place asks for.
+    pub fn person_hint(self) -> &'static str {
+        match self {
+            App::Discord => "Discord name or id",
+            App::Telegram => "Telegram username or id",
+        }
+    }
+}
 
 /// How the connection stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +197,10 @@ pub struct Place {
     pub budget: i64,
     pub used: i64,
     pub error: String,
+    /// `group` for a Telegram group, called by its title.
+    pub kind: String,
+    /// On Telegram, each agent's command in the group (`/minecraft`), by agent.
+    pub commands: HashMap<String, String>,
 }
 
 impl Place {
@@ -165,6 +231,16 @@ impl Place {
             budget: v.get("budget").and_then(Value::as_i64).unwrap_or(0),
             used: v.get("used").and_then(Value::as_i64).unwrap_or(0),
             error: s(v, "error"),
+            kind: s(v, "kind"),
+            commands: v
+                .get("commands")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(a, c)| c.as_str().map(|c| (a.clone(), c.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -172,17 +248,39 @@ impl Place {
         self.id == DM
     }
 
-    /// Its name as the list and its page say it: `#mc-admins`, or Direct messages.
+    /// What reaches agent `id` with its name `name` there: its Telegram command, or `@Name`.
+    pub fn tag(&self, id: &str, name: &str) -> String {
+        self.commands
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| format!("@{name}"))
+    }
+
+    fn is_group(&self) -> bool {
+        self.kind == "group"
+    }
+
+    /// Its name as the list and its page say it: `#mc-admins`, a Telegram group's title,
+    /// or Direct messages.
     pub fn title(&self) -> String {
         if self.is_dm() {
             "Direct messages".into()
+        } else if self.is_group() {
+            self.name.clone()
         } else {
             format!("#{}", self.name.trim_start_matches('#'))
         }
     }
 
-    /// Where it is on Discord, for Open in Discord.
+    /// Where it is in its app, for Open in Discord or Telegram: a Telegram supergroup's
+    /// link, or none for a direct message or a basic group there.
     pub fn link(&self) -> String {
+        if self.is_group() {
+            return match self.id.strip_prefix("-100") {
+                Some(id) => format!("https://t.me/c/{id}"),
+                None => String::new(),
+            };
+        }
         if self.is_dm() {
             "https://discord.com/channels/@me".into()
         } else {
@@ -198,53 +296,58 @@ pub struct Code {
     pub until: i64,
 }
 
-/// The connection, as `chat.get` and `chat.updated` give it.
+/// A connection to one app, as `chat.get` and `chat.updated` give it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Connection {
+    pub app: App,
     pub state: State,
     pub error: String,
-    /// The bot Discord says the token is: its name and its tag (`loom#2210`).
+    /// The bot the app says the token is: its name and its tag (`loom#2210`, or
+    /// Telegram's `@aaen_loom_bot`).
     pub bot: Option<Who>,
     pub bot_tag: String,
     pub invite: String,
     pub you: Option<Who>,
     pub code: Option<Code>,
+    /// Discord's servers with their channels; on Telegram each group the bot heard of,
+    /// as a server of one channel, itself.
     pub guilds: Vec<Guild>,
     pub places: Vec<Place>,
 }
 
 impl Connection {
     pub fn of(v: &Value) -> Connection {
+        let app = App::of(&s(v, "app"));
         let bot = v.get("bot").filter(|b| b.is_object());
         let code = v.get("code").filter(|c| c.is_object()).map(|c| Code {
             code: s(c, "code"),
             until: c.get("until").and_then(Value::as_i64).unwrap_or(0),
         });
+        let bot_tag = match (app, bot) {
+            (App::Telegram, Some(b)) if !s(b, "username").is_empty() => {
+                format!("@{}", s(b, "username"))
+            }
+            (_, b) => b.map(|b| s(b, "tag")).unwrap_or_default(),
+        };
+        let groups = v.get("groups").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .map(|g| Guild {
+                    id: s(g, "id"),
+                    name: s(g, "name"),
+                    channels: vec![(s(g, "id"), s(g, "name"))],
+                })
+                .collect()
+        });
         Connection {
+            app,
             state: State::of(&s(v, "state")),
             error: s(v, "error"),
             bot: bot.and_then(Who::of),
-            bot_tag: bot.map(|b| s(b, "tag")).unwrap_or_default(),
+            bot_tag,
             invite: s(v, "invite"),
             you: v.get("you").filter(|y| y.is_object()).and_then(Who::of),
             code: code.filter(|c| !c.code.is_empty()),
-            guilds: v
-                .get("guilds")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .map(|g| Guild {
-                            id: s(g, "id"),
-                            name: s(g, "name"),
-                            channels: g
-                                .get("channels")
-                                .and_then(Value::as_array)
-                                .map(|c| c.iter().map(|c| (s(c, "id"), s(c, "name"))).collect())
-                                .unwrap_or_default(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            guilds: groups.unwrap_or_else(|| Connection::guilds_of(v)),
             places: v
                 .get("places")
                 .and_then(Value::as_array)
@@ -253,7 +356,26 @@ impl Connection {
         }
     }
 
-    /// The bot's name as the token step says it once Discord has it: its tag, or its name.
+    fn guilds_of(v: &Value) -> Vec<Guild> {
+        v.get("guilds")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|g| Guild {
+                        id: s(g, "id"),
+                        name: s(g, "name"),
+                        channels: g
+                            .get("channels")
+                            .and_then(Value::as_array)
+                            .map(|c| c.iter().map(|c| (s(c, "id"), s(c, "name"))).collect())
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The bot's name as the token step says it once the app has it: its tag, or its name.
     pub fn bot_words(&self) -> String {
         match &self.bot {
             Some(_) if !self.bot_tag.is_empty() => self.bot_tag.clone(),
@@ -304,10 +426,11 @@ pub enum Step {
 pub const STEPS: [Step; 4] = [Step::Make, Step::Token, Step::Invite, Step::Link];
 
 impl Step {
-    pub fn title(self) -> &'static str {
+    pub fn title(self, app: App) -> &'static str {
         match self {
             Step::Make => "Make a bot",
             Step::Token => "Its token",
+            Step::Invite if app == App::Telegram => "Add it to a group",
             Step::Invite => "Add it to a server",
             Step::Link => "Link your account",
         }
@@ -394,6 +517,8 @@ pub enum Pick {
 /// What the whole page is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageShows {
+    /// A tile per app, each opening its page.
+    Tiles,
     /// The connect card alone, while there's no place and the steps aren't done.
     Card,
     /// The places down the left, the connection first, and the one picked beside them.
@@ -442,13 +567,18 @@ pub struct Addable {
     pub dm: bool,
 }
 
-/// Chat apps as the app keeps them: the connection as the instance last said it, whether
-/// it's been asked for and should be again, what's picked and open on the page, what
-/// Discord said of the last token, a token on its way, and what's typed in each place's
-/// field to add someone, kept while the app runs as a list page's drafts are.
+/// Chat apps as the app keeps them: every app's connection as the instance last said it,
+/// the app whose page is open (none for the tiles) and its connection, whether they've
+/// been asked for and should be again, what's picked and open on the page, what the app
+/// said of the last token, a token on its way, and what's typed in each place's field to
+/// add someone, kept while the app runs as a list page's drafts are.
 #[derive(Clone, Debug, Default)]
 pub struct ChatApps {
+    pub open: Option<App>,
     pub conn: Option<Connection>,
+    conns: Vec<Connection>,
+    /// The instance says every app's connection (`chats`): one before 0.7.5 has Discord only.
+    every: bool,
     asked: bool,
     stale: bool,
     pub pick: Pick,
@@ -459,8 +589,47 @@ pub struct ChatApps {
 }
 
 impl ChatApps {
+    /// The app whose page is open, or Discord's for the tiles.
+    pub fn app(&self) -> App {
+        self.open.unwrap_or_default()
+    }
+
+    /// The apps the tiles show: Telegram once the instance has it.
+    pub fn apps(&self) -> Vec<App> {
+        APPS.iter()
+            .copied()
+            .filter(|&a| a == App::Discord || self.every)
+            .collect()
+    }
+
+    /// App `app`'s connection, as the instance last said it.
+    pub fn conn_of(&self, app: App) -> Option<&Connection> {
+        self.conns.iter().find(|c| c.app == app)
+    }
+
+    /// Opens app `app`'s page from its tile, or the tiles again with none.
+    pub fn open_app(&mut self, app: Option<App>) {
+        self.open = app;
+        self.conn = app.and_then(|a| self.conn_of(a).cloned());
+        self.pick = Pick::Nothing;
+        self.menu = None;
+        self.said = None;
+    }
+
+    /// Takes one app's connection in place of what was kept.
+    fn take(&mut self, conn: Connection) {
+        if self.open == Some(conn.app) {
+            self.conn = Some(conn.clone());
+        }
+        self.conns.retain(|c| c.app != conn.app);
+        self.conns.push(conn);
+    }
+
     /// What the page is.
     pub fn page(&self) -> PageShows {
+        if self.open.is_none() {
+            return PageShows::Tiles;
+        }
         match &self.conn {
             Some(c) if !c.places.is_empty() || c.set_up() => PageShows::List,
             _ => PageShows::Card,
@@ -778,8 +947,7 @@ impl Model {
 
     /// The page opened: the connection is asked for again, and nothing's picked.
     pub fn open_chat_apps(&mut self) -> Vec<Value> {
-        self.chat.pick = Pick::Nothing;
-        self.chat.menu = None;
+        self.chat.open_app(None);
         self.chat.stale = true;
         self.chat_fetches()
     }
@@ -789,19 +957,33 @@ impl Model {
         self.chat.stale = true;
     }
 
-    /// `chat.updated`: the connection, the whole of it.
+    /// `chat.updated`: every app's connection (`chats`), or Discord's alone from an
+    /// instance before 0.7.5.
     pub fn chat_event(&mut self, f: &Value) {
-        if let Some(c) = f.get("chat").filter(|c| c.is_object()) {
+        self.take_chats(f);
+    }
+
+    /// What an answer or `chat.updated` says: `chats` where it has them, else `chat`.
+    fn take_chats(&mut self, v: &Value) {
+        if let Some(all) = v.get("chats").and_then(Value::as_array) {
+            self.chat.every = true;
+            for c in all.iter().filter(|c| c.is_object()) {
+                self.take_chat(c);
+            }
+            return;
+        }
+        let c = v.get("chat").filter(|c| c.is_object()).unwrap_or(v);
+        if c.get("state").is_some() {
             self.take_chat(c);
         }
     }
 
     fn take_chat(&mut self, c: &Value) {
         let conn = Connection::of(c);
-        if conn.state != State::Off && conn.bot.is_some() {
+        if conn.state != State::Off && conn.bot.is_some() && self.chat.open == Some(conn.app) {
             self.chat.said = None;
         }
-        self.chat.conn = Some(conn);
+        self.chat.take(conn);
     }
 
     /// The answers to the `chat.*` commands. Gives whether `id` was one.
@@ -820,7 +1002,7 @@ impl Model {
                 return true;
             }
             let said = match s(e, "code").as_str() {
-                "bad_token" => "Discord turned that token away.".to_string(),
+                "bad_token" => format!("{} turned that token away.", self.chat.app().name()),
                 _ => s(e, "message"),
             };
             if token {
@@ -833,20 +1015,19 @@ impl Model {
             return true;
         }
         let value = f.get("value").unwrap_or(&Value::Null);
-        let c = value.get("chat").filter(|c| c.is_object()).unwrap_or(value);
-        if c.get("state").is_some() {
-            self.take_chat(c);
-        }
+        self.take_chats(value);
         true
     }
 
+    /// A `chat.*` command for the app whose page is open; `chat.get` asks for every app.
     fn chat_cmd(&mut self, prefix: &str, name: &str, args: Value) -> Value {
         let id = self.id(prefix);
-        if args.is_null() {
-            json!({"t": "cmd", "id": id, "name": name})
-        } else {
-            json!({"t": "cmd", "id": id, "name": name, "args": args})
+        if name == "chat.get" {
+            return json!({"t": "cmd", "id": id, "name": name});
         }
+        let mut args = if args.is_object() { args } else { json!({}) };
+        args["app"] = json!(self.chat.app().key());
+        json!({"t": "cmd", "id": id, "name": name, "args": args})
     }
 
     /// Connect with the token typed: none for an empty one.
@@ -856,11 +1037,7 @@ impl Model {
             return None;
         }
         self.chat.said = None;
-        let f = self.chat_cmd(
-            "app.chat_connect",
-            "chat.connect",
-            json!({"app": "discord", "token": token}),
-        );
+        let f = self.chat_cmd("app.chat_connect", "chat.connect", json!({"token": token}));
         self.chat.connecting = f["id"].as_str().map(str::to_string);
         Some(f)
     }
@@ -1121,6 +1298,28 @@ impl Model {
     pub fn chat_steps(&self) -> Vec<StepShown> {
         steps(self.chat.conn.as_ref(), self.chat.said.as_deref(), now_ms())
     }
+
+    /// An app's tile: its line, and whether it's connected or on its way (Open) or not
+    /// yet (Connect).
+    pub fn chat_tile(&self, app: App) -> (String, bool) {
+        let Some(c) = self.chat.conn_of(app) else {
+            return (app.line().into(), false);
+        };
+        match c.state {
+            State::Off => (app.line().into(), false),
+            State::Connecting => ("Connecting…".into(), true),
+            State::Failing => (first_line(&c.error), true),
+            State::Connected => {
+                let n = c.places.len();
+                let places = if n == 1 {
+                    "1 place".to_string()
+                } else {
+                    format!("{n} places")
+                };
+                (format!("{} · {places}", c.bot_words()), true)
+            }
+        }
+    }
 }
 
 /// A message's first line, for a row.
@@ -1163,6 +1362,7 @@ mod tests {
             {"id": "a_2", "name": "Minecraft", "color": "moss"},
             {"id": "a_3", "name": "Bugbot", "color": "coral"}
         ]}));
+        m.chat.open_app(Some(App::Discord));
         assert!(m.take_chat_answer("app.chat_get_1", &json!({"value": {"chat": connected()}})));
         m
     }
@@ -1194,6 +1394,7 @@ mod tests {
     #[test]
     fn the_card_shows_until_a_place_is_linked_or_the_steps_are_done() {
         let mut m = Model::default();
+        m.chat.open_app(Some(App::Discord));
         assert_eq!(m.chat.page(), PageShows::Card);
         m.take_chat(&json!({"state": "off", "places": []}));
         assert_eq!(m.chat.page(), PageShows::Card);
@@ -1321,7 +1522,7 @@ mod tests {
         // Linking one: in the list at once, picked, and gone from Add.
         let f = m.chat_add_place("503").unwrap();
         assert_eq!(f["name"], "chat.place");
-        assert_eq!(f["args"], json!({"place": {"id": "503"}}));
+        assert_eq!(f["args"], json!({"app": "discord", "place": {"id": "503"}}));
         assert_eq!(m.chat.pick, Pick::Place("503".into()));
         assert!(m.chat.addable().guilds.is_empty());
         assert!(m.chat_rows().iter().any(|r| r.title == "#general"));
@@ -1330,7 +1531,7 @@ mod tests {
         // Removing one: gone at once, and offered again.
         let f = m.chat_remove_place("dm");
         assert_eq!(f["name"], "chat.place.remove");
-        assert_eq!(f["args"], json!({"id": "dm"}));
+        assert_eq!(f["args"], json!({"app": "discord", "id": "dm"}));
         assert!(m.chat.addable().dm);
         assert_eq!(m.chat.pick, Pick::Nothing);
     }
@@ -1339,7 +1540,10 @@ mod tests {
     fn a_places_changes_go_as_chat_place_and_show_at_once() {
         let mut m = model();
         let f = m.chat_set_loom("501", "a_2").unwrap();
-        assert_eq!(f["args"], json!({"place": {"id": "501", "loom": "a_2"}}));
+        assert_eq!(
+            f["args"],
+            json!({"app": "discord", "place": {"id": "501", "loom": "a_2"}})
+        );
         let place = |m: &Model| m.chat.places().into_iter().find(|p| p.id == "501").unwrap();
         assert_eq!(m.chat_loom_words(&place(&m)), "Minecraft");
         // Taking out the agent @loom goes to sends it to whoever fits.
@@ -1410,6 +1614,7 @@ mod tests {
     #[test]
     fn a_token_discord_turns_away_is_said_on_its_step() {
         let mut m = Model::default();
+        m.chat.open_app(Some(App::Discord));
         assert!(m.chat_connect("   ").is_none());
         let f = m.chat_connect(" abc.def ").unwrap();
         assert_eq!(f["name"], "chat.connect");
@@ -1445,6 +1650,7 @@ mod tests {
     #[test]
     fn the_connection_is_asked_for_once_caught_up_and_when_it_changed() {
         let mut m = Model::default();
+        m.chat.open_app(Some(App::Discord));
         assert!(m.chat_fetches().is_empty());
         m.synced = true;
         assert_eq!(m.chat_fetches()[0]["name"], "chat.get");
@@ -1634,5 +1840,52 @@ mod tests {
             })
         );
         assert_eq!(typed_who(" @ "), None);
+    }
+
+    #[test]
+    fn the_page_opens_on_a_tile_per_app_and_each_opens_its_page() {
+        let mut m = Model {
+            synced: true,
+            ..Model::default()
+        };
+        assert_eq!(m.chat.page(), PageShows::Tiles);
+        // An instance before 0.7.5 says Discord alone: no Telegram tile.
+        assert!(m.take_chat_answer("app.chat_get_1", &json!({"value": {"chat": connected()}})));
+        assert_eq!(m.chat.apps(), vec![App::Discord]);
+        assert_eq!(
+            m.chat_tile(App::Discord),
+            ("loom#2210 · 3 places".into(), true)
+        );
+        let telegram = json!({
+            "app": "telegram", "state": "connected", "error": "",
+            "bot": {"id": "777", "name": "loom", "username": "aaen_loom_bot", "reads": false},
+            "invite": "https://t.me/aaen_loom_bot?startgroup=true",
+            "you": null, "code": null, "link": "",
+            "groups": [{"id": "-1001234", "name": "Minecraft crew", "kind": "supergroup", "forum": false}],
+            "places": [{"id": "-1001234", "guild": "", "name": "Minecraft crew", "kind": "group", "agents": ["a_2"],
+                "loom": "", "people": [{"id": "", "name": "ola_mc"}], "everyone": "reads", "budget": 200000,
+                "used": 0, "error": "", "commands": {"a_2": "/minecraft"}}]
+        });
+        m.chat_event(&json!({"chat": connected(), "chats": [connected(), telegram]}));
+        assert_eq!(m.chat.apps(), vec![App::Discord, App::Telegram]);
+        assert_eq!(
+            m.chat_tile(App::Telegram),
+            ("@aaen_loom_bot · 1 place".into(), true)
+        );
+        // Telegram's page: its groups, by their titles, and its commands.
+        m.chat.open_app(Some(App::Telegram));
+        assert_eq!(m.chat.page(), PageShows::List);
+        let place = m.chat.places()[0].clone();
+        assert_eq!(place.title(), "Minecraft crew");
+        assert_eq!(place.link(), "https://t.me/c/1234");
+        assert_eq!(place.tag("a_2", "Minecraft"), "/minecraft");
+        assert_eq!(m.chat_connection_row().0, "Link your account");
+        // What's sent is Telegram's.
+        let f = m.chat_link();
+        assert_eq!(f["args"], json!({"app": "telegram"}));
+        // Back to the tiles.
+        m.chat.open_app(None);
+        assert_eq!(m.chat.page(), PageShows::Tiles);
+        assert!(m.chat.conn.is_none());
     }
 }
