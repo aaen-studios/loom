@@ -24,7 +24,7 @@ The app's version (`CFBundleShortVersionString`) is the release's major and mino
 
 ### Signing
 
-The app's Release build is signed by hand ([`signing.yml`](signing.yml)) with loom's own Apple Distribution certificate, which CI keeps as a secret, and an App Store profile for each bundle ID, which `appstore.calx sign` makes through the API when there isn't a good one and installs. This was chosen over the alternatives because:
+The app's Release build is signed by hand ([`signing.yml`](signing.yml)) with loom's own Apple Distribution certificate, which CI keeps as a secret, and an App Store profile for each bundle ID, the app's and its notification service extension's (`no.aaenz.loom.notify`), which `appstore.calx sign` makes through the API when there isn't a good one and installs. This was chosen over the alternatives because:
 
 - **fastlane match** needs Ruby, a second private repository or a bucket for the certificates, and a passphrase for it.
 - **Xcode's automatic signing** on CI makes a new development certificate on each fresh runner, until Apple's limit refuses more.

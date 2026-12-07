@@ -13,15 +13,26 @@ import shared.obj.{Obj, str_at}
 import shared.seal
 
 /// The account the box key is kept under, in the app's credential store service.
-const ACCOUNT: str = "push box"
+/// Before 0.7.5 it was "push box", readable only while the phone was unlocked, so the
+/// extension couldn't open a push on a locked phone; a phone makes a new one.
+const ACCOUNT: str = "push box 2"
+
+/// Where the box key is kept: in the keychain group the app and its notification
+/// service extension share, the first in both's `keychain-access-groups`, which the
+/// Keychain keeps it in when it names none; readable from the first unlock, while
+/// the phone is locked; and never in a backup.
+fn store() -> keyring.Store {
+    return keyring.Store.new().access(keyring.Access.AfterFirstUnlock).this_device_only()
+}
 
 /// The phone's box key, made and kept the first time.
 pub fn box_key(service: String) -> X25519Key ! keyring.Error {
-    if let kept = try keyring.get_bytes(service.copy(), String(ACCOUNT)) {
+    let kept_in = store()
+    if let kept = try kept_in.get_bytes(service.copy(), String(ACCOUNT)) {
         if let key = X25519Key.from_bytes(kept) { return key }
     }
     let made = X25519Key.generate()
-    try keyring.set_bytes(service, String(ACCOUNT), made.bytes())
+    try kept_in.set_bytes(service, String(ACCOUNT), made.bytes())
     return made
 }
 

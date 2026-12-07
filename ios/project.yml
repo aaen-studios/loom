@@ -101,6 +101,24 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_STRICT_CONCURRENCY: complete
         ENABLE_PREVIEWS: YES
+    dependencies:
+      - target: LoomNotify
+  # Opens pushes that came through the push relay (docs/notifications.md, "The push
+  # relay"), with the core, and the box key in the keychain group it shares with the app.
+  LoomNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LoomNotify
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: no.aaenz.loom.notify
+        PRODUCT_NAME: LoomNotify
+        INFOPLIST_FILE: LoomNotify/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LoomNotify/LoomNotify.entitlements
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_STRICT_CONCURRENCY: complete
+        DEAD_CODE_STRIPPING: YES
   # The app's unit tests, of what it works out without the core, run in the app in the
   # simulator (ios/README.md, "Testing it").
   LoomTests:

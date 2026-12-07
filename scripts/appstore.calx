@@ -82,7 +82,7 @@ const NOTES_MAX: usize = 4000
 /// Where the App Store page's words are kept, one file each (ios/store/README.md).
 const STORE: str = "ios/store"
 
-/// One of the app's bundle IDs: the app, and later its extensions.
+/// One of the app's bundle IDs: the app, and its notification service extension.
 struct Target {
     bundle: String
     name: String
@@ -90,7 +90,7 @@ struct Target {
 }
 
 fn targets() -> List<Target> {
-    return [Target { bundle: String(APP), name: String("loom"), push: true }]
+    return [Target { bundle: String(APP), name: String("loom"), push: true }, Target { bundle: "{APP}.notify", name: String("loom notify"), push: false }]
 }
 
 fn now_s() -> i64 {
