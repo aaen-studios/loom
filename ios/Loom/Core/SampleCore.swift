@@ -531,8 +531,24 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 }
                 tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
             case "acp.list":
-                // Two brains, for a new agent's (LOO-71).
-                tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [["name": "claude", "title": "Claude Code"], ["name": "codex", "title": "Codex"]], "computers": true]])
+                // Two brains, for a new agent's (LOO-71), Claude Code's with its plan's
+                // limits (LOO-335): the session's resetting in a few hours, the week's on a
+                // weekday.
+                let now = Sample.now()
+                let limits: JSON = ["plan": "Claude Max", "session": ["used": 42, "resets": JSON(now + 3 * 3_600_000)], "week": ["used": 78, "resets": JSON(now + 4 * 86_400_000)]]
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [["name": "claude", "title": "Claude Code", "limits": limits], ["name": "codex", "title": "Codex"]], "computers": true]])
+            case "agent.summary":
+                // What an agent used (LOO-490): this month on two models, and one its chat
+                // fell back to.
+                tell(["t": "result", "id": f["id"], "ok": true, "value": [
+                    "memories": 12, "skills": 4, "tables": 1, "files": 38, "bytes": 1_204_000, "routines": 2,
+                    "tokens_today": 412_000, "tokens_month": 18_600_000,
+                    "models_month": [
+                        ["model": "opus", "name": "Opus 5.5", "tokens": 12_100_000, "fallback": false],
+                        ["model": "sonnet", "name": "Sonnet 5.5", "tokens": 5_300_000, "fallback": true],
+                        ["model": "", "name": "Earlier", "tokens": 1_200_000, "fallback": false],
+                    ],
+                ]])
             case "agent.create":
                 // Made as the instance makes it, its thread idle at first.
                 let a = f["args"]
