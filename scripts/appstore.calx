@@ -937,7 +937,7 @@ fn unmark(line: String) -> String {
 /// The public group, whose link loom.rip gives (site/src/lib/site.mjs, TESTFLIGHT). It's
 /// made by hand in App Store Connect, and every tag's build goes to it.
 const PUBLIC: str = "Public Testflight"
-/// The first public group, which gets each build too for as long as it's there.
+/// The first public group, which gets every build too.
 const FRIENDS: str = "Friends"
 const PRIVACY_URL: str = "https://github.com/aaen-studios/loom/blob/main/site/docs/privacy.md"
 
@@ -1072,7 +1072,7 @@ fn beta(version: String, number: String, notes: String) ! Error {
     _ = try api.must("PATCH", "/v1/betaAppReviewDetails/{detail}", some(change("betaAppReviewDetails", detail, reviewing)))
     println("the test information and Beta App Review's details are set")
 
-    // The public group, with its link on, and Friends while it's there.
+    // The public group, with its link on, and Friends.
     var group = Json.Null
     var friends = Json.Null
     for g in try api.all("/v1/betaGroups?filter[app]={app}&filter[isInternalGroup]=false&limit=200") {
@@ -1099,7 +1099,9 @@ fn beta(version: String, number: String, notes: String) ! Error {
     }
     let added = try add_to_group(mut api, gid.copy(), build_id.copy())
     if not added.ok() { fail "couldn't give the build to {PUBLIC}, App Store Connect says {added.why()}" }
-    if friends != Json.Null {
+    if friends == Json.Null {
+        println("::warning::TestFlight has no outside group named {FRIENDS}, so it doesn't get this build")
+    } else {
         let also = try add_to_group(mut api, id_of(friends.copy()), build_id.copy())
         if not also.ok() { println("::warning::couldn't give the build to {FRIENDS}: {also.why()}") }
     }

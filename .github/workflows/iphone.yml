@@ -7,8 +7,8 @@ name: iphone
 # - A push to main that changes the app: the app built and signed as for the App
 #   Store, so a change that breaks that shows at once. Nothing is uploaded.
 # - A tag v…: the only builds uploaded, and every one is. That release's build goes to
-#   TestFlight's internal testers and its public group (Public Testflight, and Friends
-#   while it's there) through Beta App Review, and, once it's processed, to App Review.
+#   TestFlight's internal testers and its public group (Public Testflight, and
+#   Friends) through Beta App Review, and, once it's processed, to App Review.
 #   One App Review at a time: a newer release takes the place of one waiting for review
 #   or in review.
 # - Run by hand with `build`: main built as a push builds it. With `review`: App Review
@@ -271,8 +271,8 @@ jobs:
           NUMBER: ${{ needs.plan.outputs.number }}
         run: calx scripts/appstore.calx wait "$APP" "$NUMBER" --release "$VERSION" --notes "$(git log -1 --format=%s)"
 
-  # A tag's build to TestFlight's public group, Public Testflight, and to Friends while
-  # it's there, through Beta App Review (scripts/appstore.calx, `beta`). On the schedule,
+  # A tag's build to TestFlight's public groups, Public Testflight and Friends, through
+  # Beta App Review (scripts/appstore.calx, `beta`). On the schedule,
   # the newest build, so one that waited for an earlier build of its version to be
   # reviewed goes then. Runs one at a time.
   public:
