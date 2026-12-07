@@ -4270,6 +4270,50 @@ fn a_confined_agent_is_at_home_in_its_folder() {
     assert(str_at(e.copy(), "HOME") == some(String("/d/private/u_1/a_2")) and str_at(e.copy(), "USERPROFILE") == some(String("/d/private/u_1/a_2")) and str_at(e, "TEMP") == some(String("/d/private/u_1/a_2/.tmp")))
 }
 
+// The folder Git for Windows is in, for the git at `git`, where it has Git Bash: the
+// one with `bin/bash.exe` and `usr/bin`, git's own folder's parent or the one above
+// it, as git is `cmd\git.exe`, `bin\git.exe` or `mingw64\bin\git.exe` there. None
+// where there's no Git Bash.
+fn git_root(git: String) -> String? {
+    var here = parent_dir(git)
+    for _ in 0..2 {
+        let d = here.copy() else return none
+        let up = parent_dir(d) else return none
+        if fs.is_file("{up}/bin/bash.exe") and fs.is_dir("{up}/usr/bin") { return some(up) }
+        here = some(up)
+    }
+    return none
+}
+
+@test
+fn git_bash_is_found_from_git() {
+    let scratch = fs.temp_dir()!
+    let made: List<str> = ["Git/cmd", "Git/bin", "Git/usr/bin", "Git/mingw64/bin", "other/bin"]
+    for m in made { fs.make_dir_all("{scratch}/{m}")! }
+    fs.write_text("{scratch}/Git/bin/bash.exe", String(""))!
+    assert(git_root("{scratch}/Git/cmd/git.exe") == some("{scratch}/Git"))
+    assert(git_root("{scratch}/Git/bin/git.exe") == some("{scratch}/Git"))
+    assert(git_root("{scratch}/Git/mingw64/bin/git.exe") == some("{scratch}/Git"))
+    assert(git_root("{scratch}/other/bin/git.exe") == none)
+    fs.remove_dir_all(scratch)!
+}
+
+// What tells a confined secluded agent's program which shell it has on Windows
+// (LOO-467): Claude Code's is Git Bash, at `bash`, where Git Bash runs in `jail`,
+// as it does from Git for Windows 2.98 (acp.bash_fails), and PowerShell, which
+// always does, where it doesn't or there's none. `env` and `folder` are what the
+// program gets.
+fn confined_shell(bash: String?, env: Json, folder: String, jail: Confine?) -> Json {
+    let powershell = Obj.new().s("CLAUDE_CODE_USE_POWERSHELL_TOOL", String("1")).done()
+    let b = bash else return powershell
+    let j = jail else return powershell
+    if let why = acp.bash_fails(b.copy(), env, folder, j.copy()) {
+        eprintln("loom: Git Bash at {b} doesn't run confined ({why}), so a secluded agent's shell is PowerShell; Git for Windows 2.98 or later runs it")
+        return powershell
+    }
+    return Obj.new().s("CLAUDE_CODE_GIT_BASH_PATH", b).done()
+}
+
 // Why a person's agent can't run on `program`: the owner kept it to others.
 fn not_given(program: String) -> String {
     return "The owner hasn't given you the agent program {program}. Ask them for it, or switch this agent to one you have."
@@ -4919,7 +4963,7 @@ impl Instance {
     // and writes its folder, reads the agent programs, its program and loom mcp
     // where they're not the system's own, and Deno, and has the internet. Its gate
     // is started first, so loom mcp reaches loom's tools.
-    fn jail_for(i: mut Instance, user: String, agent: String, folder: String) -> (Confine, String) ! Error {
+    fn jail_for(i: mut Instance, user: String, agent: String, folder: String) -> (Confine, String, String?) ! Error {
         let name = i.confinement(user.copy(), agent.copy())
         try fs.make_dir_all(folder.copy())
         try fs.make_dir_all("{folder}/.tmp")
@@ -4936,11 +4980,21 @@ impl Instance {
         let windows = os() == "windows"
         let mcp = i.own_exe()
         var dirs = List<String>()
-        for p in [mcp, process.which(String("node")) ?? String(), process.which(String("git")) ?? String()] {
+        let git = process.which(String("git")) ?? String()
+        var bash: String? = none
+        for p in [mcp, process.which(String("node")) ?? String(), git.copy()] {
             if p.len() == 0 { continue }
             let real = match fs.real_path(p.copy()) {
                 ok(r) => r,
                 err(_) => p.copy(),
+            }
+            // On Windows, Git Bash where Git for Windows keeps it, as Claude Code finds it
+            // from git, with the whole of Git for Windows, which it runs from (LOO-467).
+            if windows and p == git {
+                if let root = git_root(real.copy()) {
+                    if not system_folder(root.copy(), windows) { c = c.read(root.copy()) }
+                    bash = some("{root}\\bin\\bash.exe")
+                }
             }
             let dir = parent_dir(real.copy()) ?? real
             if dirs.contains(dir.copy()) { continue }
@@ -4951,7 +5005,7 @@ impl Instance {
             let (t, stop) = try gate.start_local(name.copy(), i.server.port)
             i.local_gates.insert(name, (t, stop))
         }
-        return (c, confined_path(variable(String("PATH")) ?? String(), dirs))
+        return (c, confined_path(variable(String("PATH")) ?? String(), dirs), bash)
     }
 
     // Takes back what `user`'s agent `agent` was given to run confined, once nothing
@@ -29824,10 +29878,12 @@ impl Instance {
         let confined = private and not boxed and i.confines()
         var jail: Confine? = none
         var jail_path = String()
+        var bash: String? = none
         if confined {
-            let (c, p) = try i.jail_for(user.copy(), id.copy(), folder.copy())
+            let (c, p, b) = try i.jail_for(user.copy(), id.copy(), folder.copy())
             jail = some(c)
             jail_path = p
+            bash = b
         }
         if private and not boxed and not confined and not i.private_unconfined { fail if i.boxes == none { String(PRIVATE_CANT_RUN) } else { String(PRIVATE_NOT_ISOLATED) } }
         let shared = try i.share_for(user.copy(), program.copy()) != none
@@ -29907,9 +29963,10 @@ impl Instance {
                 }
             }
             settings = merge(settings, merge(confined_env(folder.copy()), Obj.new().s("PATH", jail_path).done()))
-            // Git Bash's MSYS runtime doesn't start in an AppContainer (CLX-486), so on
-            // Windows Claude Code's shell is PowerShell, which does.
-            if os() == "windows" { settings = merge(Obj.new().s("CLAUDE_CODE_USE_POWERSHELL_TOOL", String("1")).done(), settings) }
+            // On Windows Claude Code's shell is Git Bash where it runs confined, as from
+            // Git for Windows 2.98, and PowerShell where it doesn't (LOO-467). The
+            // agent's own settings still win.
+            if os() == "windows" { settings = merge(confined_shell(bash, settings.copy(), folder.copy(), jail.copy()), settings) }
         }
         // Its folder, and its instructions and skills where they changed, together: in a
         // sandbox, one exec rather than one for each file.

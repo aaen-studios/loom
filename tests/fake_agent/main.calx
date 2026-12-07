@@ -111,6 +111,9 @@ module tests.fake_agent.main
 //     /fallbackonce MODEL a notice that MODEL answered this once, and the session
 //                         stays where it was, with no config_option_update
 //     /env NAME           says NAME=VALUE, its environment variable NAME
+//     /bash COMMAND       runs COMMAND in Git Bash as Claude Code's Bash tool does on
+//                         Windows, with `bash -c` at CLAUDE_CODE_GIT_BASH_PATH, and
+//                         says what it printed, or "bash: none" where it has none
 //     /net HOST:PORT      says whether HOST:PORT can be reached straight ("direct
 //                         open" or "direct closed"), and through the proxy
 //                         HTTPS_PROXY names with CONNECT ("proxy 200", the
@@ -257,6 +260,7 @@ pub enum Step {
     Cat(String)     // says what the file holds, or why it can't, as a confined agent's reads (LOO-462)
     Ls(String)      // says what the folder holds, or why it can't
     Run(String)     // runs a program with its arguments, split on spaces, and says what it printed
+    Bash(String)    // /bash COMMAND: Git Bash, as Claude Code's Bash tool runs it on Windows (LOO-467)
     Net(String)
     Base(String)    // /base NAME: asks the address in the variable NAME for /v1/models, as a model's proxy is asked, and says the first line of its answer
     Servers
@@ -401,6 +405,8 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.Ls(rest))
         } else if word == "/run" {
             steps.push(Step.Run(rest))
+        } else if word == "/bash" {
+            steps.push(Step.Bash(rest))
         } else if word == "/net" {
             steps.push(Step.Net(rest))
         } else if word == "/base" {
@@ -1501,6 +1507,13 @@ impl Agent {
                         err(e) => "run {line}: failed to start ({e})\n",
                     })
                 },
+                Step.Bash(line) => chunk(session.copy(), "agent_message_chunk", match env.variable(String("CLAUDE_CODE_GIT_BASH_PATH")) {
+                    none => String("bash: none\n"),
+                    some(bash) => match Command.new(bash).args([String("-c"), line.copy()]).output() {
+                        ok(o) => "bash {line}: {if o.status.success() { String("ok") } else { String("failed") }} {o.text().trim()} {o.error_text().trim()}\n",
+                        err(e) => "bash {line}: failed to start ({e})\n",
+                    },
+                }),
                 Step.Servers => chunk(session.copy(), "agent_message_chunk", a.servers(session.copy())),
                 Step.Usage(used, size) => {
                     var u = LinkedMap<String, Json>()

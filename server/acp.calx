@@ -217,6 +217,49 @@ fn confined_keeps() -> List<str> {
     return ["SystemRoot", "windir", "ComSpec", "PATHEXT", "SystemDrive", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramW6432", "ProgramData", "LANG", "LC_ALL", "TERM", "TZ", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"]
 }
 
+// `c` with `env` on top of its environment. Confined to `jail`, it gets none of the
+// instance's environment, which is the person's, but what the system's programs need
+// to run and the model's login; `env` gives the rest, and its settings win over the
+// login.
+fn with_env(c: own Command, jail: Confine?, env: Json) -> Command {
+    var out = c
+    if let j = jail {
+        out = out.env_clear().confine(j)
+        for name in confined_keeps() {
+            if let value = variable(String(name)) { out = out.env(String(name), value) }
+        }
+    }
+    if let Json.Object(vars) = env {
+        for (k, v) in vars {
+            if let value = v.as_str() { out = out.env(k.copy(), value) }
+        }
+    }
+    return out
+}
+
+// How long Git Bash gets to answer in a confinement: it answers in well under a
+// second, so this is only for one that hangs.
+const BASH_CHECK_MS: u64 = 20000
+
+// Why Git Bash at `bash` doesn't run in `jail`, in `dir` with `env`, as Claude Code's
+// Bash tool runs it, or none when it does (LOO-467). Its command has a pipe, so the
+// shell forks, as the tool's commands do. Git for Windows' runtime starts in an
+// AppContainer from 2.98 (git-for-windows/git#6576); before that it fails at once.
+pub fn bash_fails(bash: String, env: Json, dir: String, jail: own Confine) -> String? {
+    let c = with_env(Command.new(bash).args([String("-c"), String("echo ok | cat")]).dir(dir), some(jail), env).timeout(BASH_CHECK_MS)
+    let o = match c.output() {
+        ok(o) => o,
+        err(e) => return some("{e}"),
+    }
+    if o.status.success() and o.text().trim() == "ok" { return none }
+    if o.status.timed_out { return some("it didn't answer in {BASH_CHECK_MS / 1000} s") }
+    let code = match o.status.code {
+        some(n) => "exit code {n}",
+        none => String("killed"),
+    }
+    return some("{code}: {o.text().trim()}{o.error_text().trim()}")
+}
+
 // Starts an agent program in `dir`, and gives the end that sends to it.
 // Everything it writes comes to `lines`, tagged with `agent`. `env` is a JSON
 // object of the environment variables it gets on top of the instance's. It
@@ -225,21 +268,7 @@ fn confined_keeps() -> List<str> {
 // see only the folders that gives, as a secluded agent on a desktop does (LOO-462).
 // In a sandbox, `ender` ends it there, where stopping its `exec` doesn't (LOO-157).
 pub fn start(agent: String, command: String, args: List<String>, env: Json, dir: String, jail: Confine?, ender: Command?, lines: Sender<Line>, wake: LoopWaker, stopped: Sender<String>) -> To ! Error {
-    var c = Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group()
-    // Confined, it gets none of the instance's environment, which is the person's,
-    // but what the system's programs need to run and the model's login; `env` gives
-    // the rest, and its settings win over the login.
-    if let j = jail {
-        c = c.env_clear().confine(j)
-        for name in confined_keeps() {
-            if let value = variable(String(name)) { c = c.env(String(name), value) }
-        }
-    }
-    if let Json.Object(vars) = env {
-        for (k, v) in vars {
-            if let value = v.as_str() { c = c.env(k.copy(), value) }
-        }
-    }
+    let c = with_env(Command.new(command).args(args).dir(dir).stdin(Stdio.Pipe).stdout(Stdio.Pipe).stderr(Stdio.Pipe).own_group(), jail, env)
     let child = try c.spawn()
     let outbox = Receiver<Out>()
     let to = To { out: outbox.sender(), waker: child.waker() }

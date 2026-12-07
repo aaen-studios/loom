@@ -275,6 +275,23 @@ jobs:
         with:
           slot: ${{ matrix.slot }}
 
+      # Git for Windows whose Git Bash runs in an AppContainer, 2.98 or later
+      # (git-for-windows/git#6576), so tests/protocol/confined.calx checks a secluded
+      # agent's Git Bash (LOO-467). Its release candidate until the runner's image has it.
+      - name: Git for Windows 2.98 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $have = git --version
+          if ($have -match 'git version 2\.(\d+)' -and [int]$Matches[1] -ge 98) { "$have"; exit 0 }
+          $exe = "$env:RUNNER_TEMP\Git-2.98.0-rc0-64-bit.exe"
+          Invoke-WebRequest -Uri 'https://github.com/git-for-windows/git/releases/download/v2.98.0-rc0.windows.1/Git-2.98.0-rc0-64-bit.exe' -OutFile $exe
+          $sum = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+          if ($sum -ne 'cc193fb0dfe9b8e5ca178ab8b83e362913e8fc097bf00b1ef379de0de3bb0308') { throw "Git for Windows' installer has SHA-256 $sum" }
+          Start-Process -Wait -FilePath $exe -ArgumentList '/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-', '/SUPPRESSMSGBOXES'
+          git --version
+
       # The sandbox test runs members' agents in rootless Podman, with pasta.
       - name: Podman and pasta (Linux)
         if: runner.os == 'Linux' && needs.changes.outputs.podman == 'true'
