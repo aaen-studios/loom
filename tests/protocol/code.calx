@@ -134,11 +134,13 @@ const LOOKS_UP_THEN_ADDS: str = #"
     return await mcp.fake.add({ a: 2, b: 3 });
     "#
 
-// A lookup, then one of loom's own tools.
+// Lookups, then one of loom's own tools and a server's that change something.
 const ASKS_EACH: str = #"
     const linked = await mcp.fake.COMPOSIO_MANAGE_CONNECTIONS({ toolkits: [{ name: "gmail", action: "list" }] });
+    const r = await mcp.fake.echo({ text: "hi" });
     await loom.notify({ title: "Asked first", body: "hello" });
-    return linked.data.results.gmail.status;
+    const s = await mcp.fake.add({ a: 2, b: 3 });
+    return [linked.data.results.gmail.status, r.said, s].join(",");
     "#
 
 // How many questions the person was asked after frame `from`.
@@ -340,33 +342,40 @@ fn run(i: Instance) ! Error {
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(asks_again, "call") ?? String()).b("allow", false).done())
     try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\nrefused: Your person said no.", "and a no still throws")
 
-    // --- In ask, which asks about everything, each call asks, never the script ---
+    // --- In ask, each call that changes something asks, never the script, and lookups go ---
     _ = try app.cmd("q_9", "agent.update", Obj.new().s("agent", id.copy()).s("permission", String("ask")).done())
     n += 1
     let bare_from = app.frames.len()
     try check(try say(mut app, chat.copy(), "m_{n}", script(#"return 6 * 7;"#)) == "run_code: Returned:\n42", "in ask, a script that calls nothing has nothing to ask about, so it runs")
     try check(asks_after(app.frames.copy(), bare_from) == 0, "and the person isn't shown a script")
     n += 1
+    let looks_from = app.frames.len()
+    try check(try say(mut app, chat.copy(), "m_{n}", script(LOOKS_UP)) == "run_code: Returned:\ntrue,active,hi", "in ask too, a script that only looks things up runs")
+    try check(asks_after(app.frames.copy(), looks_from) == 0, "without a question: a tool call that only reads goes in every mode")
+    n += 1
+    let each_from = app.frames.len()
     try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(ASKS_EACH)).done())
     let first_ask = try app.until("event", "approval.needed", LONG)
-    try check(str_at(first_ask.copy(), "title") == some(String("Use COMPOSIO_MANAGE_CONNECTIONS on the MCP server fake")) and str_at(first_ask.copy(), "tool") == some(String("read")) and not "{at(first_ask.copy(), "detail")}".contains("await"), "in ask, each call asks on its own, a lookup too, as a read, never with the script's code")
+    let first_detail = at(first_ask.copy(), "detail")
+    try check(str_at(first_ask.copy(), "title") == some(String("Use notify")) and str_at(first_detail.copy(), "server") == some(String("loom")) and str_at(first_detail.copy(), "tool") == some(String("notify")) and not "{first_detail}".contains("await"), "in ask, a call of loom's own tools that changes something asks on its own, which the agent program never asked about, never with the script's code")
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(first_ask, "call") ?? String()).b("allow", true).done())
     let second_ask = try app.until("event", "approval.needed", LONG)
-    let second_detail = at(second_ask.copy(), "detail")
-    try check(str_at(second_ask.copy(), "title") == some(String("Use notify")) and str_at(second_detail.copy(), "server") == some(String("loom")) and str_at(second_detail, "tool") == some(String("notify")), "and so does a call of loom's own tools, which the agent program never asked about")
+    try check(str_at(second_ask.copy(), "title") == some(String("Use add on the MCP server fake")), "and so does a server's tool that changes something")
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(second_ask, "call") ?? String()).b("allow", true).done())
-    try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\nactive", "a yes runs it, and the script goes on")
+    try check(try reply_in(mut app, chat.copy()) == "run_code: Returned:\nactive,hi,5", "each yes lets the script go on")
+    try check(asks_after(app.frames.copy(), each_from) == 2, "with a question for each call that changes something, and none for the lookups")
     var asked_note = Json.Null
     for frame in app.frames {
         if str_at(frame.copy(), "kind") == some(String("notify")) and str_at(frame.copy(), "title") == some(String("Asked first")) { asked_note = frame.copy() }
     }
     try check(asked_note != Json.Null, "and loom's tool did what it does")
     n += 1
+    let refused_from = app.frames.len()
     try app.send(Obj.new().s("t", String("send")).s("cid", "m_{n}").s("conversation", chat.copy()).s("text", script(ASKS_EACH)).done())
     let refused_ask = try app.until("event", "approval.needed", LONG)
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(refused_ask, "call") ?? String()).b("allow", false).done())
     let refused_reply = try reply_in(mut app, chat.copy())
-    try check(refused_reply.starts_with("run_code failed") and refused_reply.contains("Your person said no."), "and a no throws in the script, so what came after it never ran")
+    try check(refused_reply.starts_with("run_code failed") and refused_reply.contains("Your person said no.") and asks_after(app.frames.copy(), refused_from) == 1, "and a no throws in the script, so what came after it never ran or asked")
     _ = try app.cmd("q_10", "agent.update", Obj.new().s("agent", id.copy()).s("permission", String("auto")).done())
 
     // --- Limits ---

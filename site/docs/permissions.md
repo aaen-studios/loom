@@ -6,7 +6,7 @@ Three things decide what an agent may do: its permission mode, your rules, and w
 
 Each agent has a permission mode, set on its edit page under **Brain**, or on the Defaults page for every agent that doesn't set its own ([Agents and keys](agents.md#agent-defaults)):
 
-- **Asks first** (`ask`): every request comes to you. New agents start here.
+- **Asks first** (`ask`): every request comes to you, apart from a tool call that only looks something up, such as searching for a tool or listing your connected accounts. New agents start here.
 - **Asks when it's risky** (`auto`): loom allows what only looks (reading, searching, thinking and fetching) and asks about the rest.
 - **Doesn't ask** (`allow`): everything goes, and a secret you've let it use somewhere goes anywhere without asking ([Secrets](secrets.md#the-first-time-youre-asked)).
 

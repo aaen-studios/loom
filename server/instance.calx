@@ -11077,7 +11077,7 @@ impl Instance {
         if in_script and v.then != "allow" {
             let agent = try i.store.agent(grant.user.copy(), grant.agent.copy()) ?? Json.Null
             let mode = i.mode_in_run(defaults.mode_of(agent, try i.store.defaults(grant.user.copy())), i.run_in(grant.user.copy(), grant.conversation.copy()))
-            script_asks = acp.asks_in_scripts(mode, name.copy())
+            script_asks = acp.asks_in_scripts(mode, name.copy(), tool_reads(name.copy(), args.copy()))
         }
         if v.then == "ask" or script_asks {
             // A script's is named as a server's tool is, loom's, so its card says
@@ -11331,7 +11331,7 @@ impl Instance {
             }
             return some(json_response(200, tool_error(v.why)))
         }
-        if v.then == "allow" or (v.then != "ask" and acp.allows(mode, String(kind))) {
+        if v.then == "allow" or (v.then != "ask" and acp.allows_tool_call(mode, String(kind), read_only)) {
             let said = if v.then == "allow" { v.why.copy() } else { String("Allowed by your permission mode.") }
             return some(json_response(200, merge(tool_text(said), Obj.new().i("act", act).done())))
         }
@@ -11415,7 +11415,7 @@ impl Instance {
             if act > 0 { i.settle(act, String("refused"), "rule {str_at(v.rule.copy(), "id") ?? String()}: {v.why}") }
             return json_response(200, tool_error(v.why))
         }
-        if v.then == "allow" or (v.then != "ask" and acp.allows(mode, String(kind))) {
+        if v.then == "allow" or (v.then != "ask" and acp.allows_tool_call(mode, String(kind), read_only)) {
             if act > 0 { i.code_acts.insert(act, token.copy()) }
             let said = if v.then == "allow" { v.why.copy() } else { String("Allowed by its agent's permission mode.") }
             return json_response(200, merge(tool_text(said), Obj.new().i("act", act).done()))
@@ -22870,7 +22870,7 @@ impl Instance {
             try i.view_tool_refused(go, v.why.copy())
             return
         }
-        if v.then == "allow" or (v.then != "ask" and acp.allows(mode, String(kind))) {
+        if v.then == "allow" or (v.then != "ask" and acp.allows_tool_call(mode, String(kind), read_only)) {
             try i.view_tool_call(go)
             return
         }
@@ -32331,6 +32331,13 @@ impl Instance {
         if touched.tool == none {
             if let (s, t, _) = mcp.copy() { touched.tool = some("{s}.{t}") }
         }
+        // A call of a tool that only reads goes in every mode, as a script's does
+        // (0.7.4): one of loom's own that reads (tool_reads), or another server's
+        // whose name says so (gates.reads_by_name), which no program marks. Never
+        // a program's own reads of files, which the mode still decides.
+        var tool_read = false
+        if let (s, t, a) = mcp.copy() { tool_read = if s == "loom" { tool_reads(t, a) } else { gates.reads_by_name(t, a) } }
+        if tool_read { touched.effect = String("read") }
         let writes = touched.effect == "write"
         let risky = rules.risky(kind.copy(), touched.command.copy() ?? String(), Json.Null)
         let v = try i.judge(user.copy(), p.agent.copy(), run.copy(), touched)
@@ -32363,7 +32370,7 @@ impl Instance {
                 }
             }
         }
-        if v.then == "allow" or (v.then != "ask" and acp.allows(mode, kind.copy())) {
+        if v.then == "allow" or (v.then != "ask" and acp.allows_tool_call(mode, kind.copy(), tool_read)) {
             let option = acp.pick_option(options, true, false) ?? String("allow_once")
             p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))
             if v.then == "allow" {
@@ -33122,6 +33129,7 @@ impl Instance {
                 if scope.len() == 0 or (agent.len() > 0 and scope == agent) { list.push(r.copy()) }
             }
             let tool = a.tool.copy() ?? String()
+            let tool_reads_only = tool.len() > 0 and a.effect == "read"
             let v = rules.decide(list, a)
             let mode = defaults.mode_of(agent_json, try i.store.defaults(user))
             var o = Obj.new().s("kind", kind.copy()).s("mode", mode.copy())
@@ -33129,6 +33137,8 @@ impl Instance {
                 o = o.s("outcome", v.then.copy()).s("decided", String("rule")).j("rule", rule_shown(v.rule.copy())).s("why", v.why.copy())
             } else if tool.starts_with("loom.") {
                 o = o.s("outcome", String("loom")).s("decided", String("loom")).j("rule", Json.Null).s("why", String("No rule is about it, so loom's own rules decide: reading and everyday changes run at once, and what deletes, installs, lets people in, reaches outside or loosens a permission asks every time."))
+            } else if tool_reads_only {
+                o = o.s("outcome", String("allow")).s("decided", String("mode")).j("rule", Json.Null).s("why", String("No rule is about it, and a tool call that only reads goes in every mode."))
             } else if acp.allows(mode.copy(), kind.copy()) {
                 o = o.s("outcome", String("allow")).s("decided", String("mode")).j("rule", Json.Null).s("why", "No rule is about it, so the permission mode decides: {mode} allows {kind}.")
             } else {

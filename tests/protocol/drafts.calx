@@ -212,6 +212,16 @@ fn run(i: Instance, sent: String) ! Error {
     try check(str_at(needed.copy(), "title") == some(String("mcp__mail__echo")), "a tool that doesn't send is asked about, as before")
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(needed, "call") ?? String()).b("allow", true).done())
     try check(reply_text(try reply_in(mut app, plain_chat.copy())).contains("allowed"), "and goes once the person says yes")
+    // A lookup by a tool whose name says it only reads goes without asking, even in ask (0.7.4).
+    _ = try app.cmd("q_ask", "agent.update", Obj.new().s("agent", plain_agent.copy()).s("permission", String("ask")).done())
+    let lookup_from = app.frames.len()
+    let looked = try say_raw(mut app, plain_chat.copy(), "m_11", "/askmcp mcp__mail__COMPOSIO_SEARCH_TOOLS {Obj.new().j("queries", Json.Array([Obj.new().s("use_case", String("send an email")).done()])).done()}")
+    var lookup_asked = false
+    for frame in app.frames[lookup_from..] {
+        if str_at(frame.copy(), "kind") == some(String("approval.needed")) { lookup_asked = true }
+    }
+    try check(reply_text(looked).contains("allowed") and not lookup_asked, "with Code Mode off, a program's call of a tool whose name says it only reads goes in every mode, without asking")
+    _ = try app.cmd("q_auto", "agent.update", Obj.new().s("agent", plain_agent.copy()).s("permission", String("auto")).done())
 
     // --- Code Mode: a script's send goes on a card ---
     try check(ok_of(try app.cmd("q_14", "agent.update", Obj.new().s("agent", agent.copy()).j("mcp", Json.Array([Json.Str(String("mail"))])).done())), "the agent has the mail server")
