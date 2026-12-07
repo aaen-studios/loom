@@ -45,6 +45,8 @@ struct ChatView: View {
     @State private var roomSettings = false
     /// What the agent follows, open in a sheet from the menu.
     @State private var followingOpen = false
+    /// What the agent used, open in a sheet from the menu (`-usage` at launch opens it).
+    @State private var usageOpen = ProcessInfo.processInfo.arguments.contains("-usage")
     /// The live view pinned under the header, open in a sheet, as "message view".
     @State private var liveSheet: String?
 
@@ -279,6 +281,12 @@ struct ChatView: View {
                                 Label("Following", systemImage: "bell")
                             }
                         }
+                        // What the agent used, as the phone has no agent settings (LOO-490).
+                        Button {
+                            usageOpen = true
+                        } label: {
+                            Label("Usage", systemImage: "chart.bar")
+                        }
                         // Other agents' threads with it, and the ones agents made beside its chat,
                         // each on a screen of its own.
                         let asks = model.asks(agentId)
@@ -327,6 +335,9 @@ struct ChatView: View {
         }
         .sheet(isPresented: warming ? .constant(false) : $followingOpen) {
             FollowingSheet(agentId: agentId)
+        }
+        .sheet(isPresented: warming || thread != nil || roomId != nil ? .constant(false) : $usageOpen) {
+            AgentUsageSheet(agentId: agentId)
         }
         // Acta beside the chat and T3's start sheet, from the chat shown: a card's preview
         // here while no board is pushed over it, which shows its own.

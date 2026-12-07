@@ -2209,6 +2209,10 @@ final class Model {
     /// Each agent program's name as people know it ("Claude Agent" for `claude-acp`), by
     /// its name, as `acp.list` gives it.
     var programTitles: [String: String] = [:]
+    /// The limits of the person's plan with each program that reports them, by its name,
+    /// and what the agent last asked about used (Usage.swift).
+    var limits: [String: PlanLimits] = [:]
+    var agentUsage: AgentUsage?
     /// The agent programs the person has, in the instance's order, for a new agent's brain.
     var programNames: [String] = []
     /// Whether the instance runs sandboxes, as `acp.list` says.
@@ -3106,6 +3110,7 @@ final class Model {
             for b in f["message"]["blocks"].array { spoolSeen(b["card"]) }
         }
         if kind == "message.created" || kind == "message.updated" { liveMessage(f["message"]) }
+        if kind == "limits.updated" { limitsUpdated(f) }
         switch family {
         case "agent":
             dirty.insert(.agents)
@@ -3252,7 +3257,7 @@ final class Model {
         if whatsNewResult(f) { return }
         if searchResult(f) { return }
         if countsResult(f) { return }
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) || agentUsageCame(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {
@@ -3266,6 +3271,7 @@ final class Model {
             sandboxes = f["value"]["sandboxes"].bool ?? false
             canPrivate = f["value"]["private"].bool ?? false
             computers.here = f["value"]["computers"].bool ?? false
+            limitsCame(programs: f["value"]["programs"].array)
             return
         }
         let error = f["error"].isNull ? nil : f["error"]["message"].string

@@ -37,18 +37,22 @@ struct ContextRing: View {
 /// split into its tools' output and the rest once loom counted a turn, the person's
 /// messages that filled it most, each going to its message, what the chat costs (its last
 /// turn's tokens and the last 24 hours'), when it was last compacted, with Compact now
-/// (where its program compacts when asked) and Start a fresh session.
+/// (where its program compacts when asked) and Start a fresh session, and under a hairline
+/// the plan the chat runs on with its limits as bars, where its program reports them (LOO-335).
 struct ContextSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
 
     /// The sheet's height: the card's, with a row more for each of what fills it, each of
     /// its messages and each of what the chat costs.
-    static func height(_ fill: ContextFill?) -> CGFloat {
+    static func height(_ fill: ContextFill?, limits: PlanLimits? = nil) -> CGFloat {
         let split: CGFloat = fill?.split == nil ? 0 : 2 * 30
         let turns = fill?.turnRows.count ?? 0
         let messages: CGFloat = turns == 0 ? 0 : 36 + CGFloat(turns) * 44
-        return 220 + split + messages + CGFloat((fill?.costs.count ?? 0) * 30)
+        // The plan's limits, under a hairline: its name, then a row for each window.
+        let windows = [limits?.session, limits?.week].compactMap { $0 }.count
+        let plan: CGFloat = limits == nil ? 0 : 44 + CGFloat(windows) * 40
+        return 220 + split + messages + CGFloat((fill?.costs.count ?? 0) * 30) + plan
     }
 
     /// The split's two inks: its tools' output darker than the rest, both in the ring's
@@ -151,12 +155,17 @@ struct ContextSheet: View {
                     .buttonStyle(.loomQuiet)
                 }
                 .padding(.top, Tokens.Space.xs)
+                // The plan the chat runs on, where its program reports it (LOO-335).
+                if let limits = model.shownLimits, let program = (fill.agent ?? model.selected).flatMap({ model.agent($0) })?.program {
+                    Rectangle().fill(P.line).frame(height: 1).padding(.horizontal, -Tokens.PhoneSpace.gutter)
+                    LimitsView(limits: limits, program: model.programTitle(program))
+                }
             }
         }
         .padding(.horizontal, Tokens.PhoneSpace.gutter)
         .padding(.top, Tokens.Space.xl)
         .frame(maxHeight: .infinity, alignment: .top)
-        .presentationDetents([.height(ContextSheet.height(model.context))])
+        .presentationDetents([.height(ContextSheet.height(model.context, limits: model.shownLimits))])
         .presentationDragIndicator(.visible)
         // Its chat's context went, as when another chat opened: so does its card.
         .onChange(of: model.context == nil) { _, gone in
