@@ -18,7 +18,8 @@ module server.telegram
 // A bot can't list the groups it's in, so `groups` are the ones it heard of: added to
 // one, or a message in one. Each agent of a place is a bot command in its group, as
 // `commands` says, since Telegram has no roles to mention.
-import std.http.{Header, request}
+import std.bytes
+import std.http.{Form, Header, get, post_form, request}
 import std.json.{Json, parse}
 import std.thread.{Task, sleep}
 import std.time.{Timestamp}
@@ -52,9 +53,21 @@ pub struct Post {
     pub body: Json
 }
 
+/// A voice note as one of the person's agents: in `chat` (topic `topic`), as a reply to
+/// `reply_to`, with the agent's name over it, Ogg Opus.
+pub struct Voice {
+    pub chat: String
+    pub topic: String
+    pub reply_to: String
+    pub name: String
+    pub audio: List<u8>
+}
+
 pub enum Job {
     Call(i64, String, Json)    // a call of the Bot API: its key, method and parameters
     Posting(i64, Post)
+    Fetch(i64, String)    // a file by its id, which the instance gets as `fetched` (data: {audio, error}, the bytes in base64)
+    Speaking(i64, Voice)    // a voice note, answered as a post is
 }
 
 /// A running bot: what it's told to do, and how it's stopped.
@@ -240,6 +253,14 @@ impl Task for Rest {
                     let data = posted(self.api.copy(), self.token.copy(), p)
                     self.back.send(ev(self.user.copy(), "posted", key, data))
                 },
+                Job.Fetch(key, file) => {
+                    let data = fetched(self.api.copy(), self.token.copy(), file)
+                    self.back.send(ev(self.user.copy(), "fetched", key, data))
+                },
+                Job.Speaking(key, v) => {
+                    let data = voiced(self.api.copy(), self.token.copy(), v)
+                    self.back.send(ev(self.user.copy(), "posted", key, data))
+                },
             }
         }
     }
@@ -327,6 +348,50 @@ fn posted(api: String, token: String, p: Post) -> Json {
         }
         return Obj.new().s("message", String()).s("error", failed_words(status, j)).done()
     }
+}
+
+/// The most of a file the bot fetches, in bytes: the Bot API gives bots files up to 20 MB.
+pub const FILE_MOST: usize = 20971520
+
+// A file by its id: where `getFile` says it is, then its bytes, which the instance gets
+// in base64. {audio, error}. Its address holds the token, so it never leaves here.
+fn fetched(api: String, token: String, file: String) -> Json {
+    let (status, j) = call(api.copy(), token.copy(), String("getFile"), Obj.new().s("file_id", file).done(), 20000)
+    if status != 200 { return Obj.new().s("audio", String()).s("error", failed_words(status, j)).done() }
+    let path = str_at(at(j, "result"), "file_path") ?? String()
+    if path.len() == 0 { return Obj.new().s("audio", String()).s("error", String("Telegram gave no file.")).done() }
+    var req = get("{api}/file/bot{token}/{path}", List<Header>(), 60000, FILE_MOST)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(e) => return Obj.new().s("audio", String()).s("error", "{e}".replace(token.copy(), "…")).done(),
+    }
+    if r.status != 200 { return Obj.new().s("audio", String()).s("error", "Telegram answered {r.status}").done() }
+    return Obj.new().s("audio", bytes.base64(r.body.copy())).s("error", String()).done()
+}
+
+/// `sendVoice`'s form for a voice note: the chat, the reply, the topic, the agent's
+/// name as its caption, and the note.
+pub fn voice_form(v: Voice) -> Form {
+    var form = Form.new().field(String("chat_id"), v.chat.copy())
+    if v.reply_to.len() > 0 { form = form.field(String("reply_parameters"), "{Obj.new().j("message_id", id_json(v.reply_to.copy())).b("allow_sending_without_reply", true).done()}") }
+    if v.topic.len() > 0 { form = form.field(String("message_thread_id"), v.topic.copy()) }
+    if v.name.len() > 0 { form = form.field(String("caption"), "<b>{esc(v.name.copy())}</b>").field(String("parse_mode"), String("HTML")) }
+    return form.file(String("voice"), String("reply.ogg"), v.audio.copy(), String("audio/ogg"))
+}
+
+// A voice note sent: {message, error}.
+fn voiced(api: String, token: String, v: Voice) -> Json {
+    var req = post_form("{api}/bot{token}/sendVoice", List<Header>(), voice_form(v), 60000, 1048576)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(e) => return Obj.new().s("message", String()).s("error", "{e}".replace(token.copy(), "…")).done(),
+    }
+    let j = match parse(String.from_utf8(r.body.copy()) ?? String()) {
+        ok(j) => j,
+        err(_) => Json.Null,
+    }
+    if r.status != 200 { return Obj.new().s("message", String()).s("error", failed_words(r.status, j)).done() }
+    return Obj.new().s("message", "{int_at(at(j, "result"), "message_id") ?? 0}").s("error", String()).done()
 }
 
 // --- How loom's posts look on Telegram ---
@@ -684,9 +749,11 @@ fn name_of(from: Json) -> String {
 // holds the bot's token, so it stays with loom.
 fn files_of(m: Json) -> List<Json> {
     var out = List<Json>()
-    for kind in ["document", "audio", "video", "voice", "video_note", "animation", "sticker"] {
+    for kind in ["document", "audio", "video", "video_note", "animation", "sticker"] {
         let f = at(m.copy(), kind)
         if f == Json.Null { continue }
+        // A voice note is heard, not attached (voice_of).
+        if kind == "audio" and voice_of(m.copy()) != Json.Null { continue }
         let name = str_at(f.copy(), "file_name") ?? String(kind)
         out.push(Obj.new().s("url", String()).s("name", name).i("size", int_at(f.copy(), "file_size") ?? 0).s("mime", str_at(f, "mime_type") ?? String()).done())
     }
@@ -697,6 +764,19 @@ fn files_of(m: Json) -> List<Json> {
         }
     }
     return out
+}
+
+/// The voice note a Telegram message is, as an ask's `voice`: its `voice`, or Ogg audio
+/// sent as a file, {file: FILE_ID, url: "", seconds}; or null.
+pub fn voice_of(m: Json) -> Json {
+    var f = at(m.copy(), "voice")
+    if f == Json.Null {
+        let a = at(m, "audio")
+        if (str_at(a.copy(), "mime_type") ?? String()).starts_with("audio/ogg") { f = a }
+    }
+    let file = str_at(f.copy(), "file_id") ?? String()
+    if file.len() == 0 { return Json.Null }
+    return Obj.new().s("file", file).s("url", String()).j("seconds", Json.Float(f64.nearest(int_at(f, "duration") ?? 0))).done()
 }
 
 /// The link code in `/start link482177`, as the app's link sends it.
@@ -757,7 +837,7 @@ pub fn came(doc: Json, m: Json, replied: String, root: String) -> chats.Came {
             }
         }
         let agents = chats.target(p, named, true, String())
-        return chats.Came.Asked(chats.Ask { app: String("telegram"), person: true, place: String("dm"), guild: String(), channel: chat_id, thread: String(), topic: String(), message: message, author: author, name: name, agents: agents, text: words, files: files_of(m), url: String() })
+        return chats.Came.Asked(chats.Ask { app: String("telegram"), person: true, place: String("dm"), guild: String(), channel: chat_id, thread: String(), topic: String(), message: message, author: author, name: name, agents: agents, text: words, files: files_of(m.copy()), url: String(), voice: voice_of(m) })
     }
     if kind != "group" and kind != "supergroup" { return chats.Came.Nothing }
     let p = chats.place_in(doc.copy(), chat_id.copy()) else return chats.Came.Nothing
@@ -791,7 +871,7 @@ pub fn came(doc: Json, m: Json, replied: String, root: String) -> chats.Came {
     if named.len() == 0 and not mentions_bot and replied.len() == 0 { return chats.Came.Nothing }
     let agents = chats.target(p.copy(), named, mentions_bot, replied.copy())
     let said = mention_words(words, bot_name)
-    return chats.Came.Asked(chats.Ask { app: String("telegram"), person: is_person, place: chat_id.copy(), guild: String(), channel: chat_id, thread: if replied.len() > 0 and not mentions_bot { root.copy() } else { String() }, topic: topic, message: message, author: author, name: name, agents: agents, text: said, files: files_of(m), url: link })
+    return chats.Came.Asked(chats.Ask { app: String("telegram"), person: is_person, place: chat_id.copy(), guild: String(), channel: chat_id, thread: if replied.len() > 0 and not mentions_bot { root.copy() } else { String() }, topic: topic, message: message, author: author, name: name, agents: agents, text: said, files: files_of(m.copy()), url: link, voice: voice_of(m) })
 }
 
 // The agent of place `p` that command `c` reaches in chat `chat`, if any.
@@ -927,4 +1007,17 @@ fn groups_are_kept() {
     let v = view(doc_for_test(), String("connected"), String(), 0)
     assert(str_at(v.copy(), "invite") == some(String("https://t.me/aaen_loom_bot?startgroup=true")))
     assert("{v}".contains(#""commands":{"a_1":"/casper","a_2":"/minecraft"}"#))
+}
+
+@test
+fn a_voice_note_is_heard() {
+    let m = Obj.new().i("message_id", 5).j("from", Obj.new().i("id", 9001).b("is_bot", false).s("first_name", String("Elliot")).done()).j("chat", Obj.new().i("id", 9001).s("type", String("private")).done()).j("voice", Obj.new().s("file_id", String("vf1")).i("duration", 4).s("mime_type", String("audio/ogg")).done()).done()
+    let v = voice_of(m.copy())
+    assert(str_at(v.copy(), "file") == some(String("vf1")) and at(v, "seconds").as_f64() == some(4.0))
+    match came(doc_for_test(), m, String(), String()) {
+        chats.Came.Asked(a) => assert(a.voice != Json.Null and a.text == "" and a.agents == [String("a_1")] and a.files.len() == 0),
+        _ => panic("not what it came as"),
+    }
+    let form = voice_form(Voice { chat: String("9001"), topic: String(), reply_to: String("5"), name: String("Casper"), audio: "OggS".to_bytes() })
+    _ = form
 }

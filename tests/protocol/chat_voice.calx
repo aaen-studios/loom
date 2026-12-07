@@ -1,0 +1,178 @@
+module tests.protocol.chat_voice
+
+// Voice notes from chat apps (docs/voice.md, "Voice notes in chat apps"; LOO-201), against
+// the fake Telegram (tests/fake_telegram) and the fake voice services (tests/fake_voice).
+// With no dictation service, a voice note is answered with how to set one up. With
+// Deepgram set up, the person's voice note in their direct messages with the bot is
+// fetched from Telegram, decoded and heard on Deepgram's stream, and asks with its words:
+// their message in the agent's chat, with `voice`. The answer comes in words, and, said by
+// their speech service, as a voice note under it.
+//
+//     calx tests/protocol/chat_voice.calx
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import std.opus.{OggOpus}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+const TOKEN: str = "777:fake-telegram-token-0123456789"
+
+fn start(path: str, says: str) -> (Child, String) ! Error {
+    let full = try fs.absolute(String(path))
+    let child = try Command.new(calx()).arg(full).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String(says), 120000) else {
+        child.kill()
+        fail "{path} didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn calls(fake: String) -> List<Json> ! Error {
+    var req = get("{fake}/test/calls", List<Header>(), 30000, 8388608)
+    let r = try req.wait()
+    if let Json.Array(xs) = try parse(String.from_utf8(r.body) ?? String()) { return xs }
+    return List<Json>()
+}
+
+// The first call of the fake Telegram from the `from`th on whose method is `method` and
+// whose parameters have `body_has`, once there is one.
+fn call_like(fake: String, from: usize, method: str, body_has: str) -> Json ! Error {
+    var waited = 0
+    loop {
+        let cs = try calls(fake.copy())
+        var k = from
+        while k < cs.len() {
+            let c = cs[k].copy()
+            k += 1
+            if str_at(c.copy(), "method") == some(String(method)) and "{at(c.copy(), "body")}".contains(body_has) { return c }
+        }
+        if waited > 600 {
+            var k2 = from
+            while k2 < cs.len() {
+                eprintln("  call: {cs[k2]}")
+                k2 += 1
+            }
+            fail "the fake Telegram had no {method} with {body_has}"
+        }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+fn send(fake: String, path: str, body: List<u8>) ! Error {
+    var req = post("{fake}{path}", [Header { name: String("Content-Type"), value: String("application/octet-stream") }], body, 30000, 65536)
+    let r = try req.wait()
+    if r.status != 200 { fail "{path} wasn't taken" }
+}
+
+// A voice note in the person's direct messages with the bot.
+fn voice_note(id: i64, file: str) -> Json {
+    let from = Obj.new().i("id", 9001).b("is_bot", false).s("first_name", String("Elliot")).s("username", String("elliot")).done()
+    let voice = Obj.new().s("file_id", String(file)).s("file_unique_id", String(file)).i("duration", 1).s("mime_type", String("audio/ogg")).i("file_size", 2000).done()
+    let m = Obj.new().i("message_id", id).j("from", from).j("chat", Obj.new().i("id", 9001).s("type", String("private")).done()).i("date", 1).j("voice", voice).done()
+    return Obj.new().j("message", m).done()
+}
+
+fn text_note(id: i64, text: String) -> Json {
+    let from = Obj.new().i("id", 9001).b("is_bot", false).s("first_name", String("Elliot")).s("username", String("elliot")).done()
+    let m = Obj.new().i("message_id", id).j("from", from).j("chat", Obj.new().i("id", 9001).s("type", String("private")).done()).i("date", 1).s("text", text).done()
+    return Obj.new().j("message", m).done()
+}
+
+fn ok_cmd(app: mut Session, id: str, name: str, args: Json) -> Json ! Error {
+    let r = try app.cmd(id, name, args)
+    if str_at(r.copy(), "t") != some(String("result")) { fail "{name}: {r}" }
+    return at(r, "value")
+}
+
+// A second of a tone, as a voice note.
+fn tone() -> List<u8> {
+    var pcm = List<i16>()
+    var k = 0
+    while k < 24000 {
+        pcm.push(if (k / 30) % 2 == 0 { 3000 } else { -3000 })
+        k += 1
+    }
+    return OggOpus.from_samples(pcm, 24000, 1).encode()
+}
+
+fn run(i: Instance, tg: String, voice: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try ok_cmd(mut app, "q_1", "agent.create", Obj.new().s("name", String("Minecraft")).s("acp_agent", String("fake")).s("instructions", String("")).s("color", String("moss")).s("permission", String("allow")).b("code_mode", false).done())
+    let agent = str_at(at(made, "agent"), "id") ?? String()
+    _ = try ok_cmd(mut app, "q_2", "chat.connect", Obj.new().s("app", String("telegram")).s("token", String(TOKEN)).done())
+    let linked = try ok_cmd(mut app, "q_3", "chat.link", Obj.new().s("app", String("telegram")).done())
+    let code = str_at(at(at(linked, "chat"), "code"), "code") ?? String()
+    try send(tg.copy(), "/test/update", "{text_note(1, "link {code}")}".to_bytes())
+    _ = try call_like(tg.copy(), 0, "sendMessage", "Linked to loom")
+    _ = try ok_cmd(mut app, "q_4", "chat.place", Obj.new().s("app", String("telegram")).j("place", Obj.new().s("id", String("dm")).j("agents", Json.Array([Json.Str(agent.copy())])).done()).done())
+    try send(tg.copy(), "/test/file", tone())
+
+    // No dictation service yet: it says how to set one up.
+    let before = (try calls(tg.copy())).len()
+    try send(tg.copy(), "/test/update", "{voice_note(10, "vf1")}".to_bytes())
+    _ = try call_like(tg.copy(), before, "sendMessage", "can't hear voice notes yet")
+    try check(true, "with no dictation service, a voice note is answered with how to set one up")
+
+    // Deepgram hears, and says.
+    _ = try ok_cmd(mut app, "q_5", "voice.key", Obj.new().s("service", String("deepgram")).s("key", String("dg-key")).done())
+    _ = try ok_cmd(mut app, "q_6", "voice.put", Obj.new().j("dictation", Obj.new().s("engine", String("deepgram")).done()).j("speech", Obj.new().s("engine", String("deepgram")).done()).done())
+    let start_at = (try calls(tg.copy())).len()
+    try send(tg.copy(), "/test/update", "{voice_note(11, "vf2")}".to_bytes())
+    _ = try call_like(tg.copy(), start_at, "getFile", "vf2")
+    try check(true, "the voice note is fetched from Telegram")
+    var mine = Json.Null
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String("person")) {
+            mine = m
+            break
+        }
+    }
+    try check("{at(mine.copy(), "blocks")}".contains("hello world") and at(mine.copy(), "voice") != Json.Null, "heard on Deepgram's stream, it asks with its words, as the person's message with `voice`")
+    var seen_req = get("{voice}/test/seen", List<Header>(), 30000, 8388608)
+    let seen = String.from_utf8((try seen_req.wait()).body) ?? String()
+    try check(seen.contains("\"deepgram_audio\":") and not seen.contains("\"deepgram_audio\":0"), "the note's sound went to Deepgram")
+    let note = try call_like(tg.copy(), start_at, "sendVoice", "true")
+    let body = at(note, "body")
+    try check(str_at(body.copy(), "chat_id") == some(String("9001")) and (str_at(body.copy(), "reply_parameters") ?? String()).contains(#""message_id":11"#), "the answer comes as a voice note too, as a reply to the note")
+    try check((str_at(body, "caption") ?? String()).contains("Minecraft"), "under the agent's name")
+    _ = try call_like(tg.copy(), start_at, "editMessageText", "hello world")
+    try check(true, "and in words")
+}
+
+fn main() ! Error {
+    let (tg_child, tg) = try start("tests/fake_telegram/main.calx", "fake telegram: ")
+    let (voice_child, voice) = match start("tests/fake_voice/main.calx", "fake voice: ") {
+        ok(v) => v,
+        err(e) => {
+            tg_child.kill()
+            fail "{e}"
+        },
+    }
+    let inst = match Instance.start_with([String("--test-telegram"), tg.copy(), String("--test-voice"), voice.copy()]) {
+        ok(i) => i,
+        err(e) => {
+            tg_child.kill()
+            voice_child.kill()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), tg, voice) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    tg_child.kill()
+    voice_child.kill()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nchat_voice: all good")
+}

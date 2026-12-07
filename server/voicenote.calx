@@ -1,0 +1,334 @@
+module server.voicenote
+
+// Voice notes from chat apps (docs/voice.md, "Voice notes in chat apps"; LOO-201), heard
+// and answered on a thread of their own, so the instance's loop never waits on a
+// service. A note is Ogg Opus, as Telegram's and Discord's are: it's decoded with
+// std.opus to 24 kHz PCM and heard by the person's dictation service as the core hears
+// the mic (shared/voice.calx: its stream, or for Groq, one request), so every service
+// is spoken to as it is from the apps. A reply is said by the person's speech service,
+// as 24 kHz PCM, and encoded into an Ogg Opus voice note.
+import std.http.{Header, get, post_form, request}
+import std.http.websocket.{Message, open}
+import std.opus.{OggOpus}
+import std.thread.{Task}
+import std.time.{Instant}
+import shared.voice as engines
+
+/// The most of a voice note that's heard, in seconds: longer ones are cut.
+pub const NOTE_MOST_S: usize = 600
+/// The most a voice note is, fetched, in bytes.
+pub const NOTE_BYTES: usize = 20971520
+// How long a stream is given to write its last words once it has all of the note.
+const SETTLE_NS: u64 = 1500000000
+const FINISH_NS: u64 = 20000000000
+// A tenth of a second of 24 kHz 16-bit mono.
+const PIECE: usize = 4800
+
+/// A voice note to hear: its Ogg Opus bytes, or where to fetch them (a Discord
+/// attachment's address), with the person's dictation `service` and its `key`,
+/// `model` and `language`. `place` is a test's fake service, or none.
+pub struct Hear {
+    pub key: i64
+    pub service: String
+    pub api_key: String
+    pub model: String
+    pub language: String
+    pub streams: bool
+    pub place: String?
+    pub audio: List<u8>
+    pub url: String
+}
+
+/// Words to say as a voice note, with the person's speech `service`, its `key`,
+/// `model`, `voice` and `speed`.
+pub struct Say {
+    pub key: i64
+    pub service: String
+    pub api_key: String
+    pub model: String
+    pub voice: String
+    pub speed: f64
+    pub text: String
+    pub place: String?
+}
+
+pub enum Job {
+    Hearing(Hear)
+    Saying(Say)
+}
+
+/// What a job came to: the words heard, or the voice note said (Ogg Opus), or why
+/// neither.
+pub struct Done {
+    pub key: i64
+    pub words: String
+    pub audio: List<u8>
+    pub seconds: f64
+    pub error: String
+}
+
+/// Starts the thread: what it's told to do, and what it did.
+pub fn start() -> (Sender<Job>, Receiver<Done>) {
+    let jobs = Receiver<Job>()
+    let to = jobs.sender()
+    let done = Receiver<Done>()
+    let back = done.sender()
+    _ = unsafe { Thread.spawn(Worker { jobs: jobs, back: back }) }
+    return (to, done)
+}
+
+struct Worker {
+    jobs: Receiver<Job>
+    back: Sender<Done>
+}
+
+impl Task for Worker {
+    fn run(own self) {
+        loop {
+            let job = self.jobs.wait() else break
+            let d = match job {
+                Job.Hearing(h) => heard(h),
+                Job.Saying(s) => said(s),
+            }
+            self.back.send(d)
+        }
+    }
+}
+
+fn failed(key: i64, why: String) -> Done {
+    return Done { key: key, words: String(), audio: List<u8>(), seconds: 0.0, error: why.copy() }
+}
+
+/// A voice note's sound as one channel of 24 kHz 16-bit little-endian PCM, at most
+/// NOTE_MOST_S long, and how long it plays, or why it can't be read.
+pub fn pcm_of(ogg: List<u8>) -> (List<u8>, f64) ! String {
+    let file = try OggOpus.decode(ogg)
+    let channels = usize(file.head.channels)
+    let samples = match file.samples(engines.RATE) {
+        ok(s) => s,
+        err(e) => fail "{e}",
+    }
+    var out = List<u8>()
+    let most = NOTE_MOST_S * usize(engines.RATE)
+    var i: usize = 0
+    var n: usize = 0
+    while i + channels <= samples.len() and n < most {
+        var sum: i32 = 0
+        for c in 0..channels { sum += i32(samples[i + c]) }
+        let v = sum / i32.wrap(channels)
+        let u = u32(u16.wrap(v))
+        out.push(u8.wrap(u & 255))
+        out.push(u8.wrap(u >> 8))
+        i += channels
+        n += 1
+    }
+    return (out, file.duration())
+}
+
+/// 24 kHz 16-bit little-endian mono PCM as an Ogg Opus voice note.
+pub fn note_of(pcm: List<u8>) -> List<u8> {
+    var samples = List<i16>()
+    var i: usize = 0
+    while i + 1 < pcm.len() {
+        samples.push(i16.wrap(u32(pcm[i]) | u32(pcm[i + 1]) << 8))
+        i += 2
+    }
+    // Opus takes whole 20 ms frames: the end is filled out with quiet.
+    let frame = usize(engines.RATE) / 50
+    while samples.len() % frame != 0 or samples.len() == 0 { samples.push(0) }
+    return OggOpus.from_samples(samples, engines.RATE, 1).encode()
+}
+
+// A voice note heard: fetched where it's at an address, decoded, and written by the
+// service.
+fn heard(h: Hear) -> Done {
+    var ogg = h.audio.copy()
+    if ogg.len() == 0 and h.url.len() > 0 {
+        var req = get(h.url.copy(), List<Header>(), 60000, NOTE_BYTES)
+        let r = match req.wait() {
+            ok(r) => r,
+            err(e) => return failed(h.key, "It couldn't be fetched: {e}"),
+        }
+        if r.status != 200 { return failed(h.key, "It couldn't be fetched: {r.status}") }
+        ogg = r.body.copy()
+    }
+    let (pcm, seconds) = match pcm_of(ogg) {
+        ok(p) => p,
+        err(why) => return failed(h.key, "It isn't a voice note loom can read: {why}"),
+    }
+    if h.streams {
+        return match streamed(h.copy(), pcm) {
+            ok(w) => Done { key: h.key, words: w, audio: List<u8>(), seconds: seconds, error: String() },
+            err(why) => failed(h.key, why),
+        }
+    }
+    return match batched(h.copy(), pcm) {
+        ok(w) => Done { key: h.key, words: w, audio: List<u8>(), seconds: seconds, error: String() },
+        err(why) => failed(h.key, why),
+    }
+}
+
+// The words of a service that writes a whole recording at once (Groq).
+fn batched(h: Hear, pcm: List<u8>) -> String ! String {
+    let (u, headers, form) = engines.batch(h.service.copy(), h.api_key.copy(), engines.to_wav(pcm), h.language.copy(), h.model.copy(), h.place.copy())
+    var req = post_form(u, headers, form, 120000, 1048576)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(e) => fail "{e}",
+    }
+    return try engines.batch_text(r.status, r.body)
+}
+
+// The words of a service that streams: the note sent on its stream as the mic's sound
+// is, then its end, and every final it writes until it closes or settles.
+fn streamed(h: Hear, pcm: List<u8>) -> String ! String {
+    let ws = open(engines.stream_url(h.service.copy(), h.model.copy(), h.language.copy(), h.place.copy()), engines.auth(h.service.copy(), h.api_key.copy()), ping_interval_ms: 15000, ping_timeout_ms: 15000)
+    for hello in engines.stream_hello(h.service.copy(), h.model.copy(), h.language.copy()) {
+        if let err(e) = ws.send_text(hello) { fail "{e}" }
+    }
+    var from: usize = 0
+    while from < pcm.len() {
+        let end = if pcm.len() - from > PIECE { from + PIECE } else { pcm.len() }
+        var piece = List<u8>()
+        for k in from..end { piece.push(pcm[k]) }
+        let (binary, text) = engines.stream_audio(h.service.copy(), piece.copy())
+        if binary {
+            if let err(e) = ws.send_binary(piece) { fail "{e}" }
+        } else {
+            if let err(e) = ws.send_text(text) { fail "{e}" }
+        }
+        from = end
+    }
+    for m in engines.stream_end(h.service.copy(), h.model.copy()) {
+        if let err(_) = ws.send_text(m) { break }
+    }
+    let started = unsafe { Instant.now() }
+    var last = unsafe { Instant.now() }
+    var kept = String()
+    var saying = String()
+    var heard_any = false
+    loop {
+        match ws.receive(250) {
+            ok(some(Message.Text(t))) => {
+                last = unsafe { Instant.now() }
+                match engines.heard(h.service.copy(), h.model.copy(), t) {
+                    engines.Heard.Partial(p) => saying = p.trim().copy(),
+                    engines.Heard.Delta(d) => saying = "{saying}{d}",
+                    engines.Heard.Final(words) => {
+                        kept = engines.joined(kept.copy(), words)
+                        saying = String()
+                        heard_any = true
+                    },
+                    engines.Heard.Failed(why) => {
+                        ws.close()
+                        fail why
+                    },
+                    engines.Heard.Nothing => {},
+                }
+            },
+            ok(some(Message.Binary(_))) => {},
+            ok(none) => {},
+            // The service closed the stream after its last words.
+            err(_) => return engines.joined(kept, saying),
+        }
+        let now = unsafe { Instant.now() }
+        if now.nanos_since(started) >= FINISH_NS or (heard_any and saying.len() == 0 and now.nanos_since(last) >= SETTLE_NS) {
+            ws.close()
+            return engines.joined(kept, saying)
+        }
+    }
+}
+
+// Words said by the service as a voice note.
+fn said(s: Say) -> Done {
+    let text = engines.speakable(s.text.copy())
+    if text.trim().len() == 0 { return failed(s.key, String("There's nothing in it to say.")) }
+    var pcm = List<u8>()
+    if engines.speech_socket(s.service.copy(), s.model.copy()) {
+        match spoken_socket(s.copy(), text) {
+            ok(p) => pcm = p,
+            err(why) => return failed(s.key, why),
+        }
+    } else {
+        match spoken(s.copy(), text) {
+            ok(p) => pcm = p,
+            err(why) => return failed(s.key, why),
+        }
+    }
+    if pcm.len() == 0 { return failed(s.key, String("The speech service said nothing.")) }
+    let seconds = f64.nearest(pcm.len()) / 2.0 / f64(engines.RATE)
+    return Done { key: s.key, words: String(), audio: note_of(pcm), seconds: seconds, error: String() }
+}
+
+// Speech that comes as one request's answer.
+fn spoken(s: Say, text: String) -> List<u8> ! String {
+    let (u, headers, body) = engines.speech(s.service.copy(), s.api_key.copy(), text, s.voice.copy(), s.speed, s.model.copy(), s.place.copy())
+    var req = request(String("POST"), u, headers, body, 120000, 67108864)
+    let r = match req.wait() {
+        ok(r) => r,
+        err(e) => fail "{e}",
+    }
+    if r.status != 200 { fail engines.service_error(r.status, String.from_utf8(r.body.copy()) ?? String()) }
+    return engines.pcm_of(r.body)
+}
+
+// Speech that streams over a socket: every piece of PCM until the service says it's done.
+fn spoken_socket(s: Say, text: String) -> List<u8> ! String {
+    let ws = open(engines.speech_url(s.service.copy(), s.model.copy(), s.place.copy()), engines.auth(s.service.copy(), s.api_key.copy()), ping_interval_ms: 15000, ping_timeout_ms: 15000)
+    for hello in engines.speech_hello(s.service.copy(), s.model.copy(), text, s.voice.copy(), s.speed) {
+        if let err(e) = ws.send_text(hello) { fail "{e}" }
+    }
+    let started = unsafe { Instant.now() }
+    var pcm = List<u8>()
+    loop {
+        match ws.receive(500) {
+            ok(some(Message.Text(t))) => match engines.speech_heard(s.service.copy(), t) {
+                engines.Said.Audio(a) => pcm.extend(a),
+                engines.Said.Done => {
+                    ws.close()
+                    return pcm
+                },
+                engines.Said.Failed(why) => {
+                    ws.close()
+                    fail why
+                },
+                engines.Said.Nothing => {},
+            },
+            ok(some(Message.Binary(b))) => pcm.extend(b),
+            ok(none) => {},
+            err(_) => return pcm,
+        }
+        if unsafe { Instant.now() }.nanos_since(started) >= 120000000000 {
+            ws.close()
+            if pcm.len() > 0 { return pcm }
+            fail String("It took too long to say.")
+        }
+    }
+}
+
+@test
+fn notes_go_both_ways() {
+    // A second of a tone at 24 kHz, made a note and read back.
+    var pcm = List<u8>()
+    var k: usize = 0
+    while k < usize(engines.RATE) {
+        let v: i16 = if (k / 30) % 2 == 0 { 4000 } else { -4000 }
+        let u = u32(u16.wrap(i32(v)))
+        pcm.push(u8.wrap(u & 255))
+        pcm.push(u8.wrap(u >> 8))
+        k += 1
+    }
+    let note = note_of(pcm.copy())
+    assert(note.len() > 100 and String.from_utf8(note[0..4].copy()) == some(String("OggS")))
+    match pcm_of(note) {
+        ok((back, seconds)) => {
+            assert(seconds > 0.9 and seconds < 1.1)
+            assert(back.len() > pcm.len() * 9 / 10 and back.len() <= pcm.len() + 2 * usize(engines.RATE) / 50 * 2)
+        },
+        err(why) => panic(why),
+    }
+    match pcm_of("not a note".to_bytes()) {
+        ok(_) => panic("read something that isn't a note"),
+        err(_) => {},
+    }
+}

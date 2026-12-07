@@ -475,6 +475,7 @@ pub struct Ask {
     pub text: String    // its words, as the agents read them
     pub files: List<Json>    // what's attached: {url, name, size, mime}, with url "" where it stays in the app
     pub url: String    // the message's link, or "" where the app gives none
+    pub voice: Json    // a voice note it is: {file, url, seconds}, Telegram's file id or Discord's address; or null
 }
 
 /// What a message is to loom: an ask, a link code, or nothing.
@@ -505,7 +506,7 @@ pub fn came(doc: Json, bot: String, m: Json, parent: String, answering: String) 
         let p = place_in(doc.copy(), String("dm")) else return Came.Nothing
         let agents = target(p.copy(), List<String>(), true, String())
         let message = str_at(m.copy(), "id") ?? String()
-        return Came.Asked(Ask { app: String("discord"), person: true, place: String("dm"), guild: String(), channel: channel.copy(), thread: String(), topic: String(), message: message.copy(), author: author_id, name: name, agents: agents, text: words_of(doc, m.copy(), bot.copy(), guild.copy()), files: files_of(m), url: url_of(String(), channel.copy(), message) })
+        return Came.Asked(Ask { app: String("discord"), person: true, place: String("dm"), guild: String(), channel: channel.copy(), thread: String(), topic: String(), message: message.copy(), author: author_id, name: name, agents: agents, text: words_of(doc, m.copy(), bot.copy(), guild.copy()), files: files_of(m.copy()), url: url_of(String(), channel.copy(), message), voice: voice_of(m) })
     }
     let place_id = if parent.len() > 0 { parent.copy() } else { channel.copy() }
     let p = place_in(doc.copy(), place_id.copy()) else return Came.Nothing
@@ -524,7 +525,7 @@ pub fn came(doc: Json, bot: String, m: Json, parent: String, answering: String) 
     if named.len() == 0 and not mentions_bot and answering.len() == 0 { return Came.Nothing }
     let agents = target(p.copy(), named, mentions_bot, answering)
     let message = str_at(m.copy(), "id") ?? String()
-    return Came.Asked(Ask { app: String("discord"), person: is_person, place: place_id, guild: guild.copy(), channel: channel.copy(), thread: if parent.len() > 0 { channel.copy() } else { String() }, topic: String(), message: message.copy(), author: author_id, name: name, agents: agents, text: words_of(doc, m.copy(), bot, guild.copy()), files: files_of(m), url: url_of(guild, channel.copy(), message) })
+    return Came.Asked(Ask { app: String("discord"), person: is_person, place: place_id, guild: guild.copy(), channel: channel.copy(), thread: if parent.len() > 0 { channel.copy() } else { String() }, topic: String(), message: message.copy(), author: author_id, name: name, agents: agents, text: words_of(doc, m.copy(), bot, guild.copy()), files: files_of(m.copy()), url: url_of(guild, channel.copy(), message), voice: voice_of(m) })
 }
 
 // Who an ask goes to: the agents it names; for @loom alone the place's `loom`,
@@ -584,17 +585,39 @@ fn name_in(doc: Json, agent: String) -> String {
     return str_at(member(at(doc, "names"), agent.copy()), "name") ?? agent.copy()
 }
 
-// What's attached to a message, as loom fetches it.
+// What's attached to a message, as loom fetches it: a voice message's note left out,
+// which voice_of gives.
 fn files_of(m: Json) -> List<Json> {
     var out = List<Json>()
     if let Json.Array(xs) = at(m, "attachments") {
         for x in xs {
             let url = str_at(x.copy(), "url") ?? String()
             if not url.starts_with("https://") { continue }
+            if voice_note(x.copy()) { continue }
             out.push(Obj.new().s("url", url).s("name", str_at(x.copy(), "filename") ?? String("file")).i("size", int_at(x.copy(), "size") ?? 0).s("mime", str_at(x, "content_type") ?? String()).done())
         }
     }
     return out
+}
+
+// Whether an attachment is a voice message's note: flagged so (IS_VOICE_MESSAGE), or Ogg audio.
+fn voice_note(x: Json) -> bool {
+    if ((int_at(x.copy(), "flags") ?? 0) & 8192) != 0 { return true }
+    return (str_at(x, "content_type") ?? String()).starts_with("audio/ogg")
+}
+
+/// The voice note a Discord message is, as an ask's `voice`: {file: "", url, seconds},
+/// or null.
+pub fn voice_of(m: Json) -> Json {
+    if let Json.Array(xs) = at(m, "attachments") {
+        for x in xs {
+            let url = str_at(x.copy(), "url") ?? String()
+            if not url.starts_with("https://") or not voice_note(x.copy()) { continue }
+            let seconds = at(x, "duration_secs").as_f64() ?? 0.0
+            return Obj.new().s("file", String()).s("url", url).j("seconds", Json.Float(seconds)).done()
+        }
+    }
+    return Json.Null
 }
 
 /// What was said in a channel or thread, by who, as one line each, for the
@@ -1389,4 +1412,16 @@ fn a_picture_is_a_png() {
     let b = picture(String("moss"))
     assert(b.len() > 100 and b[1] == 80 and b[2] == 78 and b[3] == 71)
     assert(color_number(String("moss")) == 0xb3d47a and color_number(String("#010203")) == 0x010203)
+}
+
+@test
+fn a_voice_message_is_a_voice_note() {
+    let note = Obj.new().s("url", String("https://cdn.discordapp.com/a/voice-message.ogg")).s("filename", String("voice-message.ogg")).i("flags", 8192).s("content_type", String("audio/ogg")).j("duration_secs", Json.Float(3.5)).done()
+    let shot = Obj.new().s("url", String("https://cdn.discordapp.com/a/p.png")).s("filename", String("p.png")).s("content_type", String("image/png")).done()
+    let m = Obj.new().j("attachments", Json.Array([note, shot])).done()
+    let v = voice_of(m.copy())
+    assert(str_at(v.copy(), "url") == some(String("https://cdn.discordapp.com/a/voice-message.ogg")) and at(v, "seconds").as_f64() == some(3.5))
+    let files = files_of(m)
+    assert(files.len() == 1 and str_at(files[0].copy(), "name") == some(String("p.png")))
+    assert(voice_of(Obj.new().j("attachments", Json.Array(List<Json>())).done()) == Json.Null)
 }
