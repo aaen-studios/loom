@@ -55,7 +55,6 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 						<div class="app-text">
 							<h3>Mac</h3>
 							<p>Runs your agents on this Mac, or signs in to loom on your servers. Drag it into Applications, and it keeps itself up to date.</p>
-							<p class="first">The first time, macOS won't open it: choose Open Anyway in System Settings → Privacy & Security.</p>
 						</div>
 						<div class="app-get">
 							<a class="btn btn-quiet" href={`${DOWNLOAD}/${MAC_APP}`} download>
@@ -195,10 +194,6 @@ const meta = (...parts: (string | undefined)[]) => [version && `loom ${version}`
 	}
 	.app-text p {
 		margin-top: 6px;
-	}
-	.app-text .first {
-		font-size: 14px;
-		color: var(--ink-3);
 	}
 	/* The visitor's own app first, as the primary button; the others quiet. Anywhere but
 	   Windows, a Mac and Linux, the server comes first, with the apps quiet. */

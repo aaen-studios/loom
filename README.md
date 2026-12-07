@@ -29,7 +29,7 @@ Download [`loom-setup.exe`](https://loom.rip/download/loom-setup.exe). It instal
 
 ### Mac
 
-Apple silicon. Download [`loom-mac.dmg`](https://loom.rip/download/loom-mac.dmg) and drag loom into Applications. It isn't signed by Apple yet, so the first time macOS won't open it: choose **Open Anyway** in System Settings → Privacy & Security.
+Apple silicon. Download [`loom-mac.dmg`](https://loom.rip/download/loom-mac.dmg) and drag loom into Applications.
 
 ### Linux
 
