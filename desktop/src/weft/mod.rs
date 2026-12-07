@@ -226,6 +226,28 @@ pub enum Width {
 }
 
 impl View {
+    /// Whether it's drawn on a surface of its own, a card, a fill or a border round it,
+    /// rather than bare on the chat, as a chart alone is: its root has one, or the one
+    /// node its root holds, all the way down. A reply's thread sits beside a view with
+    /// one, and goes by what comes after a bare one (`app::reply`).
+    pub fn has_surface(&self) -> bool {
+        let mut n = &self.tree;
+        loop {
+            let s = &n.s;
+            if s.bg.is_some()
+                || s.bw.is_some_and(|w| w.iter().any(|b| *b > 0.0))
+                || s.ring.is_some()
+                || s.shadow.as_ref().is_some_and(|sh| !sh.is_empty())
+            {
+                return true;
+            }
+            match n.c.as_slice() {
+                [only] => n = only,
+                _ => return false,
+            }
+        }
+    }
+
     /// The person's files its pictures show, by SHA-256, each once: what the app
     /// fetches for it, whole, as the iPhone does.
     pub fn pictures(&self) -> Vec<String> {

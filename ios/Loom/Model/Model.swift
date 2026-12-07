@@ -667,6 +667,8 @@ struct Block: Equatable, Sendable {
     var answer = false
     /// Someone else's ask from a chat app, as its line in the agent's chat (ChatApps.swift).
     var chat: ChatLine?
+    /// A notice's worker: the one a lead's turn was handed on to, which its line links to.
+    var worker: String? = nil
 
     static func text(_ kind: String, _ text: String) -> Block {
         Block(kind: kind, text: text, call: nil, file: nil)
@@ -687,7 +689,8 @@ struct Block: Equatable, Sendable {
             update: kind == "update" ? WatchLine(b) : nil,
             fit: Fit(rawValue: b["fit"].text) ?? .across,
             answer: b["answer"].bool == true,
-            chat: kind == "chat" ? ChatLine(b) : nil
+            chat: kind == "chat" ? ChatLine(b) : nil,
+            worker: b["worker"].string
         )
     }
 }
@@ -3225,6 +3228,8 @@ final class Model {
         let have = blocks[block].text.utf8.count
         // A subagent's words, which aren't the reply's.
         if let parent = f["parent"].string { blocks[block].parent = parent }
+        // A handed-on turn's line, and the worker it went to.
+        if let worker = f["worker"].string { blocks[block].worker = worker }
         if pos <= have {
             if pos < have {
                 blocks[block].text = String(decoding: Array(blocks[block].text.utf8.prefix(pos)), as: UTF8.self)

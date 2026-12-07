@@ -7707,6 +7707,26 @@ ACTA_KEY=secret:ACTA_KEY",
         )
     }
 
+    /// Opens "Working on N things" on worker `id`'s steps, as its Peek does, from the
+    /// line of the turn handed on to it; or its computer, for one working there.
+    pub(super) fn peek_worker(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.workers_open = true;
+        if self.model.peek.as_ref().is_none_or(|k| k.worker != id) {
+            self.model.toggle_peek(id);
+        }
+        let on_computer = self
+            .model
+            .workers
+            .iter()
+            .find(|w| w.id == id && w.place == "computer")
+            .map(|w| w.agent.clone());
+        if let Some(agent) = on_computer {
+            self.open_computer(agent, cx);
+        }
+        self.fetch();
+        cx.notify();
+    }
+
     /// What a lead in Background mode is working on, above the composer while any of
     /// its workers is (docs/agents.md, "Background mode"): "Working on N things", which
     /// opens to a row each, with Peek and Stop, and Stop everything.
@@ -9868,30 +9888,36 @@ ACTA_KEY=secret:ACTA_KEY",
         });
         let all = self.hub().behind_all;
         let open = self.update_pop_open();
+        // The soft hover keeps its own hover listener, and an element has one, so what
+        // opens the popup listens on a wrapper.
         Some(
             div()
-                .id("update")
-                .size(px(control::ICON_LARGE))
+                .id("update-hover")
                 .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(radius::ROW))
-                .cursor_pointer()
-                .when(open, |d| d.bg(p.hover))
-                .soft_hover(
-                    if open { p.hover } else { transparent_black() },
-                    p.hover,
-                    Some((if busy { p.ink_3 } else { p.ink_2 }, p.ink)),
-                )
-                .child(Icon::new(Ico::CircleFadingArrowUp))
                 .on_hover(cx.listener(|this, over: &bool, _, cx| this.update_hovered(0, *over, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if all {
-                        this.run_updates(None, None);
-                    }
-                    cx.notify();
-                })),
+                .child(
+                    div()
+                        .id("update")
+                        .size(px(control::ICON_LARGE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(radius::ROW))
+                        .cursor_pointer()
+                        .when(open, |d| d.bg(p.hover))
+                        .soft_hover(
+                            if open { p.hover } else { transparent_black() },
+                            p.hover,
+                            Some((if busy { p.ink_3 } else { p.ink_2 }, p.ink)),
+                        )
+                        .child(Icon::new(Ico::CircleFadingArrowUp))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if all {
+                                this.run_updates(None, None);
+                            }
+                            cx.notify();
+                        })),
+                ),
         )
     }
 
@@ -13934,6 +13960,7 @@ ACTA_KEY=secret:ACTA_KEY",
             hold_keys,
             lit: self.lit.clone(),
             find,
+            workers: Rc::new(self.model.workers.clone()),
         };
         // The list is a view of its own, built with the window, and each finished message
         // in it another, drawn from its cache until what it shows changes (`RowView`): a
@@ -22760,6 +22787,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 show,
                 this.clone(),
                 None,
+                &[],
+                None,
             )
         };
         // Show more where the words run past their cut, and Show less once it's open.
@@ -30021,6 +30050,8 @@ struct ReplyDraw<'a> {
     this: &'a WeakEntity<Loom>,
     /// The bubble the reply's sources hang from: its last words.
     sources_at: Option<usize>,
+    /// How the worker each of its handed-on lines names stands, by its id.
+    handed: &'a [(String, model::Handed)],
 }
 
 impl ReplyDraw<'_> {
@@ -30967,6 +30998,65 @@ impl ReplyDraw<'_> {
         group.into_any_element()
     }
 
+    /// The line of a lead's turn handed on to a worker (docs/agents.md, "The lead and its
+    /// workers"): loom's words, not the agent's, across the reply's column as the chat's
+    /// "1 new" is, with Peek while the worker is at work, which opens it in "Working on
+    /// N things", and how it ended once it has.
+    fn handed_line(&self, i: usize) -> AnyElement {
+        let (p, tint) = (self.p, self.tint);
+        let worker = self.m.blocks[i].worker.clone().unwrap_or_default();
+        let how = self
+            .handed
+            .iter()
+            .find(|(w, _)| *w == worker)
+            .map_or(model::Handed::Unknown, |(_, h)| h.clone());
+        let rule = || div().flex_1().h(px(1.0)).bg(p.line);
+        let mut words = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::XS + 2.0))
+            .child(Icon::new(IconName::ArrowRight).xsmall())
+            .child("Carried on in the background");
+        match how {
+            model::Handed::Working => {
+                let this = self.this.clone();
+                words = words.child("·").child(
+                    div()
+                        .id(SharedString::from(format!("peek-{}", self.key(i))))
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .soft_ink(tint, p.ink)
+                        .child("Peek")
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |loom, cx| loom.peek_worker(&worker, cx));
+                        }),
+                );
+            }
+            model::Handed::Ended(state, ms) => {
+                let ran = ran_short(ms);
+                words = words.child("·").child(match state.as_str() {
+                    "done" => format!("done, took {ran}"),
+                    "failed" => format!("failed after {ran}"),
+                    _ => format!("stopped after {ran}"),
+                });
+            }
+            model::Handed::Unknown => {}
+        }
+        div()
+            .w_full()
+            .h(px(STEP_ROW))
+            .flex()
+            .items_center()
+            .gap(px(space::M))
+            .text_size(px(size::CAPTION))
+            .text_color(p.ink_3)
+            .child(rule())
+            .child(words)
+            .child(rule())
+            .into_any_element()
+    }
+
     /// A block on its own: a thought, a plan, a notice, a file or a card.
     fn block(&self, i: usize) -> AnyElement {
         let (p, show, tint) = (self.p, self.show, self.tint);
@@ -31049,9 +31139,14 @@ impl ReplyDraw<'_> {
                 }
                 steps.into_any_element()
             }
+            // The line of a lead's turn handed on to a worker, across the column.
+            "notice" if b.worker.is_some() => self.handed_line(i),
             // One quiet line from loom, such as that another program took the chat
             // over. It isn't the reply, so what it's doing still shows under it.
+            // As tall as a steps line, so a reply that starts with it has its thread on
+            // its middle.
             "notice" => div()
+                .h(px(STEP_ROW))
                 .flex()
                 .items_center()
                 .gap(px(space::S))
@@ -31305,13 +31400,29 @@ fn reply(
     show: Show,
     this: WeakEntity<Loom>,
     sent_back: Option<&str>,
+    handed: &[(String, model::Handed)],
+    time: Option<Div>,
 ) -> Div {
     let mut body = div().flex().flex_col().gap(px(space::S)).flex_1().min_w_0();
+    // What shows in the reply, and how it reads: its words, and each run of steps between
+    // them folded under a line (`model::parts`), which a pin leaves out (`model::pin_parts`).
+    let shows = model::Shows {
+        tools: show.tools != Tools::Hidden,
+        thoughts: show.thoughts != Thoughts::Hidden,
+    };
+    let parts = if show.pin.is_some() {
+        model::pin_parts(m, tools, shows)
+    } else {
+        model::parts(m, tools, shows)
+    };
+    // A reply that's only the line saying its turn went on in the background is loom's
+    // words across the chat, with no name or thread of the agent's.
+    let only_handed = model::only_handed(m, &parts);
     // Its agent's name, over the first reply after a time line (`model::flow`).
     // In a group chat, the line that says how it came to its agent takes its place, over
     // every reply.
     let routed = room_view::route_line(p, m, this.clone());
-    let head = head || routed.is_some();
+    let head = (head && !only_handed) || routed.is_some();
     if let Some(line) = routed {
         body = body.child(line);
     } else if head {
@@ -31333,17 +31444,6 @@ fn reply(
                 .child(from),
         );
     }
-    // What shows in the reply, and how it reads: its words, and each run of steps between
-    // them folded under a line (`model::parts`), which a pin leaves out (`model::pin_parts`).
-    let shows = model::Shows {
-        tools: show.tools != Tools::Hidden,
-        thoughts: show.thoughts != Thoughts::Hidden,
-    };
-    let parts = if show.pin.is_some() {
-        model::pin_parts(m, tools, shows)
-    } else {
-        model::parts(m, tools, shows)
-    };
     // Its sources hang from the bubble of its last words, or else sit under it all.
     let sources_at = (!m.sources.is_empty())
         .then(|| {
@@ -31365,6 +31465,7 @@ fn reply(
         show,
         this: &this,
         sources_at,
+        handed,
     };
     // A message_agent call is its own line under the steps (`fold`). With the steps
     // hidden, or none folded, it still shows, before the answer: the answer it brought
@@ -31378,8 +31479,42 @@ fn reply(
             body = body.child(line);
         }
     }
-    for part in &parts {
-        body = body.child(drawing.part(part));
+    // Its thread, and its time on hover, hang beside the part they go by
+    // (`thread_part`). Past its first, that part holds them, since what's above it,
+    // such as a bare chart, is as tall as it draws.
+    let anchor = thread_part(m, &parts, head);
+    let mut time = time;
+    for (k, part) in parts.iter().enumerate() {
+        let drawn = drawing.part(part);
+        if anchor != Some(k) || k == 0 {
+            body = body.child(drawn);
+            continue;
+        }
+        let at = thread_offset(m, part, show);
+        body = body.child(
+            div()
+                .relative()
+                .child(drawn)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-REPLY_HANG))
+                        .top(px(at))
+                        .child(thread(
+                            format!("msg-{}", m.id),
+                            mood,
+                            tint,
+                            REPLY_THREAD_W,
+                            REPLY_THREAD,
+                            None,
+                        )),
+                )
+                .children(time.take().map(|t| {
+                    t.right(relative(1.0))
+                        .pr(px(time_clear(false)))
+                        .top(px(at + REPLY_THREAD / 2.0 - size::CAPTION * 0.65))
+                })),
+        );
     }
     if sources_at.is_none() && !m.sources.is_empty() {
         body = body.child(div().flex().child(drawing.sources_tab()));
@@ -31486,26 +31621,22 @@ fn reply(
     {
         body = body.child(under);
     }
-    // Its thread beside the name, or else its middle on the middle of the steps line or
-    // the first line of words, plain or in a bubble.
-    let first_line = (size::REPLY * show.text_scale * line::REPLY - REPLY_THREAD) / 2.0;
-    let steps_first = matches!(
-        parts.first(),
-        Some(model::Part::Fold { .. } | model::Part::Quiet(_))
-    );
-    let thread_at = match (head, steps_first, show.bubbles) {
-        (true, _, _) => 4.0,
-        (false, true, _) => (STEP_ROW - REPLY_THREAD) / 2.0,
-        (false, false, true) => 16.0,
-        (false, false, false) => first_line,
-    };
+    if only_handed {
+        return body.w_full();
+    }
     // The body spans the column, edge to edge, as the person's messages do, and what's
     // across the reply with it; the thread hangs out left of it. A negative margin
     // would take the body's right edge in with it (LOO-600).
-    div()
-        .w_full()
-        .relative()
-        .flex()
+    let reply = div().w_full().relative().flex();
+    if anchor.is_some_and(|k| k > 0) {
+        return reply.child(body);
+    }
+    // Its thread beside the name, or else on its first part, as `thread_offset` says.
+    let thread_at = match (head, parts.first()) {
+        (false, Some(first)) => thread_offset(m, first, show),
+        _ => 4.0,
+    };
+    reply
         .child(
             div()
                 .absolute()
@@ -31520,7 +31651,56 @@ fn reply(
                     None,
                 )),
         )
+        .children(time.map(|t| {
+            t.right(relative(1.0))
+                .pr(px(time_clear(false)))
+                .top(px(thread_at + REPLY_THREAD / 2.0 - size::CAPTION * 0.65))
+        }))
         .child(body)
+}
+
+/// Which of a reply's `parts` its thread, and its time on hover, hang beside: none when
+/// its name is over it (`head`), where they go beside the name; or else the first that
+/// reads as the reply's own, with a line or a surface to sit by: words, steps, a
+/// notice, a card, a file's chip, or a view drawn on a surface of its own. A view bare
+/// on the chat, such as a chart alone, pictures, and the line of a turn handed on to a
+/// worker, which is loom's across the column, aren't; a reply with nothing else has
+/// them at its top, as with the first.
+fn thread_part(m: &Message, parts: &[model::Part], head: bool) -> Option<usize> {
+    if head {
+        return None;
+    }
+    parts.iter().position(|part| match part {
+        model::Part::Pictures(_) => false,
+        model::Part::Block(i) => {
+            let b = &m.blocks[*i];
+            match b.kind.as_str() {
+                "notice" => b.worker.is_none(),
+                "view" => b.view.as_ref().is_some_and(|v| v.has_surface()),
+                "file" => b.file.as_ref().is_some_and(|f| !f.image()),
+                _ => true,
+            }
+        }
+        _ => true,
+    })
+}
+
+/// How far down `part` a reply's thread hangs: its middle on the middle of a steps
+/// line or a notice, each 22 px tall (docs/design.md), or else on the first line of
+/// words, plain or in a bubble, or a card's or a view's title.
+fn thread_offset(m: &Message, part: &model::Part, show: Show) -> f32 {
+    let lined = match part {
+        model::Part::Fold { .. } | model::Part::Quiet(_) => true,
+        model::Part::Block(i) => m.blocks[*i].kind == "notice",
+        _ => false,
+    };
+    if lined {
+        (STEP_ROW - REPLY_THREAD) / 2.0
+    } else if show.bubbles {
+        16.0
+    } else {
+        (size::REPLY * show.text_scale * line::REPLY - REPLY_THREAD) / 2.0
+    }
 }
 
 /// The icon of a question's card: what kind of call it is, as the core says (Code Mode's
@@ -34577,6 +34757,7 @@ mod row_tests {
             invalid: None,
             app: None,
             chat: None,
+            worker: None,
         };
         let mut blocks = vec![block("text", text, None)];
         if let Some(c) = call {
@@ -34676,7 +34857,65 @@ mod row_tests {
             lit: false,
             found: None,
             line_cut: None,
+            handed: Vec::new(),
         }
+    }
+
+    /// A reply whose turn was handed on to `worker`: the line, then `words` if any.
+    fn handed(worker: &str, words: Option<&str>) -> Message {
+        let mut m = reply("m9", words.unwrap_or(""), None);
+        let mut line = m.blocks[0].clone();
+        line.kind = "notice".into();
+        line.text = "Carrying on with this in the background.".into();
+        line.worker = Some(worker.into());
+        if words.is_some() {
+            m.blocks.insert(0, line);
+        } else {
+            m.blocks = vec![line];
+        }
+        m
+    }
+
+    #[test]
+    fn a_handed_on_line_has_no_thread_and_the_words_after_it_do() {
+        let shows = model::Shows {
+            tools: true,
+            thoughts: false,
+        };
+        let tools = model::Tools::new(Vec::new());
+        let alone = handed("w_1", None);
+        let parts = model::parts(&alone, &tools, shows);
+        assert!(model::only_handed(&alone, &parts));
+        assert_eq!(super::thread_part(&alone, &parts, false), None);
+        let then = handed("w_1", Some("It's 14:05 in Oslo."));
+        let parts = model::parts(&then, &tools, shows);
+        assert!(!model::only_handed(&then, &parts));
+        assert_eq!(super::thread_part(&then, &parts, false), Some(1));
+        // Its name over it holds the thread instead.
+        assert_eq!(super::thread_part(&then, &parts, true), None);
+    }
+
+    #[test]
+    fn a_handed_on_line_says_how_its_worker_stands() {
+        let worker = |state: &str| model::Worker {
+            id: "w_1".into(),
+            state: state.into(),
+            ms: 240_000,
+            ..Default::default()
+        };
+        assert_eq!(model::Handed::of(&[], "w_1"), model::Handed::Unknown);
+        assert_eq!(
+            model::Handed::of(&[worker("running")], "w_1"),
+            model::Handed::Working
+        );
+        assert_eq!(
+            model::Handed::of(&[worker("waiting")], "w_1"),
+            model::Handed::Working
+        );
+        assert_eq!(
+            model::Handed::of(&[worker("done")], "w_1"),
+            model::Handed::Ended("done".into(), 240_000)
+        );
     }
 
     #[test]
@@ -34919,6 +35158,8 @@ struct ChatInputs {
     lit: Option<String>,
     /// What the find box found, to mark (Ctrl+F).
     find: Option<Rc<FindMarks>>,
+    /// The workers this app has heard of, for the lines of turns handed on to them.
+    workers: Rc<Vec<model::Worker>>,
 }
 
 /// Allow held on a risky question now, and how far along; and the question a plain click
@@ -35239,6 +35480,8 @@ struct RowInputs {
     found: Option<(String, Option<(usize, usize)>)>,
     /// A watch line's card pill, cut to its row (`watch_view::line_pill_cut`).
     line_cut: Option<(f32, bool)>,
+    /// How the worker each of its handed-on lines names stands, by its id.
+    handed: Vec<(String, model::Handed)>,
 }
 
 impl RowInputs {
@@ -35271,6 +35514,7 @@ impl RowInputs {
             && self.lit == o.lit
             && self.found == o.found
             && self.line_cut == o.line_cut
+            && self.handed == o.handed
     }
 }
 
@@ -35467,6 +35711,7 @@ fn chat_list(
         hold_keys,
         lit,
         find,
+        workers,
     } = i;
     let now = chrono::Local::now();
     let (content, gutter) = row_room(width, column);
@@ -35598,6 +35843,13 @@ fn chat_list(
             line_cut: m.and_then(|m| {
                 let line = model::watch::line_of(m)?;
                 watch_view::line_pill_cut(p, m, line, content, window, cx)
+            }),
+            handed: m.map_or_else(Vec::new, |m| {
+                m.blocks
+                    .iter()
+                    .filter_map(|b| b.worker.as_ref())
+                    .map(|w| (w.clone(), model::Handed::of(&workers, w)))
+                    .collect()
             }),
         };
         // A reply still being written, and one with a card waiting for the person, whose
@@ -35833,6 +36085,14 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     });
     let top = if joined.above { 0.0 } else { space::XS } + 4.0;
     let person_row = matches!(row, Row::Message(m) if m.role == "person" && m.theirs().is_none());
+    // A reply's time, outside it, goes on its thread's line, wherever that hangs
+    // (`reply`).
+    let agent_reply = matches!(row, Row::Message(m) if !m.deleted && m.role != "person");
+    let (time, reply_time) = if when_at == WhenAt::Outside && agent_reply {
+        (None, time)
+    } else {
+        (time, None)
+    };
     let (beside, when) = match when_at {
         WhenAt::BesideBubble => (
             time.map(|t| t.top(px(4.0)).right(relative(1.0)).pr(px(space::M))),
@@ -35901,6 +36161,8 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             show,
             this.clone(),
             here.sent_back.as_deref(),
+            &i.handed,
+            reply_time,
         ),
         Row::Approval(a) => approval(
             p,

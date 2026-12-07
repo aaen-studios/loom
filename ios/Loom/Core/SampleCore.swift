@@ -94,6 +94,9 @@ final class SampleCore: CoreLink, @unchecked Sendable {
         }
         // `-failed` adds a turn of the Builder's that failed, for screenshots of its card.
         if args.contains("-failed") { messages["c_1", default: []] += Sample.failedTurn }
+        // `-handed` adds two turns of the Builder's handed on to workers, one done and one at
+        // work (with `-workers`), for screenshots of their lines (LOO-825).
+        if args.contains("-handed") { messages["c_1", default: []] += Sample.handedTurns }
         // `-joined` adds two messages of the person's in a row and a reply of the Builder's in
         // three blocks of words after its steps, for screenshots of joined bubbles (LOO-172).
         if args.contains("-joined") { messages["c_1", default: []] += Sample.joinedTurn }
@@ -1106,6 +1109,8 @@ enum Sample {
              "place": ["kind": "folder", "path": "workers/w_1"], "conversation": "c_w1", "lead": "c_1"],
             ["id": "w_2", "agent": "a_1", "job": "Check the Hetzner invoice against last month", "state": "running", "ms": 48_000, "at": JSON(now - 48_000),
              "place": ["kind": "computer"], "conversation": "c_w2", "lead": "c_1"],
+            ["id": "w_0", "agent": "a_1", "job": "Count the lines in every file in the repo", "state": "done", "ms": 252_000, "at": JSON(now - 900_000),
+             "place": ["kind": "folder", "path": "workers/w_0"], "conversation": "c_w0", "lead": "c_1"],
         ]
     }
 
@@ -1708,6 +1713,19 @@ enum Sample {
                                               "kind": "auth", "details": "API Error: 401 authentication_error: OAuth token has expired. Please run /login.",
                                               "program": "claude", "program_name": "Claude Code", "actions": ["retry", "sign_in", "switch"],
                                               "answering": "msg_failed_ask", "state": "failed"]]]],
+    ]
+
+    /// `-handed`' turns: two of the Builder's handed on to workers, each only the line saying
+    /// so, the first to `w_0`, done, and the second to `w_1`, still at work with `-workers`.
+    static let handedTurns: [JSON] = [
+        ["id": "msg_handed_ask_0", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187300000,
+         "blocks": [["kind": "text", "text": "Count the lines in every file in the repo"]]],
+        ["id": "msg_handed_0", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_handed_0", "at": 1795187301000, "status": "done",
+         "blocks": [["kind": "notice", "text": "Carrying on with this in the background.", "worker": "w_0"]]],
+        ["id": "msg_handed_ask_1", "conversation": "c_1", "role": "person", "from": "d_4", "at": 1795187400000,
+         "blocks": [["kind": "text", "text": "Compare the three supplier quotes in a sheet"]]],
+        ["id": "msg_handed_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "run": "run_handed_1", "at": 1795187401000, "status": "done",
+         "blocks": [["kind": "notice", "text": "Carrying on with this in the background.", "worker": "w_1"]]],
     ]
 
     /// `-access`' turn: the Builder asked to open a file on the Desk PC, where `open` is off,

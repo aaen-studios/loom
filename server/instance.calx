@@ -481,10 +481,11 @@ struct Block {
     place: String
     fit: String
     name: String
+    worker: String    // a notice's worker, for a lead turn handed on to one, or ""
 }
 
 fn new_block(kind: str) -> Block {
-    return Block { kind: String(kind), text: String(), call: String(), entries: Json.Null, file: Json.Null, card: Json.Null, parent: String(), place: String(), fit: String(), name: String() }
+    return Block { kind: String(kind), text: String(), call: String(), entries: Json.Null, file: Json.Null, card: Json.Null, parent: String(), place: String(), fit: String(), name: String(), worker: String() }
 }
 
 // A block of what an agent placed, `kind` file or card, with `what`, the file or
@@ -29000,7 +29001,7 @@ impl Instance {
         }
         let id = str_at(task, "id") ?? String()
         i.handed.insert(run_id.copy(), id.copy())
-        i.notice(run_id.copy(), String(MOVED_LINE))
+        i.notice_of(run_id.copy(), String(MOVED_LINE), id.copy())
         // The lead hears of it at its next turn there, as of a late answer: moved
         // for a message, that message's turn.
         let key = "asked:{user}:{conversation}"
@@ -29639,12 +29640,20 @@ impl Instance {
     // A line from loom at the start of a run's reply, such as that another
     // program took it over: a `notice` block, sent as it comes.
     fn notice(i: mut Instance, run_id: String, text: String) {
+        i.notice_of(run_id, text, String())
+    }
+
+    // As notice, for the line of a lead turn handed on to `worker`, which the
+    // apps draw as a link to it.
+    fn notice_of(i: mut Instance, run_id: String, text: String, worker: String) {
         var r = i.runs.remove(run_id.copy()) else return
         var b = new_block("notice")
         b.text = text.copy()
+        b.worker = worker.copy()
         r.blocks.push(b)
         let n = r.blocks.len()
-        i.publish(r.user.copy(), Obj.new().s("t", String("delta")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(n - 1))).s("kind", String("notice")).i("pos", 0).s("text", text).done())
+        let named = if worker.len() > 0 { some(worker.copy()) } else { none }
+        i.publish(r.user.copy(), Obj.new().s("t", String("delta")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(n - 1))).s("kind", String("notice")).i("pos", 0).s("text", text).maybe("worker", named).done())
         i.runs.insert(run_id.copy(), r)
     }
 
@@ -33145,7 +33154,8 @@ impl Instance {
                 blocks.push(with_place(Obj.new().s("kind", b.kind.copy()).j("app", b.card.copy()).done(), b))
             } else {
                 let shown = if b.kind == "text" { i.emojis.from_names(b.text.copy(), 0, own_emoji.copy()) } else { b.text.copy() }
-                blocks.push(Obj.new().s("kind", b.kind.copy()).s("text", shown).maybe("parent", inside).done())
+                let worker = if b.worker.len() > 0 { some(b.worker.copy()) } else { none }
+                blocks.push(Obj.new().s("kind", b.kind.copy()).s("text", shown).maybe("parent", inside).maybe("worker", worker).done())
                 if b.kind == "text" and b.parent.len() == 0 { said.push_str(placing.unmarked(b.text.copy())) }
             }
         }

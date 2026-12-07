@@ -101,6 +101,7 @@ In loom 0.6.1, an agent can be an assistant that's never busy (LOO-512). Backgro
 
 - **Workers stay out of sight**, except a slim "Working on N things" line above the composer while any run.
 - **It opens** to one line per worker, its job and how long it's run, with **Peek**, which shows its steps, or its computer's screen when it's on the computer, and **Stop**. **Stop everything** stops them all.
+- **A turn handed on leaves a line across the chat**, loom's words and not the agent's, with no thread or name of its own: "Carried on in the background · Peek" while its worker is at work, where Peek opens the list on that worker's steps (on the iPhone, the sheet), and "· done, took 4 min", "failed after" or "stopped after" once it has ended.
 - The desktop and the iPhone show the same line and list. Their designs come first, as every screen's does.
 
 ### Phases
