@@ -1,0 +1,525 @@
+module server.voicecall
+
+// A call in a Discord voice channel, listened to as a notetaker (docs/integrations.md,
+// "Call transcripts"; LOO-830), on a thread of its own, reaching out only. The person's
+// bot has asked the Gateway to join (server/discord.calx), which gave the voice
+// gateway's address, a token and a session; this opens the voice gateway (v8), finds
+// its address over UDP, and takes the call's audio: each RTP packet opened with the
+// session's key (aead_xchacha20_poly1305_rtpsize), then, with DAVE, each frame opened
+// with its sender's key ratchet from the MLS group the voice gateway runs
+// (std.crypto.dave), and decoded from Opus to 24 kHz mono. Each speaker's sound is cut
+// into turns at their pauses, which the instance hears and keeps as the transcript.
+import std.crypto.{XChaCha20Poly1305}
+import std.crypto.dave.{DaveSession, FrameDecryptor, GatewayMessage, commit_welcome_message, is_protocol_frame, key_package_message, read_gateway_message}
+import std.http.{Header}
+import std.http.websocket.{Message, WebSocket, open}
+import std.json.{Json, parse}
+import std.net.{Address, Event, Ip, Net, Udp}
+import std.opus.{Decoder}
+import std.thread.{Task}
+import std.time.{Timestamp}
+import shared.obj.{Obj, at, int_at, str_at}
+
+/// The voice gateway version spoken.
+pub const VERSION: i64 = 8
+/// The transport encryption mode taken, which Discord always offers.
+pub const MODE: str = "aead_xchacha20_poly1305_rtpsize"
+/// The quiet that ends a speaker's turn, in ms.
+pub const PAUSE_MS: i64 = 700
+/// The longest turn, in ms: a longer one is cut there and goes on in the next.
+pub const TURN_MOST_MS: i64 = 30000
+/// The shortest turn kept, in ms: a cough or a click isn't one.
+pub const TURN_LEAST_MS: i64 = 300
+// 24 kHz 16-bit mono: bytes a millisecond.
+const BYTES_MS: i64 = 48
+// Opus's silence frame, which clients send as they stop talking.
+const SILENCE: [u8; 3] = [0xF8, 0xFF, 0xFE]
+
+/// What the call is: where it goes and with what the Gateway gave.
+pub struct Join {
+    pub key: i64
+    pub bot: String    // the bot's user id
+    pub guild: String
+    pub channel: String
+    pub session: String    // VOICE_STATE_UPDATE's session_id
+    pub token: String    // VOICE_SERVER_UPDATE's token
+    pub endpoint: String    // and its endpoint, host:port, or a test's ws:// address
+}
+
+/// What a call tells the instance: how it stands (`listening`, `failed` with why, or
+/// `ended`), a speaker's turn (who, when it began in Unix ms, its sound as 24 kHz
+/// 16-bit mono PCM), and who's in the call.
+pub enum CallEv {
+    State(i64, String, String)
+    Turn(i64, String, i64, List<u8>)
+    Here(i64, String, bool)
+}
+
+/// A call running: how it's stopped.
+pub struct Call {
+    stop: Sender<bool>
+}
+
+impl Call {
+    /// Leaves the call: its socket closes and what each speaker said last goes as a turn.
+    pub fn end(own self) {
+        var s = self.stop.copy()
+        s.send(true)
+    }
+}
+
+/// Starts listening to the call, telling the instance what happens on `back`.
+pub fn start(j: Join, back: Sender<CallEv>) -> Call {
+    let stop = Receiver<bool>()
+    let to = stop.sender()
+    _ = unsafe { Thread.spawn(Listener { j: j.copy(), back: back.copy(), stop: stop }) }
+    return Call { stop: to }
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+/// The voice gateway's address for an endpoint Discord gave: `wss://HOST:PORT/?v=8`, or a
+/// test's `ws://` address as it is, with the version.
+pub fn gateway_url(endpoint: String) -> String {
+    let e = endpoint.trim().copy()
+    let base = if e.contains("://") { e.copy() } else { "wss://{e}" }
+    let joiner = if base.contains("?") { "&" } else if base.ends_with("/") { "?" } else { "/?" }
+    return "{base}{joiner}v={VERSION}"
+}
+
+/// What identifies the bot to the voice gateway, DAVE version 1 at most.
+pub fn identify(j: Join) -> Json {
+    let d = Obj.new().s("server_id", j.guild.copy()).s("user_id", j.bot.copy()).s("session_id", j.session.copy()).s("token", j.token.copy()).i("max_dave_protocol_version", 1).done()
+    return Obj.new().i("op", 0).j("d", d).done()
+}
+
+/// The 74-byte IP discovery request for `ssrc`.
+pub fn discovery(ssrc: u32) -> List<u8> {
+    var out: List<u8> = [0, 1, 0, 70]
+    for i in 0..4 { out.push(u8.wrap(ssrc >> u32.wrap(24 - 8 * i))) }
+    for _ in 0..66 { out.push(0) }
+    return out
+}
+
+/// The address and port an IP discovery answer gives, if it is one.
+pub fn discovered(b: List<u8>) -> (String, u16)? {
+    if b.len() < 74 or b[1] != 2 { return none }
+    var name = List<u8>()
+    for i in 8usize..72 {
+        if b[i] == 0 { break }
+        name.push(b[i])
+    }
+    let port = u16.wrap((u32(b[72]) << 8) | u32(b[73]))
+    let address = String.from_utf8(name) ?? String()
+    if address.len() == 0 { return none }
+    return some((address, port))
+}
+
+/// An RTP packet's sender and its payload, opened with the session's key: the header (and
+/// an extension's preamble) is the additional data, the 4-byte nonce counter its last
+/// bytes, and an extension's body, encrypted with the payload, is taken off it. None for
+/// what isn't an Opus packet or doesn't open.
+pub fn opened(cipher: XChaCha20Poly1305, packet: List<u8>) -> (u32, List<u8>)? {
+    let n = packet.len()
+    if n < 12 + 16 + 4 { return none }
+    let b0 = u32(packet[0])
+    if (b0 >> 6) != 2 { return none }
+    if (u32(packet[1]) & 0x7F) != 0x78 { return none }
+    var head = 12 + 4 * usize(b0 & 0x0F)
+    let extended = ((b0 >> 4) & 1) == 1
+    if extended { head += 4 }
+    if n < head + 16 + 4 { return none }
+    var nonce = packet[n - 4..n].copy()
+    while nonce.len() < 24 { nonce.push(0) }
+    let plain = cipher.decrypt(nonce, packet[head..n - 4].copy(), packet[..head].copy()) else return none
+    var body = plain
+    if extended {
+        let words = usize((u32(packet[head - 2]) << 8) | u32(packet[head - 1]))
+        if 4 * words > body.len() { return none }
+        body = body[4 * words..].copy()
+    }
+    let ssrc = (u32(packet[8]) << 24) | (u32(packet[9]) << 16) | (u32(packet[10]) << 8) | u32(packet[11])
+    return some((ssrc, body))
+}
+
+/// An RTP packet as a client sends one, sealed with the session's key and nonce counter
+/// `counter`: what `opened` opens. A fake voice gateway's speaker sends these.
+pub fn sealed(cipher: XChaCha20Poly1305, ssrc: u32, sequence: u16, timestamp: u32, counter: u32, payload: List<u8>) -> List<u8> {
+    var head: List<u8> = [0x80, 0x78, u8.wrap(u32(sequence) >> 8), u8.wrap(u32(sequence) & 255)]
+    for i in 0..4 { head.push(u8.wrap(timestamp >> u32.wrap(24 - 8 * i))) }
+    for i in 0..4 { head.push(u8.wrap(ssrc >> u32.wrap(24 - 8 * i))) }
+    var tail = List<u8>()
+    for i in 0..4 { tail.push(u8.wrap(counter >> u32.wrap(24 - 8 * i))) }
+    var nonce = tail.copy()
+    while nonce.len() < 24 { nonce.push(0) }
+    var out = head.copy()
+    out.extend(cipher.encrypt(nonce, payload, head))
+    out.extend(tail)
+    return out
+}
+
+// A speaker's sound so far, for their turn.
+struct Speaking {
+    user: String
+    started: i64
+    last: i64
+    pcm: List<u8>
+}
+
+struct Listener {
+    j: Join
+    back: Sender<CallEv>
+    stop: Receiver<bool>
+}
+
+// The call's state, as the voice gateway and the UDP socket move it on.
+struct Line {
+    ws: WebSocket
+    net: Net
+    udp: Udp?
+    server: Address?
+    ssrc: u32
+    cipher: XChaCha20Poly1305?
+    seq: i64
+    interval: i64
+    next_beat: i64
+    next_alive: i64
+    selected: bool
+    dave: DaveSession
+    version: u16
+    pending_version: u16
+    users: Map<u32, String>    // SSRC -> user id
+    decryptors: Map<String, FrameDecryptor>
+    decoders: Map<String, Decoder>
+    speaking: Map<String, Speaking>
+}
+
+fn u64_of(s: String) -> u64 {
+    return u64.parse(s) ?? 0
+}
+
+impl Task for Listener {
+    fn run(own self) {
+        let key = self.j.key
+        let net = match Net.new() {
+            ok(n) => n,
+            err(e) => {
+                self.back.send(CallEv.State(key, String("failed"), "{e}"))
+                return
+            },
+        }
+        let ws = open(gateway_url(self.j.endpoint.copy()), List<Header>(), 20000, 16777216, 0, 20000)
+        var l = Line { ws: ws, net: net, udp: none, server: none, ssrc: 0, cipher: none, seq: -1, interval: 0, next_beat: 0, next_alive: 0, selected: false, dave: DaveSession.new(u64_of(self.j.bot.copy())), version: 0, pending_version: 0, users: Map<u32, String>(), decryptors: Map<String, FrameDecryptor>(), decoders: Map<String, Decoder>(), speaking: Map<String, Speaking>() }
+        var events = List<Event>()
+        loop {
+            if self.stop.next() != none {
+                self.flush(mut l, true)
+                l.ws.close(1000, String())
+                self.back.send(CallEv.State(key, String("ended"), String()))
+                return
+            }
+            let t = now_ms()
+            if l.interval > 0 and t >= l.next_beat {
+                let d = if l.seq >= 0 { Obj.new().i("t", t).i("seq_ack", l.seq).done() } else { Obj.new().i("t", t).done() }
+                _ = say(l.ws, Obj.new().i("op", 3).j("d", d).done())
+                l.next_beat = t + l.interval
+            }
+            match l.ws.receive(10) {
+                ok(some(Message.Text(text))) => {
+                    if let why = self.json(mut l, text) {
+                        self.flush(mut l, true)
+                        self.back.send(CallEv.State(key, String("failed"), why))
+                        return
+                    }
+                },
+                ok(some(Message.Binary(b))) => self.binary(mut l, b),
+                ok(none) => {},
+                err(e) => {
+                    self.flush(mut l, true)
+                    self.back.send(CallEv.State(key, String("ended"), "{e}"))
+                    return
+                },
+            }
+            l.net.poll(0, mut events)
+            datagrams(mut l)
+            if let u = l.udp {
+                if let to = l.server {
+                    if l.selected and t >= l.next_alive {
+                        // A keepalive, as clients send, so the route stays open.
+                        if let err(_) = u.send_to([0, 0, 0, 0, 0, 0, 0, 0], to) {}
+                        l.next_alive = t + 5000
+                    }
+                }
+            }
+            self.flush(mut l, false)
+        }
+    }
+}
+
+fn say(ws: WebSocket, j: Json) -> bool {
+    return match ws.send_text("{j}") {
+        ok => true,
+        err(_) => false,
+    }
+}
+
+impl Listener {
+    // A JSON message from the voice gateway. Gives why the call can't go on, if it can't.
+    fn json(self: mut Listener, l: mut Line, text: String) -> String? {
+        let j = match parse(text) {
+            ok(j) => j,
+            err(_) => return none,
+        }
+        if let s = int_at(j.copy(), "seq") { l.seq = s }
+        let op = int_at(j.copy(), "op") ?? -1
+        let d = at(j, "d")
+        if op == 8 {
+            l.interval = int_at(d, "heartbeat_interval") ?? 41250
+            l.next_beat = now_ms() + l.interval / 3
+            _ = say(l.ws, identify(self.j.copy()))
+        } else if op == 2 {
+            l.ssrc = u32.wrap(int_at(d.copy(), "ssrc") ?? 0)
+            let ip = Ip.parse(str_at(d.copy(), "ip") ?? String()) else return some(String("The voice gateway gave no address to send to."))
+            let port = u16.wrap(int_at(d, "port") ?? 0)
+            let u = match l.net.bind_udp(String("0.0.0.0"), 0) {
+                ok(u) => u,
+                err(e) => return some("{e}"),
+            }
+            let to = Address { ip: ip, port: port }
+            if let err(e) = u.send_to(discovery(l.ssrc), to) { return some("{e}") }
+            l.udp = some(u)
+            l.server = some(to)
+        } else if op == 4 {
+            var key = List<u8>()
+            if let Json.Array(xs) = at(d.copy(), "secret_key") {
+                for x in xs { key.push(u8.wrap(x.as_i64() ?? 0)) }
+            }
+            if key.len() != 32 { return some(String("The voice gateway gave no key.")) }
+            l.cipher = some(XChaCha20Poly1305.new(key))
+            l.version = u16.wrap(int_at(d, "dave_protocol_version") ?? 0)
+            if l.version > 0 { l.dave.init(l.version, u64_of(self.j.channel.copy())) }
+            self.back.send(CallEv.State(self.j.key, String("listening"), String()))
+        } else if op == 5 {
+            let user = str_at(d.copy(), "user_id") ?? String()
+            let ssrc = u32.wrap(int_at(d, "ssrc") ?? 0)
+            if user.len() > 0 and ssrc != 0 { l.users.insert(ssrc, user) }
+        } else if op == 11 {
+            if let Json.Array(us) = at(d, "user_ids") {
+                for u in us {
+                    let id = u.as_str() ?? String()
+                    l.dave.add_recognized_user(u64_of(id.copy()))
+                    self.back.send(CallEv.Here(self.j.key, id, true))
+                }
+            }
+        } else if op == 13 {
+            let id = str_at(d, "user_id") ?? String()
+            l.dave.remove_recognized_user(u64_of(id.copy()))
+            self.end_turn(mut l, id.copy())
+            self.back.send(CallEv.Here(self.j.key, id, false))
+        } else if op == 21 {
+            l.pending_version = u16.wrap(int_at(d.copy(), "protocol_version") ?? 0)
+            let t = int_at(d, "transition_id") ?? 0
+            if t == 0 { self.execute(mut l) } else { _ = say(l.ws, ready(t)) }
+        } else if op == 22 {
+            self.execute(mut l)
+        } else if op == 24 {
+            if int_at(d.copy(), "epoch") == some(1) {
+                let v = u16.wrap(int_at(d, "protocol_version") ?? i64(l.version))
+                l.version = v
+                l.dave.reset()
+                l.dave.init(v, u64_of(self.j.channel.copy()))
+                send_key_package(l)
+            }
+        }
+        return none
+    }
+
+    // A binary message from the voice gateway: DAVE's MLS messages.
+    fn binary(self: Listener, l: mut Line, b: List<u8>) {
+        let m = match read_gateway_message(b) {
+            ok(m) => m,
+            err(_) => return,
+        }
+        match m {
+            GatewayMessage.ExternalSender { sequence, payload } => {
+                l.seq = i64(sequence)
+                if let ok = l.dave.set_external_sender(payload) { send_key_package(l) }
+            },
+            GatewayMessage.Proposals { sequence, payload } => {
+                l.seq = i64(sequence)
+                match l.dave.process_proposals(payload) {
+                    ok(cw) => {
+                        if cw.len() > 0 {
+                            if let err(_) = l.ws.send_binary(commit_welcome_message(cw)) {}
+                        }
+                    },
+                    err(_) => {},
+                }
+            },
+            GatewayMessage.AnnounceCommit { sequence, transition_id, commit } => {
+                l.seq = i64(sequence)
+                match l.dave.process_commit(commit) {
+                    ok(_) => self.keys_ready(mut l, i64(transition_id)),
+                    err(_) => self.invalid(mut l, i64(transition_id)),
+                }
+            },
+            GatewayMessage.Welcome { sequence, transition_id, welcome } => {
+                l.seq = i64(sequence)
+                match l.dave.process_welcome(welcome) {
+                    ok(_) => self.keys_ready(mut l, i64(transition_id)),
+                    err(_) => self.invalid(mut l, i64(transition_id)),
+                }
+            },
+        }
+    }
+
+    // The group moved to a new epoch: its keys are used at once for transition 0, or once
+    // the voice gateway says to execute the transition.
+    fn keys_ready(self: Listener, l: mut Line, transition: i64) {
+        l.pending_version = l.version
+        if transition == 0 {
+            self.execute(mut l)
+        } else {
+            _ = say(l.ws, ready(transition))
+        }
+    }
+
+    // A commit or Welcome that couldn't be taken: said so, and the group starts again.
+    fn invalid(self: Listener, l: mut Line, transition: i64) {
+        _ = say(l.ws, Obj.new().i("op", 31).j("d", Obj.new().i("transition_id", transition).done()).done())
+        l.dave.reset()
+        l.dave.init(l.version, u64_of(self.j.channel.copy()))
+        send_key_package(l)
+    }
+
+    // A transition executed: each sender's frames open with their key ratchet of the
+    // group's new epoch, or pass through with DAVE off.
+    fn execute(self: Listener, l: mut Line) {
+        l.version = l.pending_version
+        let t = u64.wrap(now_ms())
+        if l.version == 0 {
+            for d in mut l.decryptors.values() { d.transition_to_passthrough(true, t) }
+            return
+        }
+        for r in l.dave.roster() {
+            let user = "{r.user_id}"
+            if user == self.j.bot { continue }
+            let ratchet = l.dave.key_ratchet(r.user_id) else continue
+            if not l.decryptors.contains(user.copy()) { l.decryptors.insert(user.copy(), FrameDecryptor.new()) }
+            if let d = mut l.decryptors.find(user) { d.transition_to_key_ratchet(ratchet, t) }
+        }
+    }
+
+    // A packet of the call's: opened, its frame opened with DAVE, decoded, and added to its
+    // speaker's turn.
+    // Each speaker whose pause has come, or whose turn is long, or every one when the
+    // call ends: their turn goes to the instance.
+    fn flush(self: mut Listener, l: mut Line, all: bool) {
+        let t = now_ms()
+        var due = List<String>()
+        for (user, s) in l.speaking {
+            if all or t - s.last >= PAUSE_MS or i64.wrap(s.pcm.len()) / BYTES_MS >= TURN_MOST_MS { due.push(user.copy()) }
+        }
+        for user in due { self.end_turn(mut l, user) }
+    }
+
+    fn end_turn(self: mut Listener, l: mut Line, user: String) {
+        let s = l.speaking.remove(user) else return
+        if i64.wrap(s.pcm.len()) / BYTES_MS < TURN_LEAST_MS { return }
+        self.back.send(CallEv.Turn(self.j.key, s.user, s.started, s.pcm))
+    }
+}
+
+fn ready(transition: i64) -> Json {
+    return Obj.new().i("op", 23).j("d", Obj.new().i("transition_id", transition).done()).done()
+}
+
+@test
+fn packets_open_as_they_were_sealed() {
+    var key = List<u8>()
+    for i in 0..32 { key.push(u8.wrap(i)) }
+    let c = XChaCha20Poly1305.new(key)
+    let p = sealed(c, 7, 1, 960, 5, [1, 2, 3, 4])
+    match opened(c, p.copy()) {
+        some((ssrc, body)) => assert(ssrc == 7 and body == [1, 2, 3, 4]),
+        none => panic("didn't open"),
+    }
+    var bad = p.copy()
+    bad[14] = bad[14] ^ 1
+    assert(opened(c, bad) == none)
+    assert(gateway_url(String("sweetwater-1.discord.media:2048")) == "wss://sweetwater-1.discord.media:2048/?v=8")
+    assert(gateway_url(String("ws://127.0.0.1:5000/voice")) == "ws://127.0.0.1:5000/voice/?v=8")
+    var answer: List<u8> = [0, 2, 0, 70, 0, 0, 0, 7]
+    for b in "127.0.0.1".to_bytes() { answer.push(b) }
+    while answer.len() < 72 { answer.push(0) }
+    answer.push(0x13)
+    answer.push(0x88)
+    assert(discovered(answer) == some((String("127.0.0.1"), 5000)))
+    assert(discovery(7).len() == 74)
+}
+
+// The session's key package, to the voice gateway.
+fn send_key_package(l: Line) {
+    match l.dave.key_package() {
+        ok(kp) => {
+            if let err(_) = l.ws.send_binary(key_package_message(kp)) {}
+        },
+        err(_) => {},
+    }
+}
+
+// A packet of the call's: opened, its frame opened with DAVE, decoded, and added to its
+// speaker's turn.
+fn heard_packet(l: mut Line, bytes: List<u8>) {
+    var held: XChaCha20Poly1305? = none
+    if let c = l.cipher { held = some(c.copy()) }
+    let cipher = held else return
+    let (ssrc, frame) = opened(cipher, bytes) else return
+    var user = String()
+    if let u = l.users.find(ssrc) { user = u.copy() }
+    if user.len() == 0 or frame.len() == 0 or frame == SILENCE.to_list() { return }
+    var opus = frame.copy()
+    if l.version > 0 or is_protocol_frame(frame.copy()) {
+        let d = mut l.decryptors.find(user.copy()) else return
+        match d.decrypt(frame, u64.wrap(now_ms())) {
+            ok(o) => opus = o,
+            err(_) => return,
+        }
+    }
+    if not l.decoders.contains(user.copy()) { l.decoders.insert(user.copy(), Decoder.new(24000, 1)) }
+    let dec = mut l.decoders.find(user.copy()) else return
+    let samples = match dec.decode(opus) {
+        ok(s) => s,
+        err(_) => return,
+    }
+    let t = now_ms()
+    if not l.speaking.contains(user.copy()) { l.speaking.insert(user.copy(), Speaking { user: user.copy(), started: t, last: t, pcm: List<u8>() }) }
+    if let s = mut l.speaking.find(user) {
+        for v in samples {
+            let u = u32(u16.wrap(i32(v)))
+            s.pcm.push(u8.wrap(u & 255))
+            s.pcm.push(u8.wrap(u >> 8))
+        }
+        s.last = t
+    }
+}
+
+// What came over UDP: the IP discovery's answer, which selects the protocol, and the
+// call's packets.
+fn datagrams(l: mut Line) {
+    let u = l.udp else return
+    loop {
+        let d = u.receive_from() else return
+        if not l.selected {
+            if let (address, port) = discovered(d.bytes.copy()) {
+                let data = Obj.new().s("address", address).i("port", i64(port)).s("mode", String(MODE)).done()
+                _ = say(l.ws, Obj.new().i("op", 1).j("d", Obj.new().s("protocol", String("udp")).j("data", data).done()).done())
+                l.selected = true
+            }
+            continue
+        }
+        heard_packet(mut l, d.bytes)
+    }
+}

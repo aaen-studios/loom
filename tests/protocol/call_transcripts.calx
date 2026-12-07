@@ -1,0 +1,164 @@
+module tests.protocol.call_transcripts
+
+// Call transcripts (docs/integrations.md, "Call transcripts"; LOO-830), against the fake
+// Discord's voice gateway (tests/fake_discord), which runs DAVE with Ola in the call, and
+// the fake voice services (tests/fake_voice). An agent joins #Voice with meeting_join:
+// everyone there is told it's transcribing, the bot asks the Gateway to join, and the
+// call is reached: the voice gateway, UDP, the session's key, and DAVE's Welcome to
+// Ola's group. What Ola says, sealed with her DAVE key, is heard on Deepgram and kept as
+// a line of the transcript with her name. meeting_leave ends it: the bot leaves the
+// channel, the transcript comes to the agent's chat, and the agent is woken with it.
+//
+//     calx tests/protocol/call_transcripts.calx
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+const TOKEN: str = "fake-bot-token-0123456789"
+
+fn start(path: str, says: str) -> (Child, String) ! Error {
+    let full = try fs.absolute(String(path))
+    let child = try Command.new(calx()).arg(full).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String(says), 120000) else {
+        child.kill()
+        fail "{path} didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn calls(fake: String) -> List<Json> ! Error {
+    var req = get("{fake}/test/calls", List<Header>(), 30000, 8388608)
+    let r = try req.wait()
+    if let Json.Array(xs) = try parse(String.from_utf8(r.body) ?? String()) { return xs }
+    return List<Json>()
+}
+
+fn call_like(fake: String, method: str, path_has: str, body_has: str) -> Json ! Error {
+    var waited = 0
+    loop {
+        for c in try calls(fake.copy()) {
+            if str_at(c.copy(), "method") == some(String(method)) and (str_at(c.copy(), "path") ?? String()).contains(path_has) and "{at(c.copy(), "body")}".contains(body_has) { return c.copy() }
+        }
+        if waited > 600 { fail "the fake Discord had no {method} {path_has} with {body_has}" }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+fn dispatch(fake: String, t: str, d: Json) ! Error {
+    var waited = 0
+    loop {
+        var req = post("{fake}/test/dispatch", [Header { name: String("Content-Type"), value: String("application/json") }], "{Obj.new().s("t", String(t)).j("d", d.copy()).done()}".to_bytes(), 30000, 65536)
+        let r = try req.wait()
+        if r.status == 200 { return }
+        if waited > 300 { fail "the bot never connected to the fake Discord's Gateway" }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+fn ok_cmd(app: mut Session, id: str, name: str, args: Json) -> Json ! Error {
+    let r = try app.cmd(id, name, args)
+    if str_at(r.copy(), "t") != some(String("result")) { fail "{name}: {r}" }
+    return at(r, "value")
+}
+
+// The next message in `conversation` from `role` whose words have `has`.
+fn said(app: mut Session, conversation: String, role: str, has: str) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "conversation") == some(conversation.copy()) and str_at(m.copy(), "role") == some(String(role)) and "{at(m.copy(), "blocks")}".contains(has) { return m }
+    }
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try ok_cmd(mut app, "q_1", "agent.create", Obj.new().s("name", String("Minecraft")).s("acp_agent", String("fake")).s("instructions", String("")).s("color", String("moss")).s("permission", String("allow")).b("code_mode", false).done())
+    let agent = str_at(at(made, "agent"), "id") ?? String()
+    let chat = str_at(try ok_cmd(mut app, "q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done()), "conversation") ?? String()
+    _ = try ok_cmd(mut app, "q_3", "chat.connect", Obj.new().s("app", String("discord")).s("token", String(TOKEN)).done())
+    let linked = try ok_cmd(mut app, "q_4", "chat.link", Json.Null)
+    let code = str_at(at(at(linked, "chat"), "code"), "code") ?? String()
+    let dm = Obj.new().s("id", String("d1")).s("channel_id", String("dm1")).s("content", "link {code}").j("author", Obj.new().s("id", String("9001")).s("username", String("elliot")).done()).j("mentions", Json.Array(List<Json>())).j("mention_roles", Json.Array(List<Json>())).j("attachments", Json.Array(List<Json>())).done()
+    try dispatch(fake.copy(), "MESSAGE_CREATE", dm)
+    _ = try call_like(fake.copy(), "POST", "/channels/dm1/messages", "Linked to loom")
+    _ = try ok_cmd(mut app, "q_5", "chat.place", Obj.new().j("place", Obj.new().s("id", String("501")).j("agents", Json.Array([Json.Str(agent.copy())])).done()).done())
+    _ = try ok_cmd(mut app, "q_6", "voice.key", Obj.new().s("service", String("deepgram")).s("key", String("dg-key")).done())
+    _ = try ok_cmd(mut app, "q_7", "voice.put", Obj.new().j("dictation", Obj.new().s("engine", String("deepgram")).done()).done())
+
+    // The agent joins #Voice.
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_1")).s("conversation", chat.copy()).s("text", String(#"/mcp meeting_join {"channel":"Voice"}"#)).done())
+    _ = try said(mut app, chat.copy(), "agent", "Joining Voice as a notetaker")
+    try check(true, "meeting_join joins a voice channel of a server the agent answers in")
+    _ = try call_like(fake.copy(), "POST", "/channels/502/messages", "(loom notetaker) is listening to this call")
+    try check(true, "and everyone in the call is told it's being transcribed")
+
+    // Ola speaks, once DAVE has welcomed the bot to her group.
+    var waited = 0
+    loop {
+        var req = post("{fake}/test/speak", List<Header>(), List<u8>(), 30000, 65536)
+        let r = try req.wait()
+        if r.status == 200 { break }
+        if waited > 300 { fail "the bot never reached the call: {String.from_utf8(r.body) ?? String()}" }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+    try check(true, "the call is reached: the voice gateway, UDP, the session's key and DAVE's Welcome")
+    var lines = 0
+    var asked = 0
+    while lines == 0 {
+        asked += 1
+        if asked > 60 { fail "nothing Ola said was heard" }
+        unsafe { sleep(500000000) }
+        try app.send(Obj.new().s("t", String("send")).s("cid", "s_s{asked}").s("conversation", chat.copy()).s("text", String(#"/mcp meeting_status {}"#)).done())
+        let status = try said(mut app, chat.copy(), "agent", "Voice:")
+        if "{at(status, "blocks")}".contains("1 lines") { lines = 1 }
+    }
+    try check(true, "what Ola says, sealed with her DAVE key, is heard as a line of the transcript")
+
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_2")).s("conversation", chat.copy()).s("text", String(#"/mcp meeting_leave {}"#)).done())
+    _ = try said(mut app, chat.copy(), "agent", "Leaving the call")
+    let transcript = try said(mut app, chat.copy(), "loom", "Transcript of the call in Voice")
+    let words = "{at(transcript, "blocks")}"
+    try check(words.contains("**Ola**") and words.contains("hello world"), "meeting_leave ends it, and the transcript, with who said what, comes to the agent's chat")
+    _ = try call_like(fake.copy(), "GET", "/guilds/77/members/9002", "")
+    _ = try said(mut app, chat.copy(), "agent", "hello world")
+    try check(true, "and the agent is woken with it to write the summary")
+}
+
+fn main() ! Error {
+    let (discord_child, fake) = try start("tests/fake_discord/main.calx", "fake discord: ")
+    let (voice_child, voice) = match start("tests/fake_voice/main.calx", "fake voice: ") {
+        ok(v) => v,
+        err(e) => {
+            discord_child.kill()
+            fail "{e}"
+        },
+    }
+    let inst = match Instance.start_with([String("--test-discord"), "{fake}/api", String("--test-voice"), voice.copy()]) {
+        ok(i) => i,
+        err(e) => {
+            discord_child.kill()
+            voice_child.kill()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    discord_child.kill()
+    voice_child.kill()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ncall_transcripts: all good")
+}

@@ -50,6 +50,7 @@ pub enum Job {
 /// A running bot: what it's told to do, and how it's stopped.
 pub struct Bot {
     pub to: Sender<Job>
+    pub gateway: Sender<Json>    // what's sent on the Gateway as it is, such as op 4 to join a voice channel
     stop: Sender<bool>
 }
 
@@ -69,9 +70,11 @@ pub fn start(user: String, api: String, token: String, back: Sender<chats.Ev>) -
     let to = orders.sender()
     let stop = Receiver<bool>()
     let stop_to = stop.sender()
-    _ = unsafe { Thread.spawn(Gateway { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), stop: stop }) }
+    let said = Receiver<Json>()
+    let gateway = said.sender()
+    _ = unsafe { Thread.spawn(Gateway { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), stop: stop, say: said }) }
     _ = unsafe { Thread.spawn(Rest { user: user.copy(), api: api.copy(), token: token.copy(), back: back.copy(), orders: orders }) }
-    return Bot { to: to, stop: stop_to }
+    return Bot { to: to, gateway: gateway, stop: stop_to }
 }
 
 fn now_ms() -> i64 {
@@ -94,6 +97,7 @@ struct Gateway {
     token: String
     back: Sender<chats.Ev>
     stop: Receiver<bool>
+    say: Receiver<Json>    // what the instance sends on the Gateway, such as joining a voice channel
 }
 
 // How a connection to the Gateway ended.
@@ -210,6 +214,10 @@ impl Gateway {
             if self.stop.next() != none {
                 ws.close(1000, String())
                 return (Ended.Stopped, session, resume_url, seq)
+            }
+            // What the instance sends, once the connection is identified.
+            if interval > 0 {
+                while let j = self.say.next() { _ = say_to(ws, j) }
             }
             if interval > 0 and now_ms() >= next_beat {
                 // No answer to the last heartbeat: the connection is dead.
@@ -443,7 +451,7 @@ fn merge_thread(j: Json, thread: String) -> Json {
 
 @test
 fn speaks_the_gateway() {
-    assert("{hello_answer(String("tk"), String(), -1)}" == #"{"op":2,"d":{"token":"tk","intents":37377,"properties":{"os":"linux","browser":"loom","device":"loom"}}}"#)
+    assert("{hello_answer(String("tk"), String(), -1)}" == #"{"op":2,"d":{"token":"tk","intents":37505,"properties":{"os":"linux","browser":"loom","device":"loom"}}}"#)
     assert("{hello_answer(String("tk"), String("s1"), 42)}" == #"{"op":6,"d":{"token":"tk","session_id":"s1","seq":42}}"#)
     assert("{beat(-1)}" == #"{"op":1,"d":null}"# and "{beat(7)}" == #"{"op":1,"d":7}"#)
     assert(fatal_close(4004) != none and fatal_close(4014) != none and fatal_close(4000) == none and fatal_close(1000) == none)

@@ -24,12 +24,22 @@ module tests.fake_discord.main
 // once it does. For tests:
 //
 //     POST /test/dispatch    sends the event in the body ({t, d}) on the Gateway
+//     POST /test/speak       has Ola say a second in the call in #Voice, once the bot is in it
 //     GET /test/calls        every call of the HTTP API so far, {method, path, query, body}
 //
+// Its Gateway answers op 4 with VOICE_STATE_UPDATE and VOICE_SERVER_UPDATE, pointing the bot
+// at its voice gateway, /voice, with DAVE (see "The voice gateway" below).
+//
 //     calx tests/fake_discord/main.calx
+import std.crypto.{XChaCha20Poly1305}
+import std.crypto.dave.{DaveSession, FrameEncryptor, split_commit_welcome}
+import std.crypto.mls.{Credential, ExternalSender, SignatureKey, external_add}
 import std.http.server.{Request, Response, Server, ServerSocket}
 import std.io
 import std.json.{Json, parse}
+import std.net.{Address, Event, Net, Udp}
+import std.opus.{Encoder}
+import server.voicecall
 
 pub const TOKEN: str = "fake-bot-token-0123456789"
 
@@ -39,6 +49,7 @@ struct Fake {
     gateway: ServerSocket?
     seq: i64
     next: i64
+    voice: Voice
 }
 
 fn text(s: str) -> Json {
@@ -83,6 +94,17 @@ impl Fake {
         let op = (j.get(String("op")) ?? Json.Null).as_i64() ?? -1
         if op == 1 {
             _ = server.send_text(s, #"{"op":11}"#)
+            return
+        }
+        // Joining or leaving a voice channel: the bot's voice state, and where its call is.
+        if op == 4 {
+            let d = j.get(String("d")) ?? Json.Null
+            let channel = d.get(String("channel_id")) ?? Json.Null
+            self.dispatch(server, String("VOICE_STATE_UPDATE"), object([("guild_id", text("77")), ("channel_id", channel.copy()), ("user_id", text("1144")), ("session_id", text("vs1"))]))
+            if channel != Json.Null {
+                let endpoint = self.ws.replace("/gateway", "/voice")
+                self.dispatch(server, String("VOICE_SERVER_UPDATE"), object([("guild_id", text("77")), ("token", text("vt1")), ("endpoint", Json.Str(endpoint))]))
+            }
             return
         }
         if op != 2 and op != 6 { return }
@@ -139,6 +161,8 @@ impl Fake {
             }
             return json(200, Json.Array(found))
         }
+        // Someone in the server: Ola.
+        if parts.len() == 5 and parts[1] == "guilds" and parts[3] == "members" and parts[4] == "9002" { return json(200, object([("user", object([("id", text("9002")), ("username", text("ola")), ("global_name", text("Ola"))])), ("nick", Json.Null)])) }
         if parts.len() == 5 and parts[1] == "interactions" { return Response.new(204, String("application/json"), List<u8>()) }
         return json(404, object([("message", text("Unknown")), ("code", Json.Int(10000))]))
     }
@@ -148,12 +172,30 @@ fn main() ! Error {
     var server = try Server.listen(0)
     server.log = false
     let base = server.url().trim_suffix("/").copy()
-    var fake = Fake { ws: "ws{base["http".len()..]}/gateway", calls: List<Json>(), gateway: none, seq: 0, next: 0 }
+    var fake = Fake { ws: "ws{base["http".len()..]}/gateway", calls: List<Json>(), gateway: none, seq: 0, next: 0, voice: try new_voice() }
+    var events = List<Event>()
     println("fake discord: {base}")
     io.flush()
     loop {
-        match server.next_event(1000) {
+        fake.voice.net.poll(0, mut events)
+        fake.voice.datagrams()
+        match server.next_event(20) {
             some(Request(req)) => {
+                if req.path.starts_with("/voice") {
+                    match server.upgrade(req.copy()) {
+                        ok(s) => {
+                            fake.voice.socket = some(s)
+                            fake.voice.text(server, 8, object([("heartbeat_interval", Json.Int(30000)), ("v", Json.Int(8))]))
+                        },
+                        err(e) => eprintln("fake discord: /voice: {e}"),
+                    }
+                    continue
+                }
+                if req.path == "/test/speak" {
+                    let spoke = fake.voice.speak()
+                    server.respond(req, json(if spoke { 200 } else { 409 }, object([("welcomed", Json.Bool(fake.voice.welcomed))])))
+                    continue
+                }
                 if req.path.starts_with("/gateway") {
                     match server.upgrade(req.copy()) {
                         ok(s) => _ = server.send_text(s, #"{"op":10,"d":{"heartbeat_interval":30000}}"#),
@@ -182,7 +224,12 @@ fn main() ! Error {
                 }
                 server.respond(req, Response.error(404))
             },
-            some(Message(s, Text(t))) => fake.gateway_said(mut server, s, t),
+            some(Message(s, Text(t))) => {
+                var is_voice = false
+                if let v = fake.voice.socket { is_voice = v.id() == s.id() }
+                if is_voice { fake.voice.said(server, t) } else { fake.gateway_said(mut server, s, t) }
+            },
+            some(Message(_, Binary(b))) => fake.voice.said_binary(server, b),
             some(Closed(s, _, _)) => {
                 if let g = fake.gateway {
                     if g.id() == s.id() { fake.gateway = none }
@@ -190,5 +237,186 @@ fn main() ! Error {
             },
             _ => {},
         }
+    }
+}
+
+// --- The voice gateway (LOO-830) ---
+//
+// A call in #Voice (502), with Ola (9002) in it and speaking, as Discord's voice gateway
+// runs one with DAVE: Hello, Ready (SSRC 1, and the UDP port here), IP discovery's answer,
+// the session's key once the protocol is selected, Ola's arrival and her SSRC (2), the
+// gateway's external sender, and, once the bot sends its key package, Ola's commit
+// adding it, whose Welcome the bot gets. POST /test/speak has Ola say a second of a tone,
+// her Opus frames sealed with her DAVE key ratchet and the session's key.
+
+const CHANNEL: u64 = 502
+const OLA: u64 = 9002
+
+struct Voice {
+    socket: ServerSocket?
+    net: Net
+    udp: Udp
+    client: Address?
+    key: List<u8>
+    signer: SignatureKey
+    ola: DaveSession
+    welcomed: bool
+    seq: u16
+    sent: u32
+}
+
+fn be64(n: u64) -> List<u8> {
+    var out = List<u8>()
+    for i in 0..8 { out.push(u8.wrap(n >> u64.wrap(56 - 8 * i))) }
+    return out
+}
+
+// An MLS varint length.
+fn varint(n: usize) -> List<u8> {
+    if n < 64 { return [u8.wrap(n)] }
+    if n < 16384 { return [u8.wrap(0x40 | (n >> 8)), u8.wrap(n & 255)] }
+    return [u8.wrap(0x80 | (n >> 24)), u8.wrap((n >> 16) & 255), u8.wrap((n >> 8) & 255), u8.wrap(n & 255)]
+}
+
+fn new_voice() -> Voice ! Error {
+    let net = try Net.new()
+    let udp = try net.bind_udp(String("127.0.0.1"), 0)
+    var key = List<u8>()
+    for i in 0..32 { key.push(u8.wrap(i * 7 + 1)) }
+    let ola = DaveSession.new(OLA)
+    let signer = SignatureKey.generate(ola.signature_key().suite())
+    return Voice { socket: none, net: net, udp: udp, client: none, key: key, signer: signer, ola: ola, welcomed: false, seq: 0, sent: 0 }
+}
+
+impl Voice {
+    fn text(self: Voice, server: Server, op: i64, d: Json) {
+        let s = self.socket else return
+        _ = server.send_text(s, "{object([("op", Json.Int(op)), ("d", d.copy())])}")
+    }
+
+    // A binary message from the gateway: its sequence number, opcode and payload.
+    fn binary(self: mut Voice, server: Server, op: u8, payload: List<u8>) {
+        let s = self.socket else return
+        self.seq += 1
+        var out: List<u8> = [u8.wrap(u32(self.seq) >> 8), u8.wrap(u32(self.seq) & 255), op]
+        out.extend(payload)
+        _ = server.send_binary(s, out)
+    }
+
+    // What the bot said on the voice gateway, as text.
+    fn said(self: mut Voice, server: Server, t: String) {
+        let j = match parse(t) {
+            ok(j) => j,
+            err(_) => return,
+        }
+        let op = (j.get(String("op")) ?? Json.Null).as_i64() ?? -1
+        let d = j.get(String("d")) ?? Json.Null
+        if op == 0 {
+            let modes = Json.Array([text("aead_xchacha20_poly1305_rtpsize")])
+            let port = i64(self.udp.port())
+            self.text(server, 2, object([("ssrc", Json.Int(1)), ("ip", text("127.0.0.1")), ("port", Json.Int(port)), ("modes", modes)]))
+        } else if op == 1 {
+            var key = List<Json>()
+            for b in self.key { key.push(Json.Int(i64(b))) }
+            self.text(server, 4, object([("mode", text("aead_xchacha20_poly1305_rtpsize")), ("secret_key", Json.Array(key)), ("dave_protocol_version", Json.Int(1))]))
+            self.text(server, 11, object([("user_ids", Json.Array([text("9002")]))]))
+            self.text(server, 5, object([("user_id", text("9002")), ("ssrc", Json.Int(2)), ("speaking", Json.Int(1))]))
+            // DAVE: Ola's group, with the gateway as its external sender.
+            self.ola.init(1, CHANNEL)
+            self.ola.add_recognized_user(1144)
+            let sender = ExternalSender { signature_key: self.signer.public_key(), credential: Credential { kind: 1, identity: be64(0), certificates: List<List<u8>>() } }
+            if let err(e) = self.ola.set_external_sender(sender.bytes()) { eprintln("fake discord: external sender: {e}") }
+            if let err(e) = self.ola.key_package() { eprintln("fake discord: key package: {e}") }
+            self.binary(server, 25, sender.bytes())
+        } else if op == 3 {
+            self.text(server, 6, object([("t", d.get(String("t")) ?? Json.Null)]))
+        }
+    }
+
+    // What the bot said on the voice gateway, as binary: its key package, which Ola's
+    // commit adds to her group, and whose Welcome goes back to it.
+    fn said_binary(self: mut Voice, server: Server, b: List<u8>) {
+        if b.len() < 2 or b[0] != 26 { return }
+        let kp = b[1..].copy()
+        let add = match external_add(self.signer, 0, be64(CHANNEL), 0, kp) {
+            ok(a) => a,
+            err(e) => {
+                eprintln("fake discord: external_add: {e}")
+                return
+            },
+        }
+        var payload: List<u8> = [0]
+        payload.extend(varint(add.len()))
+        payload.extend(add)
+        let cw = match self.ola.process_proposals(payload) {
+            ok(cw) => cw,
+            err(e) => {
+                eprintln("fake discord: process_proposals: {e}")
+                return
+            },
+        }
+        let (commit, welcome) = match split_commit_welcome(cw) {
+            ok(p) => p,
+            err(e) => {
+                eprintln("fake discord: split: {e}")
+                return
+            },
+        }
+        if let err(e) = self.ola.process_commit(commit) {
+            eprintln("fake discord: process_commit: {e}")
+            return
+        }
+        var out: List<u8> = [0, 0]
+        out.extend(welcome)
+        self.binary(server, 30, out)
+        self.welcomed = true
+    }
+
+    // IP discovery's answer, to whoever asked.
+    fn datagrams(self: mut Voice) {
+        loop {
+            let d = self.udp.receive_from() else return
+            if d.bytes.len() == 74 and d.bytes[1] == 1 {
+                var answer: List<u8> = [0, 2, 0, 70, 0, 0, 0, 1]
+                for c in "127.0.0.1".to_bytes() { answer.push(c) }
+                while answer.len() < 72 { answer.push(0) }
+                answer.push(u8.wrap(u32(d.from.port) >> 8))
+                answer.push(u8.wrap(u32(d.from.port) & 255))
+                if let err(_) = self.udp.send_to(answer, d.from) {}
+                self.client = some(d.from)
+            }
+        }
+    }
+
+    // Ola says a second of a tone: 50 Opus frames, each sealed with her DAVE key and the
+    // session's key, sent to the bot.
+    fn speak(self: mut Voice) -> bool {
+        let to = self.client else return false
+        let ratchet = self.ola.key_ratchet(OLA) else return false
+        var enc = FrameEncryptor.new()
+        enc.set_key_ratchet(ratchet)
+        var opus = Encoder.new(48000, 2)
+        let cipher = XChaCha20Poly1305.new(self.key.copy())
+        var k = 0
+        while k < 50 {
+            var pcm = List<i16>()
+            var s = 0
+            while s < 960 {
+                let v: i16 = if ((k * 960 + s) / 40) % 2 == 0 { 6000 } else { -6000 }
+                pcm.push(v)
+                pcm.push(v)
+                s += 1
+            }
+            let frame = opus.encode(pcm)
+            let sealed_frame = match enc.encrypt(frame) {
+                ok(f) => f,
+                err(_) => return false,
+            }
+            self.sent += 1
+            let packet = voicecall.sealed(cipher, 2, u16.wrap(self.sent), self.sent * 960, self.sent, sealed_frame)
+            if let err(_) = self.udp.send_to(packet, to) {}
+            k += 1
+        }
+        return true
     }
 }
