@@ -6,7 +6,7 @@
 // the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
-// card's pill, the context ring, the pins, a message's Reply and ⋯, the + and the sidebar's
+// card's pill, the context ring, the pins, a message's bar and its reactions, the + and the sidebar's
 // control open what they open in the app, and the composer's main button, while the composer is
 // empty, starts live mode in the chat's place.
 import { brains } from '../lib/registry.mjs';
@@ -404,16 +404,28 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Yesterday 17:20</div>
 				<div class="row you" data-msg data-when="Yesterday 17:20">
 					<div class="bubble">How has my 5 km time come along since spring?</div>
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 				</div>
 				<div class="row reply" data-msg data-by="Juniper" data-when="Yesterday 17:20">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
@@ -425,22 +437,36 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							<p>You're down from 29:40 in April to 26:05 last week.</p>
 							<div class="placed-view" data-weft={JSON.stringify(fiveK)} data-accent="sky" data-live-view></div>
 							<p>Most of it came after you added the Tuesday intervals.</p>
+							<!-- The person's 👍 on it (docs/chat.md, "Reactions"). -->
+							<span class="reacts"><button type="button" class="react" data-emoji="👍" data-mine aria-label="👍"></button></span>
 						</div>
 					</div>
 				</div>
 				<div class="time-line">Today 09:02</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-pin="2" data-when="Today 09:02">
 					<div class="bubble">What's on my plate today?</div>
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Juniper" data-pin="1" data-when="Today 09:02">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
@@ -477,17 +503,31 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			<div class="msgs room" aria-live="off">
 				<div class="time-line">Today 08:40</div>
 				<div class="row you" data-msg data-when="Today 08:40">
-					<div class="bubble">Has the landlord written back about the boiler?</div>
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<!-- Biscuit's ✅ on it, the agent's reaction to the message it answers (docs/chat.md,
+					     "Reactions"). -->
+					<div class="bubble">Has the landlord written back about the boiler?<span class="reacts"><button type="button" class="react" data-emoji="✅" data-by="Biscuit" aria-label="✅"></button></span></div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 				</div>
 				<div class="row reply" data-msg data-by="Biscuit" data-when="Today 08:40">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="apricot" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="routed" role="button" aria-label="Answered by Biscuit, mail"
@@ -550,16 +590,28 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Today 10:40</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 10:40">
 					<div class="bubble">Whose turn is it to buy coffee?</div>
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Pip" data-when="Today 10:40">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="lavender" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="routed" role="button" aria-label="Answered by Pip, the flat's chores"
@@ -589,10 +641,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				     pulls taut in ink and it says Connected · 12 tools, with Change…. -->
 				<div class="time-line">Today 10:52</div>
 				<div class="row reply" data-msg data-by="Moss" data-when="Today 10:52">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="mint" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Moss</div>
@@ -631,16 +689,28 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Today 11:15</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 11:15">
 					<div class="bubble">The flashcards app breaks on the train. Can you make it work offline?</div>
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Moss" data-when="Today 11:15">
-					<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-					<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-					<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+					<div class="msg-bar" role="toolbar" aria-label="Message">
+						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+						<span class="bar-line" aria-hidden="true"></span>
+						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+					</div>
 					<svg data-thread data-color="mint" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Moss</div>
@@ -978,11 +1048,23 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		<button type="button" role="menuitem" data-pick="ask"><svg class="i" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"></path></svg>Ask about this</button>
 	</div>
 </template>
-<!-- A message's menu, from the ⋯ by its corner (app.rs, ctx_menu): Reply, Copy, Pin or Unpin,
-     Branch from here, Make a card…, as Acta is connected, and Delete in red, after a line, which goes at once and leaves a quiet mark where it was
-     (deleted_mark). -->
+<!-- A message's menu, from the ⋯ on its bar (app.rs, ctx_menu): its quick reactions on top
+     (react_strip), then a line, Reply, Copy, Pin or Unpin, Branch from here, Make a card…, as Acta
+     is connected, and Delete in red, after a line, which goes at once and leaves a quiet mark
+     where it was (deleted_mark). -->
 <template id="demo-more">
 	<div class="msg-menu" role="menu">
+		<div class="menu-reacts">
+			<button type="button" data-react="👍" aria-label="React 👍" title="React">👍</button>
+			<button type="button" data-react="❤️" aria-label="React ❤️" title="React">❤️</button>
+			<button type="button" data-react="😂" aria-label="React 😂" title="React">😂</button>
+			<button type="button" data-react="🎉" aria-label="React 🎉" title="React">🎉</button>
+			<button type="button" data-react="👎" aria-label="React 👎" title="React">👎</button>
+			<button type="button" data-react="❓" aria-label="React ❓" title="React">❓</button>
+			<span class="menu-reacts-line" aria-hidden="true"></span>
+			<button type="button" data-react-pick aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+		</div>
+		<div class="menu-line" role="separator"></div>
 		<button type="button" role="menuitem" data-act="reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>Reply</button>
 		<button type="button" role="menuitem" data-act="copy"><svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button>
 		<button type="button" role="menuitem" data-act="pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg><span>Pin</span></button>
@@ -1015,18 +1097,30 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 <template id="demo-live-you">
 	<div class="row you" data-msg data-when="Today 11:32">
 		<div class="bubble"></div>
-		<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-		<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-		<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-		<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+		<div class="msg-bar" role="toolbar" aria-label="Message">
+			<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+			<span class="bar-line" aria-hidden="true"></span>
+			<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+			<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+		</div>
 	</div>
 </template>
 <template id="demo-live-reply">
 	<div class="row reply" data-msg data-when="Today 11:32">
-		<button type="button" class="pin-btn" aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-		<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-		<button type="button" class="branch-btn" aria-label="Branch from here" title="Branch from here"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg></button>
-		<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
+		<div class="msg-bar" role="toolbar" aria-label="Message">
+			<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
+			<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+			<span class="bar-line" aria-hidden="true"></span>
+			<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
+			<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+		</div>
 		<svg data-thread width="14" height="10" class="reply-thread head"></svg>
 		<div class="body">
 			<div class="who"></div>
@@ -2472,8 +2566,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.as-menu button {
 		display: flex;
 		align-items: center;
-		gap: var(--space-s);
-		padding: 6px var(--space-m);
+		gap: 9px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border-radius: var(--radius-row);
 		font-family: inherit;
 		font-size: var(--size-small);
@@ -2481,11 +2576,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink);
 		cursor: pointer;
 	}
-	.as-more button {
-		gap: var(--space-m);
-	}
 	.as-more .i {
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	.as-menu button:hover {
 		background: var(--hover);
@@ -2702,19 +2794,103 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.55);
 	}
 
-	/* Replying (docs/chat.md, "Replying to a message"). By a message's corner, just outside the
-	   column, as the app has them (app.rs, chat_row): its pin, there while it's pinned and on
-	   hover to pin it, then Reply, Branch from here and the ⋯ under it, on hover. */
+	/* A message's bar (docs/design.md, "A message's bar"; app.rs, message_bar): on hover, one
+	   raised bar on its bubble's top right corner, the person's or a reply's first, or on the
+	   message's own box when it starts with something else (demo.ts puts it there), with
+	   👍 ❤️ 😂, each the person's own on or off, the smiley for more emoji, a line, Reply and
+	   the ⋯ that opens its menu, which has Pin and Branch from here. */
 	.msgs .row[data-msg] {
 		position: relative;
 		border-radius: var(--radius-bubble);
 		transition: background-color 0.3s;
 	}
+	.bubble:has(> .msg-bar),
+	.said:has(> .msg-bar) {
+		position: relative;
+	}
+	.msg-bar {
+		position: absolute;
+		z-index: 2;
+		top: -26px;
+		right: -8px;
+		display: flex;
+		align-items: center;
+		gap: 1px;
+		padding: 2px;
+		background: var(--card-fill);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-card);
+		box-shadow: var(--card-shadow);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.12s;
+	}
+	@media (prefers-color-scheme: light) {
+		:root:not([data-theme='dark']) .msg-bar {
+			border-color: var(--line);
+		}
+	}
+	:root[data-theme='light'] .msg-bar {
+		border-color: var(--line);
+	}
+	.row:hover .msg-bar,
+	.msg-bar:focus-within,
+	.row.menu-open .msg-bar {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.msg-bar button {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--ink-2);
+		font: inherit;
+		font-size: 15px;
+		line-height: 1;
+		cursor: pointer;
+		transition: background-color 0.12s, color 0.12s;
+	}
+	.msg-bar button:hover {
+		background: var(--hover);
+		color: var(--ink);
+	}
+	/* More, while its menu is open. */
+	.msg-bar .more-btn[aria-expanded='true'] {
+		background: var(--active);
+		color: var(--ink);
+	}
+	/* Drawn from data-emoji, so the bubble that holds the bar keeps its words as they are. */
+	.bar-react::before {
+		content: attr(data-emoji);
+	}
+	/* A quick reaction the person has on it. */
+	.msg-bar .bar-react[aria-pressed='true'] {
+		background: var(--active);
+	}
+	.msg-bar .i {
+		width: 14px;
+		height: 14px;
+	}
+	.bar-line {
+		flex: none;
+		width: 1px;
+		height: 14px;
+		margin: 0 2px;
+		background: var(--line);
+	}
+	/* A pinned message keeps its pin by its corner, which unpins it, and gives way to the bar
+	   on hover. */
 	.pin-btn {
 		position: absolute;
 		top: 4px;
 		right: -32px;
-		display: grid;
+		display: none;
 		place-items: center;
 		width: 24px;
 		height: 24px;
@@ -2722,9 +2898,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border: 0;
 		border-radius: var(--radius-row);
 		background: transparent;
-		color: var(--ink-3);
+		color: var(--ink-2);
 		cursor: pointer;
-		opacity: 0;
 		transition: opacity 0.12s, background-color 0.12s, color 0.12s;
 	}
 	.pin-btn .i {
@@ -2732,83 +2907,56 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		height: 14px;
 	}
 	.row.pinned > .pin-btn {
-		opacity: 1;
-		color: var(--ink-2);
+		display: grid;
 	}
-	.row:hover > .pin-btn,
-	.pin-btn:focus-visible {
-		opacity: 1;
+	.row:hover > .pin-btn {
+		opacity: 0;
+		pointer-events: none;
 	}
 	.pin-btn:hover {
 		background: var(--hover);
 		color: var(--ink);
 	}
-	.reply-btn,
-	.branch-btn {
-		position: absolute;
-		top: 32px;
-		right: -32px;
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-row);
-		background: transparent;
-		color: var(--ink-3);
-		cursor: pointer;
-		opacity: 0;
-		transition: opacity 0.12s, background-color 0.12s, color 0.12s;
-	}
-	.branch-btn {
-		top: 60px;
-	}
-	.reply-btn .i,
-	.branch-btn .i,
-	.more-btn .i {
-		width: 14px;
-		height: 14px;
-	}
-	/* Under Branch from here, the ⋯ that opens the message's menu. */
-	.more-btn {
-		position: absolute;
-		top: 88px;
-		right: -32px;
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-row);
-		background: transparent;
-		color: var(--ink-3);
-		cursor: pointer;
-		opacity: 0;
-		transition: opacity 0.12s, background-color 0.12s, color 0.12s;
-	}
-	.row:hover > .reply-btn,
-	.reply-btn:focus-visible,
-	.row:hover > .branch-btn,
-	.branch-btn:focus-visible,
-	.row:hover > .more-btn,
-	.more-btn:focus-visible {
-		opacity: 1;
-	}
-	.reply-btn:hover,
-	.branch-btn:hover,
-	.more-btn:hover {
-		background: var(--hover);
-		color: var(--ink);
-	}
 	@media (max-width: 640px) {
-		.pin-btn,
-		.reply-btn,
-		.branch-btn,
-		.more-btn {
+		.row.pinned > .pin-btn,
+		.msg-bar {
 			display: none;
 		}
+	}
+	/* Reactions (docs/chat.md, "Reactions"; app.rs, reaction_marks): on the bubble's bottom-left
+	   edge, half over it, each emoji once with no count or name, on a disc of the chat's own
+	   colour so it cuts out of the bubble. The message has room for them below it. A click
+	   puts the person's own on or takes it off. The emoji are drawn from data-emoji, so the
+	   bubble's words stay the words. */
+	.bubble:has(> .reacts),
+	.said:has(> .reacts) {
+		position: relative;
+	}
+	.msgs .row:has(.reacts) {
+		padding-bottom: 20px;
+	}
+	.reacts {
+		position: absolute;
+		left: 10px;
+		bottom: -12px;
+		display: flex;
+		gap: 2px;
+	}
+	.react {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: var(--bg);
+		font-size: 16px;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.react::before {
+		content: attr(data-emoji);
 	}
 	/* The Pinned popover (docs/chat.md, "Pinned messages"; app.rs, pins_pop, pins_placed): over the
 	   chat, which keeps its width, 8px under the header and centred under the header's pin as the
@@ -3328,23 +3476,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			display: none;
 		}
 	}
+	/* Drawn as a message's bar is (app.rs, menu_card): its card, line and shadow. */
 	.msg-menu {
 		position: absolute;
 		z-index: 5;
 		display: flex;
 		flex-direction: column;
 		width: 200px;
-		padding: 4px;
-		background: var(--raised);
+		padding: 3px;
+		background: var(--card-fill);
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-card);
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		box-shadow: var(--menu-shadow);
+	}
+	@media (prefers-color-scheme: light) {
+		:root:not([data-theme='dark']) .msg-menu {
+			border-color: var(--line);
+		}
+	}
+	:root[data-theme='light'] .msg-menu {
+		border-color: var(--line);
 	}
 	.msg-menu button {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 6px 8px;
+		gap: 9px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border: 0;
 		border-radius: var(--radius-row);
 		background: transparent;
@@ -3361,16 +3519,82 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.msg-menu .i {
 		width: 14px;
 		height: 14px;
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	.msg-menu .danger,
 	.msg-menu .danger .i {
 		color: var(--bad);
 	}
 	.menu-line {
+		flex: none;
 		height: 1px;
-		margin: 4px 0;
+		margin: 3px 4px;
 		background: var(--line);
+	}
+	/* The menu's quick reactions on top (app.rs, react_strip): six emoji, each the person's own
+	   on or off, a short line and the smiley for the rest, then the menu's line. */
+	.menu-reacts {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 2px;
+		padding: 1px 1px 0;
+	}
+	.msg-menu .menu-reacts button {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border-radius: 6px;
+		font-size: 15px;
+		line-height: 1;
+	}
+	.msg-menu .menu-reacts button.on {
+		background: var(--active);
+	}
+	.msg-menu .menu-reacts .i {
+		width: 14px;
+		height: 14px;
+		color: var(--ink-3);
+	}
+	.msg-menu .menu-reacts button:hover .i {
+		color: var(--ink);
+	}
+	.menu-reacts-line {
+		flex: none;
+		width: 1px;
+		height: 14px;
+		margin: 0 2px;
+		background: var(--line);
+	}
+	.menu-reacts + .menu-line {
+		margin-top: 0;
+	}
+	/* Every other menu, dropdown, picker and small popover is drawn as the message menu is
+	   (app.rs, MenuLook): the card's fill, a hairline edge, its corners and the menu's shadow. */
+	.app .plus,
+	.app .as-menu,
+	.app .pins-pop,
+	.app .context-card,
+	.app .draft-later,
+	.app .picked {
+		background: var(--card-fill);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-card);
+		box-shadow: var(--menu-shadow);
+	}
+	.app .pins-pop {
+		border-radius: 12px;
+	}
+	@media (prefers-color-scheme: light) {
+		:root:not([data-theme='dark']) :is(.plus, .as-menu, .pins-pop, .context-card, .draft-later, .picked) {
+			border-color: var(--line);
+		}
+	}
+	:root[data-theme='light'] :is(.plus, .as-menu, .pins-pop, .context-card, .draft-later, .picked) {
+		border-color: var(--line);
 	}
 	/* What's left of a deleted message: a quiet line where it was, on its sender's side. */
 	.row.deleted > :not(.gone) {
@@ -3489,6 +3713,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		--card-inset: var(--bg);
 		--card-edge: var(--line);
 		--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.55);
+		--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.3);
 	}
 	@media (prefers-color-scheme: light) {
 		:root:not([data-theme='dark']) .app {
@@ -3496,6 +3721,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			--card-inset: var(--raised);
 			--card-edge: var(--line-strong);
 			--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.1);
+			--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.06);
 		}
 	}
 	:root[data-theme='light'] .app {
@@ -3503,6 +3729,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		--card-inset: var(--raised);
 		--card-edge: var(--line-strong);
 		--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.1);
+		--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.06);
 	}
 	/* A T3 thread's card: the card frame, its edge lightly in sky while the thread works. */
 	/* A draft card (draft_view.rs): the whole email as it goes out, then one line once it's
@@ -3708,7 +3935,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink-3);
 	}
 	.draft-later button {
-		padding: 6px 10px;
+		display: flex;
+		align-items: center;
+		height: 28px;
+		padding: 0 9px;
 		border-radius: var(--radius-row);
 		color: var(--ink);
 		text-align: left;
@@ -4685,9 +4915,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.plus-row {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 9px;
 		min-width: 0;
-		padding: 8px 12px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border-radius: var(--radius-row);
 		font-size: var(--size-small);
 		line-height: 1.4;
@@ -4696,11 +4927,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		cursor: pointer;
 	}
 	.plus-row.two {
+		height: auto;
 		padding-top: 5px;
 		padding-bottom: 5px;
 	}
 	.plus-row > .i {
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	/* The lit row: a breath of the agent's colour (app.rs, plus_tint). */
 	.plus-row.lit {

@@ -758,11 +758,7 @@ fn from_pick(x: &Parts, value: &str) -> AnyElement {
             .max_w(px(320.0))
             .flex()
             .flex_col()
-            .rounded(px(radius::INPUT))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.raised)
-            .shadow_md();
+            .menu_look(p);
         for (n, (id, who)) in d.accounts.iter().enumerate() {
             let this = x.this.clone();
             let (message, card_id, account) = (d.message.clone(), x.card.id.clone(), id.clone());
@@ -774,9 +770,11 @@ fn from_pick(x: &Parts, value: &str) -> AnyElement {
                         .role(Role::Button)
                         .flex()
                         .items_center()
-                        .gap(px(space::S))
-                        .px(px(space::S + 2.0))
-                        .py(px(space::XS + 2.0))
+                        .flex_none()
+                        .h(px(MENU_ROW))
+                        .gap(px(space::S + 1.0))
+                        .pl(px(space::S - 1.0))
+                        .pr(px(space::S + 1.0))
                         .when(n > 0, |r| r.border_t_1().border_color(p.line))
                         .cursor_pointer()
                         .soft_hover(transparent_black(), p.hover, None)

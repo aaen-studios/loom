@@ -70,6 +70,7 @@ import server.pools
 import server.logins
 import server.pages as agent_pages
 import server.placing
+import server.reactions
 import server.views
 import server.view_files
 import server.exports
@@ -2538,6 +2539,8 @@ const TASK_RESTARTED: str = "[loom: The instance restarted while you worked on t
 // reply ends with when loom moves its long turn to a worker.
 const WORKER_FROM: str = "you yourself, from your chat with your person: you set this job aside there, to work on in the background"
 const INBOX_FROM: str = "loom, with your workers' notes; your person isn't writing this"
+// Who a turn a reaction started is from (docs/chat.md, "Reactions").
+const REACTION_FROM: str = "loom, with your person's reaction to your message; your person isn't writing this"
 const MOVED_LINE: str = "Carrying on with this in the background."
 
 // Makes worker place `p`'s git worktree in the agent's `folder`: a branch of its
@@ -11981,6 +11984,22 @@ impl Instance {
         if name == "attach_files" {
             return some(try i.attach_files(g, args))
         }
+        // A reaction under one of the person's messages (docs/chat.md, "Reactions"): by
+        // default the one the agent is answering.
+        if name == "react_to_message" {
+            let face = (str_at(args.copy(), "emoji") ?? String()).trim().copy()
+            var id = str_at(args.copy(), "message") ?? String()
+            if id.len() == 0 {
+                let run_id = i.calling_run(g.copy())
+                if let r = i.runs.find(run_id) { id = r.answering.copy() }
+            }
+            if id.len() == 0 { return some(tool_error(String("You aren't answering a message right now: give message, the id of the one to react to."))) }
+            let m = try i.store.message(g.user.copy(), id.copy()) else return some(tool_error("There's no message {id}."))
+            if str_at(m, "role") != some(String("person")) { return some(tool_error(String("You react to your person's messages: that one isn't theirs."))) }
+            let (_, code, why) = try i.react(g.user.copy(), id, face.copy(), g.agent.copy(), bool_at(args, "on") ?? true)
+            if code.len() > 0 { return some(tool_error(why)) }
+            return some(tool_text(if bool_at(args, "on") == some(false) { "Took your {face} off." } else { "Reacted {face}." }))
+        }
         // Shared tables: each tool is a table command, as the agent; dropping asks first.
         if name == "drop_table" {
             let table = str_at(args.copy(), "table") ?? String()
@@ -12532,6 +12551,65 @@ impl Instance {
         }
         notes.push(Json.Str(text.copy()))
         try i.store.set_meta(key, "{Json.Array(notes)}")
+    }
+
+    // A note `next_turn_note` kept that the agent hasn't been told yet, taken back.
+    fn drop_turn_note(i: Instance, user: String, conversation: String, text: String) ! Error {
+        let key = "asked:{user}:{conversation}"
+        let kept = try i.store.meta(key.copy()) else return
+        var notes = List<Json>()
+        if let ok(Json.Array(l)) = parse(kept) {
+            for n in l {
+                if (n.as_str() ?? String()) != text { notes.push(n.copy()) }
+            }
+        }
+        if notes.len() == 0 {
+            try i.store.delete_meta(key)
+        } else {
+            try i.store.set_meta(key, "{Json.Array(notes)}")
+        }
+    }
+
+    // `by`'s emoji `face` on the message `id`, or taken off (docs/chat.md, "Reactions"):
+    // kept, told to every device, and an agent told of its person's reaction to its
+    // reply. Gives the message, or the code and words of why not.
+    fn react(i: mut Instance, user: String, id: String, face: String, by: String, on: bool) -> (Json, String, String) ! Error {
+        let m = try i.store.message(user.copy(), id.copy()) else return (Json.Null, String("not_found"), "There's no message {id}.")
+        if at(m.copy(), "deleted") != Json.Null { return (Json.Null, String("bad_request"), String("That message was deleted.")) }
+        if not reactions.valid(face.copy()) { return (Json.Null, String("bad_request"), String("emoji is one emoji, such as 👍.")) }
+        let conversation = str_at(m.copy(), "conversation") ?? String()
+        let (changed, did) = reactions.react(m.copy(), face.copy(), by.copy(), on, now())
+        if not did { return (changed, String(), String()) }
+        try i.store.put_message(user.copy(), changed.copy())
+        try i.event(user.copy(), "message.updated", Obj.new().s("conversation", conversation.copy()).j("message", changed.copy()).done())
+        if by.starts_with("a_") {
+            i.log(user, by.copy(), "agent", if on { "Reacted {face} to a message" } else { "Took its {face} off a message" }, by)
+        } else if str_at(m.copy(), "role") == some(String("agent")) {
+            try i.reaction_heard(user, conversation, m, face, on)
+        }
+        return (changed, String(), String())
+    }
+
+    // The person's reaction to an agent's reply, as that agent hears it (docs/chat.md,
+    // "Reactions"): never a message of its own. One in reactions.WAKE starts its turn
+    // at once, while its chat is free and nothing of the person's waits there; any
+    // other, or one while it's busy, goes with its next turn. One taken off before the
+    // agent was told is dropped. A group chat's members aren't told.
+    fn reaction_heard(i: mut Instance, user: String, conversation: String, m: Json, face: String, on: bool) ! Error {
+        let c = try i.store.conversation(user.copy(), conversation.copy()) else return
+        if at(c.copy(), "room") != Json.Null { return }
+        let text = reactions.note(face.copy(), reactions.words_of(m))
+        if not on {
+            try i.drop_turn_note(user, conversation, text)
+            return
+        }
+        let free = not i.chat_busy(user.copy(), conversation.copy()) and (try i.store.queued(user.copy(), conversation.copy())).len() == 0
+        if reactions.wakes(face) and free {
+            let run_id = try i.store.new_id("run")
+            try i.start_run(user, c, run_id, String(), text, List<Json>(), String(REACTION_FROM), String(), "agent")
+            return
+        }
+        try i.next_turn_note(user, conversation, text)
     }
 
     // What came to `conversation`'s agent after its turn ended, as its
@@ -13564,7 +13642,10 @@ impl Instance {
                 }
             }
             if said.trim().len() == 0 { continue }
-            lines.push("{rooms.speaker(m, me.copy(), names.copy())}: {cut_short(said.trim().copy(), each)}")
+            // Its reactions after it, by who (docs/chat.md, "Reactions").
+            let reacted = reactions.said(m.copy(), user.copy(), names.copy())
+            let after = if reacted.len() > 0 { " [reactions: {reacted}]" } else { String() }
+            lines.push("{rooms.speaker(m, me.copy(), names.copy())}: {cut_short(said.trim().copy(), each)}{after}")
         }
         var transcript = lines.join("\n\n")
         while transcript.len() > most and lines.len() > 1 {
@@ -36912,6 +36993,17 @@ impl Instance {
             try i.event(user.copy(), "message.updated", Obj.new().s("conversation", conversation).j("message", changed.copy()).done())
             if device.starts_with("a_") { i.log(user, device.copy(), "agent", if pin { "Pinned a message" } else { "Unpinned a message" }, device) }
             return Answer.Value(Obj.new().j("message", changed).done())
+        }
+        // A reaction put on a message or taken off (docs/chat.md, "Reactions"): every
+        // device hears, and an agent its person's reaction to its reply.
+        if name == "message.react" {
+            let id = str_at(args.copy(), "message") ?? String()
+            let face = (str_at(args.copy(), "emoji") ?? String()).trim().copy()
+            let on = bool_at(args, "on") ?? true
+            let by = if device.starts_with("a_") { device.copy() } else { user.copy() }
+            let (m, code, why) = try i.react(user, id, face, by, on)
+            if code.len() > 0 { return Answer.Refused(code, why) }
+            return Answer.Value(Obj.new().j("message", m).done())
         }
         // A message deleted from its chat (docs/chat.md, "Deleting a message"): a mark stays
         // where it was, every device hears, and its agent is told with its next prompt.

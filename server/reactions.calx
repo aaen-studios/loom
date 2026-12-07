@@ -1,0 +1,173 @@
+module server.reactions
+
+// Reactions (docs/chat.md, "Reactions"): an emoji the person puts on a message, or an
+// agent on one of the person's, kept on the message as `reactions`, each `emoji`,
+// `by` (the person's user id, or the agent's id) and `at`. The person's reaction to an
+// agent's reply reaches that agent as a short note, never as a message of its own: one
+// in WAKE starts a turn at once, so the agent can follow up; any other waits for its
+// next turn. What's here only reads and writes the JSON, and words the note.
+import std.json.{Json}
+import shared.obj.{Obj, at, int_at, merge, str_at, without}
+
+// The reactions that start the agent's turn at once: it may have got something wrong,
+// or not been clear. Any other waits for its next turn.
+pub const WAKE: [str; 5] = ["👎", "❓", "❌", "😕", "🤔"]
+
+// The longest an emoji may be, in bytes: a family or a flag with its joiners fits.
+const EMOJI_MOST: usize = 64
+
+// How much of the message a note quotes.
+const QUOTED_MOST: usize = 120
+
+// Whether `emoji` is one reaction: something, short, and without spaces or new lines.
+pub fn valid(emoji: String) -> bool {
+    let e = emoji.trim()
+    return e.len() > 0 and e.len() <= EMOJI_MOST and not e.contains(" ") and not e.contains("\n")
+}
+
+// Whether `emoji` starts its agent's turn at once. A variation selector (U+FE0F) or
+// none is the same emoji.
+pub fn wakes(emoji: String) -> bool {
+    let plain = emoji.trim().replace("\u{FE0F}", "")
+    for w in WAKE {
+        if plain == String(w).replace("\u{FE0F}", "") { return true }
+    }
+    return false
+}
+
+// `message` with `by`'s `emoji` on it (`on`), or taken off, and whether that changed it:
+// a reaction there already, or one to take off that isn't, changes nothing. A message
+// with none left has no `reactions`.
+pub fn react(message: own Json, emoji: String, by: String, on: bool, when: i64) -> (Json, bool) {
+    var kept = List<Json>()
+    var found = false
+    if let Json.Array(list) = at(message.copy(), "reactions") {
+        for r in list {
+            let same = str_at(r.copy(), "emoji") == some(emoji.copy()) and str_at(r.copy(), "by") == some(by.copy())
+            if same {
+                found = true
+                if not on { continue }
+            }
+            kept.push(r.copy())
+        }
+    }
+    if on == found { return (message, false) }
+    if on { kept.push(Obj.new().s("emoji", emoji).s("by", by).i("at", when).done()) }
+    if kept.len() == 0 { return (without(message, "reactions"), true) }
+    return (merge(message, Obj.new().j("reactions", Json.Array(kept)).done()), true)
+}
+
+// The words of `message`, its own text blocks', for a note to quote.
+pub fn words_of(message: Json) -> String {
+    var out = String()
+    if let Json.Array(blocks) = at(message, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") == some(String("text")) and at(b.copy(), "parent") == Json.Null {
+                if out.len() > 0 { out.push_str(" ") }
+                out.push_str(str_at(b, "text") ?? String())
+            }
+        }
+    }
+    return out
+}
+
+// What the agent is told of its person's reaction to its message.
+pub fn note(emoji: String, words: String) -> String {
+    let flat = words.replace("\n", " ").trim().copy()
+    var quoted = String()
+    var n: usize = 0
+    for c in flat.runes() {
+        if n >= QUOTED_MOST {
+            quoted.push_str("…")
+            break
+        }
+        quoted.push(c)
+        n += 1
+    }
+    return "[loom: Your person reacted {emoji.trim()} to your message: \"{quoted}\"]"
+}
+
+// The reactions on `message`, as a transcript says them: "👍 You, ✅ Ada", each by
+// `names` (each agent's id and name), the person as You.
+pub fn said(message: Json, user: String, names: List<(String, String)>) -> String {
+    var out = List<String>()
+    if let Json.Array(list) = at(message, "reactions") {
+        for r in list {
+            let by = str_at(r.copy(), "by") ?? String()
+            var who = if by == user { String("You") } else { by.copy() }
+            for (id, name) in names {
+                if id == by { who = name.copy() }
+            }
+            out.push("{str_at(r, "emoji") ?? String()} {who}")
+        }
+    }
+    return out.join(", ")
+}
+
+// How many reactions `message` has.
+pub fn count(message: Json) -> usize {
+    if let Json.Array(list) = at(message, "reactions") { return list.len() }
+    return 0
+}
+
+// When `by` last reacted to `message`, or 0.
+pub fn last_at(message: Json, by: String) -> i64 {
+    var last: i64 = 0
+    if let Json.Array(list) = at(message, "reactions") {
+        for r in list {
+            if str_at(r.copy(), "by") == some(by.copy()) {
+                let t = int_at(r, "at") ?? 0
+                if t > last { last = t }
+            }
+        }
+    }
+    return last
+}
+
+fn sample() -> Json {
+    let block = Obj.new().s("kind", String("text")).s("text", String("Done. The last copy\nfinished at 02:10.")).done()
+    return Obj.new().s("id", String("msg_1")).j("blocks", Json.Array([block])).done()
+}
+
+@test
+fn a_reaction_goes_on_once_and_comes_off() {
+    let (one, changed) = react(sample(), String("👍"), String("u_1"), true, 10)
+    assert(changed and count(one.copy()) == 1)
+    let (same, again) = react(one.copy(), String("👍"), String("u_1"), true, 20)
+    assert(not again and count(same) == 1)
+    let (two, _) = react(one.copy(), String("✅"), String("a_1"), true, 30)
+    assert(count(two.copy()) == 2 and last_at(two.copy(), String("a_1")) == 30)
+    let (off, took) = react(two, String("👍"), String("u_1"), false, 40)
+    assert(took and count(off.copy()) == 1)
+    let (bare, gone) = react(off, String("✅"), String("a_1"), false, 50)
+    assert(gone and at(bare.copy(), "reactions") == Json.Null)
+    let (still, nothing) = react(bare, String("🎉"), String("u_1"), false, 60)
+    assert(not nothing and count(still) == 0)
+}
+
+@test
+fn only_some_reactions_wake_the_agent() {
+    assert(wakes(String("👎")) and wakes(String("❓")) and wakes(String("❓\u{FE0F}")))
+    assert(not wakes(String("👍")) and not wakes(String("🎉")))
+}
+
+@test
+fn a_reaction_is_one_emoji() {
+    assert(valid(String("👍")) and valid(String("👨‍👩‍👧")))
+    assert(not valid(String("")) and not valid(String("👍 👍")) and not valid(String("a\nb")))
+}
+
+@test
+fn the_note_quotes_the_message_in_one_line() {
+    let n = note(String("👎"), words_of(sample()))
+    assert(n == "[loom: Your person reacted 👎 to your message: \"Done. The last copy finished at 02:10.\"]")
+    let long = note(String("👍"), "x".repeat(300))
+    assert(long.contains("…\"]") and long.len() < 220)
+}
+
+@test
+fn a_transcript_names_who_reacted() {
+    let (one, _) = react(sample(), String("👍"), String("u_1"), true, 10)
+    let (two, _) = react(one, String("✅"), String("a_1"), true, 20)
+    assert(said(two, String("u_1"), [(String("a_1"), String("Ada"))].to_list()) == "👍 You, ✅ Ada")
+}

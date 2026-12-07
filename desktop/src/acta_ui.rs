@@ -142,11 +142,7 @@ fn drop_menu(p: Palette, width: f32) -> Div {
         .p(px(space::XS))
         .flex()
         .flex_col()
-        .bg(p.raised)
-        .border_1()
-        .border_color(p.line_strong)
-        .rounded(px(radius::CARD))
-        .shadow_lg()
+        .menu_look(p)
 }
 
 /// The pills of the cards made from a message, under it, on its side (docs/integrations.md, "Acta

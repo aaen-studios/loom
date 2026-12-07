@@ -525,40 +525,34 @@ fn send_box(p: Palette, key: &str, c: &ThreadCard, this: &WeakEntity<Loom>) -> O
 fn more_menu(p: Palette, key: &str, c: &ThreadCard, this: &WeakEntity<Loom>) -> Div {
     let url = c.url.clone();
     let this = this.clone();
-    div()
-        .flex()
-        .flex_col()
-        .p(px(space::XS))
-        .rounded(px(radius::INPUT))
-        .border_1()
-        .border_color(p.line)
-        .bg(p.raised)
-        .child(
-            div()
-                .id(SharedString::from(format!("{key}/copy")))
-                .role(Role::MenuItem)
-                .aria_label("Copy link")
-                .h(px(control::BUTTON_SMALL))
-                .px(px(space::S))
-                .flex()
-                .items_center()
-                .gap(px(space::S))
-                .rounded(px(radius::ROW))
-                .text_size(px(size::SMALL))
-                .text_color(if url.is_empty() { p.ink_3 } else { p.ink })
-                .cursor_pointer()
-                .soft_hover(transparent_black(), p.hover, None)
-                .child(Icon::new(Ico::Copy).small())
-                .child("Copy link")
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    if !url.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                    }
-                    ui(|u| u.menu = None);
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                }),
-        )
+    div().flex().flex_col().p(px(space::XS)).menu_look(p).child(
+        div()
+            .id(SharedString::from(format!("{key}/copy")))
+            .role(Role::MenuItem)
+            .aria_label("Copy link")
+            .flex_none()
+            .h(px(MENU_ROW))
+            .pl(px(space::S - 1.0))
+            .pr(px(space::S + 1.0))
+            .flex()
+            .items_center()
+            .gap(px(space::S + 1.0))
+            .rounded(px(radius::ROW))
+            .text_size(px(size::SMALL))
+            .text_color(if url.is_empty() { p.ink_3 } else { p.ink })
+            .cursor_pointer()
+            .soft_hover(transparent_black(), p.hover, None)
+            .child(Icon::new(Ico::Copy).small())
+            .child("Copy link")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if !url.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                }
+                ui(|u| u.menu = None);
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }),
+    )
 }
 
 /// The start form's lists, each open in place under its field.

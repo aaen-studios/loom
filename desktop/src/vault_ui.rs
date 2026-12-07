@@ -418,11 +418,7 @@ impl Loom {
                 .p(px(space::XS))
                 .flex()
                 .flex_col()
-                .bg(p.raised)
-                .border_1()
-                .border_color(p.line_strong)
-                .rounded(px(radius::CARD))
-                .shadow_lg()
+                .menu_look(p)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.model.vault.menu = false;
                     this.vault_ui.menu_closed = Some(Instant::now());
