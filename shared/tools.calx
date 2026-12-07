@@ -458,7 +458,7 @@ fn code_mode_keeps_the_app_tools_direct() {
 @test
 fn every_tool_has_a_schema() {
     let tools = all()
-    assert(tools.len() == 84)
+    assert(tools.len() == 87)
     for t in tools {
         assert("{t}".contains("\"inputSchema\":\{\"type\":\"object\""))
     }
