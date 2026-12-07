@@ -1,36 +1,29 @@
 import SwiftUI
 
-/// What's new (docs/updates.md, "What's new"): a sheet from the bottom with a thread over its
-/// title, the version and date in mono and the release's one line, each area of its notes
-/// under its name as Markdown, the releases before the newest collapsed under it, and a
-/// wide Got it.
+/// What's new (docs/updates.md, "What's new"): a system sheet titled What's new, the
+/// version and date in mono and the release's one line, each area of its notes under its
+/// name as Markdown, the releases before the newest collapsed under it, and a wide Got it
+/// in the system's glass at its foot (LOO-554).
 struct WhatsNewSheet: View {
     @Environment(Session.self) private var session
 
     var body: some View {
         let model = session.model
-        VStack(spacing: 0) {
+        NavigationStack {
             ScrollView {
                 WhatsNewNotes(releases: model.whatsNew.shown, expanded: Binding(get: { model.whatsNew.expanded }, set: { model.whatsNew.expanded = $0 }))
                     .padding(.horizontal, Tokens.PhoneSpace.gutter)
-                    .padding(.top, Tokens.Space.xl)
+                    .padding(.top, Tokens.Space.s)
                     .padding(.bottom, Tokens.Space.l)
             }
-            Button {
-                if let f = model.hideWhatsNew() { session.send(f) }
-            } label: {
-                Text("Got it")
-                    .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
-                    .foregroundStyle(P.buttonInk)
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(P.button, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .safeAreaInset(edge: .bottom) {
+                GotIt { if let f = model.hideWhatsNew() { session.send(f) } }
+                    .padding(.horizontal, Tokens.PhoneSpace.gutter)
+                    .padding(.bottom, Tokens.Space.s)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, Tokens.PhoneSpace.gutter)
-            .padding(.top, Tokens.Space.s)
-            .padding(.bottom, Tokens.Space.l)
+            .navigationTitle("What's new")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .background(P.bg)
         .presentationDragIndicator(.visible)
         .presentationDetents([.large])
     }
@@ -43,7 +36,7 @@ struct WhatsNewView: View {
     var body: some View {
         let model = session.model
         ScrollView {
-            WhatsNewNotes(releases: model.whatsNew.listed, expanded: Binding(get: { model.whatsNew.expanded }, set: { model.whatsNew.expanded = $0 }), titled: false)
+            WhatsNewNotes(releases: model.whatsNew.listed, expanded: Binding(get: { model.whatsNew.expanded }, set: { model.whatsNew.expanded = $0 }))
                 .padding(.horizontal, Tokens.PhoneSpace.gutter)
                 .padding(.vertical, Tokens.Space.l)
         }
@@ -58,25 +51,16 @@ struct WhatsNewView: View {
     }
 }
 
-/// The releases' notes: the newest open, with the thread, title and date over it, and the
-/// ones before it as rows that open in place.
+/// The releases' notes, under the title the sheet or the settings page gives them: the
+/// newest open, with its version and date over it, and the ones before it as rows that
+/// open in place.
 struct WhatsNewNotes: View {
     var releases: [Release]
     @Binding var expanded: Set<String>
-    /// The sheet has the thread and title; the settings page has its own title.
-    var titled = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let newest = releases.first {
-                if titled {
-                    ThreadView(mood: .idle, color: P.thread("periwinkle"), large: true)
-                        .frame(width: 72, height: 14)
-                    Text("What's new")
-                        .font(Fonts.heading)
-                        .foregroundStyle(P.ink)
-                        .padding(.top, Tokens.Space.m)
-                }
                 Text("loom \(newest.version) · \(newest.day)")
                     .font(Fonts.mono(Tokens.PhoneSize.small - 0.5))
                     .foregroundStyle(P.ink3)
@@ -202,5 +186,19 @@ private struct ThanksRow: View {
             MarkdownView(thanks.markdown, font: Fonts.body, ink: P.ink2, strongInk: true)
         }
         .padding(.bottom, Tokens.Space.xs + 2)
+    }
+}
+
+/// What's new's wide Got it, in the system's glass where it has it.
+private struct GotIt: View {
+    var action: () -> Void
+
+    var body: some View {
+        let label = Text("Got it").foregroundStyle(P.buttonInk).frame(maxWidth: .infinity, minHeight: 34)
+        if #available(iOS 26.0, *) {
+            Button(action: action) { label }.buttonStyle(.glassProminent).tint(P.button)
+        } else {
+            Button(action: action) { label }.buttonStyle(.borderedProminent).tint(P.button)
+        }
     }
 }

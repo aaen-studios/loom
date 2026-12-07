@@ -84,16 +84,8 @@ struct EmojiPicker: View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 HStack(spacing: Tokens.Space.s) {
-                    HStack(spacing: Tokens.Space.s) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
-                        TextField("Find an emoji", text: $query)
-                            .font(Fonts.ui(Tokens.PhoneSize.small))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    .padding(.horizontal, Tokens.Space.m)
-                    .frame(height: 40)
-                    .background(P.bg, in: RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
+                    SystemSearchField(prompt: "Find an emoji", text: $query)
+                        .frame(height: 36)
                     ToneMenu(tone: $skinTone)
                 }
                 .padding(.horizontal, Tokens.Space.m)
@@ -351,8 +343,6 @@ struct EmojiSettingsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Emoji")
         .navigationBarTitleDisplayMode(.inline)
         .photosPicker(isPresented: $choosing, selection: $photo, matching: .images)
@@ -447,6 +437,42 @@ struct EmojiCredits: View {
                 Text("CC-BY 4.0").font(Fonts.caption).underline()
             }
             .foregroundStyle(P.ink3)
+        }
+    }
+}
+
+/// The system's search field, where `.searchable` can't go: in the emoji picker, which
+/// stands in the keyboard's place rather than under a navigation bar.
+struct SystemSearchField: UIViewRepresentable {
+    var prompt: String
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeUIView(context: Context) -> UISearchTextField {
+        let f = UISearchTextField()
+        f.placeholder = prompt
+        f.accessibilityLabel = prompt
+        f.autocapitalizationType = .none
+        f.autocorrectionType = .no
+        f.returnKeyType = .search
+        f.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return f
+    }
+
+    func updateUIView(_ f: UISearchTextField, context: Context) {
+        if f.text != text { f.text = text }
+        context.coordinator.text = $text
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        @objc func changed(_ f: UISearchTextField) {
+            text.wrappedValue = f.text ?? ""
         }
     }
 }

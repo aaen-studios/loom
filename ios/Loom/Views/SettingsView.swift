@@ -261,8 +261,6 @@ struct SettingsView: View {
                 .task {
                     if ProcessInfo.processInfo.arguments.contains("-appIcon") { scroll.scrollTo("app-icon", anchor: .center) }
                 }
-                .scrollContentBackground(.hidden)
-                .background(P.side)
                 .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -444,8 +442,6 @@ struct AddDeviceView: View {
                 .padding(.vertical, Tokens.Space.l)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Add a device")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { session.send(model.makeAddCode()) }

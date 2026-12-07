@@ -100,7 +100,6 @@ struct PinsSheet: View {
                     }
                 }
             }
-            .background(P.bg)
             .overlay(alignment: .bottom) {
                 if let note { chip(note) }
             }
@@ -116,15 +115,9 @@ struct PinsSheet: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close")
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
-            .toolbarBackground(P.bg, for: .navigationBar)
         }
         .environment(\.inPin, true)
         .presentationDetents([.medium, .large])

@@ -5,70 +5,6 @@ import SwiftUI
 // a screen of its own, with Follow in the sheet's ⋯ and on the board. The model (Acta.swift)
 // says what each shows and what the person's changes send.
 
-/// A choice that's on or off, as the form's labels are: filled while it's on.
-struct ChoiceChip: View {
-    var words: String
-    var on: Bool
-    var pick: () -> Void
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.chip, style: .continuous)
-        Button(action: pick) {
-            Text(words)
-                .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
-                .foregroundStyle(on ? P.buttonInk : P.ink)
-                .lineLimit(1)
-                .padding(.horizontal, Tokens.Space.m)
-                .frame(minHeight: Tokens.Control.chip)
-                .background(shape.fill(on ? P.button : Color.clear))
-                .overlay(shape.strokeBorder(on ? Color.clear : P.lineStrong, lineWidth: 1))
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Segments of which one or none is picked: picking the one that's on picks none, as the
-/// form's Size and Priority do.
-struct Segments: View {
-    var options: [(id: String, label: String)]
-    var on: String?
-    var pick: (String) -> Void
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.button, style: .continuous)
-        HStack(spacing: 2) {
-            ForEach(options, id: \.id) { o in
-                let picked = on == o.id
-                Button {
-                    pick(o.id)
-                } label: {
-                    Text(o.label)
-                        .font(Fonts.ui(Tokens.PhoneSize.small, picked ? .semibold : .regular))
-                        .foregroundStyle(picked ? P.ink : P.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: Tokens.Control.buttonSmall)
-                        .background {
-                            if picked {
-                                RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous)
-                                    .fill(P.cardFill)
-                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(picked ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(P.cardInset, in: shape)
-        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
-    }
-}
-
 // MARK: A card's preview
 
 /// One of a card's properties as a chip under its title: its status, priority, assignee
@@ -489,22 +425,39 @@ struct MakeCardSheet: View {
                         TextField("Description", text: $text, axis: .vertical)
                             .lineLimit(3...12)
                     }
-                    if !model.formLabels.isEmpty {
-                        Section("Labels") {
-                            Flow {
-                                ForEach(model.formLabels, id: \.self) { l in
-                                    ChoiceChip(words: l, on: f.labels.contains(l)) { model.toggleLabel(l) }
+                    // Labels pushed as a checklist, Size and Priority as menus with None (LOO-554).
+                    Section {
+                        if !model.formLabels.isEmpty {
+                            NavigationLink {
+                                List {
+                                    ForEach(model.formLabels, id: \.self) { l in
+                                        Button {
+                                            model.toggleLabel(l)
+                                        } label: {
+                                            HStack {
+                                                Text(l).foregroundStyle(P.ink)
+                                                Spacer()
+                                                if model.acta.form?.labels.contains(l) == true { Image(systemName: "checkmark").foregroundStyle(P.ink) }
+                                            }
+                                        }
+                                    }
                                 }
+                                .navigationTitle("Labels")
+                                .navigationBarTitleDisplayMode(.inline)
+                            } label: {
+                                LabeledContent("Labels", value: f.labels.isEmpty ? "None" : f.labels.joined(separator: ", "))
                             }
-                            .padding(.vertical, 4)
+                        }
+                        Picker("Size", selection: Binding(get: { f.size ?? "" }, set: { v in if v != (f.size ?? "") { model.formSize(v.isEmpty ? f.size ?? "" : v) } })) {
+                            Text("None").tag("")
+                            ForEach(cardSizes, id: \.self) { Text($0.uppercased()).tag($0) }
+                        }
+                        Picker("Priority", selection: Binding(get: { f.priority ?? "" }, set: { v in if v != (f.priority ?? "") { model.formPriority(v.isEmpty ? f.priority ?? "" : v) } })) {
+                            Text("None").tag("")
+                            ForEach(cardPriorities, id: \.self) { Text(priorityName($0)).tag($0) }
                         }
                     }
-                    Section("Size") {
-                        Segments(options: cardSizes.map { ($0, $0.uppercased()) }, on: f.size) { model.formSize($0) }
-                    }
-                    Section("Priority") {
-                        Segments(options: cardPriorities.map { ($0, priorityName($0)) }, on: f.priority) { model.formPriority($0) }
-                    }
+                    .tint(P.ink3)
                     if let e = f.error {
                         Section {
                             Text(e).font(Fonts.small).foregroundStyle(P.bad)
@@ -513,8 +466,6 @@ struct MakeCardSheet: View {
                 }
             }
             .font(Fonts.body)
-            .scrollContentBackground(.hidden)
-            .background(P.bg)
             .navigationTitle("Make a card")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

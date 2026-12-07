@@ -47,8 +47,6 @@ struct SecretsView: View {
                 pills.textCase(nil).padding(.bottom, Tokens.Space.xs)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Secrets")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: String.self) { name in SecretPage(name: name) }
@@ -216,7 +214,7 @@ struct ExportSecretsSheet: View {
         .padding(.horizontal, Tokens.PhoneSpace.gutter)
         .padding(.top, Tokens.Space.xl)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(P.side)
+        .background(P.grouped)
         .presentationDetents([.height(210)])
         .presentationDragIndicator(.visible)
         .onAppear {
@@ -263,8 +261,6 @@ struct ImportedSecretsSheet: View {
                     Section("Skipped, kept already") { names(done.skipped) }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(P.side)
             .navigationTitle("Imported")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -449,8 +445,6 @@ struct SecretPage: View {
                         .font(Fonts.body)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(P.side)
             .navigationTitle(s.name)
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
@@ -467,7 +461,7 @@ struct SecretPage: View {
                 Text("Agents that use it can't any more.")
             }
         } else {
-            Color.clear.background(P.side)
+            Color.clear.background(P.grouped)
         }
     }
 
@@ -514,7 +508,7 @@ struct SecretPage: View {
                         Text(model.vault.checking == s.name ? "Checking…" : "Show")
                     }
                 }
-                .buttonStyle(CardButtonStyle())
+                .buttonStyle(.borderless)
                 .disabled(!s.set || model.vault.checking == s.name)
             }
         }
@@ -561,7 +555,7 @@ struct SecretUseRow: View {
             }
             Spacer(minLength: 0)
             Button("Take off", action: takeOff)
-                .buttonStyle(CardButtonStyle())
+                .buttonStyle(.borderless)
         }
     }
 }
@@ -603,8 +597,6 @@ struct NewSecretView: View {
                 }
                 .font(Fonts.body)
             }
-            .scrollContentBackground(.hidden)
-            .background(P.side)
             .navigationTitle("New secret")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

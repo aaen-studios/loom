@@ -45,8 +45,6 @@ struct RoutinesView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(P.side)
         .navigationTitle("Routines")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $open) { id in
@@ -130,10 +128,10 @@ struct RoutinePage: View {
             if let draft {
                 form(saved, Binding { draft } set: { self.draft = $0 })
             } else {
-                P.side
+                P.grouped
             }
         }
-        .background(P.side)
+        .background(P.grouped)
         .navigationTitle(saved?.name ?? "New routine")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

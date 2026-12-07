@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// An agent's computer, from the monitor in its chat's header (docs/computers.md, "Agent computers",
-/// "Watching and taking over"), as the desktop's panel draws it (pick B): the screen first,
-/// as big as the sheet lets it be, with the controls in a pill on it. Take control at the
+/// "Watching and taking over"), as the desktop's panel draws it (pick B): a system sheet titled with
+/// the agent's thread and name, with Close (LOO-554), and the screen first, as big as the sheet
+/// lets it be, with the controls in a pill on it. Take control at the
 /// bottom; once the person has it, a pill at the top says so, with the keyboard and Give
 /// back. With control, a tap clicks, a long press right-clicks, a drag drags and two
 /// fingers scroll. A pinch zooms, and two fingers move what's zoomed.
@@ -17,70 +18,70 @@ struct ComputerSheet: View {
         let model = session.model
         let c = model.computer(agentId)
         let agent = model.agent(agentId)
-        VStack(spacing: 0) {
-            HStack(spacing: Tokens.Space.s) {
-                if let agent {
-                    ThreadView(mood: model.mood(agent.id), color: P.thread(agent.color))
-                        .frame(width: 18, height: 10)
-                }
-                Text(agent?.name ?? "")
-                    .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
-                    .foregroundStyle(P.ink)
-                Spacer(minLength: Tokens.Space.s)
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(P.ink2)
-                        .frame(width: 32, height: 32)
-                }
-                .accessibilityLabel("Close")
-            }
-            .padding(.horizontal, Tokens.Space.l)
-            .padding(.vertical, Tokens.Space.s)
-            GeometryReader { g in
-                let fit = fitted(g.size, model.computers.screen)
-                ZStack {
-                    ScreenSurface(
-                        picture: model.computers.picture,
-                        decoded: model.computers.decoded,
-                        screen: model.computers.screen,
-                        control: c.running && c.person,
-                        typing: $typing,
-                        send: { input in session.send(model.computerInput(input)) },
-                        shown: { w, h in session.send(model.showScreen(width: w, height: h)) }
-                    )
-                    .frame(width: fit.width, height: fit.height)
-                    .background(Color.black)
-                    .overlay {
-                        if model.computers.picture == nil && model.computers.decoded == nil {
-                            Text(c.running ? "Waiting for its screen…" : c.status)
-                                .font(Fonts.ui(Tokens.PhoneSize.small))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .multilineTextAlignment(.center)
-                                .padding(Tokens.Space.l)
-                                .allowsHitTesting(false)
+        NavigationStack {
+            VStack(spacing: 0) {
+                GeometryReader { g in
+                    let fit = fitted(CGSize(width: g.size.width - 2 * Tokens.Space.m, height: g.size.height - Tokens.Space.s), model.computers.screen)
+                    ZStack {
+                        ScreenSurface(
+                            picture: model.computers.picture,
+                            decoded: model.computers.decoded,
+                            screen: model.computers.screen,
+                            control: c.running && c.person,
+                            typing: $typing,
+                            send: { input in session.send(model.computerInput(input)) },
+                            shown: { w, h in session.send(model.showScreen(width: w, height: h)) }
+                        )
+                        .frame(width: fit.width, height: fit.height)
+                        .background(Color.black, ignoresSafeAreaEdges: [])
+                        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
+                        .overlay {
+                            if model.computers.picture == nil && model.computers.decoded == nil {
+                                Text(c.running ? "Waiting for its screen…" : c.status)
+                                    .font(Fonts.ui(Tokens.PhoneSize.small))
+                                    .foregroundStyle(.white.opacity(0.8))
+                                    .multilineTextAlignment(.center)
+                                    .padding(Tokens.Space.l)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .overlay(alignment: c.person ? .top : .bottom) {
+                            if c.running {
+                                pill(c).padding(Tokens.Space.s)
+                            }
                         }
                     }
-                    .overlay(alignment: c.person ? .top : .bottom) {
-                        if c.running {
-                            pill(c).padding(Tokens.Space.s)
+                    .padding(.top, Tokens.Space.s)
+                    .frame(width: g.size.width, height: g.size.height, alignment: .top)
+                }
+                if !c.asked.isEmpty {
+                    // What the agent asked the person to do on it, while it waits.
+                    Text(c.asked)
+                        .font(Fonts.ui(Tokens.PhoneSize.small))
+                        .foregroundStyle(P.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Tokens.Space.l)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        if let agent {
+                            ThreadView(mood: model.mood(agent.id), color: P.thread(agent.color))
+                                .frame(width: 18, height: 10)
                         }
+                        Text(agent?.name ?? "")
+                            .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
+                            .foregroundStyle(P.ink)
                     }
                 }
-                .frame(width: g.size.width, height: g.size.height, alignment: .top)
-            }
-            if !c.asked.isEmpty {
-                // What the agent asked the person to do on it, while it waits.
-                Text(c.asked)
-                    .font(Fonts.ui(Tokens.PhoneSize.small))
-                    .foregroundStyle(P.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Tokens.Space.l)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
             }
         }
-        .background(P.bg)
+        .presentationDragIndicator(.visible)
         // A drag on the screen is the computer's while the person has it, not the sheet's.
         .interactiveDismissDisabled(c.person)
         .onAppear {

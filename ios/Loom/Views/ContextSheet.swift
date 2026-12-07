@@ -156,7 +156,6 @@ struct ContextSheet: View {
         .padding(.horizontal, Tokens.PhoneSpace.gutter)
         .padding(.top, Tokens.Space.xl)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(P.bg)
         .presentationDetents([.height(ContextSheet.height(model.context))])
         .presentationDragIndicator(.visible)
         // Its chat's context went, as when another chat opened: so does its card.
