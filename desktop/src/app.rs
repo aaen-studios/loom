@@ -9209,7 +9209,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     // On a Mac, after the traffic lights.
                     .pl(px(if self.lights { LIGHTS_END } else { space::L }))
                     .pr(px(space::M))
-                    // The knot, and the wordmark beside it (design/logo/README.md).
+                    // The knot, and the wordmark beside it (design/logo/README.md). The knot fills its
+                    // box, so beside the word it's drawn at 1/1.2 the size, its loop on the l's height.
                     .child(
                         div()
                             .flex()
@@ -9218,7 +9219,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .child(
                                 svg()
                                     .path("logo/knot.svg")
-                                    .size(px(20.0))
+                                    .size(px(20.0 / 1.2))
                                     .flex_none()
                                     .text_color(p.ink),
                             )
@@ -33924,7 +33925,8 @@ fn motion_ticker() -> impl IntoElement {
 /// `text` pixels, in a box of a set width, so threads woven through it know where it is.
 /// Gives it, and half its width.
 fn wordmark(p: Palette, text: f32) -> (Div, f32) {
-    let knot = text * 1.2;
+    // The knot fills its box, so beside the word its box is the text's size.
+    let knot = text;
     let gap = text * 0.16;
     let word = text * 2.3;
     let width = knot + gap + word;

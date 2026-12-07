@@ -24,11 +24,12 @@ These files aren't under the repository's MIT license. They're Aaen Studios', al
 
 **Which icon shows.** The light one, unless the theme is dark. The desktop app's Settings › Appearance › App icon is Automatic, Light or Dark. Automatic follows loom's theme, which follows the system's unless it's changed in Settings: on Windows the window, the taskbar and loom's shortcuts take the matching icon, and on a Mac the Dock does while loom runs. With the theme left to the system on macOS 26 and later, the Dock shows the app's own icon, which follows the system's light, dark and tinted looks. On the iPhone, Settings › App icon's Automatic is the app's own icon, which iOS shows in the look of the person's home screen, and Light and Dark are the alternate icons.
 
-`calx scripts/icons.calx` makes the light app icon's and Automatic's PNGs, `app-light.ico`, `loom.icon`, both `.icns` and the iPhone's sets, from `png/app-1024.png`, `png/light-1024.png` and `png/dark-1024.png`.
+The light and dark PNGs are `knot.svg` drawn at each size in its colour (`rsvg-convert`). `png/app-1024.png` is the dark app icon as drawn, and `calx scripts/icons.calx` makes every other app icon from it, `png/light-1024.png` and `png/dark-1024.png`: the dark one's smaller sizes and `app.ico`, the light one's PNGs and `app-light.ico`, Automatic's, `loom.icon`, both `.icns` and the iPhone's sets.
 
 ## Drawing it
 
-- **One stroke weight**, 2.6 on the 32 grid, with round caps and joins. Large uses (76 px and up) can go down to 2.2.
-- **The crossing:** the falling stroke on the left passes over the rising one. `knot.svg` cuts the gap with a mask, so it works on any background. GPUI draws the rising stroke as two paths with the gap left out.
+- **Short tails, one stroke weight**: the tails reach 5.8 and 26.2 on the 32 grid, and the stroke is 3.12, with round caps and joins. Large uses (76 px and up) can go down to 2.64.
+- **The crossing:** the falling stroke passes over the rising one. The gap is cut along the falling stroke, 6.72 wide with round ends, from the loop down to the bottom line and along it to 23.6. `knot.svg` cuts it with a mask, so it works on any background; where there are no masks (Weft), the gap is the same path drawn in the background's colour between the two strokes.
 - **One colour.** The mark is never in an agent's colour in the app's chrome. Colour belongs to agents' threads.
+- **Beside the wordmark** the mark is drawn at 1/1.2 the size it would have alone, so its loop's top sits on the l's top and its line on the baseline. On its own, in an app icon, a tile or a favicon, it fills its box.
 - **The wordmark** is "loom" in Geist SemiBold, tracking −0.035 em, set beside the mark at about 1.5 times the mark's height.

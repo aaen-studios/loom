@@ -212,6 +212,16 @@ fn run(i: Instance, sent: String) ! Error {
     try check(str_at(needed.copy(), "title") == some(String("mcp__mail__echo")), "a tool that doesn't send is asked about, as before")
     try app.send(Obj.new().s("t", String("approve")).s("call", str_at(needed, "call") ?? String()).b("allow", true).done())
     try check(reply_text(try reply_in(mut app, plain_chat.copy())).contains("allowed"), "and goes once the person says yes")
+    // A lookup by a tool whose name says it only reads goes without asking, even in ask (0.7.4).
+    _ = try app.cmd("q_ask", "agent.update", Obj.new().s("agent", plain_agent.copy()).s("permission", String("ask")).done())
+    let lookup_from = app.frames.len()
+    let looked = try say_raw(mut app, plain_chat.copy(), "m_11", "/askmcp mcp__mail__COMPOSIO_SEARCH_TOOLS {Obj.new().j("queries", Json.Array([Obj.new().s("use_case", String("send an email")).done()])).done()}")
+    var lookup_asked = false
+    for frame in app.frames[lookup_from..] {
+        if str_at(frame.copy(), "kind") == some(String("approval.needed")) { lookup_asked = true }
+    }
+    try check(reply_text(looked).contains("allowed") and not lookup_asked, "with Code Mode off, a program's call of a tool whose name says it only reads goes in every mode, without asking")
+    _ = try app.cmd("q_auto", "agent.update", Obj.new().s("agent", plain_agent.copy()).s("permission", String("auto")).done())
 
     // --- Code Mode: a script's send goes on a card ---
     try check(ok_of(try app.cmd("q_14", "agent.update", Obj.new().s("agent", agent.copy()).j("mcp", Json.Array([Json.Str(String("mail"))])).done())), "the agent has the mail server")
@@ -285,6 +295,20 @@ fn accounts(app: mut Session, chat: String, sent: String) ! Error {
     let next = draft_in(again.copy())
     try check(str_at(next.copy(), "account") == some(String("gmail_home")) and "{at(next, "rows").at(0) ?? Json.Null}".contains("home@example.com"), "the agent's next draft to them goes from the account it went from last")
     try check(reply_text(again).contains("It goes from home@example.com, which your person can change on the card. Their Gmail accounts through Composio: gmail_work is work@example.com, gmail_home is home@example.com."), "and the agent is told who each account is")
+    // An account the person named, by its address, is the one it goes from (0.7.4).
+    let named_call = Obj.new().s("server", String("composio")).s("tool", String("GMAIL_SEND_EMAIL")).j("arguments", arguments.copy()).s("account", String("Work@Example.com")).done()
+    try send(app, chat.copy(), String("m_22"), "/mcpkeep draft_message {named_call}")
+    let named = draft_in(try reply_in(mut app, chat.copy()))
+    try check(str_at(named.copy(), "account") == some(String("gmail_work")) and "{at(named, "rows").at(0) ?? Json.Null}".contains("work@example.com"), "an account the agent names by the address its person said is the one it goes from, over the one it went from last")
+    let unknown_call = Obj.new().s("server", String("composio")).s("tool", String("GMAIL_SEND_EMAIL")).j("arguments", arguments.copy()).s("account", String("other@example.com")).done()
+    try send(app, chat.copy(), String("m_23"), "/mcpkeep draft_message {unknown_call}")
+    let unknown = draft_in(try reply_in(mut app, chat.copy()))
+    try check(str_at(unknown.copy(), "account") == some(String()) and "{at(unknown, "rows").at(0) ?? Json.Null}".contains("Pick an account"), "and one that's none of theirs is left for the person to pick, never swapped for another")
+    // A server the person doesn't have is answered with theirs, by name.
+    let wrong_call = Obj.new().s("server", String("gmail")).s("tool", String("GMAIL_SEND_EMAIL")).j("arguments", arguments).done()
+    try send(app, chat.copy(), String("m_24"), "/mcpkeep draft_message {wrong_call}")
+    let wrong = reply_text(try reply_in(mut app, chat.copy()))
+    try check(wrong.contains("Your person has no MCP server named gmail. Theirs: ") and wrong.contains("composio"), "a server it guessed wrong is answered with the person's servers, so its next try is right")
 }
 
 fn say_raw(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {

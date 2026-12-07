@@ -34,6 +34,8 @@ struct ChatView: View {
     @State private var threadOpen: Ask?
     /// The message a quote went to, lit for a moment.
     @State private var lit: String?
+    /// The message whose whole emoji picker is open, for a reaction.
+    @State private var reactingTo: Message?
     /// The chat's pins, open in a sheet from the header's pin.
     @State private var pinsOpen = false
     /// The agent's computer, open in a sheet from the header's monitor.
@@ -41,6 +43,8 @@ struct ChatView: View {
     /// The context's card, open in a sheet from the header's ring.
     @State private var contextOpen = false
     @AppStorage(Prefs.showContext) private var showContext = false
+    /// Replies in bubbles or plain, for where a reply's reactions sit.
+    @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
     /// The group chat's settings, open in a sheet.
     @State private var roomSettings = false
     /// What the agent follows, open in a sheet from the menu.
@@ -333,6 +337,10 @@ struct ChatView: View {
         .sheet(isPresented: $roomSettings) {
             if let roomId { RoomSettingsSheet(roomId: roomId) }
         }
+        // The whole emoji picker for a reaction, from a long press's smiley.
+        .sheet(item: warming ? .constant(nil) : $reactingTo) { m in
+            ReactionPickerSheet(message: m)
+        }
         .sheet(isPresented: warming ? .constant(false) : $followingOpen) {
             FollowingSheet(agentId: agentId)
         }
@@ -423,13 +431,23 @@ struct ChatView: View {
         }
     }
 
+    /// Whether the person can react to `m`: a stored message of the chat, the person's or
+    /// an agent's, not loom's own lines.
+    private func reactable(_ m: Message) -> Bool {
+        thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil && m.role != "loom"
+    }
+
     /// What a long press on message `m` offers, and what a view in it offers after its
     /// own items.
     @ViewBuilder
     private func messageMenu(_ m: Message) -> some View {
         let model = session.model
         let text = m.text
-        if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
+        // On top, as the desktop's bar: 👍 ❤️ 😂, the whole picker and Reply (docs/chat.md,
+        // "Reactions").
+        if reactable(m) {
+            ReactionRow(message: m, picker: { reactingTo = m }, reply: { model.reply(to: m.id) })
+        } else if thread == nil && !m.live && !m.queued && !m.deleted && m.watchLine == nil {
             Button {
                 model.reply(to: m.id)
             } label: {
@@ -649,6 +667,14 @@ struct ChatView: View {
                     PersonMessage(message: m, agent: agent, tint: tint, joined: row.joined)
                 } else {
                     Reply(message: m, agent: m.routed.flatMap { model.agent($0.agent) } ?? agent, openThoughts: $openThoughts)
+                }
+                // Its reactions, on the bottom-left edge of what it ends with, as the
+                // desktop has them; the person's own bubble draws its own. A plain reply
+                // has no edge, so they go under it.
+                if !m.deleted && !m.reactions.isEmpty && !m.isPerson {
+                    ReactionMarks(message: m)
+                        .padding(.leading, Tokens.Space.s + 2)
+                        .padding(.top, replies == Prefs.bubbles ? -(Tokens.Space.s + ReactionMarks.hang) : 0)
                 }
                 // The cards made from it, under it on its side.
                 if !m.deleted && !m.made.isEmpty {
@@ -1227,6 +1253,8 @@ struct PersonMessage: View {
     @State private var late = false
 
     private var waiting: Bool { message.queued && late }
+    /// It has reactions to show (docs/chat.md, "Reactions"). A pin leaves them out.
+    private var marks: Bool { pin == nil && !message.deleted && !message.reactions.isEmpty }
 
     var body: some View {
         #if DEBUG
@@ -1288,6 +1316,18 @@ struct PersonMessage: View {
                     .padding(.vertical, Tokens.Space.s + 3)
                     .background(bubble(sender), in: UnevenRoundedRectangle(topLeadingRadius: corners.topLeading, bottomLeadingRadius: corners.bottomLeading, bottomTrailingRadius: corners.bottomTrailing, topTrailingRadius: corners.topTrailing, style: .continuous))
                     .opacity(waiting ? 0.6 : 1)
+                    // Its reactions on the bubble's bottom-left edge, as the desktop has them.
+                    .overlay(alignment: .bottomLeading) {
+                        if marks {
+                            ReactionMarks(message: message)
+                                .padding(.leading, Tokens.Space.s + 2)
+                                .offset(y: ReactionMarks.hang)
+                        }
+                    }
+                    .padding(.bottom, marks ? ReactionMarks.hang : 0)
+            } else if marks {
+                // Only files: under them.
+                ReactionMarks(message: message)
             }
             if waiting {
                 Text("Waiting to send").font(Fonts.caption).foregroundStyle(P.ink3)

@@ -512,7 +512,10 @@ pub fn shown(e: Json) -> Json {
         code = s
     } else if let Json.Object(d) = detail.copy() {
         let arguments = at(detail.copy(), "arguments")
-        let script = str_at(arguments.copy(), "code")
+        // Only run_code's (asked about before 0.7.4): another tool's `code` is
+        // one of what it's given.
+        let tool_named = str_at(detail.copy(), "tool")
+        let script = if tool_named == none or tool_named == some(String("run_code")) { str_at(arguments.copy(), "code") } else { none }
         if let c = script {
             // A script before it runs, in Code Mode: the script is all there is.
             code = c
@@ -825,6 +828,18 @@ fn shows_a_script_and_folds_the_rest() {
     assert(lines_of(s.copy()) == "")
     assert(str_at(s.copy(), "what") == some(String("script")))
     assert(str_at(s, "raw") == some(script.trim_end().copy()))
+}
+
+@test
+fn a_scripts_call_of_loom_is_one_action_in_words() {
+    // Asked about call by call since 0.7.4: what the tool does, never the script.
+    let s = ask(#"{"tool": "other", "title": "Use remember", "detail": {"name": "remember", "server": "loom", "tool": "remember", "arguments": {"text": "Standup moved to 10:00", "code": "x"}}}"#)
+    assert(str_at(s.copy(), "what") == some(String("mcp")) and str_at(s.copy(), "title") == some(String("Remember")) and str_at(s.copy(), "place") == some(String("loom · remember")))
+    assert(str_at(s.copy(), "code") == some(String()) and lines_of(s.copy()).contains("Text=Standup moved to 10:00"))
+    assert(str_at(at(s, "effect"), "words") == some(String("Can change")))
+    // Composio's lookups, which loom counts as reads, say so.
+    let found = ask(#"{"tool": "read", "title": "Use COMPOSIO_SEARCH_TOOLS on the MCP server composio", "detail": {"server": "composio", "tool": "COMPOSIO_SEARCH_TOOLS", "arguments": {"queries": [{"use_case": "send an email"}]}, "act": 0}}"#)
+    assert(str_at(at(found, "effect"), "words") == some(String("Only reads")))
 }
 
 @test

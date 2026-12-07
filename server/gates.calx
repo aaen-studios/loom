@@ -493,33 +493,66 @@ fn cut_lines(text: String, most: usize) -> String {
 const READ_VERBS: str = "FETCH LIST GET SEARCH FIND QUERY READ COUNT CHECK RETRIEVE LOOKUP DESCRIBE"
 const WRITE_VERBS: str = "SEND CREATE DELETE ADD REMOVE UPDATE MODIFY MOVE TRASH REPLY FORWARD POST PATCH PUT INSERT ARCHIVE MARK SET APPLY UPLOAD EXECUTE RUN STAR UNSTAR LABEL UNLABEL DRAFT MERGE CLOSE OPEN INVITE CANCEL"
 
-// Whether a Composio tool, by its slug (GMAIL_FETCH_EMAILS), only reads: the
-// first word after its app's that's a verb says so, a verb that reads.
+// Composio's own tools that only look, by their name after COMPOSIO_ (or
+// RUBE_, its older server's): finding tools, and their schemas.
+const META_READS: str = "SEARCH_TOOLS GET_TOOL_SCHEMAS"
+
+// Whether a Composio tool, by its slug (GMAIL_FETCH_EMAILS), only reads: a
+// word after its app's is a verb that reads, and none is a verb that writes,
+// so GMAIL_LIST_AND_DELETE_EMAILS doesn't.
 pub fn slug_reads(slug: String) -> bool {
     let parts = slug.split("_")
     if parts.len() < 2 { return false }
     let reads = READ_VERBS.split(" ")
     let writes = WRITE_VERBS.split(" ")
+    var reading = false
     for w in parts[1..].copy() {
         if writes.contains(w.copy()) { return false }
-        if reads.contains(w.copy()) { return true }
+        if reads.contains(w.copy()) { reading = true }
     }
-    return false
+    return reading
+}
+
+// One of Composio's own tools by what follows COMPOSIO_ or RUBE_, or none.
+fn meta_of(tool: String) -> String? {
+    if tool.starts_with("COMPOSIO_") { return some(tool[9..].copy()) }
+    if tool.starts_with("RUBE_") { return some(tool[5..].copy()) }
+    return none
+}
+
+// Whether a MANAGE_CONNECTIONS call only lists: each toolkit it names is an
+// object whose action, or the call's, is list. A toolkit named by itself, as
+// a string, starts linking it.
+fn lists_only(args: Json) -> bool {
+    let all = str_at(args.copy(), "action") ?? String()
+    let Json.Array(toolkits) = at(args, "toolkits") else return false
+    if toolkits.len() == 0 { return false }
+    for t in toolkits {
+        let Json.Object(_) = t.copy() else return false
+        if (str_at(t, "action") ?? all.copy()) != "list" { return false }
+    }
+    return true
 }
 
 // Whether a call only reads, though its tool isn't marked so: one of
-// Composio's by a slug that reads, or COMPOSIO_MULTI_EXECUTE_TOOL running
-// only such tools. A routine's test run may make these.
+// Composio's by a slug that reads; COMPOSIO_MULTI_EXECUTE_TOOL running only
+// such tools; Composio's search for tools and their schemas; and its
+// MANAGE_CONNECTIONS only listing. A routine's test run may make these, and
+// an agent's script makes them as reads (docs/acp.md, "Code Mode").
 pub fn reads_by_name(tool: String, args: Json) -> bool {
-    if tool == "COMPOSIO_MULTI_EXECUTE_TOOL" {
-        let Json.Array(tools) = at(args, "tools") else return false
-        if tools.len() == 0 { return false }
-        for t in tools {
-            if not slug_reads(str_at(t, "tool_slug") ?? String()) { return false }
+    if let meta = meta_of(tool.copy()) {
+        if meta == "MULTI_EXECUTE_TOOL" {
+            let Json.Array(tools) = at(args, "tools") else return false
+            if tools.len() == 0 { return false }
+            for t in tools {
+                if not slug_reads(str_at(t, "tool_slug") ?? String()) { return false }
+            }
+            return true
         }
-        return true
+        if META_READS.split(" ").contains(meta.copy()) { return true }
+        if meta == "MANAGE_CONNECTIONS" { return lists_only(args) }
+        return false
     }
-    if tool.starts_with("COMPOSIO_") { return false }
     if tool != tool.to_upper_root() { return false }
     return slug_reads(tool)
 }
@@ -619,6 +652,25 @@ fn knows_composio_calls_that_only_read() {
     let mixed = parse(String(#"{"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}},{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]}"#))!
     assert(not reads_by_name(String("COMPOSIO_MULTI_EXECUTE_TOOL"), mixed))
     assert(not reads_by_name(String("COMPOSIO_REMOTE_BASH_TOOL"), Json.Null) and not reads_by_name(String("list_issues"), Json.Null) and reads_by_name(String("GMAIL_FETCH_EMAILS"), Json.Null))
+    // A write verb anywhere in it makes it a write, whatever reads before it.
+    assert(not slug_reads(String("GMAIL_LIST_AND_DELETE_EMAILS")) and not slug_reads(String("GMAIL_FETCH_THEN_SEND")))
+}
+
+@test
+fn composios_own_lookups_only_read() {
+    assert(reads_by_name(String("COMPOSIO_SEARCH_TOOLS"), parse(String(#"{"queries":[{"use_case":"send an email from gmail"}]}"#))!))
+    assert(reads_by_name(String("COMPOSIO_GET_TOOL_SCHEMAS"), parse(String(#"{"tool_slugs":["GMAIL_SEND_EMAIL"]}"#))!))
+    assert(reads_by_name(String("RUBE_SEARCH_TOOLS"), Json.Null))
+    // Listing connections reads; naming a toolkit by itself starts linking it.
+    assert(reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), parse(String(#"{"toolkits":[{"name":"gmail","action":"list"}]}"#))!))
+    assert(reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), parse(String(#"{"action":"list","toolkits":[{"name":"gmail"}]}"#))!))
+    assert(not reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), parse(String(#"{"toolkits":["gmail"]}"#))!))
+    assert(not reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), parse(String(#"{"toolkits":[{"name":"gmail","action":"list"},{"name":"slack","action":"add"}]}"#))!))
+    assert(not reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), parse(String(#"{"toolkits":[]}"#))!))
+    assert(not reads_by_name(String("COMPOSIO_MANAGE_CONNECTIONS"), Json.Null))
+    // The rest of its own tools change things or run code.
+    assert(not reads_by_name(String("COMPOSIO_REMOTE_WORKBENCH"), Json.Null) and not reads_by_name(String("RUBE_REMOTE_BASH_TOOL"), Json.Null))
+    assert(not reads_by_name(String("RUBE_MULTI_EXECUTE_TOOL"), parse(String(#"{"tools":[{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]}"#))!))
 }
 
 // "2 emails (…)", or "1 email (…)": `what` is plural, its first word made one.

@@ -667,10 +667,43 @@ fn code_tools_are_allowed_in_each_program() {
     assert(str_at(program_env(Obj.new().s(DESCRIPTION_MOST, String("8000")).done()), DESCRIPTION_MOST) == some(String("8000")))
 }
 
-// Whether a permission mode asks before a script runs: only `ask`, which asks
-// about everything. In any other, each call in the script is put to the mode.
+// Whether a permission mode asks before a script runs, for a `loom mcp` from
+// before 0.7.4, which still asks the instance before each script: only `ask`.
+// Since then no script is asked about as a whole: each call in it is.
 pub fn asks_before_scripts(mode: String) -> bool {
     return mode == "ask"
+}
+
+// Whether a call of loom's own tool `tool` from a script asks the person (docs/acp.md,
+// "Code Mode"): in `ask`, one that changes something (`reads` false), as the
+// agent program's own request for it would, apart from those no program asks
+// about. A tool call that only reads never asks (allows_tool_call). Its own
+// rules, and the person's, hold in every mode, as when it's called plainly.
+pub fn asks_in_scripts(mode: String, tool: String, reads: bool) -> bool {
+    return mode == "ask" and not reads and not allowed_tools().contains(tool)
+}
+
+// Whether `mode` lets a tool call go without asking: one that only reads, in
+// every mode, `ask` too, since looking something up changes nothing (0.7.4);
+// and the rest as the mode says of `kind`. Rules come first, where it's used.
+// Only for a call of a tool (an MCP server's, a plugin's or loom's), never
+// an agent program's own reads of files, which its mode still decides.
+pub fn allows_tool_call(mode: String, kind: String, reads: bool) -> bool {
+    return reads or allows(mode, kind)
+}
+
+@test
+fn a_scripts_calls_of_loom_tools_ask_only_in_ask() {
+    assert(asks_in_scripts(String("ask"), String("remember"), false) and not asks_in_scripts(String("ask"), String("recall"), true))
+    assert(not asks_in_scripts(String("ask"), String("propose_note"), false) and not asks_in_scripts(String("ask"), String("routine_post"), false))
+    assert(not asks_in_scripts(String("auto"), String("remember"), false) and not asks_in_scripts(String("allow"), String("remember"), false) and not asks_in_scripts(String("read,search"), String("remember"), false))
+}
+
+@test
+fn a_tool_call_that_only_reads_goes_in_every_mode() {
+    assert(allows_tool_call(String("ask"), String("read"), true) and allows_tool_call(String("edit"), String("read"), true))
+    assert(not allows_tool_call(String("ask"), String("other"), false) and not allows_tool_call(String("auto"), String("other"), false))
+    assert(allows_tool_call(String("allow"), String("other"), false) and allows_tool_call(String("auto"), String("read"), false))
 }
 
 // A run's end, from session/prompt's stopReason, as loom's run.finished

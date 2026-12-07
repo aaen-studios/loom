@@ -73,6 +73,13 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             m["pinned"] = ["at": JSON(1795187400000 + n * 60_000), "by": "d_4"]
             messages["c_4"]![i] = .object(m)
         }
+        // The Builder put ✅ on the person's question, the person 👍 and 😂 on its answer,
+        // and both 🎉 on its last (docs/chat.md, "Reactions").
+        for (id, list) in [("msg_3", [("✅", "a_1")]), ("msg_4", [("👍", "u_1"), ("😂", "u_1")]), ("msg_9", [("🎉", "u_1"), ("🎉", "a_1")])] {
+            guard let i = messages["c_1"]?.firstIndex(where: { $0["id"].text == id }), case .object(var m) = messages["c_1"]![i] else { continue }
+            m["reactions"] = .array(list.enumerated().map { n, r in ["emoji": JSON(r.0), "by": JSON(r.1), "at": JSON(1795187200000 + n * 1000)] })
+            messages["c_1"]![i] = .object(m)
+        }
         runs = s.runs
         tools = s.tools
         approvals = s.approvals + [s.vaultApproval]
@@ -500,6 +507,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 answerAccess(f)
             case "message.pin":
                 pin(f)
+            case "message.react":
+                react(f)
             case "messages.pinned":
                 // The newest pin first, a page at a time after `before`, as the instance gives them.
                 let all = (messages[f["args"]["conversation"].text] ?? [])
@@ -756,6 +765,25 @@ final class SampleCore: CoreLink, @unchecked Sendable {
             }
         }
         tell(["t": "result", "id": f["id"], "ok": true, "value": ["items": JSON(ids)]])
+    }
+
+    /// The person's reaction put on a message or taken off, as the instance does it: kept
+    /// on the message once, with who and when, and told as message.updated.
+    private func react(_ f: JSON) {
+        let id = f["args"]["message"]
+        let emoji = f["args"]["emoji"].text
+        for (c, list) in messages {
+            guard let i = list.firstIndex(where: { $0["id"] == id }), case .object(var m) = list[i] else { continue }
+            var kept = (m["reactions"]?.array ?? []).filter { !($0["emoji"].text == emoji && $0["by"].text == "u_1") }
+            if f["args"]["on"].bool ?? true { kept.append(["emoji": JSON(emoji), "by": "u_1", "at": JSON(Sample.now())]) }
+            m["reactions"] = kept.isEmpty ? nil : .array(kept)
+            messages[c]![i] = .object(m)
+            tell(["t": "result", "id": f["id"], "ok": true, "value": ["message": .object(m)]])
+            seq += 1
+            tell(["t": "event", "kind": "message.updated", "seq": JSON(seq), "at": JSON(Sample.now()), "conversation": JSON(c), "message": .object(m)])
+            return
+        }
+        tell(["t": "result", "id": f["id"], "ok": false, "error": ["code": "not_found", "message": JSON("There's no message \(id.text).")]])
     }
 
     /// A message pinned or its pin taken off, as the instance does it: kept on the message,

@@ -833,6 +833,8 @@ struct Message: Identifiable, Equatable, Sendable {
     var reply: ReplyTo?
     /// Pinned in its conversation (docs/chat.md, "Pinned messages").
     var pinned = false
+    /// The emoji on it, in the order they came (docs/chat.md, "Reactions").
+    var reactions: [Reaction] = []
     /// For a reply in a group chat, its agent and how it came to it.
     var routed: Routed?
     /// Deleted (docs/chat.md, "Deleting a message"): a mark in its place, with no blocks.
@@ -3495,6 +3497,7 @@ final class Model {
         message.via = Via(m["via"])
         message.sentTo = Via(m["sent_to"])
         message.outside = m["outside"]["name"].string
+        message.reactions = Reaction.all(m["reactions"])
         message.answers = message.isPerson && ["answer", "form"].contains { k in
             if case .object = m[k] { return true }
             return false

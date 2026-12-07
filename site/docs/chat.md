@@ -213,8 +213,8 @@ Agents use their tools by writing small scripts, in Code Mode. Instead of being 
 
 What you see:
 
-- **The same approvals.** Each tool call in a script is put to the agent's permission mode and your rules ([Permissions](permissions.md)), as if the agent had called it itself. A call that needs your yes asks you while the script waits, and a no stops that call.
-- **In Asks first,** you also see each script before it runs, as **Run a script**, with the script as the agent wrote it, and say yes or no. In the other modes, scripts run at once and only their calls are checked.
+- **The same approvals.** Each tool call in a script is put to the agent's permission mode and your rules ([Permissions](permissions.md)), as if the agent had called it itself. A call that needs your yes asks you while the script waits, on a card that says what that one call does and where, and a no stops that call. You're never asked about a script as a whole, so a script whose calls only look things up, such as finding a tool or listing your connected accounts, runs without asking, in every mode.
+- **In Asks first,** each call in a script that changes something asks, loom's own tools too.
 - **The tool calls** show as your Chat settings say ([Settings](settings.md#chat)).
 
 The scripts run with no network, no files and no programs, and their only way out is loom. They never see a key: the MCP servers get their settings and secrets, and the script gets only what they answer. A script stops after 60 seconds of its own time, or 100 tool calls.

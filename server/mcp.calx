@@ -170,10 +170,6 @@ impl Link {
         }
     }
 
-    fn call(self, name: String, arguments: Json) -> Json {
-        return self.send("/api/mcp/call", Obj.new().s("name", name).j("arguments", arguments).done())
-    }
-
     // A tool call answered with the instance's own text, passed on as it came
     // rather than read and written again (a screenshot is megabytes of it).
     fn call_text(self, name: String, arguments: Json) -> String {
@@ -825,11 +821,9 @@ impl Code {
         if script.len() > codemode.CODE_MOST { return failed("The script is over {codemode.CODE_MOST} bytes.") }
         let asked = int_at(args, "timeout") ?? 0
         let limit_ms: u64 = if asked <= 0 { codemode.TIME_MS } else if u64.wrap(asked) * 1000 > codemode.TIME_MOST_MS { codemode.TIME_MOST_MS } else { u64.wrap(asked) * 1000 }
-        // The agent program doesn't ask before run_code, so the instance says
-        // whether the script may run: at once, unless the agent's permission
-        // mode is `ask`, when the person sees the script and says yes first.
-        let allowed = link.send("/api/mcp/allow", Obj.new().s("server", String("loom")).s("tool", String("run_code")).b("script", true).j("arguments", Obj.new().s("code", script.copy()).done()).done())
-        if is_error(allowed.copy()) { return failed(codemode.error_of(allowed)) }
+        // No one is asked about the script as a whole: each of its calls is put
+        // to the agent's permission mode and the person's rules as it's made, so
+        // a script of calls that only read, or that are allowed, runs at once.
         let deno = match self.deno_path(link) {
             ok(d) => d,
             err(e) => return failed("Scripts can't run here: Deno couldn't be fetched ({e}). Use the tools some other way."),
@@ -1002,7 +996,9 @@ impl Code {
         let wrong = codemode.check_args(t.copy(), args.copy())
         if wrong.len() > 0 { fail "{wrong}" }
         if t.server == "loom" {
-            let result = link.call(t.name.copy(), args)
+            // Marked as a script's, which the agent program never asked about,
+            // so the instance asks where the agent's mode would have.
+            let result = link.send("/api/mcp/call", Obj.new().s("name", t.name.copy()).j("arguments", args).b("script", true).done())
             if is_error(result.copy()) { fail "{codemode.error_of(result)}" }
             return codemode.value_of(result)
         }
