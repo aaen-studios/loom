@@ -7,6 +7,7 @@ loom looks simple and near-monochrome, like a plain chat app. The only colour co
 - [`logo/`](logo/) holds the mark (the knot), the wordmark and the app icons. They aren't under the MIT license ([TRADEMARKS.md](../TRADEMARKS.md)).
 - [`twemoji/`](twemoji/README.md) holds Twemoji's pictures, which the apps draw built-in emoji with, under their CC-BY 4.0 licence.
 - [`sounds/`](sounds/README.md) holds loom's sounds, one WAV for each cue, and the Calx that makes them.
+- [`readme/`](readme/) holds the README's picture of the app, in light and dark: screenshots of loom.rip's live copy of the app (`site/src/components/AppDemo.astro`) on the band it sits on there, showing Juniper's chart. Like `logo/`, they aren't under the MIT license ([NOTICE](../NOTICE)).
 - [`explorations/`](explorations/) holds the settled screens and the thread engine:
   - `round-4.html`: chat in dark and light, the thread board, the header menus, building an agent, settings, and the first start.
   - `threads-playground.html`: every thread state, the pluck, the one-time snap when an agent finishes, the handoff between agents, and a streaming reply.
