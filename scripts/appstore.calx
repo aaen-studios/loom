@@ -895,7 +895,7 @@ fn plain_notes(md: String) -> String {
             thanks = line == "## Thanks"
             if thanks { continue }
             if out.len() > 0 and out[out.len() - 1].len() > 0 { out.push(String()) }
-            out.push(line[3..line.len()])
+            out.push(store_text_of(line[3..line.len()]))
             continue
         }
         if thanks { continue }
@@ -906,14 +906,40 @@ fn plain_notes(md: String) -> String {
             continue
         }
         let indent = line.len() - line.trim_start().len()
-        var text = unmark(t.copy())
+        var text = store_text_of(unmark(t.copy()))
         if t.starts_with("- ") {
-            text = "{if indent >= 2 { "    – " } else { "• " }}{unmark(t[2..t.len()])}"
+            text = "{if indent >= 2 { "    – " } else { "• " }}{store_text_of(unmark(t[2..t.len()]))}"
         }
         out.push(text)
     }
     while out.len() > 0 and out[out.len() - 1].len() == 0 { _ = out.pop() }
     return out.join("\n")
+}
+
+/// Whether App Store Connect refuses the code point `c` in What to Test and What's New:
+/// emoji and the symbols drawn as them, with the selector and joiner that build them.
+/// It refused the 0.7.4 notes' 👍 ❤️ ❓ ❌ with a 409, "contains invalid characters".
+fn refused_by_the_store(c: u32) -> bool {
+    return c > 0xFFFF or (c >= 0x2300 and c <= 0x23FF) or (c >= 0x2600 and c <= 0x27BF) or (c >= 0x2B00 and c <= 0x2BFF) or (c >= 0xFE00 and c <= 0xFE0F) or c == 0x200D
+}
+
+/// A line of the notes without what App Store Connect refuses, and without the space,
+/// commas and brackets those leave behind: "Quick reactions (👍 ❤️), Reply" is "Quick
+/// reactions, Reply".
+fn store_text_of(line: String) -> String {
+    var s = String()
+    for r in line.runes() {
+        if not refused_by_the_store(u32(r)) { s.push(r) }
+    }
+    if s.len() == line.len() { return s }
+    loop {
+        let before = s.copy()
+        s = s.replace("()", "").replace("( )", "").replace("  ", " ").replace(" ,", ",").replace(" .", ".").replace(",,", ",").replace(", .", ".")
+        if s == before { break }
+    }
+    s = s.trim()
+    while s.starts_with(",") or s.starts_with(".") { s = s[1..s.len()].trim() }
+    return s
 }
 
 /// Markdown's marks taken out of a line: bold, italics, code, and links kept as their
@@ -1418,6 +1444,20 @@ fn what_to_test_is_the_releases_notes() {
     }
     match release_text(String(), String("A fix")) {
         ok(t) => assert(t == "A fix"),
+        err(e) => panic("{e}"),
+    }
+}
+
+@test
+fn the_notes_lose_what_the_store_refuses() {
+    let md = "loom 9.9.9\n\nReactions 🎉.\n\n## Reactions\n\n- **One bar.** Quick reactions (👍 ❤️ 😂), the picker and Reply.\n  - A reaction that says something's wrong (👎 ❓ ❌ 😕 🤔) starts a turn.\n- **Plain.** Words – and • stay, as do é and ø.\n"
+    let t = plain_notes(String(md))
+    assert(t == "Reactions.\n\nReactions\n\n• One bar. Quick reactions, the picker and Reply.\n    – A reaction that says something's wrong starts a turn.\n• Plain. Words – and • stay, as do é and ø.", t)
+    for r in t.runes() { assert(not refused_by_the_store(u32(r))) }
+    match release_text(String("0.7.4"), String()) {
+        ok(n) => {
+            for r in n.runes() { assert(not refused_by_the_store(u32(r)), n) }
+        },
         err(e) => panic("{e}"),
     }
 }
