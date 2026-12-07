@@ -27,13 +27,22 @@ const LAPTOP_PATHS =
 	'<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path>';
 const MOVE_PATHS = '<path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>';
 
-// The hero: what loom is in one line, with the plans its agents run on, each with its mark from the
-// ACP Registry, then a line under it and the downloads, over the live copy of the app.
-const [claudeBrain, codexBrain] = await brains(['claude-acp', 'codex-acp']);
-const PLANS = [
-	{ name: 'Claude', icon: claudeBrain?.icon },
-	{ name: 'ChatGPT', icon: codexBrain?.icon },
-];
+// The hero: what loom is, then the AI plans its agents run on, one after another, each the name the
+// plan goes by with its agent program's mark from the ACP Registry; then a line under it and the
+// downloads, over the live copy of the app.
+const PLAN_NAMES: Record<string, string> = {
+	'claude-acp': 'Claude',
+	'codex-acp': 'ChatGPT',
+	'grok-build': 'xAI',
+	'github-copilot-cli': 'Copilot',
+	kiro: 'Kiro',
+	'kimi-code': 'Kimi',
+	'glm-acp-agent': 'GLM',
+};
+const PLANS = (await brains(Object.keys(PLAN_NAMES))).map((b) => ({ name: PLAN_NAMES[b.id], icon: b.icon }));
+const plansSaid = `${PLANS.slice(0, -1)
+	.map((p) => p.name)
+	.join(', ')} or ${PLANS.at(-1)?.name}`;
 // The brains under the demo, and on the band further down, from the ACP Registry.
 const works = await brains(['claude-acp', 'codex-acp', 'opencode', 'goose', 'github-copilot-cli', 'grok-build']);
 const ribbon = await brains(['claude-acp', 'codex-acp', 'opencode', 'goose', 'github-copilot-cli', 'grok-build', 'amp-acp', 'cline', 'junie', 'qwen-code', 'kiro', 'mistral-vibe', 'factory-droid']);
@@ -346,13 +355,15 @@ const faq = {
 	<section class="hero">
 		<div class="wrap hero-text">
 			<h1>
-				A Grok Bot replacement, on your{' '}<br />
-				{PLANS.map((p, i) => (
-					<>
-						{i > 0 && ' or '}
-						<span class="plan">{p.icon && <span class="plan-mark" style={`--icon: url(${p.icon})`} />}{p.name}</span>
-					</>
-				))} plan.
+				<span class="visually-hidden">A Grok Bot replacement, on your {plansSaid} plan.</span>
+				<span class="line" aria-hidden="true">A Grok Bot replacement</span>
+				<span class="line" aria-hidden="true">
+					on your <span class="plans" data-plans>{
+						PLANS.map((p, i) => (
+							<span class:list={['plan', { on: i === 0 }]}>{p.icon && <span class="plan-mark" style={`--icon: url(${p.icon})`} />}{p.name}</span>
+						))
+					}</span> plan.
+				</span>
 			</h1>
 			<p class="lede">Free and open source, on your computer or your server.</p>
 			<Get second="server" compact />
@@ -1275,22 +1286,59 @@ const faq = {
 </Base>
 
 <style>
-	/* The hero: what loom is, large and centred, with the plans' marks in it, a line under it and
-	   the downloads. */
+	/* The hero: what loom is, large and centred, on two lines, the second going through the plans
+	   one after another with their marks, then a line under it and the downloads. */
 	.hero {
-		padding: 76px 0 56px;
+		padding: 176px 0 184px;
 		text-align: center;
 	}
 	.hero h1 {
 		margin: 0;
-		/* The first line, the longer one, fills the column at most. */
-		font-size: clamp(36px, calc((100vw - 2 * var(--gutter)) / 14.6), 76px);
-		line-height: 1.04;
+		/* Each line, at its longest, fills the column at most. */
+		font-size: clamp(28px, calc((100vw - 2 * var(--gutter)) / 12), 86px);
+		line-height: 1.05;
 		letter-spacing: -0.05em;
-		text-wrap: balance;
+	}
+	.line {
+		display: block;
+		white-space: nowrap;
+	}
+	/* The plans: the one showing goes up and out, the line takes the next one's width, and the next
+	   comes up into its place, one after the other so a name never runs into "plan.". Without the
+	   script, or with reduced motion, the first stays. */
+	.plans {
+		position: relative;
+		display: inline-block;
+		text-align: left;
+		transition: width 0.4s cubic-bezier(0.2, 0.7, 0.3, 1) 0.2s;
 	}
 	.plan {
+		display: inline-block;
 		white-space: nowrap;
+	}
+	.plans:not(.cycling) .plan:not(.on) {
+		display: none;
+	}
+	.cycling .plan {
+		position: absolute;
+		left: 0;
+		top: 0;
+		opacity: 0;
+		transform: translateY(0.35em);
+	}
+	.cycling .plan.on {
+		position: relative;
+		opacity: 1;
+		transform: none;
+		transition:
+			opacity 0.35s ease 0.5s,
+			transform 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) 0.5s;
+	}
+	.cycling .plan.off {
+		transform: translateY(-0.35em);
+		transition:
+			opacity 0.25s ease,
+			transform 0.3s ease-in;
 	}
 	/* A plan's mark, from the ACP Registry, in the heading's ink. */
 	.plan-mark {
@@ -3603,11 +3651,7 @@ const faq = {
 	}
 	@media (max-width: 640px) {
 		.hero {
-			padding: 44px 0 40px;
-		}
-		/* On a phone the heading wraps where it fits. */
-		.hero h1 br {
-			display: none;
+			padding: 104px 0 104px;
 		}
 		.lede {
 			margin-top: 18px;
@@ -4280,6 +4324,32 @@ const faq = {
 
 <script>
 	import { startStrands } from '../scripts/strands';
+
+	// The hero's plans, one after another: the last goes up and out, the line takes the next one's
+	// width, in em so it keeps up with the heading's size, and the next comes up into it. Each stays
+	// a couple of seconds, and none moves with reduced motion or while the page is hidden.
+	const plans = document.querySelector<HTMLElement>('[data-plans]');
+	const items = [...(plans?.querySelectorAll<HTMLElement>('.plan') ?? [])];
+	if (plans && items.length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		let at = 0;
+		const fit = (el: HTMLElement) => {
+			plans.style.width = `${el.offsetWidth / parseFloat(getComputedStyle(plans).fontSize)}em`;
+		};
+		document.fonts.ready.then(() => {
+			fit(items[0]);
+			plans.classList.add('cycling');
+			setInterval(() => {
+				if (document.hidden) return;
+				const from = items[at];
+				at = (at + 1) % items.length;
+				const to = items[at];
+				from.classList.replace('on', 'off');
+				to.classList.add('on');
+				fit(to);
+				setTimeout(() => from.classList.remove('off'), 600);
+			}, 2200);
+		});
+	}
 
 	// The dark bands' threads: behind the demo, and along the last band's foot.
 	const [demoStrands, endStrands] = document.querySelectorAll<HTMLCanvasElement>('canvas.strands');
