@@ -145,6 +145,13 @@ pub fn tracks_hover(d: Stateful<Div>, key: SharedString) -> Stateful<Div> {
     })
 }
 
+/// Keeps the thing under `key` as if the pointer were on it, or lets it go, for `hovered`:
+/// what stays shown while something opened from it is, as a message's bar under its
+/// More menu.
+pub fn hold(key: SharedString, on: bool) {
+    set_hovered(key, on);
+}
+
 fn set_hovered(key: SharedString, on: bool) {
     // A thing in a view drawn from its cache, as a chat's row is, is built again for the
     // change, so what it does with the pointer on it starts at once.

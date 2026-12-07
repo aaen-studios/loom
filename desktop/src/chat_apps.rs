@@ -1289,11 +1289,7 @@ impl Loom {
             .p(px(space::XS))
             .flex()
             .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.model.chat.menu = None;
                 cx.notify();
@@ -1308,9 +1304,11 @@ impl Loom {
                     .aria_label(name.clone())
                     .flex()
                     .items_center()
-                    .gap(px(space::M))
-                    .px(px(space::M))
-                    .py(px(space::S))
+                    .flex_none()
+                    .h(px(MENU_ROW))
+                    .gap(px(space::S + 1.0))
+                    .pl(px(space::S + 1.0))
+                    .pr(px(space::S - 1.0))
                     .rounded(px(radius::ROW))
                     .cursor_pointer()
                     .text_size(px(size::SMALL))

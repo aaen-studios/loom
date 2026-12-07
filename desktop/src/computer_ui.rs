@@ -783,11 +783,7 @@ impl Loom {
                 .p(px(space::XS))
                 .flex()
                 .flex_col()
-                .bg(p.raised)
-                .border_1()
-                .border_color(p.line_strong)
-                .rounded(px(radius::CARD))
-                .shadow_lg()
+                .menu_look(p)
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.cv.menu = false;
