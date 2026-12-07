@@ -2598,11 +2598,11 @@ mod tests {
         for (x, y) in [(51, 1), (51, 23), (40, 12), (62, 12)] {
             assert_eq!(after.get_pixel(x, y).0[3], 0, "{x},{y}");
         }
-        // The mark's baseline, far from it, is as it was.
+        // The mark's bottom line, far from it, is as it was.
         for x in 8..30 {
-            assert_eq!(after.get_pixel(x, 49), before.get_pixel(x, 49), "{x}");
+            assert_eq!(after.get_pixel(x, 52), before.get_pixel(x, 52), "{x}");
         }
-        assert!(before.get_pixel(15, 49).0[3] > 200);
+        assert!(before.get_pixel(15, 52).0[3] > 200);
     }
 
     // Needs a screen, so CI leaves it out: `cargo test -- --ignored` runs it.

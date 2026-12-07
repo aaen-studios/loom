@@ -6,7 +6,7 @@
 // finishes by itself. With reduced motion it's simply woven.
 
 /** The knot as the logo draws it (src/components/Knot.astro), in its 32 by 32 box. */
-const KNOT = 'M3 24.5 H12 C 19 24.5, 22 18.5, 22 14 C 22 9.5, 19 7, 16 7 C 13 7, 10 9.5, 10 14 C 10 19, 13.5 24.5, 20 24.5 H29';
+const KNOT = 'M5.8 26.25 H11.2 C 19.6 26.25, 23.2 19.05, 23.2 13.65 C 23.2 8.25, 19.6 5.25, 16 5.25 C 12.4 5.25, 8.8 8.25, 8.8 13.65 C 8.8 19.65, 13 26.25, 20.8 26.25 H26.2';
 const WORD = 'loom';
 
 type Cell = 0 | 1 | 2;
@@ -67,7 +67,12 @@ export function startCloth(canvas: HTMLCanvasElement) {
 		g.save();
 		g.translate(x0, 0);
 		g.scale(kw / 32, rows / 32);
-		g.lineWidth = 3.2;
+		// Beside the word the knot is drawn at 1/1.2 of its box, about its middle, its loop on
+		// the l's height (design/logo/README.md).
+		g.translate(16, 15.75);
+		g.scale(1 / 1.2, 1 / 1.2);
+		g.translate(-16, -15.75);
+		g.lineWidth = 3.84;
 		g.lineCap = 'round';
 		g.strokeStyle = '#f00';
 		g.stroke(new Path2D(KNOT));
