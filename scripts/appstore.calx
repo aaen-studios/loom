@@ -1170,11 +1170,21 @@ fn review_details(api: mut Api, app: String) ! Error {
         println("::warning::Beta App Review's notes give no demo server")
         return
     }
-    var req = http.request(String("GET"), server, List<Header>(), List<u8>(), 20000, 1 << 20)
+    let kind = server_kind(server.copy())
+    var req = http.request(String("GET"), server.copy(), List<Header>(), List<u8>(), 20000, 1 << 20)
     match req.wait() {
-        ok(r) => println("the demo server in Beta App Review's notes answers HTTP {r.status}"),
-        err(_) => println("::warning::the demo server in Beta App Review's notes doesn't answer"),
+        ok(r) => println("the demo server in Beta App Review's notes ({kind}) answers HTTP {r.status}"),
+        err(e) => println("::warning::the demo server in Beta App Review's notes ({kind}) doesn't answer from the internet: {"{e}".replace(server, "<server>")}"),
     }
+}
+
+/// What kind of address the demo server has, without saying it: Apple's reviewers reach
+/// only one on the internet.
+fn server_kind(server: String) -> String {
+    let scheme = if server.starts_with("https://") { "https" } else if server.starts_with("http://") { "http" } else { "no http:// or https://" }
+    let host = server.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].copy()
+    let where = if host.ends_with(".ts.net") { "a tailnet name, which only the tailnet reaches" } else if host.starts_with("100.") or host.starts_with("10.") or host.starts_with("192.168.") or host == "localhost" or host.starts_with("127.") { "a private address" } else { "a public name" }
+    return "{scheme}, {where}"
 }
 
 /// The words of `a` after the command that aren't flags or a flag's value.
@@ -1406,4 +1416,11 @@ fn what_to_test_is_the_releases_notes() {
         ok(t) => assert(t == "A fix"),
         err(e) => panic("{e}"),
     }
+}
+
+@test
+fn the_demo_servers_kind_is_said_without_its_address() {
+    assert(server_kind(String("https://loom.tail1234.ts.net/")) == "https, a tailnet name, which only the tailnet reaches")
+    assert(server_kind(String("http://100.64.1.2:8790")) == "http, a private address")
+    assert(server_kind(String("https://demo.example.com")) == "https, a public name")
 }
