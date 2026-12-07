@@ -1,0 +1,103 @@
+module tests.protocol.agent_folder
+
+// An agent's files (docs/chat.md, "An agent's files"): agent.folder lists one
+// folder of the agent's own or the shared one, folders first and hidden ones
+// left out, each entry's path as agent.file and agent.folder take it; and it
+// refuses a folder anywhere else, by `..` or by a link.
+//
+//     calx tests/protocol/agent_folder.calx
+import std.fs
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, check}
+
+fn listed(app: mut Session, id: str, agent: String, path: String) -> Json ! Error {
+    return try app.cmd(id, "agent.folder", Obj.new().s("agent", agent).s("path", path).done())
+}
+
+// The names of a listing's entries, in its order.
+fn names(r: Json) -> String {
+    var out = List<String>()
+    if let Json.Array(entries) = at(at(r, "value"), "entries") {
+        for e in entries {
+            out.push(str_at(e, "name") ?? String())
+        }
+    }
+    return out.join(",")
+}
+
+fn refused(r: Json) -> bool {
+    return str_at(at(r, "error"), "code") == some(String("not_found"))
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("You are a test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+
+    // --- Its own folder ---
+    let folder = "{i.data}/agents/{agent}"
+    try fs.make_dir_all("{folder}/notes/old")
+    try fs.make_dir_all("{folder}/.cache")
+    try fs.write_text("{folder}/notes/hours.md", String("# Hours\n"))
+    try fs.write_text("{folder}/Zebra.txt", String("z"))
+    try fs.write_text("{folder}/apple.csv", String("a,b\n"))
+    try fs.write_text("{folder}/.secret", String("no"))
+    let top = try listed(mut app, "q_2", agent.copy(), String())
+    let v = at(top.copy(), "value")
+    try check(str_at(v.copy(), "where") == some(String("own")) and str_at(v.copy(), "path") == some(String()), "agent.folder with no path is the top of the agent's folder")
+    try check(names(top.copy()).starts_with("notes,apple.csv,Zebra.txt"), "folders first, then files by name in any case")
+    try check(not names(top.copy()).contains(".cache") and not names(top.copy()).contains(".secret"), "and hidden ones left out")
+    let all = "{v}"
+    try check(all.contains(#""name":"apple.csv","kind":"file","path":"apple.csv","size":4"#), "a file has its path in the folder and its size")
+    try check(all.contains(#""mime":"text/csv""#), "and its type by its name")
+    try check(all.contains(#""name":"notes","kind":"folder","path":"notes""#), "a folder has its path")
+    let shared = str_at(v, "shared") ?? String()
+    try check(shared.len() > 0, "and the shared folder's path comes with it")
+
+    let notes = try listed(mut app, "q_3", agent.copy(), String("notes"))
+    try check(names(notes.copy()) == "old,hours.md", "a folder inside it lists by its path")
+    try check("{at(notes, "value")}".contains(#""path":"notes/hours.md""#), "with paths from the agent's folder")
+    let opened = try app.cmd("q_4", "agent.file", Obj.new().s("agent", agent.copy()).s("path", String("notes/hours.md")).done())
+    try check(str_at(at(at(opened, "value"), "file"), "name") == some(String("hours.md")), "agent.file opens a file by the path agent.folder gave")
+
+    // --- The shared folder ---
+    try fs.make_dir_all("{shared}/reports")
+    try fs.write_text("{shared}/reports/q3.md", String("Q3\n"))
+    let in_shared = try listed(mut app, "q_5", agent.copy(), shared.copy())
+    let sv = at(in_shared.copy(), "value")
+    try check(str_at(sv.copy(), "where") == some(String("shared")), "the shared folder lists by its whole path")
+    try check(names(in_shared) == "reports", "with what's in it")
+    let reports = try listed(mut app, "q_6", agent.copy(), "{shared}/reports")
+    try check("{at(reports, "value")}".contains("\"path\":\"{shared}/reports/q3.md\""), "its entries' paths are whole, as agent.file takes them")
+    let q3 = try app.cmd("q_7", "agent.file", Obj.new().s("agent", agent.copy()).s("path", "{shared}/reports/q3.md").done())
+    try check(str_at(at(at(q3, "value"), "file"), "name") == some(String("q3.md")), "and agent.file opens one")
+
+    // --- Anywhere else ---
+    try fs.make_dir_all("{i.data}/elsewhere")
+    try check(refused(try listed(mut app, "q_8", agent.copy(), String("../.."))), "a folder out of it by .. is refused")
+    try check(refused(try listed(mut app, "q_9", agent.copy(), "{i.data}/elsewhere")), "and one anywhere else by its whole path")
+    try check(refused(try listed(mut app, "q_10", agent.copy(), String("Zebra.txt"))), "and a file isn't a folder")
+    if let ok = fs.make_link("{i.data}/elsewhere", "{folder}/away") {
+        try check(refused(try listed(mut app, "q_11", agent.copy(), String("away"))), "and a link out of it is refused")
+    }
+    let nobody = try listed(mut app, "q_12", String("a_nobody"), String())
+    try check(refused(nobody), "an agent that isn't the person's has no folder to list")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nagent folder: all good")
+}

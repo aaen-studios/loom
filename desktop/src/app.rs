@@ -71,6 +71,8 @@ mod computer_ui;
 mod counts_ui;
 #[path = "draft_view.rs"]
 mod draft_view;
+#[path = "files_ui.rs"]
+mod files_ui;
 #[path = "form_drafts.rs"]
 mod form_drafts;
 #[path = "list_page.rs"]
@@ -412,6 +414,8 @@ enum Screen {
     /// Skills, with what agents propose at the top of its list.
     Skills,
     Memory,
+    /// An agent's files: its folder, the shared one and what was sent in its chats.
+    Files,
     /// About you, with the notes agents propose, and Import.
     Profile,
     /// Agent defaults, with the rules every agent follows.
@@ -4544,6 +4548,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::EditAgent => (Ico::Pencil, format!("Edit {name}")),
             Screen::Activity => (Ico::Activity, format!("What {name} did")),
             Screen::Memory => (Ico::Brain, format!("What {name} remembers")),
+            Screen::Files => (Ico::Folder, format!("{name}'s files")),
             Screen::Room => (
                 Ico::Users,
                 self.model
@@ -4569,6 +4574,7 @@ ACTA_KEY=secret:ACTA_KEY",
             Screen::EditAgent => self.edit_agent(cx),
             Screen::Activity => self.activity_page(cx),
             Screen::Memory => self.memory_page(cx),
+            Screen::Files => self.files_panel(cx),
             Screen::Room => self.room_panel(window, cx),
             Screen::Tables => self.tables_panel(cx),
             Screen::T3Start => self.t3_start_panel(cx),
@@ -16687,8 +16693,10 @@ ACTA_KEY=secret:ACTA_KEY",
             summary.as_ref().map_or(String::from("…"), |s| {
                 format!("{} · {}", s.files, model::size_of(s.bytes.max(0) as u64))
             }),
-            false,
-            |_, _, _| {},
+            // Its files, the shared folder and what its chats sent, beside the chat
+            // (docs/chat.md, "An agent's files"), where the server has them.
+            self.model.has_command(model::agent_files::COMMAND),
+            cx.listener(|this, _, _, cx| this.open_files(cx)),
         );
         // The folders outside its own it was let attach from on an access card, each
         // with Remove (LOO-804).

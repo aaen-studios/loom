@@ -3928,9 +3928,22 @@ impl Store {
     // its `file`: as its file block has it, with `at` and `conversation`. The
     // newest RECENT_LOOKED messages are looked through, in chats not deleted.
     pub fn recent_files(self, user: String, most: usize) -> List<Json> ! Error {
+        return try self.recent_files_of(user, String(), most)
+    }
+
+    // As recent_files, in `agent`'s own chats alone when it's named: its chat, its
+    // threads and its workers', for its Files (docs/chat.md, "An agent's files").
+    pub fn recent_files_of(self, user: String, agent: String, most: usize) -> List<Json> ! Error {
         var out = List<Json>()
         var seen = List<String>()
-        let rows = try self.db.query(String("SELECT b.value, m.conversation, m.at FROM (SELECT rowid AS r, json, conversation, at FROM messages WHERE user = ? AND conversation NOT IN (SELECT id FROM conversations WHERE user = ? AND deleted = 1) ORDER BY at DESC, rowid DESC LIMIT ?) m, json_each(m.json, '$.blocks') b WHERE json_extract(b.value, '$.kind') = 'file' ORDER BY m.at DESC, m.r DESC, b.key"), [t(user.copy()), t(user), Value.Int(RECENT_LOOKED)])
+        let only = if agent.len() > 0 { String(" AND conversation IN (SELECT id FROM conversations WHERE user = ? AND agent = ?)") } else { String() }
+        var args = [t(user.copy()), t(user.copy())].to_list()
+        if agent.len() > 0 {
+            args.push(t(user.copy()))
+            args.push(t(agent))
+        }
+        args.push(Value.Int(RECENT_LOOKED))
+        let rows = try self.db.query("SELECT b.value, m.conversation, m.at FROM (SELECT rowid AS r, json, conversation, at FROM messages WHERE user = ? AND conversation NOT IN (SELECT id FROM conversations WHERE user = ? AND deleted = 1){only} ORDER BY at DESC, rowid DESC LIMIT ?) m, json_each(m.json, '$.blocks') b WHERE json_extract(b.value, '$.kind') = 'file' ORDER BY m.at DESC, m.r DESC, b.key", args)
         for r in rows {
             if out.len() >= most { break }
             let block = try parse(text(r[0].copy()))
@@ -5138,6 +5151,10 @@ fn recent_files_are_the_newest_sent_each_once() {
     assert(str_at(found[1].copy(), "name") == some(String("hours.md")) and int_at(found[1].copy(), "at") == some(300))
     assert(str_at(found[2].copy(), "name") == some(String("old.md")))
     assert(s.recent_files(a.id.copy(), 1)!.len() == 1)
+    // One agent's, from its own chats alone.
+    let mine = s.recent_files_of(a.id.copy(), String("a_1"), 10)!
+    assert(mine.len() == 2 and str_at(mine[0].copy(), "conversation") == some(id1.copy()))
+    assert(s.recent_files_of(a.id.copy(), String("a_3"), 10)!.len() == 0)
     // A deleted chat's files don't show.
     s.delete_conversation(a.id.copy(), id2)!
     let left = s.recent_files(a.id.copy(), 10)!

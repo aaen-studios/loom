@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 pub mod access_card;
 pub mod acta;
+pub mod agent_files;
 pub mod attached;
 pub mod bug_card;
 pub mod chat;
@@ -8148,6 +8149,8 @@ pub struct Model {
     /// Usage counts: what the owner said, the last report and the next, and whether
     /// What's sent is open (model/counts.rs).
     pub counts: counts::Counts,
+    /// An agent's files, as the tree beside the chat shows them (model/agent_files.rs).
+    pub agent_files: agent_files::AgentFiles,
     /// Commands this server answered `unknown_command` for: an older server, whose
     /// optional pages leave out what needs them (model/older.rs).
     pub lacking: HashSet<String>,
@@ -10408,6 +10411,9 @@ impl Model {
     fn result(&mut self, f: &Value) {
         let id = s(f, "id");
         if self.whatsnew_result(&id, f) {
+            return;
+        }
+        if self.agent_files_result(&id, f) {
             return;
         }
         if self.counts_result(&id, f) {

@@ -12,6 +12,12 @@
 - **Photos from the iPhone** go up as JPEG, since the models agents use don't take HEIC. A picture pasted in the composer, with Paste or from the keyboard's suggestion of the newest screenshot or photo, is attached the same way.
 - **Space.** Files count toward each person's storage, which the owner can limit.
 
+## An agent's files
+
+- **Beside the chat.** Files in an agent's settings opens its files in the panel beside the chat, as one tree: its folder, the shared folder (for an agent that isn't secluded) and the files sent and received in its chats. Each section and folder opens in place, listed as it opens (`agent.folder`, and `files.recent` with `agent` for the chats'). Hidden files and folders are left out, and a folder shows its first 2,000 things.
+- **A file** opens with a click: a picture in the viewer, anything else in its own program. On hover, Attach puts it on the next message and Save saves it where the person picks. Each is kept as the person's first (`agent.file`), as a file a reply names is.
+- **Only those two folders.** Nothing outside the agent's folder and the shared one lists or opens, by `..` or by a link, and a link to another computer is never looked at.
+
 ## Links and sources
 
 - **Sources under the reply.** An agent that looked things up ends its reply with a Sources list of links. The instance takes the list out of the reply's words and keeps it with the message, and the apps show it as a tab on the bubble's bottom-left corner, hanging a little below it: the first three sites' icons and "5 sources", or the site itself when there's one. The tab is the bubble's colour, a shade lighter, with a faint edge and 8px corners; open, it's a shade darker than the bubble. A click opens the list under it, one row each: the site's icon, the title, and the site on the right, cut short when there's no room. A row opens the page in the browser; Esc, a click outside or the tab again closes it. On the iPhone a tap opens a sheet.
