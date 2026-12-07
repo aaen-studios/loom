@@ -5,8 +5,9 @@ module tests.protocol.confined
 // macOS and Landlock on Linux. It reads and writes only its own folder, runs the
 // system's programs and git, reaches the internet, and reaches loom's tools
 // through a gate on a local socket. It can't list or read the person's home, the
-// instance's data, or anything else outside its folder. Made normal again, it
-// runs as before, and its confinement goes.
+// instance's data, or anything else outside its folder. On Windows its shell is Git
+// Bash, kept in the same way, with Git for Windows 2.98 or later, and PowerShell
+// before (LOO-467). Made normal again, it runs as before, and its confinement goes.
 //
 // It needs a system that can confine a program, and says when it skipped.
 //
@@ -31,6 +32,23 @@ fn say(app: mut Session, conversation: String, cid: str, text: String) -> String
 // A path as the checks compare it, with forward slashes on Windows too.
 fn slashes(s: String) -> String {
     return s.replace(String("\\"), String("/"))
+}
+
+// Whether this computer's Git for Windows runs Git Bash in a confinement: 2.98 and
+// later do (git-for-windows/git#6576), as `git --version` says,
+// "git version 2.98.0.rc0.windows.1".
+fn git_runs_confined() -> bool {
+    let said = match Command.new(String("git")).arg(String("--version")).output() {
+        ok(o) => o.text(),
+        err(_) => return false,
+    }
+    let version = said.trim().split(" ")
+    if version.len() < 3 { return false }
+    let parts = version[2].split(".")
+    if parts.len() < 2 { return false }
+    let major = i64.parse(parts[0].copy()) ?? 0
+    let minor = i64.parse(parts[1].copy()) ?? 0
+    return major > 2 or (major == 2 and minor >= 98)
 }
 
 fn run(i: Instance, scratch: String) ! Error {
@@ -83,6 +101,23 @@ fn run(i: Instance, scratch: String) ! Error {
     let cloned = try say(mut app, chat.copy(), "m_3", "/run git clone --depth 1 https://github.com/octocat/Hello-World\n/ls {folder}/Hello-World")
     println("      cloning it said: {cloned}")
     try check(cloned.contains("README"), "it clones a repository from the internet into its folder")
+
+    // On Windows its shell is Git Bash where Git for Windows runs it confined, from 2.98,
+    // and PowerShell before that (LOO-467). Git Bash is kept in as the rest is.
+    if env.os() == "windows" {
+        let shell = try say(mut app, chat.copy(), "m_5", "/env CLAUDE_CODE_GIT_BASH_PATH\n/env CLAUDE_CODE_USE_POWERSHELL_TOOL")
+        println("      its shell: {shell}")
+        if git_runs_confined() {
+            // Each /env says NAME=VALUE with nothing after it.
+            try check(shell.contains("bash.exeCLAUDE_CODE_USE_POWERSHELL_TOOL=") and not shell.contains("POWERSHELL_TOOL=1"), "with Git for Windows 2.98 or later its shell is Git Bash")
+            let bashed = slashes(try say(mut app, chat.copy(), "m_6", "/bash echo hi | cat; git --version; echo kept > bash-notes.txt; cat bash-notes.txt\n/bash cat {outside}/secret.txt\n/bash ls {home}\n/bash ls {data}"))
+            println("      in Git Bash it said: {bashed}")
+            try check(bashed.contains(": ok hi\ngit version") and bashed.contains("kept"), "Git Bash runs confined: it forks, runs git and writes its folder")
+            try check(bashed.contains("bash cat {outside}/secret.txt: failed") and bashed.contains("bash ls {home}: failed") and bashed.contains("bash ls {data}: failed") and not bashed.contains("the person's"), "and can't read or list anything outside its folder")
+        } else {
+            try check(shell.contains("CLAUDE_CODE_GIT_BASH_PATH=CLAUDE_CODE_USE_POWERSHELL_TOOL=1"), "with Git for Windows before 2.98 its shell is PowerShell")
+        }
+    }
 
     // Made normal again, it runs as the person's other agents do.
     _ = try app.cmd("q_5", "agent.update", Obj.new().s("agent", id.copy()).b("private", false).done())
