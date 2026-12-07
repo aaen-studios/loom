@@ -1,6 +1,6 @@
 # Building the iPhone app
 
-Loom isn't on TestFlight or the App Store yet. Until it is, you build the app on a Mac and put it on your phone with your own Apple account.
+The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC), which is the easiest way to get it. This page is for building it yourself on a Mac and putting it on your phone with your own Apple account.
 
 ## What you need
 

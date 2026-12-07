@@ -1,6 +1,6 @@
 # Adding a device
 
-> Loom isn't on TestFlight or the App Store yet. To use it on your iPhone now, [build it yourself](iphone.md).
+> The iPhone app is in beta on [TestFlight](https://testflight.apple.com/join/WEZXwdPC). You can also [build it yourself](iphone.md).
 
 Add a phone or a computer from a device that's already signed in:
 
