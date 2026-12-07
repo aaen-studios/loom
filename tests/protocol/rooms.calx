@@ -13,6 +13,7 @@ module tests.protocol.rooms
 import std.json.{Json}
 import std.process.{exit}
 import std.sqlite.{Database, Value}
+import std.thread.{sleep}
 import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
 import tests.kit.{Instance, check}
@@ -119,6 +120,18 @@ fn count(i: Instance, sql: str, value: String) -> i64 ! Error {
     return match row[0].copy() {
         Value.Int(n) => n,
         _ => 0,
+    }
+}
+
+// The count once it's `want`, or what it is after 3 seconds: the instance saves a frame's
+// writes as the frame ends, which may be just after it answers.
+fn count_once(i: Instance, sql: str, value: String, want: i64) -> i64 ! Error {
+    var waited = 0
+    loop {
+        let n = try count(i.copy(), sql, value.copy())
+        if n == want or waited >= 30 { return n }
+        unsafe { sleep(100000000) }
+        waited += 1
     }
 }
 
@@ -230,7 +243,7 @@ fn run(i: Instance) ! Error {
     let (routed, _) = try say(mut app, money.copy(), "m_14", String("ROUTE:Ledger USAGE:900/1000 the router's session fills"))
     let pick = str_at(routed, "run") ?? String()
     try finished(mut app, pick.copy())
-    try check(try count(i, "SELECT COUNT(*) FROM usage WHERE run = ? AND total = 12", "route:{pick}") == 1, "the router's tokens for a pick are kept as route:RUN")
+    try check(try count_once(i.copy(), "SELECT COUNT(*) FROM usage WHERE run = ? AND total = 12", "route:{pick}", 1) == 1, "the router's tokens for a pick are kept as route:RUN")
     try check(try count(i, "SELECT COUNT(*) FROM contexts WHERE conversation = ?", String("route")) == 0 and try count(i, "SELECT COUNT(*) FROM conversations WHERE id = ?", String("route")) == 0, "and what its session says of its context isn't kept as a chat's")
     var router_told = false
     for f in app.frames {
@@ -335,7 +348,7 @@ fn run(i: Instance) ! Error {
 
     // --- Any group chat is deleted ---
     let gone = try app.cmd("q_12", "conversation.delete", Obj.new().s("conversation", all.copy()).done())
-    try check(at(gone, "error") == Json.Null and try count(i, "SELECT COUNT(*) FROM conversations WHERE id = ? AND deleted = 1", all) == 1, "a group chat with all of the person's agents is deleted as any other")
+    try check(at(gone, "error") == Json.Null and try count_once(i.copy(), "SELECT COUNT(*) FROM conversations WHERE id = ? AND deleted = 1", all, 1) == 1, "a group chat with all of the person's agents is deleted as any other")
     app.close()
 }
 
