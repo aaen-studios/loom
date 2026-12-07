@@ -1113,7 +1113,11 @@ A watch follows something outside loom for its person, an Acta board, one card o
 
 ## Chat apps
 
-A person connects loom to a chat app, Discord first, so they, and people they let in, ask their agents from there ([docs/integrations.md](../docs/integrations.md#chat-apps)). The instance holds the connection itself: the person's own Discord bot, whose token is their secret `DISCORD_BOT_TOKEN`, over Discord's Gateway and its HTTP API, reached outward only, so an instance in the desktop app needs no address of its own (`server/discord.calx`). What a connection and its places are, and what's said to Discord and to the agents, is `server/chats.calx`.
+A person connects loom to chat apps, Discord and Telegram, so they, and people they let in, ask their agents from there ([docs/integrations.md](../docs/integrations.md#chat-apps)). The instance holds each connection itself: the person's own Discord bot, whose token is their secret `DISCORD_BOT_TOKEN`, over Discord's Gateway and its HTTP API (`server/discord.calx`), and their own Telegram bot, whose token is `TELEGRAM_BOT_TOKEN`, over the Bot API's long polling (`server/telegram.calx`), each reached outward only, so an instance in the desktop app needs no address of its own. What a connection and its places are, and what's said to the apps and to the agents, is `server/chats.calx` and each app's client.
+
+- **Every app.** Each `chat.*` command takes `app`, `discord` or `telegram`, and is Discord's when it's left out. Its answer is `chat`, that app's connection, and `chats`, every app's in order (Discord's, then Telegram's), one with `state` `off` for an app that isn't connected. `chat.updated` has `chats` too, and `chat` is always Discord's in it, as apps before 0.7.5 read it.
+
+A Discord connection:
 
 ```json
 {
@@ -1137,19 +1141,36 @@ A person connects loom to a chat app, Discord first, so they, and people they le
   - `INSTANCE` is the first 16 hex characters of the SHA-256 of the instance's public key, the bytes of `welcome`'s `key`.
   - The page hands the apps `loom://chat/CONVERSATION?i=INSTANCE`.
 - **A job.** The person's own ask that starts with "start a job" or "start a task" (with "on this", "on it" or "for this", or not), and what the job is after it, if anything, is a task ([Tasks](#tasks)) instead of a message in their chat: the instance reads what was said before it on Discord (`GET /channels/C/messages`, the thread's, or the channel's before the ask, the last 50, only the person's, `people`'s and the agents' where `everyone` is `ignored`), and starts the task for the agent the ask names, the place's `loom`, or the one the router picks, as `task.start` would, `started_by` `person`. Its prompt is what the job is (or to take on what was said), and what was said goes beside it, marked as Discord's words. `Started a job: TITLE` is posted in the thread, and the task's steps and answer go there as an ask's do.
-- **An agent's own post**, with loom's `chat_post` tool (`channel`?, `text`): through the agent's webhook in a channel it's one of the `agents` of, in the channel and not a thread, pinging nobody, cut into more messages as an answer is. `channel` is `#name`, a name or an id, and may be left out when the agent is in one channel only; it's refused for a channel the agent isn't in (saying which it is in), with no connection, and in a run that's someone else's ask (`started_by` `chat`). It's in the activity log.
+- **An agent's own post**, with loom's `chat_post` tool (`channel`?, `text`): through the agent's webhook in a channel it's one of the `agents` of, in the channel and not a thread, or on Telegram as the bot under the agent's name in a group it's one of the `agents` of, pinging nobody, cut into more messages as an answer is. `channel` is `#name`, a name or an id, and may be left out when the agent is in one channel or group only, of every app; it's refused for a channel the agent isn't in (saying which it is in), with no connection, and in a run that's someone else's ask (`started_by` `chat`). It's in the activity log.
+
+A Telegram connection:
+
+```json
+{
+  "app": "telegram", "state": "connected", "error": "",
+  "bot": { "id": "777", "name": "loom", "username": "aaen_loom_bot", "reads": false },
+  "invite": "https://t.me/aaen_loom_bot?startgroup=true",
+  "you": { "id": "9001", "name": "Elliot" }, "code": { "code": "482177", "until": 1795187733000 },
+  "link": "https://t.me/aaen_loom_bot?start=link482177",
+  "groups": [ { "id": "-1001234", "name": "Minecraft crew", "kind": "supergroup", "forum": false } ],
+  "places": [ { "id": "-1001234", "guild": "", "name": "Minecraft crew", "kind": "group", "agents": ["a_2"], "loom": "", "people": [ { "id": "", "name": "ola_mc" } ], "everyone": "reads", "budget": 200000, "used": 0, "error": "" } ]
+}
+```
+
+- **On Telegram** a place is a group of `groups`, the ones the bot heard of (added to one, or a message in one), or `dm`, and is `kind` `group`, called by its title. `bot.reads` says whether the bot reads every message in its groups (privacy mode off, or an admin): without it, only commands and replies to its posts reach it, so mentions and `everyone` `reads` don't. `invite` adds the bot to a group, and `link`, while a `code` waits, opens the bot with the code as its start, which links the person. A person in `people` is their Telegram id, or their username with `id` `""`, who asks once they write with it.
+- **Who asks on Telegram.** Each agent of a place is a command in its group, from its name (`/minecraft`), set with `setMyCommands` for that group when the place is saved, with `/loom` first. A message in a linked group that starts with an agent's command, `/loom` or mentions the bot, or replies to one of an agent's posts (which goes on to that agent, in the same thread), from the person or one of `people`, is an ask. The bot posts for every agent, each post under the agent's name in bold, as a reply to the ask; a question's buttons are an inline keyboard, and anyone but the person who presses one gets a toast saying only they can answer. Someone else's ask goes in the agent's thread `asked_by` `telegram:GROUP:ASK`, where ASK is the message its replies started from, `from` `telegram:ID`. A job is told what the instance heard in the group, the last 30 messages, since bots can't read history.
 
 | Command | Arguments | Answers |
 |---|---|---|
-| `chat.get` | — | `chat`, as above |
-| `chat.connect` | `app` (`discord`), `token` | `chat`, connecting. The token is kept as the person's secret `DISCORD_BOT_TOKEN`. `bad_token` when Discord turns it away, and `failing` when the bot can't work until the person fixes something, such as its Message Content Intent being off. It answers once Discord has said, or after 20 seconds as it stands. Only from a device |
-| `chat.disconnect` | — | `chat`, off. The bot stops and its token is forgotten; the places stay, for connecting again |
-| `chat.link` | — | `chat`, with a new `code`, good for 10 minutes. The person sends it to the bot in a direct message (`link 482177`) |
-| `chat.unlink` | — | `chat`, with no `you` |
-| `chat.place` | `place`: `id`, and `agents`, `loom`, `people`, `everyone`, `budget`, each kept as it was if left out | `chat`. `bad_request` for a channel the bot doesn't see, an agent that isn't the person's, or a `loom` that isn't one of `agents` |
-| `chat.place.remove` | `id` | `chat` |
+| `chat.get` | `app`? | `chat` and `chats`, as above |
+| `chat.connect` | `app`?, `token` | `chat`, connecting. The token is kept as the person's secret, `DISCORD_BOT_TOKEN` or `TELEGRAM_BOT_TOKEN`. `bad_token` when the app turns it away, and `failing` when the bot can't work until the person fixes something, such as its Message Content Intent being off on Discord, or another program reading a Telegram bot's updates. It answers once the app has said, or after 20 seconds as it stands. Only from a device |
+| `chat.disconnect` | `app`? | `chat`, off. The bot stops and its token is forgotten; the places stay, for connecting again |
+| `chat.link` | `app`? | `chat`, with a new `code`, good for 10 minutes. The person sends it to the bot in a direct message (`link 482177`), or on Telegram opens `link` |
+| `chat.unlink` | `app`? | `chat`, with no `you` |
+| `chat.place` | `app`?, `place`: `id`, and `agents`, `loom`, `people`, `everyone`, `budget`, each kept as it was if left out | `chat`. `bad_request` for a channel the bot doesn't see or a group it isn't in, an agent that isn't the person's, or a `loom` that isn't one of `agents` |
+| `chat.place.remove` | `app`?, `id` | `chat` |
 
-`chat.updated` (`chat`, the whole of it) comes to the person's devices whenever any of it changes.
+`chat.updated` (`chat`, Discord's connection, and `chats`, every app's) comes to the person's devices whenever any of it changes.
 
 ## The event log
 

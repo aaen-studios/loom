@@ -91,7 +91,7 @@ On a server a brain lives in the data folder (`acp/`), not in loom's program or 
 | `status_since` | What happened on an Acta board, a card on one or a T3 thread since this chat last checked it, or since a time ([Watching outside events](routines.md#watching-outside-events)) |
 | `routine_post`, `routine_quiet`, `routine_failed`, `pause_routine` | While answering for a routine, whose turn the person doesn't see: post what's worth telling them into the chat, end the run with nothing to say, say it failed and why, or pause the routine ([Routines](routines.md#routines)) |
 | `notify` | Sends you a notification |
-| `chat_post` | Posts as the agent in a Discord channel it answers in, such as a routine's report ([Chat apps](integrations.md#chat-apps)) |
+| `chat_post` | Posts as the agent in a Discord channel or Telegram group it answers in, such as a routine's report ([Chat apps](integrations.md#chat-apps)) |
 | `say` | Says a short update aloud while it works, when you're talking with it in live mode, and nothing else ([Live mode](voice.md#live-mode)) |
 | `edit_instructions` | Changes the agent's own instructions |
 | `list_agents`, `create_agent`, `update_agent`, `list_acp_agents`, `search_messages` | Loom's commands. None of them changes a permission mode or deletes |

@@ -86,6 +86,7 @@ import server.t3find
 import server.chats
 import shared.open as opening
 import server.discord
+import server.telegram
 import server.acta_panels
 import server.links
 import server.outside
@@ -167,6 +168,7 @@ pub struct Config {
     pub composio: String    // for tests only: the address Composio's entry connects to (`--test-composio`), or ""
     pub outside: String    // for tests only: the fake every read of views' data from outside goes to (`--test-outside`), or ""
     pub discord: String    // for tests only: a fake Discord's HTTP API (`--test-discord`), or ""
+    pub telegram: String    // for tests only: a fake Telegram Bot API (`--test-telegram`), or ""
     pub counts: String    // for tests only: a fake of loom.rip that usage reports go to (`--test-counts`), or ""
     pub test_panic: String    // for tests only: a step titled with it panics while it's worded (`--test-panic`), or ""
 }
@@ -1721,34 +1723,53 @@ struct T3State {
 }
 
 // The people's chat apps while the instance runs (docs/integrations.md, "Chat apps"): each
-// person's bot (server/discord.calx), and the asks it's answering. What a
-// connection and its places are is server/chats.calx's, kept in the store.
+// person's bot in each app (server/discord.calx, server/telegram.calx), and the asks
+// they're answering. What a connection and its places are is server/chats.calx's and
+// each app's, kept in the store.
 struct ChatState {
     api: String    // Discord's HTTP API, or a test's fake
-    bots: Map<String, ChatBot>    // by person
-    back: Receiver<discord.Ev>    // what the bots say
-    back_to: Sender<discord.Ev>
+    tg_api: String    // Telegram's Bot API, or a test's fake
+    bots: Map<String, ChatBot>    // by app and person, "APP/USER"
+    back: Receiver<chats.Ev>    // what the bots say
+    back_to: Sender<chats.Ev>
     taps: Receiver<ChatTap>    // what `event` hears of the runs of people with a bot
     tap_to: Sender<ChatTap>
-    posts: LinkedMap<String, ChatPost>    // the runs answering on Discord, by run
+    posts: LinkedMap<String, ChatPost>    // the runs answering in a chat app, by run
     keys: Map<i64, ChatKey>    // what each order to a bot is for, by its key
     next_key: i64
-    questions: Map<String, ChatQuestion>    // approvals asked on Discord, by call
-    heard: Map<String, List<String>>    // "USER/CHANNEL" -> what was said there lately, newest last
+    questions: Map<String, ChatQuestion>    // approvals asked in a chat app, by call
+    tokens: Map<String, String>    // Telegram's approval buttons' tokens, to their call
+    heard: Map<String, List<String>>    // "USER/CHANNEL" (Telegram's "USER/telegram:CHAT") -> what was said there lately, newest last
     waiting: Map<String, ChatWait>    // a pick for whoever fits, by its key in `picks`
-    connecting: Map<String, (Waiter, i64)>    // a chat.connect waiting for Discord, by person, and since when
+    connecting: Map<String, (Waiter, i64)>    // a chat.connect waiting for its app, by "APP/USER", and since when
     making: Map<String, i64>    // roles asked for and not answered yet, "USER/GUILD/AGENT", and since when
-    key: List<u8>    // what a button's custom id is signed with
+    key: List<u8>    // what a Discord button's custom id is signed with
+}
+
+// A running bot, in its app.
+enum ChatClient {
+    Discord(discord.Bot)
+    Telegram(telegram.Bot)
+}
+
+impl ChatClient {
+    fn end(own self) {
+        match self {
+            ChatClient.Discord(b) => b.end(),
+            ChatClient.Telegram(b) => b.end(),
+        }
+    }
 }
 
 // A person's running bot, and what it has said of itself.
 struct ChatBot {
-    bot: discord.Bot
+    app: String
+    client: ChatClient
     state: String    // connecting, connected or failing
     error: String
-    code: String    // what kind of failing: bad_token, intents, closed or unreachable
-    guilds: LinkedMap<String, Json>    // the servers the bot is in: {id, name, channels: [{id, name}]}
-    parents: Map<String, String>    // a thread's channel
+    code: String    // what kind of failing: bad_token, intents, conflict, closed or unreachable
+    guilds: LinkedMap<String, Json>    // Discord's servers the bot is in: {id, name, channels: [{id, name}]}
+    parents: Map<String, String>    // a Discord thread's channel
 }
 
 // An ask, or the person's "start a job on this", on its way to an agent: while
@@ -1775,13 +1796,16 @@ enum ChatKey {
     Question(String)    // an approval's question, by its call
     Role(String, String, String, String, String)    // a role for an agent: the person, the server, the agent, its name and colour
     Job(ChatWait)    // what was said before the person's "start a job on this"
-    Post(String, String, String, String)    // an agent's post in a channel (chat_post): the place, the agent, its name and colour
+    Post(String, String, String, String)    // an agent's post in a Discord channel (chat_post): the place, the agent, its name and colour
+    Placed(String)    // an agent's post in a Telegram group (chat_post), whose failing shows on the place
+    Mapped(String, String)    // a Telegram post a reply to goes on to its agent: the meta key it's kept under, without the message, and "AGENT\nROOT"
     Member(String, String, String, String)    // someone added to a place by name, looked up in its server: the person, the place, the name and the server's name
     Nothing
 }
 
-// A run answering an ask from Discord.
+// A run answering an ask from a chat app.
 struct ChatPost {
+    app: String    // discord or telegram
     user: String
     agent: String
     name: String    // the agent's name, as it posts
@@ -1789,10 +1813,12 @@ struct ChatPost {
     picture: String    // its picture, a data: address
     place: String
     guild: String
-    channel: String    // where its webhook is: the place's channel, or for a direct message its channel
+    channel: String    // where it posts: on Discord where its webhook is, the place's channel, or for a direct message its channel; on Telegram the chat
     dm: bool
-    thread: String    // the thread its posts go in, once there is one
-    asked: String    // the message it answers on Discord
+    thread: String    // the Discord thread its posts go in, once there is one
+    topic: String    // the Telegram forum topic its posts go in, or ""
+    root: String    // on Telegram, the ask its thread of replies started from
+    asked: String    // the message it answers
     person: bool    // the person's own ask
     from_id: String
     from_name: String
@@ -1802,7 +1828,7 @@ struct ChatPost {
     chat: String    // for someone else's ask, the agent's chat, told of its answer at its next turn there
     where: String    // the place, as people say it: #mc-admins
     reply: String    // the reply's id in loom
-    working: String    // the message on Discord that says its step, then its answer
+    working: String    // the message in the app that says its step, then its answer
     posting: bool    // that message is on its way
     broken: bool    // it couldn't be posted: nothing more is
     step: String
@@ -1817,23 +1843,66 @@ struct ChatPost {
     open: String    // for a job, the address that opens its task in loom, under what it posts
 }
 
-// An approval asked on Discord.
+// An approval asked in a chat app.
 struct ChatQuestion {
+    app: String
     user: String
     run: String
     title: String
-    message: String    // its message on Discord, once it's posted
+    message: String    // its message in the app, once it's posted
+    token: String    // on Telegram, the token its buttons name
 }
 
-fn chat_state(api: String) -> ChatState {
-    let back = Receiver<discord.Ev>()
+fn chat_state(api: String, tg_api: String) -> ChatState {
+    let back = Receiver<chats.Ev>()
     let back_to = back.sender()
     let taps = Receiver<ChatTap>()
     let tap_to = taps.sender()
-    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), making: Map<String, i64>(), key: random_bytes(32) }
+    return ChatState { api: if api.len() > 0 { api.trim_suffix("/").copy() } else { String(chats.API) }, tg_api: if tg_api.len() > 0 { tg_api.trim_suffix("/").copy() } else { String(telegram.API) }, bots: Map<String, ChatBot>(), back: back, back_to: back_to, taps: taps, tap_to: tap_to, posts: LinkedMap<String, ChatPost>(), keys: Map<i64, ChatKey>(), next_key: 0, questions: Map<String, ChatQuestion>(), tokens: Map<String, String>(), heard: Map<String, List<String>>(), waiting: Map<String, ChatWait>(), connecting: Map<String, (Waiter, i64)>(), making: Map<String, i64>(), key: random_bytes(32) }
 }
 
-// How long a chat.connect waits for Discord before it's answered as it stands.
+// A bot's key in `bots` and `connecting`.
+fn chat_bot_key(user: String, app: String) -> String {
+    return "{app}/{user}"
+}
+
+// The app and the person of a bot's key.
+fn chat_bot_of(key: String) -> (String, String) {
+    if let k = key.find("/") { return (key[..k].copy(), key[k + 1..].copy()) }
+    return (String("discord"), key.copy())
+}
+
+// The secret `app`'s bot token is kept as.
+fn chat_secret(app: String) -> String {
+    if app == "telegram" { return String(telegram.TOKEN_SECRET) }
+    return String(chats.TOKEN_SECRET)
+}
+
+// The thread an ask's answers go in, by which the agent's thread for someone
+// else's asks there is found: on Discord the thread it was asked in, or the one
+// started from the ask, which has its id; on Telegram the chain of replies from
+// the ask, in its group. "" for a direct message.
+fn chat_thread_key(ask: chats.Ask) -> String {
+    if ask.place == "dm" and ask.thread.len() == 0 { return String() }
+    if ask.app == "telegram" { return "telegram:{ask.channel}:{chat_root(ask.copy())}" }
+    if ask.thread.len() > 0 { return ask.thread.copy() }
+    return ask.message.copy()
+}
+
+// On Telegram, the ask an ask's thread of replies started from: the one before
+// it that it replied in, or itself.
+fn chat_root(ask: chats.Ask) -> String {
+    if ask.thread.len() > 0 { return ask.thread.copy() }
+    return ask.message.copy()
+}
+
+// Where what was said before an ask is remembered.
+fn chat_heard_key(user: String, ask: chats.Ask) -> String {
+    if ask.app == "telegram" { return "{user}/telegram:{ask.channel}" }
+    return "{user}/{if ask.thread.len() > 0 { ask.thread.copy() } else { ask.channel.copy() }}"
+}
+
+// How long a chat.connect waits for its app before it's answered as it stands.
 const CHAT_CONNECT_MS: i64 = 20000
 
 // A post as `p`'s agent, in its thread (started from the ask, for a new post,
@@ -4458,7 +4527,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, hand_now: List<String>(), tell_stops: List<String>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, hand_now: List<String>(), tell_stops: List<String>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy(), config.telegram.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -9259,7 +9328,7 @@ impl Instance {
         // An ask names the ids its call is given, for the apps to show the names (LOO-514).
         let sent = if kind == "approval.needed" { merge(fields.copy(), Obj.new().j("names", i.ask_names(user.copy(), at(fields.copy(), "detail"))).done()) } else { fields.copy() }
         // A person's bot follows their runs, for what it posts on Discord (chat_tapped).
-        if chats.tapped(kind) and i.chat.bots.contains(user.copy()) {
+        if chats.tapped(kind) and i.chat_has_bot(user.copy()) {
             var tap = i.chat.tap_to.copy()
             tap.send(ChatTap { user: user.copy(), kind: String(kind), fields: fields.copy() })
         }
@@ -33787,7 +33856,7 @@ impl Instance {
         return String()
     }
 
-    // Each person's bot starts with the instance.
+    // Each person's bots start with the instance.
     fn chat_start_all(i: mut Instance) {
         let users = match i.store.chat_app_users() {
             ok(u) => u,
@@ -33796,47 +33865,72 @@ impl Instance {
                 return
             },
         }
-        for user in users { i.chat_start(user.copy()) }
+        for (user, app) in users { i.chat_start(user.copy(), app.copy()) }
     }
 
-    // `user`'s bot token, or "".
-    fn chat_token(i: Instance, user: String) -> String {
+    // `user`'s bot token for `app`, or "".
+    fn chat_token(i: Instance, user: String, app: String) -> String {
+        let want = chat_secret(app)
         for (name, value) in i.secret_values(user) {
-            if name == chats.TOKEN_SECRET { return value.copy() }
+            if name == want { return value.copy() }
         }
         return String()
     }
 
-    // Starts `user`'s bot with their token, unless it's running or there's none.
-    fn chat_start(i: mut Instance, user: String) {
-        if i.chat.bots.contains(user.copy()) { return }
-        let token = i.chat_token(user.copy())
+    // Starts `user`'s bot for `app` with their token, unless it's running or there's none.
+    fn chat_start(i: mut Instance, user: String, app: String) {
+        let key = chat_bot_key(user.copy(), app.copy())
+        if i.chat.bots.contains(key.copy()) { return }
+        let token = i.chat_token(user.copy(), app.copy())
         if token.len() == 0 { return }
-        let bot = discord.start(user.copy(), i.chat.api.copy(), token, i.chat.back_to.copy())
-        i.chat.bots.insert(user.copy(), ChatBot { bot: bot, state: String("connecting"), error: String(), code: String(), guilds: LinkedMap<String, Json>(), parents: Map<String, String>() })
+        let client = if app == "telegram" { ChatClient.Telegram(telegram.start(user.copy(), i.chat.tg_api.copy(), token, i.chat.back_to.copy())) } else { ChatClient.Discord(discord.start(user.copy(), i.chat.api.copy(), token, i.chat.back_to.copy())) }
+        i.chat.bots.insert(key, ChatBot { app: app.copy(), client: client, state: String("connecting"), error: String(), code: String(), guilds: LinkedMap<String, Json>(), parents: Map<String, String>() })
     }
 
-    fn chat_stop(i: mut Instance, user: String) {
-        if let b = i.chat.bots.remove(user) { b.bot.end() }
+    fn chat_stop(i: mut Instance, user: String, app: String) {
+        if let b = i.chat.bots.remove(chat_bot_key(user, app)) { b.client.end() }
     }
 
-    // The connection as `user`'s apps see it.
-    fn chat_view(i: Instance, user: String) -> Json ! Error {
-        let doc = try i.store.chat_app(user.copy())
+    // Whether `user` has a bot running in any app, whose runs it follows.
+    fn chat_has_bot(i: Instance, user: String) -> bool {
+        for app in chats.APPS.split(",") {
+            if i.chat.bots.contains(chat_bot_key(user.copy(), app.copy())) { return true }
+        }
+        return false
+    }
+
+    // The connection to `app` as `user`'s apps see it.
+    fn chat_view(i: Instance, user: String, app: String) -> Json ! Error {
+        let doc = try i.store.chat_app(user.copy(), app.copy())
         var state = String("off")
         var error = String()
         var guilds = List<Json>()
-        if let b = i.chat.bots.find(user) {
+        if let b = i.chat.bots.find(chat_bot_key(user, app.copy())) {
             state = b.state.copy()
             error = b.error.copy()
             for (_, g) in b.guilds { guilds.push(g.copy()) }
         }
+        if app == "telegram" { return telegram.view(doc, state, error, chats.day_of(now())) }
         return chats.view(doc, state, error, Json.Array(guilds), chats.day_of(now()))
     }
 
+    // Every app's connection, in the order the apps show them.
+    fn chat_views(i: Instance, user: String) -> Json ! Error {
+        var out = List<Json>()
+        for app in chats.APPS.split(",") { out.push(try i.chat_view(user.copy(), app.copy())) }
+        return Json.Array(out)
+    }
+
+    // A chat.* command's answer: `app`'s connection as `chat`, and every app's as `chats`.
+    fn chat_answer(i: Instance, user: String, app: String) -> Answer ! Error {
+        return Answer.Value(Obj.new().j("chat", try i.chat_view(user.copy(), app)).j("chats", try i.chat_views(user)).done())
+    }
+
+    // chat.updated: Discord's connection as `chat`, as apps before 0.7.5 read it, and
+    // every app's as `chats`.
     fn chat_updated(i: Instance, user: String) ! Error {
-        let view = try i.chat_view(user.copy())
-        try i.event(user, "chat.updated", Obj.new().j("chat", view).done())
+        let view = try i.chat_view(user.copy(), String("discord"))
+        try i.event(user.copy(), "chat.updated", Obj.new().j("chat", view).j("chats", try i.chat_views(user)).done())
     }
 
     // A chat.* command, from one of the person's devices.
@@ -33844,71 +33938,87 @@ impl Instance {
         if let a = try i.chat_cmd_now(w.copy(), user, name, args) { i.answer_cmd(w, a) }
     }
 
-    // Its answer, or none when it comes later: chat.connect's, once Discord has
+    // Its answer, or none when it comes later: chat.connect's, once the app has
     // said whether it takes the token.
     fn chat_cmd_now(i: mut Instance, w: Waiter, user: String, name: String, args: Json) -> Answer? ! Error {
-        let doc = try i.store.chat_app(user.copy())
-        if name == "chat.get" { return some(Answer.Value(Obj.new().j("chat", try i.chat_view(user)).done())) }
+        let app = str_at(args.copy(), "app") ?? String("discord")
+        if not chats.known_app(app.copy()) { return some(Answer.Refused(String("bad_request"), String("app is discord or telegram."))) }
+        let telegram_app = app == "telegram"
+        let doc = try i.store.chat_app(user.copy(), app.copy())
+        if name == "chat.get" { return some(try i.chat_answer(user, app)) }
         if name == "chat.connect" {
-            let app = str_at(args.copy(), "app") ?? String("discord")
-            if app != "discord" { return some(Answer.Refused(String("bad_request"), String("app is discord, the one loom connects to so far."))) }
             let token = (str_at(args, "token") ?? String()).trim().copy()
-            if token.len() < 20 or token.len() > 200 or token.contains(" ") { return some(Answer.Refused(String("bad_request"), String("token is the bot's token, from the Developer Portal, under Bot."))) }
-            i.chat_stop(user.copy())
-            try i.keep_secret(user.copy(), String(chats.TOKEN_SECRET), token, String("key"))
-            if doc == Json.Null { try i.store.put_chat_app(user.copy(), Obj.new().s("app", String("discord")).j("places", Json.Array(List<Json>())).done()) }
-            i.chat_start(user.copy())
-            if let (old, _) = i.chat.connecting.remove(user.copy()) {
-                let v = try i.chat_view(user.copy())
-                i.answer_cmd(old, Answer.Value(Obj.new().j("chat", v).done()))
+            if telegram_app {
+                if token.len() < 20 or token.len() > 200 or token.contains(" ") or not token.contains(":") { return some(Answer.Refused(String("bad_request"), String("token is the bot's token, from @BotFather."))) }
+            } else if token.len() < 20 or token.len() > 200 or token.contains(" ") {
+                return some(Answer.Refused(String("bad_request"), String("token is the bot's token, from the Developer Portal, under Bot.")))
             }
-            i.chat.connecting.insert(user.copy(), (w.copy(), now()))
+            i.chat_stop(user.copy(), app.copy())
+            try i.keep_secret(user.copy(), chat_secret(app.copy()), token, String("key"))
+            if doc == Json.Null { try i.store.put_chat_app(user.copy(), app.copy(), Obj.new().s("app", app.copy()).j("places", Json.Array(List<Json>())).done()) }
+            i.chat_start(user.copy(), app.copy())
+            let key = chat_bot_key(user.copy(), app.copy())
+            if let (old, _) = i.chat.connecting.remove(key.copy()) {
+                let a = try i.chat_answer(user.copy(), app.copy())
+                i.answer_cmd(old, a)
+            }
+            i.chat.connecting.insert(key, (w.copy(), now()))
             try i.chat_updated(user)
             return none
         }
         if name == "chat.disconnect" {
-            i.chat_stop(user.copy())
-            if try i.store.delete_secret(user.copy(), String(chats.TOKEN_SECRET)) { i.reopen_secrets(user.copy()) }
+            i.chat_stop(user.copy(), app.copy())
+            if try i.store.delete_secret(user.copy(), chat_secret(app.copy())) { i.reopen_secrets(user.copy()) }
             try i.chat_updated(user.copy())
-            return some(Answer.Value(Obj.new().j("chat", try i.chat_view(user)).done()))
+            return some(try i.chat_answer(user, app))
         }
         if doc == Json.Null { return some(Answer.Refused(String("not_connected"), String("Connect a bot first, with chat.connect."))) }
         if name == "chat.link" {
             let code = Obj.new().s("code", chats.new_code()).i("until", now() + chats.CODE_MS).done()
-            try i.store.put_chat_app(user.copy(), merge(doc, Obj.new().j("code", code).done()))
+            try i.store.put_chat_app(user.copy(), app.copy(), merge(doc, Obj.new().j("code", code).done()))
         } else if name == "chat.unlink" {
-            try i.store.put_chat_app(user.copy(), merge(doc, Obj.new().j("you", Json.Null).j("code", Json.Null).done()))
+            try i.store.put_chat_app(user.copy(), app.copy(), merge(doc, Obj.new().j("you", Json.Null).j("code", Json.Null).done()))
         } else if name == "chat.place" {
             let given = at(args, "place")
             let id = str_at(given.copy(), "id") ?? String()
-            let (guild, channel_name) = i.chat_channel(user.copy(), id.copy())
             let old = chats.place_in(doc.copy(), id.copy()) ?? Json.Null
-            let (p, why) = chats.place_put(old, given, try i.agent_ids(user.copy()), guild, channel_name)
-            if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
-            try i.store.put_chat_app(user.copy(), chats.with_place(doc, p.copy()))
-            // Someone added by name is looked up in the server, and waits with no id until then.
-            var server = String()
-            if let b = i.chat.bots.find(user.copy()) {
-                if let g = b.guilds.find(guild.copy()) { server = str_at(g.copy(), "name") ?? String() }
+            if telegram_app {
+                let group = if let g = telegram.group_in(doc.copy(), id.copy()) { str_at(g, "name") ?? String() } else { String() }
+                let (p, why) = chats.place_put_in(app.copy(), old, given, try i.agent_ids(user.copy()), String(), group)
+                if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
+                try i.store.put_chat_app(user.copy(), app.copy(), chats.with_place(doc, p.copy()))
+                try i.tg_commands(user.copy(), p)
+            } else {
+                let (guild, channel_name) = i.chat_channel(user.copy(), id.copy())
+                let (p, why) = chats.place_put(old, given, try i.agent_ids(user.copy()), guild.copy(), channel_name)
+                if why.len() > 0 { return some(Answer.Refused(String("bad_request"), why)) }
+                try i.store.put_chat_app(user.copy(), app.copy(), chats.with_place(doc, p.copy()))
+                // Someone added by name is looked up in the server, and waits with no id until then.
+                var server = String()
+                if let b = i.chat.bots.find(chat_bot_key(user.copy(), app.copy())) {
+                    if let g = b.guilds.find(guild.copy()) { server = str_at(g.copy(), "name") ?? String() }
+                }
+                for who in chats.unlooked(p.copy()) {
+                    i.chat_call(user.copy(), ChatKey.Member(user.copy(), id.copy(), who.copy(), server.copy()), "GET", "/guilds/{guild}/members/search?query={url.encode(who, safe: "")}&limit=10", Json.Null)
+                }
+                try i.chat_roles(user.copy(), p)
             }
-            for who in chats.unlooked(p.copy()) {
-                i.chat_call(user.copy(), ChatKey.Member(user.copy(), id.copy(), who.copy(), server.copy()), "GET", "/guilds/{guild}/members/search?query={url.encode(who, safe: "")}&limit=10", Json.Null)
-            }
-            try i.chat_roles(user.copy(), p)
         } else if name == "chat.place.remove" {
             let id = str_at(args, "id") ?? String()
             if chats.place_in(doc.copy(), id.copy()) == none { return some(Answer.Refused(String("not_found"), "There's no place {id}.")) }
-            try i.store.put_chat_app(user.copy(), chats.without_place(doc, id))
+            try i.store.put_chat_app(user.copy(), app.copy(), chats.without_place(doc, id.copy()))
+            // A group loom no longer answers in has no agents' commands.
+            if telegram_app and id != "dm" { i.tg_call(user.copy(), ChatKey.Nothing, "deleteMyCommands", Obj.new().j("scope", Obj.new().s("type", String("chat")).j("chat_id", telegram.id_json(id)).done()).done()) }
         } else {
             return some(Answer.Refused(String("unknown_command"), "There's no command {name}."))
         }
         try i.chat_updated(user.copy())
-        return some(Answer.Value(Obj.new().j("chat", try i.chat_view(user)).done()))
+        return some(try i.chat_answer(user, app))
     }
 
     // The server a channel the bot sees is in, and the channel's name, or ("", "").
     fn chat_channel(i: Instance, user: String, id: String) -> (String, String) {
-        let b = i.chat.bots.find(user) else return (String(), String())
+        let b = i.chat.bots.find(chat_bot_key(user, String("discord"))) else return (String(), String())
         for (gid, g) in b.guilds {
             if let Json.Array(cs) = at(g.copy(), "channels") {
                 for c in cs {
@@ -33924,9 +34034,18 @@ impl Instance {
         return opening.instance_print(try i.public_key())
     }
 
-    // An order to `user`'s bot.
+    // An order to `user`'s Discord bot.
     fn chat_order(i: mut Instance, user: String, job: own discord.Job) {
-        if let b = mut i.chat.bots.find(user) { b.bot.to.send(job) }
+        if let b = mut i.chat.bots.find(chat_bot_key(user, String("discord"))) {
+            if let ChatClient.Discord(d) = mut b.client { d.to.send(job) }
+        }
+    }
+
+    // An order to `user`'s Telegram bot.
+    fn tg_order(i: mut Instance, user: String, job: own telegram.Job) {
+        if let b = mut i.chat.bots.find(chat_bot_key(user, String("telegram"))) {
+            if let ChatClient.Telegram(t) = mut b.client { t.to.send(job) }
+        }
     }
 
     // A key for an order, to act on its answer.
@@ -33939,15 +34058,40 @@ impl Instance {
     // A call of Discord's HTTP API with `user`'s bot.
     fn chat_call(i: mut Instance, user: String, k: ChatKey, method: str, path: String, body: Json) {
         let key = i.chat_key(k)
-        if let b = mut i.chat.bots.find(user) { b.bot.to.send(discord.Job.Call(key, String(method), path.copy(), body.copy())) }
+        i.chat_order(user, discord.Job.Call(key, String(method), path.copy(), body.copy()))
     }
 
-    // Says `text` as the bot in `channel`, as a reply to `message` where it's
-    // given, pinging nobody.
-    fn chat_say(i: mut Instance, user: String, channel: String, message: String, text: String) {
+    // A call of the Bot API with `user`'s Telegram bot.
+    fn tg_call(i: mut Instance, user: String, k: ChatKey, method: str, params: Json) {
+        let key = i.chat_key(k)
+        i.tg_order(user, telegram.Job.Call(key, String(method), params.copy()))
+    }
+
+    // Says `text` as the bot in `channel` of `app`, as a reply to `message` where
+    // it's given, pinging nobody.
+    fn chat_say(i: mut Instance, app: String, user: String, channel: String, message: String, text: String) {
+        if app == "telegram" {
+            i.tg_order(user, telegram.Job.Posting(0, telegram.Post { chat: channel.copy(), topic: String(), reply_to: message.copy(), edit: String(), name: String(), body: chats.say(text) }))
+            return
+        }
         var body = chats.say(text)
         if message.len() > 0 { body = merge(body, Obj.new().j("message_reference", Obj.new().s("message_id", message).b("fail_if_not_exists", false).done()).done()) }
         i.chat_call(user, ChatKey.Nothing, "POST", "/channels/{channel}/messages", body)
+    }
+
+    // A post as `p`'s agent, in its app: `body` (in Discord's shape), new in its
+    // thread, or with `edit`, that message changed. A Discord post may bring the
+    // agent's webhook there (`hook`), with its look changed since (`refresh`).
+    fn chat_put(i: mut Instance, p: ChatPost, body: Json, edit: String, key: i64, hook: Json, refresh: bool) {
+        if p.app == "telegram" {
+            let post = telegram.Post { chat: p.channel.copy(), topic: p.topic.copy(), reply_to: if edit.len() == 0 { p.asked.copy() } else { String() }, edit: edit.copy(), name: p.name.copy(), body: body.copy() }
+            i.tg_order(p.user.copy(), telegram.Job.Posting(key, post))
+            return
+        }
+        var post = chat_post_of(p.copy(), body, edit)
+        post.hook = hook.copy()
+        post.refresh = refresh
+        i.chat_order(p.user.copy(), discord.Job.Posting(key, post))
     }
 
     // Each agent of place `p` gets a role in its server, in its colour, that
@@ -33955,7 +34099,7 @@ impl Instance {
     fn chat_roles(i: mut Instance, user: String, p: Json) ! Error {
         let guild = str_at(p.copy(), "guild") ?? String()
         if guild.len() == 0 { return }
-        var doc = try i.store.chat_app(user.copy())
+        var doc = try i.store.chat_app(user.copy(), String("discord"))
         for agent in chats.agents_of(p) {
             let a = try i.store.agent(user.copy(), agent.copy()) else continue
             let name = str_at(a.copy(), "name") ?? String("Agent")
@@ -33975,28 +34119,57 @@ impl Instance {
                 doc = chats.with_name(doc, agent.copy(), name, color)
             }
         }
-        try i.store.put_chat_app(user, doc)
+        try i.store.put_chat_app(user, String("discord"), doc)
+    }
+
+    // Each agent of Telegram place `p` is a command in its group, as its name makes
+    // it, which the group's menu shows, `/loom` first; one renamed since is called
+    // by its new name once the place is saved again.
+    fn tg_commands(i: mut Instance, user: String, p: Json) ! Error {
+        let chat = str_at(p.copy(), "id") ?? String()
+        if chat.len() == 0 or chat == "dm" { return }
+        var pairs = List<(String, String)>()
+        var names = Map<String, String>()
+        for agent in chats.agents_of(p.copy()) {
+            let a = try i.store.agent(user.copy(), agent.copy()) else continue
+            let name = str_at(a, "name") ?? String("Agent")
+            pairs.push((agent.copy(), name.copy()))
+            names.insert(agent.copy(), name)
+        }
+        let menu_of = telegram.commands_for(pairs)
+        let doc = try i.store.chat_app(user.copy(), String("telegram"))
+        var m = LinkedMap<String, Json>()
+        if let Json.Object(was) = at(doc.copy(), "commands") {
+            for (k, v) in was {
+                if k != chat { m.insert(k.copy(), v.copy()) }
+            }
+        }
+        m.insert(chat.copy(), menu_of.copy())
+        try i.store.put_chat_app(user.copy(), String("telegram"), merge(doc, Obj.new().j("commands", Json.Object(m)).done()))
+        let menu = telegram.menu(menu_of, names, str_at(p, "loom") ?? String())
+        i.tg_call(user, ChatKey.Nothing, "setMyCommands", Obj.new().j("commands", menu).j("scope", Obj.new().s("type", String("chat")).j("chat_id", telegram.id_json(chat)).done()).done())
     }
 
     // What the bots said, and what their people's runs did, since the loop last
-    // looked; the steps that are due on Discord; and a connect that waited too long.
+    // looked; the steps that are due in the apps; and a connect that waited too long.
     fn chat_tick(i: mut Instance) {
         while let e = i.chat.back.next() {
-            if let err(x) = i.chat_ev(e) { eprintln("loom: Discord: {x}") }
+            if let err(x) = i.chat_ev(e.copy()) { eprintln("loom: {chats.app_name(e.app.copy())}: {x}") }
         }
         while let t = i.chat.taps.next() {
-            if let err(x) = i.chat_tapped(t) { eprintln("loom: Discord: {x}") }
+            if let err(x) = i.chat_tapped(t) { eprintln("loom: chat apps: {x}") }
         }
         if i.chat.posts.len() > 0 { i.chat_steps() }
         if i.chat.connecting.len() > 0 {
             var late = List<String>()
-            for (user, (_, since)) in i.chat.connecting {
-                if now() - since > CHAT_CONNECT_MS { late.push(user.copy()) }
+            for (key, (_, since)) in i.chat.connecting {
+                if now() - since > CHAT_CONNECT_MS { late.push(key.copy()) }
             }
-            for user in late {
-                if let (w, _) = i.chat.connecting.remove(user.copy()) {
-                    match i.chat_view(user) {
-                        ok(v) => i.answer_cmd(w, Answer.Value(Obj.new().j("chat", v).done())),
+            for key in late {
+                if let (w, _) = i.chat.connecting.remove(key.copy()) {
+                    let (app, user) = chat_bot_of(key)
+                    match i.chat_answer(user, app) {
+                        ok(a) => i.answer_cmd(w, a),
                         err(e) => i.answer_cmd(w, Answer.Refused(String("internal"), "{e}")),
                     }
                 }
@@ -34004,36 +34177,38 @@ impl Instance {
         }
     }
 
-    fn chat_ev(i: mut Instance, e: discord.Ev) ! Error {
+    fn chat_ev(i: mut Instance, e: chats.Ev) ! Error {
         let user = e.user.copy()
+        let app = e.app.copy()
         if e.kind == "posted" {
-            try i.chat_posted(user, e.key, e.data)
+            try i.chat_posted(user, app, e.key, e.data)
             return
         }
         if e.kind == "done" {
             try i.chat_done(e.key, e.data)
             return
         }
-        if not i.chat.bots.contains(user.copy()) { return }
+        let key = chat_bot_key(user.copy(), app.copy())
+        if not i.chat.bots.contains(key.copy()) { return }
         if e.kind == "state" {
             let state = str_at(e.data.copy(), "state") ?? String()
             let error = str_at(e.data.copy(), "error") ?? String()
             let code = str_at(e.data, "code") ?? String()
-            if let b = mut i.chat.bots.find(user.copy()) {
+            if let b = mut i.chat.bots.find(key.copy()) {
                 b.state = state.copy()
                 b.error = error.copy()
                 b.code = code.copy()
             }
-            // Discord turned the token away, or the bot can't work until the person
+            // The app turned the token away, or the bot can't work until the person
             // fixes something: a connect waiting hears so.
             if state == "failing" and code != "unreachable" {
-                if let (w, _) = i.chat.connecting.remove(user.copy()) { i.answer_cmd(w, Answer.Refused(if code == "bad_token" { String("bad_token") } else { String("failing") }, error.copy())) }
+                if let (w, _) = i.chat.connecting.remove(key.copy()) { i.answer_cmd(w, Answer.Refused(if code == "bad_token" { String("bad_token") } else { String("failing") }, error.copy())) }
             }
             try i.chat_updated(user)
             return
         }
         if e.kind == "ready" {
-            if let b = mut i.chat.bots.find(user.copy()) {
+            if let b = mut i.chat.bots.find(key.copy()) {
                 b.state = String("connected")
                 b.error = String()
                 b.code = String()
@@ -34042,17 +34217,19 @@ impl Instance {
                 try i.chat_updated(user)
                 return
             }
-            let doc = chats.fresh(chats.bot_of(at(e.data, "user")), try i.store.chat_app(user.copy()))
-            try i.store.put_chat_app(user.copy(), doc)
-            if let b = mut i.chat.bots.find(user.copy()) { b.guilds = LinkedMap<String, Json>() }
-            if let (w, _) = i.chat.connecting.remove(user.copy()) {
-                let v = try i.chat_view(user.copy())
-                i.answer_cmd(w, Answer.Value(Obj.new().j("chat", v).done()))
+            let old = try i.store.chat_app(user.copy(), app.copy())
+            let doc = if app == "telegram" { telegram.fresh(telegram.bot_of(e.data), old) } else { chats.fresh(chats.bot_of(at(e.data, "user")), old) }
+            try i.store.put_chat_app(user.copy(), app.copy(), doc)
+            if let b = mut i.chat.bots.find(key.copy()) { b.guilds = LinkedMap<String, Json>() }
+            if let (w, _) = i.chat.connecting.remove(key.copy()) {
+                let a = try i.chat_answer(user.copy(), app.copy())
+                i.answer_cmd(w, a)
             }
             try i.chat_updated(user)
             return
         }
-        if e.kind == "dispatch" { try i.chat_dispatch(user, str_at(e.data.copy(), "t") ?? String(), at(e.data, "d")) }
+        if e.kind == "dispatch" { try i.chat_dispatch(user.copy(), str_at(e.data.copy(), "t") ?? String(), at(e.data.copy(), "d")) }
+        if e.kind == "update" { try i.tg_update(user, e.data) }
     }
 
     // What Discord said happened, as the bot sees it.
@@ -34067,7 +34244,7 @@ impl Instance {
         }
         let guild = str_at(d.copy(), "guild_id") ?? str_at(d.copy(), "id") ?? String()
         var changed = false
-        if let b = mut i.chat.bots.find(user.copy()) {
+        if let b = mut i.chat.bots.find(chat_bot_key(user.copy(), String("discord"))) {
             if t == "GUILD_CREATE" or t == "GUILD_UPDATE" {
                 var channels = List<Json>()
                 if t == "GUILD_UPDATE" {
@@ -34113,16 +34290,16 @@ impl Instance {
         if changed { try i.chat_updated(user) }
     }
 
-    // A message the bot saw: remembered for the next ask's context where its
-    // place lets it be, and acted on when it's an ask or a link code.
+    // A message the bot saw on Discord: remembered for the next ask's context where
+    // its place lets it be, and acted on when it's an ask or a link code.
     fn chat_message(i: mut Instance, user: String, m: Json) ! Error {
-        let doc = try i.store.chat_app(user.copy())
+        let doc = try i.store.chat_app(user.copy(), String("discord"))
         let bot = str_at(at(doc.copy(), "bot"), "id") ?? String()
         let channel = str_at(m.copy(), "channel_id") ?? String()
         let guild = str_at(m.copy(), "guild_id") ?? String()
         var parent = String()
         if guild.len() > 0 {
-            if let b = i.chat.bots.find(user.copy()) {
+            if let b = i.chat.bots.find(chat_bot_key(user.copy(), String("discord"))) {
                 if let pc = b.parents.find(channel.copy()) { parent = pc.copy() }
             }
         }
@@ -34137,36 +34314,139 @@ impl Instance {
         }
         let answering = if parent.len() > 0 { try i.store.meta("chat_answering/{user}/{channel}") ?? String() } else { String() }
         match chats.came(doc.copy(), bot, m, parent, answering) {
-            chats.Came.Link(code, who, name) => try i.chat_link(user.copy(), doc, code, who, name, channel.copy()),
+            chats.Came.Link(code, who, name) => try i.chat_link(user.copy(), String("discord"), doc, code, who, name, channel.copy()),
             chats.Came.Asked(ask) => try i.chat_asked(user.copy(), doc, ask),
             chats.Came.Nothing => {},
         }
-        if let line = heard {
-            let key = "{user}/{channel}"
-            var lines = if let l = i.chat.heard.find(key.copy()) { l.copy() } else { List<String>() }
-            lines.push(line)
-            while lines.len() > chats.HEARD_MOST { _ = lines.remove(0) }
-            i.chat.heard.insert(key, lines)
-        }
+        if let line = heard { i.chat_heard("{user}/{channel}", line) }
     }
 
-    // A link code the person sent the bot: their Discord account is theirs in loom.
-    fn chat_link(i: mut Instance, user: String, doc: Json, code: String, who: String, name: String, channel: String) ! Error {
-        if chats.code_good(doc.copy(), code, now()) {
-            try i.store.put_chat_app(user.copy(), merge(doc, Obj.new().j("you", Obj.new().s("id", who).s("name", name.copy()).done()).j("code", Json.Null).done()))
-            try i.chat_updated(user.copy())
-            i.chat_say(user, channel, String(), "Linked to loom as {name}. Ask your agents here, and in the channels you link.")
+    // Remembers `line` as said in the channel, thread or group `key`, for the next ask's context.
+    fn chat_heard(i: mut Instance, key: String, line: String) {
+        var lines = if let l = i.chat.heard.find(key.copy()) { l.copy() } else { List<String>() }
+        lines.push(line.copy())
+        while lines.len() > chats.HEARD_MOST { _ = lines.remove(0) }
+        i.chat.heard.insert(key.copy(), lines)
+    }
+
+    // What Telegram said happened: a message, a press of a button, or the bot added
+    // to a group or taken out of one.
+    fn tg_update(i: mut Instance, user: String, u: Json) ! Error {
+        let m = at(u.copy(), "message")
+        if m != Json.Null {
+            try i.tg_message(user, m)
             return
         }
-        if at(doc, "code") != Json.Null { i.chat_say(user, channel, String(), String("That isn't the code loom shows, or it ran out. Get a new one in loom's Settings, under Chat apps.")) }
+        let q = at(u.copy(), "callback_query")
+        if q != Json.Null {
+            try i.tg_pressed(user, q)
+            return
+        }
+        let joined = at(u, "my_chat_member")
+        if joined != Json.Null { try i.tg_member(user, joined) }
+    }
+
+    // The bot added to a group, which is then one the person can link, or taken out
+    // of one, which its place says.
+    fn tg_member(i: Instance, user: String, d: Json) ! Error {
+        let chat = at(d.copy(), "chat")
+        let kind = str_at(chat.copy(), "type") ?? String()
+        if kind != "group" and kind != "supergroup" { return }
+        let id = "{int_at(chat.copy(), "id") ?? 0}"
+        let status = str_at(at(d, "new_chat_member"), "status") ?? String()
+        let doc = try i.store.chat_app(user.copy(), String("telegram"))
+        var changed = doc.copy()
+        if status == "left" or status == "kicked" {
+            changed = chats.with_error(telegram.without_group(doc.copy(), id.copy()), id, String("The bot isn't in this group any more: add it again."))
+        } else {
+            let (with, _) = telegram.with_group(doc.copy(), telegram.group_of(chat))
+            changed = chats.with_error(with, id, String())
+        }
+        if changed == doc { return }
+        try i.store.put_chat_app(user.copy(), String("telegram"), changed)
+        try i.chat_updated(user)
+    }
+
+    // A message the bot saw on Telegram: its group kept, remembered for the next
+    // ask's context where its place lets it be, and acted on when it's an ask or a
+    // link code. A reply to one of loom's posts goes on to the agent that posted it.
+    fn tg_message(i: mut Instance, user: String, m: Json) ! Error {
+        var doc = try i.store.chat_app(user.copy(), String("telegram"))
+        let chat = at(m.copy(), "chat")
+        let chat_id = "{int_at(chat.copy(), "id") ?? 0}"
+        let kind = str_at(chat.copy(), "type") ?? String()
+        if kind == "group" or kind == "supergroup" {
+            // A group that grew into a supergroup takes its place along.
+            if let to = int_at(m.copy(), "migrate_to_chat_id") {
+                try i.store.put_chat_app(user.copy(), String("telegram"), telegram.moved(doc, chat_id, "{to}"))
+                try i.chat_updated(user)
+                return
+            }
+            let (with, changed) = telegram.with_group(doc.copy(), telegram.group_of(chat))
+            if changed {
+                doc = with
+                try i.store.put_chat_app(user.copy(), String("telegram"), doc.copy())
+                try i.chat_updated(user.copy())
+            }
+        }
+        let place_id = if kind == "private" { String("dm") } else { chat_id.copy() }
+        var heard: String? = none
+        if let p = chats.place_in(doc.copy(), place_id) {
+            if let line = telegram.heard_line(m.copy()) {
+                let from = at(m.copy(), "from")
+                let author = "{int_at(from.copy(), "id") ?? 0}"
+                let allowed = str_at(at(doc.copy(), "you"), "id") == some(author.copy()) or chats.may_ask_named(p.copy(), author, str_at(from, "username") ?? String())
+                if allowed or str_at(p, "everyone") != some(String("ignored")) { heard = some(line) }
+            }
+        }
+        var replied = String()
+        var root = String()
+        if let rid = int_at(at(m.copy(), "reply_to_message"), "message_id") {
+            if let v = try i.store.meta("chat_posted/{user}/telegram:{chat_id}:{rid}") {
+                let parts = v.split("\n")
+                if parts.len() == 2 {
+                    replied = parts[0].copy()
+                    root = parts[1].copy()
+                }
+            }
+        }
+        match telegram.came(doc.copy(), m, replied, root) {
+            chats.Came.Link(code, who, name) => try i.chat_link(user.copy(), String("telegram"), doc, code, who, name, chat_id.copy()),
+            chats.Came.Asked(ask) => try i.chat_asked(user.copy(), doc, ask),
+            chats.Came.Nothing => {},
+        }
+        if let line = heard { i.chat_heard("{user}/telegram:{chat_id}", line) }
+    }
+
+    // A link code the person sent the bot: their account in `app` is theirs in loom.
+    fn chat_link(i: mut Instance, user: String, app: String, doc: Json, code: String, who: String, name: String, channel: String) ! Error {
+        if chats.code_good(doc.copy(), code, now()) {
+            try i.store.put_chat_app(user.copy(), app.copy(), merge(doc, Obj.new().j("you", Obj.new().s("id", who).s("name", name.copy()).done()).j("code", Json.Null).done()))
+            try i.chat_updated(user.copy())
+            let rooms_word = if app == "telegram" { "groups" } else { "channels" }
+            i.chat_say(app, user, channel, String(), "Linked to loom as {name}. Ask your agents here, and in the {rooms_word} you link.")
+            return
+        }
+        if at(doc, "code") != Json.Null { i.chat_say(app, user, channel, String(), String("That isn't the code loom shows, or it ran out. Get a new one in loom's Settings, under Chat apps.")) }
     }
 
     // An ask: to each agent it names, or for whoever fits, to the one the router
-    // picks. The person's "start a job on this" reads the thread first.
+    // picks. The person's "start a job on this" reads what was said first: the
+    // thread on Discord, and on Telegram, whose bots can't read back, what loom heard.
     fn chat_asked(i: mut Instance, user: String, doc: Json, ask: chats.Ask) ! Error {
         let p = chats.place_in(doc.copy(), ask.place.copy()) else return
         if ask.person {
             if let rest = chats.job_of(ask.text.copy()) {
+                if ask.app == "telegram" {
+                    let lines = if let l = i.chat.heard.find(chat_heard_key(user.copy(), ask.copy())) { l.copy() } else { List<String>() }
+                    let w = ChatWait { user: user.copy(), ask: ask.copy(), job: true, rest: rest, lines: lines }
+                    if ask.agents.len() > 0 {
+                        try i.chat_job(w, doc, p, ask.agents[0].copy())
+                        return
+                    }
+                    try i.chat_pick(w, p)
+                    return
+                }
                 // What's said there before the ask: the thread, or the channel up to it.
                 let path = if ask.thread.len() > 0 { "/channels/{ask.thread}/messages?limit=50" } else { "/channels/{ask.channel}/messages?limit=50&before={ask.message}" }
                 i.chat_call(user.copy(), ChatKey.Job(ChatWait { user: user.copy(), ask: ask.copy(), job: true, rest: rest, lines: List<String>() }), "GET", path, Json.Null)
@@ -34174,7 +34454,7 @@ impl Instance {
             }
         }
         if ask.agents.len() == 0 {
-            let lines = if let l = i.chat.heard.find("{user}/{if ask.thread.len() > 0 { ask.thread.copy() } else { ask.channel.copy() }}") { l.copy() } else { List<String>() }
+            let lines = if let l = i.chat.heard.find(chat_heard_key(user.copy(), ask.copy())) { l.copy() } else { List<String>() }
             try i.chat_pick(ChatWait { user: user.copy(), ask: ask.copy(), job: false, rest: String(), lines: lines }, p)
             return
         }
@@ -34201,7 +34481,7 @@ impl Instance {
         var recent = List<(String, String)>()
         for l in w.lines { recent.push(chats.said_of(l.copy())) }
         let said = if w.job { "Start a job on this{if w.rest.len() > 0 { ": " } else { "" }}{w.rest}" } else { w.ask.text.copy() }
-        let prompt = rooms.route_prompt("{chats.place_name(p)} on Discord", told.copy(), String(), recent, List<(String, String)>(), said.copy())
+        let prompt = rooms.route_prompt("{chats.place_name(p)} on {chats.app_name(w.ask.app.copy())}", told.copy(), String(), recent, List<(String, String)>(), said.copy())
         let key = try i.store.new_id("run")
         let proc = proc_key("router-{user}", program.copy())
         i.picks.insert(key.copy(), Pick { run: key.copy(), user: user.copy(), conversation: String(), message: String(), text: said, files: List<Json>(), from: String(), note: String(), starter: String("chat"), members: members, fallback: fallback, told: told, prompt: prompt, program: program, proc: proc, model: model, session: String(), said: String(), at: now(), chat: true })
@@ -34217,7 +34497,7 @@ impl Instance {
 
     // An ask or a job goes to `agent`.
     fn chat_go(i: mut Instance, w: ChatWait, agent: String) ! Error {
-        let doc = try i.store.chat_app(w.user.copy())
+        let doc = try i.store.chat_app(w.user.copy(), w.ask.app.copy())
         let p = chats.place_in(doc.copy(), w.ask.place.copy()) else return
         if w.job {
             try i.chat_job(w, doc, p, agent)
@@ -34226,10 +34506,11 @@ impl Instance {
         }
     }
 
-    // The person's "start a job on this", once what was said before it is read:
-    // a task for the agent it names, the place's @loom, or the one the router picks.
+    // The person's "start a job on this" on Discord, once what was said before it
+    // is read: a task for the agent it names, the place's @loom, or the one the
+    // router picks.
     fn chat_job_read(i: mut Instance, w: ChatWait, status: i64, body: Json) ! Error {
-        let doc = try i.store.chat_app(w.user.copy())
+        let doc = try i.store.chat_app(w.user.copy(), String("discord"))
         let p = chats.place_in(doc.copy(), w.ask.place.copy()) else return
         // A place that ignores everyone else's messages reads only the person's, its people's and its agents'.
         var only = List<String>()
@@ -34249,47 +34530,46 @@ impl Instance {
     }
 
     // A job for `agent`: a task, with what the person said it is as its prompt
-    // and what was said on Discord before as untrusted words beside it, whose
-    // steps and answer go back to Discord as an ask's do.
+    // and what was said in the app before as untrusted words beside it, whose
+    // steps and answer go back there as an ask's do.
     fn chat_job(i: mut Instance, w: ChatWait, doc: Json, p: Json, agent: String) ! Error {
         let user = w.user.copy()
         let ask = w.ask.copy()
+        let app = ask.app.copy()
+        let shown = chats.app_name(app.copy())
         let a = try i.store.agent(user.copy(), agent.copy()) else return
         let name = str_at(a.copy(), "name") ?? String("Agent")
         let color = str_at(a.copy(), "color") ?? String()
         let where = chats.place_name(p.copy())
         let dm = ask.place == "dm"
         let title = chats.job_title(w.rest.copy(), w.lines.copy(), where.copy())
-        let prompt = if w.rest.len() > 0 { w.rest.copy() } else { "Take on what was said on Discord, in {where}." }
-        let task = try i.start_task_noted(user.copy(), a, title.copy(), prompt, chats.person_from(where.copy()), String("discord"), chats.heard_note(w.lines.copy(), where.copy()))
+        let prompt = if w.rest.len() > 0 { w.rest.copy() } else { "Take on what was said on {shown}, in {where}." }
+        let task = try i.start_task_noted(user.copy(), a, title.copy(), prompt, chats.person_from(app.copy(), where.copy()), app.copy(), chats.heard_note(app.copy(), w.lines.copy(), where.copy()))
         let run_id = str_at(task.copy(), "run") ?? String()
-        i.log(user.copy(), agent.copy(), "message", "Started a job from Discord, in {where}: {title}", String("discord"))
+        i.log(user.copy(), agent.copy(), "message", "Started a job from {shown}, in {where}: {title}", app.copy())
         if run_id.len() == 0 { return }
-        let thread_key = if ask.thread.len() > 0 { ask.thread.copy() } else if dm { String() } else { ask.message.copy() }
-        if thread_key.len() > 0 { try i.store.set_meta("chat_answering/{user}/{thread_key}", agent.copy()) }
-        let channel = if dm { ask.channel.copy() } else { ask.place.copy() }
-        let hook = chats.hook_of(doc.copy(), channel.copy(), agent.copy())
+        let thread_key = chat_thread_key(ask.copy())
+        if thread_key.len() > 0 and app == "discord" { try i.store.set_meta("chat_answering/{user}/{thread_key}", agent.copy()) }
+        let channel = if dm or app == "telegram" { ask.channel.copy() } else { ask.place.copy() }
+        let hook = if app == "discord" { chats.hook_of(doc.copy(), channel.copy(), agent.copy()) } else { Json.Null }
         let refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
         let conversation = str_at(task.copy(), "conversation") ?? String()
-        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: true, from_id: ask.author.copy(), from_name: ask.name.copy(), text: title.copy(), conversation: conversation.copy(), line: String(), chat: String(), where: where, reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: opening.open_url(try i.chat_print(), conversation) }
-        var first = chat_post_of(post.copy(), chats.with_open(chats.say(chats.job_started(title)), post.open.copy()), String())
-        first.hook = hook
-        first.refresh = refresh
-        i.chat.posts.insert(run_id.copy(), post)
+        let post = ChatPost { app: app.copy(), user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: if app == "telegram" { String() } else { ask.thread.copy() }, topic: ask.topic.copy(), root: chat_root(ask.copy()), asked: ask.message.copy(), person: true, from_id: ask.author.copy(), from_name: ask.name.copy(), text: title.copy(), conversation: conversation.copy(), line: String(), chat: String(), where: where, reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: opening.open_url(try i.chat_print(), conversation) }
+        i.chat.posts.insert(run_id.copy(), post.copy())
         let key = i.chat_key(ChatKey.Working(run_id))
-        i.chat_order(user, discord.Job.Posting(key, first))
+        i.chat_put(post.copy(), chats.with_open(chats.say(chats.job_started(title)), post.open.copy()), String(), key, hook, refresh)
     }
 
-    // The conversation an ask from someone else on Discord goes in: the agent's
-    // thread for the Discord thread `key`, made the first time, never its chat
-    // with the person.
-    fn chat_thread(i: Instance, user: String, agent: String, key: String, title: String) -> Json ! Error {
+    // The conversation an ask from someone else goes in: the agent's thread for
+    // the app's thread `key`, made the first time and marked `mark`, never its
+    // chat with the person.
+    fn chat_thread(i: Instance, user: String, agent: String, key: String, title: String, mark: String) -> Json ! Error {
         let kept = "chat_thread/{user}/{agent}/{key}"
         if let c = try i.store.meta(kept.copy()) {
             if let found = try i.store.conversation(user.copy(), c) { return found }
         }
         let made = str_at(try i.store.add_conversation(user.copy(), agent, title), "id") ?? String()
-        try i.store.mark_ask(user.copy(), made.copy(), "discord:{key}")
+        try i.store.mark_ask(user.copy(), made.copy(), mark)
         try i.store.set_meta(kept, made.copy())
         let c = try i.store.conversation(user.copy(), made) ?? Json.Null
         try i.event(user, "conversation.created", Obj.new().j("conversation", c.copy()).done())
@@ -34297,23 +34577,27 @@ impl Instance {
     }
 
     // An ask that goes to `agent`: the person's own is their message in its chat
-    // with them, anyone else's a person message in its thread for the Discord
-    // thread, with a line in its chat; then its run starts, and on Discord its
-    // working message, in a thread under the ask.
+    // with them, anyone else's a person message in its thread for the app's
+    // thread, with a line in its chat; then its run starts, and in the app its
+    // working message, in a thread under the ask on Discord, as a reply to it on
+    // Telegram.
     fn chat_ask_agent(i: mut Instance, user: String, doc: Json, p: Json, ask: chats.Ask, agent: String) ! Error {
+        let app = ask.app.copy()
+        let shown = chats.app_name(app.copy())
         let a = try i.store.agent(user.copy(), agent.copy()) else return
         let name = str_at(a.copy(), "name") ?? String("Agent")
         let color = str_at(a, "color") ?? String()
         let where = chats.place_name(p.copy())
         let dm = ask.place == "dm"
-        let reply_in = if ask.thread.len() > 0 { ask.thread.copy() } else { ask.channel.copy() }
-        let link = chats.url_of(ask.guild.copy(), ask.channel.copy(), ask.message.copy())
-        // The Discord thread its posts go in: the one it was asked in, or the one
-        // started from the ask, which has the ask's id.
-        let thread_key = if ask.thread.len() > 0 { ask.thread.copy() } else if dm { String() } else { ask.message.copy() }
-        let lines = if let l = i.chat.heard.find("{user}/{reply_in}") { l.copy() } else { List<String>() }
-        var note = chats.heard_note(lines, where.copy())
-        let attached = chats.files_note(ask.files.copy())
+        let reply_in = if ask.thread.len() > 0 and app == "discord" { ask.thread.copy() } else { ask.channel.copy() }
+        let link = ask.url.copy()
+        // The thread its posts go in: on Discord the one it was asked in, or the
+        // one started from the ask, which has the ask's id; on Telegram the chain
+        // of replies from the ask.
+        let thread_key = chat_thread_key(ask.copy())
+        let lines = if let l = i.chat.heard.find(chat_heard_key(user.copy(), ask.copy())) { l.copy() } else { List<String>() }
+        var note = chats.heard_note(app.copy(), lines, where.copy())
+        let attached = chats.files_note(app.copy(), ask.files.copy())
         if attached.len() > 0 { note = if note.len() > 0 { "{note}\n{attached}" } else { attached } }
         var conversation = Json.Null
         if ask.person {
@@ -34321,21 +34605,23 @@ impl Instance {
         } else {
             if chats.over_budget(doc.copy(), p.copy(), chats.day_of(now())) {
                 let chat = try i.agent_chat(user.copy(), agent.copy(), name.copy())
-                _ = try i.chat_line(user.copy(), str_at(chat, "id") ?? String(), chats.line_block(where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), String(), String("refused"), link.copy()))
-                i.chat_say(user, reply_in, ask.message.copy(), String("-# Asks here have used today's limit. It starts again at midnight UTC."))
+                _ = try i.chat_line(user.copy(), str_at(chat, "id") ?? String(), chats.line_block(app.copy(), where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), String(), String("refused"), link.copy()))
+                i.chat_say(app, user, reply_in, ask.message.copy(), String("-# Asks here have used today's limit. It starts again at midnight UTC."))
                 return
             }
-            conversation = try i.chat_thread(user.copy(), agent.copy(), if thread_key.len() > 0 { thread_key.copy() } else { ask.message.copy() }, "{ask.name} in {where}")
+            let key = if thread_key.len() > 0 { thread_key.copy() } else { ask.message.copy() }
+            let mark = if app == "discord" { "discord:{key}" } else { key.copy() }
+            conversation = try i.chat_thread(user.copy(), agent.copy(), key, "{ask.name} in {where}", mark)
         }
         let conversation_id = str_at(conversation.copy(), "id") ?? String()
         if i.answering(user.copy(), conversation_id.copy()) != none {
-            i.chat_say(user, reply_in, ask.message.copy(), "-# {name} is still answering there. Ask again once it's done.")
+            i.chat_say(app, user, reply_in, ask.message.copy(), "-# {name} is still answering there. Ask again once it's done.")
             return
         }
         let message_id = try i.store.new_id("msg")
         let run_id = try i.store.new_id("run")
-        let via = Obj.new().s("app", String("discord")).s("place", where.copy()).s("url", link.copy()).done()
-        var m = Obj.new().s("id", message_id.copy()).s("conversation", conversation_id.copy()).s("role", String("person")).s("from", if ask.person { String("discord") } else { "discord:{ask.author}" }).i("at", now()).j("blocks", Json.Array([Obj.new().s("kind", String("text")).s("text", ask.text.copy()).done()])).j("via", via)
+        let via = Obj.new().s("app", app.copy()).s("place", where.copy()).s("url", link.copy()).done()
+        var m = Obj.new().s("id", message_id.copy()).s("conversation", conversation_id.copy()).s("role", String("person")).s("from", if ask.person { app.copy() } else { "{app}:{ask.author}" }).i("at", now()).j("blocks", Json.Array([Obj.new().s("kind", String("text")).s("text", ask.text.copy()).done()])).j("via", via)
         if not ask.person { m = m.j("outside", Obj.new().s("name", ask.name.copy()).done()) }
         let message = m.done()
         try i.store.put_message(user.copy(), message.copy())
@@ -34345,30 +34631,27 @@ impl Instance {
         if not ask.person {
             let chat = try i.agent_chat(user.copy(), agent.copy(), name.copy())
             main_chat = str_at(chat, "id") ?? String()
-            line = try i.chat_line(user.copy(), main_chat.copy(), chats.line_block(where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), conversation_id.copy(), String("working"), link.copy()))
+            line = try i.chat_line(user.copy(), main_chat.copy(), chats.line_block(app.copy(), where.copy(), ask.author.copy(), ask.name.copy(), ask.text.copy(), conversation_id.copy(), String("working"), link.copy()))
         }
-        // What's said in its thread after goes on to it, without a mention.
-        if thread_key.len() > 0 { try i.store.set_meta("chat_answering/{user}/{thread_key}", agent.copy()) }
-        let channel = if dm { ask.channel.copy() } else { ask.place.copy() }
-        let hook = chats.hook_of(doc.copy(), channel.copy(), agent.copy())
+        // What's said in its Discord thread after goes on to it, without a mention.
+        if thread_key.len() > 0 and app == "discord" { try i.store.set_meta("chat_answering/{user}/{thread_key}", agent.copy()) }
+        let channel = if dm or app == "telegram" { ask.channel.copy() } else { ask.place.copy() }
+        let hook = if app == "discord" { chats.hook_of(doc.copy(), channel.copy(), agent.copy()) } else { Json.Null }
         let refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
-        let post = ChatPost { user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: ask.thread.copy(), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, chat: main_chat, where: where.copy(), reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: String() }
-        var first = chat_post_of(post.copy(), chats.say(chats.working(String(), 0)), String())
-        first.hook = hook
-        first.refresh = refresh
-        i.chat.posts.insert(run_id.copy(), post)
+        let post = ChatPost { app: app.copy(), user: user.copy(), agent: agent.copy(), name: name.copy(), color: color.copy(), picture: chats.picture_data(color.copy()), place: ask.place.copy(), guild: ask.guild.copy(), channel: channel, dm: dm, thread: if app == "telegram" { String() } else { ask.thread.copy() }, topic: ask.topic.copy(), root: chat_root(ask.copy()), asked: ask.message.copy(), person: ask.person, from_id: ask.author.copy(), from_name: ask.name.copy(), text: ask.text.copy(), conversation: conversation_id, line: line, chat: main_chat, where: where.copy(), reply: String(), working: String(), posting: true, broken: false, step: String(), steps: 0, shown: now(), dirty: false, answer: String(), more: false, status: String(), error: String(), usage: 0, open: String() }
+        i.chat.posts.insert(run_id.copy(), post.copy())
         let key = i.chat_key(ChatKey.Working(run_id.copy()))
-        i.chat_order(user.copy(), discord.Job.Posting(key, first))
-        i.log(user.copy(), agent.copy(), "message", "{ask.name} asked on Discord, in {where}: {cut_short(ask.text.copy(), 120)}", "discord:{ask.author}")
+        i.chat_put(post, chats.say(chats.working(String(), 0)), String(), key, hook, refresh)
+        i.log(user.copy(), agent.copy(), "message", "{ask.name} asked on {shown}, in {where}: {cut_short(ask.text.copy(), 120)}", "{app}:{ask.author}")
         if ask.person {
-            try i.start_run(user, conversation, run_id, message_id, ask.text.copy(), List<Json>(), chats.person_from(where), note, "person")
+            try i.start_run(user, conversation, run_id, message_id, ask.text.copy(), List<Json>(), chats.person_from(app, where), note, "person")
         } else {
             let person = str_at(at(doc, "you"), "name") ?? String("your person")
-            try i.start_run(user, conversation, run_id, message_id, ask.text.copy(), List<Json>(), chats.other_from(ask.name.copy(), where, person), note, "chat")
+            try i.start_run(user, conversation, run_id, message_id, ask.text.copy(), List<Json>(), chats.other_from(app, ask.name.copy(), where, person), note, "chat")
         }
     }
 
-    // What a person's run did, for what their bot posts.
+    // What a person's run did, for what their bots post.
     fn chat_tapped(i: mut Instance, t: ChatTap) ! Error {
         let f = t.fields.copy()
         let run = str_at(f.copy(), "run") ?? String()
@@ -34385,15 +34668,16 @@ impl Instance {
         } else if t.kind == "approval.answered" {
             let call = str_at(f.copy(), "call") ?? String()
             let q = i.chat.questions.remove(call) else return
+            if q.token.len() > 0 { _ = i.chat.tokens.remove(q.token.copy()) }
             let by = str_at(f.copy(), "by") ?? String()
             let allow = at(f, "allow") == Json.Bool(true)
-            // One answered on Discord was changed there as it was pressed.
-            if by != "discord" and q.message.len() > 0 {
-                let doc = try i.store.chat_app(t.user.copy())
+            // One answered in its app was changed there as it was pressed.
+            if by != q.app and q.message.len() > 0 {
+                let doc = try i.store.chat_app(t.user.copy(), q.app.copy())
                 let who = if by == "auto" or by == "rule" { String("loom") } else { str_at(at(doc, "you"), "name") ?? String("loom") }
-                var post: discord.Post? = none
-                if let p = i.chat.posts.find(q.run.copy()) { post = some(chat_post_of(p.copy(), chats.answered(q.title.copy(), allow, who), q.message.copy())) }
-                if let job = post { i.chat_order(t.user.copy(), discord.Job.Posting(0, job)) }
+                var post: ChatPost? = none
+                if let p = i.chat.posts.find(q.run.copy()) { post = some(p.copy()) }
+                if let p = post { i.chat_put(p, chats.answered(q.title.copy(), allow, who), q.message.copy(), 0, Json.Null, false) }
             }
             try i.chat_line_status(t.user, q.run, String("working"))
         } else if t.kind == "message.created" {
@@ -34422,7 +34706,7 @@ impl Instance {
         }
     }
 
-    // An approval of a run answering on Discord: Allow and Deny there, that only
+    // An approval of a run answering in a chat app: Allow and Deny there, that only
     // the person can press, for an agent's plain yes or no; anything else says
     // it waits in loom.
     fn chat_question(i: mut Instance, user: String, run: String, f: Json) ! Error {
@@ -34431,18 +34715,27 @@ impl Instance {
         var plain = at(f.copy(), "risky") != Json.Bool(true) and at(f.copy(), "secret") == Json.Null and at(f.copy(), "device") == Json.Null and at(f.copy(), "request") == Json.Null and at(f.copy(), "yes") == Json.Null and at(f, "worker") == Json.Null
         // Only an agent program's own question: loom's own tools that ask are answered in loom.
         if let a = i.approvals.find(call.copy()) { plain = plain and a.action == Json.Null } else { plain = false }
-        let doc = try i.store.chat_app(user.copy())
-        let person = str_at(at(doc, "you"), "name") ?? String("your person")
-        let body = chats.question(title.copy(), person, plain, chats.button_id(i.chat.key.copy(), call.copy(), true), chats.button_id(i.chat.key.copy(), call.copy(), false))
         var found: ChatPost? = none
         if let p = i.chat.posts.find(run.copy()) { found = some(p.copy()) }
         let p = found else return
+        let doc = try i.store.chat_app(user.copy(), p.app.copy())
+        let person = str_at(at(doc, "you"), "name") ?? String("your person")
+        // Telegram holds a button's data to 64 bytes, so its buttons name a token for the call.
+        var token = String()
+        var allow_id = chats.button_id(i.chat.key.copy(), call.copy(), true)
+        var deny_id = chats.button_id(i.chat.key.copy(), call.copy(), false)
+        if p.app == "telegram" {
+            token = bytes.hex(random_bytes(6))
+            allow_id = telegram.button_data(token.copy(), true)
+            deny_id = telegram.button_data(token.copy(), false)
+            i.chat.tokens.insert(token.copy(), call.copy())
+        }
+        let body = chats.question(title.copy(), person, plain, allow_id, deny_id)
         // One that waits in loom links to where it waits.
         let open = if plain { String() } else { opening.open_url(try i.chat_print(), p.conversation.copy()) }
-        let job = chat_post_of(p, chats.with_open(body, open), String())
-        i.chat.questions.insert(call.copy(), ChatQuestion { user: user.copy(), run: run.copy(), title: title, message: String() })
+        i.chat.questions.insert(call.copy(), ChatQuestion { app: p.app.copy(), user: user.copy(), run: run.copy(), title: title, message: String(), token: token })
         let key = i.chat_key(ChatKey.Question(call))
-        i.chat_order(user.copy(), discord.Job.Posting(key, job))
+        i.chat_put(p, chats.with_open(body, open), String(), key, Json.Null, false)
         try i.chat_line_status(user, run, String("waiting"))
     }
 
@@ -34455,7 +34748,7 @@ impl Instance {
         let path = "/interactions/{id}/{token}/callback"
         let custom = str_at(at(d.copy(), "data"), "custom_id") ?? String()
         let presser = str_at(at(at(d.copy(), "member"), "user"), "id") ?? str_at(at(d, "user"), "id") ?? String()
-        let doc = try i.store.chat_app(user.copy())
+        let doc = try i.store.chat_app(user.copy(), String("discord"))
         let you = at(doc, "you")
         let person = str_at(you.copy(), "name") ?? String("your person")
         let (call, allow) = chats.button_of(i.chat.key.copy(), custom) else {
@@ -34479,6 +34772,47 @@ impl Instance {
         try i.chat_line_status(user, q.run, String("working"))
     }
 
+    // A button pressed on Telegram: an approval's Allow or Deny, which only the
+    // person may press. Anyone else is told so in a toast only they see.
+    fn tg_pressed(i: mut Instance, user: String, q: Json) ! Error {
+        let id = str_at(q.copy(), "id") ?? String()
+        let data = str_at(q.copy(), "data") ?? String()
+        let presser = "{int_at(at(q.copy(), "from"), "id") ?? 0}"
+        let doc = try i.store.chat_app(user.copy(), String("telegram"))
+        let you = at(doc, "you")
+        let person = str_at(you.copy(), "name") ?? String("your person")
+        let (token, allow) = telegram.button_of(data) else {
+            i.tg_toast(user, id, String("This question isn't waiting any more."))
+            return
+        }
+        if str_at(you, "id") != some(presser) {
+            i.tg_toast(user, id, "Only {person} can answer this.")
+            return
+        }
+        var call = String()
+        if let c = i.chat.tokens.find(token.copy()) { call = c.copy() }
+        let asked = i.chat.questions.remove(call.copy()) else {
+            i.tg_toast(user, id, String("It was answered already."))
+            return
+        }
+        _ = i.chat.tokens.remove(token)
+        if not i.approvals.contains(call.copy()) {
+            i.tg_toast(user, id, String("It was answered already."))
+            return
+        }
+        try i.answer_approval(call, allow, false, String("telegram"))
+        i.tg_toast(user.copy(), id, String(if allow { "Allowed" } else { "Denied" }))
+        var post: ChatPost? = none
+        if let p = i.chat.posts.find(asked.run.copy()) { post = some(p.copy()) }
+        if let p = post { i.chat_put(p, chats.answered(asked.title.copy(), allow, person), asked.message.copy(), 0, Json.Null, false) }
+        try i.chat_line_status(user, asked.run, String("working"))
+    }
+
+    // A toast on Telegram for the one who pressed a button.
+    fn tg_toast(i: mut Instance, user: String, query: String, text: String) {
+        i.tg_call(user, ChatKey.Nothing, "answerCallbackQuery", Obj.new().s("callback_query_id", query).s("text", text).done())
+    }
+
     // Someone else's ask's line in the agent's chat, with how it stands now.
     fn chat_line_status(i: Instance, user: String, run: String, status: String) ! Error {
         let p = i.chat.posts.find(run) else return
@@ -34496,11 +34830,9 @@ impl Instance {
     // Each working message whose agent took a step since, at most once in EDIT_MS.
     fn chat_steps(i: mut Instance) {
         let t = now()
-        var due = List<(String, discord.Post)>()
+        var due = List<ChatPost>()
         for (_, p) in i.chat.posts {
-            if p.dirty and p.working.len() > 0 and p.status.len() == 0 and t - p.shown >= chats.EDIT_MS {
-                due.push((p.user.copy(), chat_post_of(p.copy(), chats.say(chats.working(p.step.copy(), p.steps)), p.working.copy())))
-            }
+            if p.dirty and p.working.len() > 0 and p.status.len() == 0 and t - p.shown >= chats.EDIT_MS { due.push(p.copy()) }
         }
         for p in mut i.chat.posts.values() {
             if p.dirty and p.working.len() > 0 and p.status.len() == 0 and t - p.shown >= chats.EDIT_MS {
@@ -34508,10 +34840,10 @@ impl Instance {
                 p.shown = t
             }
         }
-        for (user, post) in due { i.chat_order(user.copy(), discord.Job.Posting(0, post.copy())) }
+        for p in due { i.chat_put(p.copy(), chats.say(chats.working(p.step.copy(), p.steps)), p.working.copy(), 0, Json.Null, false) }
     }
 
-    // A run that answered on Discord ended: its working message becomes its
+    // A run that answered in a chat app ended: its working message becomes its
     // answer, with the rest after it where it's long, its line says so, and
     // someone else's ask counts against its place's budget.
     fn chat_finish(i: mut Instance, run: String) ! Error {
@@ -34519,8 +34851,9 @@ impl Instance {
             if p.posting { return }
         }
         let p = i.chat.posts.remove(run.copy()) else return
+        let telegram_app = p.app == "telegram"
         let said = if p.status == "done" { p.answer.copy() } else if p.status == "cancelled" { if p.answer.len() > 0 { p.answer.copy() } else { String("Stopped.") } } else if p.status == "limit" { String("It ran out of what it may use today. More in loom.") } else { "It couldn't finish{if p.error.len() > 0 { ": " } else { "" }}{p.error}." }
-        let parts = chats.answer_parts(said, p.steps, if p.more { String("More in loom") } else { String() })
+        let parts = chats.answer_parts_in(said, p.steps, if p.more { String("More in loom") } else { String() }, if telegram_app { telegram.SAY_MOST } else { chats.SAY_MOST })
         if not p.broken {
             var first = true
             var n: usize = 0
@@ -34529,35 +34862,39 @@ impl Instance {
                 // A job's answer ends with the way to its task in loom.
                 let body = if n == parts.len() { chats.with_open(chats.say(part.copy()), p.open.copy()) } else { chats.say(part.copy()) }
                 if first and p.working.len() > 0 {
-                    let sent_to = Obj.new().s("app", String("discord")).s("place", String()).s("url", chats.url_of(p.guild.copy(), if p.thread.len() > 0 { p.thread.copy() } else { p.channel.copy() }, p.working.copy())).done()
+                    let link = if telegram_app { telegram.url_of(p.channel.copy(), p.working.copy()) } else { chats.url_of(p.guild.copy(), if p.thread.len() > 0 { p.thread.copy() } else { p.channel.copy() }, p.working.copy()) }
+                    let sent_to = Obj.new().s("app", p.app.copy()).s("place", String()).s("url", link).done()
                     let k = if p.person and p.reply.len() > 0 { ChatKey.Answer(p.user.copy(), p.reply.copy(), sent_to) } else { ChatKey.Nothing }
                     let key = i.chat_key(k)
-                    i.chat_order(p.user.copy(), discord.Job.Posting(key, chat_post_of(p.copy(), body, p.working.copy())))
+                    i.chat_put(p.copy(), body, p.working.copy(), key, Json.Null, false)
                 } else {
-                    i.chat_order(p.user.copy(), discord.Job.Posting(0, chat_post_of(p.copy(), body, String())))
+                    // A reply to any part of a Telegram answer goes on to its agent.
+                    let key = if telegram_app { i.chat_key(ChatKey.Mapped("chat_posted/{p.user}/telegram:{p.channel}:", "{p.agent}\n{p.root}")) } else { 0 }
+                    i.chat_put(p.copy(), body, String(), key, Json.Null, false)
                 }
                 first = false
             }
         }
         if not p.person {
             // The agent's chat session hears what it answered, at its next turn there.
-            if p.status == "done" and p.reply.len() > 0 and p.chat.len() > 0 { try i.store.post_untold(p.user.copy(), p.chat.copy(), p.reply.copy(), String("chat"), "{p.from_name} asked you on Discord, in {p.where}: {cut_short(p.text.copy(), 400)}") }
+            if p.status == "done" and p.reply.len() > 0 and p.chat.len() > 0 { try i.store.post_untold(p.user.copy(), p.chat.copy(), p.reply.copy(), String("chat"), "{p.from_name} asked you on {chats.app_name(p.app.copy())}, in {p.where}: {cut_short(p.text.copy(), 400)}") }
             if p.line.len() > 0 {
                 i.chat.posts.insert(run.copy(), p.copy())
                 try i.chat_line_status(p.user.copy(), run.copy(), if p.status == "done" or p.status == "cancelled" { String("answered") } else { String("failed") })
                 _ = i.chat.posts.remove(run)
             }
             if p.usage > 0 {
-                let doc = try i.store.chat_app(p.user.copy())
-                try i.store.put_chat_app(p.user.copy(), chats.spent(doc, p.place.copy(), chats.day_of(now()), p.usage))
+                let doc = try i.store.chat_app(p.user.copy(), p.app.copy())
+                try i.store.put_chat_app(p.user.copy(), p.app.copy(), chats.spent(doc, p.place.copy(), chats.day_of(now()), p.usage))
                 try i.chat_updated(p.user.copy())
             }
         }
     }
 
     // A post that went, or didn't: its working message's id and thread, the
-    // webhook it was made with, a reply's sent_to, a question's message.
-    fn chat_posted(i: mut Instance, user: String, key: i64, data: Json) ! Error {
+    // webhook it was made with, a reply's sent_to, a question's message, and on
+    // Telegram, which agent a reply to it goes on to.
+    fn chat_posted(i: mut Instance, user: String, app: String, key: i64, data: Json) ! Error {
         if key == 0 { return }
         let k = i.chat.keys.remove(key) else return
         let error = str_at(data.copy(), "error") ?? String()
@@ -34569,6 +34906,7 @@ impl Instance {
                 var made = Json.Null
                 var hook_at = (String(), String(), String(), String())
                 var made_thread = (String(), String())
+                var mapped = (String(), String())
                 if let p = mut i.chat.posts.find(run.copy()) {
                     p.posting = false
                     place = p.place.copy()
@@ -34580,6 +34918,7 @@ impl Instance {
                             if th.len() > 0 and not p.dm { made_thread = (th.copy(), p.channel.copy()) }
                             if th.len() > 0 { p.thread = th }
                         }
+                        if p.app == "telegram" and message.len() > 0 { mapped = ("chat_posted/{user}/telegram:{p.channel}:{message}", "{p.agent}\n{p.root}") }
                     }
                     finished = p.status.len() > 0
                     made = at(data.copy(), "hook")
@@ -34589,13 +34928,21 @@ impl Instance {
                 // A thread loom started is its channel's, for what's said in it next.
                 let (thread, parent) = made_thread
                 if thread.len() > 0 {
-                    if let b = mut i.chat.bots.find(user.copy()) { b.parents.insert(thread, parent) }
+                    if let b = mut i.chat.bots.find(chat_bot_key(user.copy(), String("discord"))) { b.parents.insert(thread, parent) }
                 }
-                try i.chat_post_kept(user, place, hook_at, made, error)
+                let (meta_key, meta_value) = mapped
+                if meta_key.len() > 0 { try i.store.set_meta(meta_key, meta_value) }
+                try i.chat_post_kept(user, app, place, hook_at, made, error)
                 if finished { try i.chat_finish(run) }
             },
             ChatKey.Post(place, agent, name, color) => {
-                try i.chat_post_kept(user, place.copy(), (place, agent, name, color), at(data, "hook"), error)
+                try i.chat_post_kept(user, app, place.copy(), (place, agent, name, color), at(data, "hook"), error)
+            },
+            ChatKey.Placed(place) => {
+                try i.chat_post_kept(user, app, place, (String(), String(), String(), String()), Json.Null, error)
+            },
+            ChatKey.Mapped(prefix, value) => {
+                if message.len() > 0 { try i.store.set_meta("{prefix}{message}", value) }
             },
             ChatKey.Answer(owner, reply, sent_to) => {
                 if error.len() > 0 { return }
@@ -34611,54 +34958,79 @@ impl Instance {
         }
     }
 
-    // What a post told of its place: a webhook it made for an agent there, (the
-    // channel, the agent, its name and colour), is kept, and why loom can't post
-    // there shows on the place, until it can.
-    fn chat_post_kept(i: Instance, user: String, place: String, hook_at: (String, String, String, String), made: Json, error: String) ! Error {
-        var doc = try i.store.chat_app(user.copy())
-        if made != Json.Null {
+    // What a post told of its place: a webhook it made for an agent on Discord,
+    // (the channel, the agent, its name and colour), is kept, and why loom can't
+    // post there shows on the place, until it can.
+    fn chat_post_kept(i: Instance, user: String, app: String, place: String, hook_at: (String, String, String, String), made: Json, error: String) ! Error {
+        var doc = try i.store.chat_app(user.copy(), app.copy())
+        if made != Json.Null and app == "discord" {
             let (channel, agent, name, color) = hook_at
             doc = chats.with_hook(doc, channel, agent, made, name, color)
         }
         let was = str_at(chats.place_in(doc.copy(), place.copy()) ?? Json.Null, "error") ?? String()
-        let now_error = if error.len() > 0 { "The bot couldn't post there: {error}. Let it see the channel, send messages, make threads and manage webhooks there." } else { String() }
+        let fix = if app == "telegram" { "Let it send messages in the group." } else { "Let it see the channel, send messages, make threads and manage webhooks there." }
+        let now_error = if error.len() > 0 { "The bot couldn't post there: {error}. {fix}" } else { String() }
         if was != now_error { doc = chats.with_error(doc, place.copy(), now_error) }
-        try i.store.put_chat_app(user.copy(), doc)
+        try i.store.put_chat_app(user.copy(), app, doc)
         if was != now_error { try i.chat_updated(user) }
     }
 
-    // An agent's post in a Discord channel it answers in, as itself, such as a
-    // routine's report (its chat_post tool): through its webhook there, in the
-    // channel rather than a thread, pinging nobody. Never while it answers
-    // someone else's ask, whose answer goes back to them by itself.
+    // An agent's post in a channel or group it answers in, as itself, such as a
+    // routine's report (its chat_post tool): on Discord through its webhook there,
+    // in the channel rather than a thread; on Telegram as the bot, under the
+    // agent's name. It pings nobody. Never while it answers someone else's ask,
+    // whose answer goes back to them by itself.
     fn chat_post_tool(i: mut Instance, g: Grant, channel: String, text: String) -> Json ! Error {
         let words = text.trim().copy()
         if words.len() == 0 { return tool_error(String("text is empty.")) }
-        if let r = i.runs.find(i.calling_run(g.copy())) {
-            if r.starter == "chat" { return tool_error(String("Not while you answer someone else on Discord: your answer goes back to them by itself.")) }
+        let run_id = i.calling_run(g.copy())
+        if let r = i.runs.find(run_id.copy()) {
+            if r.starter == "chat" {
+                var shown = String("Discord")
+                if let p = i.chat.posts.find(run_id) { shown = chats.app_name(p.app.copy()) }
+                return tool_error("Not while you answer someone else on {shown}: your answer goes back to them by itself.")
+            }
         }
         let user = g.user.copy()
-        let doc = try i.store.chat_app(user.copy())
-        if doc == Json.Null or not i.chat.bots.contains(user.copy()) { return tool_error(String("Your person hasn't connected Discord to loom. They do that in loom's Settings, under Chat apps.")) }
-        let (found, why) = chats.post_place(doc.copy(), g.agent.copy(), channel)
+        var docs = List<Json>()
+        for app in chats.APPS.split(",") {
+            if not i.chat.bots.contains(chat_bot_key(user.copy(), app.copy())) { continue }
+            let doc = try i.store.chat_app(user.copy(), app.copy())
+            if doc != Json.Null { docs.push(merge(doc, Obj.new().s("app", app.copy()).done())) }
+        }
+        if docs.len() == 0 { return tool_error(String("Your person hasn't connected a chat app to loom. They do that in loom's Settings, under Chat apps.")) }
+        let (found, why) = chats.post_place(docs.copy(), g.agent.copy(), channel)
         let p = found else return tool_error(why)
+        let app = str_at(p.copy(), "app") ?? String("discord")
+        let shown = chats.app_name(app.copy())
         let place = str_at(p.copy(), "id") ?? String()
         let where = chats.place_name(p)
         let a = try i.store.agent(user.copy(), g.agent.copy()) else return tool_error(String("You aren't one of your person's agents."))
         let name = str_at(a.copy(), "name") ?? String("Agent")
         let color = str_at(a, "color") ?? String()
-        let hook = chats.hook_of(doc, place.copy(), g.agent.copy())
-        var refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
-        let picture = chats.picture_data(color.copy())
-        // A long one goes on in more messages, in order: the bot posts one at a time.
-        for part in chats.answer_parts(words.copy(), 0, String()) {
-            let post = discord.Post { channel: place.copy(), dm: false, start: String(), thread: String(), thread_name: String(), agent: g.agent.copy(), name: name.copy(), picture: picture.copy(), hook: hook.copy(), refresh: refresh, edit: String(), body: chats.say(part.copy()) }
-            let key = i.chat_key(ChatKey.Post(place.copy(), g.agent.copy(), name.copy(), color.copy()))
-            i.chat_order(user.copy(), discord.Job.Posting(key, post))
-            refresh = false
+        if app == "telegram" {
+            for part in chats.answer_parts_in(words.copy(), 0, String(), telegram.SAY_MOST) {
+                let key = i.chat_key(ChatKey.Placed(place.copy()))
+                i.tg_order(user.copy(), telegram.Job.Posting(key, telegram.Post { chat: place.copy(), topic: String(), reply_to: String(), edit: String(), name: name.copy(), body: chats.say(part.copy()) }))
+            }
+        } else {
+            var doc = Json.Null
+            for d in docs {
+                if str_at(d.copy(), "app") == some(String("discord")) { doc = d.copy() }
+            }
+            let hook = chats.hook_of(doc, place.copy(), g.agent.copy())
+            var refresh = hook != Json.Null and not chats.same_look(hook.copy(), name.copy(), color.copy())
+            let picture = chats.picture_data(color.copy())
+            // A long one goes on in more messages, in order: the bot posts one at a time.
+            for part in chats.answer_parts(words.copy(), 0, String()) {
+                let post = discord.Post { channel: place.copy(), dm: false, start: String(), thread: String(), thread_name: String(), agent: g.agent.copy(), name: name.copy(), picture: picture.copy(), hook: hook.copy(), refresh: refresh, edit: String(), body: chats.say(part.copy()) }
+                let key = i.chat_key(ChatKey.Post(place.copy(), g.agent.copy(), name.copy(), color.copy()))
+                i.chat_order(user.copy(), discord.Job.Posting(key, post))
+                refresh = false
+            }
         }
-        i.log(user, g.agent.copy(), "message", "Posted on Discord, in {where}: {cut_short(words, 80)}", g.agent.copy())
-        return tool_text("Posted in {where} on Discord.")
+        i.log(user, g.agent.copy(), "message", "Posted on {shown}, in {where}: {cut_short(words, 80)}", g.agent.copy())
+        return tool_text("Posted in {where} on {shown}.")
     }
 
     // A call of Discord's HTTP API answered: a role made for an agent is kept,
@@ -34672,8 +35044,8 @@ impl Instance {
         }
         if let ChatKey.Member(owner, place, name, server) = k.copy() {
             let found = if status == 200 { chats.member_named(at(data, "body"), name.copy()) } else { none }
-            let doc = try i.store.chat_app(owner.copy())
-            try i.store.put_chat_app(owner.copy(), chats.with_looked_up(doc, place, name, found, if server.len() > 0 { server } else { String("its server") }))
+            let doc = try i.store.chat_app(owner.copy(), String("discord"))
+            try i.store.put_chat_app(owner.copy(), String("discord"), chats.with_looked_up(doc, place, name, found, if server.len() > 0 { server } else { String("its server") }))
             try i.chat_updated(owner)
             return
         }
@@ -34682,8 +35054,8 @@ impl Instance {
             if status != 200 { return }
             let role = str_at(at(data, "body"), "id") ?? String()
             if role.len() == 0 { return }
-            let doc = try i.store.chat_app(owner.copy())
-            try i.store.put_chat_app(owner, chats.with_name(chats.with_role(doc, guild, agent.copy(), role), agent, name, color))
+            let doc = try i.store.chat_app(owner.copy(), String("discord"))
+            try i.store.put_chat_app(owner, String("discord"), chats.with_name(chats.with_role(doc, guild, agent.copy(), role), agent, name, color))
         }
     }
 

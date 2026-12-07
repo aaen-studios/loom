@@ -1,0 +1,166 @@
+module tests.fake_telegram.main
+
+// A fake Telegram, for testing chat apps (docs/integrations.md, "Chat apps") without the
+// real one. Its Bot API is at /botTOKEN/METHOD, as api.telegram.org's is, for the bot
+// token TOKEN only (any other is 401):
+//
+//     getMe                  the bot `loom` (777), @aaen_loom_bot, which doesn't read every message
+//     getUpdates             the updates from `offset` on, held up to a second while there are none
+//     sendMessage            a message as the bot: 100, 101, …
+//     editMessageText        that message changed
+//     setMyCommands, deleteMyCommands, answerCallbackQuery   taken
+//
+// It listens on 127.0.0.1 and prints `fake telegram: http://127.0.0.1:PORT` once it
+// does. For tests:
+//
+//     POST /test/update     adds the update in the body, numbered, for getUpdates
+//     GET /test/calls       every call of the Bot API but getUpdates so far, {method, body}
+//
+//     calx tests/fake_telegram/main.calx
+import std.http.server.{Request, Response, Server}
+import std.io
+import std.json.{Json, parse}
+import std.time.{Timestamp}
+
+pub const TOKEN: str = "777:fake-telegram-token-0123456789"
+
+struct Waiting {
+    req: Request
+    offset: i64
+    until: i64
+}
+
+struct Fake {
+    calls: List<Json>
+    updates: List<Json>
+    next_update: i64
+    next_message: i64
+    waiting: List<Waiting>
+}
+
+fn now_ms() -> i64 {
+    return unsafe { Timestamp.now() }.unix_ms
+}
+
+fn object(pairs: List<(str, Json)>) -> Json {
+    var m = LinkedMap<String, Json>()
+    for (k, v) in pairs {
+        m.insert(String(k), v.copy())
+    }
+    return Json.Object(m)
+}
+
+fn json(status: u16, body: Json) -> Response {
+    return Response.new(status, String("application/json"), "{body}".to_bytes())
+}
+
+fn answer(result: Json) -> Response {
+    return json(200, object([("ok", Json.Bool(true)), ("result", result.copy())]))
+}
+
+impl Fake {
+    // The updates from `offset` on.
+    fn from(self: Fake, offset: i64) -> List<Json> {
+        var out = List<Json>()
+        for u in self.updates {
+            if ((u.get(String("update_id")) ?? Json.Null).as_i64() ?? 0) >= offset { out.push(u.copy()) }
+        }
+        return out
+    }
+
+    fn api(self: mut Fake, server: mut Server, req: Request) {
+        let want = "/bot{TOKEN}/"
+        if not req.path.starts_with(want.copy()) {
+            server.respond(req, json(401, object([("ok", Json.Bool(false)), ("error_code", Json.Int(401)), ("description", Json.Str(String("Unauthorized")))])))
+            return
+        }
+        let method = req.path[want.len()..].copy()
+        let body = match parse(String.from_utf8(req.body.copy()) ?? String()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        if method == "getMe" {
+            server.respond(req, answer(object([("id", Json.Int(777)), ("is_bot", Json.Bool(true)), ("first_name", Json.Str(String("loom"))), ("username", Json.Str(String("aaen_loom_bot"))), ("can_join_groups", Json.Bool(true)), ("can_read_all_group_messages", Json.Bool(false))])))
+            return
+        }
+        if method == "getUpdates" {
+            let offset = (body.get(String("offset")) ?? Json.Null).as_i64() ?? 0
+            // offset -1 is the newest update alone.
+            if offset < 0 {
+                var last = List<Json>()
+                if self.updates.len() > 0 { last.push(self.updates[self.updates.len() - 1].copy()) }
+                server.respond(req, answer(Json.Array(last)))
+                return
+            }
+            let found = self.from(offset)
+            if found.len() > 0 {
+                server.respond(req, answer(Json.Array(found)))
+                return
+            }
+            self.waiting.push(Waiting { req: req.copy(), offset: offset, until: now_ms() + 1000 })
+            return
+        }
+        self.calls.push(object([("method", Json.Str(method.copy())), ("body", body.copy())]))
+        if method == "sendMessage" {
+            self.next_message += 1
+            server.respond(req, answer(object([("message_id", Json.Int(self.next_message)), ("chat", object([("id", body.get(String("chat_id")) ?? Json.Null)]))])))
+            return
+        }
+        if method == "editMessageText" {
+            server.respond(req, answer(object([("message_id", body.get(String("message_id")) ?? Json.Null)])))
+            return
+        }
+        server.respond(req, answer(Json.Bool(true)))
+    }
+
+    // Answers each held getUpdates that has updates now, or that waited its second.
+    fn flush(self: mut Fake, server: mut Server) {
+        var still = List<Waiting>()
+        for w in self.waiting {
+            let found = self.from(w.offset)
+            if found.len() > 0 or now_ms() >= w.until {
+                server.respond(w.req.copy(), answer(Json.Array(found)))
+            } else {
+                still.push(w.copy())
+            }
+        }
+        self.waiting = still
+    }
+}
+
+fn main() ! Error {
+    var server = try Server.listen(0)
+    server.log = false
+    let base = server.url().trim_suffix("/").copy()
+    var fake = Fake { calls: List<Json>(), updates: List<Json>(), next_update: 0, next_message: 99, waiting: List<Waiting>() }
+    println("fake telegram: {base}")
+    io.flush()
+    loop {
+        match server.next_event(100) {
+            some(Request(req)) => {
+                if req.path == "/test/calls" {
+                    server.respond(req, json(200, Json.Array(fake.calls.copy())))
+                } else if req.path == "/test/update" {
+                    let u = match parse(String.from_utf8(req.body.copy()) ?? String()) {
+                        ok(j) => j,
+                        err(_) => Json.Null,
+                    }
+                    fake.next_update += 1
+                    var m = LinkedMap<String, Json>()
+                    m.insert(String("update_id"), Json.Int(fake.next_update))
+                    if let Json.Object(fields) = u {
+                        for (k, v) in fields { m.insert(k.copy(), v.copy()) }
+                    }
+                    fake.updates.push(Json.Object(m))
+                    server.respond(req, json(200, object([("update_id", Json.Int(fake.next_update))])))
+                } else if req.path.starts_with("/bot") {
+                    fake.api(mut server, req)
+                } else {
+                    server.respond(req, Response.error(404))
+                }
+            },
+            _ => {},
+        }
+        fake.flush(mut server)
+    }
+}

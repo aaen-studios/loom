@@ -1,0 +1,294 @@
+module tests.protocol.chat_telegram
+
+// Chat apps on Telegram (docs/integrations.md, "Chat apps"), against the fake Telegram
+// (tests/fake_telegram). A token Telegram turns away is bad_token; the fake's is taken.
+// The bot added to a group makes it one the person can link, and a place there gives
+// the agent a command in the group's menu. The person links their Telegram account
+// with the code loom shows, from the app's link. Their own ask, by the agent's
+// command, is their message in the agent's chat, told it's from Telegram; the bot
+// answers as a reply to it under the agent's name, its working message becoming the
+// answer. Someone the place lets ask by username goes in a thread of the agent's,
+// whose step that changes something asks with Allow and Deny, which only the
+// person can press. A reply to an agent's post goes on to it, "start a job on this"
+// reads what loom heard in the group, an agent posts there with chat_post, and
+// anyone else is ignored.
+//
+//     calx tests/protocol/chat_telegram.calx
+import std.fs
+import std.http.{Header, get, post}
+import std.json.{Json, parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, int_at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+const TOKEN: str = "777:fake-telegram-token-0123456789"
+const GROUP: i64 = -1001234
+
+fn start_fake() -> (Child, String) ! Error {
+    let path = try fs.absolute(String("tests/fake_telegram/main.calx"))
+    let child = try Command.new(calx()).arg(path).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake telegram: "), 120000) else {
+        child.kill()
+        fail "the fake Telegram didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn calls(fake: String) -> List<Json> ! Error {
+    var req = get("{fake}/test/calls", List<Header>(), 30000, 8388608)
+    let r = try req.wait()
+    if let Json.Array(xs) = try parse(String.from_utf8(r.body) ?? String()) { return xs }
+    return List<Json>()
+}
+
+// The first call of the fake's Bot API from the `from`th on whose method is `method`
+// and whose parameters have `body_has`, once there is one, and how many calls there
+// were by then.
+fn call_like(fake: String, from: usize, method: str, body_has: str) -> (Json, usize) ! Error {
+    var waited = 0
+    loop {
+        let cs = try calls(fake.copy())
+        var k = from
+        while k < cs.len() {
+            let c = cs[k].copy()
+            k += 1
+            if str_at(c.copy(), "method") == some(String(method)) and "{at(c.copy(), "body")}".contains(body_has) { return (c, k) }
+        }
+        if waited > 600 {
+            var k2 = from
+            while k2 < cs.len() {
+                eprintln("  call: {cs[k2]}")
+                k2 += 1
+            }
+            fail "the fake Telegram had no {method} with {body_has}"
+        }
+        unsafe { sleep(100000000) }
+        waited += 1
+    }
+}
+
+fn update(fake: String, u: Json) ! Error {
+    var req = post("{fake}/test/update", [Header { name: String("Content-Type"), value: String("application/json") }], "{u}".to_bytes(), 30000, 65536)
+    let r = try req.wait()
+    if r.status != 200 { fail "the fake Telegram didn't take the update" }
+}
+
+fn person(id: i64, first: str, username: str) -> Json {
+    return Obj.new().i("id", id).b("is_bot", false).s("first_name", String(first)).s("username", String(username)).done()
+}
+
+// A message on Telegram, as an update's `message` gives it.
+fn message(id: i64, chat: i64, kind: str, from: Json, text: String, reply_to: i64) -> Json {
+    var chat_o = Obj.new().i("id", chat).s("type", String(kind))
+    if kind != "private" { chat_o = chat_o.s("title", String("Minecraft crew")) }
+    var o = Obj.new().i("message_id", id).j("from", from).j("chat", chat_o.done()).i("date", 1).s("text", text)
+    if reply_to > 0 { o = o.j("reply_to_message", Obj.new().i("message_id", reply_to).j("chat", Obj.new().i("id", chat).done()).done()) }
+    return Obj.new().j("message", o.done()).done()
+}
+
+fn press(id: str, presser: Json, data: String, on: i64) -> Json {
+    return Obj.new().j("callback_query", Obj.new().s("id", String(id)).j("from", presser).s("data", data).j("message", Obj.new().i("message_id", on).j("chat", Obj.new().i("id", GROUP).done()).done()).done()).done()
+}
+
+// Telegram's connection in `chats`, as an answer or chat.updated gives it.
+fn telegram_of(v: Json) -> Json {
+    if let Json.Array(cs) = at(v, "chats") {
+        for c in cs {
+            if str_at(c.copy(), "app") == some(String("telegram")) { return c.copy() }
+        }
+    }
+    return Json.Null
+}
+
+// Telegram's connection as chat.updated gives it, the next time `key` in it has `value`.
+fn chat_with(app: mut Session, key: str, value: str) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "chat.updated", 60000)
+        let c = telegram_of(e)
+        if "{at(c.copy(), key)}".contains(value) { return c }
+    }
+}
+
+fn created(app: mut Session, conversation: String, role: str) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String(role)) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn updated(app: mut Session, id: String) -> Json ! Error {
+    loop {
+        let e = try app.until("event", "message.updated", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "id") == some(id.copy()) { return m }
+    }
+}
+
+fn run(i: Instance, fake: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let elliot = person(9001, "Elliot", "elliot")
+    let ola = person(9002, "Ola", "ola_mc")
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Minecraft")).s("acp_agent", String("fake")).s("instructions", String("")).s("color", String("moss")).s("permission", String("allow")).b("code_mode", false).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let off = try app.cmd("q_2", "chat.get", Obj.new().s("app", String("telegram")).done())
+    try check(str_at(at(at(off.copy(), "value"), "chat"), "state") == some(String("off")) and str_at(telegram_of(at(off.copy(), "value")), "state") == some(String("off")), "with no bot, Telegram is off, in chats beside Discord")
+    try check(str_at(at(at(off, "value"), "chat"), "app") == some(String("telegram")), "and chat is the app it was asked for")
+
+    let bad = try app.cmd("q_3", "chat.connect", Obj.new().s("app", String("telegram")).s("token", String("1:not-the-bot-token-at-all")).done())
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_token")), "a token Telegram turns away is bad_token")
+    let good = try app.cmd("q_4", "chat.connect", Obj.new().s("app", String("telegram")).s("token", String(TOKEN)).done())
+    let chat = at(at(good, "value"), "chat")
+    try check(str_at(chat.copy(), "state") == some(String("connected")) and str_at(at(chat.copy(), "bot"), "username") == some(String("aaen_loom_bot")), "the bot's token is taken, and the bot is the one Telegram says")
+    try check(str_at(chat.copy(), "invite") == some(String("https://t.me/aaen_loom_bot?startgroup=true")) and at(at(chat.copy(), "bot"), "reads") == Json.Bool(false), "with the link that adds it to a group, and whether it reads every message")
+    try check(not "{good}".contains(TOKEN), "and the token is never shown")
+    let discord = try app.cmd("q_4b", "chat.get", Json.Null)
+    try check(str_at(at(at(discord, "value"), "chat"), "app") == some(String("discord")) and str_at(at(at(discord, "value"), "chat"), "state") == some(String("off")), "chat with no app is still Discord's")
+    let secrets = try app.cmd("q_5", "secret.list", Json.Null)
+    try check("{secrets}".contains("TELEGRAM_BOT_TOKEN"), "the token is kept as the person's secret")
+
+    // The bot added to a group.
+    let added = Obj.new().j("my_chat_member", Obj.new().j("chat", Obj.new().i("id", GROUP).s("type", String("supergroup")).s("title", String("Minecraft crew")).done()).j("from", elliot.copy()).j("new_chat_member", Obj.new().s("status", String("member")).j("user", Obj.new().i("id", 777).b("is_bot", true).done()).done()).done()).done()
+    try update(fake.copy(), added)
+    _ = try chat_with(mut app, "groups", "Minecraft crew")
+    try check(true, "the bot added to a group makes it one to link")
+    let placed = try app.cmd("q_6", "chat.place", Obj.new().s("app", String("telegram")).j("place", Obj.new().s("id", "{GROUP}").j("agents", Json.Array([Json.Str(agent.copy())])).j("people", Json.Array([Obj.new().s("name", String("@ola_mc")).done()])).done()).done())
+    let place = "{at(at(placed, "value"), "chat")}"
+    try check(place.contains(#""name":"Minecraft crew""#) and place.contains(#""kind":"group""#) and place.contains(#"{"id":"","name":"ola_mc"}"#), "a group the bot is in is a place, with someone added by username")
+    let (commands, _) = try call_like(fake.copy(), 0, "setMyCommands", "minecraft")
+    let menu = "{at(commands, "body")}"
+    try check(menu.contains(#""command":"loom""#) and menu.contains(#""command":"minecraft","description":"Ask Minecraft""#) and menu.contains(#""scope":{"type":"chat","chat_id":-1001234}"#), "the agent is a command in the group's menu")
+    let unseen = try app.cmd("q_7", "chat.place", Obj.new().s("app", String("telegram")).j("place", Obj.new().s("id", String("-100999")).j("agents", Json.Array([Json.Str(agent.copy())])).done()).done())
+    try check(str_at(at(unseen, "error"), "code") == some(String("bad_request")), "one it isn't in isn't")
+
+    let linked = try app.cmd("q_8", "chat.link", Obj.new().s("app", String("telegram")).done())
+    let tg = at(at(linked, "value"), "chat")
+    let code = str_at(at(tg.copy(), "code"), "code") ?? String()
+    try check(str_at(tg, "link") == some("https://t.me/aaen_loom_bot?start=link{code}"), "linking gives a code, and a link that sends it")
+    try update(fake.copy(), message(1, 9001, "private", elliot.copy(), "/start link{code}", 0))
+    let you = try chat_with(mut app, "you", "9001")
+    try check(str_at(at(you, "you"), "name") == some(String("Elliot")), "sent to the bot, it links the person's Telegram account")
+    _ = try call_like(fake.copy(), 0, "sendMessage", "Linked to loom as Elliot")
+
+    // What's said in the group before is heard, for context.
+    try update(fake.copy(), message(48, GROUP, "supergroup", ola.copy(), String("The server crashed at 03:00. Can someone look?"), 0))
+
+    // The person's own ask, by the agent's command.
+    let start = (try calls(fake.copy())).len()
+    try update(fake.copy(), message(50, GROUP, "supergroup", elliot.copy(), String("/minecraft@aaen_loom_bot\n/context\nThe server is fine."), 0))
+    let asked = try app.until("event", "message.created", 60000)
+    let mine = at(asked, "message")
+    let main_chat = str_at(mine.copy(), "conversation") ?? String()
+    try check(str_at(mine.copy(), "role") == some(String("person")) and str_at(at(mine.copy(), "via"), "app") == some(String("telegram")) and str_at(at(mine.copy(), "via"), "place") == some(String("Minecraft crew")), "the person's own ask is their message in the agent's chat, with where it came from")
+    try check("{at(mine, "blocks")}".contains("The server is fine.") and not "{asked}".contains("/minecraft"), "in its own words, without the command")
+    let reply = try created(mut app, main_chat.copy(), "agent")
+    let told = "{at(reply.copy(), "blocks")}"
+    try check(told.contains("Telegram, in Minecraft crew") and told.contains("The server crashed at 03:00"), "the agent is told it's from Telegram, and what was said there before")
+    let (working, at_working) = try call_like(fake.copy(), start, "sendMessage", "Thinking")
+    let wbody = "{at(working.copy(), "body")}"
+    try check(wbody.contains(#""reply_parameters":{"message_id":50"#) and wbody.contains("<b>Minecraft</b>"), "the bot answers as a reply to the ask, under the agent's name")
+    let (answer, _) = try call_like(fake.copy(), at_working, "editMessageText", "This message comes from Telegram")
+    try check("{at(answer, "body")}".contains(#""message_id":"#) and "{at(answer, "body")}".contains(#""parse_mode":"HTML""#), "the working message becomes its answer")
+    let sent = try updated(mut app, str_at(reply, "id") ?? String())
+    try check((str_at(at(sent, "sent_to"), "url") ?? String()).starts_with("https://t.me/c/1234/"), "and the reply says where it was sent")
+    let working_id = int_at(at(working, "body"), "chat_id") ?? 0
+    try check(working_id == GROUP, "in the group")
+
+    // Someone the place lets ask by username.
+    let before_ola = (try calls(fake.copy())).len()
+    try update(fake.copy(), message(60, GROUP, "supergroup", ola.copy(), String("/minecraft /context\n/ask Whitelist Sondre_09\nDone, Sondre_09 is on."), 0))
+    var thread = String()
+    var line = Json.Null
+    loop {
+        let e = try app.until("event", "message.created", 60000)
+        let m = at(e, "message")
+        if str_at(m.copy(), "role") == some(String("person")) and str_at(at(m.copy(), "outside"), "name") == some(String("Ola")) { thread = str_at(m.copy(), "conversation") ?? String() }
+        if str_at(m.copy(), "role") == some(String("loom")) and str_at(m.copy(), "conversation") == some(main_chat.copy()) { line = m.copy() }
+        if thread.len() > 0 and line != Json.Null { break }
+    }
+    try check(thread != main_chat and "{at(line, "blocks")}".contains(#""app":"telegram""#), "someone else's ask goes in a thread of the agent's, with a line in its chat")
+    let (question, _) = try call_like(fake.copy(), before_ola, "sendMessage", "needs Elliot")
+    let q = "{at(question, "body")}"
+    let data_at = q.find("l:") ?? 0
+    let allow = q[data_at..].split("\"")[0].copy()
+    try check(allow.starts_with("l:") and allow.ends_with(":y") and q.contains(":n\"") and allow.len() <= 64, "a step that changes something asks, with Allow and Deny")
+    let (asked_msg, _) = try call_like(fake.copy(), before_ola, "sendMessage", "Thinking")
+    try check("{at(asked_msg, "body")}".contains(#""message_id":60"#), "answered as a reply to their ask")
+    try update(fake.copy(), press("cb1", ola.copy(), allow.copy(), 0))
+    _ = try call_like(fake.copy(), before_ola, "answerCallbackQuery", "Only Elliot can answer this")
+    try check(true, "only the person can press them")
+    try update(fake.copy(), press("cb2", elliot.copy(), allow, 0))
+    _ = try call_like(fake.copy(), before_ola, "answerCallbackQuery", "Allowed")
+    let (pressed, _) = try call_like(fake.copy(), before_ola, "editMessageText", "Allowed by Elliot")
+    try check("{at(pressed, "body")}".contains(#""inline_keyboard":[]"#), "the person's press answers it, and the question says so")
+    let other_reply = try created(mut app, thread.copy(), "agent")
+    try check("{at(other_reply, "blocks")}".contains("Ola, someone on Telegram in Minecraft crew"), "the agent is told who asks, and that it isn't its person")
+    let (first_part, _) = try call_like(fake.copy(), before_ola, "editMessageText", "Ola, someone on Telegram")
+    _ = try call_like(fake.copy(), before_ola, "sendMessage", "Done, Sondre_09 is on.")
+    let done_id = int_at(at(first_part, "body"), "message_id") ?? 0
+
+    // A reply to the agent's post goes on to it, in the same thread.
+    try update(fake.copy(), message(70, GROUP, "supergroup", ola.copy(), String("thanks"), done_id))
+    let more = try created(mut app, thread.copy(), "person")
+    try check("{at(more, "blocks")}".contains("thanks"), "a reply to an agent's post goes on to it, in the same thread")
+
+    // The person's "start a job on this": a task, told what loom heard there.
+    let before_job = (try calls(fake.copy())).len()
+    try update(fake.copy(), message(80, GROUP, "supergroup", elliot.copy(), String("/minecraft start a job on this: /context"), 0))
+    var task_chat = String()
+    loop {
+        let e = try app.until("event", "conversation.created", 60000)
+        let c = at(e, "conversation")
+        if str_at(c.copy(), "task") != none and str_at(c.copy(), "agent") == some(agent.copy()) {
+            task_chat = str_at(c, "id") ?? String()
+            break
+        }
+    }
+    let (job, _) = try call_like(fake.copy(), before_job, "sendMessage", "Started a job: /context")
+    try check("{at(job, "body")}".contains(#""text":"Open in loom","url":"https://loom.rip/open/#c="#), "the person's \"start a job on this\" starts a task, with Open in loom")
+    let job_reply = try created(mut app, task_chat.copy(), "agent")
+    try check("{at(job_reply, "blocks")}".contains("Ola: The server crashed at 03:00"), "told what loom heard in the group")
+
+    // An agent posts as itself in a group it answers in.
+    let before_post = (try calls(fake.copy())).len()
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("s_1")).s("conversation", main_chat.copy()).s("text", String(#"/mcp chat_post {"text":"Nightly report: all 4 servers up."}"#)).done())
+    let posted = "{at(try created(mut app, main_chat.copy(), "agent"), "blocks")}"
+    try check(posted.contains("Posted in Minecraft crew on Telegram"), "an agent's chat_post goes to the one group it answers in")
+    let (report, _) = try call_like(fake.copy(), before_post, "sendMessage", "Nightly report")
+    try check("{at(report, "body")}".contains("<b>Minecraft</b>\\nNightly report: all 4 servers up."), "under its name")
+
+    // Anyone else is ignored.
+    let before_stranger = (try calls(fake.copy())).len()
+    try update(fake.copy(), message(90, GROUP, "supergroup", person(9003, "Someone", "someone"), String("/minecraft hi"), 0))
+    unsafe { sleep(1500000000) }
+    try check((try calls(fake.copy())).len() == before_stranger, "someone the place doesn't let ask is ignored")
+
+    let gone = try app.cmd("q_9", "chat.disconnect", Obj.new().s("app", String("telegram")).done())
+    try check(str_at(at(at(gone, "value"), "chat"), "state") == some(String("off")) and "{at(at(gone, "value"), "chat")}".contains("Minecraft crew"), "disconnecting stops the bot and keeps the places")
+    let left = try app.cmd("q_10", "secret.list", Json.Null)
+    try check(not "{left}".contains("TELEGRAM_BOT_TOKEN"), "and forgets its token")
+}
+
+fn main() ! Error {
+    let (fake_child, fake) = try start_fake()
+    let inst = match Instance.start_with([String("--test-telegram"), fake.copy()]) {
+        ok(i) => i,
+        err(e) => {
+            fake_child.kill()
+            fail "{e}"
+        },
+    }
+    let failure: String? = match run(inst.copy(), fake) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    fake_child.kill()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nchat_telegram: all good")
+}
