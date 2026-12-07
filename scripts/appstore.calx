@@ -1075,6 +1075,20 @@ fn status() ! Error {
     try friends_link(mut api, app)
 }
 
+/// Every TestFlight group the app has: its name, ID, whether it's internal, and its
+/// public link. Reads only.
+fn list_groups() ! Error {
+    var api = try Api.from_env()
+    let app = try app_id(mut api)
+    for g in try api.all("/v1/betaGroups?filter[app]={app}&limit=200") {
+        let a = at(g.copy(), "attributes")
+        let internal = at(a.copy(), "isInternalGroup").as_bool() ?? false
+        let enabled = at(a.copy(), "publicLinkEnabled").as_bool() ?? false
+        let link = attr(g.copy(), "publicLink")
+        println("{attr(g.copy(), "name")}: id {id_of(g.copy())}, {if internal { "internal" } else { "external" }}, public link {if link.len() > 0 { link } else { String("none") }}{if enabled { "" } else { " (off)" }}")
+    }
+}
+
 /// The words of `a` after the command that aren't flags or a flag's value.
 fn positional(a: List<String>) -> List<String> {
     var out = List<String>()
@@ -1116,6 +1130,8 @@ fn main() ! Error {
         try write_key(a[1].copy())
     } else if what == "status" {
         try status()
+    } else if what == "groups" {
+        try list_groups()
     } else {
         eprintln("appstore: unknown command {what}")
         exit(2)

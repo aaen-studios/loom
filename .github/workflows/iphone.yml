@@ -49,9 +49,9 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "build builds main and uploads nothing; review sends the newest release to App Review"
+        description: "build builds main and uploads nothing; review sends the newest release to App Review; groups lists the TestFlight groups"
         type: choice
-        options: [build, review]
+        options: [build, review, groups]
         default: build
 
 permissions:
@@ -78,6 +78,7 @@ jobs:
       upload: ${{ steps.plan.outputs.upload }}
       review: ${{ steps.plan.outputs.review }}
       friends: ${{ steps.plan.outputs.friends }}
+      groups: ${{ steps.plan.outputs.groups }}
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
       number: ${{ steps.plan.outputs.number }}
@@ -98,12 +99,12 @@ jobs:
         run: |
           if [ -z "$KEY" ]; then
             echo "::notice::The App Store Connect secrets aren't set, so nothing is built or sent (ios/RELEASING.md)."
-            printf 'build=false\nupload=false\nreview=false\nfriends=false\n' >> "$GITHUB_OUTPUT"
+            printf 'build=false\nupload=false\nreview=false\nfriends=false\ngroups=false\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           newest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
           newest="${newest#v}"
-          build=false; upload=false; review=false; friends=false; tag=false; version=""
+          build=false; upload=false; review=false; friends=false; groups=false; tag=false; version=""
           case "$EVENT" in
             push)
               if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -115,6 +116,7 @@ jobs:
             workflow_dispatch)
               case "$WHAT" in
                 review) review=true ;;
+                groups) groups=true ;;
                 *) build=true ;;
               esac ;;
           esac
@@ -139,6 +141,7 @@ jobs:
             echo "upload=$upload"
             echo "review=$review"
             echo "friends=$friends"
+            echo "groups=$groups"
             echo "tag=$tag"
             echo "version=$version"
             echo "number=$NUMBER"
@@ -279,6 +282,26 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           NUMBER: ${{ needs.plan.outputs.number }}
         run: calx scripts/appstore.calx beta "$VERSION" "$NUMBER" --notes "$(git log -1 --format=%s)"
+
+  # Every TestFlight group, with its ID and public link, when asked. Reads only.
+  groups:
+    needs: plan
+    if: needs.plan.outputs.groups == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/calx
+        with:
+          objects: false
+
+      - name: TestFlight's groups
+        run: calx scripts/appstore.calx groups
 
   # The newest release to App Review, one review at a time: a tag's own build, or on
   # the schedule the newest tag's newest. Runs one at a time too.
