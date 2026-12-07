@@ -654,17 +654,21 @@ export function play(app: HTMLElement) {
 		mineOn(row);
 	};
 	app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]').forEach(reactsOf);
-	// A message's ⋯ on its bar opens its menu: its quick reactions on top, then a line, Reply,
-	// Copy, Pin or Unpin, Branch from here, Make a card… and, after a line, Delete, which goes at
-	// once and leaves a quiet mark where it was (docs/chat.md, "Deleting a message"; app.rs,
-	// ctx_menu, deleted_mark). A right click on a view in it opens the same menu with the view's
-	// own items after the reactions, Copy as picture, Save as picture… and Save as app…, then a
+	// A message's ⋯ on its bar opens its menu under the bar, the bar kept and ⋯ lit while it's
+	// open: what the bar doesn't have, Copy, Pin or Unpin, Branch from here, Make a card… and,
+	// after a line, Delete, which goes at once and leaves a quiet mark where it was (docs/chat.md,
+	// "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view in it opens
+	// the whole menu: its quick reactions on top, then a line, the view's own items, Copy as picture, Save as picture… and Save as app…, then a
 	// line (view_menu.rs), and a live view's controls before those, then a line. Branch from
 	// here, Make a card… and the view's picture and app items only close it here.
 	let menu: HTMLElement | null = null;
+	let barRow: HTMLElement | null = null;
 	const unmenu = () => {
 		menu?.remove();
 		menu = null;
+		barRow?.classList.remove('menu-open');
+		barRow?.querySelector('.msg-bar .more-btn')?.setAttribute('aria-expanded', 'false');
+		barRow = null;
 	};
 	const remove = (row: HTMLElement) => {
 		const mark = tpl('demo-gone');
@@ -674,9 +678,16 @@ export function play(app: HTMLElement) {
 		// Deleting a message takes its pin.
 		if (pinned.delete(row)) drawPins();
 	};
-	const msgMenu = (row: HTMLElement, e: MouseEvent, view: HTMLElement | null) => {
+	const msgMenu = (row: HTMLElement, e: MouseEvent, view: HTMLElement | null, more: HTMLElement | null = null) => {
 		unmenu();
 		menu = tpl('demo-more');
+		// From the bar's ⋯: neither the reactions nor Reply, which the bar has.
+		if (more) {
+			const strip = menu.querySelector('.menu-reacts')!;
+			strip.nextElementSibling!.remove();
+			strip.remove();
+			menu.querySelector('[data-act="reply"]')!.remove();
+		}
 		if (view) menu.prepend(...tpl('demo-view-items').children);
 		const live = view && lives.get(view);
 		if (live) {
@@ -695,23 +706,34 @@ export function play(app: HTMLElement) {
 		}
 		// Its quick reactions over everything, each the person's own on or off, and the smiley,
 		// which puts 👀 on or off here (app.rs, react_strip). A pick shuts the menu.
-		const strip = menu.querySelector<HTMLElement>('.menu-reacts')!;
-		menu.prepend(strip, strip.nextElementSibling!);
-		const mine = mineOf(row);
-		for (const b of strip.querySelectorAll<HTMLButtonElement>('[data-react]')) {
-			b.classList.toggle('on', mine.has(b.dataset.react!));
-			b.addEventListener('click', () => {
-				react(row, b.dataset.react!, !mine.has(b.dataset.react!));
+		const strip = menu.querySelector<HTMLElement>('.menu-reacts');
+		if (strip) {
+			menu.prepend(strip, strip.nextElementSibling!);
+			const mine = mineOf(row);
+			for (const b of strip.querySelectorAll<HTMLButtonElement>('[data-react]')) {
+				b.classList.toggle('on', mine.has(b.dataset.react!));
+				b.addEventListener('click', () => {
+					react(row, b.dataset.react!, !mine.has(b.dataset.react!));
+					unmenu();
+				});
+			}
+			strip.querySelector('[data-react-pick]')!.addEventListener('click', () => {
+				react(row, '👀', !mine.has('👀'));
 				unmenu();
 			});
 		}
-		strip.querySelector('[data-react-pick]')!.addEventListener('click', () => {
-			react(row, '👀', !mine.has('👀'));
-			unmenu();
-		});
 		const at = app.getBoundingClientRect();
-		menu.style.left = `${Math.min(e.clientX - at.left, at.width - 240)}px`;
-		menu.style.top = `${e.clientY - at.top + 6}px`;
+		let top = e.clientY - at.top + 6;
+		if (more) {
+			// Its right end under the bar's, a little below it.
+			const bar = more.closest('.msg-bar')!.getBoundingClientRect();
+			menu.style.left = `${Math.max(8, bar.right - at.left - 200)}px`;
+			top = bar.bottom - at.top + 4;
+			barRow = row;
+			row.classList.add('menu-open');
+			more.setAttribute('aria-expanded', 'true');
+		} else menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
+		menu.style.top = `${top}px`;
 		// Pin, or Unpin with its crossed-out pin while it's pinned.
 		if (pinned.has(row)) {
 			const item = menu.querySelector('[data-act="pin"]')!;
@@ -731,9 +753,14 @@ export function play(app: HTMLElement) {
 		app.append(menu);
 		// Kept inside the window, as the app's menus are.
 		const low = at.height - menu.offsetHeight - 8;
-		if (e.clientY - at.top + 6 > low) menu.style.top = `${Math.max(8, low)}px`;
+		if (top > low) menu.style.top = `${Math.max(8, low)}px`;
 	};
-	const moreOf = (b: HTMLElement) => b.addEventListener('click', (e) => msgMenu(b.closest<HTMLElement>('.row')!, e, null));
+	// A second press shuts it.
+	const moreOf = (b: HTMLElement) =>
+		b.addEventListener('click', (e) => {
+			if (b.getAttribute('aria-expanded') === 'true') unmenu();
+			else msgMenu(b.closest<HTMLElement>('.row')!, e, null, b);
+		});
 	app.querySelectorAll<HTMLElement>('.msgs .more-btn').forEach(moreOf);
 	app.querySelectorAll<HTMLElement>('.msgs .placed-view').forEach((v) =>
 		v.addEventListener('contextmenu', (e) => {

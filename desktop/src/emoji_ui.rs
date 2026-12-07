@@ -541,11 +541,7 @@ impl Loom {
             .flex()
             .items_center()
             .gap(px(space::M))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.emoji_ui.shut_at = this.emoji_ui.told.clone();
                 cx.notify();
@@ -863,11 +859,7 @@ impl Loom {
             .flex()
             .flex_col()
             .gap(px(space::XS))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .overflow_hidden()
             // A click outside shuts it, but one on the smiley, which shuts it itself.
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -1492,11 +1484,7 @@ impl Render for EmojiCard {
             .flex()
             .items_center()
             .gap(px(space::M))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .child(picture_at(
                 &self.text,
                 self.custom.as_deref(),

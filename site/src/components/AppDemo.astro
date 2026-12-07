@@ -2566,8 +2566,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.as-menu button {
 		display: flex;
 		align-items: center;
-		gap: var(--space-s);
-		padding: 6px var(--space-m);
+		gap: 9px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border-radius: var(--radius-row);
 		font-family: inherit;
 		font-size: var(--size-small);
@@ -2575,11 +2576,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink);
 		cursor: pointer;
 	}
-	.as-more button {
-		gap: var(--space-m);
-	}
 	.as-more .i {
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	.as-menu button:hover {
 		background: var(--hover);
@@ -2813,12 +2811,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.msg-bar {
 		position: absolute;
 		z-index: 2;
-		top: -20px;
+		top: -26px;
 		right: -8px;
 		display: flex;
 		align-items: center;
 		gap: 1px;
-		padding: 3px;
+		padding: 2px;
 		background: var(--card-fill);
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-card);
@@ -2836,7 +2834,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border-color: var(--line);
 	}
 	.row:hover .msg-bar,
-	.msg-bar:focus-within {
+	.msg-bar:focus-within,
+	.row.menu-open .msg-bar {
 		opacity: 1;
 		pointer-events: auto;
 	}
@@ -2844,21 +2843,26 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 30px;
-		height: 30px;
+		width: 24px;
+		height: 24px;
 		padding: 0;
 		border: 0;
-		border-radius: 7px;
+		border-radius: 6px;
 		background: transparent;
 		color: var(--ink-2);
 		font: inherit;
-		font-size: 18px;
+		font-size: 15px;
 		line-height: 1;
 		cursor: pointer;
 		transition: background-color 0.12s, color 0.12s;
 	}
 	.msg-bar button:hover {
 		background: var(--hover);
+		color: var(--ink);
+	}
+	/* More, while its menu is open. */
+	.msg-bar .more-btn[aria-expanded='true'] {
+		background: var(--active);
 		color: var(--ink);
 	}
 	/* Drawn from data-emoji, so the bubble that holds the bar keeps its words as they are. */
@@ -2870,14 +2874,14 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--active);
 	}
 	.msg-bar .i {
-		width: 16px;
-		height: 16px;
+		width: 14px;
+		height: 14px;
 	}
 	.bar-line {
 		flex: none;
 		width: 1px;
-		height: 18px;
-		margin: 0 3px;
+		height: 14px;
+		margin: 0 2px;
 		background: var(--line);
 	}
 	/* A pinned message keeps its pin by its corner, which unpins it, and gives way to the bar
@@ -3472,23 +3476,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			display: none;
 		}
 	}
+	/* Drawn as a message's bar is (app.rs, menu_card): its card, line and shadow. */
 	.msg-menu {
 		position: absolute;
 		z-index: 5;
 		display: flex;
 		flex-direction: column;
-		width: 230px;
-		padding: 4px;
-		background: var(--raised);
+		width: 200px;
+		padding: 3px;
+		background: var(--card-fill);
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-card);
-		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		box-shadow: var(--menu-shadow);
+	}
+	@media (prefers-color-scheme: light) {
+		:root:not([data-theme='dark']) .msg-menu {
+			border-color: var(--line);
+		}
+	}
+	:root[data-theme='light'] .msg-menu {
+		border-color: var(--line);
 	}
 	.msg-menu button {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 6px 8px;
+		gap: 9px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border: 0;
 		border-radius: var(--radius-row);
 		background: transparent;
@@ -3505,15 +3519,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.msg-menu .i {
 		width: 14px;
 		height: 14px;
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	.msg-menu .danger,
 	.msg-menu .danger .i {
 		color: var(--bad);
 	}
 	.menu-line {
+		flex: none;
 		height: 1px;
-		margin: 4px 0;
+		margin: 3px 4px;
 		background: var(--line);
 	}
 	/* The menu's quick reactions on top (app.rs, react_strip): six emoji, each the person's own
@@ -3523,25 +3538,25 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		align-items: center;
 		justify-content: space-between;
 		gap: 2px;
-		padding: 0 2px 4px;
+		padding: 1px 1px 0;
 	}
 	.msg-menu .menu-reacts button {
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 28px;
-		height: 28px;
+		width: 24px;
+		height: 24px;
 		padding: 0;
-		border-radius: 50%;
-		font-size: 17px;
+		border-radius: 6px;
+		font-size: 15px;
 		line-height: 1;
 	}
 	.msg-menu .menu-reacts button.on {
 		background: var(--active);
 	}
 	.msg-menu .menu-reacts .i {
-		width: 16px;
-		height: 16px;
+		width: 14px;
+		height: 14px;
 		color: var(--ink-3);
 	}
 	.msg-menu .menu-reacts button:hover .i {
@@ -3550,11 +3565,36 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.menu-reacts-line {
 		flex: none;
 		width: 1px;
-		height: 17px;
+		height: 14px;
+		margin: 0 2px;
 		background: var(--line);
 	}
 	.menu-reacts + .menu-line {
 		margin-top: 0;
+	}
+	/* Every other menu, dropdown, picker and small popover is drawn as the message menu is
+	   (app.rs, MenuLook): the card's fill, a hairline edge, its corners and the menu's shadow. */
+	.app .plus,
+	.app .as-menu,
+	.app .pins-pop,
+	.app .context-card,
+	.app .draft-later,
+	.app .picked {
+		background: var(--card-fill);
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-card);
+		box-shadow: var(--menu-shadow);
+	}
+	.app .pins-pop {
+		border-radius: 12px;
+	}
+	@media (prefers-color-scheme: light) {
+		:root:not([data-theme='dark']) :is(.plus, .as-menu, .pins-pop, .context-card, .draft-later, .picked) {
+			border-color: var(--line);
+		}
+	}
+	:root[data-theme='light'] :is(.plus, .as-menu, .pins-pop, .context-card, .draft-later, .picked) {
+		border-color: var(--line);
 	}
 	/* What's left of a deleted message: a quiet line where it was, on its sender's side. */
 	.row.deleted > :not(.gone) {
@@ -3673,6 +3713,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		--card-inset: var(--bg);
 		--card-edge: var(--line);
 		--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.55);
+		--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.3);
 	}
 	@media (prefers-color-scheme: light) {
 		:root:not([data-theme='dark']) .app {
@@ -3680,6 +3721,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			--card-inset: var(--raised);
 			--card-edge: var(--line-strong);
 			--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.1);
+			--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.06);
 		}
 	}
 	:root[data-theme='light'] .app {
@@ -3687,6 +3729,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		--card-inset: var(--raised);
 		--card-edge: var(--line-strong);
 		--card-shadow: 0 10px 28px -16px rgb(0 0 0 / 0.1);
+		--menu-shadow: 0 6px 20px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.06);
 	}
 	/* A T3 thread's card: the card frame, its edge lightly in sky while the thread works. */
 	/* A draft card (draft_view.rs): the whole email as it goes out, then one line once it's
@@ -3892,7 +3935,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink-3);
 	}
 	.draft-later button {
-		padding: 6px 10px;
+		display: flex;
+		align-items: center;
+		height: 28px;
+		padding: 0 9px;
 		border-radius: var(--radius-row);
 		color: var(--ink);
 		text-align: left;
@@ -4869,9 +4915,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.plus-row {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 9px;
 		min-width: 0;
-		padding: 8px 12px;
+		height: 28px;
+		padding: 0 9px 0 7px;
 		border-radius: var(--radius-row);
 		font-size: var(--size-small);
 		line-height: 1.4;
@@ -4880,11 +4927,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		cursor: pointer;
 	}
 	.plus-row.two {
+		height: auto;
 		padding-top: 5px;
 		padding-bottom: 5px;
 	}
 	.plus-row > .i {
-		color: var(--ink-2);
+		color: var(--ink-3);
 	}
 	/* The lit row: a breath of the agent's colour (app.rs, plus_tint). */
 	.plus-row.lit {

@@ -773,6 +773,11 @@ pub struct Loom {
     /// Whether a view's menu shows the view's reminders in its place, after its
     /// Reminders › was pressed (`view_menu`).
     ctx_reminders: bool,
+    /// Whether the menu came from a message bar's More, under it, rather than a right
+    /// click: only what the bar doesn't have, and the bar kept while it's open.
+    ctx_bar: bool,
+    /// The message whose bar is kept because its More menu is open, as last drawn.
+    bar_held: Option<String>,
     /// The context menu of a view's node a right-click on a message was on, its items
     /// first in the message's menu (docs/weft-spec.md, "Menus and sheets").
     ctx_weft: Option<crate::weft::draw::Context>,
@@ -2224,6 +2229,8 @@ ACTA_KEY=secret:ACTA_KEY",
             emoji_rename,
             ctx_emoji: None,
             ctx_reminders: false,
+            ctx_bar: false,
+            bar_held: None,
             ctx_weft: None,
             drafts: HashMap::new(),
             draft_for: String::new(),
@@ -5554,11 +5561,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .flex_col()
             .gap(px(space::M))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 if !this.model.space_busy {
                     this.model.space_open = false;
@@ -10078,11 +10081,7 @@ ACTA_KEY=secret:ACTA_KEY",
             pop.p(px(space::XS))
                 .flex()
                 .flex_col()
-                .rounded(px(radius::CARD))
-                .border_1()
-                .border_color(p.line)
-                .bg(p.raised)
-                .shadow_lg()
+                .menu_look(p)
                 .occlude()
                 .on_hover(cx.listener(|this, over: &bool, _, cx| this.update_hovered(1, *over, cx)))
                 .child(head)
@@ -10633,11 +10632,13 @@ ACTA_KEY=secret:ACTA_KEY",
             .id(id.into())
             .role(Role::MenuItem)
             .aria_label(title.to_string())
+            .flex_none()
+            .h(px(MENU_ROW))
             .flex()
             .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(space::S))
+            .gap(px(space::S + 1.0))
+            .pl(px(space::S - 1.0))
+            .pr(px(space::S + 1.0))
             .rounded(px(radius::ROW))
             .cursor_pointer()
             .text_size(px(size::SMALL))
@@ -10645,10 +10646,11 @@ ACTA_KEY=secret:ACTA_KEY",
             .soft_hover(transparent_black(), p.hover, None)
             .child(
                 div()
-                    .text_color(if danger { p.bad } else { p.ink_2 })
+                    .flex_none()
+                    .text_color(if danger { p.bad } else { p.ink_3 })
                     .child(Icon::new(icon).small()),
             )
-            .child(div().flex_1().child(title.to_string()))
+            .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
     }
 
     /// The view `view` in the chat's message `message`, when it has reminders.
@@ -11407,11 +11409,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .p(px(space::XS))
             .flex()
             .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.mention = None;
                 cx.notify();
@@ -11472,9 +11470,11 @@ ACTA_KEY=secret:ACTA_KEY",
                     .role(Role::MenuItem)
                     .flex()
                     .items_center()
-                    .gap(px(space::S))
-                    .px(px(space::M))
-                    .py(px(space::XS + 2.0))
+                    .flex_none()
+                    .h(px(MENU_ROW))
+                    .gap(px(space::S + 1.0))
+                    .pl(px(space::S - 1.0))
+                    .pr(px(space::S + 1.0))
                     .rounded(px(radius::ROW))
                     .cursor_pointer()
                     .text_size(px(size::SMALL))
@@ -11870,13 +11870,12 @@ ACTA_KEY=secret:ACTA_KEY",
             .relative()
             .flex()
             .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(if line.is_some() {
-                space::XS + 1.0
-            } else {
-                space::S
-            }))
+            // As a menu's rows are (`menu_item`), two lines where it has a line under it.
+            .gap(px(space::S + 1.0))
+            .pl(px(space::S - 1.0))
+            .pr(px(space::S + 1.0))
+            .when(line.is_some(), |d| d.py(px(space::XS + 1.0)))
+            .when(line.is_none(), |d| d.h(px(MENU_ROW)))
             .rounded(px(radius::ROW))
             .cursor_pointer()
             .text_size(px(size::SMALL))
@@ -11885,7 +11884,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(
                 div()
                     .flex_none()
-                    .text_color(p.ink_2)
+                    .text_color(p.ink_3)
                     .child(Icon::new(icon).small()),
             )
             .child(
@@ -12089,11 +12088,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .p(px(space::XS))
             .flex()
             .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .child(
                 canvas(
                     move |b, _, _| {
@@ -12382,11 +12377,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .p(px(space::XS))
             .flex()
             .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
@@ -12397,7 +12388,7 @@ ACTA_KEY=secret:ACTA_KEY",
             let default = agent.followed(&o.id);
             panel = panel.child(
                 div()
-                    .px(px(space::M))
+                    .px(px(space::S + 1.0))
                     .pt(px(if n == 0 { space::XS } else { space::M }))
                     .pb(px(space::XS))
                     .text_size(px(size::CAPTION))
@@ -12435,9 +12426,11 @@ ACTA_KEY=secret:ACTA_KEY",
             .id(SharedString::from(id))
             .flex()
             .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(space::S))
+            .flex_none()
+            .h(px(MENU_ROW))
+            .gap(px(space::S + 1.0))
+            .pl(px(space::S + 1.0))
+            .pr(px(space::S - 1.0))
             .rounded(px(radius::ROW))
             .cursor_pointer()
             .text_size(px(size::SMALL))
@@ -12469,6 +12462,7 @@ ACTA_KEY=secret:ACTA_KEY",
         self.ctx_emoji = crate::emoji::hovered()
             .and_then(|l| l.strip_prefix(crate::emoji::OWN_LINK).map(String::from));
         self.ctx_reminders = false;
+        self.ctx_bar = false;
         self.ctx_weft = crate::weft::draw::take_context();
         self.ctx = Some((at, on));
         cx.notify();
@@ -12531,7 +12525,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(radius::ROW))
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.active))
                     .soft_hover(
@@ -12539,7 +12533,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         p.hover,
                         None,
                     )
-                    .child(emoji_ui::picture(&e, None, (side * 0.6).round()))
+                    .child(emoji_ui::picture(&e, None, 15.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let f = this.model.react(&id, &e, !on);
                         this.send(f);
@@ -12550,7 +12544,14 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let more = id.to_string();
         strip
-            .child(div().flex_none().w(px(1.0)).h(px(side * 0.6)).bg(p.line))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(14.0))
+                    .mx(px(2.0))
+                    .bg(p.line),
+            )
             .child(
                 div()
                     .id("react-more")
@@ -12559,12 +12560,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(radius::ROW))
                     .cursor_pointer()
                     .text_color(p.ink_3)
                     .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
                     .tooltip(tip("More emoji"))
-                    .child(Icon::new(Ico::FaceSlightlySmiling).small())
+                    .child(Icon::new(Ico::FaceSlightlySmiling).xsmall())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.ctx = None;
                         this.emoji_ui.react_to = Some(more.clone());
@@ -12573,32 +12574,44 @@ ACTA_KEY=secret:ACTA_KEY",
             )
     }
 
+    /// Keeps the bar of the message whose More menu is open shown, and lets the last one
+    /// go, as the menu opens and shuts.
+    fn hold_bar(&mut self) {
+        let now = match (&self.ctx, self.ctx_bar) {
+            (Some((_, Ctx::Message(id, _, _))), true) => Some(id.clone()),
+            _ => None,
+        };
+        if now == self.bar_held {
+            return;
+        }
+        if let Some(was) = self.bar_held.take() {
+            motion::hold(bar_held_key(&was), false);
+        }
+        if let Some(id) = &now {
+            motion::hold(bar_held_key(id), true);
+        }
+        self.bar_held = now;
+    }
+
     /// The menu a right-click opened, at the pointer, with what can be done to what was
     /// clicked: the same things its buttons and the agent menu do.
     fn ctx_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.p;
+        self.hold_bar();
         let (at, on) = self.ctx.clone()?;
+        let from_bar = self.ctx_bar;
         let close = |this: &mut Loom, cx: &mut Context<Loom>| {
             this.ctx = None;
             cx.notify();
         };
-        let mut panel = div()
-            .occlude()
-            .w(px(layout::MENU))
-            .p(px(space::XS))
-            .flex()
-            .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+        let mut panel = menu_card(p, MENU_W).on_mouse_down_out(cx.listener(
+            move |this, e: &MouseDownEvent, _, cx| {
                 // A view's submenu, beside its items here, is part of the menu.
                 if !crate::weft::draw::in_submenu(e.position) {
                     close(this, cx)
                 }
-            }));
+            },
+        ));
         match on {
             // A view's reminders, after its Reminders › was pressed, in the menu's place:
             // back, then each with when it comes and × to stop it. Once it has none,
@@ -12617,7 +12630,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                 cx.notify();
                             })),
                     )
-                    .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                    .child(menu_line(p));
                 let now = chrono::Local::now();
                 for (n, r) in v.reminders.iter().enumerate() {
                     let (message, view, reminder) = (id.clone(), view.clone(), r.id.clone());
@@ -12656,16 +12669,17 @@ ACTA_KEY=secret:ACTA_KEY",
                         _ => None,
                     })
                     .filter(|m| !m.deleted)?;
-                // Its quick reactions first, as React has them, then a line.
-                if !m.live && !m.queued {
+                // Its quick reactions first, then a line; from the bar's More, which has
+                // them, not.
+                if !m.live && !m.queued && !from_bar {
                     panel = panel
                         .child(
                             div()
-                                .px(px(2.0))
-                                .pb(px(space::XS))
-                                .child(self.react_strip(&m.id, 28.0, cx)),
+                                .px(px(1.0))
+                                .pt(px(1.0))
+                                .child(self.react_strip(&m.id, BAR_BUTTON, cx)),
                         )
-                        .child(div().mb(px(space::XS)).h(px(1.0)).bg(p.line));
+                        .child(menu_line(p));
                 }
                 // The view the right click was on: its own items first, then a line.
                 let v = view.and_then(|view| {
@@ -12682,12 +12696,12 @@ ACTA_KEY=secret:ACTA_KEY",
                             let _ = this.update(cx, |this, cx| close(this, cx));
                         });
                         panel = panel.children(w.rows(p, done, cx));
-                        panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                        panel = panel.child(menu_line(p));
                     }
                     let muted = crate::weft::audio::muted(&crate::weft::audio::key(&m.id, &v.id));
                     for item in crate::view_menu::items(&v, muted, model::now_ms()) {
                         let Some(item) = item else {
-                            panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                            panel = panel.child(menu_line(p));
                             continue;
                         };
                         // One that opens a list of its own shows it in the menu's place.
@@ -12728,7 +12742,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                 })),
                         );
                     }
-                    panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                    panel = panel.child(menu_line(p));
                 }
                 // Words selected in it: what's done with them, first (LOO-200).
                 if let Some(words) = picked.filter(|w| model::selected_in(&m, w)) {
@@ -12751,7 +12765,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             )),
                         );
                     }
-                    panel = panel.child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                    panel = panel.child(menu_line(p));
                 }
                 // One of the person's own the right-click was on: its name.
                 let own = self
@@ -12771,16 +12785,18 @@ ACTA_KEY=secret:ACTA_KEY",
                                     close(this, cx);
                                 })),
                         )
-                        .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line));
+                        .child(menu_line(p));
                 }
                 let reply_id = m.id.clone();
-                panel = panel.child(
-                    self.menu_item("ctx-reply", Ico::Reply, "Reply", false)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            close(this, cx);
-                            this.start_reply(&reply_id, None, false, window, cx);
-                        })),
-                );
+                if !from_bar {
+                    panel = panel.child(
+                        self.menu_item("ctx-reply", Ico::Reply, "Reply", false)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                close(this, cx);
+                                this.start_reply(&reply_id, None, false, window, cx);
+                            })),
+                    );
+                }
                 // The person's own emoji copy as their names, but not in code.
                 let text = model::copy_text(&m, &self.model.tools);
                 if !text.is_empty() {
@@ -12831,16 +12847,14 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
                 // Delete, in red after a line: at once, leaving a mark (LOO-208).
                 if can_delete {
-                    panel = panel
-                        .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line))
-                        .child(
-                            self.menu_item("ctx-delete", Ico::Trash, "Delete", true)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let f = this.model.delete_message(&gone_id);
-                                    this.send(f);
-                                    close(this, cx);
-                                })),
-                        );
+                    panel = panel.child(menu_line(p)).child(
+                        self.menu_item("ctx-delete", Ico::Trash, "Delete", true)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let f = this.model.delete_message(&gone_id);
+                                this.send(f);
+                                close(this, cx);
+                            })),
+                    );
                 }
             }
             Ctx::Table(rows) => {
@@ -12969,7 +12983,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 let rename = folder.clone();
                 panel = self
                     .new_menu(panel, Some(folder.clone()), cx)
-                    .child(div().my(px(space::XS)).h(px(1.0)).bg(p.line))
+                    .child(menu_line(p))
                     .child(
                         self.menu_item("ctx-rename-folder", Ico::Pencil, "Rename", false)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -12991,6 +13005,8 @@ ACTA_KEY=secret:ACTA_KEY",
             deferred(
                 anchored()
                     .position(at)
+                    // From the bar's More, its right end under the bar's.
+                    .when(from_bar, |a| a.anchor(gpui::Anchor::TopRight))
                     .snap_to_window_with_margin(px(space::S))
                     .child(panel),
             )
@@ -13387,20 +13403,10 @@ ACTA_KEY=secret:ACTA_KEY",
         let under_header = self.menu_at.is_none();
         // It takes the pointer, so a click on an item reaches it and not the sheet under
         // it, which would close the menu first.
-        let panel = div()
-            .occlude()
+        let panel = menu_card(p, if under_header { layout::MENU } else { MENU_W })
             .when(under_header, |d| {
                 d.absolute().top(px(layout::TITLEBAR - 4.0))
             })
-            .w(px(layout::MENU))
-            .p(px(space::XS))
-            .flex()
-            .flex_col()
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
@@ -15965,11 +15971,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .flex_col()
                 .items_center()
                 .gap(px(space::M))
-                .bg(p.raised)
-                .border_1()
-                .border_color(p.line_strong)
-                .rounded(px(radius::CARD))
-                .shadow_lg()
+                .menu_look(p)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.custom_color = false;
                     this.color_closed_at = Some(Instant::now());
@@ -16228,11 +16230,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .flex_col()
             .gap(px(space::S))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.shape_open = false;
                 this.draw_drag = false;
@@ -22042,11 +22040,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .rounded(px(radius::CARD))
-            .border_1()
-            .border_color(p.line_strong)
-            .bg(p.raised)
-            .shadow_lg()
+            .menu_look(p)
             .text_color(p.ink)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 if this.context_card.as_ref().is_some_and(|c| c.kept) {
@@ -22700,11 +22694,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 .w_full()
                 .flex()
                 .flex_col()
+                .menu_look(p)
                 .rounded(px(PINS_RADIUS))
-                .border_1()
-                .border_color(p.line_strong)
-                .bg(p.raised)
-                .shadow_lg()
                 .overflow_hidden()
                 .text_color(p.ink)
                 .track_focus(&self.pins_keys)
@@ -23283,11 +23274,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .gap(px(2.0))
             .p(px(2.0))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.line_strong)
-            .rounded(px(radius::CARD))
-            .shadow_lg()
+            .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.picked = None;
                 cx.notify();
@@ -36280,7 +36267,28 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                 .filter(|r| r.mine())
                 .map(|r| r.emoji.clone())
                 .collect();
-            Some(message_bar(p, &m.id, &mine, this.clone()).into_any_element())
+            // Shown while the message or the bar itself is under the pointer, so moving
+            // on to the bar, which hangs over the message's top edge, keeps it; fading
+            // in and out as the row's other things do. One fade for both, so crossing from
+            // the message to the bar doesn't dip while one fades out and the other in;
+            // the keys are still asked, so a change to any draws the row again. Its More
+            // menu open keeps it too (`bar_held_key`).
+            let row_key = motion::hover_key(SharedString::from(format!("msg-{}", m.id)));
+            let bar_key = motion::hover_key(SharedString::from(format!("bar-{}", m.id)));
+            let held_key = bar_held_key(&m.id);
+            let on_row = motion::hovered(&row_key);
+            let on_bar = motion::hovered(&bar_key);
+            let held = motion::hovered(&held_key);
+            motion::level(&row_key, on_row, motion::HOVER);
+            motion::level(&bar_key, on_bar, motion::HOVER);
+            motion::level(&held_key, held, motion::HOVER);
+            let shown_key = SharedString::from(format!("bar-shown-{}", m.id));
+            let shown = motion::level(&shown_key, on_row || on_bar || held, motion::HOVER);
+            (shown > 0.0).then(|| {
+                motion::tracks_hover(message_bar(p, &m.id, &mine, held, this.clone()), bar_key)
+                    .opacity(shown)
+                    .into_any_element()
+            })
         }
         _ => None,
     };
@@ -36416,8 +36424,9 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
         }
         Row::Approval(_) => (format!("row-{ix}"), None),
     };
-    div()
-        .id(SharedString::from(row_id))
+    // Its hover, which its bar shows while it lasts.
+    let row_key = motion::hover_key(SharedString::from(row_id.clone()));
+    motion::tracks_hover(div().id(SharedString::from(row_id)), row_key)
         .when_some(said, |d, said| d.role(Role::ListItem).aria_label(said))
         .w_full()
         .flex()
@@ -36926,22 +36935,102 @@ fn reaction_marks(
     Some(row.into_any_element())
 }
 
+/// The key a message's bar is kept shown under while its More menu is open
+/// (`Loom::hold_bar`).
+fn bar_held_key(message: &str) -> SharedString {
+    SharedString::from(format!("bar-held-{message}"))
+}
+
+/// A menu's card, as a message's bar is drawn: `w` wide, its rows `menu_item`s.
+fn menu_card(p: Palette, w: f32) -> Div {
+    div()
+        .occlude()
+        .w(px(w))
+        .p(px(MENU_PAD))
+        .flex()
+        .flex_col()
+        .menu_look(p)
+}
+
+/// How every menu, dropdown, picker and small popover is drawn, as a message's bar is: the
+/// card's fill, a hairline edge, its corners and a lifting shadow.
+trait MenuLook: Styled + Sized {
+    fn menu_look(self, p: Palette) -> Self {
+        self.bg(card_fill(p))
+            .border_1()
+            .border_color(if p.dark { p.line_strong } else { p.line })
+            .rounded(px(radius::CARD))
+            .shadow(menu_shadow(p))
+    }
+}
+
+impl MenuLook for Div {}
+impl MenuLook for Stateful<Div> {}
+
+/// A menu card's shadow: the bar's, and a close one under it so it lifts off a page as
+/// white as itself.
+fn menu_shadow(p: Palette) -> Vec<BoxShadow> {
+    let black: Hsla = rgb(0x000000).into();
+    vec![
+        BoxShadow {
+            color: black.opacity(if p.dark { 0.5 } else { 0.10 }),
+            offset: point(px(0.0), px(6.0)),
+            blur_radius: px(20.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+        BoxShadow {
+            color: black.opacity(if p.dark { 0.3 } else { 0.06 }),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(2.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+    ]
+}
+
+/// The line between a menu's groups.
+fn menu_line(p: Palette) -> Div {
+    div()
+        .flex_none()
+        .mx(px(MENU_PAD + 1.0))
+        .my(px(MENU_PAD))
+        .h(px(1.0))
+        .bg(p.line)
+}
+
+/// A right-click menu's width, its padding and its rows' height.
+const MENU_W: f32 = 200.0;
+const MENU_PAD: f32 = 3.0;
+const MENU_ROW: f32 = 28.0;
+
 /// The quick reactions a message's bar has, before the picker.
 const BAR_QUICK: [&str; 3] = ["👍", "❤️", "😂"];
 
+/// A message bar's buttons, square, and the room round them.
+const BAR_BUTTON: f32 = 24.0;
+const BAR_PAD: f32 = 2.0;
+
 /// A message's bar, on hover over its bubble's top right corner (docs/design.md, "A message's
 /// bar"): its quick reactions, each the person's own on or off (`mine`), and the whole
-/// picker, then Reply and More, whose menu has Pin, Branch and the rest.
-fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) -> Stateful<Div> {
+/// picker, then Reply and More, whose menu under it has Copy, Pin, Branch and Delete, More
+/// lit while it's open (`held`).
+fn message_bar(
+    p: Palette,
+    id: &str,
+    mine: &[String],
+    held: bool,
+    this: WeakEntity<Loom>,
+) -> Stateful<Div> {
     let button = |key: String, tip_words: &'static str| {
         div()
             .id(SharedString::from(key))
-            .size(px(30.0))
+            .size(px(BAR_BUTTON))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(radius::ROW + 1.0))
+            .rounded(px(radius::ROW))
             .cursor_pointer()
             .text_color(p.ink_2)
             .tooltip(tip(tip_words))
@@ -36949,19 +37038,17 @@ fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) ->
     let mut bar = div()
         .id(SharedString::from(format!("bar-{id}")))
         .absolute()
-        .top(px(-space::L - space::XS))
+        .top(px(-(BAR_BUTTON + 2.0 * BAR_PAD + 2.0 - space::XS)))
         .right(px(-space::S))
         .flex()
         .items_center()
         .gap(px(1.0))
-        .p(px(3.0))
+        .p(px(BAR_PAD))
         .rounded(px(radius::CARD))
         .bg(card_fill(p))
         .border_1()
         .border_color(if p.dark { p.line_strong } else { p.line })
         .shadow(card_shadow(p))
-        .opacity(0.0)
-        .group_hover("row", |s| s.opacity(1.0))
         .occlude();
     for (k, e) in BAR_QUICK.iter().enumerate() {
         let on = mine.iter().any(|m| m == e);
@@ -36974,7 +37061,7 @@ fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) ->
                     p.hover,
                     None,
                 )
-                .child(emoji_ui::picture(&e, None, 18.0))
+                .child(emoji_ui::picture(&e, None, 15.0))
                 .on_click(move |_, _, cx| {
                     let _ = this.update(cx, |loom, cx| {
                         let f = loom.model.react(&id, &e, !on);
@@ -36989,7 +37076,7 @@ fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) ->
     bar.child(
         button(format!("bar-{id}-pick"), "More emoji")
             .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-            .child(Icon::new(Ico::FaceSlightlySmiling).small())
+            .child(Icon::new(Ico::FaceSlightlySmiling).xsmall())
             .on_click(move |_, window, cx| {
                 let _ = to_pick.update(cx, |loom, cx| {
                     loom.emoji_ui.react_to = Some(pick.clone());
@@ -37000,31 +37087,59 @@ fn message_bar(p: Palette, id: &str, mine: &[String], this: WeakEntity<Loom>) ->
     .child(
         div()
             .flex_none()
-            .mx(px(3.0))
+            .mx(px(2.0))
             .w(px(1.0))
-            .h(px(18.0))
+            .h(px(14.0))
             .bg(p.line),
     )
     .child(
         button(format!("bar-{id}-reply"), "Reply")
             .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-            .child(Icon::new(Ico::Reply).small())
+            .child(Icon::new(Ico::Reply).xsmall())
             .on_click(move |_, window, cx| {
                 let _ = to_reply.update(cx, |loom, cx| {
                     loom.start_reply(&reply, None, false, window, cx)
                 });
             }),
     )
-    .child(
+    .child({
+        // Where it is, so its menu opens under the bar's right end.
+        let at = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let seen = at.clone();
         button(format!("bar-{id}-more"), "More")
-            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-            .child(Icon::new(Ico::Ellipsis).small())
+            .when(held, |d| d.bg(p.active).text_color(p.ink))
+            .soft_hover(
+                if held { p.active } else { transparent_black() },
+                p.hover,
+                Some((if held { p.ink } else { p.ink_2 }, p.ink)),
+            )
+            .child(Icon::new(Ico::Ellipsis).xsmall())
+            .child(
+                canvas(move |b, _, _| seen.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
             .on_mouse_down(MouseButton::Left, move |e, _, cx| {
                 cx.stop_propagation();
                 let _ = to_more.update(cx, |loom, cx| {
+                    // Open, a second press shuts it.
+                    if held {
+                        loom.ctx = None;
+                        cx.notify();
+                        return;
+                    }
                     loom.picked = None;
-                    loom.open_ctx(e.position, Ctx::Message(more.clone(), None, None), cx)
+                    let under = at.get().map_or(e.position, |b| {
+                        point(
+                            b.right() + px(BAR_PAD + 1.0),
+                            b.bottom() + px(BAR_PAD + 1.0 + space::XS),
+                        )
+                    });
+                    loom.open_ctx(under, Ctx::Message(more.clone(), None, None), cx);
+                    loom.ctx_bar = true;
                 });
-            }),
-    )
+            })
+    })
 }

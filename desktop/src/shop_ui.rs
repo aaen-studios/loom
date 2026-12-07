@@ -1268,11 +1268,7 @@ impl Loom {
                 .p(px(space::XS))
                 .flex()
                 .flex_col()
-                .bg(p.raised)
-                .border_1()
-                .border_color(p.line_strong)
-                .rounded(px(radius::ROW + 2.0))
-                .shadow_lg()
+                .menu_look(p)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.shop_ui.licences = false;
                     cx.notify();
@@ -1282,8 +1278,10 @@ impl Loom {
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("publish-licence-{n}")))
-                        .px(px(space::S))
-                        .h(px(control::BUTTON_SMALL))
+                        .pl(px(space::S + 1.0))
+                        .pr(px(space::S - 1.0))
+                        .flex_none()
+                        .h(px(MENU_ROW))
                         .flex()
                         .items_center()
                         .justify_between()
