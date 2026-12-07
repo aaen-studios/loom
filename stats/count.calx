@@ -26,7 +26,7 @@ pub const MAX_COUNT: i64 = 1000000
 pub const MAX_REPORT: usize = 1024
 
 /// The release files a download link may name. Anything else is 404.
-pub const ASSETS: [str; 9] = ["loom-setup.exe", "loom-mac.dmg", "loom-linux-x86_64.AppImage", "loom-linux-x86_64.tar.gz", "loom-linux", "loom-linux-arm64", "loom-macos", "loom-windows.exe", "install.sh"]
+pub const ASSETS: [str; 11] = ["loom-setup.exe", "loom-mac.dmg", "loom-linux-x86_64.AppImage", "loom-linux-x86_64.tar.gz", "loom-linux-aarch64.AppImage", "loom-linux-aarch64.tar.gz", "loom-linux", "loom-linux-arm64", "loom-macos", "loom-windows.exe", "install.sh"]
 /// The systems a download is counted under, from its user agent.
 pub const SYSTEMS: [str; 6] = ["windows", "macos", "linux", "ios", "android", "other"]
 /// What a report's `os`, `kind` and `counts.messages` may be.
