@@ -1,6 +1,6 @@
-// The threads drifting across a band (behind the demo, and along the page's last), flat, as the
-// wordmark's are (src/scripts/hero.ts): each its own slow wave, calmer at the edges, so they come in
-// from nowhere. Their colours are loom's own blues (--weave-1 to --weave-7) where the page sets
+// The threads drifting across a band (behind the demo, and along the page's last), flat, as the app
+// draws them (desktop/src/thread.rs, weave): each its own slow wave, calmer at the edges, so they come
+// in from nowhere. Their colours are loom's own blues (--weave-1 to --weave-7) where the page sets
 // them, and the agents' thread colours otherwise.
 import { now } from './thread';
 

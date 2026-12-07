@@ -6,7 +6,7 @@ import AppDemo from '../components/AppDemo.astro';
 import Command from '../components/Command.astro';
 import Get from '../components/Get.astro';
 import Knot from '../components/Knot.astro';
-import { GITHUB, INSTALL, TESTFLIGHT } from '../lib/site.mjs';
+import { GITHUB, INSTALL } from '../lib/site.mjs';
 import { brains } from '../lib/registry.mjs';
 import actaMark from '../../../server/catalog/acta.svg?raw';
 import githubMark from '../../../server/catalog/github.svg?raw';
@@ -20,39 +20,19 @@ import openaiMark from '../../../shared/voice/openai.svg?raw';
 import groqMark from '../../../shared/voice/groq.svg?raw';
 import fishAudioMark from '../../../shared/voice/fish-audio.svg?raw';
 import nvidiaMark from '../../../shared/voice/nvidia.svg?raw';
-import gmailMark from '../../../server/catalog/gmail.svg?raw';
-import windowsMark from '../icons/windows.svg?raw';
-import appleMark from '../icons/apple.svg?raw';
-import linuxMark from '../icons/linux.svg?raw';
 
-// Lucide's server, laptop, arrow-left-right and clock, for what's drawn in this page's own words.
+// Lucide's server, laptop and arrow-left-right, for what's drawn in this page's own words.
 const SERVER_PATHS = '<rect width="20" height="8" x="2" y="2" rx="2"></rect><rect width="20" height="8" x="2" y="14" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path>';
 const LAPTOP_PATHS =
 	'<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path>';
 const MOVE_PATHS = '<path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path>';
-const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>';
 
-// The hero: where loom runs (and on a computer, the iPhone beta at the end of the row), the accounts
-// its agents run on, and four of the demo's agents at work beside it, each its thread in its shape
-// and mood, what it's on, and Biscuit's draft waiting on you (src/scripts/draft.ts).
-// Lucide's smartphone, for the iPhone beta.
-const PHONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg>';
-const RUNS_ON = [
-	{ name: 'Windows', mark: windowsMark },
-	{ name: 'macOS', mark: appleMark },
-	{ name: 'Linux', mark: linuxMark },
-	{ name: 'your server', mark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SERVER_PATHS}</svg>` },
-];
+// The hero: what loom is in one line, with the plans its agents run on, each with its mark from the
+// ACP Registry, then a line under it and the downloads, over the live copy of the app.
 const [claudeBrain, codexBrain] = await brains(['claude-acp', 'codex-acp']);
-const ACCOUNTS = [
+const PLANS = [
 	{ name: 'Claude', icon: claudeBrain?.icon },
 	{ name: 'ChatGPT', icon: codexBrain?.icon },
-];
-const AT_WORK = [
-	{ name: 'Juniper', shape: 'yarn', color: 'sky', mood: 'writing', mark: actaMark, what: 'Moving your 15:00 to Friday', state: 'now' },
-	{ name: 'Moss', shape: 'heart', color: 'mint', mood: 'tool', mark: t3Mark, what: 'Fixing the login bug in a T3 thread', state: 'step 3' },
-	{ name: 'Biscuit', shape: 'star', color: 'apricot', mood: 'waiting', mark: gmailMark, what: 'Send the reply to the landlord?', state: 'waiting on you' },
-	{ name: 'Fern', shape: 'bow', color: 'pink', mood: 'idle', mark: CLOCK, what: 'Checks fares every morning at 6', state: 'routine' },
 ];
 // The brains under the demo, and on the band further down, from the ACP Registry.
 const works = await brains(['claude-acp', 'codex-acp', 'opencode', 'goose', 'github-copilot-cli', 'grok-build']);
@@ -364,69 +344,22 @@ const faq = {
 	data={faq}
 >
 	<section class="hero">
-		<div class="wrap hero-grid">
-			<div class="hero-text">
-				<p class="runs">
-					<span>Runs on</span>
-					{
-						RUNS_ON.map((r) => (
-							<span class="os">
-								<span class="os-mark" set:html={r.mark} />
-								{r.name}
-							</span>
-						))
-					}
-					<a class="os os-ios" href={TESTFLIGHT}>
-						<span class="os-mark" set:html={PHONE} />
-						iPhone beta
-					</a>
-				</p>
-				<div class="mark">
-					<h1>
-						<span class="wordmark">
-							<canvas class="weave" aria-hidden="true"></canvas>
-							<Knot size={64} class="hero-knot" />
-							<span class="word">loom<span class="base"></span></span>
-						</span>
-						<span class="visually-hidden">, a self-hostable agent app</span>
-					</h1>
-				</div>
-				<p class="lede">
-					Your own AI agents, on the {
-						ACCOUNTS.map((a, i) => (
-							<>
-								<span class="brand">
-									{a.icon && <span class="brand-mark" style={`--icon: url(${a.icon})`} />}
-									{a.name}
-								</span>
-								{i === 0 ? ', ' : ' '}
-							</>
-						))
-					}or other AI account you already have. Each has its own folder, browser and notes, on your computer or your server.
-				</p>
-				<Get />
-			</div>
-			<div class="at-work" aria-label="Agents at work">
-				{
-					AT_WORK.map((a) => (
-						<div class="at-row">
-							<svg data-thread data-shape={a.shape} data-color={a.color} data-mood={a.mood} width="36" height="36" aria-hidden="true" />
-							<span class="at-text">
-								<b>{a.name}</b>
-								<span class="at-what">
-									<span class="at-mark" set:html={a.mark} />
-									{a.what}
-								</span>
-							</span>
-							<span class:list={['at-state', { waiting: a.mood === 'waiting' }]}>{a.state}</span>
-						</div>
-					))
-				}
-			</div>
+		<div class="wrap hero-text">
+			<h1>
+				A Grok Bot replacement, on your{' '}<br />
+				{PLANS.map((p, i) => (
+					<>
+						{i > 0 && ' or '}
+						<span class="plan">{p.icon && <span class="plan-mark" style={`--icon: url(${p.icon})`} />}{p.name}</span>
+					</>
+				))} plan.
+			</h1>
+			<p class="lede">Free and open source, on your computer or your server.</p>
+			<Get second="server" compact />
 		</div>
 	</section>
 
-	<section class="band" aria-label="A live copy of the app">
+	<section class="band band-app" aria-label="A live copy of the app">
 		<canvas class="strands" aria-hidden="true"></canvas>
 		<div class="wrap">
 			<p class="band-note">A live copy of the app. Click around.</p>
@@ -1342,132 +1275,47 @@ const faq = {
 </Base>
 
 <style>
-	/* The hero: where it runs, the wordmark with the agents' threads coming in from the left behind
-	   it, what loom is, and the downloads; beside it, four of the demo's agents at work. */
+	/* The hero: what loom is, large and centred, with the plans' marks in it, a line under it and
+	   the downloads. */
 	.hero {
-		padding: 64px 0 96px;
+		padding: 76px 0 56px;
+		text-align: center;
 	}
-	.hero-grid {
-		display: grid;
-		grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-		align-items: center;
-		gap: 56px;
+	.hero h1 {
+		margin: 0;
+		/* The first line, the longer one, fills the column at most. */
+		font-size: clamp(36px, calc((100vw - 2 * var(--gutter)) / 14.6), 76px);
+		line-height: 1.04;
+		letter-spacing: -0.05em;
+		text-wrap: balance;
 	}
-	/* The iPhone beta, a link in the row, on a computer: a phone or tablet doesn't get it, as an
-	   iPhone's Get puts the beta first. */
-	a.os-ios {
-		color: var(--ink);
-		text-decoration: underline;
-		text-decoration-color: var(--line-strong);
-		text-underline-offset: 3px;
+	.plan {
+		white-space: nowrap;
 	}
-	a.os-ios:hover {
-		text-decoration-color: currentColor;
-	}
-	:global(html[data-device]) .os-ios {
-		display: none;
-	}
-	.runs {
-		display: inline-flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 4px 10px;
-		padding: 7px 16px;
-		border-radius: 999px;
-		background: var(--raised);
-		font-size: 13.5px;
-		color: var(--ink-2);
-	}
-	.os {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		color: var(--ink);
-	}
-	.os ~ .os::before {
-		content: '';
-		width: 3px;
-		height: 3px;
-		margin-right: 4px;
-		border-radius: 50%;
-		background: var(--ink-3);
-	}
-	.os-mark {
-		display: block;
-		width: 14px;
-		height: 14px;
-	}
-	.os-mark :global(svg) {
-		width: 100%;
-		height: 100%;
-	}
-	.mark {
-		margin-top: 34px;
-	}
-	/* The knot beside the wordmark: the app's proportions, a little tighter at this size. */
-	.wordmark {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3em;
-		font-size: clamp(64px, 9vw, 104px);
-		letter-spacing: -0.035em;
-		line-height: 1;
-	}
-	.wordmark :global(.hero-knot) {
-		width: 1.083em;
-		height: 1.083em;
-		/* The knot's box is mostly air above and below; it shouldn't make the line taller. */
-		margin: -0.25em 0;
-		/* design/logo/README.md: large uses go down to 2.64. */
-		stroke-width: 2.64;
-	}
-	/* Where the line sits, for the threads to run along. */
-	.base {
+	/* A plan's mark, from the ACP Registry, in the heading's ink. */
+	.plan-mark {
 		display: inline-block;
-		width: 0;
-		height: 0;
-	}
-	/* The agents' threads, in from the page's edge to just past the word (src/scripts/hero.ts). */
-	.weave {
-		--edge: max(var(--gutter), (100vw - var(--page)) / 2);
-		position: absolute;
-		z-index: 0;
-		left: calc(-1 * var(--edge));
-		top: calc(50% - 1.7em);
-		width: calc(var(--edge) + 5.4em);
-		height: 3.4em;
-		pointer-events: none;
-		-webkit-mask-image: linear-gradient(90deg, #000 72%, transparent);
-		mask-image: linear-gradient(90deg, #000 72%, transparent);
-	}
-	.wordmark :global(.hero-knot),
-	.word {
-		position: relative;
-		z-index: 1;
+		width: 0.72em;
+		height: 0.72em;
+		margin: 0 0.12em 0 0.02em;
+		vertical-align: -0.04em;
+		background: currentColor;
+		-webkit-mask: var(--icon) center / contain no-repeat;
+		mask: var(--icon) center / contain no-repeat;
 	}
 	.lede {
-		margin-top: 28px;
-		max-width: 600px;
-		font-size: clamp(18px, 2vw, 20px);
-		line-height: 1.65;
-		color: var(--ink-2);
+		margin: 26px 0 0;
+		font-size: 20px;
+		line-height: 1.5;
+		color: var(--ink-3);
+	}
+	.hero-text {
+		--get-align: center;
+	}
+	.hero-text :global(.get) {
+		margin-top: 30px;
 	}
 	/* A brain's mark, from the ACP Registry, in the text's ink. */
-	.brand {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 1.55em;
-		padding: 0 0.5em 0 0.42em;
-		border-radius: 8px;
-		background: var(--raised);
-		color: var(--ink);
-		font-size: 0.88em;
-		font-weight: var(--weight-semibold);
-		white-space: nowrap;
-		vertical-align: 0.06em;
-	}
 	.brand-mark {
 		display: inline-block;
 		flex: none;
@@ -1476,68 +1324,6 @@ const faq = {
 		background: currentColor;
 		-webkit-mask: var(--icon) center / contain no-repeat;
 		mask: var(--icon) center / contain no-repeat;
-	}
-	.hero-text {
-		--get-align: start;
-	}
-	.hero-text :global(.get) {
-		margin-top: 34px;
-	}
-	.at-work {
-		display: grid;
-		gap: 10px;
-		padding: 16px;
-		border-radius: 28px;
-		background: var(--sig-soft);
-	}
-	.at-row {
-		display: grid;
-		grid-template-columns: 40px minmax(0, 1fr) auto;
-		align-items: center;
-		gap: 14px;
-		padding: 14px 16px;
-		border-radius: 16px;
-		background: var(--bg);
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
-	}
-	.at-row svg {
-		width: 36px;
-		height: 36px;
-	}
-	.at-text {
-		min-width: 0;
-	}
-	.at-text b {
-		display: block;
-		font-size: 15px;
-		font-weight: var(--weight-semibold);
-		line-height: 1.35;
-	}
-	.at-what {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		font-size: 13.5px;
-		color: var(--ink-2);
-	}
-	.at-mark {
-		display: block;
-		flex: none;
-		width: 13px;
-		height: 13px;
-		color: var(--ink);
-	}
-	.at-mark :global(svg) {
-		width: 100%;
-		height: 100%;
-	}
-	.at-state {
-		font-size: 12px;
-		color: var(--ink-3);
-		white-space: nowrap;
-	}
-	.at-state.waiting {
-		color: var(--warn);
 	}
 	/* The live copy of the app, on a band of loom's light blue with its threads drifting behind it
 	   (src/scripts/strands.ts). */
@@ -1557,6 +1343,15 @@ const faq = {
 		width: 100%;
 		height: 520px;
 		pointer-events: none;
+	}
+	/* Under the hero, the band starts a way down the app, so the app's top sits on the page. */
+	.band.band-app {
+		--over: 230px;
+		padding-top: 0;
+		background: linear-gradient(var(--bg) var(--over), var(--sig-soft) var(--over));
+	}
+	.band-app .strands {
+		top: calc(var(--over) + 24px);
 	}
 	.band-note {
 		margin-bottom: 18px;
@@ -3765,18 +3560,11 @@ const faq = {
 	}
 
 	@media (max-width: 900px) {
-		.hero-grid,
 		.intro,
 		.places,
 		.qa,
 		.three {
 			grid-template-columns: minmax(0, 1fr);
-		}
-		.hero-grid {
-			gap: 44px;
-		}
-		.at-work {
-			max-width: 520px;
 		}
 		.intro p {
 			justify-self: start;
@@ -3815,30 +3603,21 @@ const faq = {
 	}
 	@media (max-width: 640px) {
 		.hero {
-			padding: 44px 0 72px;
+			padding: 44px 0 40px;
 		}
-		/* On a phone the hero's pill, wordmark and download sit in the middle. The threads still
-		   end just past the word, and run in from beyond the screen's left edge however far the
-		   word now sits from it. */
-		.hero-text {
-			--get-align: center;
+		/* On a phone the heading wraps where it fits. */
+		.hero h1 br {
+			display: none;
 		}
-		.runs {
-			display: flex;
-			justify-content: center;
-			width: fit-content;
-			margin-inline: auto;
-		}
-		.mark {
-			text-align: center;
-		}
-		.weave {
-			left: auto;
-			right: calc(100% - 5.4em);
-			width: calc(100vw + 5.4em);
+		.lede {
+			margin-top: 18px;
+			font-size: 17px;
 		}
 		.band {
 			padding: 48px 0 44px;
+		}
+		.band.band-app {
+			--over: 150px;
 		}
 		.strands {
 			top: 90px;
@@ -3860,18 +3639,6 @@ const faq = {
 		.brains-band,
 		.band-end {
 			margin-top: 96px;
-		}
-		.at-row {
-			grid-template-columns: 34px minmax(0, 1fr);
-			gap: 12px;
-			padding: 12px 14px;
-		}
-		.at-row svg {
-			width: 32px;
-			height: 32px;
-		}
-		.at-state {
-			display: none;
 		}
 		.ribbon-row {
 			gap: 22px;
@@ -4512,21 +4279,12 @@ const faq = {
 </script>
 
 <script>
-	import { startHero } from '../scripts/hero';
 	import { startStrands } from '../scripts/strands';
-	import { threadsIn } from '../scripts/thread';
-
-	const mark = document.querySelector<HTMLElement>('.hero .mark');
-	const canvas = mark?.querySelector<HTMLCanvasElement>('canvas.weave');
-	if (mark && canvas) startHero(mark, canvas);
 
 	// The dark bands' threads: behind the demo, and along the last band's foot.
 	const [demoStrands, endStrands] = document.querySelectorAll<HTMLCanvasElement>('canvas.strands');
 	if (demoStrands) startStrands(demoStrands, { mid: 0.5, spread: 0.55, reach: 0.2 });
 	if (endStrands) startStrands(endStrands, { mid: 0.55, spread: 0.5, reach: 0.22 });
-
-	// The agents at work beside the wordmark, each in its mood.
-	threadsIn(document.querySelector('.at-work') ?? undefined);
 
 	// The brains going by: a whole pixel at a time, by its margin rather than a transform, so the
 	// turned band's words are drawn as sharp as the page's. It goes while it's on screen, the page
