@@ -25,8 +25,22 @@ export const INSTALL = `curl -fsSL ${DOWNLOAD}/install.sh | sudo sh`;
 export const IMAGE = 'ghcr.io/aaen-studios/loom';
 export const DOCKER = `docker run -d --name loom -p 127.0.0.1:8790:8790 -v loom-data:/data ${IMAGE}`;
 
-/** The studio, for the footer's credit and the structured data. */
-export const STUDIO = { name: 'Aaen Studios', url: 'https://aaen.studio/' };
+/** The studio, for the footer's credit and the structured data, with its other homes. */
+export const STUDIO = { name: 'Aaen Studios', url: 'https://aaen.studio/', sameAs: ['https://github.com/aaen-studios', 'https://x.com/aaenstudios'] };
+
+/** Calx, the language loom's server and the app's core are written in. */
+export const CALX = 'https://calxlang.com';
+
+/**
+ * What loom is, in sentences that stand on their own: the structured data, llms.txt and the
+ * search results say it in these words, so an answer quoting any one of them is right.
+ */
+export const SUMMARY = [
+	'loom is a free, open-source, self-hosted app for your own AI agents.',
+	'It has native desktop apps for Windows, macOS and Linux and an iPhone app, which run your agents on your computer or sign in to loom on your own server.',
+	'Each agent runs on Claude Code, Codex or any other program that speaks the Agent Client Protocol (ACP), on your own subscription or API key.',
+	'Agents answer with live views as well as words, work on routines and webhooks while you are away, and ask before anything that matters; components for their views come from the loom shop.',
+];
 
 /** The iPhone app's public TestFlight link, the only way to get it until it's on the App Store. */
 export const TESTFLIGHT = 'https://testflight.apple.com/join/WEZXwdPC';

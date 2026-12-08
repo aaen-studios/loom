@@ -7,14 +7,14 @@ import '../styles/global.css';
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import Nudge from '../components/Nudge.astro';
-import { DOWNLOAD, GITHUB, LINUX_APP, LINUX_ARM_APP, MAC_APP, ORIGIN, STUDIO, WINDOWS_APP } from '../lib/site.mjs';
+import { CALX, DOWNLOAD, GITHUB, GUIDES, LINUX_APP, LINUX_ARM_APP, MAC_APP, ORIGIN, STUDIO, SUMMARY, TESTFLIGHT, WINDOWS_APP } from '../lib/site.mjs';
 import { carries, latest } from '../lib/releases.mjs';
 import PLAN_LIST from '../lib/plans.json';
 // The UI font's Latin file, fetched before the CSS asks for it, so the wordmark is drawn in it at once.
 import geist from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url';
 
 interface Props {
-	/** The page's own title; the home page has none, and is just "loom". */
+	/** The page's whole title, as search results show it; the home page's is HOME_TITLE. */
 	title?: string;
 	description: string;
 	/** Where this page sits under the home page, for search results: its name in the trail. */
@@ -25,7 +25,9 @@ interface Props {
 	data?: object;
 }
 const { title, description, crumb, hidden, data } = Astro.props;
-const full = title ? `${title} | loom` : 'loom';
+// Search results show it, so it says what loom is.
+const HOME_TITLE = 'loom: self-hosted AI agent app for desktop and iPhone';
+const full = title ?? HOME_TITLE;
 const canonical = new URL(Astro.url.pathname, ORIGIN).href;
 // The link preview, public/og.gif, which scripts/site_og.calx makes: the hero's words going through its plans.
 const image = new URL('/og.gif', ORIGIN).href;
@@ -44,8 +46,8 @@ const graph = {
 			'@id': `${STUDIO.url}#organization`,
 			name: STUDIO.name,
 			url: STUDIO.url,
-			sameAs: ['https://github.com/aaen-studios'],
-			owns: [{ '@id': `${ORIGIN}/#app` }],
+			sameAs: STUDIO.sameAs,
+			owns: [{ '@id': `${ORIGIN}/#app` }, { '@id': `${ORIGIN}/#source` }],
 		},
 		{
 			'@type': 'WebPage',
@@ -63,6 +65,7 @@ const graph = {
 			'@type': 'WebSite',
 			'@id': `${ORIGIN}/#website`,
 			name: 'loom',
+			alternateName: 'loom.rip',
 			url: `${ORIGIN}/`,
 			inLanguage: 'en',
 			publisher: { '@id': `${STUDIO.url}#organization` },
@@ -71,35 +74,53 @@ const graph = {
 			'@type': 'SoftwareApplication',
 			'@id': `${ORIGIN}/#app`,
 			name: 'loom',
-			description: 'A self-hostable agent app: chat with your own AI agents, running on Claude, Codex or any program that speaks the Agent Client Protocol, on your server or on your computer.',
+			description: SUMMARY.join(' '),
 			url: `${ORIGIN}/`,
 			image,
 			screenshot: image,
 			applicationCategory: 'DeveloperApplication',
 			applicationSubCategory: 'AI agents',
-			operatingSystem: 'Windows, Linux, macOS',
+			operatingSystem: ['Windows', 'macOS', 'Linux', 'iOS'],
 			...(release
 				? {
 						softwareVersion: release.version,
 						datePublished: release.date,
 						releaseNotes: `${ORIGIN}/changelog/#${release.tag}`,
-						downloadUrl: [`${DOWNLOAD}/${WINDOWS_APP}`, ...(mac ? [`${DOWNLOAD}/${MAC_APP}`] : []), ...(linux ? [`${DOWNLOAD}/${LINUX_APP}`] : []), ...(linuxArm ? [`${DOWNLOAD}/${LINUX_ARM_APP}`] : []), `${ORIGIN}/download/`],
+						downloadUrl: [`${DOWNLOAD}/${WINDOWS_APP}`, ...(mac ? [`${DOWNLOAD}/${MAC_APP}`] : []), ...(linux ? [`${DOWNLOAD}/${LINUX_APP}`] : []), ...(linuxArm ? [`${DOWNLOAD}/${LINUX_ARM_APP}`] : []), TESTFLIGHT, `${ORIGIN}/download/`],
 					}
 				: {}),
+			installUrl: `${ORIGIN}/download/`,
+			softwareHelp: { '@type': 'CreativeWork', url: GUIDES },
 			featureList: [
-				'Agents on Claude Agent, Codex, OpenCode, goose or any ACP agent program',
-				'Approvals and rules for what agents may do',
+				'Native desktop apps for Windows, macOS and Linux, and an iPhone app',
+				'Agents on Claude Code, Codex, OpenCode, goose, GitHub Copilot or any ACP agent program, on your own subscription or API key',
 				'Runs on your computer, on a Linux server, or in Docker',
+				'Live views in the chat: charts, forms, tables and small apps',
 				'Routines, webhooks and long tasks',
-				'A browser of its own for each agent',
-				'Plugins that agents write themselves',
+				'Approvals and rules for what agents may do',
+				'Group chats and several people on one server, each with agents in a sandbox',
+				'A browser and a computer of its own for each agent',
+				'A shop of components for views, and plugins agents write themselves',
 			],
-			keywords: 'self-hosted AI agents, agent app, Agent Client Protocol, ACP, Claude, Codex, AI assistant, open source',
+			keywords: 'self-hosted AI agents, AI agent app, Claude Code on iPhone, Codex, Agent Client Protocol, ACP, multiple AI agents, open source',
 			license: 'https://opensource.org/licenses/MIT',
 			isAccessibleForFree: true,
-			codeRepository: GITHUB,
 			sameAs: [GITHUB],
 			offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+			author: { '@id': `${STUDIO.url}#organization` },
+			publisher: { '@id': `${STUDIO.url}#organization` },
+		},
+		{
+			// The official source, so a copy of the repository elsewhere isn't taken for it.
+			'@type': 'SoftwareSourceCode',
+			'@id': `${ORIGIN}/#source`,
+			name: 'loom',
+			url: GITHUB,
+			codeRepository: GITHUB,
+			programmingLanguage: [{ '@type': 'ComputerLanguage', name: 'Calx', url: CALX }, 'Rust', 'Swift'],
+			runtimePlatform: ['Linux', 'macOS', 'Windows', 'iOS', 'Docker'],
+			license: 'https://opensource.org/licenses/MIT',
+			targetProduct: { '@id': `${ORIGIN}/#app` },
 			author: { '@id': `${STUDIO.url}#organization` },
 			publisher: { '@id': `${STUDIO.url}#organization` },
 		},
@@ -195,12 +216,16 @@ const graph = {
 		</script>
 	</head>
 	<body>
+		<!-- The addresses on the site are made up, as you@example.com in the demo: Cloudflare is told
+		     to leave them as they are, rather than turn each into a link to its own page. -->
+		<!--email_off-->
 		<Header />
 		<main>
 			<slot />
 		</main>
 		<Footer />
 		<Nudge />
+		<!--/email_off-->
 		<script>
 			// Each [data-reveal] rises into place the first time it's on screen, and says so with a
 			// "shown" event, which the home page's panels start their little scenes on.

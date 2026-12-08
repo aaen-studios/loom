@@ -20,7 +20,8 @@ export default defineConfig({
 	integrations: [
 		sitemap({
 			// The shop's packages and authors are drawn from its API, so only /shop/ itself is a page here.
-			filter: (page) => !page.includes('/404'),
+			// Not the pages kept out of search engines: the 404 page and Open in loom.
+			filter: (page) => !page.includes('/404') && !page.includes('/open/'),
 			serialize: (item) => ({ ...item, lastmod: new Date().toISOString() }),
 		}),
 	],
