@@ -1,0 +1,49 @@
+---
+// Answers "a self-hosted AI agent app": what loom is, where it runs, what the agents run on, what
+// stays with you and what it doesn't do yet.
+import Answer from '../layouts/Answer.astro';
+import Command from '../components/Command.astro';
+import { GITHUB, INSTALL } from '../lib/site.mjs';
+
+const guide = (file: string) => `${GITHUB}/blob/main/site/docs/${file}`;
+---
+
+<Answer
+	title="Self-hosted AI agent app for desktop and iPhone | loom"
+	crumb="Self-hosted AI agents"
+	description="loom is a free, open-source app for running your own AI agents on your computer, a Linux server or Docker, with desktop apps for Windows, macOS and Linux and an iPhone app."
+	heading="A self-hosted app for your AI agents"
+	lead="loom is a free, open-source app for running your own AI agents on hardware you control: your computer, a Linux server or Docker. You reach them from native desktop apps for Windows, macOS and Linux and from an iPhone app."
+>
+	<section>
+		<h2>Where it runs</h2>
+		<p>The desktop app can run everything itself, with no server and no account. When you want agents working while your computer is off, one command installs loom on a Linux server as a service, over HTTPS with Caddy or on your tailnet with <a href={guide('tailscale.md')}>Tailscale</a>. It runs in Docker too.</p>
+		<Command text={INSTALL} />
+		<p>A whole instance, its database, your files and the key that seals your secrets, is one folder you can back up or move to another machine. <a href={guide('running.md')}>Running loom</a> has the rest.</p>
+	</section>
+
+	<section>
+		<h2>What the agents run on</h2>
+		<p>Each agent runs on an agent program over the Agent Client Protocol (ACP): Claude Code, Codex, OpenCode, goose, GitHub Copilot and the rest of the ACP Registry. loom installs them, and they sign in with your own subscription, such as Claude Max or a ChatGPT plan, or with an API key. loom itself is free and adds no fee.</p>
+	</section>
+
+	<section>
+		<h2>What your agents can do</h2>
+		<ul>
+			<li><b>Answer with views:</b> charts, forms, tables and small apps in the chat, kept up to date while they're live.</li>
+			<li><b>Work while you're away:</b> routines on a schedule, a webhook or an event, posting only when there's something to say.</li>
+			<li><b>Ask first:</b> a permission mode for each agent, and rules that allow, ask or deny by command, file, site or tool.</li>
+			<li><b>Use what you use:</b> a browser and a computer of their own, secrets by name without seeing them, and your apps and MCP servers through Spools.</li>
+		</ul>
+	</section>
+
+	<section>
+		<h2>What stays with you</h2>
+		<p>Chats, files, memory and secrets stay on your instance. The agent program talks to its own provider, such as Anthropic or OpenAI, as it would anywhere else. loom sends nothing about you unless the owner turns on a few anonymous counts a day, which Settings shows byte for byte (<a href={guide('counts.md')}>what loom counts</a>).</p>
+	</section>
+
+	<section>
+		<h2>What it doesn't do yet</h2>
+		<p>There's no Android app and no web client: you reach loom from the desktop apps and the iPhone app, which is in beta on TestFlight. You need an account or an API key with at least one AI provider.</p>
+	</section>
+</Answer>
