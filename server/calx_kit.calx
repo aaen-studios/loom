@@ -31,15 +31,15 @@ import std.zip.{Zip}
 // as .calx-version has them. scripts/calx_pin.calx bump writes these with the
 // pin, and a test checks they're the pin's.
 // pin: start
-pub const VERSION: str = "0.1.0-nightly.202612071319"
+pub const VERSION: str = "0.1.0-nightly.202612080002"
 
 fn pinned() -> List<(str, str)> {
     return [
-        ("calx-0.1.0-nightly.202612071319-linux-x64.tar.gz", "fe65cd6f6c1294736db61699e68b32f3b0e85a05ff9d178ff8c3e54ad220560c"),
-        ("calx-0.1.0-nightly.202612071319-linux-arm64.tar.gz", "d74d6e9226aa6ad7730ede2bc2d25edda055f1910425d4ebfe6bce522fcf3bfb"),
-        ("calx-0.1.0-nightly.202612071319-macos-arm64.tar.gz", "19f5a3f71dbce4e9dd22855f129992fed1880827191ca4b58a32831180c47bac"),
-        ("calx-0.1.0-nightly.202612071319-windows-x64.zip", "3f9ec506a32fcd36e2cb0118d5ef71a41efb80a0ececddc60ba245533627f70f"),
-        ("calx-0.1.0-nightly.202612071319-windows-arm64.zip", "a5eab68c2ef4df8677ac09059e01c8dbd8fc4ae85b60f3bdb97731ff92216788"),
+        ("calx-0.1.0-nightly.202612080002-linux-x64.tar.gz", "a7763697ab285ad8cbbfd46b317cdfd6b95330037e8791749bb4c13ec782cbb1"),
+        ("calx-0.1.0-nightly.202612080002-linux-arm64.tar.gz", "b053c352762ad2806ea90a13b1f88b21e598204e87b350935be62e98ab60ba27"),
+        ("calx-0.1.0-nightly.202612080002-macos-arm64.tar.gz", "c0ee7f4c59ddc3e67fbcc7a9921aa7ced077eca8c3685a5b14a5a09c6344be90"),
+        ("calx-0.1.0-nightly.202612080002-windows-x64.zip", "8177b135a716db62634b5989b5877a2026718dde50a0c43e6b904ece0757608e"),
+        ("calx-0.1.0-nightly.202612080002-windows-arm64.zip", "473670c8eb47fe097fa0580e1a889b5f35d0da5b1d02a3842eaf5429f8c01331"),
     ]
 }
 // pin: end
