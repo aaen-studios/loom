@@ -1,0 +1,96 @@
+---
+// A page that answers one question people ask about loom ("a self-hosted AI agent app", "Claude
+// Code from my phone"), for search and AI answers: the heading, the answer in a paragraph that
+// stands on its own, its parts under rule-lined headings, and Get loom at the foot. One narrow
+// column, as the download page is. Each page's parts go in its slot as <section>s with an <h2>.
+import Base from './Base.astro';
+import Get from '../components/Get.astro';
+import { GITHUB, GUIDES } from '../lib/site.mjs';
+
+interface Props {
+	/** The whole title, as search results show it. */
+	title: string;
+	/** Its name in the trail under the home page, and in the footer's Uses. */
+	crumb: string;
+	description: string;
+	heading: string;
+	/** The answer, in sentences that can be quoted alone. */
+	lead: string;
+}
+const { title, crumb, description, heading, lead } = Astro.props;
+---
+
+<Base title={title} crumb={crumb} description={description}>
+	<article class="wrap answer">
+		<h1>{heading}</h1>
+		<p class="lead">{lead}</p>
+		<slot />
+		<section class="get-loom">
+			<h2>Get loom</h2>
+			<p>Free and open source under the MIT license, <a href={GITHUB}>on GitHub</a>. The <a href={GUIDES}>guides</a> say how to set it up.</p>
+			<Get second="server" compact />
+		</section>
+	</article>
+</Base>
+
+<style>
+	.answer {
+		max-width: calc(720px + 2 * var(--gutter));
+		padding-top: 72px;
+		--get-align: start;
+	}
+	h1 {
+		font-size: clamp(36px, 6vw, 52px);
+		letter-spacing: -0.035em;
+	}
+	.lead {
+		margin-top: 18px;
+		font-size: 20px;
+		line-height: 1.5;
+		color: var(--ink-2);
+	}
+	.answer :global(section) {
+		display: grid;
+		gap: 14px;
+		margin-top: 56px;
+		font-size: 16px;
+		color: var(--ink-2);
+	}
+	.answer :global(h2) {
+		margin-bottom: 2px;
+		padding-bottom: 14px;
+		border-bottom: 1px solid var(--line);
+		font-size: 22px;
+		color: var(--ink);
+	}
+	.answer :global(section a:not(.btn, .get *)) {
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--sig);
+		text-underline-offset: 4px;
+	}
+	.answer :global(ol),
+	.answer :global(ul) {
+		display: grid;
+		gap: 8px;
+		margin: 0;
+		padding-left: 22px;
+	}
+	.answer :global(li::marker) {
+		color: var(--ink-3);
+	}
+	.answer :global(b) {
+		color: var(--ink);
+		font-weight: var(--weight-medium);
+	}
+	.answer :global(code) {
+		font-size: 0.88em;
+		padding: 1px 5px;
+		border-radius: 5px;
+		background: var(--raised);
+		border: 1px solid var(--line);
+	}
+	.get-loom :global(.get) {
+		margin-top: 8px;
+	}
+</style>

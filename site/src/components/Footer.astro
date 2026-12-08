@@ -2,7 +2,7 @@
 // The foot of every page: where to go, the cloth with loom woven into it, the theme, the license,
 // and the studio that makes loom.
 import Knot from './Knot.astro';
-import { GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
+import { ANSWERS, GITHUB, GUIDES, STUDIO } from '../lib/site.mjs';
 
 const guide = (file: string) => `${GITHUB}/blob/main/site/docs/${file}`;
 const cols = [
@@ -15,6 +15,7 @@ const cols = [
 			{ href: '/stats/', label: 'Stats' },
 		],
 	},
+	{ name: 'Uses', links: ANSWERS },
 	{
 		name: 'Guides',
 		links: [
@@ -111,7 +112,7 @@ const cols = [
 	}
 	.cols {
 		display: grid;
-		grid-template-columns: 1.7fr repeat(3, minmax(0, 1fr));
+		grid-template-columns: 1.5fr repeat(4, minmax(0, 1fr));
 		gap: 32px;
 	}
 	.home {

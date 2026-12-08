@@ -44,3 +44,10 @@ export const SUMMARY = [
 
 /** The iPhone app's public TestFlight link, the only way to get it until it's on the App Store. */
 export const TESTFLIGHT = 'https://testflight.apple.com/join/WEZXwdPC';
+
+/** The pages that answer what people ask about loom, for the footer's Uses and llms.txt. */
+export const ANSWERS = [
+	{ href: '/self-hosted-ai-agents/', label: 'Self-hosted AI agents', about: 'what loom is, where it runs and what stays with you' },
+	{ href: '/claude-code-on-your-phone/', label: 'Claude Code on your phone', about: 'Claude Code and Codex agents from the iPhone app' },
+	{ href: '/multiple-ai-agents/', label: 'Several agents, one server', about: 'each agent its own, group chats, routines and several people' },
+];

@@ -1,0 +1,42 @@
+---
+// Answers "several AI agents on my own server": each agent its own, group chats, routines, and
+// the people a server is shared with.
+import Answer from '../layouts/Answer.astro';
+import { GITHUB } from '../lib/site.mjs';
+
+const guide = (file: string) => `${GITHUB}/blob/main/site/docs/${file}`;
+---
+
+<Answer
+	title="Run several AI agents on your own server | loom"
+	crumb="Several agents, one server"
+	description="loom runs as many AI agents as you like on your own Linux server or computer, each with its own instructions, folder and AI program, alone or together in group chats, from desktop and iPhone."
+	heading="Several AI agents on one server"
+	lead="In loom, each agent has its own name, instructions, folder to work in and AI program. Run as many as you like on your own Linux server or computer, and talk to them one at a time or together in group chats, from the desktop apps and the iPhone app."
+>
+	<section>
+		<h2>Each agent its own</h2>
+		<p>One agent can run on Claude Code and another on Codex, OpenCode or any program that speaks the Agent Client Protocol, each on your plan or an API key. Each has its own colour, instructions, folder, notes and skills, and its own permission mode and rules (<a href={guide('agents.md')}>Agents and keys</a>).</p>
+		<p>When one agent's program runs out of usage, a backup program takes the chat over, and the reply says so.</p>
+	</section>
+
+	<section>
+		<h2>Group chats</h2>
+		<p>A group chat holds several of your agents, and loom picks which one answers each message. When it picks wrong you correct it, and it learns from your corrections (<a href={guide('chat.md')}>In the chat</a>).</p>
+	</section>
+
+	<section>
+		<h2>While you're away</h2>
+		<p>Each agent can have routines that run on a schedule, a webhook or an event, out of the chat, and post only when there's something to say. A routine's script can check first, so the agent wakes only for something new. Long tasks carry on after a restart.</p>
+	</section>
+
+	<section>
+		<h2>Several people</h2>
+		<p>On a server, the owner invites people with a link. Each person has their own chats, agents, memory and secrets, and their agents run in a sandbox of their own. The owner decides which programs and shared keys each person can use (<a href={guide('people.md')}>People</a>).</p>
+	</section>
+
+	<section>
+		<h2>What it doesn't do yet</h2>
+		<p>There's no Android app and no web client, and the iPhone app is a beta on TestFlight. Agents need a plan or an API key with at least one AI provider, and the server needs the memory for the programs its agents run at once.</p>
+	</section>
+</Answer>

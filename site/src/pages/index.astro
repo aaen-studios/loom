@@ -6,7 +6,7 @@ import AppDemo from '../components/AppDemo.astro';
 import Command from '../components/Command.astro';
 import Get from '../components/Get.astro';
 import Knot from '../components/Knot.astro';
-import { GITHUB, INSTALL } from '../lib/site.mjs';
+import { CALX, GITHUB, INSTALL, STUDIO, SUMMARY } from '../lib/site.mjs';
 import { brains } from '../lib/registry.mjs';
 import PLAN_LIST from '../lib/plans.json';
 import actaMark from '../../../server/catalog/acta.svg?raw';
@@ -310,6 +310,14 @@ const questions = [
 		a: 'Any agent program in the ACP Registry, such as Claude Agent, Codex, OpenCode, goose, GitHub Copilot and Grok Build, or any other program that speaks the Agent Client Protocol. loom installs them for you.',
 	},
 	{
+		q: 'Can I use Claude Code or Codex from my phone?',
+		a: 'Yes. The agents run in loom on your server or in the desktop app, on Claude Code, Codex or another agent program, and the iPhone app, in beta on TestFlight, signs in to it. [Claude Code on your phone](/claude-code-on-your-phone/) says how.',
+	},
+	{
+		q: 'Can I run several agents at once?',
+		a: 'Yes, as many as you like, each with its own instructions, folder and agent program, alone or together in group chats where loom picks who answers. [Several agents, one server](/multiple-ai-agents/)',
+	},
+	{
 		q: 'Can several people share one loom?',
 		a: "Yes, on a server. Its owner invites people with a link, and each person has their own chats, agents, memory and secrets, with their agents running in a sandbox of their own. The owner decides which brains and shared keys each person can use.",
 	},
@@ -319,7 +327,7 @@ const questions = [
 	},
 	{
 		q: 'Who makes loom?',
-		a: '[Aaen Studios](https://aaen.studio/), which also makes [Calx](https://calxlang.com), the language loom’s server and the app’s core are written in. The source is [on GitHub](https://github.com/aaen-studios/loom).',
+		a: '[Aaen Studios](https://aaen.studio/), which also makes [Calx](https://calxlang.com), the language loom’s server and the app’s core are written in. loom’s own site is loom.rip, and its source is [github.com/aaen-studios/loom](https://github.com/aaen-studios/loom).',
 	},
 ];
 // Whether loom sends anything, answered beside a copy of This server's Usage counts, the switch and
@@ -328,6 +336,8 @@ const counts = {
 	q: 'Does loom send anything about me?',
 	a: "Not unless you say yes. loom asks your server's owner once whether it may send loom.rip a few counts a day: how many agents it has, how many messages people sent as a range, and how many views agents showed and routines ran, with loom's version and the system. It sends no IDs, names, words, paths or addresses, and Settings shows the last report byte for byte. [What loom counts](https://github.com/aaen-studios/loom/blob/main/site/docs/counts.md)",
 };
+// The questions in two columns, the second ending with that one.
+const half = Math.ceil((questions.length + 1) / 2);
 const report = '{"v":1,"day":"2026-12-03","version":"0.7.1","os":"linux","kind":"server","counts":{"agents":4,"messages":"10-49","views":3,"routines":12}}';
 const plain = (s: string) => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/`([^`]+)`/g, '$1');
 const linked = (s: string) =>
@@ -381,6 +391,19 @@ const faq = {
 				}
 				<span class="works-label">or any ACP program</span>
 			</p>
+		</div>
+	</section>
+
+	<section class="whatis" aria-labelledby="f-whatis">
+		<div class="wrap">
+			<div class="intro" data-reveal>
+				<h2 id="f-whatis">What loom is</h2>
+				<div class="whatis-text">
+					<p>{SUMMARY[0]} {SUMMARY[1]}</p>
+					<p>{SUMMARY[2]} {SUMMARY[3]}</p>
+					<p class="whatis-links"><a href={GITHUB}>Source on GitHub</a><a href={CALX}>Written in Calx</a><a href={STUDIO.url}>Made by Aaen Studios</a></p>
+				</div>
+			</div>
 		</div>
 	</section>
 
@@ -1206,9 +1229,9 @@ const faq = {
 			</div>
 			<div class="qa">
 				{
-					[questions.slice(0, 4), questions.slice(4)].map((half, col) => (
+					[questions.slice(0, half), questions.slice(half)].map((list, col) => (
 						<div class="qa-col">
-							{half.map(({ q, a }) => (
+							{list.map(({ q, a }) => (
 								<details class="q" name="questions" data-reveal>
 									<summary>
 										{q}
@@ -1450,6 +1473,41 @@ const faq = {
 	   in a frame of loom's blue. The row goes only sideways: its foot has room for a page that hasn't
 	   risen into place yet. No page scrolls in its frame, and one longer than its frame fades into the
 	   blue at its foot (the page's script says which are longer). */
+	/* What loom is, in the words search engines and AI answers quote (SUMMARY in src/lib/site.mjs),
+	   under the demo: the heading on the left, the words on the right, then where it comes from. */
+	.whatis {
+		margin-top: 140px;
+	}
+	.whatis .intro {
+		align-items: start;
+	}
+	.whatis-text {
+		justify-self: end;
+		display: grid;
+		gap: 14px;
+		max-width: 520px;
+		font-size: 17px;
+		color: var(--ink-2);
+	}
+	.whatis-text p {
+		justify-self: stretch;
+		max-width: none;
+	}
+	.whatis-text p:first-child {
+		color: var(--ink);
+	}
+	.whatis-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 20px;
+		font-size: 15px;
+	}
+	.whatis-links a {
+		color: var(--ink);
+		text-decoration: underline;
+		text-decoration-color: var(--sig);
+		text-underline-offset: 4px;
+	}
 	.kit {
 		margin-top: 140px;
 	}
@@ -3642,7 +3700,8 @@ const faq = {
 		.three {
 			grid-template-columns: minmax(0, 1fr);
 		}
-		.intro p {
+		.intro p,
+		.whatis-text {
 			justify-self: start;
 		}
 		.three {

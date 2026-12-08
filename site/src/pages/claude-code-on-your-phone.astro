@@ -1,0 +1,53 @@
+---
+// Answers "run Claude Code or Codex from my phone": the agents run in loom on your server or
+// computer, and the iPhone app signs in to it.
+import Answer from '../layouts/Answer.astro';
+import Command from '../components/Command.astro';
+import { GITHUB, INSTALL, TESTFLIGHT } from '../lib/site.mjs';
+
+const guide = (file: string) => `${GITHUB}/blob/main/site/docs/${file}`;
+---
+
+<Answer
+	title="Run Claude Code and Codex agents from your iPhone | loom"
+	crumb="Claude Code on your phone"
+	description="With loom, Claude Code, Codex and other ACP agents run on your own server or computer, and you chat with them, answer what they ask and see their work from the loom iPhone app."
+	heading="Claude Code and Codex from your iPhone"
+	lead="loom runs Claude Code, Codex and other agent programs on your own server or computer, and its iPhone app lets you chat with them, answer what they ask and see what they made, from anywhere. It's free and open source."
+>
+	<section>
+		<h2>How it works</h2>
+		<p>The agents don't run on the phone. They run in loom, on a Linux server or in the desktop app on your computer, each on an agent program such as Claude Code or Codex over the Agent Client Protocol, signed in with your own Claude or ChatGPT plan or an API key.</p>
+		<p>The iPhone app signs in to that loom, so a chat started on the desktop carries on from the phone, and an agent keeps working while the phone is locked. Agents on a server keep working while your computer is off, too.</p>
+	</section>
+
+	<section>
+		<h2>Setting it up</h2>
+		<ol>
+			<li>Put loom on a Linux server, or open the <a href="/download/">desktop app</a> on your computer.<Command text={INSTALL} /></li>
+			<li>In Settings › Brains, sign in to Claude or ChatGPT, or add an API key (<a href={guide('agents.md')}>Agents and keys</a>).</li>
+			<li>Install the iPhone app from <a href={TESTFLIGHT}>its TestFlight beta</a>.</li>
+			<li>Add the phone with a code from loom, as <a href={guide('phones.md')}>Adding a device</a> says.</li>
+		</ol>
+	</section>
+
+	<section>
+		<h2>Away from home</h2>
+		<p>Give the server a domain and loom serves it over HTTPS with Caddy. Or keep it off the internet on your tailnet with <a href={guide('tailscale.md')}>Tailscale</a>, which also reaches the desktop app on a computer at home.</p>
+	</section>
+
+	<section>
+		<h2>On the phone</h2>
+		<ul>
+			<li>Every agent and group chat, with the same messages as the desktop.</li>
+			<li>What an agent asks before it acts, with Allow and Deny.</li>
+			<li>Views, the charts, forms and small apps agents answer with, drawn natively.</li>
+			<li>Voice: dictation, replies read aloud, and talking with an agent.</li>
+		</ul>
+	</section>
+
+	<section>
+		<h2>What it doesn't do yet</h2>
+		<p>The iPhone app is a beta on TestFlight, not on the App Store yet, and there's no Android app. It needs a loom to sign in to, on a server or in the desktop app. You can also <a href={guide('iphone.md')}>build it yourself</a> on a Mac.</p>
+	</section>
+</Answer>

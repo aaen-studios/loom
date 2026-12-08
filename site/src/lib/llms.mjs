@@ -2,7 +2,7 @@
 // in sentences that can be quoted alone, the facts, and where the rest is.
 import { carries, latest } from './releases.mjs';
 import { guides } from './guides.mjs';
-import { CALX, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, ORIGIN, STUDIO, SUMMARY, TESTFLIGHT } from './site.mjs';
+import { ANSWERS, CALX, GITHUB, GUIDES, INSTALL, LINUX_APP, MAC_APP, ORIGIN, STUDIO, SUMMARY, TESTFLIGHT } from './site.mjs';
 
 /** The top both files share: the summary, the facts and the official addresses. */
 async function top() {
@@ -41,6 +41,7 @@ function links() {
 - [Changelog](${ORIGIN}/changelog/): every release, newest first, also as an Atom feed (${ORIGIN}/changelog.xml)
 - [Shop](${ORIGIN}/shop/): components for agents' views, to browse and install, and to publish your own
 - [Stats](${ORIGIN}/stats/): downloads and reporting instances a day
+${ANSWERS.map((a) => `- [${a.label}](${ORIGIN}${a.href}): ${a.about}`).join('\n')}
 
 ## Guides
 
