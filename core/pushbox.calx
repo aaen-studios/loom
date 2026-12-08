@@ -7,6 +7,7 @@ module core.pushbox
 // the relay reads it.
 import std.bytes
 import std.crypto.{X25519Key}
+import std.env.{os}
 import std.json.{Json, parse}
 import std.keyring
 import shared.obj.{Obj, str_at}
@@ -17,11 +18,14 @@ import shared.seal
 /// extension couldn't open a push on a locked phone; a phone makes a new one.
 const ACCOUNT: str = "push box 2"
 
-/// Where the box key is kept: in the keychain group the app and its notification
-/// service extension share, the first in both's `keychain-access-groups`, which the
-/// Keychain keeps it in when it names none; readable from the first unlock, while
-/// the phone is locked; and never in a backup.
+/// Where the box key is kept. On the iPhone: in the keychain group the app and its
+/// notification service extension share, the first in both's `keychain-access-groups`,
+/// which the Keychain keeps it in when it names none; readable from the first unlock,
+/// while the phone is locked; and never in a backup. Elsewhere, as the core keeps the
+/// rest: an access class needs the data protection keychain, and with it an
+/// entitlement a Mac program without one, such as the tests, doesn't have.
 fn store() -> keyring.Store {
+    if os() != "ios" { return keyring.Store.new() }
     return keyring.Store.new().access(keyring.Access.AfterFirstUnlock).this_device_only()
 }
 
