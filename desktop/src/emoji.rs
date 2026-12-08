@@ -29,6 +29,8 @@ struct Table {
     by_text: HashMap<&'static str, &'static str>,
     /// The way each picture is written first, by its name.
     by_file: HashMap<&'static str, &'static str>,
+    /// The longest sequence starting with each non-ASCII emoji starter char.
+    first_max: HashMap<char, usize>,
     /// The most runes an emoji is written with.
     longest: usize,
 }
@@ -38,6 +40,7 @@ fn table() -> &'static Table {
     TABLE.get_or_init(|| {
         let mut by_text = HashMap::new();
         let mut by_file = HashMap::new();
+        let mut first_max: HashMap<char, usize> = HashMap::new();
         let mut longest = 1;
         for line in SEQUENCES.lines() {
             if line.starts_with("# ") {
@@ -46,52 +49,89 @@ fn table() -> &'static Table {
             let Some((text, file)) = line.split_once('\t') else {
                 continue;
             };
-            longest = longest.max(text.chars().count());
+            let len = text.chars().count();
+            longest = longest.max(len);
+            if let Some(first) = text.chars().next() {
+                let e = first_max.entry(first).or_insert(0);
+                *e = (*e).max(len);
+            }
             by_text.insert(text, file);
             by_file.entry(file).or_insert(text);
         }
         Table {
             by_text,
             by_file,
+            first_max,
             longest,
         }
     })
 }
 
-/// Whether `c` can start an emoji: anything past ASCII, or a keycap's `#`, `*` or digit.
-fn may_start(c: char) -> bool {
-    !c.is_ascii() || matches!(c, '#' | '*' | '0'..='9')
-}
-
 /// The built-in emoji in `text`, in order: each one's bytes and its picture's name.
 /// The longest way of writing one wins, so a family is one emoji, not four people.
 pub fn find(text: &str) -> Vec<(Range<usize>, &'static str)> {
+    if text.is_ascii() {
+        return Vec::new();
+    }
     let t = table();
     let mut out = Vec::new();
-    let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    let mut k = 0;
-    while k < starts.len() {
-        let at = starts[k];
-        let c = text[at..].chars().next().unwrap_or(' ');
-        if !may_start(c) {
-            k += 1;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let max_n = if b < 0x80 {
+            if matches!(b, b'#' | b'*' | b'0'..=b'9') {
+                // ASCII keycap emoji are always followed by U+FE0F (EF B8 8F) or U+20E3 (E2 83 A3).
+                let next = bytes.get(i + 1).copied().unwrap_or(0);
+                if next == 0xEF || next == 0xE2 {
+                    t.first_max.get(&(b as char)).copied().unwrap_or(0)
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        } else {
+            let Some(c) = text[i..].chars().next() else {
+                break;
+            };
+            t.first_max.get(&c).copied().unwrap_or(0)
+        };
+        if max_n == 0 {
+            i += if b < 0x80 {
+                1
+            } else {
+                text[i..].chars().next().map_or(1, char::len_utf8)
+            };
             continue;
         }
-        let mut found = None;
-        let most = t.longest.min(starts.len() - k);
-        for n in (1..=most).rev() {
-            let end = starts.get(k + n).copied().unwrap_or(text.len());
-            if let Some(file) = t.by_text.get(&text[at..end]) {
-                found = Some((n, end, *file));
+        let limit = max_n.min(t.longest);
+        let mut ends = [0usize; 16];
+        let mut count = 0usize;
+        let mut pos = i;
+        for c in text[i..].chars().take(limit) {
+            pos += c.len_utf8();
+            if count < ends.len() {
+                ends[count] = pos;
+                count += 1;
+            }
+        }
+        let mut matched = None;
+        for n in (0..count).rev() {
+            let end = ends[n];
+            if let Some(file) = t.by_text.get(&text[i..end]) {
+                matched = Some((end, *file));
                 break;
             }
         }
-        match found {
-            Some((n, end, file)) => {
-                out.push((at..end, file));
-                k += n;
+        match matched {
+            Some((end, file)) => {
+                out.push((i..end, file));
+                i = end;
             }
-            None => k += 1,
+            None => {
+                i = ends[0];
+            }
         }
     }
     out
@@ -230,9 +270,17 @@ pub fn pasted(text: &str, kept: Option<&str>) -> Option<String> {
 /// Whether a message's words are only one to three emoji, built-in or the person's
 /// own, with nothing but spaces between, which the chat shows big.
 pub fn jumbo(text: &str) -> bool {
-    let mut marks: Vec<Range<usize>> = tokens(text).into_iter().map(|t| t.range).collect();
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return false;
+    }
+    let first = trimmed.as_bytes()[0];
+    if first < 0x80 && !matches!(first, b'<' | b'#' | b'*' | b'0'..=b'9') {
+        return false;
+    }
+    let mut marks: Vec<Range<usize>> = tokens(trimmed).into_iter().map(|t| t.range).collect();
     let custom: Vec<Range<usize>> = marks.clone();
-    for (r, _) in find(text) {
+    for (r, _) in find(trimmed) {
         if !custom.iter().any(|c| c.start <= r.start && r.end <= c.end) {
             marks.push(r);
         }
@@ -243,12 +291,12 @@ pub fn jumbo(text: &str) -> bool {
     marks.sort_by_key(|r| r.start);
     let mut at = 0;
     for r in &marks {
-        if !text[at..r.start].trim().is_empty() {
+        if !trimmed[at..r.start].trim().is_empty() {
             return false;
         }
         at = r.end;
     }
-    text[at..].trim().is_empty()
+    trimmed[at..].trim().is_empty()
 }
 
 /// The SVG of a picture, by its name (`1f62d`).
@@ -588,7 +636,16 @@ pub fn pictured(text: &str, text_px: f32) -> String {
         return text.to_string();
     }
     // Escaped as the person's words are (`model::literal_html`): `\<:name:id>`.
-    let side = if jumbo(&text.replace("\\<", "<")) {
+    let is_jumbo = if text.trim().len() <= 260 {
+        if text.contains("\\<") {
+            jumbo(&text.replace("\\<", "<"))
+        } else {
+            jumbo(text)
+        }
+    } else {
+        false
+    };
+    let side = if is_jumbo {
         JUMBO
     } else {
         (text_px * IN_TEXT).round()

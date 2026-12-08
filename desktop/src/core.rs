@@ -46,8 +46,13 @@ fn newest_of_each(pages: impl Iterator<Item = Page>) -> Vec<Page> {
 
 /// A binary message from the core, its JSON head and what follows its newline, or
 /// None if it isn't one.
+#[cfg(test)]
 pub fn page_of(bytes: &[u8]) -> Option<Page> {
     let nl = bytes.iter().position(|&b| b == b'\n')?;
+    page_of_at(bytes, nl)
+}
+
+fn page_of_at(bytes: &[u8], nl: usize) -> Option<Page> {
     let head: serde_json::Value = serde_json::from_slice(&bytes[..nl]).ok()?;
     head.is_object().then(|| Page {
         head,
@@ -60,15 +65,17 @@ extern "C" fn on_event(json: *const u8, len: usize, ctx: *mut u8) {
     // which points at the Sinks, which live as long as the Core.
     let bytes = unsafe { std::slice::from_raw_parts(json, len) };
     let sinks = unsafe { &*(ctx as *const Sinks) };
-    match serde_json::from_slice(bytes) {
-        Ok(v) => {
-            let _ = sinks.events.send(v);
-        }
-        Err(_) => {
-            if let Some(page) = page_of(bytes) {
+    if let Some(nl) = bytes.iter().position(|&b| b == b'\n') {
+        if nl + 1 < bytes.len() {
+            if let Some(page) = page_of_at(bytes, nl) {
                 let _ = sinks.pages.send(page);
+                crate::wake::wake();
+                return;
             }
         }
+    }
+    if let Ok(v) = serde_json::from_slice(bytes) {
+        let _ = sinks.events.send(v);
     }
     crate::wake::wake();
 }

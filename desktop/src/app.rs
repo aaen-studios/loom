@@ -739,7 +739,14 @@ pub struct Loom {
     update_sheet: Option<String>,
     /// Add loom's updater, open for the server in this folder.
     updater_sheet: Option<String>,
-    rows: Rc<Vec<Row>>,
+    rows: Rc<Vec<Rc<Row>>>,
+    /// Monotonic counter bumped only when `rebuild_rows` runs (not tail-only live updates).
+    rows_gen: u64,
+    cached_branches: Rc<HashMap<String, Vec<(String, String)>>>,
+    cached_workers: Rc<Vec<model::Worker>>,
+    cached_open: Rc<HashSet<String>>,
+    has_sending_draft: bool,
+    has_waiting_card: bool,
     /// How each row sits among those around it: its bubble joined to the next, a time
     /// line above it, its agent's name (`model::flow`).
     flow: Rc<Vec<model::Flow>>,
@@ -1075,6 +1082,8 @@ pub struct Loom {
     /// The core's frames changed what the chat shows: its rows are made again once,
     /// before the next frame, however many frames came.
     rows_dirty: bool,
+    /// Only streaming text deltas arrived since the last frame.
+    live_dirty: bool,
     /// The wheel on the browser the person took over, summed until it goes, at most
     /// every 40 ms: where it was, how far, and whether it's waiting to go.
     wheel: ((f32, f32), f32, bool),
@@ -1926,18 +1935,24 @@ ACTA_KEY=secret:ACTA_KEY",
                         return;
                     }
                     let mut changed = false;
+                    let mut only_deltas = true;
                     for v in got {
                         // A map's tile, which the next frame draws.
                         if crate::weft::map::is_tile(&v) {
                             crate::weft::map::came(&v);
                             changed = true;
+                            only_deltas = false;
                             continue;
                         }
-                        if v.get("t").and_then(Value::as_str) == Some("core.device_ask") {
+                        let kind = v.get("t").and_then(Value::as_str);
+                        if kind != Some("delta") {
+                            only_deltas = false;
+                        }
+                        if kind == Some("core.device_ask") {
                             loom.device_ask(&v, cx);
                             continue;
                         }
-                        match v.get("t").and_then(Value::as_str) {
+                        match kind {
                             Some("core.notify") => {
                                 let s = |k: &str| {
                                     v.get(k)
@@ -1962,6 +1977,13 @@ ACTA_KEY=secret:ACTA_KEY",
                             _ => {}
                         }
                         changed |= crate::perf::step("take", || loom.model.take(&v));
+                    }
+                    if only_deltas {
+                        if changed {
+                            loom.live_dirty = true;
+                            cx.notify();
+                        }
+                        return;
                     }
                     if let Some(text) = loom.model.answer_back.take() {
                         loom.composer_edits.push(ComposerEdit::Back(text));
@@ -2324,6 +2346,13 @@ ACTA_KEY=secret:ACTA_KEY",
             thread_tick: false,
             place_gen: 0,
             rows_dirty: false,
+            live_dirty: false,
+            rows_gen: 0,
+            cached_branches: Rc::default(),
+            cached_workers: Rc::default(),
+            cached_open: Rc::default(),
+            has_sending_draft: false,
+            has_waiting_card: false,
             wheel: ((0.0, 0.0), 0.0, false),
             chat_view: None,
             side_view: None,
@@ -4156,6 +4185,7 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// Rebuilds the chat's rows, and tells the list what changed.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
+        self.live_dirty = false;
         crate::perf::step("rows", || self.rebuild_rows(cx));
         self.live_tick(cx);
         if self.rows.len() > 1 {
@@ -4163,6 +4193,36 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         self.jump_on(cx);
         self.near_top(cx);
+    }
+
+    /// O(1) tail update when only streaming text deltas arrived for the live reply.
+    fn refresh_live_rows(&mut self, cx: &mut Context<Self>) {
+        let mut live = self.model.live_messages();
+        if live.len() != 1 || self.rows.is_empty() {
+            self.refresh_rows(cx);
+            return;
+        }
+        let msg = live.pop().unwrap();
+        if msg.blocks.iter().any(|b| b.kind == "view") {
+            self.refresh_rows(cx);
+            return;
+        }
+        let last_ix = self.rows.len() - 1;
+        let matches_tail =
+            matches!(self.rows[last_ix].as_ref(), Row::Message(m) if m.live && m.id == msg.id);
+        if !matches_tail {
+            self.refresh_rows(cx);
+            return;
+        }
+        if matches!(self.rows[last_ix].as_ref(), Row::Message(m) if *m == msg) {
+            return;
+        }
+        let mut next: Vec<Rc<Row>> = self.rows.as_ref().clone();
+        next[last_ix] = Rc::new(Row::Message(msg));
+        self.rows = Rc::new(next);
+        self.scroller.update(cx, |s, cx| {
+            s.remeasure_items(last_ix..last_ix + 1, cx);
+        });
     }
 
     /// Scrolled near the top of what the chat has loaded: it asks for the page of older
@@ -4198,22 +4258,36 @@ ACTA_KEY=secret:ACTA_KEY",
         let mut rows: Vec<Row> = shown.into_iter().map(Row::Message).collect();
         rows.extend(follow.into_iter().map(Row::Message));
         rows.extend(self.model.shown_approvals().into_iter().map(Row::Approval));
+        let branches = self.model.branches();
+        if *self.cached_branches != branches {
+            self.cached_branches = Rc::new(branches);
+        }
+        if *self.cached_workers != self.model.workers {
+            self.cached_workers = Rc::new(self.model.workers.clone());
+        }
         // What another chat's frames change leaves this one's rows as they were: the
         // list keeps them, so its cached drawing stays good. Compared from the end,
         // where a reply that's streaming differs at once.
-        if rows.len() == self.rows.len() && rows.iter().rev().eq(self.rows.iter().rev()) {
+        if rows.len() == self.rows.len()
+            && rows
+                .iter()
+                .rev()
+                .zip(self.rows.iter().rev())
+                .all(|(a, b)| a == b.as_ref())
+        {
             self.rows_wait = false;
             return;
         }
         let old = self.rows.clone();
-        let key = |r: &Row| match r {
-            Row::Message(m) => (true, m.id.clone()),
-            Row::Approval(a) => (false, a.call.clone()),
-        };
-        let shift = model::shift(
-            &old.iter().map(key).collect::<Vec<_>>(),
-            &rows.iter().map(key).collect::<Vec<_>>(),
-        );
+        fn row_key(r: &Row) -> (bool, &str) {
+            match r {
+                Row::Message(m) => (true, m.id.as_str()),
+                Row::Approval(a) => (false, a.call.as_str()),
+            }
+        }
+        let old_keys: Vec<(bool, &str)> = old.iter().map(|r| row_key(r.as_ref())).collect();
+        let new_keys: Vec<(bool, &str)> = rows.iter().map(row_key).collect();
+        let shift = model::shift(&old_keys, &new_keys);
         let (old_len, new_len) = (old.len(), rows.len());
         // Only rows added or changed at the end, as a reply streams in.
         let at_end = shift.is_some_and(|s| s.drop == 0 && s.front == 0 && s.kept == old_len);
@@ -4242,8 +4316,25 @@ ACTA_KEY=secret:ACTA_KEY",
                 .or_insert_with(|| day_number(ms))
         };
         self.flow = Rc::new(model::flow(&messages, day));
+        let now = model::now_ms();
+        self.has_sending_draft = rows.iter().any(|r| {
+            matches!(r, Row::Message(m) if m.blocks.iter().any(|b| matches!(b.card.as_ref().map(|c| &c.body), Some(model::CardBody::Draft(d)) if d.state == "sending" && d.until > now)))
+        });
+        let newest_id = rows.iter().rev().find_map(|r| match r {
+            Row::Message(m)
+                if !m.queued && m.role != "loom" && !model::live_views::is_follow(&m.id) =>
+            {
+                Some(m.id.as_str())
+            }
+            _ => None,
+        });
+        self.has_waiting_card = rows.iter().any(|r| match r {
+            Row::Approval(a) => a.answered.is_none(),
+            Row::Message(m) => m.card_waits(newest_id == Some(m.id.as_str())),
+        });
+        self.rows_gen = self.rows_gen.wrapping_add(1);
         let Some(shift) = shift else {
-            self.rows = Rc::new(rows);
+            self.rows = Rc::new(rows.into_iter().map(Rc::new).collect());
             self.scroller.update(cx, |s, cx| {
                 s.reset(new_len, cx);
                 s.scroll_to_end(cx);
@@ -4255,10 +4346,25 @@ ACTA_KEY=secret:ACTA_KEY",
         // higher up that shrinks once it's answered, or grows with an error, or the row
         // that older messages now come before, with a time line over it or not, would
         // otherwise keep its old height and throw the scrolling off.
-        let first = (0..kept).find(|&i| {
-            old[drop + i] != rows[front + i] || old_flow.get(drop + i) != self.flow.get(front + i)
-        });
-        self.rows = Rc::new(rows);
+        let mut first = None;
+        let mut rc_rows: Vec<Rc<Row>> = Vec::with_capacity(new_len);
+        for (idx, r) in rows.into_iter().enumerate() {
+            if idx >= front && idx < front + kept {
+                let i = idx - front;
+                let unchanged = old[drop + i].as_ref() == &r;
+                if first.is_none() && (!unchanged || old_flow.get(drop + i) != self.flow.get(idx)) {
+                    first = Some(i);
+                }
+                if unchanged {
+                    rc_rows.push(old[drop + i].clone());
+                } else {
+                    rc_rows.push(Rc::new(r));
+                }
+            } else {
+                rc_rows.push(Rc::new(r));
+            }
+        }
+        self.rows = Rc::new(rc_rows);
         self.scroller.update(cx, |s, cx| {
             let top = s.logical_scroll_top();
             let following = s.is_following_tail();
@@ -7283,7 +7389,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// says, with one for its Save as name, filled in with the name it's offered.
     fn card_secrets(
         &mut self,
-        rows: &[Row],
+        rows: &[Rc<Row>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Rc<HashMap<String, Entity<InputState>>> {
@@ -7292,7 +7398,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let mut wanted: Vec<(String, String, bool, String)> = Vec::new();
         let cards = rows
             .iter()
-            .filter_map(|r| match r {
+            .filter_map(|r| match r.as_ref() {
                 Row::Message(m) => Some(m),
                 Row::Approval(_) => None,
             })
@@ -10658,7 +10764,7 @@ ACTA_KEY=secret:ACTA_KEY",
     fn view_reminders(&self, message: &str, view: &str) -> Option<Arc<crate::weft::View>> {
         self.rows
             .iter()
-            .find_map(|r| match r {
+            .find_map(|r| match r.as_ref() {
                 Row::Message(m) if m.id == message && !m.deleted => Some(m),
                 _ => None,
             })?
@@ -12665,7 +12771,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 let m = self
                     .rows
                     .iter()
-                    .find_map(|r| match r {
+                    .find_map(|r| match r.as_ref() {
                         Row::Message(m) if m.id == id => Some(m.clone()),
                         _ => None,
                     })
@@ -13784,7 +13890,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let flow = self.flow.clone();
         let secrets = self.card_secrets(&rows, window, cx);
         // A draft sent from here or elsewhere counts its Undo down.
-        if !self.draft_ticking && rows.iter().any(|r| matches!(r, Row::Message(m) if m.blocks.iter().any(|b| matches!(b.card.as_ref().map(|c| &c.body), Some(model::CardBody::Draft(d)) if d.state == "sending" && d.until > model::now_ms())))) {
+        if !self.draft_ticking && self.has_sending_draft {
             self.draft_tick(cx);
         }
         let agent = self
@@ -13908,7 +14014,7 @@ ACTA_KEY=secret:ACTA_KEY",
             _ => None,
         };
         // Where each message's branches go, for the links under it.
-        let branches = Rc::new(self.model.branches());
+        let branches = self.cached_branches.clone();
         let name = agent.as_ref().map(|a| a.name.clone()).unwrap_or_default();
         // A group chat's is its own colour, or none: no one member's.
         let room_tint = self.model.room_open().map(|r| {
@@ -13930,8 +14036,19 @@ ACTA_KEY=secret:ACTA_KEY",
             .unwrap_or(Mood::Idle);
         // What's open, with the long messages folded or opened by hand since the chat
         // opened (`model::folds`).
-        let mut open = self.open_thoughts.clone();
-        open.extend(self.model.fold_flips().iter().cloned());
+        let fold_flips = self.model.fold_flips();
+        let open_same = self.cached_open.len() == self.open_thoughts.len() + fold_flips.len()
+            && self
+                .open_thoughts
+                .iter()
+                .all(|k| self.cached_open.contains(k))
+            && fold_flips.iter().all(|k| self.cached_open.contains(k));
+        if !open_same {
+            let mut merged = self.open_thoughts.clone();
+            merged.extend(fold_flips.iter().cloned());
+            self.cached_open = Rc::new(merged);
+        }
+        let open = self.cached_open.clone();
         let show = Show {
             tools: self.prefs.tools,
             thoughts: self.prefs.thoughts,
@@ -13944,7 +14061,7 @@ ACTA_KEY=secret:ACTA_KEY",
             pin: None,
         };
         // The newest message, whose choices still answer.
-        let newest = rows.iter().rev().find_map(|r| match r {
+        let newest = rows.iter().rev().find_map(|r| match r.as_ref() {
             Row::Message(m)
                 if !m.queued && m.role != "loom" && !model::live_views::is_follow(&m.id) =>
             {
@@ -14036,6 +14153,7 @@ ACTA_KEY=secret:ACTA_KEY",
         };
         let inputs = ChatInputs {
             rows,
+            rows_gen: self.rows_gen,
             flow,
             tools,
             files,
@@ -14056,7 +14174,7 @@ ACTA_KEY=secret:ACTA_KEY",
             hold_keys,
             lit: self.lit.clone(),
             find,
-            workers: Rc::new(self.model.workers.clone()),
+            workers: self.cached_workers.clone(),
         };
         // The list is a view of its own, built with the window, and each finished message
         // in it another, drawn from its cache until what it shows changes (`RowView`): a
@@ -14075,7 +14193,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     this,
                     inputs: None,
                     views: Rc::default(),
-                    pruned: None,
+                    pruned_gen: None,
                     seen: None,
                     watch,
                 });
@@ -23108,7 +23226,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let at = self
             .rows
             .iter()
-            .position(|r| matches!(r, Row::Message(m) if m.id == message));
+            .position(|r| matches!(r.as_ref(), Row::Message(m) if m.id == message));
         match at {
             Some(ix) => {
                 self.jumping = None;
@@ -23164,7 +23282,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let here = self
             .rows
             .iter()
-            .any(|r| matches!(r, Row::Message(m) if m.id == message));
+            .any(|r| matches!(r.as_ref(), Row::Message(m) if m.id == message));
         if here || !self.model.reaching_back() {
             self.jump_to(&message, cx);
         }
@@ -23222,7 +23340,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .then(|| picked_ui::owner_of(&selected_pieces(cx), &words))
             .flatten();
         self.picked = owner.and_then(|(message, whole, painted)| {
-            let m = self.rows.iter().find_map(|r| match r {
+            let m = self.rows.iter().find_map(|r| match r.as_ref() {
                 Row::Message(m) if m.id == message && !m.live && !m.queued => Some(m),
                 _ => None,
             })?;
@@ -23431,7 +23549,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// The newest message in the chat, not counting one waiting to be sent: its choices
     /// still answer.
     fn newest_message(&self) -> Option<&Message> {
-        self.rows.iter().rev().find_map(|r| match r {
+        self.rows.iter().rev().find_map(|r| match r.as_ref() {
             Row::Message(m)
                 if !m.queued && m.role != "loom" && !model::live_views::is_follow(&m.id) =>
             {
@@ -23444,14 +23562,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Whether a card in the chat waits for the person, so its thread moves: a question,
     /// or a card in a message (`Message::card_waits`).
     fn cards_wait(&self) -> bool {
-        if self.screen != Screen::Chat {
-            return false;
-        }
-        let newest = self.newest_message().map(|m| m.id.clone());
-        self.rows.iter().any(|r| match r {
-            Row::Approval(a) => a.answered.is_none(),
-            Row::Message(m) => m.card_waits(newest.as_deref() == Some(m.id.as_str())),
-        })
+        self.screen == Screen::Chat && self.has_waiting_card
     }
 
     /// Picks answer `i` on the choices card of the chat's newest message, from the key
@@ -30049,7 +30160,6 @@ impl KeptText {
                 Some((f, at))
             })
         });
-        let text = state.read(cx).rendered_text();
         let had = MARKED.with(|m| m.borrow().get(key).cloned());
         let Some((f, at)) = want else {
             if had.is_some() {
@@ -30058,6 +30168,7 @@ impl KeptText {
             }
             return;
         };
+        let text = state.read(cx).rendered_text();
         if had.is_some_and(|(q, a, t)| q == f.query && a == at && t == text) {
             return;
         }
@@ -30140,6 +30251,48 @@ impl RenderOnce for KeptText {
     }
 }
 
+/// Caches `emoji::pictured(&linked_words(...))` per reply block key so 60–120 fps
+/// animation frames during a live reply don't re-scan unchanged text.
+fn prepared_reply_md(key: &str, md: &str, p: Palette, m: &Message, text_px: f32) -> String {
+    if md.contains("<:")
+        || md.contains("<a:")
+        || !m.links.is_empty()
+        || !m.cards.is_empty()
+        || !m.mentions.is_empty()
+    {
+        return crate::emoji::pictured(&linked_words(p, md, m), text_px);
+    }
+    type CacheVal = (String, bool, u32, usize, String);
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, CacheVal>> = RefCell::new(HashMap::new());
+    }
+    let scale_bits = text_px.to_bits();
+    let agents_ptr = MENTION_AGENTS.with(|a| Rc::as_ptr(&a.borrow()) as usize);
+    if let Some(hit) = CACHE.with(|c| {
+        let c = c.borrow();
+        let v = c.get(key)?;
+        if v.1 == p.dark && v.2 == scale_bits && v.3 == agents_ptr && v.0 == md {
+            Some(v.4.clone())
+        } else {
+            None
+        }
+    }) {
+        return hit;
+    }
+    let out = crate::emoji::pictured(&linked_words(p, md, m), text_px);
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 512 {
+            c.clear();
+        }
+        c.insert(
+            key.to_string(),
+            (md.to_string(), p.dark, scale_bits, agents_ptr, out.clone()),
+        );
+    });
+    out
+}
+
 /// What drawing one reply's parts needs (`model::parts`).
 struct ReplyDraw<'a> {
     p: Palette,
@@ -30170,31 +30323,26 @@ impl ReplyDraw<'_> {
     /// opening.
     fn kept(&self, key: String, md: &str) -> KeptText {
         let opener = self.this.clone();
-        KeptText::new(
-            SharedString::from(key),
-            crate::emoji::pictured(
-                &linked_words(self.p, md, self.m),
-                size::REPLY * self.show.text_scale,
-            ),
-            move |v| {
-                with_links(v.selectable(true).on_link_click(
-                    move |url: &SharedString, _: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        if url.starts_with("loom:file/") {
-                            let _ = opener.update(cx, |loom, cx| loom.open_file_link(url, cx));
-                        } else if let Some(agent) = url.strip_prefix("loom:agent/") {
-                            // An agent it mentions opens its chat (LOO-301).
-                            let agent = agent.to_string();
-                            let _ = opener.update(cx, |loom, cx| loom.select(agent, cx));
-                        } else if url.starts_with(crate::emoji::OWN_LINK) {
-                            emoji_ui::own_clicked(&opener, url, cx);
-                        } else if open_card_link(url, cx) {
-                        } else if !url.starts_with("loom:") {
-                            cx.open_url(url);
-                        }
-                    },
-                ))
-            },
-        )
+        let text_px = size::REPLY * self.show.text_scale;
+        let prepared = prepared_reply_md(&key, md, self.p, self.m, text_px);
+        KeptText::new(SharedString::from(key), prepared, move |v| {
+            with_links(v.selectable(true).on_link_click(
+                move |url: &SharedString, _: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    if url.starts_with("loom:file/") {
+                        let _ = opener.update(cx, |loom, cx| loom.open_file_link(url, cx));
+                    } else if let Some(agent) = url.strip_prefix("loom:agent/") {
+                        // An agent it mentions opens its chat (LOO-301).
+                        let agent = agent.to_string();
+                        let _ = opener.update(cx, |loom, cx| loom.select(agent, cx));
+                    } else if url.starts_with(crate::emoji::OWN_LINK) {
+                        emoji_ui::own_clicked(&opener, url, cx);
+                    } else if open_card_link(url, cx) {
+                    } else if !url.starts_with("loom:") {
+                        cx.open_url(url);
+                    }
+                },
+            ))
+        })
     }
 
     fn part(&self, part: &model::Part) -> AnyElement {
@@ -33365,13 +33513,24 @@ impl Render for Loom {
         self.tell_front(window, cx);
         // What loom asks the person now, here and in chats away: a new ask closes the
         // views' sheets (docs/weft-spec.md, "Menus and sheets").
-        let mut asks = Vec::new();
-        for m in std::iter::once(&mut self.model).chain(self.away.iter_mut().map(|a| &mut a.model))
-        {
-            asks.extend(m.approvals.iter().map(|a| a.call.clone()));
-            asks.extend(m.open_asks().into_iter().map(|a| a.id));
+        let any_asks = !self.model.approvals.is_empty()
+            || !self.model.asks.is_empty()
+            || self
+                .away
+                .iter()
+                .any(|a| !a.model.approvals.is_empty() || !a.model.asks.is_empty());
+        if any_asks {
+            let mut asks = Vec::new();
+            for m in
+                std::iter::once(&mut self.model).chain(self.away.iter_mut().map(|a| &mut a.model))
+            {
+                asks.extend(m.approvals.iter().map(|a| a.call.clone()));
+                asks.extend(m.open_asks().into_iter().map(|a| a.id));
+            }
+            crate::weft::draw::loom_asks(&asks.join(" "));
+        } else {
+            crate::weft::draw::loom_asks("");
         }
-        crate::weft::draw::loom_asks(&asks.join(" "));
         // The emoji the core said of what was typed, and what the chat draws them from.
         crate::emoji::set_play(!self.prefs.emoji_hover, cx.reduce_motion());
         self.take_emoji(window, cx);
@@ -33389,6 +33548,8 @@ impl Render for Loom {
         self.finish_weaving(window, cx);
         if std::mem::take(&mut self.rows_dirty) {
             self.refresh_rows(cx);
+        } else if std::mem::take(&mut self.live_dirty) {
+            self.refresh_live_rows(cx);
         }
         // A sign-in that failed turns the form to the way that's left: with no app to
         // say yes to a code, the password, at the address the code gave; on a server
@@ -34943,9 +35104,9 @@ mod row_tests {
     }
 
     fn inputs(rows: Vec<Message>, ix: usize, tools: Vec<model::Tool>) -> RowInputs {
-        let rows = Rc::new(rows.into_iter().map(Row::Message).collect::<Vec<_>>());
+        let row = Rc::new(Row::Message(rows.into_iter().nth(ix).unwrap()));
         let tools = Rc::new(model::Tools::new(tools));
-        let called = match &rows[ix] {
+        let called = match row.as_ref() {
             Row::Message(m) => m
                 .blocks
                 .iter()
@@ -34955,13 +35116,19 @@ mod row_tests {
             Row::Approval(_) => Vec::new(),
         };
         RowInputs {
-            rows,
+            row,
             ix,
             here: model::Flow::default(),
             tools,
             called,
             files: FILES.with(Rc::clone),
             secrets: SECRETS.with(Rc::clone),
+            branches_all: Rc::default(),
+            open_all: Rc::default(),
+            workers_all: Rc::default(),
+            day_key: 0,
+            width: 720.0,
+            scale_bits: 1.0f32.to_bits(),
             gone_on: Vec::new(),
             name: "Fake".into(),
             tint: gpui_kit::hsla(0.6, 0.5, 0.5, 1.0),
@@ -35263,7 +35430,8 @@ impl Render for SidebarView {
 /// What the chat's list is drawn from (`chat_list`).
 #[derive(Clone)]
 struct ChatInputs {
-    rows: Rc<Vec<Row>>,
+    rows: Rc<Vec<Rc<Row>>>,
+    rows_gen: u64,
     flow: Rc<Vec<model::Flow>>,
     tools: Rc<model::Tools>,
     files: Rc<HashMap<String, String>>,
@@ -35273,7 +35441,7 @@ struct ChatInputs {
     name: String,
     tint: Hsla,
     mood: Mood,
-    open: HashSet<String>,
+    open: Rc<HashSet<String>>,
     show: Show,
     newest: Option<String>,
     new_line: Option<(String, usize)>,
@@ -35350,7 +35518,22 @@ fn time_clear(person: bool) -> f32 {
 /// How wide `text` is on one line at `size` and `weight` in the app's font, measured
 /// before anything is laid out, as the header's chips are (`Loom::header_sizes`).
 fn ui_text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
-    let mut f = font(crate::prefs::ui_font());
+    type Key = (String, u32, u32, u32, &'static str);
+    thread_local! {
+        static CACHE: RefCell<HashMap<Key, f32>> = RefCell::new(HashMap::new());
+    }
+    let family = crate::prefs::ui_font();
+    let key = (
+        text.to_string(),
+        size.to_bits(),
+        weight.0.to_bits(),
+        window.scale_factor().to_bits(),
+        family,
+    );
+    if let Some(w) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return w;
+    }
+    let mut f = font(family);
     f.weight = weight;
     let run = TextRun {
         len: text.len(),
@@ -35360,29 +35543,89 @@ fn ui_text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> 
         underline: None,
         strikethrough: None,
     };
-    window
+    let w = window
         .text_system()
         .shape_line(SharedString::from(text.to_string()), px(size), &[run], None)
         .width
-        .as_f32()
+        .as_f32();
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        c.insert(key, w);
+    });
+    w
 }
 
 /// How wide `text` is on one line at `size`, in the window's font.
 fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    type Key = (String, u32, u32, String, u32);
+    thread_local! {
+        static CACHE: RefCell<HashMap<Key, f32>> = RefCell::new(HashMap::new());
+    }
     let style = window.text_style();
+    let f = style.font();
+    let key = (
+        text.to_string(),
+        size.to_bits(),
+        f.weight.0.to_bits(),
+        f.family.to_string(),
+        window.scale_factor().to_bits(),
+    );
+    if let Some(w) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return w;
+    }
     let run = TextRun {
         len: text.len(),
-        font: style.font(),
+        font: f,
         color: style.color,
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    window
+    let w = window
         .text_system()
         .shape_line(SharedString::from(text.to_string()), px(size), &[run], None)
         .width
-        .as_f32()
+        .as_f32();
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        c.insert(key, w);
+    });
+    w
+}
+
+/// Cached `(when_sent, line_of)` strings keyed by `(ms, today_day_number)` so visible
+/// chat rows don't repeatedly format chrono timestamps at 60–120 fps.
+fn cached_when_and_line(
+    ms: i64,
+    today_day: i64,
+    now: chrono::DateTime<chrono::Local>,
+) -> (String, String) {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(i64, i64), (String, String)>> = RefCell::new(HashMap::new());
+    }
+    if let Some(hit) = CACHE.with(|c| c.borrow().get(&(ms, today_day)).cloned()) {
+        return hit;
+    }
+    let when = when_sent(ms, now);
+    let line = if day_number(ms) == today_day {
+        format!("Today {when}")
+    } else {
+        when.clone()
+    };
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        c.insert((ms, today_day), (when.clone(), line.clone()));
+    });
+    (when, line)
 }
 
 /// The chat's list, as a view of its own.
@@ -35392,8 +35635,8 @@ struct ChatList {
     inputs: Option<ChatInputs>,
     /// A view for each finished message it has drawn, by id (`RowView`).
     views: Rc<RefCell<HashMap<String, Entity<RowView>>>>,
-    /// The rows `views` was last pruned to.
-    pruned: Option<Rc<Vec<Row>>>,
+    /// The `rows_gen` `views` was last pruned to.
+    pruned_gen: Option<u64>,
     /// The newest message when the chat was last at its bottom: the jump button counts
     /// those after it.
     seen: Option<String>,
@@ -35404,14 +35647,14 @@ struct ChatList {
 impl ChatList {
     /// How many messages came, not the person's, since the chat was last at its bottom,
     /// with `up` whether it's scrolled up now.
-    fn came_since(&mut self, rows: &[Row], up: bool) -> usize {
-        let newest = rows.iter().rev().find_map(|r| match r {
+    fn came_since(&mut self, rows: &[Rc<Row>], up: bool) -> usize {
+        let newest = rows.iter().rev().find_map(|r| match r.as_ref() {
             Row::Message(m) if !model::live_views::is_follow(&m.id) => Some(m.id.as_str()),
             _ => None,
         });
         let at = self.seen.as_deref().and_then(|s| {
             rows.iter()
-                .position(|r| matches!(r, Row::Message(m) if m.id == s))
+                .position(|r| matches!(r.as_ref(), Row::Message(m) if m.id == s))
         });
         // At the bottom, or in a chat that doesn't have the one it saw last (another chat).
         if !up || at.is_none() {
@@ -35421,7 +35664,7 @@ impl ChatList {
         rows[at.unwrap_or(0) + 1..]
             .iter()
             .filter(|r| {
-                matches!(r, Row::Message(m) if m.role != "person" && !model::live_views::is_follow(&m.id))
+                matches!(r.as_ref(), Row::Message(m) if m.role != "person" && !model::live_views::is_follow(&m.id))
             })
             .count()
     }
@@ -35515,11 +35758,11 @@ impl Render for ChatList {
             return div().into_any_element();
         };
         // A message that's gone from the chat takes its view with it.
-        if !self.pruned.as_ref().is_some_and(|r| Rc::ptr_eq(r, &i.rows)) {
+        if self.pruned_gen != Some(i.rows_gen) {
             let here: HashSet<&str> = i
                 .rows
                 .iter()
-                .filter_map(|r| match r {
+                .filter_map(|r| match r.as_ref() {
                     Row::Message(m) => Some(m.id.as_str()),
                     Row::Approval(_) => None,
                 })
@@ -35531,7 +35774,7 @@ impl Render for ChatList {
                 }
                 keep
             });
-            self.pruned = Some(i.rows.clone());
+            self.pruned_gen = Some(i.rows_gen);
         }
         crate::perf::count("list");
         let up = self.scroller.read(cx).is_scrolled_up();
@@ -35579,7 +35822,7 @@ impl Render for ChatList {
 /// What one of the chat's rows is drawn from (`chat_row`).
 #[derive(Clone)]
 struct RowInputs {
-    rows: Rc<Vec<Row>>,
+    row: Rc<Row>,
     ix: usize,
     here: model::Flow,
     tools: Rc<model::Tools>,
@@ -35587,6 +35830,13 @@ struct RowInputs {
     called: Vec<Option<model::Tool>>,
     files: Rc<HashMap<String, String>>,
     secrets: Rc<HashMap<String, Entity<InputState>>>,
+    /// Shared parent containers for zero-alloc fast-path checks on cached rows.
+    branches_all: Rc<HashMap<String, Vec<(String, String)>>>,
+    open_all: Rc<HashSet<String>>,
+    workers_all: Rc<Vec<model::Worker>>,
+    day_key: i64,
+    width: f32,
+    scale_bits: u32,
     /// The branches that go on from it.
     gone_on: Vec<(String, String)>,
     name: String,
@@ -35608,7 +35858,7 @@ struct RowInputs {
     /// Lit for a moment, once a quote jumped to it.
     lit: bool,
     /// What's found in it, while the find box has matches: what was looked for, and
-    /// the match it'"'"'s on when that'"'"'s in it, by its piece and which.
+    /// the match it's on when that's in it, by its piece and which.
     found: Option<(String, Option<(usize, usize)>)>,
     /// A watch line's card pill, cut to its row (`watch_view::line_pill_cut`).
     line_cut: Option<(f32, bool)>,
@@ -35618,13 +35868,13 @@ struct RowInputs {
 
 impl RowInputs {
     fn row(&self) -> &Row {
-        &self.rows[self.ix]
+        self.row.as_ref()
     }
 
     /// Whether the row would be drawn the same from `o`.
     fn same(&self, o: &Self) -> bool {
         self.ix == o.ix
-            && (Rc::ptr_eq(&self.rows, &o.rows) || self.row() == o.row())
+            && (Rc::ptr_eq(&self.row, &o.row) || self.row() == o.row())
             && self.here == o.here
             && self.called == o.called
             && Rc::ptr_eq(&self.files, &o.files)
@@ -35823,6 +36073,7 @@ fn chat_list(
 ) -> MessageScroller {
     let ChatInputs {
         rows,
+        rows_gen: _,
         flow,
         tools,
         files,
@@ -35846,11 +36097,13 @@ fn chat_list(
         workers,
     } = i;
     let now = chrono::Local::now();
+    let today_day = i64::from(chrono::Datelike::num_days_from_ce(&now));
     let (content, gutter) = row_room(width, column);
     MessageScroller::new("chat", scroller, move |ix, window, cx| {
-        let Some(row) = rows.get(ix) else {
+        let Some(row_rc) = rows.get(ix) else {
             return div().into_any_element();
         };
+        let row = row_rc.as_ref();
         let here = flow.get(ix).cloned().unwrap_or_default();
         let m = match row {
             Row::Message(m) => Some(m),
@@ -35873,11 +36126,81 @@ fn chat_list(
                 crate::weft::audio::seen(&crate::weft::audio::key(real, &v.id));
             }
         }
+        let row_show = Show {
+            newest: m.is_some_and(|m| m.takes_answers(newest.as_deref() == Some(m.id.as_str()))),
+            later: m.is_some_and(|m| m.answers_later(newest.as_deref() == Some(m.id.as_str()))),
+            ..show
+        };
+        let is_new_here = m.and_then(|m| {
+            new_line
+                .as_ref()
+                .filter(|(id, _)| *id == m.id)
+                .map(|(_, n)| *n)
+        });
+        let lit_here = m.is_some_and(|m| lit.as_deref() == Some(m.id.as_str()));
+        let cacheable_m = m.filter(|m| {
+            !m.live
+                && !m.card_waits(row_show.newest)
+                && !m
+                    .blocks
+                    .iter()
+                    .any(|b| b.file.as_ref().is_some_and(|f| f.page()))
+                && !m.blocks.iter().any(|b| {
+                    b.kind == "view"
+                        && b.view
+                            .as_ref()
+                            .and_then(|v| v.live.as_ref())
+                            .is_some_and(|l| l.on())
+                })
+        });
+        let scale_bits = window.scale_factor().to_bits();
+        // Zero-allocation fast path for cached finished rows whose inputs did not change.
+        if let Some(cm) = cacheable_m {
+            if !window.is_a11y_active() && find.is_none() {
+                if let Some(view) = views.borrow().get(&cm.id).cloned() {
+                    let hit = {
+                        let v = view.read(cx);
+                        v.height.get().filter(|_| {
+                            v.inputs.as_ref().is_some_and(|o| {
+                                o.ix == ix
+                                    && Rc::ptr_eq(&o.row, row_rc)
+                                    && o.here == here
+                                    && Rc::ptr_eq(&o.tools, &tools)
+                                    && Rc::ptr_eq(&o.files, &files)
+                                    && Rc::ptr_eq(&o.secrets, &secrets)
+                                    && Rc::ptr_eq(&o.branches_all, &branches)
+                                    && Rc::ptr_eq(&o.open_all, &open)
+                                    && Rc::ptr_eq(&o.workers_all, &workers)
+                                    && o.name == name
+                                    && o.tint == tint
+                                    && o.show == row_show
+                                    && o.is_new == is_new_here
+                                    && o.column == column
+                                    && o.width == width
+                                    && o.scale_bits == scale_bits
+                                    && o.p == p
+                                    && o.lit == lit_here
+                                    && o.day_key == today_day
+                                    && o.found.is_none()
+                            })
+                        })
+                    };
+                    if let Some(h) = hit {
+                        return AnyView::from(view)
+                            .cached(StyleRefinement::default().w_full().h(h))
+                            .into_any_element();
+                    }
+                }
+            }
+        }
         // Its time, just outside its left edge while the pointer is over it, or where
         // there's room for it in a narrow chat.
-        let when = m
+        let formatted = m
             .filter(|m| !m.live && !m.queued && !model::live_views::is_follow(&m.id))
-            .map(|m| when_sent(m.at, now))
+            .map(|m| cached_when_and_line(m.at, today_day, now));
+        let when = formatted
+            .as_ref()
+            .map(|(w, _)| w.clone())
             .filter(|w| !w.is_empty());
         let when_at = match (&when, m) {
             (Some(w), Some(m)) => {
@@ -35903,7 +36226,7 @@ fn chat_list(
             _ => WhenAt::Outside,
         };
         let inputs = RowInputs {
-            rows: rows.clone(),
+            row: row_rc.clone(),
             ix,
             here: here.clone(),
             tools: tools.clone(),
@@ -35916,6 +36239,12 @@ fn chat_list(
             }),
             files: files.clone(),
             secrets: secrets.clone(),
+            branches_all: branches.clone(),
+            open_all: open.clone(),
+            workers_all: workers.clone(),
+            day_key: today_day,
+            width,
+            scale_bits,
             gone_on: m
                 .and_then(|m| branches.get(&m.id).cloned())
                 .unwrap_or_default(),
@@ -35932,24 +36261,23 @@ fn chat_list(
                     Row::Message(m) => m.id.as_str(),
                     Row::Approval(a) => a.call.as_str(),
                 };
-                open.iter().filter(|k| k.contains(of)).cloned().collect()
+                if open.is_empty() {
+                    HashSet::new()
+                } else {
+                    open.iter().filter(|k| k.contains(of)).cloned().collect()
+                }
             },
-            show: Show {
-                newest: m
-                    .is_some_and(|m| m.takes_answers(newest.as_deref() == Some(m.id.as_str()))),
-                later: m.is_some_and(|m| m.answers_later(newest.as_deref() == Some(m.id.as_str()))),
-                ..show
-            },
-            is_new: m.and_then(|m| {
-                new_line
-                    .as_ref()
-                    .filter(|(id, _)| *id == m.id)
-                    .map(|(_, n)| *n)
-            }),
+            show: row_show,
+            is_new: is_new_here,
             column,
             p,
             // Across the chat where it paused, or on a new day: when it went on.
-            line: m.filter(|_| here.line).map(|m| line_of(m.at, now)),
+            line: m.filter(|_| here.line).map(|m| {
+                formatted
+                    .as_ref()
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or_else(|| cached_when_and_line(m.at, today_day, now).1)
+            }),
             when,
             when_at,
             // Only a question is held, so a hold never draws a message again.
@@ -35963,7 +36291,7 @@ fn chat_list(
             } else {
                 Rc::default()
             },
-            lit: m.is_some_and(|m| lit.as_deref() == Some(m.id.as_str())),
+            lit: lit_here,
             found: m.and_then(|m| {
                 let f = find.as_ref().filter(|f| f.messages.contains(&m.id))?;
                 let at =
@@ -35988,21 +36316,7 @@ fn chat_list(
         // thread moves, are drawn at every frame rather than from a cache. So is one with
         // a page in it, whose web view goes where its place is drawn (crate::inline_page),
         // and one with a live view that's on, whose line says how long ago it updated.
-        let Some(m) = m.filter(|m| {
-            !m.live
-                && !m.card_waits(inputs.show.newest)
-                && !m
-                    .blocks
-                    .iter()
-                    .any(|b| b.file.as_ref().is_some_and(|f| f.page()))
-                && !m.blocks.iter().any(|b| {
-                    b.kind == "view"
-                        && b.view
-                            .as_ref()
-                            .and_then(|v| v.live.as_ref())
-                            .is_some_and(|l| l.on())
-                })
-        }) else {
+        let Some(m) = cacheable_m else {
             return motion::scoped(list, || chat_row(&inputs, this.clone())).into_any_element();
         };
         let view = views

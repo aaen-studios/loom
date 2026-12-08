@@ -5,11 +5,44 @@
 //! the app's fonts (`Fonts`), each in its place among the rest and in the layers it's
 //! in, as the web and the iPhone draw them. A box's rich paint is drawn here too.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use tiny_skia as sk;
 
 use super::{Blend, Cells, Color, Fx, Ink, Op, Paint, Seg};
+
+thread_local! {
+    /// Reusable layer pixmaps so multi-MB allocations don't trigger mmap/page-fault churn per frame.
+    static LAYER_POOL: RefCell<Vec<sk::Pixmap>> = const { RefCell::new(Vec::new()) };
+    /// Reusable scratch buffers for `blur`.
+    static BLUR_SCRATCH: RefCell<(Vec<u8>, Vec<u8>, Vec<u32>)> =
+        const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+}
+
+fn take_layer(w: u32, h: u32) -> Option<sk::Pixmap> {
+    let hit = LAYER_POOL.with(|pool| {
+        let mut pool = pool.borrow_mut();
+        let idx = pool
+            .iter()
+            .position(|p| p.width() == w && p.height() == h)?;
+        Some(pool.swap_remove(idx))
+    });
+    if let Some(mut pix) = hit {
+        pix.data_mut().fill(0);
+        return Some(pix);
+    }
+    sk::Pixmap::new(w, h)
+}
+
+fn recycle_layer(pix: sk::Pixmap) {
+    LAYER_POOL.with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < 8 {
+            pool.push(pix);
+        }
+    });
+}
 
 /// A colour as straight RGBA, each from 0 to 1.
 pub type Rgba = [f32; 4];
@@ -501,29 +534,21 @@ fn put(
 
 /// The smallest box of `pix` that has anything drawn in it, as `x0, y0, x1, y1`.
 fn content(pix: &sk::Pixmap) -> Option<(u32, u32, u32, u32)> {
-    let (w, h) = (pix.width(), pix.height());
-    let data = pix.data();
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    let (w, h) = (pix.width() as usize, pix.height() as usize);
+    let pixels = pix.pixels();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
     for y in 0..h {
-        let row = &data[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
-        let mut first = None;
-        let mut last = 0;
-        for x in 0..w {
-            if row[(x * 4 + 3) as usize] != 0 {
-                if first.is_none() {
-                    first = Some(x);
-                }
-                last = x;
-            }
-        }
-        if let Some(f) = first {
-            x0 = x0.min(f);
-            x1 = x1.max(last + 1);
-            y0 = y0.min(y);
-            y1 = y + 1;
-        }
+        let row = &pixels[y * w..(y + 1) * w];
+        let Some(first) = row.iter().position(|p| p.alpha() != 0) else {
+            continue;
+        };
+        let last = row.iter().rposition(|p| p.alpha() != 0).unwrap_or(first);
+        x0 = x0.min(first);
+        x1 = x1.max(last + 1);
+        y0 = y0.min(y);
+        y1 = y + 1;
     }
-    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+    (x1 > x0 && y1 > y0).then_some((x0 as u32, y0 as u32, x1 as u32, y1 as u32))
 }
 
 /// Three box blurs' widths that together blur as a Gaussian of `sigma` does.
@@ -543,124 +568,332 @@ fn boxes(sigma: f32) -> [usize; 3] {
 
 /// One box blur of radius `r` along rows (or, with `down`, columns) of an RGBA buffer
 /// `w` × `h`, from `src` into `dst`, what's past its edges clear.
-fn box_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, down: bool) {
-    let n = (2 * r + 1) as u32;
-    let half = n / 2;
+/// Uses fixed-point reciprocal multiplication and split inner loops for SIMD vectorization.
+fn box_pass(
+    src: &[u8],
+    dst: &mut [u8],
+    sum_buf: &mut Vec<u32>,
+    w: usize,
+    h: usize,
+    r: usize,
+    down: bool,
+) {
+    if r == 0 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let n = (2 * r + 1) as u64;
+    // Fixed-point 1/n in Q24: `(s * recip + (1 << 23)) >> 24` matches `(s + n/2) / n`.
+    let recip = ((1u64 << 24) + (n / 2)) / n;
+    let round = 1u64 << 23;
     if down {
-        // Every column at once, a row at a time, so memory is read in order.
         let row = w * 4;
-        let line = |i: usize| &src[i * row..(i + 1) * row];
-        let mut sum = vec![0u32; row];
-        for i in 0..=r.min(h.saturating_sub(1)) {
-            sum.iter_mut()
-                .zip(line(i))
-                .for_each(|(s, v)| *s += *v as u32);
-        }
-        for i in 0..h {
-            dst[i * row..(i + 1) * row]
-                .iter_mut()
-                .zip(&sum)
-                .for_each(|(d, s)| *d = ((s + half) / n) as u8);
-            if i + r + 1 < h {
-                sum.iter_mut()
-                    .zip(line(i + r + 1))
-                    .for_each(|(s, v)| *s += *v as u32);
+        sum_buf.clear();
+        sum_buf.resize(row, 0);
+        let init_end = r.min(h.saturating_sub(1));
+        for i in 0..=init_end {
+            let line = &src[i * row..(i + 1) * row];
+            for (s, &v) in sum_buf.iter_mut().zip(line) {
+                *s += v as u32;
             }
-            if i >= r {
-                sum.iter_mut()
-                    .zip(line(i - r))
-                    .for_each(|(s, v)| *s -= *v as u32);
+        }
+        let mid_end = h.saturating_sub(r + 1);
+        for i in 0..h {
+            let out = &mut dst[i * row..(i + 1) * row];
+            for (d, &s) in out.iter_mut().zip(sum_buf.iter()) {
+                *d = ((s as u64 * recip + round) >> 24) as u8;
+            }
+            if i >= r && i < mid_end {
+                let add_line = &src[(i + r + 1) * row..(i + r + 2) * row];
+                let sub_line = &src[(i - r) * row..(i - r + 1) * row];
+                for ((s, &a), &b) in sum_buf.iter_mut().zip(add_line).zip(sub_line) {
+                    *s = *s + a as u32 - b as u32;
+                }
+            } else {
+                if i + r + 1 < h {
+                    let add_line = &src[(i + r + 1) * row..(i + r + 2) * row];
+                    for (s, &a) in sum_buf.iter_mut().zip(add_line) {
+                        *s += a as u32;
+                    }
+                }
+                if i >= r {
+                    let sub_line = &src[(i - r) * row..(i - r + 1) * row];
+                    for (s, &b) in sum_buf.iter_mut().zip(sub_line) {
+                        *s -= b as u32;
+                    }
+                }
             }
         }
         return;
     }
-    let (lines, len, step, stride) = (h, w, 4, w * 4);
-    for line in 0..lines {
-        let base = line * stride;
+    let stride = w * 4;
+    let init_end = r.min(w.saturating_sub(1));
+    let mid_start = r.min(w);
+    let mid_end = w.saturating_sub(r + 1).max(mid_start);
+    for line in 0..h {
+        let srow = &src[line * stride..(line + 1) * stride];
+        let drow = &mut dst[line * stride..(line + 1) * stride];
         let mut sum = [0u32; 4];
-        // The window starts at -r..=r around the first pixel.
-        for i in 0..=r.min(len.saturating_sub(1)) {
-            let at = base + i * step;
-            for c in 0..4 {
-                sum[c] += src[at + c] as u32;
+        for i in 0..=init_end {
+            let at = i * 4;
+            sum[0] += srow[at] as u32;
+            sum[1] += srow[at + 1] as u32;
+            sum[2] += srow[at + 2] as u32;
+            sum[3] += srow[at + 3] as u32;
+        }
+        for i in 0..mid_start {
+            let at = i * 4;
+            drow[at] = ((sum[0] as u64 * recip + round) >> 24) as u8;
+            drow[at + 1] = ((sum[1] as u64 * recip + round) >> 24) as u8;
+            drow[at + 2] = ((sum[2] as u64 * recip + round) >> 24) as u8;
+            drow[at + 3] = ((sum[3] as u64 * recip + round) >> 24) as u8;
+            let add = i + r + 1;
+            if add < w {
+                let a = add * 4;
+                sum[0] += srow[a] as u32;
+                sum[1] += srow[a + 1] as u32;
+                sum[2] += srow[a + 2] as u32;
+                sum[3] += srow[a + 3] as u32;
             }
         }
-        for i in 0..len {
-            let at = base + i * step;
-            for c in 0..4 {
-                dst[at + c] = ((sum[c] + half) / n) as u8;
-            }
+        for i in mid_start..mid_end {
+            let at = i * 4;
+            drow[at] = ((sum[0] as u64 * recip + round) >> 24) as u8;
+            drow[at + 1] = ((sum[1] as u64 * recip + round) >> 24) as u8;
+            drow[at + 2] = ((sum[2] as u64 * recip + round) >> 24) as u8;
+            drow[at + 3] = ((sum[3] as u64 * recip + round) >> 24) as u8;
+            let a = (i + r + 1) * 4;
+            let b = (i - r) * 4;
+            sum[0] = sum[0] + srow[a] as u32 - srow[b] as u32;
+            sum[1] = sum[1] + srow[a + 1] as u32 - srow[b + 1] as u32;
+            sum[2] = sum[2] + srow[a + 2] as u32 - srow[b + 2] as u32;
+            sum[3] = sum[3] + srow[a + 3] as u32 - srow[b + 3] as u32;
+        }
+        for i in mid_end..w {
+            let at = i * 4;
+            drow[at] = ((sum[0] as u64 * recip + round) >> 24) as u8;
+            drow[at + 1] = ((sum[1] as u64 * recip + round) >> 24) as u8;
+            drow[at + 2] = ((sum[2] as u64 * recip + round) >> 24) as u8;
+            drow[at + 3] = ((sum[3] as u64 * recip + round) >> 24) as u8;
             let add = i + r + 1;
-            if add < len {
-                let a = base + add * step;
-                for c in 0..4 {
-                    sum[c] += src[a + c] as u32;
-                }
+            if add < w {
+                let a = add * 4;
+                sum[0] += srow[a] as u32;
+                sum[1] += srow[a + 1] as u32;
+                sum[2] += srow[a + 2] as u32;
+                sum[3] += srow[a + 3] as u32;
             }
             if i >= r {
-                let a = base + (i - r) * step;
-                for c in 0..4 {
-                    sum[c] -= src[a + c] as u32;
-                }
+                let b = (i - r) * 4;
+                sum[0] -= srow[b] as u32;
+                sum[1] -= srow[b + 1] as u32;
+                sum[2] -= srow[b + 2] as u32;
+                sum[3] -= srow[b + 3] as u32;
             }
         }
     }
 }
 
 /// `pix` blurred as a Gaussian of `sigma` pixels would, over what's drawn in it and
-/// three sigmas round it.
+/// three sigmas round it. Large sigmas blur at 1/2× or 1/4× resolution and bilinearly
+/// upsample back (LOO-696), preserving total weight and visual smoothness.
+#[cfg(test)]
 pub fn blur(pix: &mut sk::Pixmap, sigma: f32) {
+    blur_at(pix, sigma, true);
+}
+
+fn blur_at(pix: &mut sk::Pixmap, sigma: f32, allow_downsample: bool) {
     if sigma < 0.3 {
         return;
     }
-    let Some((x0, y0, x1, y1)) = content(pix) else {
+    let Some((cx0, cy0, cx1, cy1)) = content(pix) else {
         return;
     };
     let pad = (sigma * 3.0).ceil() as u32 + 1;
     let (w_all, h_all) = (pix.width(), pix.height());
-    let (x0, y0) = (x0.saturating_sub(pad), y0.saturating_sub(pad));
-    let (x1, y1) = ((x1 + pad).min(w_all), (y1 + pad).min(h_all));
+    let (x0, y0) = (cx0.saturating_sub(pad), cy0.saturating_sub(pad));
+    let (x1, y1) = ((cx1 + pad).min(w_all), (cy1 + pad).min(h_all));
     let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-    let mut a = vec![0u8; w * h * 4];
-    {
-        let data = pix.data();
-        for y in 0..h {
-            let from = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
-            a[y * w * 4..(y + 1) * w * 4].copy_from_slice(&data[from..from + w * 4]);
+
+    // Downsample large blurs when the layer wasn't already rasterized at reduced scale.
+    let scale: usize = if !allow_downsample {
+        1
+    } else if sigma >= 10.0 && w >= 16 && h >= 16 {
+        4
+    } else if sigma >= 4.0 && w >= 8 && h >= 8 {
+        2
+    } else {
+        1
+    };
+
+    BLUR_SCRATCH.with(|scratch| {
+        let (a, b, sum_buf) = &mut *scratch.borrow_mut();
+        if scale == 1 {
+            let need = w * h * 4;
+            a.resize(need, 0);
+            b.resize(need, 0);
+            {
+                let data = pix.data();
+                for y in 0..h {
+                    let from = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
+                    a[y * w * 4..(y + 1) * w * 4].copy_from_slice(&data[from..from + w * 4]);
+                }
+            }
+            for size in boxes(sigma) {
+                let r = (size - 1) / 2;
+                box_pass(&a[..need], &mut b[..need], sum_buf, w, h, r, false);
+                box_pass(&b[..need], &mut a[..need], sum_buf, w, h, r, true);
+            }
+            let data = pix.data_mut();
+            for y in 0..h {
+                let to = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
+                data[to..to + w * 4].copy_from_slice(&a[y * w * 4..(y + 1) * w * 4]);
+            }
+            return;
         }
+
+        let dw = w.div_ceil(scale);
+        let dh = h.div_ceil(scale);
+        let need = dw * dh * 4;
+        a.resize(need, 0);
+        b.resize(need, 0);
+        {
+            let data = pix.data();
+            let area = (scale * scale) as u32;
+            let half = area / 2;
+            let shift = if scale == 4 { 4 } else { 2 };
+            for dy in 0..dh {
+                let sy0 = dy * scale;
+                let sy1 = (sy0 + scale).min(h);
+                for dx in 0..dw {
+                    let sx0 = dx * scale;
+                    let sx1 = (sx0 + scale).min(w);
+                    let mut acc = [0u32; 4];
+                    for sy in sy0..sy1 {
+                        let row_base = ((y0 as usize + sy) * w_all as usize + x0 as usize) * 4;
+                        for sx in sx0..sx1 {
+                            let p = row_base + sx * 4;
+                            acc[0] += data[p] as u32;
+                            acc[1] += data[p + 1] as u32;
+                            acc[2] += data[p + 2] as u32;
+                            acc[3] += data[p + 3] as u32;
+                        }
+                    }
+                    let out = (dy * dw + dx) * 4;
+                    a[out] = ((acc[0] + half) >> shift) as u8;
+                    a[out + 1] = ((acc[1] + half) >> shift) as u8;
+                    a[out + 2] = ((acc[2] + half) >> shift) as u8;
+                    a[out + 3] = ((acc[3] + half) >> shift) as u8;
+                }
+            }
+        }
+        let s_down = sigma / scale as f32;
+        for size in boxes(s_down) {
+            let r = (size - 1) / 2;
+            box_pass(&a[..need], &mut b[..need], sum_buf, dw, dh, r, false);
+            box_pass(&b[..need], &mut a[..need], sum_buf, dw, dh, r, true);
+        }
+        // Bilinear upsample back into pix[x0..x1, y0..y1] with precomputed X weights.
+        let inv_scale = 1.0 / scale as f32;
+        let max_dx = dw - 1;
+        let max_dy = dh - 1;
+        let x_lut: Vec<(usize, usize, u32, u32)> = (0..w)
+            .map(|x| {
+                let fx = ((x as f32 + 0.5) * inv_scale - 0.5).clamp(0.0, max_dx as f32);
+                let ix0 = fx.floor() as usize;
+                let ix1 = (ix0 + 1).min(max_dx);
+                let wx1 = ((fx - ix0 as f32) * 256.0).round() as u32;
+                (ix0 * 4, ix1 * 4, 256 - wx1, wx1)
+            })
+            .collect();
+        let data = pix.data_mut();
+        for y in 0..h {
+            let fy = ((y as f32 + 0.5) * inv_scale - 0.5).clamp(0.0, max_dy as f32);
+            let iy0 = fy.floor() as usize;
+            let iy1 = (iy0 + 1).min(max_dy);
+            let wy1 = ((fy - iy0 as f32) * 256.0).round() as u32;
+            let wy0 = 256 - wy1;
+            let row0 = &a[iy0 * dw * 4..(iy0 + 1) * dw * 4];
+            let row1 = &a[iy1 * dw * 4..(iy1 + 1) * dw * 4];
+            let dst_row =
+                &mut data[((y0 as usize + y) * w_all as usize + x0 as usize) * 4..][..w * 4];
+            for (x, &(o0, o1, wx0, wx1)) in x_lut.iter().enumerate() {
+                let w00 = wx0 * wy0;
+                let w10 = wx1 * wy0;
+                let w01 = wx0 * wy1;
+                let w11 = wx1 * wy1;
+                let to = x * 4;
+                dst_row[to] = ((row0[o0] as u32 * w00
+                    + row0[o1] as u32 * w10
+                    + row1[o0] as u32 * w01
+                    + row1[o1] as u32 * w11
+                    + 32768)
+                    >> 16) as u8;
+                dst_row[to + 1] = ((row0[o0 + 1] as u32 * w00
+                    + row0[o1 + 1] as u32 * w10
+                    + row1[o0 + 1] as u32 * w01
+                    + row1[o1 + 1] as u32 * w11
+                    + 32768)
+                    >> 16) as u8;
+                dst_row[to + 2] = ((row0[o0 + 2] as u32 * w00
+                    + row0[o1 + 2] as u32 * w10
+                    + row1[o0 + 2] as u32 * w01
+                    + row1[o1 + 2] as u32 * w11
+                    + 32768)
+                    >> 16) as u8;
+                dst_row[to + 3] = ((row0[o0 + 3] as u32 * w00
+                    + row0[o1 + 3] as u32 * w10
+                    + row1[o0 + 3] as u32 * w01
+                    + row1[o1 + 3] as u32 * w11
+                    + 32768)
+                    >> 16) as u8;
+            }
+        }
+    });
+}
+
+/// Resolution factor for a blurred layer (`1.0`, `0.5`, or `0.25`): drawing and blurring
+/// a heavily blurred layer at 1/2× or 1/4× resolution cuts pixel work 4–16× with
+/// imperceptible difference once blurred and bilinearly upsampled (LOO-696).
+fn blur_layer_scale(fx: &Fx, unit: f32, w: u32, h: u32, parent_scale: f32) -> f32 {
+    if parent_scale != 1.0 || fx.blur <= 0.0 || fx.shadow.is_some() {
+        return 1.0;
     }
-    let mut b = vec![0u8; w * h * 4];
-    for size in boxes(sigma) {
-        let r = (size - 1) / 2;
-        box_pass(&a, &mut b, w, h, r, false);
-        box_pass(&b, &mut a, w, h, r, true);
-    }
-    let data = pix.data_mut();
-    for y in 0..h {
-        let to = ((y0 as usize + y) * w_all as usize + x0 as usize) * 4;
-        data[to..to + w * 4].copy_from_slice(&a[y * w * 4..(y + 1) * w * 4]);
+    let sigma = fx.blur * unit;
+    if sigma >= 10.0 && w >= 32 && h >= 32 {
+        0.25
+    } else if sigma >= 4.0 && w >= 16 && h >= 16 {
+        0.5
+    } else {
+        1.0
     }
 }
 
+fn scaled_m(m: &[f32; 6], s: f32) -> [f32; 6] {
+    [m[0] * s, m[1] * s, m[2] * s, m[3] * s, m[4] * s, m[5] * s]
+}
+
 /// `src`, with its effects, onto `dst`: blurred, over its shadow, mixed by its blend,
-/// `alpha` see-through. `unit` is how many device pixels a unit of the drawing is.
+/// `alpha` see-through. `unit` is how many device pixels a unit of the drawing is, and
+/// `layer_scale` is `src`'s scale relative to `dst` (1.0, 0.5, or 0.25).
 fn composite(
     mut src: sk::Pixmap,
     fx: &Fx,
     alpha: f32,
     dst: &mut sk::Pixmap,
     unit: f32,
+    layer_scale: f32,
     color: &dyn Fn(&Color) -> Rgba,
 ) {
     if fx.blur > 0.0 {
-        blur(&mut src, fx.blur * unit);
+        blur_at(&mut src, fx.blur * unit, layer_scale == 1.0);
     }
     let out = match &fx.shadow {
         Some(sh) => {
             let c = color(&sh.color);
-            let mut shadow = match sk::Pixmap::new(src.width(), src.height()) {
-                Some(p) => p,
-                None => return,
+            let Some(mut shadow) = take_layer(src.width(), src.height()) else {
+                recycle_layer(src);
+                return;
             };
             {
                 let from = src.data();
@@ -673,10 +906,11 @@ fn composite(
                     to[i * 4 + 3] = (a * 255.0).round() as u8;
                 }
             }
-            blur(&mut shadow, sh.blur / 2.0 * unit);
-            let mut both = match sk::Pixmap::new(src.width(), src.height()) {
-                Some(p) => p,
-                None => return,
+            blur_at(&mut shadow, sh.blur / 2.0 * unit, true);
+            let Some(mut both) = take_layer(src.width(), src.height()) else {
+                recycle_layer(shadow);
+                recycle_layer(src);
+                return;
             };
             both.draw_pixmap(
                 (sh.x * unit).round() as i32,
@@ -686,6 +920,7 @@ fn composite(
                 sk::Transform::identity(),
                 None,
             );
+            recycle_layer(shadow);
             both.draw_pixmap(
                 0,
                 0,
@@ -694,9 +929,19 @@ fn composite(
                 sk::Transform::identity(),
                 None,
             );
+            recycle_layer(src);
             both
         }
         None => src,
+    };
+    let (ts, quality) = if layer_scale < 1.0 {
+        let inv = 1.0 / layer_scale;
+        (
+            sk::Transform::from_scale(inv, inv),
+            sk::FilterQuality::Bilinear,
+        )
+    } else {
+        (sk::Transform::identity(), sk::FilterQuality::Nearest)
     };
     dst.draw_pixmap(
         0,
@@ -705,11 +950,12 @@ fn composite(
         &sk::PixmapPaint {
             opacity: alpha.clamp(0.0, 1.0),
             blend_mode: blend_mode(fx.blend),
-            quality: sk::FilterQuality::Nearest,
+            quality,
         },
-        sk::Transform::identity(),
+        ts,
         None,
     );
+    recycle_layer(out);
 }
 
 /// What's drawn into: the picture itself, or a group's layer with what it does once
@@ -718,6 +964,7 @@ struct Target {
     pix: sk::Pixmap,
     fx: Fx,
     alpha: f32,
+    scale: f32,
 }
 
 /// A group: where what's in it goes, its matrix, and the alpha what's in it takes.
@@ -759,6 +1006,7 @@ pub fn picture(
         pix: sk::Pixmap::new(w.max(1), h.max(1))?,
         fx: Fx::default(),
         alpha: 1.0,
+        scale: 1.0,
     }];
     let mut stack = vec![Group {
         target: 0,
@@ -779,14 +1027,24 @@ pub fn picture(
             } => {
                 let inner = times(&gm, own);
                 if fx.any() {
+                    let parent_scale = targets[target].scale;
+                    let ls =
+                        blur_layer_scale(fx, unit_of(&inner), w.max(1), h.max(1), parent_scale);
+                    let lw = ((targets[target].pix.width() as f32 * ls).ceil() as u32).max(1);
+                    let lh = ((targets[target].pix.height() as f32 * ls).ceil() as u32).max(1);
                     targets.push(Target {
-                        pix: sk::Pixmap::new(w.max(1), h.max(1))?,
+                        pix: take_layer(lw, lh)?,
                         fx: fx.clone(),
                         alpha: galpha * alpha,
+                        scale: ls,
                     });
                     stack.push(Group {
                         target: targets.len() - 1,
-                        m: inner,
+                        m: if ls < 1.0 {
+                            scaled_m(&inner, ls)
+                        } else {
+                            inner
+                        },
                         alpha: 1.0,
                     });
                 } else {
@@ -833,7 +1091,9 @@ pub fn picture(
                 // effects of its own on a layer of its own first, as a shape is.
                 let at = (*x, *y);
                 if fx.any() {
-                    let mut one = sk::Pixmap::new(w.max(1), h.max(1))?;
+                    let tw = targets[target].pix.width();
+                    let th = targets[target].pix.height();
+                    let mut one = take_layer(tw, th)?;
                     say(&mut one, fonts, &words, at, anchor, base, ts, unit, c);
                     composite(
                         one,
@@ -841,6 +1101,7 @@ pub fn picture(
                         galpha * alpha,
                         &mut targets[target].pix,
                         unit,
+                        1.0,
                         color,
                     );
                 } else {
@@ -950,14 +1211,26 @@ pub fn picture(
                 let fx = fx_of(op);
                 if fx.any() {
                     // On a layer of its own, then onto where it goes with its effects.
-                    let mut one = sk::Pixmap::new(w.max(1), h.max(1))?;
-                    draw_op(&mut one, op, ts, 1.0, sk::BlendMode::SourceOver, color);
+                    let parent_scale = targets[target].scale;
+                    let tw = targets[target].pix.width();
+                    let th = targets[target].pix.height();
+                    let ls = blur_layer_scale(&fx, unit, tw, th, parent_scale);
+                    let lw = ((tw as f32 * ls).ceil() as u32).max(1);
+                    let lh = ((th as f32 * ls).ceil() as u32).max(1);
+                    let mut one = take_layer(lw, lh)?;
+                    let op_ts = if ls < 1.0 {
+                        matrix(&scaled_m(&gm, ls))
+                    } else {
+                        ts
+                    };
+                    draw_op(&mut one, op, op_ts, 1.0, sk::BlendMode::SourceOver, color);
                     composite(
                         one,
                         &fx,
                         galpha * op_alpha(op),
                         &mut targets[target].pix,
-                        unit,
+                        unit * ls,
+                        ls,
                         color,
                     );
                 } else {
@@ -1000,6 +1273,7 @@ fn close(
                 t.alpha,
                 &mut targets[below].pix,
                 unit_of(m),
+                t.scale,
                 color,
             );
         }
@@ -1454,19 +1728,45 @@ fn read_pixmap(path: &str) -> Option<sk::Pixmap> {
     sk::Pixmap::from_vec(data, sk::IntSize::from_wh(w, h)?)
 }
 
+/// A picture as GPUI takes one: BGRA, not premultiplied, consuming the pixmap in place.
+pub fn into_bgra(pix: sk::Pixmap) -> Vec<u8> {
+    let mut out = pix.take();
+    bgra_in_place(&mut out);
+    out
+}
+
 /// A picture as GPUI takes one: BGRA, not premultiplied.
+#[allow(dead_code)]
 pub fn bgra(pix: &sk::Pixmap) -> Vec<u8> {
     let mut out = pix.data().to_vec();
-    for p in out.as_chunks_mut::<4>().0 {
-        let a = p[3] as u32;
-        if a > 0 && a < 255 {
-            for c in p.iter_mut().take(3) {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-        p.swap(0, 2);
-    }
+    bgra_in_place(&mut out);
     out
+}
+
+fn bgra_in_place(out: &mut [u8]) {
+    const RECIP: [u32; 256] = {
+        let mut t = [0u32; 256];
+        let mut a = 1usize;
+        while a < 256 {
+            t[a] = ((255u32 << 16) + (a as u32 / 2)) / a as u32;
+            a += 1;
+        }
+        t
+    };
+    for p in out.as_chunks_mut::<4>().0 {
+        let a = p[3];
+        if a == 255 || a == 0 {
+            p.swap(0, 2);
+            continue;
+        }
+        let inv = RECIP[a as usize];
+        let r = ((p[0] as u32 * inv + 32768) >> 16).min(255) as u8;
+        let g = ((p[1] as u32 * inv + 32768) >> 16).min(255) as u8;
+        let b = ((p[2] as u32 * inv + 32768) >> 16).min(255) as u8;
+        p[0] = b;
+        p[1] = g;
+        p[2] = r;
+    }
 }
 
 #[cfg(test)]

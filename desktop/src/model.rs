@@ -12109,19 +12109,31 @@ impl Model {
         // one on its way, or, from an instance before cards kept them, the message
         // after it.
         let last = out.len().saturating_sub(1);
-        let sent: Vec<Option<String>> = (0..out.len())
-            .map(|i| {
-                out.get(i + 1).filter(|n| n.role == "person").map(|n| {
-                    n.blocks
-                        .iter()
-                        .filter(|b| b.kind == "text")
-                        .map(|b| b.text.trim())
-                        .collect::<Vec<_>>()
-                        .join("\n")
+        for i in 0..out.len() {
+            if !out[i].blocks.iter().any(|b| b.card.is_some()) {
+                continue;
+            }
+            let sent: Option<String> = out[i]
+                .blocks
+                .iter()
+                .any(|b| {
+                    matches!(
+                        b.card.as_ref().map(|c| &c.body),
+                        Some(CardBody::Choices { answered: None, .. })
+                    )
                 })
-            })
-            .collect();
-        for (i, (m, sent)) in out.iter_mut().zip(sent).enumerate() {
+                .then(|| {
+                    out.get(i + 1).filter(|n| n.role == "person").map(|n| {
+                        n.blocks
+                            .iter()
+                            .filter(|b| b.kind == "text")
+                            .map(|b| b.text.trim())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                })
+                .flatten();
+            let m = &mut out[i];
             let reply = m.id.clone();
             for b in m.blocks.iter_mut() {
                 let card_id = b.card.as_ref().map(|c| c.id.clone()).unwrap_or_default();
@@ -12287,6 +12299,57 @@ impl Model {
         out
     }
 
+    /// Only the active streaming reply messages for the open conversation, without
+    /// cloning or re-processing finished messages. Used by the O(1) delta fast path.
+    pub fn live_messages(&self) -> Vec<Message> {
+        let mut out = Vec::new();
+        let conversation = self.conversation();
+        for r in &self.runs {
+            if r.quiet || Some(&r.conversation) != conversation.as_ref() {
+                continue;
+            }
+            if self.messages.iter().any(|m| m.id == r.message) {
+                continue;
+            }
+            let mut blocks = self.live.get(&r.message).cloned().unwrap_or_default();
+            place_tools(&mut blocks, self.tools.iter().filter(|t| t.run == r.id));
+            out.push(Message {
+                id: r.message.clone(),
+                role: "agent".into(),
+                at: i64::MAX,
+                blocks,
+                live: true,
+                queued: false,
+                came: Came::Live,
+                from_agent: None,
+                routed: self.routed_live.get(&r.message).cloned(),
+                routine: String::new(),
+                routine_name: String::new(),
+                deleted: false,
+                mentions: Vec::new(),
+                sources: Vec::new(),
+                learned: Vec::new(),
+                answers: false,
+                via: None,
+                sent_to: None,
+                outside: None,
+                links: HashMap::new(),
+                cards: Default::default(),
+                threads: Default::default(),
+                status: String::new(),
+                pinned: false,
+                reactions: Vec::new(),
+                reply: None,
+            });
+        }
+        if !out.is_empty() {
+            self.place_updating(&mut out);
+            self.vault_cards(&mut out);
+            self.access_cards(&mut out);
+        }
+        out
+    }
+
     /// The questions waiting in the shown chat, each with the answer given here while
     /// the instance hasn't taken it yet.
     pub fn shown_approvals(&self) -> Vec<Approval> {
@@ -12433,24 +12496,30 @@ impl Model {
 
     /// What an agent's thread shows now.
     pub fn mood(&self, agent: &str) -> Mood {
-        let all: Vec<&Run> = self.runs.iter().filter(|r| r.agent == agent).collect();
         // A question waits for the person whoever's run asked, a routine's quiet one too.
-        if all
+        if self
+            .runs
             .iter()
-            .any(|r| self.approvals.iter().any(|a| a.run == r.id))
+            .any(|r| r.agent == agent && self.approvals.iter().any(|a| a.run == r.id))
         {
             return Mood::Waiting;
         }
         // Otherwise a routine's quiet run isn't shown as working.
-        let runs: Vec<&Run> = all.into_iter().filter(|r| !r.quiet).collect();
-        if runs.iter().any(|r| {
-            self.tools
+        let mut has_active = false;
+        for r in &self.runs {
+            if r.agent != agent || r.quiet {
+                continue;
+            }
+            has_active = true;
+            if self
+                .tools
                 .iter()
                 .any(|t| t.run == r.id && t.status.is_none())
-        }) {
-            return Mood::Tool;
+            {
+                return Mood::Tool;
+            }
         }
-        if !runs.is_empty() {
+        if has_active {
             let writing = self
                 .last_delta
                 .get(agent)
@@ -12871,14 +12940,19 @@ impl Model {
         // Each page in it whole, with its pictures, which it's drawn from in the
         // message (docs/agents-that-do-things.md, "Pages in the chat"), fetched below.
         let mut whole: Vec<(String, String)> = Vec::new();
+        let mut whole_seen: HashSet<String> = HashSet::new();
         for f in blocks
             .iter()
             .filter_map(|b| b.file.as_ref())
             .filter(|f| f.page())
         {
-            whole.push((f.file.clone(), f.name.clone()));
+            if whole_seen.insert(f.file.clone()) {
+                whole.push((f.file.clone(), f.name.clone()));
+            }
             for p in f.picture.iter().chain(f.picture_dark.iter()) {
-                whole.push((p.file.clone(), format!("{}.jpg", f.title())));
+                if whole_seen.insert(p.file.clone()) {
+                    whole.push((p.file.clone(), format!("{}.jpg", f.title())));
+                }
             }
         }
         // The pictures each view shows, whole, as the iPhone fetches them: the instance
@@ -12890,19 +12964,25 @@ impl Model {
                 // A sound or a video by its own name, which its player's decoder needs.
                 let named = v.media_names();
                 for sha in v.pictures() {
-                    if !whole.iter().any(|(s, _)| *s == sha) {
+                    if whole_seen.insert(sha.clone()) {
                         let name = named.get(&sha).cloned();
                         whole.push((sha, name.unwrap_or_else(|| "picture".to_string())));
                     }
                 }
             }
         }
-        let mut wanted: Vec<String> = blocks
+        let mut wanted_seen: HashSet<String> = HashSet::new();
+        let mut wanted: Vec<String> = Vec::new();
+        for sha in blocks
             .iter()
             .filter_map(|b| b.file.as_ref())
             .filter(|f| f.image())
             .map(|f| f.file.clone())
-            .collect();
+        {
+            if wanted_seen.insert(sha.clone()) {
+                wanted.push(sha);
+            }
+        }
         // And the thumbnails of the pictures its replies name.
         let named = self
             .messages
@@ -12916,7 +12996,7 @@ impl Model {
             .filter(|a| a.path.is_empty() && a.image())
             .filter_map(|a| a.file.as_ref().map(|f| f.file.clone()));
         for sha in named.chain(again) {
-            if !wanted.contains(&sha) {
+            if wanted_seen.insert(sha.clone()) {
                 wanted.push(sha);
             }
         }
@@ -12950,13 +13030,15 @@ impl Model {
             .flat_map(Badge::icons)
             .chain(sites)
         {
-            if !wanted.contains(icon) {
+            if wanted_seen.insert(icon.clone()) {
                 wanted.push(icon.clone());
             }
         }
+        let mut getting_keys: HashSet<String> =
+            self.getting.values().map(|(k, _)| k.clone()).collect();
         for sha in wanted {
             let key = format!("{sha}.thumb");
-            if self.files.contains_key(&key) || self.getting.values().any(|(k, _)| k == &key) {
+            if self.files.contains_key(&key) || !getting_keys.insert(key.clone()) {
                 continue;
             }
             let id = self.id("app.get");
@@ -12964,7 +13046,7 @@ impl Model {
             out.push(json!({"t": "file.get", "id": id, "file": sha, "thumb": true}));
         }
         for (sha, name) in whole {
-            if self.files.contains_key(&sha) || self.getting.values().any(|(k, _)| *k == sha) {
+            if self.files.contains_key(&sha) || !getting_keys.insert(sha.clone()) {
                 continue;
             }
             let id = self.id("app.get");

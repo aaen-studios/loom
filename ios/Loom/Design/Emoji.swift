@@ -28,17 +28,25 @@ enum Emoji {
         return out
     }()
 
+    /// Fast scalar check excluding common non-ASCII prose (Latin-1/extended letters,
+    /// curly quotes, dashes, ellipsis) so plain prose skips emoji dictionary lookups.
+    static func mayBeEmoji(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if v < 0x203C { return v == 0x00A9 || v == 0x00AE }
+        return true
+    }
+
     /// The picture of the emoji `c` is, if it's one. A Swift character is a whole
     /// emoji, its skin tone, joiners and keycap included.
     static func name(_ c: Character) -> String? {
-        guard c.unicodeScalars.contains(where: { !$0.isASCII }) else { return nil }
+        guard c.unicodeScalars.contains(where: mayBeEmoji) else { return nil }
         let s = String(c)
         return table[s] ?? table[s.replacingOccurrences(of: "\u{FE0F}", with: "")]
     }
 
     /// Whether `s` may have an emoji or a token in it, to skip the rest for plain words.
     static func mayHave(_ s: String) -> Bool {
-        s.unicodeScalars.contains { !$0.isASCII } || s.contains("<:") || s.contains("<a:")
+        s.unicodeScalars.contains(where: mayBeEmoji) || s.contains("<:") || s.contains("<a:")
     }
 
     // MARK: The person's own
@@ -302,7 +310,7 @@ enum Emoji {
     /// `piece` with each built-in emoji in it drawn with Twemoji, `side` points square.
     static func text(_ piece: AttributedString, side: CGFloat) -> Text {
         let chars = piece.characters
-        guard String(chars).unicodeScalars.contains(where: { !$0.isASCII }) else { return Text(piece) }
+        guard chars.contains(where: { $0.unicodeScalars.contains(where: mayBeEmoji) }) else { return Text(piece) }
         var out = Text("")
         var from = chars.startIndex
         var i = chars.startIndex
@@ -315,6 +323,7 @@ enum Emoji {
             }
             i = next
         }
+        if from == chars.startIndex { return Text(piece) }
         if from < chars.endIndex { out = Text("\(out)\(Text(AttributedString(piece[from..<chars.endIndex])))") }
         return out
     }

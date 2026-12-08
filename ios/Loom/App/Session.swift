@@ -177,8 +177,11 @@ final class Session {
         for p in pictures {
             model.takePicture(p)
         }
+        var onlyDeltas = pictures.isEmpty && !frames.isEmpty
         for f in frames {
-            switch f["t"].text {
+            let t = f["t"].text
+            if t != "delta" { onlyDeltas = false }
+            switch t {
             case "core.device_ask":
                 deviceAsk(f)
             case "core.notify":
@@ -214,6 +217,7 @@ final class Session {
                 model.take(f)
             }
         }
+        if onlyDeltas { return }
         if let s = model.toSignIn {
             model.toSignIn = nil
             openSignIn(s.url, server: s.server)

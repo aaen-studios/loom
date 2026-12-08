@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY, json TEXT NOT NULL, last INTEGER NOT NULL, agent TEXT, chat INTEGER NOT NULL DEFAULT 0,
-    partial INTEGER NOT NULL DEFAULT 0, replied INTEGER NOT NULL DEFAULT 0);
+    partial INTEGER NOT NULL DEFAULT 0, replied INTEGER NOT NULL DEFAULT 0, newest TEXT);
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY, conversation TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation, at);
@@ -32,8 +32,10 @@ CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, conversation TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS calls (call TEXT PRIMARY KEY, run TEXT NOT NULL, title TEXT, status TEXT, block INTEGER, parent TEXT, at INTEGER, name TEXT, doing TEXT, did TEXT, said INTEGER, icon TEXT, asked TEXT);
 CREATE INDEX IF NOT EXISTS calls_by_run ON calls (run);
 CREATE TABLE IF NOT EXISTS approvals (call TEXT PRIMARY KEY, run TEXT NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS approvals_by_run ON approvals (run);
 CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_views (app TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY (app, message));
+CREATE INDEX IF NOT EXISTS app_views_by_message ON app_views (message);
 CREATE TABLE IF NOT EXISTS outbox (
     cid TEXT PRIMARY KEY, conversation TEXT NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL);
 "#
@@ -48,12 +50,11 @@ const AGENTS: str = "SELECT json FROM agents ORDER BY rowid"
 // `replied`, when its newest agent's message is from, which is unread while it's
 // newer than the conversation's `read` (protocol.md, "Unread"), and `newest`, what the
 // phone's agent list shows of its newest message the cache has, the person's or an
-// agent's, not one deleted: its role, when, who sent it (`from`, another agent's
-// message_agent; `agent`, a group chat's member), and its words, a reply's answer or
-// else its last words outside a subagent, or the first file's name, cut to 300 bytes.
-// None while the cache has none of its messages.
-const CONVERSATIONS: str = #"
-SELECT json_set(c.json, '$.last', c.last, '$.replied', c.replied, '$.newest', json((
+// agent's, not one deleted: kept on the conversation row as messages land, so listing
+// conversations doesn't scan messages or parse blocks per conversation.
+const CONVERSATIONS: str = "SELECT json_set(c.json, '$.last', c.last, '$.replied', c.replied, '$.newest', json(c.newest)) FROM conversations c ORDER BY c.last DESC, c.rowid DESC"
+const NEWEST_SUBQUERY: str = #"
+(
     SELECT json_object('role', json_extract(m.json, '$.role'), 'at', m.at,
         'from', json_extract(m.json, '$.from'), 'agent', json_extract(m.json, '$.routed.agent'),
         'text', coalesce(
@@ -65,10 +66,9 @@ SELECT json_set(c.json, '$.last', c.last, '$.replied', c.replied, '$.newest', js
                 WHERE json_extract(b.value, '$.kind') = 'file' LIMIT 1),
             ''))
     FROM messages m
-    WHERE m.conversation = c.id AND json_extract(m.json, '$.deleted') IS NULL
+    WHERE m.conversation = conversations.id AND json_extract(m.json, '$.deleted') IS NULL
         AND json_extract(m.json, '$.role') IN ('agent', 'person')
-    ORDER BY m.at DESC, m.rowid DESC LIMIT 1)))
-FROM conversations c ORDER BY c.last DESC, c.rowid DESC
+    ORDER BY m.at DESC, m.rowid DESC LIMIT 1)
 "#
 const DEVICES: str = "SELECT json FROM devices ORDER BY rowid"
 const RUNS: str = "SELECT json FROM runs ORDER BY rowid"
@@ -134,6 +134,27 @@ ALTER TABLE conversations ADD COLUMN replied INTEGER NOT NULL DEFAULT 0;
 UPDATE conversations SET replied = COALESCE((SELECT MAX(m.at) FROM messages m WHERE m.conversation = conversations.id AND json_extract(m.json, '$.role') = 'agent'), 0);
 COMMIT;
 "#
+const NEWEST_COLUMN: str = #"
+BEGIN;
+ALTER TABLE conversations ADD COLUMN newest TEXT;
+UPDATE conversations SET newest = (
+    SELECT json_object('role', json_extract(m.json, '$.role'), 'at', m.at,
+        'from', json_extract(m.json, '$.from'), 'agent', json_extract(m.json, '$.routed.agent'),
+        'text', coalesce(
+            (SELECT substr(json_extract(b.value, '$.text'), 1, 300) FROM json_each(m.json, '$.blocks') b
+                WHERE json_extract(b.value, '$.kind') = 'text' AND json_extract(b.value, '$.parent') IS NULL
+                    AND trim(json_extract(b.value, '$.text')) != ''
+                ORDER BY coalesce(json_extract(b.value, '$.answer'), 0) DESC, b.key DESC LIMIT 1),
+            (SELECT json_extract(b.value, '$.name') FROM json_each(m.json, '$.blocks') b
+                WHERE json_extract(b.value, '$.kind') = 'file' LIMIT 1),
+            ''))
+    FROM messages m
+    WHERE m.conversation = conversations.id AND json_extract(m.json, '$.deleted') IS NULL
+        AND json_extract(m.json, '$.role') IN ('agent', 'person')
+    ORDER BY m.at DESC, m.rowid DESC LIMIT 1);
+COMMIT;
+"#
+const EXTRA_INDEXES: str = "CREATE INDEX IF NOT EXISTS app_views_by_message ON app_views (message); CREATE INDEX IF NOT EXISTS approvals_by_run ON approvals (run);"
 // How long the cache keeps a tool call: as long as the instance keeps events (protocol.md,
 // "The event log"), after which a new device couldn't have it either. A day between looks.
 pub const CALLS_KEPT_MS: i64 = 2592000000
@@ -220,6 +241,46 @@ fn apps_in(m: Json) -> List<String> {
         }
     }
     return out
+}
+
+fn first_runes(s: String, limit: usize) -> String {
+    var out = String()
+    var n: usize = 0
+    for r in s.runes() {
+        if n >= limit { break }
+        out.push(r)
+        n += 1
+    }
+    return out
+}
+
+fn newest_json(m: Json, role: String, when: i64) -> String {
+    var best_text = String()
+    var best_answer = false
+    var has_text = false
+    var first_file: String? = none
+    if let Json.Array(blocks) = at(m.copy(), "blocks") {
+        for b in blocks {
+            let kind = str_at(b.copy(), "kind") ?? String()
+            if kind == "text" and at(b.copy(), "parent") == Json.Null {
+                let raw = str_at(b.copy(), "text") ?? String()
+                if raw.trim().len() > 0 {
+                    let ans = bool_at(b, "answer") ?? false
+                    if not has_text or (ans and not best_answer) or (ans == best_answer) {
+                        best_text = raw
+                        best_answer = ans
+                        has_text = true
+                    }
+                }
+            } else if kind == "file" and first_file == none {
+                first_file = str_at(b, "name")
+            }
+        }
+    }
+    let shown_text = if has_text { first_runes(best_text, 300) } else { first_file ?? String() }
+    let from = at(m.copy(), "from")
+    let agent = at(at(m, "routed"), "agent")
+    return "{Obj.new().s("role", role).i("at", when).j("from", from).j("agent", agent).s("text", shown_text).done()}"
 }
 
 // Message `m` with each view of the app `app` changed as app.changed `e` says: its
@@ -350,7 +411,11 @@ impl Cache {
         if try db.query_one(String("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'replied'"), List<Value>()) == none {
             try db.execute_script(String(REPLIED_COLUMN))
         }
+        if try db.query_one(String("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'newest'"), List<Value>()) == none {
+            try db.execute_script(String(NEWEST_COLUMN))
+        }
         try db.execute_script(String(CHATS_BY_AGENT))
+        try db.execute_script(String(EXTRA_INDEXES))
         return Cache { db: db, stop_checkpoints: stop, big: big }
     }
 
@@ -562,8 +627,13 @@ impl Cache {
             try self.put_message(at(e, "message"))
         } else if kind == "message.deleted" {
             let id = str_at(e, "message") ?? String()
+            let conv = str_at(e.copy(), "conversation") ?? match try self.db.query_one(String("SELECT conversation FROM messages WHERE id = ?"), [t(id.copy())]) {
+                some(r) => text(r[0]),
+                none => String(),
+            }
             _ = try self.db.execute(String("DELETE FROM messages WHERE id = ?"), [t(id.copy())])
             _ = try self.db.execute(String("DELETE FROM app_views WHERE message = ?"), [t(id)])
+            if conv.len() > 0 { try self.refresh_newest(conv) }
         } else if kind == "app.changed" {
             try self.app_changed(e)
         } else if kind == "view.changed" {
@@ -805,13 +875,35 @@ impl Cache {
         _ = try self.db.execute(String("UPDATE conversations SET json = json_remove(json, '$.main') WHERE agent = ? AND id != ? AND json_extract(json, '$.main') = 1"), [maybe(str_at(c.copy(), "agent")), t(str_at(c, "id") ?? String())])
     }
 
+    fn refresh_newest(self, conversation: String) ! Error {
+        _ = try self.db.execute("UPDATE conversations SET newest = {NEWEST_SUBQUERY} WHERE id = ?", [t(conversation.copy())])
+    }
+
     fn put_message(self, m: Json) ! Error {
         let id = str_at(m, "id") ?? String()
         let conversation = str_at(m, "conversation") ?? String()
         let when = int_at(m, "at") ?? 0
+        let role = str_at(m.copy(), "role") ?? String()
+        let is_agent = role == "agent"
+        let deleted = at(m.copy(), "deleted") != Json.Null
         _ = try self.db.execute(String("INSERT OR REPLACE INTO messages (id, conversation, at, json) VALUES (?, ?, ?, ?)"), [t(id.copy()), t(conversation.copy()), Value.Int(when), t("{m}")])
-        _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?) WHERE id = ?"), [Value.Int(when), t(conversation.copy())])
-        if str_at(m.copy(), "role") == some(String("agent")) { _ = try self.db.execute(String("UPDATE conversations SET replied = max(replied, ?) WHERE id = ?"), [Value.Int(when), t(conversation)]) }
+        if not deleted and (is_agent or role == "person") {
+            let summary = newest_json(m.copy(), role, when)
+            if is_agent {
+                _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?), replied = max(replied, ?), newest = CASE WHEN newest IS NULL OR ? >= coalesce(json_extract(newest, '$.at'), -1) THEN ? ELSE newest END WHERE id = ?"), [Value.Int(when), Value.Int(when), Value.Int(when), t(summary), t(conversation.copy())])
+            } else {
+                _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?), newest = CASE WHEN newest IS NULL OR ? >= coalesce(json_extract(newest, '$.at'), -1) THEN ? ELSE newest END WHERE id = ?"), [Value.Int(when), Value.Int(when), t(summary), t(conversation.copy())])
+            }
+        } else {
+            if is_agent {
+                _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?), replied = max(replied, ?) WHERE id = ?"), [Value.Int(when), Value.Int(when), t(conversation.copy())])
+            } else {
+                _ = try self.db.execute(String("UPDATE conversations SET last = max(last, ?) WHERE id = ?"), [Value.Int(when), t(conversation.copy())])
+            }
+            if deleted {
+                try self.refresh_newest(conversation.copy())
+            }
+        }
         try self.note_apps(id, m)
     }
 
