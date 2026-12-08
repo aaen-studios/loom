@@ -1039,6 +1039,8 @@ pub struct Loom {
     show_code: bool,
     /// Whether the agent programs were asked for, for the first agent's picker.
     asked_programs: bool,
+    /// Search over the ACP Registry on the brain step.
+    brain_find_in: Entity<InputState>,
     make: Making,
     /// When the window opened, for the opening weave.
     launched: Option<Instant>,
@@ -1437,11 +1439,22 @@ impl Loom {
             },
         )
         .detach();
-        let server_in = input(window, cx, "Server address", false);
+        let server_in = input(window, cx, "loom.example.com", false);
         let user_in = input(window, cx, "Username", false);
         let pass_in = input(window, cx, "Password", true);
         let code_in = input(window, cx, "Setup code", false);
         let add_code_in = input(window, cx, "K7QF-M2XD@loom.example.com", false);
+        let brain_find_in = input(window, cx, "Search brains", false);
+        cx.subscribe_in(
+            &brain_find_in,
+            window,
+            |_: &mut Loom, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let new_password_in = input(window, cx, "At least 8 characters", true);
         cx.subscribe_in(
             &add_code_in,
@@ -2308,6 +2321,7 @@ ACTA_KEY=secret:ACTA_KEY",
             server_form: false,
             show_code: false,
             asked_programs: false,
+            brain_find_in,
             make: Making::default(),
             launched: None,
             keys: cx.focus_handle(),
@@ -2487,23 +2501,77 @@ ACTA_KEY=secret:ACTA_KEY",
             self.close_side(cx);
         } else if self.model.conn == Some(Conn::SignedOut) {
             if self.server_form {
-                self.server_form = false;
-                self.model.login_error = None;
-                self.form_at = Instant::now();
+                self.leave_server_form(cx);
             }
-        } else if self.make.step == Step::Name && self.make.signs_in {
-            // Back to signing the brain in, as the back arrow goes.
-            self.make.step = Step::SignIn;
-        } else if self.make.step == Step::Name || self.make.step == Step::SignIn {
-            self.make.step = Step::Brain;
         } else if self.make.step == Step::Weaving {
             // It's being made; there's nothing to step back to.
+        } else if self.make.step != Step::Brain
+            || self.screen == Screen::NewAgent
+            || (self.screen == Screen::Chat && self.model.agents.is_empty() && self.away.is_empty())
+        {
+            self.step_back(window, cx);
+            return;
         } else if self.screen != Screen::Chat {
             self.model.editing = None;
             self.screen = Screen::Chat;
         } else if self.model.open_branch.is_some() {
             self.open_branch(None, cx);
             return;
+        }
+        cx.notify();
+    }
+
+    /// Leaves the server sign-in screen back to Welcome (or removes a server being added).
+    fn leave_server_form(&mut self, cx: &mut Context<Self>) {
+        if self.model.adding.is_some() {
+            self.cancel_code(cx);
+        }
+        if !self.here.is_empty() {
+            self.remove_server(cx);
+            return;
+        }
+        self.server_form = false;
+        self.password_form = false;
+        self.show_code = false;
+        self.form_at = Instant::now();
+        self.model.login_error = None;
+        cx.notify();
+    }
+
+    /// Leaves the chosen place (local instance or a server with no agents yet) during
+    /// first-run onboarding so the person can pick the other path.
+    fn leave_onboarding_place(&mut self, cx: &mut Context<Self>) {
+        self.make = Making::default();
+        self.asked_programs = false;
+        if self.local() {
+            self.server_form = false;
+            self.set_local(false, cx);
+            return;
+        }
+        self.server_form = true;
+        self.password_form = true;
+        self.show_code = false;
+        self.form_at = Instant::now();
+        self.sign_out(cx);
+    }
+
+    /// One step back in making an agent (used by the back arrow and Escape alike).
+    fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.make.step == Step::Counts {
+            self.make.step = Step::Name;
+        } else if self.make.step == Step::Name && self.make.signs_in {
+            self.make.step = Step::SignIn;
+        } else if self.make.step == Step::Name || self.make.step == Step::SignIn {
+            self.make.step = Step::Brain;
+        } else if self.make.browse_registry && !self.model.programs.is_empty() {
+            self.make.browse_registry = false;
+            self.brain_find_in
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        } else if self.make.first {
+            self.leave_onboarding_place(cx);
+            return;
+        } else {
+            self.screen = Screen::Chat;
         }
         cx.notify();
     }
@@ -2999,8 +3067,9 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             Screen::NewAgent => {
                 self.make = Making::default();
-                let f = self.model.programs();
-                self.send(f);
+                for f in self.model.load_programs() {
+                    self.send(f);
+                }
             }
             Screen::AddServer => {
                 self.show_code = false;
@@ -3104,6 +3173,8 @@ ACTA_KEY=secret:ACTA_KEY",
         self.show_server("", cx);
         self.model = Model::new();
         self.model.keep_boards(&self.prefs.card_boards);
+        self.make = Making::default();
+        self.asked_programs = false;
         self.screen = Screen::Chat;
         self.menu = None;
         // The old core stops, and its instance with it, as it's dropped.
@@ -8112,13 +8183,27 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(input)
     }
 
-    /// The first screen: Start runs loom on this computer, and a server is one step aside.
+    /// The first screen: two equal choices (This computer, Connect to a server), or
+    /// the server sign-in form.
     fn sign_in(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
-        let column = div().w(px(340.0)).flex().flex_col().items_center();
+        if self.server_form {
+            let swapped = self.form_at.elapsed().as_secs_f32();
+            let k = (swapped / 0.3).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let column = div().w(px(360.0)).flex().flex_col().items_center();
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .pb(px(48.0))
+                .bg(p.bg)
+                .child(appear(self.server_sign_in(column, cx), k));
+        }
         // Every thread colour, woven through the name. The threads draw in from the left,
-        // then the name settles among them, then the rest. The band stays put when the
-        // server form takes the place of what's under it.
+        // then the name settles among them, then the choices.
         let threads: Vec<Hsla> = COLORS.iter().map(|c| thread::color(c, p.dark)).collect();
         let over = threads.clone();
         let (mark, half) = wordmark(p, 72.0);
@@ -8126,66 +8211,88 @@ ACTA_KEY=secret:ACTA_KEY",
         let word = self.enter(0.7, 0.6);
         let buttons = self.enter(1.3, 0.5);
         let swapped = self.form_at.elapsed().as_secs_f32();
-        let swap = |delay: f32| {
-            let x = ((swapped - delay) / 0.35).clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
-        };
-        let under = if self.server_form {
-            appear(self.server_sign_in(column, cx), swap(0.0))
-        } else {
-            column
-                .gap(px(space::XL))
+        let swap = (swapped / 0.3).clamp(0.0, 1.0);
+        let swap = swap * swap * (3.0 - 2.0 * swap);
+        let choice = |id: &'static str, icon: Ico, title: &'static str| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(title)
+                .flex_1()
+                .p(px(space::L + 2.0))
+                .flex()
+                .flex_col()
+                .gap(px(space::L))
+                .rounded(px(radius::CARD))
+                .border_1()
+                .border_color(p.line)
+                .cursor_pointer()
+                .soft_hover(p.raised, p.raised_2, None)
+                .hover(move |s| s.border_color(p.line_strong))
                 .child(
-                    appear(
-                        div()
-                            .w_full()
-                            .pt(px(space::L))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(space::L))
-                            .child(
-                                div()
-                                    .id("local")
-                                    .w_full()
-                                    .h(px(control::CHOICE))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap(px(space::S))
-                                    .rounded(px(radius::BUTTON))
-                                    .soft_hover(p.button, motion::mix(p.button, p.bg, 0.18), None)
-                                    .text_color(p.button_ink)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .cursor_pointer()
-                                    .child("Let's begin")
-                                    .child(Icon::new(IconName::ArrowRight).small())
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.set_local(true, cx)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("use-server")
-                                    .text_size(px(size::SMALL))
-                                    .text_color(p.ink_3)
-                                    .cursor_pointer()
-                                    .soft_ink(p.ink_3, p.ink)
-                                    .child("I have a server")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.server_form = true;
-                                        this.form_at = Instant::now();
-                                        cx.notify();
-                                    })),
-                            ),
-                        buttons.min(swap(0.0)),
-                    )
-                    .w_full(),
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .size(px(38.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(radius::BUTTON))
+                                .border_1()
+                                .border_color(p.line_strong)
+                                .bg(p.bg)
+                                .text_color(p.ink)
+                                .child(Icon::new(icon).small()),
+                        )
+                        .child(Icon::new(Ico::ArrowRight).small().text_color(p.ink_3)),
                 )
-                .when_some(self.model.login_error.clone(), |d, e| {
-                    d.child(div().text_size(px(size::SMALL)).text_color(p.bad).child(e))
-                })
+                .child(
+                    div()
+                        .text_size(px(size::BODY))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(title),
+                )
         };
+        let choices = div()
+            .w(px(460.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(space::L))
+            .child(
+                appear(
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(space::M))
+                        .child(
+                            choice("local", Ico::Monitor, "This computer")
+                                .on_click(cx.listener(|this, _, _, cx| this.set_local(true, cx))),
+                        )
+                        .child(
+                            choice("use-server", Ico::Server, "Connect to a server").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.server_form = true;
+                                    this.password_form = true;
+                                    this.show_code = false;
+                                    this.form_at = Instant::now();
+                                    this.model.login_error = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                    buttons.min(swap),
+                )
+                .w_full(),
+            )
+            .when_some(self.model.login_error.clone(), |d, e| {
+                d.child(div().text_size(px(size::SMALL)).text_color(p.bad).child(e))
+            });
         let woven = div()
             .relative()
             .w_full()
@@ -8220,10 +8327,108 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex_col()
             .items_center()
             .justify_center()
+            .gap(px(space::XL))
+            .pb(px(40.0))
             .bg(p.bg)
             .child(woven)
-            // A fixed height under the band, so swapping what's in it doesn't move it.
-            .child(div().h(px(340.0)).pt(px(space::L)).child(under))
+            .child(choices)
+    }
+
+    /// Persistent Back arrow + Place/Brain pill in the title bar during onboarding.
+    fn onboarding_bar(&self, signed_out: bool, first: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let pad_l = if self.lights { LIGHTS_PAD } else { space::M };
+        let bar = div().flex().items_center().gap(px(space::S)).pl(px(pad_l));
+        let stop_drag = |d: Stateful<Div>| {
+            d.occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let back_btn = |id: &'static str| {
+            stop_drag(
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label("Back")
+                    .size(px(control::ICON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius::BUTTON))
+                    .text_color(p.ink_2)
+                    .cursor_pointer()
+                    .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                    .child(Icon::new(Ico::ArrowLeft).small()),
+            )
+        };
+        let pill = |id: &'static str, icon: Option<Ico>, label: String| {
+            stop_drag(
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .h(px(control::ICON))
+                    .px(px(space::M - 2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS + 2.0))
+                    .rounded(px(radius::ROW))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.raised)
+                    .text_size(px(size::CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.ink_2)
+                    .cursor_pointer()
+                    .soft_hover(p.raised, p.hover, Some((p.ink_2, p.ink)))
+                    .when_some(icon, |d, ico| d.child(Icon::new(ico).xsmall()))
+                    .child(label),
+            )
+        };
+        if signed_out && self.server_form {
+            return bar
+                .child(
+                    back_btn("onboard-back")
+                        .on_click(cx.listener(|this, _, _, cx| this.leave_server_form(cx))),
+                )
+                .child(
+                    pill("onboard-place", Some(Ico::Server), "Server".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.leave_server_form(cx))),
+                );
+        }
+        if !signed_out && first && self.make.step != Step::Weaving {
+            let (icon, label, to_brain) = if self.make.step == Step::Brain {
+                let (ico, name) = if self.local() {
+                    (Ico::Monitor, "This computer".to_string())
+                } else {
+                    (Ico::Server, server_name(&self.model, &self.here))
+                };
+                (Some(ico), name, false)
+            } else {
+                let name = self
+                    .make
+                    .program
+                    .as_deref()
+                    .map(|n| self.model.program_title(n))
+                    .unwrap_or_else(|| "Brain".into());
+                (None, name, true)
+            };
+            return bar
+                .child(
+                    back_btn("make-back")
+                        .on_click(cx.listener(|this, _, window, cx| this.step_back(window, cx))),
+                )
+                .child(pill("onboard-place", icon, label).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if to_brain {
+                            this.make.step = Step::Brain;
+                            cx.notify();
+                        } else {
+                            this.leave_onboarding_place(cx);
+                        }
+                    },
+                )));
+        }
+        bar
     }
 
     /// Signs in to the server in the form, unless that's already under way.
@@ -8333,146 +8538,91 @@ ACTA_KEY=secret:ACTA_KEY",
             )
     }
 
-    /// Signing in to an instance on a server: the code another device shows under Add a
-    /// device, or else its address, the account, and for a new server, the setup code it
-    /// printed.
+    /// Signing in to an instance on a server: three tabs (Code, Sign in, New server).
     fn server_sign_in(&mut self, column: Div, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let busy = self.model.logging_in;
         let input = |s: &Entity<InputState>| div().w_full().child(Input::new(s).large());
-        let header = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(space::S))
-            .pb(px(space::M))
-            .child(
-                div()
-                    .id("back")
-                    .size(px(control::ICON))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius::BUTTON))
-                    .text_color(p.ink_2)
-                    .cursor_pointer()
-                    .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-                    .child(Icon::new(Ico::ArrowLeft).small())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.model.adding.is_some() {
-                            this.cancel_code(cx);
-                        }
-                        // A server being added goes again, back to the one before.
-                        if !this.here.is_empty() {
-                            this.remove_server(cx);
-                            return;
-                        }
-                        this.server_form = false;
-                        this.password_form = false;
-                        this.form_at = Instant::now();
-                        this.model.login_error = None;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .text_size(px(size::HEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.ink)
-                    .child("Your server"),
-            );
-        let switch = |id: &'static str, words: &'static str, to_password: bool| {
-            div()
-                .id(id)
-                .pt(px(space::S))
-                .text_size(px(size::SMALL))
-                .text_color(p.ink_3)
-                .cursor_pointer()
-                .soft_ink(p.ink_3, p.ink)
-                .child(words)
+        let title = div()
+            .text_size(px(size::HERO))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.ink)
+            .child("Your server");
+        if let Some((check, _)) = self.model.adding.clone() {
+            let words = self.model.ask_on_words();
+            let left = self.model.adding_left();
+            return column.gap(px(space::L)).child(title).child(self.code_check(
+                ("cancel-code", "code-password"),
+                &check,
+                words,
+                left,
+                cx,
+            ));
+        }
+        let is_code = !self.password_form;
+        let is_sign_in = self.password_form && !self.show_code;
+        let is_new = self.password_form && self.show_code;
+        let tab = |id: &'static str, label: &'static str, on: bool, pw: bool, code: bool| {
+            self.segment(id, label, on)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.password_form = to_password;
+                    this.password_form = pw;
+                    this.show_code = code;
                     this.model.login_error = None;
                     cx.notify();
                 }))
         };
-        if let Some((check, _)) = self.model.adding.clone() {
-            let words = self.model.ask_on_words();
-            let left = self.model.adding_left();
-            return column
-                .gap(px(space::M))
-                .child(header)
-                .child(self.code_check(("cancel-code", "code-password"), &check, words, left, cx));
-        }
-        if !self.password_form {
-            return column
-                .gap(px(space::M))
-                .child(header)
-                .child(input(&self.add_code_in))
-                .when_some(self.model.login_error.clone(), |d, e| {
-                    d.child(
-                        div()
-                            .w_full()
-                            .text_size(px(size::SMALL))
-                            .text_color(p.bad)
-                            .child(e),
-                    )
-                })
-                .child(
-                    div().w_full().pt(px(space::S)).child(
-                        self.button("use-code", if busy { "Adding…" } else { "Add" }, true)
-                            .w_full()
-                            .h(px(control::BUTTON_WIDE))
-                            .on_click(cx.listener(|this, _, _, cx| this.use_code(cx))),
-                    ),
-                )
-                .child(switch("password-instead", "Sign in with a password", true));
-        }
-        column
+        let tabs = self.segments(vec![
+            tab("srv-tab-code", "Code", is_code, false, false),
+            tab("srv-tab-signin", "Sign in", is_sign_in, true, false),
+            tab("srv-tab-new", "New server", is_new, true, true),
+        ]);
+        let mut col = column
             .gap(px(space::M))
-            .child(header)
-            .child(input(&self.server_in))
-            .child(input(&self.user_in))
-            .child(input(&self.pass_in))
-            .when(self.show_code, |d| d.child(input(&self.code_in)))
-            .when_some(self.model.login_error.clone(), |d, e| {
-                d.child(
-                    div()
-                        .w_full()
-                        .text_size(px(size::SMALL))
-                        .text_color(p.bad)
-                        .child(e),
-                )
-            })
-            .child(
-                div().w_full().pt(px(space::S)).child(
-                    self.button(
-                        "sign-in",
-                        if busy { "Signing in…" } else { "Sign in" },
-                        true,
-                    )
+            .child(title)
+            .child(div().pb(px(space::S)).child(tabs));
+        if is_code {
+            col = col.child(input(&self.add_code_in));
+        } else {
+            col = col.child(input(&self.server_in));
+            if is_new {
+                col = col.child(input(&self.code_in));
+            }
+            col = col.child(input(&self.user_in)).child(input(&self.pass_in));
+        }
+        col = col.when_some(self.model.login_error.clone(), |d, e| {
+            d.child(
+                div()
                     .w_full()
-                    .h(px(control::BUTTON_WIDE))
-                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_server(cx))),
+                    .text_size(px(size::SMALL))
+                    .text_color(p.bad)
+                    .child(e),
+            )
+        });
+        if is_code {
+            col.child(
+                div().w_full().pt(px(space::S)).child(
+                    self.button("use-code", if busy { "Adding…" } else { "Add" }, true)
+                        .w_full()
+                        .h(px(control::BUTTON_WIDE))
+                        .on_click(cx.listener(|this, _, _, cx| this.use_code(cx))),
                 ),
             )
-            .when(!self.show_code, |d| {
-                d.child(
-                    div()
-                        .id("new-server")
-                        .pt(px(space::S))
-                        .text_size(px(size::SMALL))
-                        .text_color(p.ink_3)
-                        .cursor_pointer()
-                        .soft_ink(p.ink_3, p.ink)
-                        .child("New server? Add its setup code")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_code = true;
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(switch("code-instead", "Use a code instead", false))
+        } else {
+            let label = match (is_new, busy) {
+                (true, true) => "Setting up…",
+                (true, false) => "Set up server",
+                (false, true) => "Signing in…",
+                (false, false) => "Sign in",
+            };
+            col.child(
+                div().w_full().pt(px(space::S)).child(
+                    self.button("sign-in", label, true)
+                        .w_full()
+                        .h(px(control::BUTTON_WIDE))
+                        .on_click(cx.listener(|this, _, _, cx| this.sign_in_server(cx))),
+                ),
+            )
+        }
     }
 
     /// What search found, in place of the agents.
@@ -14534,8 +14684,9 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         if !self.asked_programs && self.model.synced {
             self.asked_programs = true;
-            let f = self.model.programs();
-            self.send(f);
+            for f in self.model.load_programs() {
+                self.send(f);
+            }
         }
         self.making(true, cx)
     }
@@ -14548,10 +14699,18 @@ ACTA_KEY=secret:ACTA_KEY",
         if step != Step::Weaving {
             self.make.first = first;
         }
-        let back = step == Step::Name
-            || step == Step::SignIn
-            || step == Step::Counts
-            || (step == Step::Brain && !first);
+        // Once an inline install from the registry adds a program, return to the brain tiles.
+        if self.model.installing.is_none()
+            && self
+                .make
+                .install_count
+                .is_some_and(|n| self.model.programs.len() > n)
+        {
+            self.make.install_count = None;
+            self.make.browse_registry = false;
+        }
+        // In full-window onboarding (`first`), Back + Place live in the title bar.
+        let back = !first && step != Step::Weaving;
         let body = match step {
             Step::Brain => self.brain_step(cx),
             Step::SignIn => self.sign_in_step(cx),
@@ -14585,19 +14744,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .cursor_pointer()
                         .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
                         .child(Icon::new(IconName::ArrowLeft).small())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.make.step == Step::Counts {
-                                this.make.step = Step::Name;
-                            } else if this.make.step == Step::Name && this.make.signs_in {
-                                this.make.step = Step::SignIn;
-                            } else if this.make.step == Step::Name || this.make.step == Step::SignIn
-                            {
-                                this.make.step = Step::Brain;
-                            } else {
-                                this.screen = Screen::Chat;
-                            }
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|this, _, window, cx| this.step_back(window, cx))),
                 )
             })
             .child(body)
@@ -14644,11 +14791,11 @@ ACTA_KEY=secret:ACTA_KEY",
         row
     }
 
-    /// The first step: which agent program it runs on, as a tile for each, whose thread
-    /// comes alive under the pointer.
+    /// The first step: pick an installed brain or install one from the ACP Registry inline.
     fn brain_step(&mut self, cx: &mut Context<Self>) -> Div {
+        use model::logins::State;
         let p = self.p;
-        let column = div().flex().flex_col().items_center().gap(px(space::XXL));
+        let column = div().flex().flex_col().items_center().gap(px(space::XL));
         let heading = |text: &str| {
             div()
                 .text_size(px(size::HERO))
@@ -14666,29 +14813,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 None,
             ));
         }
-        if self.model.programs.is_empty() {
-            let greys = (0..4).map(|_| thread::color("grey", p.dark)).collect();
-            return column
-                .child(
-                    div()
-                        .w(px(360.0))
-                        .child(thread::weave(greys, 0.0, 1.0, 70.0)),
-                )
-                .child(heading("It needs a brain first"))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(space::M))
-                        .child(self.button("get-node", "Get Node.js", true).on_click(
-                            cx.listener(|_, _, _, cx| cx.open_url("https://nodejs.org/")),
-                        ))
-                        .child(
-                            self.button("install-program", "Install one", false)
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.open(Screen::Programs, cx)),
-                                ),
-                        ),
-                );
+        if self.model.programs.is_empty() || self.make.browse_registry {
+            return self.install_brain_step(cx);
         }
         let mut tiles = div().flex().flex_wrap().justify_center().gap(px(space::L));
         // Once one's picked, the rest and the heading go, and the picked one's thread keeps
@@ -14705,22 +14831,51 @@ ACTA_KEY=secret:ACTA_KEY",
             let lit = is_chosen || self.make.hover.as_deref() == Some(name.as_str());
             let hovered = name.clone();
             let picked = name.clone();
-            // The tiles come in one after another.
             let k = if is_chosen {
                 1.0
             } else {
-                self.enter(0.2 + 0.1 * i as f32, 0.5) * (1.0 - leaving)
+                self.enter(0.15 + 0.08 * i as f32, 0.45) * (1.0 - leaving)
+            };
+            let status = match self.model.program_login(&name) {
+                Some(l) if l.ready() && l.failed().is_none() => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(div().size(px(6.0)).rounded_full().bg(p.ok))
+                    .child("Signed in"),
+                Some(l) if l.state == State::Choose => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(div().size(px(6.0)).rounded_full().bg(p.warn))
+                    .child("Pick an account"),
+                Some(l) if l.state == State::SignedOut => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(div().size(px(6.0)).rounded_full().bg(p.ink_3))
+                    .child("Not signed in"),
+                _ => div()
+                    .text_size(px(size::CAPTION))
+                    .text_color(p.ink_3)
+                    .child(program_maker(&name)),
             };
             tiles = tiles.child(appear(
                 div()
                     .id(SharedString::from(format!("brain-{name}")))
-                    .w(px(200.0))
-                    .h(px(176.0))
+                    .w(px(210.0))
+                    .h(px(164.0))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(space::M))
+                    .gap(px(space::S + 2.0))
                     .rounded(px(radius::CARD))
                     .border_1()
                     .cursor_pointer()
@@ -14741,20 +14896,14 @@ ACTA_KEY=secret:ACTA_KEY",
                     ))
                     .child(appear(
                         div()
-                            .pt(px(space::S))
-                            .text_size(px(size::HEADING))
+                            .pt(px(space::XS))
+                            .text_size(px(size::HEADING - 3.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(self.model.program_title(&name)),
                         if is_chosen { 1.0 - leaving } else { 1.0 },
                     ))
-                    .child(appear(
-                        div()
-                            .text_size(px(size::CAPTION))
-                            .text_color(p.ink_3)
-                            .child(program_maker(&name)),
-                        if is_chosen { 1.0 - leaving } else { 1.0 },
-                    ))
+                    .child(appear(status, if is_chosen { 1.0 - leaving } else { 1.0 }))
                     .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                         if *over {
                             this.make.hover = Some(hovered.clone());
@@ -14780,12 +14929,278 @@ ACTA_KEY=secret:ACTA_KEY",
                 k,
             ));
         }
-        column
+        let mut out = column
             .child(appear(
                 heading("Pick a brain"),
                 self.enter(0.0, 0.5) * (1.0 - leaving),
             ))
-            .child(tiles)
+            .child(tiles);
+        // Inline quick-install strip from the ACP Registry for the owner.
+        if self.model.programs_owner {
+            let avail = self.model.registry_available("");
+            if !avail.is_empty() {
+                let total = avail.len();
+                let mut row = div().w_full().flex().gap(px(space::S));
+                for l in avail.into_iter().take(3) {
+                    let action = self.registry_action(&l, false, cx);
+                    row = row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p(px(space::M))
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::S + 2.0))
+                            .rounded(px(radius::CARD))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.raised)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(space::S))
+                                    .child(self.brain_tile(Some(&l), 28.0))
+                                    .child(action),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(size::SMALL))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.ink)
+                                    .truncate()
+                                    .child(l.name),
+                            ),
+                    );
+                }
+                let strip = div()
+                    .w(px(560.0))
+                    .pt(px(space::S))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(size::CAPTION))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.ink_3)
+                                    .child("More brains"),
+                            )
+                            .child(
+                                div()
+                                    .id("browse-registry")
+                                    .text_size(px(size::CAPTION))
+                                    .text_color(p.ink_3)
+                                    .cursor_pointer()
+                                    .soft_ink(p.ink_3, p.ink)
+                                    .child(format!("Browse all {total} →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.make.browse_registry = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(row);
+                out = out.child(appear(strip, self.enter(0.3, 0.45) * (1.0 - leaving)));
+            }
+        }
+        out
+    }
+
+    /// Action button for a registry brain entry: Install, Installing…, Get Node.js, or Get uv.
+    fn registry_action(
+        &self,
+        l: &model::Listed,
+        primary: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        if self.model.installing.as_deref() == Some(l.id.as_str()) {
+            div()
+                .text_size(px(size::CAPTION))
+                .text_color(p.ink_3)
+                .child("Installing…")
+                .into_any_element()
+        } else if l.how.is_some() {
+            let id = l.id.clone();
+            self.small_button(format!("onboard-install-{}", l.id), "Install", primary)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.make.install_count = Some(this.model.programs.len());
+                    let f = this.model.install(&id);
+                    this.send(f);
+                    cx.notify();
+                }))
+                .into_any_element()
+        } else if l.needs.as_deref() == Some("npx") {
+            self.small_button(format!("onboard-node-{}", l.id), "Get Node.js", false)
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://nodejs.org/")))
+                .into_any_element()
+        } else if l.needs.as_deref() == Some("uvx") {
+            self.small_button(format!("onboard-uv-{}", l.id), "Get uv", false)
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://docs.astral.sh/uv/")))
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(size::CAPTION))
+                .text_color(p.ink_3)
+                .child("Not for this computer")
+                .into_any_element()
+        }
+    }
+
+    /// Installing a brain from the ACP Registry directly inside onboarding (used when no
+    /// brains are installed yet, or after clicking "Browse all").
+    fn install_brain_step(&mut self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let col = div()
+            .w(px(540.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(space::L));
+        if !self.model.programs_owner && self.model.programs.is_empty() {
+            return col
+                .child(
+                    div()
+                        .text_size(px(size::HERO))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child("No brains installed"),
+                )
+                .child(
+                    div()
+                        .text_size(px(size::BODY))
+                        .text_color(p.ink_3)
+                        .child("Ask your server's owner to install one."),
+                );
+        }
+        let query = self.brain_find_in.read(cx).value().to_string();
+        let avail = self.model.registry_available(&query);
+        let controls = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .child(div().flex_1().child(Input::new(&self.brain_find_in)))
+            .child(
+                self.small_button("onboard-brain-refresh", "Refresh", false)
+                    .h(px(control::BUTTON))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        for f in this.model.refresh_programs() {
+                            this.send(f);
+                        }
+                        cx.notify();
+                    })),
+            );
+        let list: AnyElement = if self.model.registry_loading && self.model.registry.is_empty() {
+            self.group(None, vec![self.note_row("Looking for brains…", p.ink_3)])
+        } else if let Some(err) = self.model.registry_error.clone() {
+            let retry = self
+                .small_button("onboard-registry-retry", "Try again", false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    for f in this.model.refresh_programs() {
+                        this.send(f);
+                    }
+                    cx.notify();
+                }));
+            self.group(
+                None,
+                vec![
+                    self.note_row(err, p.bad),
+                    div()
+                        .px(px(space::L))
+                        .pb(px(space::M))
+                        .child(retry)
+                        .into_any_element(),
+                ],
+            )
+        } else if avail.is_empty() {
+            self.group(
+                None,
+                vec![self.note_row(
+                    if query.trim().is_empty() {
+                        "Every registry brain is installed."
+                    } else {
+                        "No matching brains."
+                    },
+                    p.ink_3,
+                )],
+            )
+        } else {
+            let mut rows = Vec::with_capacity(avail.len());
+            let mut first_installable = self.model.programs.is_empty();
+            for l in &avail {
+                let primary = first_installable && l.how.is_some();
+                if primary {
+                    first_installable = false;
+                }
+                let action = self.registry_action(l, primary, cx);
+                let (sub, warn) = match (l.how.as_deref(), l.needs.as_deref()) {
+                    (Some("binary"), _) => (Some("Binary"), false),
+                    (Some(_), _) => (None, false),
+                    (None, Some("npx")) => (Some("Needs Node.js"), true),
+                    (None, Some("uvx")) => (Some("Needs uv"), true),
+                    _ => (Some("Not for this computer"), false),
+                };
+                let row = div()
+                    .min_h(px(control::ROW))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .px(px(space::L))
+                    .py(px(space::S + 2.0))
+                    .child(self.brain_tile(Some(l), 32.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(size::BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.ink)
+                                    .truncate()
+                                    .child(l.name.clone()),
+                            )
+                            .when_some(sub, |d, s| {
+                                d.child(
+                                    div()
+                                        .text_size(px(size::CAPTION))
+                                        .text_color(if warn { p.warn } else { p.ink_3 })
+                                        .child(s),
+                                )
+                            }),
+                    )
+                    .child(div().flex_none().child(action));
+                rows.push(row.into_any_element());
+            }
+            div()
+                .id("onboard-registry")
+                .w_full()
+                .max_h(px(330.0))
+                .overflow_y_scroll()
+                .child(self.group(None, rows))
+                .into_any_element()
+        };
+        col.child(
+            div()
+                .text_size(px(size::HERO))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.ink)
+                .child("Install a brain"),
+        )
+        .child(controls)
+        .child(div().w_full().child(list))
     }
 
     /// The step after picking a brain that isn't signed in (docs/agents-that-do-things.md, "Signing a brain
@@ -33402,12 +33817,16 @@ impl Render for Loom {
         match failed.as_deref() {
             Some("no_device") => {
                 self.password_form = true;
+                self.show_code = false;
                 let code = self.add_code_in.read(cx).value().to_string();
                 if let Some(address) = server_in_code(&code) {
                     self.fill_server = Some(address);
                 }
             }
-            Some("not_set_up") => self.show_code = true,
+            Some("not_set_up") => {
+                self.password_form = true;
+                self.show_code = true;
+            }
             _ => {}
         }
         if let Some(address) = self.fill_server.take() {
@@ -33717,12 +34136,18 @@ impl Render for Loom {
         // pop in and out.
         // The welcome and making the first agent fill the window, with no app around them.
         if scene == "blank" || signed_out || first {
+            self.lights = cfg!(target_os = "macos") && !lights_gone(window);
             let page = if scene == "blank" {
                 div()
             } else if signed_out {
                 self.sign_in(cx)
             } else {
                 self.first_agent(cx)
+            };
+            let bar = if scene == "blank" {
+                div()
+            } else {
+                self.onboarding_bar(signed_out, first, cx)
             };
             let toast = (scene != "blank" && !signed_out)
                 .then(|| self.toast(window, cx))
@@ -33739,7 +34164,7 @@ impl Render for Loom {
             return root
                 .flex()
                 .flex_col()
-                .child(self.title_bar(window, div(), transparent_black()))
+                .child(self.title_bar(window, bar, transparent_black()))
                 .child(div().flex_1().min_h_0().flex().flex_col().child(page))
                 .when_some(toast, |d, t| d.child(t))
                 .when_some(ask, |d, a| d.child(a))
@@ -34178,6 +34603,11 @@ struct Making {
     private: bool,
     /// The sidebar folder whose menu it was made from, which it's made in (#428).
     group: Option<String>,
+    /// Browsing the full ACP Registry list on the brain step.
+    browse_registry: bool,
+    /// Number of installed programs when an inline install started, so finishing it
+    /// returns to the brain picker.
+    install_count: Option<usize>,
 }
 
 impl Making {

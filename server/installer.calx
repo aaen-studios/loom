@@ -466,6 +466,14 @@ pub fn read_registry(address: String) -> Json ! Error {
     return try fetch_json(address)
 }
 
+/// The runtime (`npx` or `uvx`) `entry` needs when `pick` found no way to run it here, or none.
+pub fn needs(entry: Json) -> String? {
+    let dist = at(entry, "distribution")
+    if at(dist.copy(), "npx") != Json.Null { return some(String("npx")) }
+    if at(dist, "uvx") != Json.Null { return some(String("uvx")) }
+    return none
+}
+
 /// Why `pick` found no way to run `entry` on `system`, and what to install for one.
 pub fn missing(entry: Json, system: String) -> String {
     let name = str_at(entry.copy(), "name") ?? str_at(entry.copy(), "id") ?? String("That agent")
@@ -494,9 +502,13 @@ fn picks_a_way_to_run_it() {
     let mac = pick(entry.copy(), String("darwin-aarch64"), true, false) ?? Json.Null
     assert(str_at(mac.copy(), "kind") == some(String("npx")) and str_at(mac, "version") == some(String("1.2.3")))
     assert(pick(entry.copy(), String("darwin-aarch64"), false, true) == none)
+    assert(needs(entry.copy()) == some(String("npx")))
     assert(missing(entry, String("darwin-aarch64")).contains("install Node.js"))
     let only_bin = parse(#"{"id":"y","name":"Y","distribution":{"binary":{}}}"#)!
+    assert(needs(only_bin.copy()) == none)
     assert(missing(only_bin, String("linux-x86_64")) == "Y has no build for linux-x86_64, and no other way to run.")
+    let by_uvx = parse(#"{"id":"z","name":"Z","distribution":{"uvx":{"package":"z==1.0"}}}"#)!
+    assert(needs(by_uvx) == some(String("uvx")))
 }
 
 @test

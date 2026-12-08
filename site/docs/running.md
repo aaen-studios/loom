@@ -18,7 +18,7 @@ The script downloads the newest `loom` for the machine (x64 or Arm) and checks i
 - puts Caddy in front for TLS when you give `--domain`, or, without one, serves it on your tailnet if Tailscale is installed ([Tailscale](tailscale.md));
 - prints the address and the one-time **setup code**. With `--json` it prints them as JSON instead: `address`, `setup_code`, `version` and the rest.
 
-In the desktop app, choose **I have a server**, then **Sign in with a password**, and give its address. Pick a username and password, then choose **New server? Add its setup code** and put the code in. That account is the owner.
+In the desktop app, choose **Connect to a server**, open the **New server** tab, and give its address, the setup code, and a username and password. That account is the owner.
 
 Run the script again to update loom, or use `sudo loom update`, which checks the release's signature before it swaps the program. The service runs its own copy of loom, in `/var/lib/loom/bin`, which updates itself when you update the server from the app, and the `loom` command in `/usr/local/bin` takes the same release as the service starts again. `sudo loom update` brings both to the newest release, and restarts the service when its program changed. A `loom` command older than the service won't change its data: it says to run `sudo loom update` first. On a server installed before the command followed the service, the first `loom` command you run with `sudo` sets that up.
 
@@ -98,7 +98,7 @@ Then the app's Update backs up the data folder into `updater/backups/` in the vo
 
 ## On your PC, with no server
 
-In the desktop app, choose **Let's begin**. The instance runs inside the app, as you, and finds the agent programs already on the computer. Then the app makes your first agent with you: its brain, a name and a colour. The instance listens only on this computer until you let your phone reach it ([Phones](phones.md)).
+In the desktop app, choose **This computer**. The instance runs inside the app, as you, and finds the agent programs already on the computer. Then the app makes your first agent with you: its brain (or installing one from the ACP Registry), a name and a colour. The instance listens only on this computer until you let your phone reach it ([Phones](phones.md)).
 
 ## Backups and moving
 

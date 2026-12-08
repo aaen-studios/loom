@@ -36792,9 +36792,16 @@ impl Instance {
     // acp.registry and acp.install, which the installer's thread answers.
     fn slow_cmd(i: mut Instance, w: Waiter, user: String, name: String, args: Json) ! Error {
         if name == "acp.registry" {
+            let again = bool_at(args, "again") ?? false
+            if again and i.in_app {
+                match i.find_acp_agents() {
+                    ok => {},
+                    err(e) => eprintln("loom: finding ACP agents: {e}"),
+                }
+            }
             // What it last read is answered at once, even after a restart. Once
             // that's old, it's read again behind the answer, for the next one.
-            if i.registry != Json.Null and not (bool_at(args, "again") ?? false) {
+            if i.registry != Json.Null and not again {
                 let list = try i.registry_list()
                 i.answer_cmd(w, Answer.Value(list))
                 if now() - i.registry_time >= REGISTRY_FRESH_MS { i.read_registry() }
@@ -36970,7 +36977,7 @@ impl Instance {
                 var o = Obj.new().s("id", id.copy()).s("name", str_at(a.copy(), "name") ?? id.copy()).s("version", str_at(a.copy(), "version") ?? String()).s("description", str_at(a.copy(), "description") ?? String()).maybe("website", str_at(a.copy(), "website")).maybe("icon", str_at(a.copy(), "icon")).maybe("icon_svg", str_at(a.copy(), "icon_svg"))
                 o = match installer.pick(a.copy(), system.copy(), npx, uvx) {
                     some(how) => o.s("how", str_at(how, "kind") ?? String()),
-                    none => o.j("how", Json.Null),
+                    none => o.j("how", Json.Null).maybe("needs", installer.needs(a.copy())),
                 }
                 if let had = try i.store.acp_agent(id) { o = o.s("installed", had.version) }
                 out.push(o.done())
