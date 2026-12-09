@@ -3140,8 +3140,20 @@ final class Model {
         let kind = f["kind"].text
         workerEvent(kind, f)
         let family = kind.split(separator: ".").first.map(String.init) ?? kind
-        if kind == "message.updated" {
-            for b in f["message"]["blocks"].array { spoolSeen(b["card"]) }
+        if kind == "message.created" || kind == "message.updated" {
+            for b in f["message"]["blocks"].array {
+                let raw = b["card"]
+                spoolSeen(raw)
+                if let card = Card(raw) {
+                    if card.signsIn { mcpStale = true }
+                    if card.type == "secret_ask" && card.state != "asking" {
+                        secretSending.remove(card.call)
+                        secretErrors[card.call] = nil
+                        if !card.saved.isEmpty { secretsStale = true }
+                    }
+                    vaultCard(card)
+                }
+            }
         }
         if kind == "message.created" || kind == "message.updated" { liveMessage(f["message"]) }
         if kind == "limits.updated" { limitsUpdated(f) }

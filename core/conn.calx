@@ -787,7 +787,12 @@ impl Conn {
             _ => return none,
         }
         if kind == "run.finished" and quiet_run(run.copy()) { return none }
-        let conversation = str_at(run.copy(), "conversation") ?? String()
+        var conversation = str_at(run.copy(), "conversation") ?? String()
+        if kind == "approval.needed" {
+            if let lead = str_at(at(e.copy(), "worker"), "lead") {
+                if lead.len() > 0 { conversation = lead }
+            }
+        }
         let room = match self.cache.conversation(conversation.copy()) {
             ok(some(c)) => at(c, "room") != Json.Null,
             _ => false,
@@ -1003,6 +1008,11 @@ impl Conn {
             }
             agent_id = str_at(run.copy(), "agent") ?? String()
             n.conversation = str_at(run.copy(), "conversation") ?? String()
+            if kind == "approval.needed" {
+                if let lead = str_at(at(e.copy(), "worker"), "lead") {
+                    if lead.len() > 0 { n.conversation = lead }
+                }
+            }
             n.quiet = quiet_run(run.copy())
             n.asked = str_at(run.copy(), "asked_by") != none
             n.read = self.read_of(n.conversation.copy())
