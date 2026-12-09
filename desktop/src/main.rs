@@ -409,6 +409,8 @@ gpui_kit::assets::icon_assets!(
         ShieldCheck,
         Zap,
         Check,
+        // A plan's step still to do, on its card while the turn runs (app.rs, `block`).
+        CircleDashed,
         CircleUserRound,
         Clock,
         CalendarDays,

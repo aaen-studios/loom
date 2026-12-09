@@ -754,6 +754,8 @@ pub struct Loom {
     live_header: Option<model::live_views::Header>,
     /// Whether the chat is to be drawn again soon, for its live views' times (`live_tick`).
     live_ticking: bool,
+    /// Whether the chat is to be drawn again in a second, for a running turn's timer (`step_tick`).
+    step_ticking: bool,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// A chat was just opened: the composer takes the keys on the next draw, whatever had
@@ -2256,6 +2258,7 @@ ACTA_KEY=secret:ACTA_KEY",
             flow: Rc::new(Vec::new()),
             live_header: None,
             live_ticking: false,
+            step_ticking: false,
             scroller,
             composer,
             focus_composer: true,
@@ -4273,11 +4276,39 @@ ACTA_KEY=secret:ACTA_KEY",
         self.live_dirty = false;
         crate::perf::step("rows", || self.rebuild_rows(cx));
         self.live_tick(cx);
+        self.step_tick(cx);
         if self.rows.len() > 1 {
             crate::perf::once("chat shown");
         }
         self.jump_on(cx);
         self.near_top(cx);
+    }
+
+    /// Whether any row in the open chat is a reply still being written.
+    fn has_live_row(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|r| matches!(r.as_ref(), Row::Message(m) if m.live))
+    }
+
+    /// While a running turn shows, redraw once a second so its step timer keeps
+    /// ticking even when Reduce Motion pauses animations.
+    fn step_tick(&mut self, cx: &mut Context<Self>) {
+        if self.step_ticking || !self.has_live_row() {
+            return;
+        }
+        self.step_ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |loom, cx| {
+                loom.step_ticking = false;
+                if loom.has_live_row() {
+                    cx.notify();
+                    loom.step_tick(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// O(1) tail update when only streaming text deltas arrived for the live reply.
@@ -4305,6 +4336,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let mut next: Vec<Rc<Row>> = self.rows.as_ref().clone();
         next[last_ix] = Rc::new(Row::Message(msg));
         self.rows = Rc::new(next);
+        self.step_tick(cx);
         self.scroller.update(cx, |s, cx| {
             s.remeasure_items(last_ix..last_ix + 1, cx);
         });
@@ -14445,6 +14477,7 @@ ACTA_KEY=secret:ACTA_KEY",
             lit: self.lit.clone(),
             find,
             workers: self.cached_workers.clone(),
+            step_times: self.model.step_times(),
         };
         // The list is a view of its own, built with the window, and each finished message
         // in it another, drawn from its cache until what it shows changes (`RowView`): a
@@ -23537,6 +23570,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 &[],
                 None,
                 None,
+                None,
             )
         };
         // Show more where the words run past their cut, and Show less once it's open.
@@ -29330,6 +29364,13 @@ const BESIDE_LEAST: f32 = 520.0;
 /// has its middle on the thread's middle.
 const STEP_ROW: f32 = 22.0;
 
+/// How wide a plan's card is at most, and how tall each of its steps is at least.
+const PLAN_MOST: f32 = 480.0;
+const PLAN_ROW: f32 = 26.0;
+
+/// How long the dot before a running turn's line takes to fade and come back.
+const PULSE_MS: u64 = 1600;
+
 /// How tall a reply's thread is beside it (`reply`).
 const REPLY_THREAD: f32 = 10.0;
 /// How wide a reply's thread is beside it.
@@ -30844,6 +30885,8 @@ struct ReplyDraw<'a> {
     sources_at: Option<usize>,
     /// How the worker each of its handed-on lines names stands, by its id.
     handed: &'a [(String, model::Handed)],
+    /// When the step this live reply is on started (`Model::step_started`).
+    step_since: Option<Instant>,
     /// The message's bar, for its first part's first bubble to hold over its top right
     /// corner (docs/design.md, "A message's bar").
     bar: RefCell<Option<AnyElement>>,
@@ -30906,11 +30949,11 @@ impl ReplyDraw<'_> {
             }
             Part::Fold {
                 words,
-                icon,
                 working,
                 nth,
                 parts,
-            } => self.fold(words, icon, *working, *nth, parts),
+                ..
+            } => self.fold(words, *working, *nth, parts),
             Part::Quiet(words) => div()
                 .h(px(STEP_ROW))
                 .flex()
@@ -31471,14 +31514,7 @@ impl ReplyDraw<'_> {
     /// with its number; and once it's done, how many the run took. Opened, each call is
     /// a line of what it did. The reply's first fold opens and shuts as `steps/ID`, as a
     /// reply's one fold did before, and the others as `steps/ID/N`.
-    fn fold(
-        &self,
-        words: &str,
-        icon: &str,
-        working: bool,
-        nth: usize,
-        parts: &[model::Part],
-    ) -> AnyElement {
+    fn fold(&self, words: &str, working: bool, nth: usize, parts: &[model::Part]) -> AnyElement {
         let p = self.p;
         let key = match nth {
             0 => format!("steps/{}", self.m.id),
@@ -31508,21 +31544,46 @@ impl ReplyDraw<'_> {
             } else {
                 format!("{}…", words.trim_end_matches(['.', ':']))
             };
+            let elapsed = self.step_since.map_or(Duration::ZERO, |t| t.elapsed());
+            let tint = self.tint;
             line = line
-                .when(!icon.is_empty(), |d| d.child(step_icon(p, icon)))
+                .child(
+                    div()
+                        .size(px(7.0))
+                        .mx(px(2.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(tint)
+                        .with_animation(
+                            SharedString::from(format!("pulse-{}", self.m.id)),
+                            Animation::new(Duration::from_millis(PULSE_MS))
+                                .repeat()
+                                .with_max_fps(30.0),
+                            |d, k| {
+                                d.opacity(
+                                    0.4 + 0.6 * (0.5 + 0.5 * (k * std::f32::consts::TAU).cos()),
+                                )
+                            },
+                        ),
+                )
                 .child(div().min_w_0().truncate().child(shimmer(
                     format!("shine-{}", self.m.id),
                     words,
                     p.ink_2,
                     p.ink,
                 )))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(p.ink_3)
+                        .child(model::step_time(elapsed)),
+                )
                 .when(can_open, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .text_color(p.ink_3)
-                            .child(format!("step {}", model::step_count(parts))),
-                    )
+                    d.child(div().flex_none().text_color(p.ink_3).child(if opened {
+                        "⌄"
+                    } else {
+                        "›"
+                    }))
                 });
         } else {
             line = line
@@ -31892,10 +31953,20 @@ impl ReplyDraw<'_> {
                     .into_any_element()
             }
             "plan" => {
-                // Its steps, a line each, marked as the checklist card marks them: done
-                // in the agent's colour, the one it's on in ink, the rest waiting.
-                let mut steps = div().flex().flex_col().gap(px(space::XS));
-                for line in b.text.lines().filter(|l| !l.trim().is_empty()) {
+                // Its steps on a card of their own, a line each (docs/design.md, "The plan
+                // on top"): done ticked in the agent's colour, the one it's on in ink with
+                // a spinner in that colour while the turn runs, the rest a dashed ring.
+                let mut steps = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .max_w(px(PLAN_MOST))
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .border_color(p.line_strong);
+                for (n, line) in b.text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
                     let (state, what) = line.split_once(' ').unwrap_or(("todo", line));
                     let mark = div()
                         .size(px(14.0))
@@ -31903,30 +31974,43 @@ impl ReplyDraw<'_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
-                        .border_1();
+                        .rounded_full();
                     let mark = match state {
                         "done" => mark
-                            .border_color(tint)
                             .bg(tint)
                             .text_color(motion::ink_on(tint, p.button_ink, p.button))
-                            .child(Icon::new(Ico::Check).xsmall()),
+                            .child(Icon::new(Ico::Check).xsmall())
+                            .into_any_element(),
+                        "doing" if self.m.live => mark
+                            .text_color(tint)
+                            .child(
+                                Icon::new(Ico::LoaderCircle).small().with_animation(
+                                    SharedString::from(format!("plan-{key}-{n}")),
+                                    Animation::new(Duration::from_millis(1000))
+                                        .repeat()
+                                        .with_max_fps(30.0),
+                                    |icon, k| icon.transform(Transformation::rotate(percentage(k))),
+                                ),
+                            )
+                            .into_any_element(),
                         "doing" => mark
+                            .border_1()
                             .border_color(tint)
-                            .child(div().size(px(6.0)).rounded_full().bg(tint)),
-                        _ => mark.border_color(p.line_strong),
+                            .child(div().size(px(6.0)).rounded_full().bg(tint))
+                            .into_any_element(),
+                        _ => mark
+                            .text_color(p.ink_3)
+                            .child(Icon::new(Ico::CircleDashed).small())
+                            .into_any_element(),
                     };
                     steps = steps.child(
                         div()
+                            .min_h(px(PLAN_ROW))
                             .flex()
                             .items_center()
-                            .gap(px(space::S))
+                            .gap(px(space::S + 2.0))
                             .text_size(px(size::SMALL * show.text_scale))
-                            .text_color(match state {
-                                "done" => p.ink_3,
-                                "doing" => p.ink,
-                                _ => p.ink_2,
-                            })
+                            .text_color(if state == "doing" { p.ink } else { p.ink_3 })
                             .child(mark)
                             .child(div().flex_1().min_w_0().child(what.to_string())),
                     );
@@ -32195,6 +32279,7 @@ fn reply(
     this: WeakEntity<Loom>,
     sent_back: Option<&str>,
     handed: &[(String, model::Handed)],
+    step_since: Option<Instant>,
     time: Option<Div>,
     bar: Option<AnyElement>,
 ) -> Div {
@@ -32261,6 +32346,7 @@ fn reply(
         this: &this,
         sources_at,
         handed,
+        step_since,
         bar: RefCell::new(bar),
     };
     // A message_agent call is its own line under the steps (`fold`). With the steps
@@ -35717,6 +35803,7 @@ mod row_tests {
             found: None,
             line_cut: None,
             handed: Vec::new(),
+            step_since: None,
         }
     }
 
@@ -36023,6 +36110,8 @@ struct ChatInputs {
     find: Option<Rc<FindMarks>>,
     /// The workers this app has heard of, for the lines of turns handed on to them.
     workers: Rc<Vec<model::Worker>>,
+    /// When each running reply's current step started (`Model::step_times`).
+    step_times: Vec<(String, Instant)>,
 }
 
 /// Allow held on a risky question now, and how far along; and the question a plain click
@@ -36427,6 +36516,8 @@ struct RowInputs {
     line_cut: Option<(f32, bool)>,
     /// How the worker each of its handed-on lines names stands, by its id.
     handed: Vec<(String, model::Handed)>,
+    /// When the step this live reply is on started (`Model::step_started`).
+    step_since: Option<Instant>,
 }
 
 impl RowInputs {
@@ -36460,6 +36551,7 @@ impl RowInputs {
             && self.found == o.found
             && self.line_cut == o.line_cut
             && self.handed == o.handed
+            && self.step_since == o.step_since
     }
 }
 
@@ -36658,6 +36750,7 @@ fn chat_list(
         lit,
         find,
         workers,
+        step_times,
     } = i;
     let now = chrono::Local::now();
     let today_day = i64::from(chrono::Datelike::num_days_from_ce(&now));
@@ -36873,6 +36966,12 @@ fn chat_list(
                     .filter_map(|b| b.worker.as_ref())
                     .map(|w| (w.clone(), model::Handed::of(&workers, w)))
                     .collect()
+            }),
+            step_since: m.filter(|m| m.live).and_then(|m| {
+                step_times
+                    .iter()
+                    .find(|(id, _)| id == &m.id)
+                    .map(|(_, at)| *at)
             }),
         };
         // A reply still being written, and one with a card waiting for the person, whose
@@ -37210,6 +37309,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             this.clone(),
             here.sent_back.as_deref(),
             &i.handed,
+            i.step_since,
             reply_time,
             bar,
         ),

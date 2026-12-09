@@ -561,6 +561,14 @@ fn tool_place(blocks: List<Block>, call: String) -> i64 {
     return n
 }
 
+// Whether `call` is a top-level tool call in `blocks` (not inside a subagent call).
+fn top_call(blocks: List<Block>, call: String) -> bool {
+    for b in blocks {
+        if b.kind == "tool" and b.call == call { return b.parent.len() == 0 }
+    }
+    return false
+}
+
 // The subagent call (tc_) an ACP update came from, found by the toolCallId its
 // program tags it with (acp.parent_of) among the run's calls, or "" for the
 // agent's own, or a parent the run never heard of.
@@ -736,6 +744,7 @@ struct Run {
     starter: String    // who started the turn, as rules name it: person, agent, routine, webhook, script or plugin
     since: i64    // the person's last event before run.started: its calls' events come after
     started: i64    // when it started, so the files its answer names that it made since are attached
+    step_at: i64    // when the step it's on started, for synced's step_ms
     prompted: i64    // when its program was given the prompt, after starting and readying its session, or 0 before
     routed: Json    // in a group chat, how its agent was picked (docs/chat.md, "Group chats"), or null
     seat: String    // what its ACP sessions are kept under: its conversation, or in a group chat CONVERSATION/AGENT
@@ -7926,6 +7935,7 @@ impl Instance {
         if not once { try i.allow_secret_on(user.copy(), secret_name.copy(), site.copy(), if every { String() } else { a.agent.copy() }) }
         i.log(user.copy(), a.agent.copy(), "approval", if once { "Allowed once: {a.title}" } else if every { "Allowed every agent: {a.title}" } else { "Allowed: {a.title}" }, by.copy())
         try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", true).b("always", not once).s("by", by).done())
+        i.step_after_call(a.call.copy())
         try i.event(user.copy(), "tool.finished", Obj.new().s("call", a.call.copy()).s("status", String("done")).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", "Allowed on {site}.").done()])).done())
         try i.fill_go(user, a.agent.copy(), a.call.copy(), args, site)
     }
@@ -8456,6 +8466,7 @@ impl Instance {
         }
         i.log(user.copy(), a.agent.copy(), "approval", if once { "Allowed once: {a.title}" } else if every { "Allowed every agent: {a.title}" } else { "Allowed: {a.title}" }, by.copy())
         try i.event(user.copy(), "approval.answered", Obj.new().s("call", a.call.copy()).b("allow", true).b("always", not once).s("by", by).done())
+        i.step_after_call(a.call.copy())
         try i.event(user.copy(), "tool.finished", Obj.new().s("call", a.call.copy()).s("status", String("done")).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", String("Allowed.")).done()])).done())
         if scheduling {
             if once {
@@ -28119,7 +28130,9 @@ impl Instance {
             if r.user != user { continue }
             // A routine's quiet run says whose it is here too, as its run.started does.
             let quiet_for = if let q = i.quiet_turns.find(r.id.copy()) { some(q.routine.copy()) } else { none }
-            var one = Obj.new().s("run", r.id.copy()).s("conversation", r.conversation.copy()).s("agent", r.agent.copy()).s("message", r.message.copy()).s("answering", r.answering.copy())
+            let now_ms = now()
+            let step_ms = if now_ms > r.step_at { now_ms - r.step_at } else { 0 }
+            var one = Obj.new().s("run", r.id.copy()).s("conversation", r.conversation.copy()).s("agent", r.agent.copy()).s("message", r.message.copy()).s("answering", r.answering.copy()).i("step_ms", step_ms)
             if r.routed != Json.Null { one = one.j("routed", r.routed.copy()) }
             if i.looking_back.contains(r.id.copy()) { one = one.b("quiet", true) }
             if let w = i.worker_in(r.user.copy(), r.conversation.copy()) { one = one.s("worker", str_at(w, "id") ?? String()) }
@@ -28131,6 +28144,8 @@ impl Instance {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("delta")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).s("kind", block.kind.copy()).i("pos", 0).s("text", block.text.copy()).maybe("parent", inside).done()}")
                 } else if block.kind == "card" {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("card")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("card", block.card.copy()).done()}")
+                } else if block.kind == "plan" {
+                    _ = i.server.send_text(s, "{Obj.new().s("t", String("plan")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("entries", block.entries.copy()).done()}")
                 } else if block.kind == "view" and weft > 0 and views.draws(block.card.copy(), weft) {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("view", block.card.copy()).done()}")
                 }
@@ -30331,7 +30346,8 @@ impl Instance {
             }
             if behind { i.hand_now.push(run_id.copy()) }
         }
-        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: now(), prompted: 0, routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro, tool_in: Map<String, i64>(), tool_out: Map<String, i64>(), words: 0, running: List<String>() })
+        let started_at = now()
+        i.runs.insert(run_id.copy(), Run { id: run_id.copy(), user: user.copy(), conversation: conversation_id, agent: agent_id.copy(), message: reply, answering: answering.copy(), prompt: text.copy(), files: sent_files.copy(), session: String(), blocks: List<Block>(), ending: List<Block>(), tools: LinkedMap<String, String>(), held: LinkedMap<String, Json>(), denied: List<String>(), from: from.copy(), usage: Json.Null, note: note.copy(), program: program.copy(), proc: proc_key(agent_id.copy(), program.copy()), tried: List<String>(), starter: starter.copy(), since: since, started: started_at, step_at: started_at, prompted: 0, routed: routed.copy(), seat: seat, handed: handed.copy(), room_intro: room_intro, tool_in: Map<String, i64>(), tool_out: Map<String, i64>(), words: 0, running: List<String>() })
         if notice.len() > 0 { i.notice(run_id.copy(), notice) }
         let a = agent else {
             try i.finish(run_id, String("failed"), some(String("The conversation's agent was deleted.")))
@@ -32598,6 +32614,7 @@ impl Instance {
                     b.kind = block_kind.copy()
                     b.parent = parent.copy()
                     r.blocks.push(b)
+                    if parent.len() == 0 { r.step_at = now() }
                     n += 1
                 }
                 let pos = r.blocks[n - 1].text.len()
@@ -32624,8 +32641,10 @@ impl Instance {
             if call.len() == 0 {
                 call = try i.store.new_id("tc")
                 let parent = parent_call(r.tools, u.copy())
+                let top = parent.len() == 0
                 r.tools.insert(acp_call, call.copy())
                 r.blocks.push(tool_block(call.copy(), parent))
+                if top { r.step_at = now() }
             }
             let had = r.held.remove(call.copy()) ?? Json.Null
             r.held.insert(call.copy(), hold(had, u.copy()))
@@ -32634,6 +32653,7 @@ impl Instance {
             let status = str_at(u.copy(), "status") ?? String()
             if status == "completed" or status == "failed" {
                 if let k = r.running.position(|c| c == call) { _ = r.running.remove(k) }
+                if top_call(r.blocks, call.copy()) { r.step_at = now() }
                 try i.tool_finished(r, call, status, at(u, "content"), Json.Null)
             } else if not r.running.contains(call.copy()) {
                 r.running.push(call.copy())
@@ -32650,6 +32670,7 @@ impl Instance {
             let status = str_at(u.copy(), "status") ?? String()
             if status == "completed" or status == "failed" {
                 if let k = r.running.position(|c| c == call) { _ = r.running.remove(k) }
+                if top_call(r.blocks, call.copy()) { r.step_at = now() }
                 // An update that names the call as it finishes it keeps the name.
                 let named = if rewords(u.copy()) { held } else { Json.Null }
                 try i.tool_finished(r, call, status, at(u, "content"), named)
@@ -32660,18 +32681,23 @@ impl Instance {
                 try i.event(r.user.copy(), "tool.updated", fields.done())
             }
         } else if kind == "plan" {
-            var found = false
+            var place = r.blocks.len()
+            var k: usize = 0
             for b in mut r.blocks {
                 if b.kind == "plan" {
                     b.entries = at(u.copy(), "entries")
-                    found = true
+                    place = k
                 }
+                k += 1
             }
-            if not found {
+            if place == r.blocks.len() {
                 var b = new_block("plan")
-                b.entries = at(u, "entries")
+                b.entries = at(u.copy(), "entries")
                 r.blocks.push(b)
             }
+            // The apps show it while the turn runs, over the line of the step it's on
+            // (docs/design.md, "The plan on top"), as a card's frame puts a card there.
+            i.publish(r.user.copy(), Obj.new().s("t", String("plan")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("entries", at(u, "entries")).done())
         }
     }
 
@@ -32793,8 +32819,10 @@ impl Instance {
             var started = Json.Null
             if let r = mut i.runs.find(run_id.copy()) {
                 let parent = parent_call(r.tools, tool_call.copy())
+                let top = parent.len() == 0
                 r.tools.insert(acp_call, call.copy())
                 r.blocks.push(tool_block(call.copy(), parent))
+                if top { r.step_at = now() }
                 r.held.insert(call.copy(), hold(Json.Null, tool_call.copy()))
                 started = acp_started(run_id.copy(), call.copy(), r.blocks, tool_call.copy(), i.test_panic.copy())
             }
@@ -33035,6 +33063,7 @@ impl Instance {
             var b = new_block("tool")
             b.call = call.copy()
             r.blocks.push(b)
+            r.step_at = now()
             place = tool_place(r.blocks, call.copy())
             said = said_before(r.blocks, call.copy())
         }
@@ -33125,6 +33154,7 @@ impl Instance {
             var b = new_block("tool")
             b.call = call.copy()
             r.blocks.push(b)
+            r.step_at = now()
             place = tool_place(r.blocks, call.copy())
             said = said_before(r.blocks, call.copy())
         }
@@ -33271,6 +33301,7 @@ impl Instance {
         i.answer_call(call.copy(), result)
         if status != "denied" { i.log(dc.user.copy(), dc.agent.copy(), "device", if status == "done" { dc.title.copy() } else { "Failed: {dc.title}" }, dc.device.copy()) }
         shown.push(Obj.new().s("kind", String("text")).s("text", cut_short(output, 4000)).done())
+        i.step_after_call(call.copy())
         try i.event(dc.user, "tool.finished", Obj.new().s("call", call).s("status", status).j("output", Json.Array(shown)).done())
     }
 
@@ -33468,9 +33499,20 @@ impl Instance {
     }
 
     // A tool of loom's own that waited on the person ends, in the agent's chat.
-    fn tool_done(i: Instance, user: String, call: String, status: String?, result: Json) ! Error {
+    fn tool_done(i: mut Instance, user: String, call: String, status: String?, result: Json) ! Error {
+        i.step_after_call(call.copy())
         let ended = status.copy() ?? String(if bool_at(result.copy(), "isError") == some(true) { "failed" } else { "done" })
         try i.event(user, "tool.finished", Obj.new().s("call", call).s("status", ended).j("output", Json.Array([Obj.new().s("kind", String("text")).s("text", str_at(at(at(result, "content"), "0"), "text") ?? String()).done()])).done())
+    }
+
+    // Marks the run holding top-level `call` as starting its post-call thinking step now.
+    fn step_after_call(i: mut Instance, call: String) {
+        for r in mut i.runs.values() {
+            if top_call(r.blocks, call.copy()) {
+                r.step_at = now()
+                return
+            }
+        }
     }
 
     // --- Rules on what's touched (docs/agents-that-do-things.md, "Rules, records and limits") ---
@@ -33698,6 +33740,7 @@ impl Instance {
             var b = new_block("tool")
             b.call = call.copy()
             r.blocks.push(b)
+            r.step_at = now()
             place = tool_place(r.blocks, call.copy())
             said = said_before(r.blocks, call.copy())
         }

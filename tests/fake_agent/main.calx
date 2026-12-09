@@ -9,7 +9,8 @@ module tests.fake_agent.main
 //     plain text          says that line, streamed a word at a time
 //     /say TEXT           the same, with each \n in it a line break
 //     /think TEXT         an agent_thought_chunk
-//     /plan A; B; C       a plan with those entries
+//     /plan A; B; C       a plan with those entries, pending, or done with "+ "
+//                         before one and the one it's on with "> "
 //     /tool TITLE         a tool call that runs and completes
 //     /toolout TITLE|OUT  a tool call (kind other) that completes with OUT, as
 //                         text, as what it gives back
@@ -1271,10 +1272,20 @@ impl Agent {
                 Step.Plan(entries) => {
                     var list = List<Json>()
                     for e in entries {
+                        // "+ " before an entry says it's done, and "> " that it's the one on.
+                        var status = String("pending")
+                        var content = e.copy()
+                        if e.starts_with("+ ") {
+                            status = String("completed")
+                            content = e[2..].trim().copy()
+                        } else if e.starts_with("> ") {
+                            status = String("in_progress")
+                            content = e[2..].trim().copy()
+                        }
                         var o = LinkedMap<String, Json>()
-                        o.insert("content", js(e))
+                        o.insert("content", js(content))
                         o.insert("priority", js(String("medium")))
-                        o.insert("status", js(String("pending")))
+                        o.insert("status", js(status))
                         list.push(Json.Object(o))
                     }
                     var u = LinkedMap<String, Json>()

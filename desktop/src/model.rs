@@ -6216,27 +6216,22 @@ pub fn tool_did(call: Option<&String>, tools: &Tools) -> String {
     }
 }
 
-/// How many steps a fold holds: each block of its parts.
-pub fn step_count(parts: &[Part]) -> usize {
-    parts
-        .iter()
-        .map(|p| match p {
-            Part::Bubbles(run) | Part::Tools(run) | Part::Pictures(run) | Part::Held(run) => {
-                run.len()
-            }
-            Part::Beside { words, .. } => words.len() + 1,
-            Part::Fold { parts, .. } => step_count(parts),
-            Part::Block(_) | Part::Quiet(_) => 1,
-        })
-        .sum()
-}
-
 /// A done turn's fold line: how many steps it took.
 pub fn took(n: usize) -> String {
     if n == 1 {
         "Took 1 step".to_string()
     } else {
         format!("Took {n} steps")
+    }
+}
+
+/// How long a running step has taken, as its line says it: "6s", then "1m 5s".
+pub fn step_time(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m {}s", s / 60, s % 60)
     }
 }
 
@@ -6362,7 +6357,13 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
             .copied()
             .filter(|&i| !stays(i) && !worded(i))
             .collect();
+        // The plan sits just over the line of the step it's on, whatever came after it,
+        // so what's done and what's next is read with it (docs/design.md, "The plan on
+        // top").
+        let (plans, kept): (Vec<usize>, Vec<usize>) =
+            kept.into_iter().partition(|&i| m.blocks[i].kind == "plan");
         let mut out = lay_out(m, &kept);
+        out.extend(lay_out(m, &plans));
         let (words, icon) = working_line(m, tools);
         out.push(Part::Fold {
             words,
@@ -6420,13 +6421,16 @@ pub fn pin_parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
 /// parent is the call of one of its tool blocks. A block whose parent isn't there is
 /// drawn in the reply, as any other.
 fn inside_a_call(m: &Message) -> Vec<bool> {
-    let calls: HashSet<&str> = m
-        .blocks
+    inside_a_call_blocks(&m.blocks)
+}
+
+fn inside_a_call_blocks(blocks: &[Block]) -> Vec<bool> {
+    let calls: HashSet<&str> = blocks
         .iter()
         .filter(|b| b.kind == "tool")
         .filter_map(|b| b.call.as_deref())
         .collect();
-    m.blocks
+    blocks
         .iter()
         .map(|b| b.parent.as_deref().is_some_and(|p| calls.contains(p)))
         .collect()
@@ -6557,19 +6561,32 @@ fn lay_out(m: &Message, shown: &[usize]) -> Vec<Part> {
 /// The most characters of a reply's first line its "working" line takes.
 const WORKING_MOST: usize = 160;
 
+/// Which step a running turn is on, for its live timer: a new block, a running
+/// call (unchanged as updates reword it), or thinking after a call has ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StepKey {
+    Start,
+    Block(usize),
+    Call(String),
+    AfterCall(String),
+}
+
 /// The step a running turn is on, in a line, with its kind of step when it's a call
 /// ("" otherwise): the first line of what it last said, the tool it last called, or
 /// that it's thinking.
 fn working_line(m: &Message, tools: &Tools) -> (String, String) {
+    let (words, icon, _) = working_state(&m.blocks, tools);
+    (words, icon)
+}
+
+fn working_step(blocks: &[Block], tools: &Tools) -> StepKey {
+    working_state(blocks, tools).2
+}
+
+fn working_state(blocks: &[Block], tools: &Tools) -> (String, String, StepKey) {
     // While a subagent works, the line is its call, not what it says or does inside.
-    let nested = inside_a_call(m);
-    for (_, b) in m
-        .blocks
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(i, _)| !nested[*i])
-    {
+    let nested = inside_a_call_blocks(blocks);
+    for (i, b) in blocks.iter().enumerate().rev().filter(|(i, _)| !nested[*i]) {
         match b.kind.as_str() {
             "text" => {
                 if let Some(line) = b.text.lines().map(str::trim).find(|l| !l.is_empty()) {
@@ -6579,30 +6596,42 @@ fn working_line(m: &Message, tools: &Tools) -> (String, String) {
                         Some((end, _)) => format!("{}…", &line[..end]),
                         None => line.to_string(),
                     };
-                    return (words, String::new());
+                    return (words, String::new(), StepKey::Block(i));
                 }
             }
             // A call while it runs; once it has ended, with nothing after it yet, the
             // agent is thinking about what it gave, though no thoughts stream.
             "tool" => {
+                let call = b.call.clone().unwrap_or_default();
                 let ended = b
                     .call
                     .as_ref()
                     .and_then(|c| tools.get(c))
                     .is_some_and(|t| tool_went(t, true) != Went::Running);
                 if ended {
-                    return (THINKING.to_string(), "think".to_string());
+                    return (
+                        THINKING.to_string(),
+                        "think".to_string(),
+                        StepKey::AfterCall(call),
+                    );
                 }
                 return (
                     format!("{}…", tool_doing(b.call.as_ref(), tools)),
                     tool_icon(b.call.as_ref(), tools),
+                    StepKey::Call(call),
                 );
             }
-            "thought" => return (thought_line(&b.text), "think".to_string()),
+            "thought" => {
+                return (
+                    thought_line(&b.text),
+                    "think".to_string(),
+                    StepKey::Block(i),
+                )
+            }
             _ => {}
         }
     }
-    (THINKING.to_string(), "think".to_string())
+    (THINKING.to_string(), "think".to_string(), StepKey::Start)
 }
 
 /// The working line while the agent thinks with nothing to say what about.
@@ -7898,6 +7927,12 @@ pub struct Model {
     pub find: Option<Find>,
     /// Replies being written, by message id: their blocks so far.
     live: HashMap<String, Vec<Block>>,
+    /// When each running reply's current step started, by message id, with the step it
+    /// was on (`sync_step_times`). Cleared with `live` when its turn ends.
+    step_since: HashMap<String, (StepKey, Instant)>,
+    /// Elapsed step times from `synced.runs` (`step_ms`), held until the reconnect's
+    /// runs and tools have loaded so they seed `step_since` for the actual step.
+    synced_step_since: HashMap<String, Instant>,
     /// The views with logic the instance was told are on screen (`view.watch`), or
     /// none since it connected.
     watched: Option<BTreeSet<crate::weft::logic::Shown>>,
@@ -9730,6 +9765,7 @@ impl Model {
             }
             "delta" => self.delta(f),
             "card" => self.card(f),
+            "plan" => self.plan(f),
             "view" => self.view_frame(f),
             "view.frame" => self.view_changed(f),
             "view.copy" => self.view_copy(f, false),
@@ -9820,6 +9856,22 @@ impl Model {
             })
             .unwrap_or_default();
         self.live.retain(|m, _| going.contains(m.as_str()));
+        self.step_since.retain(|m, _| going.contains(m.as_str()));
+        self.synced_step_since
+            .retain(|m, _| going.contains(m.as_str()));
+        let now = Instant::now();
+        if let Some(rs) = f.get("runs").and_then(Value::as_array) {
+            for r in rs {
+                if let (Some(msg), Some(ms)) = (
+                    r.get("message").and_then(Value::as_str),
+                    r.get("step_ms").and_then(Value::as_u64),
+                ) {
+                    let at = now.checked_sub(Duration::from_millis(ms)).unwrap_or(now);
+                    self.synced_step_since.insert(msg.to_string(), at);
+                    self.step_since.remove(msg);
+                }
+            }
+        }
         let Some(held) = f.get("held") else {
             return;
         };
@@ -9949,6 +10001,8 @@ impl Model {
                 let message = f.get("message").cloned().unwrap_or(Value::Null);
                 let id = s(&message, "id");
                 self.live.remove(&id);
+                self.step_since.remove(&id);
+                self.synced_step_since.remove(&id);
                 self.lives_message_came(&id);
                 let conversation = s(f, "conversation");
                 if Some(conversation.clone()) == self.conversation() {
@@ -10044,6 +10098,8 @@ impl Model {
                         // What streamed, for a reply that never comes as message.created,
                         // such as a quiet routine's.
                         self.live.remove(&r.message);
+                        self.step_since.remove(&r.message);
+                        self.synced_step_since.remove(&r.message);
                     }
                     self.dirty.insert(List::Tools);
                     self.dirty.insert(List::Approvals);
@@ -10121,6 +10177,7 @@ impl Model {
         let message = s(f, "message");
         let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
         let blocks = self.live.entry(message.clone()).or_default();
+        let added = block >= blocks.len();
         while blocks.len() <= block {
             blocks.push(Block::text(&s(f, "kind"), String::new()));
         }
@@ -10128,6 +10185,7 @@ impl Model {
         let pos = f.get("pos").and_then(Value::as_u64).unwrap_or(0) as usize;
         let text = s(f, "text");
         let b = &mut blocks[block];
+        let was_blank = b.text.trim().is_empty();
         // A subagent's words, which go inside the call that started it.
         if let Some(parent) = f.get("parent").and_then(Value::as_str) {
             b.parent = Some(parent.to_string());
@@ -10140,8 +10198,12 @@ impl Model {
             b.text.truncate(pos);
             b.text.push_str(&text);
         }
+        let now_shown = !b.text.trim().is_empty();
         if let Some(run) = self.runs.iter().find(|r| r.message == message) {
             self.last_delta.insert(run.agent.clone(), Instant::now());
+        }
+        if added || (was_blank && now_shown) {
+            self.sync_step_time(&message, false);
         }
     }
 
@@ -10197,6 +10259,79 @@ impl Model {
             card: Some(card),
             ..Block::text("card", String::new())
         };
+    }
+
+    /// The agent's plan while its reply is written (protocol.md, "Messages and
+    /// streaming"): its block, the whole of it each time it changes.
+    fn plan(&mut self, f: &Value) {
+        let message = s(f, "message");
+        let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let blocks = self.live.entry(message).or_default();
+        while blocks.len() <= block {
+            blocks.push(Block::text("", String::new()));
+        }
+        blocks[block] = Block::of(&json!({"kind": "plan", "entries": f["entries"]}));
+    }
+
+    /// When the current step of the running reply `message` started, or `None` once
+    /// its turn isn't running.
+    pub fn step_started(&self, message: &str) -> Option<Instant> {
+        self.step_since
+            .get(message)
+            .map(|(_, at)| *at)
+            .or_else(|| self.synced_step_since.get(message).copied())
+    }
+
+    /// Every running reply's current step start time, by message id, for the chat list.
+    pub fn step_times(&self) -> Vec<(String, Instant)> {
+        self.runs
+            .iter()
+            .filter(|r| !r.quiet)
+            .filter_map(|r| Some((r.message.clone(), self.step_started(&r.message)?)))
+            .collect()
+    }
+
+    /// Updates `step_since` for every live run from its current blocks and tool calls.
+    /// With `use_synced`, seeds runs waiting on reconnect's `step_ms` once tools are in.
+    fn sync_step_times(&mut self, use_synced: bool) {
+        let msgs: Vec<String> = self
+            .runs
+            .iter()
+            .filter(|r| !r.quiet)
+            .map(|r| r.message.clone())
+            .collect();
+        for msg in msgs {
+            self.sync_step_time(&msg, use_synced);
+        }
+    }
+
+    fn sync_step_time(&mut self, message: &str, use_synced: bool) {
+        if !use_synced && self.synced_step_since.contains_key(message) {
+            return;
+        }
+        let Some(run_id) = self
+            .runs
+            .iter()
+            .find(|r| !r.quiet && r.message == message)
+            .map(|r| r.id.clone())
+        else {
+            return;
+        };
+        let mut blocks = self.live.get(message).cloned().unwrap_or_default();
+        place_tools(&mut blocks, self.tools.iter().filter(|t| t.run == run_id));
+        let key = working_step(&blocks, &self.tools);
+        if self
+            .step_since
+            .get(message)
+            .is_some_and(|(at, _)| *at == key)
+        {
+            return;
+        }
+        let since = self
+            .synced_step_since
+            .remove(message)
+            .unwrap_or_else(Instant::now);
+        self.step_since.insert(message.to_string(), (key, since));
     }
 
     /// A view the agent showed or changed while its reply is written (protocol.md,
@@ -11893,6 +12028,11 @@ impl Model {
                     self.dirty.insert(List::Tools);
                 }
                 self.runs = runs;
+                self.step_since
+                    .retain(|m, _| self.runs.iter().any(|r| !r.quiet && r.message == *m));
+                self.synced_step_since
+                    .retain(|m, _| self.runs.iter().any(|r| !r.quiet && r.message == *m));
+                self.sync_step_times(false);
             }
             List::Tools => {
                 let list: Vec<Tool> = items
@@ -11917,6 +12057,7 @@ impl Model {
                 if self.tools.list != list {
                     self.tools = Rc::new(Tools::new(list));
                 }
+                self.sync_step_times(true);
             }
             List::Approvals => {
                 self.approvals = items
@@ -16526,6 +16667,98 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_shows_while_its_reply_is_written() {
+        let mut m = in_chat();
+        m.runs = vec![Run {
+            id: "run_1".into(),
+            conversation: "c_1".into(),
+            agent: "a_1".into(),
+            message: "msg_1".into(),
+            quiet: false,
+        }];
+        let plan = |done: &str| {
+            json!({"t": "plan", "run": "run_1", "message": "msg_1", "block": 0, "entries": [
+                {"content": "Read the notes", "status": done},
+                {"content": "Write a summary", "status": "pending"}]})
+        };
+        m.take(&plan("in_progress"));
+        m.take(&json!({"t": "delta", "run": "run_1", "message": "msg_1", "block": 1, "kind": "text", "pos": 0, "text": "Reading"}));
+        assert_eq!(
+            m.shown()[0].blocks[0].text,
+            "doing Read the notes\ntodo Write a summary"
+        );
+        // Each change comes whole, in the same place.
+        m.take(&plan("completed"));
+        let shown = m.shown();
+        assert_eq!(
+            shown[0].blocks[0].text,
+            "done Read the notes\ntodo Write a summary"
+        );
+        assert_eq!(shown[0].blocks[1].text, "Reading");
+    }
+
+    #[test]
+    fn step_timer_tracks_calls_blocks_and_reconnect_step_ms() {
+        assert_eq!(step_time(Duration::from_secs(0)), "0s");
+        assert_eq!(step_time(Duration::from_secs(59)), "59s");
+        assert_eq!(step_time(Duration::from_secs(60)), "1m 0s");
+        assert_eq!(step_time(Duration::from_secs(65)), "1m 5s");
+
+        let mut m = in_chat();
+        let run =
+            json!({"run": "run_1", "conversation": "c_1", "agent": "a_1", "message": "msg_1"});
+        // Reconnecting mid-turn seeds the current step's start from `synced.runs`'s `step_ms`.
+        m.take(&json!({"t": "synced", "seq": 10, "runs": [{"run": "run_1", "conversation": "c_1", "agent": "a_1", "message": "msg_1", "step_ms": 15_000}]}));
+        assert!(m.step_started("msg_1").unwrap().elapsed() >= Duration::from_secs(14));
+        m.take(&json!({"t": "core.data", "what": "runs", "items": [run.clone()]}));
+        m.take(&json!({"t": "core.data", "what": "tools", "items": [
+            {"call": "tc_1", "run": "run_1", "block": 0, "title": "Read a.rs", "doing": "Reading a.rs", "icon": ""}
+        ]}));
+        let t1 = m.step_started("msg_1").unwrap();
+        assert!(t1.elapsed() >= Duration::from_secs(14));
+
+        // Rewording or refining the same call's icon does not reset its timer.
+        m.take(&json!({"t": "core.data", "what": "tools", "items": [
+            {"call": "tc_1", "run": "run_1", "block": 0, "title": "Read a.rs", "doing": "Reading a.rs", "icon": "file"}
+        ]}));
+        assert_eq!(m.step_started("msg_1"), Some(t1));
+
+        // Updating the plan in place does not reset the step timer either.
+        m.take(
+            &json!({"t": "plan", "run": "run_1", "message": "msg_1", "block": 1, "entries": [
+                {"content": "Read", "status": "in_progress"}
+            ]}),
+        );
+        assert_eq!(m.step_started("msg_1"), Some(t1));
+
+        // Starting another call of the same kind ("file" -> "file") resets the timer.
+        m.take(&json!({"t": "core.data", "what": "tools", "items": [
+            {"call": "tc_1", "run": "run_1", "block": 0, "title": "Read a.rs", "doing": "Reading a.rs", "icon": "file", "status": "done"},
+            {"call": "tc_2", "run": "run_1", "block": 2, "title": "Read b.rs", "doing": "Reading b.rs", "icon": "file"}
+        ]}));
+        let t2 = m.step_started("msg_1").unwrap();
+        assert!(t2 > t1);
+
+        // Finishing the call leaves the agent thinking, which starts a new step.
+        m.take(&json!({"t": "core.data", "what": "tools", "items": [
+            {"call": "tc_1", "run": "run_1", "block": 0, "title": "Read a.rs", "doing": "Reading a.rs", "icon": "file", "status": "done"},
+            {"call": "tc_2", "run": "run_1", "block": 2, "title": "Read b.rs", "doing": "Reading b.rs", "icon": "file", "status": "done"}
+        ]}));
+        let t3 = m.step_started("msg_1").unwrap();
+        assert!(t3 >= t2);
+
+        // Streaming into a new text block starts a step, and later deltas keep it.
+        m.take(&json!({"t": "delta", "run": "run_1", "message": "msg_1", "block": 3, "kind": "text", "pos": 0, "text": "Looking"}));
+        let t4 = m.step_started("msg_1").unwrap();
+        m.take(&json!({"t": "delta", "run": "run_1", "message": "msg_1", "block": 3, "kind": "text", "pos": 7, "text": " closely"}));
+        assert_eq!(m.step_started("msg_1"), Some(t4));
+
+        // Ending the turn drops its entry so nothing leaks.
+        m.take(&json!({"t": "event", "kind": "run.finished", "run": "run_1", "status": "done"}));
+        assert!(m.step_started("msg_1").is_none());
+    }
+
+    #[test]
     fn a_form_waits_while_its_reply_is_written() {
         let mut m = in_chat();
         m.runs = vec![Run {
@@ -17401,6 +17634,32 @@ mod tests {
     }
 
     #[test]
+    fn a_running_turns_plan_sits_just_over_its_working_line() {
+        // A plan made early, then a card: while the turn runs, the card stays where it
+        // came and the plan moves down to sit on the line of the step it's on.
+        let m = turn(
+            &[
+                "plan:doing Read the notes",
+                "tool:tc_1",
+                "card",
+                "tool:tc_2",
+            ],
+            true,
+            "",
+        );
+        let shown = parts(&m, &tools(), EVERYTHING);
+        assert_eq!(shown[..2], [Part::Block(2), Part::Block(0)]);
+        assert!(matches!(&shown[2], Part::Fold { working: true, .. }));
+        // Once it's done, the plan is back where it came, before its steps.
+        let done = turn(
+            &["plan:done Read the notes", "tool:tc_1", "card", "tool:tc_2"],
+            false,
+            "done",
+        );
+        assert_eq!(parts(&done, &tools(), EVERYTHING)[0], Part::Block(0));
+    }
+
+    #[test]
     fn a_pin_starts_with_what_was_said() {
         let m = turn(
             &[
@@ -17643,10 +17902,6 @@ mod tests {
                 true,
                 vec![Part::Bubbles(vec![0]), Part::Tools(vec![1])]
             )]
-        );
-        assert_eq!(
-            step_count(&[Part::Bubbles(vec![0]), Part::Tools(vec![1, 2])]),
-            3
         );
         // Words the call's step was made of are the step, not one more.
         let said = Tools::new(vec![Tool {

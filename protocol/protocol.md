@@ -511,7 +511,7 @@ Catch-up is over. Everything after this is live.
 { "t": "synced", "seq": 1046, "runs": [ { "run": "run_77", "conversation": "c_9", "agent": "a_2", "message": "msg_311", "answering": "msg_310" } ], "groups": [ { "id": "g_1", "name": "Work", "collapsed": false, "at": 1700000000000 } ] }
 ```
 
-`runs` is every one of the person's runs still going, as `run.started` gave each (without `revision`), with `routine` for a routine's quiet run, which the apps don't show as working. The app's cache makes its runs exactly these, so a run whose `run.started` or `run.finished` it never kept (the event was pruned, came before a snapshot's, or the cache couldn't write it) shows as it is: an agent shows it's working for as long as its turn goes, and stops once it's over.
+`runs` is every one of the person's runs still going, as `run.started` gave each (without `revision`), with `routine` for a routine's quiet run, which the apps don't show as working, and `step_ms`, how many milliseconds the turn has been on its current step, so an app that joins mid-turn starts its step timer from the real elapsed time. The app's cache makes its runs exactly these, so a run whose `run.started` or `run.finished` it never kept (the event was pruned, came before a snapshot's, or the cache couldn't write it) shows as it is: an agent shows it's working for as long as its turn goes, and stops once it's over.
 
 `groups` is every one of the person's sidebar folders, in the order they were made, as `group.list` gives them ([docs/chat.md](../docs/chat.md#the-sidebar)). The cache makes its folders exactly these, so one that came while an older app was in use is there too. An instance from before folders leaves it out.
 
@@ -1252,10 +1252,11 @@ In a person's message, a bare address is a link they pasted as a piece, which th
 - `parent`: for a subagent's words, the subagent call they sit inside, as the block's `parent`.
 - `pos`: how many UTF-8 bytes of that block's text came before this piece. The app adds the piece when `pos` equals what it has, skips it when `pos + len(text)` is no more than what it has (it's already there), and treats a gap as a lost connection (it reconnects).
 - A tool call doesn't stream. It comes as `tool.started` and `tool.finished` events, and its block points at it.
+- The agent's plan comes whole each time it changes, as a `plan` frame, `{"t": "plan", "run", "message", "block", "entries"}`, with `entries` as the `plan` block has them (`content` and `status`, `pending`, `in_progress` or `completed`). A reply has one plan block, changed in place, so every `plan` frame of a run has the same `block`. The apps draw it over the line of the step the turn is on ([docs/design.md](../docs/design.md#the-plan-on-top)).
 
 **When the reply is finished**, `message.created` carries the whole message, and it replaces whatever the deltas built. Then `run.finished` follows. An app that missed every delta still ends up with the right message.
 
-**Joining in the middle of a reply.** After catch-up, before `synced`, the instance sends each run still going as deltas from `pos` 0, one per block, with everything so far. Then the rest comes live.
+**Joining in the middle of a reply.** After catch-up, before `synced`, the instance sends each run still going as deltas from `pos` 0, one per block, with everything so far, and its cards, views and plan as their own frames. Then the rest comes live.
 
 ## Events
 
