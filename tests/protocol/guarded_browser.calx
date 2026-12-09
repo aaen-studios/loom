@@ -105,7 +105,7 @@ fn run() ! Error {
     let data = try fs.absolute(try fs.temp_dir())
     let profile = "{data}/browsers/u_1/a_1"
     let back = Receiver<browser.Back>()
-    let (to, thread) = browser.start(1, String("u_1/a_1"), data.copy(), profile, true, door.port, String(), (browser.PAGE_WIDTH, browser.PAGE_HEIGHT), none, browser.BackTo { to: back.sender(), waker: try net.waker() })
+    let (to, _, thread) = browser.start(1, String("u_1/a_1"), data.copy(), profile, true, door.port, String(), (browser.PAGE_WIDTH, browser.PAGE_HEIGHT), none, browser.BackTo { to: back.sender(), waker: try net.waker() })
     var r = Rig { net: net, back: back, to: to, reached: 0, next: 0 }
 
     // An address on its list is refused by the browser itself, before its door is asked.
