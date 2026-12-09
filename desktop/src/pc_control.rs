@@ -445,10 +445,23 @@ mod tests {
         let windows = answer("control.windows", &json!({}), &mut input).unwrap();
         println!("windows: {windows}");
         let screen = &windows["screen"];
-        let (w, h) = (screen["width"].as_i64().unwrap(), screen["height"].as_i64().unwrap());
-        let r#where = answer("control.where", &json!({"points": [{"x": w / 2, "y": h / 2}], "focus": true}), &mut input).unwrap();
+        let (w, h) = (
+            screen["width"].as_i64().unwrap(),
+            screen["height"].as_i64().unwrap(),
+        );
+        let r#where = answer(
+            "control.where",
+            &json!({"points": [{"x": w / 2, "y": h / 2}], "focus": true}),
+            &mut input,
+        )
+        .unwrap();
         println!("where: {where}", where = r#where);
-        let looked = answer("control.act", &json!({"events": [], "wait": 0, "look": {"width": 640, "height": 360}}), &mut input).unwrap();
+        let looked = answer(
+            "control.act",
+            &json!({"events": [], "wait": 0, "look": {"width": 640, "height": 360}}),
+            &mut input,
+        )
+        .unwrap();
         assert!(looked["image"].as_str().is_some_and(|i| i.len() > 1000));
         println!("focus after: {}", looked["focus"]);
     }
