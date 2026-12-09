@@ -27,7 +27,7 @@ import std.bytes
 import std.env
 import std.fs
 import std.http.{Header, get}
-import std.http.websocket.{Message, WebSocket, connect}
+import std.http.websocket.{Message, WebSocket, connect, open}
 import std.image.jpeg
 import std.json.{Json, parse}
 import std.net.{Waker as LoopWaker}
@@ -49,7 +49,10 @@ pub const IDLE_MINUTES: i64 = 5
 
 // How long one DevTools call may take, and how long a page may take to load.
 const CALL_MS: i64 = 30000
+const PREVIEW_MS: i64 = 60000
 const LOAD_MS: i64 = 15000
+const CONNECT_MS: i64 = 10000
+const POLL_MS: i64 = 200
 // How long a picture of a whole page waits for it to be ready, at most: a little past
 // the most design/page.js waits itself.
 const READY_MS: i64 = 3000
@@ -159,6 +162,12 @@ struct Worker {
     width: i64    // the page's size, in its own pixels
     height: i64
     inbox: Receiver<In>
+    cancel: Receiver<String>
+    cancelled: List<String>
+    stopping: bool
+    current_call: String
+    op_deadline: i64
+    timed_out: bool
     back: BackTo
     child: Child?
     page: WebSocket?
@@ -194,14 +203,38 @@ impl Task for Worker {
             let wait: u64 = if w.casting { 10000000 } else { 1000000000 }
             match unsafe { w.inbox.wait_for(wait) } {
                 some(In.Do(op)) => {
+                    w.take_cancels()
+                    if w.stopping {
+                        w.close_now(true)
+                        w.back.send(Back.Done(w.key.copy(), op.call.copy(), error(String("The browser closed."))))
+                        if let t = w.before.take() { t.join() }
+                        w.back.send(Back.Stopped(w.n))
+                        return
+                    }
+                    if w.cancelled.contains(op.call.copy()) {
+                        w.clear_cancelled(op.call.copy())
+                        w.back.send(Back.Done(w.key.copy(), op.call.copy(), error(String("Stopped before the browser finished."))))
+                        continue
+                    }
+                    w.current_call = op.call.copy()
+                    w.timed_out = false
+                    w.op_deadline = 0
+                    var failed = false
                     let result = match w.op(op.name.copy(), op.args.copy()) {
                         ok(r) => r,
                         err(e) => {
-                            // A browser that's gone is started again on the next call.
-                            if not w.alive() { w.close() }
+                            failed = true
+                            // A browser that's gone, timed out or was cancelled mid-call is
+                            // closed so a wedged page or process doesn't stick around.
+                            let aborted = w.aborted() != none
+                            let force = w.timed_out or aborted
+                            if not w.alive() or force { w.close_now(force) }
                             error("{e}")
                         },
                     }
+                    w.current_call = String()
+                    w.op_deadline = 0
+                    w.clear_cancelled(op.call.copy())
                     // The page's host and address as the call left it, for the person's
                     // rules on sites and to open it again after a close, and whether it
                     // wants a password or a code, for what the agent's told of secrets;
@@ -209,7 +242,8 @@ impl Task for Worker {
                     // preview's page isn't the agent's, so it says no site.
                     var head = Obj.new()
                     var url = String()
-                    if op.name != "preview" and w.page != none {
+                    if not failed and op.name != "preview" and w.page != none {
+                        w.op_deadline = now() + 5000
                         var site = String()
                         if let ok(u) = w.url() {
                             site = host_of(u.copy())
@@ -217,12 +251,21 @@ impl Task for Worker {
                             url = w.was_on.copy()
                         }
                         let field = op.name != "screenshot" and w.wants_secret()
+                        w.op_deadline = 0
+                        w.timed_out = false
                         head = head.s("loom_site", site).b("loom_field", field)
                     }
                     // And the browser the instance fetched for itself to start it, once, for the activity log.
                     let fetched = w.fetched.copy()
                     w.fetched = String()
                     w.back.send(Back.Done(w.key.copy(), op.call.copy(), merge(result, head.s("loom_url", url).s("loom_fetched", fetched).done())))
+                    w.take_cancels()
+                    if w.stopping {
+                        w.close_now(true)
+                        if let t = w.before.take() { t.join() }
+                        w.back.send(Back.Stopped(w.n))
+                        return
+                    }
                 },
                 some(In.Record(on)) => w.record(on),
                 some(In.Wake) => {
@@ -265,7 +308,16 @@ impl Task for Worker {
                     w.back.send(Back.Stopped(w.n))
                     return
                 },
-                none => w.drain(),
+                none => {
+                    w.take_cancels()
+                    if w.stopping {
+                        w.close()
+                        if let t = w.before.take() { t.join() }
+                        w.back.send(Back.Stopped(w.n))
+                        return
+                    }
+                    w.drain()
+                },
             }
         }
     }
@@ -279,12 +331,14 @@ impl Task for Worker {
 // `page` is the page's size, in its own pixels.
 // `before` is the thread of the agent's browser before, while it's still closing, which the
 // browser waits for before it first starts, since that one holds the profile until it ends.
-pub fn start(n: u64, key: String, data: String, profile: String, guarded: bool, proxy: u16, reopen: String, page: (i64, i64), before: own Thread?, back: BackTo) -> (Sender<In>, Thread) {
+pub fn start(n: u64, key: String, data: String, profile: String, guarded: bool, proxy: u16, reopen: String, page: (i64, i64), before: own Thread?, back: BackTo) -> (Sender<In>, Sender<String>, Thread) {
     let (width, height) = page
     let inbox = Receiver<In>()
     let to = inbox.sender()
-    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, width: width, height: height, inbox: inbox, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), woke: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
-    return (to, t)
+    let cancel_box = Receiver<String>()
+    let cancel = cancel_box.sender()
+    let t = unsafe { Thread.spawn(Worker { n: n, key: key.copy(), data: data.copy(), profile: profile.copy(), guarded: guarded, proxy: proxy, width: width, height: height, inbox: inbox, cancel: cancel_box, cancelled: List<String>(), stopping: false, current_call: String(), op_deadline: 0, timed_out: false, back: back.copy(), child: none, page: none, port: String(), next_id: 0, refs: Map<String, i64>(), hidden: List<(String, String)>(), watch: unwatched(), casting: false, cast_width: 0, cast_height: 0, fresh: false, recording: false, steps: List<Json>(), last_url: String(), was_on: String(), reopen: reopen.copy(), told_fonts: false, fetched: String(), woke: String(), ack: 0, ack_at: 0, navigating: false, loaded: false, before: before }) }
+    return (to, cancel, t)
 }
 
 // The browser to run: LOOM_BROWSER, or the first Chrome, Edge or Chromium found
@@ -568,27 +622,62 @@ impl Worker {
         return false
     }
 
+    fn take_cancels(w: mut Worker) {
+        while let c = w.cancel.next() {
+            if c == "*" {
+                w.stopping = true
+            } else if not w.cancelled.contains(c.copy()) {
+                w.cancelled.push(c)
+            }
+        }
+    }
+
+    fn aborted(w: mut Worker) -> String? {
+        w.take_cancels()
+        if w.stopping { return some(String("The browser closed.")) }
+        if w.current_call.len() > 0 and w.cancelled.contains(w.current_call.copy()) { return some(String("Stopped before the browser finished.")) }
+        return none
+    }
+
+    fn clear_cancelled(w: mut Worker, call: String) {
+        if let k = w.cancelled.position(|x| x == call) { _ = w.cancelled.remove(k) }
+    }
+
     // Stops the browser and what it started. It's asked to close first, so it
     // writes its profile, the logins the person made in it among it, and then
     // it and every process it started are ended, whether it has or not.
     fn close(w: mut Worker) {
+        w.close_now(false)
+    }
+
+    fn close_now(w: mut Worker, force: bool) {
         let was = w.child != none
-        if let p = w.page.take() {
+        if force {
             if let c = w.child {
-                if c.try_wait() == none {
-                    w.next_id += 1
-                    if let ok = p.send_text("{Obj.new().i("id", w.next_id).s("method", String("Browser.close")).j("params", Obj.new().done()).done()}") { _ = c.wait_timeout(CLOSE_MS) }
-                }
+                c.kill_tree()
+                _ = c.wait_timeout(2000)
+                let port_file = "{w.profile}/DevToolsActivePort"
+                if fs.exists(port_file.copy()) { if let err(_) = fs.remove_file(port_file) {} }
             }
-            p.close()
-        }
-        if let c = w.child {
-            c.kill_tree()
-            _ = c.wait_timeout(5000)
-            // Chrome leaves its port file behind; one found at the next start
-            // costs a connect that times out.
-            let port_file = "{w.profile}/DevToolsActivePort"
-            if fs.exists(port_file.copy()) { if let err(_) = fs.remove_file(port_file) {} }
+            if let p = w.page.take() { p.close() }
+        } else {
+            if let p = w.page.take() {
+                if let c = w.child {
+                    if c.try_wait() == none {
+                        w.next_id += 1
+                        if let ok = p.send_text("{Obj.new().i("id", w.next_id).s("method", String("Browser.close")).j("params", Obj.new().done()).done()}") { _ = c.wait_timeout(CLOSE_MS) }
+                    }
+                }
+                p.close()
+            }
+            if let c = w.child {
+                c.kill_tree()
+                _ = c.wait_timeout(5000)
+                // Chrome leaves its port file behind; one found at the next start
+                // costs a connect that times out.
+                let port_file = "{w.profile}/DevToolsActivePort"
+                if fs.exists(port_file.copy()) { if let err(_) = fs.remove_file(port_file) {} }
+            }
         }
         w.child = none
         w.refs.clear()
@@ -899,19 +988,27 @@ impl Worker {
         try fs.make_dir_all(w.profile.copy())
         // The agent's browser before this one may still be closing on the profile.
         if let t = w.before.take() { t.join() }
+        if let why = w.aborted() { fail "{why}" }
         let port = match w.launch(exe.copy(), true) {
             ok(p) => p,
             err(e) => {
                 // Linux may not let the browser make its sandbox, as Ubuntu's AppArmor
                 // doesn't for a Chrome it has no profile for, and a container doesn't.
                 // Then it runs without one, and says so.
-                if env.os() != "linux" or not "{e}".contains("sandbox") { fail "{e}" }
+                if w.aborted() != none or env.os() != "linux" or not "{e}".contains("sandbox") { fail "{e}" }
                 eprintln("loom: the browser can't make its sandbox here, so it runs without one: {e}")
                 try w.launch(exe, false)
             },
         }
         w.port = port.copy()
         var asked = get("http://127.0.0.1:{port}/json/list", List<Header>(), 10000, 4000000)
+        while not asked.done() {
+            if let why = w.aborted() {
+                w.close_now(true)
+                fail "{why}"
+            }
+            unsafe { sleep(50000000) }
+        }
         let got = try asked.wait()
         let targets = try parse(String.from_utf8(got.body) ?? String())
         var address = String()
@@ -924,7 +1021,7 @@ impl Worker {
             w.close()
             fail "The browser started without a page."
         }
-        w.page = some(try connect(address))
+        w.page = some(try w.open_ws(address))
         w.next_id = 0
         // Headless Chrome says so in its user agent, and some sites turn it away.
         let version = try w.call("Browser.getVersion", Obj.new().done())
@@ -989,6 +1086,31 @@ impl Worker {
         return try p.receive(ms)
     }
 
+    fn open_ws(w: mut Worker, address: String) -> WebSocket ! Error {
+        let ws = open(address, List<Header>(), u32.wrap(CONNECT_MS))
+        let until = now() + CONNECT_MS
+        loop {
+            if let why = w.aborted() {
+                ws.close()
+                fail "{why}"
+            }
+            if ws.is_open() { return ws }
+            match ws.receive(0) {
+                ok(_) => {},
+                err(e) => {
+                    ws.close()
+                    fail "{e}"
+                },
+            }
+            if now() >= until {
+                ws.close()
+                w.timed_out = true
+                fail "The browser didn't answer in time."
+            }
+            unsafe { sleep(50000000) }
+        }
+    }
+
     // Starts the browser and gives the port it listens on, or fails with why it
     // didn't start, in its own words.
     fn launch(w: mut Worker, exe: String, sandbox: bool) -> String ! Error {
@@ -1029,10 +1151,18 @@ impl Worker {
         var said = List<String>()
         let until = now() + LAUNCH_MS
         loop {
-            while let line = child.read_line(0) {
+            var read_count = 0
+            while read_count < 200 {
+                let line = child.read_line(0) else break
+                read_count += 1
                 said.push(line)
                 // The first lines say why, as "No usable sandbox!"; a crash's stack comes after.
                 if said.len() > 8 { _ = said.pop() }
+            }
+            if let why = w.aborted() {
+                child.kill_tree()
+                _ = child.wait_timeout(2000)
+                fail "{why}"
             }
             if let ok(some(t)) = fs.read_text(port_file.copy()) {
                 let lines = t.lines()
@@ -1056,13 +1186,25 @@ impl Worker {
     // One DevTools call, and its result. The page's events that come
     // meanwhile are taken as they come.
     fn call(w: mut Worker, method: str, params: Json) -> Json ! Error {
+        return try w.call_by(method, params, 0)
+    }
+
+    fn call_by(w: mut Worker, method: str, params: Json, limit_until: i64) -> Json ! Error {
+        if let why = w.aborted() { fail "{why}" }
         let id = try w.send(method, params)
-        let until = now() + CALL_MS
+        var until = now() + CALL_MS
+        if limit_until > 0 and limit_until < until { until = limit_until }
+        if w.op_deadline > 0 and w.op_deadline < until { until = w.op_deadline }
         loop {
+            if let why = w.aborted() { fail "{why}" }
             w.ack_frame()
             let left = until - now()
-            if left <= 0 { fail "The browser didn't answer {method} in time." }
-            let m = try w.receive(u32.wrap(left)) else continue
+            if left <= 0 {
+                if limit_until == 0 or (w.op_deadline > 0 and now() >= w.op_deadline) { w.timed_out = true }
+                fail "The browser didn't answer {method} in time."
+            }
+            let slice = if left > POLL_MS { POLL_MS } else { left }
+            let m = try w.receive(u32.wrap(slice)) else continue
             let Message.Text(t) = m else continue
             let reply = try parse(t)
             if reply.get(String("method")) != none {
@@ -1085,17 +1227,21 @@ impl Worker {
     fn settle(w: mut Worker) {
         let started = now()
         while not w.navigating and now() - started < NAVIGATION_LOOK_MS {
+            if w.aborted() != none { break }
+            if w.op_deadline > 0 and now() >= w.op_deadline { break }
             w.pump(started + NAVIGATION_LOOK_MS - now())
         }
-        if w.navigating {
-            let until = now() + LOAD_MS
+        if w.navigating and w.aborted() == none {
+            var until = now() + LOAD_MS
+            if w.op_deadline > 0 and w.op_deadline < until { until = w.op_deadline }
             var asked: i64 = 0
             while now() < until and not w.loaded {
+                if w.aborted() != none { break }
                 w.pump(100)
-                if w.loaded { break }
+                if w.loaded or w.aborted() != none { break }
                 if now() - started < 300 or now() - asked < 100 { continue }
                 asked = now()
-                match w.call("Runtime.evaluate", Obj.new().s("expression", String("document.readyState")).b("returnByValue", true).done()) {
+                match w.call_by("Runtime.evaluate", Obj.new().s("expression", String("document.readyState")).b("returnByValue", true).done(), until) {
                     ok(r) => if str_at(at(r, "result"), "value") == some(String("complete")) { break },
                     err(_) => {},
                 }
@@ -1248,13 +1394,16 @@ impl Worker {
             let woke = try w.wake(name.copy())
             note = if note.len() > 0 and woke.len() > 0 { "{note}\n{woke}" } else if woke.len() > 0 { woke } else { note }
         }
+        w.op_deadline = now() + (if name == "preview" { PREVIEW_MS } else { CALL_MS })
         let result = match w.act(name, args) {
             ok(r) => r,
             err(e) => {
+                w.op_deadline = 0
                 if note.len() == 0 { fail "{e}" }
                 error("{note}\n\n{e}")
             },
         }
+        w.op_deadline = 0
         return noted(result, note)
     }
 
@@ -1414,7 +1563,10 @@ impl Worker {
             let shape = Shape { full_page: bool_at(args.copy(), "full_page") ?? false, fit: bool_at(args.copy(), "loom_fit") ?? false, lint: bool_at(args.copy(), "loom_lint") ?? false, export: str_at(args.copy(), "loom_export") ?? String(), node: str_at(args, "loom_node") ?? String() }
             let drawn = match w.preview(target.copy(), html, width, height, shape, scheme, scale) {
                 ok(r) => r,
-                err(e) => error("{e}"),
+                err(e) => {
+                    if w.timed_out or w.aborted() != none { fail "{e}" }
+                    error("{e}")
+                },
             }
             if let err(e) = w.call("Target.closeTarget", Obj.new().s("targetId", target).done()) { eprintln("loom: the browser: {e}") }
             // The agent's page in front again, so it draws, and sends frames to whoever watches.
@@ -1424,25 +1576,30 @@ impl Worker {
         return error("The browser has no {name}.")
     }
 
-    fn preview(w: Worker, target: String, html: String, width: i64, height: i64, shape: Shape, scheme: String, scale: i64) -> Json ! Error {
+    fn preview(w: mut Worker, target: String, html: String, width: i64, height: i64, shape: Shape, scheme: String, scale: i64) -> Json ! Error {
         let full_page = shape.full_page
         let fit = shape.fit
         let lint = shape.lint
-        var t = Tab { sock: try connect("ws://127.0.0.1:{w.port}/devtools/page/{target}"), next_id: 0, said: List<String>() }
-        for domain in ["Page", "Runtime", "Log"] { _ = try t.call("{domain}.enable", Obj.new().done()) }
+        let tab_url = "ws://127.0.0.1:{w.port}/devtools/page/{target}"
+        var t = Tab { sock: try w.open_ws(tab_url), next_id: 0, said: List<String>() }
+        for domain in ["Page", "Runtime", "Log"] { _ = try t.call(mut w, "{domain}.enable", Obj.new().done()) }
         if w.guarded {
-            for (method, params) in guarding() { _ = try t.call(String(method), params) }
+            for (method, params) in guarding() { _ = try t.call(mut w, String(method), params) }
         }
-        _ = try t.call(String("Emulation.setDeviceMetricsOverride"), Obj.new().i("width", width).i("height", height).i("deviceScaleFactor", scale).b("mobile", false).done())
-        _ = try t.call(String("Emulation.setEmulatedMedia"), Obj.new().j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
-        let tree = try t.call(String("Page.getFrameTree"), Obj.new().done())
+        _ = try t.call(mut w, String("Emulation.setDeviceMetricsOverride"), Obj.new().i("width", width).i("height", height).i("deviceScaleFactor", scale).b("mobile", false).done())
+        _ = try t.call(mut w, String("Emulation.setEmulatedMedia"), Obj.new().j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
+        let tree = try t.call(mut w, String("Page.getFrameTree"), Obj.new().done())
         let frame = str_at(at(at(tree, "frameTree"), "frame"), "id") ?? String()
         // A tab in the background draws no frames, or only now and then, and runs its
         // timers late: a picture waits for a frame, seconds or past CALL_MS, and a page
         // that fills in just after it loads does so only then. In front, both are at once.
-        _ = try t.call(String("Page.bringToFront"), Obj.new().done())
-        _ = try t.call(String("Page.setDocumentContent"), Obj.new().s("frameId", frame).s("html", html).done())
-        t.settle()
+        _ = try t.call(mut w, String("Page.bringToFront"), Obj.new().done())
+        _ = try t.call(mut w, String("Page.setDocumentContent"), Obj.new().s("frameId", frame).s("html", html).done())
+        t.settle(mut w)
+        if let why = w.aborted() {
+            t.sock.close()
+            fail "{why}"
+        }
         var shot_args = Obj.new().s("format", String("jpeg")).i("quality", 80)
         var size = "{width} × {height}, in the {scheme}"
         var tall_css = height
@@ -1454,19 +1611,20 @@ impl Worker {
             // page's (LOO-482).
             let until = now() + READY_MS
             while now() < until {
-                match t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("window.__loom_ready ? window.__loom_ready() : true")).b("returnByValue", true).done()) {
+                if w.aborted() != none { break }
+                match t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String("window.__loom_ready ? window.__loom_ready() : true")).b("returnByValue", true).done()) {
                     ok(r) => if at(at(r, "result"), "value") != Json.Bool(false) { break },
                     err(_) => break,
                 }
                 unsafe { sleep(50000000) }
             }
-            let metrics = try t.call(String("Page.getLayoutMetrics"), Obj.new().done())
+            let metrics = try t.call(mut w, String("Page.getLayoutMetrics"), Obj.new().done())
             var tall = (at(at(metrics, "cssContentSize"), "height").as_f64() ?? f64.nearest(height)).max(f64.nearest(height))
             // A page with loom's theme says how big it is (design/page.js): as tall as all
             // of it, as the apps draw it, and as wide as what's drawn in it, which is less
             // for a small chart or a card. It's laid out at all of `width` either way, as
             // the apps lay it out, and a picture html_render keeps (loom_fit) is cut to it.
-            let said = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("window.__loom_size ? window.__loom_size() : null")).b("returnByValue", true).done())
+            let said = try t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String("window.__loom_size ? window.__loom_size() : null")).b("returnByValue", true).done())
             if let Json.Array(s) = at(at(said, "result"), "value") {
                 if s.len() == 3 {
                     let h = s[0].as_f64() ?? 0.0
@@ -1484,7 +1642,7 @@ impl Worker {
         // what overflows, what's hard to read, what's crowded (server/views.calx).
         var linted = String()
         if lint {
-            let found = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("JSON.stringify(window.weft && window.weft.lint ? window.weft.lint(document.getElementById('weft')) : null)")).b("returnByValue", true).done())
+            let found = try t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String("JSON.stringify(window.weft && window.weft.lint ? window.weft.lint(document.getElementById('weft')) : null)")).b("returnByValue", true).done())
             let list = match parse(str_at(at(found, "result"), "value") ?? String()) {
                 ok(j) => j,
                 err(_) => Json.Null,
@@ -1493,11 +1651,11 @@ impl Worker {
         }
         // An export of the view, or of a node of it (server/exports.calx).
         if shape.export.len() > 0 {
-            let made = try export_of(mut t, shape.export.copy(), shape.node.copy(), scheme.copy(), width, wide_css, tall_css, scale)
+            let made = try export_of(mut t, mut w, shape.export.copy(), shape.node.copy(), scheme.copy(), width, wide_css, tall_css, scale)
             t.sock.close()
             return made
         }
-        let shot = try t.call(String("Page.captureScreenshot"), shot_args.done())
+        let shot = try t.call(mut w, String("Page.captureScreenshot"), shot_args.done())
         t.sock.close()
         let image = Obj.new().s("type", String("image")).s("data", str_at(shot, "data") ?? String()).s("mimeType", String("image/jpeg")).done()
         var said = if t.said.len() == 0 { String("Its console said nothing.") } else { "Its console said:\n{t.said.join("\n")}" }
@@ -1561,10 +1719,10 @@ const HTML_EXPORT: str = #"
 // How long an export waits for what it measures to be drawn and hold still.
 const EXPORT_SETTLE_MS: i64 = 2000
 
-fn export_of(t: mut Tab, format: String, node: String, scheme: String, laid: i64, wide: i64, tall: i64, scale: i64) -> Json ! Error {
+fn export_of(t: mut Tab, w: mut Worker, format: String, node: String, scheme: String, laid: i64, wide: i64, tall: i64, scale: i64) -> Json ! Error {
     var x = 0.0
     var y = 0.0
-    var w = f64.nearest(wide)
+    var wide_f = f64.nearest(wide)
     var h = f64.nearest(tall)
     // A node is named by the tree's id for it (n12), which goes in a selector as it is.
     // The whole view is its tree's root, cut to what it draws: a card that fits its
@@ -1579,7 +1737,7 @@ fn export_of(t: mut Tab, format: String, node: String, scheme: String, laid: i64
     var found = Json.Null
     let until = now() + EXPORT_SETTLE_MS
     loop {
-        let got = at(at(try t.call(String("Runtime.evaluate"), Obj.new().s("expression", expr.copy()).b("returnByValue", true).done()), "result"), "value")
+        let got = at(at(try t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", expr.copy()).b("returnByValue", true).done()), "result"), "value")
         let held = got != Json.Null and got == found
         found = got
         if held or now() >= until { break }
@@ -1589,7 +1747,7 @@ fn export_of(t: mut Tab, format: String, node: String, scheme: String, laid: i64
         if rect.len() == 4 and (rect[2].as_f64() ?? 0.0) >= 1.0 and (rect[3].as_f64() ?? 0.0) >= 1.0 {
             x = rect[0].as_f64() ?? 0.0
             y = rect[1].as_f64() ?? 0.0
-            w = rect[2].as_f64() ?? 0.0
+            wide_f = rect[2].as_f64() ?? 0.0
             h = rect[3].as_f64() ?? 0.0
         } else if node.len() > 0 {
             return error("The node {node} draws nothing to export.")
@@ -1598,26 +1756,26 @@ fn export_of(t: mut Tab, format: String, node: String, scheme: String, laid: i64
         return error("There's no node {node} in what the view draws.")
     }
     if format == "png" {
-        let px = w.max(h) * f64.nearest(scale)
+        let px = wide_f.max(h) * f64.nearest(scale)
         let shrink = if px > EXPORT_SIDE_MOST { EXPORT_SIDE_MOST / px } else { 1.0 }
-        let clip = Obj.new().j("x", Json.Float(x)).j("y", Json.Float(y)).j("width", Json.Float(w)).j("height", Json.Float(h)).j("scale", Json.Float(shrink)).done()
-        let shot = try t.call(String("Page.captureScreenshot"), Obj.new().s("format", String("png")).b("captureBeyondViewport", true).j("clip", clip).done())
-        return exported(str_at(shot, "data") ?? String(), "image/png", i64.round(w * f64.nearest(scale) * shrink), i64.round(h * f64.nearest(scale) * shrink))
+        let clip = Obj.new().j("x", Json.Float(x)).j("y", Json.Float(y)).j("width", Json.Float(wide_f)).j("height", Json.Float(h)).j("scale", Json.Float(shrink)).done()
+        let shot = try t.call(mut w, String("Page.captureScreenshot"), Obj.new().s("format", String("png")).b("captureBeyondViewport", true).j("clip", clip).done())
+        return exported(str_at(shot, "data") ?? String(), "image/png", i64.round(wide_f * f64.nearest(scale) * shrink), i64.round(h * f64.nearest(scale) * shrink))
     }
     if format == "pdf" {
         // Laid out as on screen, at the width it was, whatever the paper's, with
         // the node at the paper's corner.
         let pin = "(() => \{ document.getElementById('weft').style.width = '{laid}px'; document.body.style.transformOrigin = '0 0'; document.body.style.transform = 'translate({0.0 - x}px, {0.0 - y}px)'; return true; \})()"
-        _ = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", pin).b("returnByValue", true).done())
-        _ = try t.call(String("Emulation.setEmulatedMedia"), Obj.new().s("media", String("screen")).j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
-        let paper = Obj.new().b("printBackground", true).j("paperWidth", Json.Float(w / 96.0)).j("paperHeight", Json.Float(h / 96.0)).j("marginTop", Json.Float(0.0)).j("marginBottom", Json.Float(0.0)).j("marginLeft", Json.Float(0.0)).j("marginRight", Json.Float(0.0)).s("pageRanges", String("1")).b("preferCSSPageSize", false).done()
-        let pdf = try t.call(String("Page.printToPDF"), paper)
-        return exported(str_at(pdf, "data") ?? String(), "application/pdf", i64.round(w), i64.round(h))
+        _ = try t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", pin).b("returnByValue", true).done())
+        _ = try t.call(mut w, String("Emulation.setEmulatedMedia"), Obj.new().s("media", String("screen")).j("features", Json.Array([Obj.new().s("name", String("prefers-color-scheme")).s("value", scheme.copy()).done()])).done())
+        let paper = Obj.new().b("printBackground", true).j("paperWidth", Json.Float(wide_f / 96.0)).j("paperHeight", Json.Float(h / 96.0)).j("marginTop", Json.Float(0.0)).j("marginBottom", Json.Float(0.0)).j("marginLeft", Json.Float(0.0)).j("marginRight", Json.Float(0.0)).s("pageRanges", String("1")).b("preferCSSPageSize", false).done()
+        let pdf = try t.call(mut w, String("Page.printToPDF"), paper)
+        return exported(str_at(pdf, "data") ?? String(), "application/pdf", i64.round(wide_f), i64.round(h))
     }
-    let read = try t.call(String("Runtime.evaluate"), Obj.new().s("expression", String(HTML_EXPORT).replace("SCHEME", scheme)).b("returnByValue", true).done())
+    let read = try t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String(HTML_EXPORT).replace("SCHEME", scheme)).b("returnByValue", true).done())
     let page = str_at(at(read, "result"), "value") ?? String()
     if page.len() == 0 { return error(String("The view's page couldn't be read.")) }
-    return exported(bytes.base64(page.to_bytes()), "text/html", i64.round(w), i64.round(h))
+    return exported(bytes.base64(page.to_bytes()), "text/html", i64.round(wide_f), i64.round(h))
 }
 
 fn exported(data: String, mime: str, width: i64, height: i64) -> Json {
@@ -1641,15 +1799,27 @@ struct Tab {
 }
 
 impl Tab {
-    fn call(t: mut Tab, method: String, params: Json) -> Json ! Error {
+    fn call(t: mut Tab, w: mut Worker, method: String, params: Json) -> Json ! Error {
+        return try t.call_by(mut w, method, params, 0)
+    }
+
+    fn call_by(t: mut Tab, w: mut Worker, method: String, params: Json, limit_until: i64) -> Json ! Error {
+        if let why = w.aborted() { fail "{why}" }
         t.next_id += 1
         let id = t.next_id
         try t.sock.send_text("{Obj.new().i("id", id).s("method", method.copy()).j("params", params).done()}")
-        let until = now() + CALL_MS
+        var until = now() + CALL_MS
+        if limit_until > 0 and limit_until < until { until = limit_until }
+        if w.op_deadline > 0 and w.op_deadline < until { until = w.op_deadline }
         loop {
+            if let why = w.aborted() { fail "{why}" }
             let left = until - now()
-            if left <= 0 { fail "The browser didn't answer {method} in time." }
-            let m = try t.sock.receive(u32.wrap(left)) else continue
+            if left <= 0 {
+                if limit_until == 0 or (w.op_deadline > 0 and now() >= w.op_deadline) { w.timed_out = true }
+                fail "The browser didn't answer {method} in time."
+            }
+            let slice = if left > POLL_MS { POLL_MS } else { left }
+            let m = try t.sock.receive(u32.wrap(slice)) else continue
             let Message.Text(said) = m else continue
             let reply = try parse(said)
             if let event = str_at(reply.copy(), "method") {
@@ -1668,18 +1838,21 @@ impl Tab {
     }
 
     // Waits for the page to load, and a moment more for what its scripts draw.
-    fn settle(t: mut Tab) {
-        let until = now() + LOAD_MS
+    fn settle(t: mut Tab, w: mut Worker) {
+        var until = now() + LOAD_MS
+        if w.op_deadline > 0 and w.op_deadline < until { until = w.op_deadline }
         while now() < until {
-            match t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("document.readyState")).b("returnByValue", true).done()) {
+            if w.aborted() != none { return }
+            match t.call_by(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String("document.readyState")).b("returnByValue", true).done(), until) {
                 ok(r) => if str_at(at(r, "result"), "value") == some(String("complete")) { break },
                 err(_) => {},
             }
             unsafe { sleep(100000000) }
         }
+        if w.aborted() != none { return }
         unsafe { sleep(300000000) }
         // What was said meanwhile comes with the answer to a last call.
-        match t.call(String("Runtime.evaluate"), Obj.new().s("expression", String("0")).done()) {
+        match t.call(mut w, String("Runtime.evaluate"), Obj.new().s("expression", String("0")).done()) {
             ok(_) => {},
             err(_) => {},
         }

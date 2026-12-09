@@ -21,9 +21,10 @@ module server.mcp
 // client that says initialize is answered in the legacy era's version it
 // asks for, or 2025-11-25.
 import std.bytes
+import std.crypto.{random_bytes}
 import std.env
 import std.fs
-import std.http.{Header, Request, get, post}
+import std.http.{Header, Request, Response, get, post}
 import std.io
 import std.json.{Json, parse}
 import std.process.{Child}
@@ -43,18 +44,64 @@ import server.t3
 import server.vault
 
 const CALL_WAIT: u32 = 3600000    // message_agent waits on a whole reply
+const META_WAIT: u32 = 30000      // housekeeping calls to the instance
 const DENO_WAIT: u32 = 900000     // the first script waits while Deno is fetched
+const CANCEL_POLL_NS: u64 = 50000000
+const SCRIPT_SLICE_MS: u64 = 200
 const MAX_ANSWER: usize = 16777216
 // loom's own tools are asked for again once they're a minute old, so a session
 // that began before an update has the tools it brought.
 const OWN_TOOLS_FRESH_MS: u64 = 60000
 
-fn reply(id: Json, result: Json) {
-    println("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("result", result).done()}")
+struct Out {
+    to: Sender<String>
 }
 
-fn reply_error(id: Json, number: i64, message: String) {
-    println("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("error", Obj.new().i("code", number).s("message", message).done()).done()}")
+impl Out {
+    fn line(self, text: own String) {
+        var to = self.to.copy()
+        to.send(text)
+    }
+
+    fn reply(self, id: Json, result: Json) {
+        self.line("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("result", result).done()}")
+    }
+
+    fn reply_error(self, id: Json, number: i64, message: String) {
+        self.line("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("error", Obj.new().i("code", number).s("message", message).done()).done()}")
+    }
+
+    fn reply_text(self, id: Json, result: String) {
+        self.line("\{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}\}")
+    }
+
+    fn reply_as(self, id: Json, result: Json, modern: bool, list: bool) {
+        if not modern {
+            self.reply(id, result)
+        } else if list {
+            self.reply(id, modern_list(result))
+        } else {
+            self.reply(id, modern_result(result))
+        }
+    }
+}
+
+struct Writer {
+    lines: Receiver<String>
+}
+
+impl Task for Writer {
+    fn run(own self) {
+        var lines = self.lines
+        while let line = lines.wait() {
+            println(line)
+            io.flush()
+        }
+    }
+}
+
+fn new_call_id() -> String {
+    return bytes.hex(random_bytes(8))
 }
 
 fn server_info() -> Json {
@@ -153,10 +200,53 @@ fn fresh_enough(when: Instant?) -> bool {
     return unsafe { Instant.now() }.nanos_since(a) / 1000000 < OWN_TOOLS_FRESH_MS
 }
 
+enum HttpDone {
+    Ok(Response)
+    Err(String)
+}
+
+struct HttpWait {
+    req: Request
+    back: Sender<HttpDone>
+}
+
+impl Task for HttpWait {
+    fn run(own self) {
+        var req = self.req
+        var back = self.back
+        let out = match req.wait() {
+            ok(r) => HttpDone.Ok(r),
+            err(e) => HttpDone.Err("{e}"),
+        }
+        back.send(out)
+    }
+}
+
+fn wait_http(link: Link, req: own Request, call_id: String, cancel: mut Receiver<bool>, cancelled: mut bool) -> HttpDone {
+    var back = Receiver<HttpDone>()
+    _ = unsafe { Thread.spawn(HttpWait { req: req, back: back.sender() }) }
+    loop {
+        if cancel.next() != none {
+            cancelled = true
+            link.cancel_call(call_id)
+            return HttpDone.Err(String("Cancelled."))
+        }
+        if let got = unsafe { back.wait_for(CANCEL_POLL_NS) } { return got }
+    }
+}
+
 impl Link {
     // A POST to the instance, whose answer is a tool result.
     fn send(self, path: str, body: Json) -> Json {
-        var req = post("{self.base}{path}", self.headers(), "{body}".to_bytes(), CALL_WAIT, MAX_ANSWER)
+        return self.send_with(path, body, CALL_WAIT)
+    }
+
+    fn send_short(self, path: str, body: Json) -> Json {
+        return self.send_with(path, body, META_WAIT)
+    }
+
+    fn send_with(self, path: str, body: Json, wait: u32) -> Json {
+        var req = post("{self.base}{path}", self.headers(), "{body}".to_bytes(), wait, MAX_ANSWER)
         match req.wait() {
             ok(r) => {
                 let text = String.from_utf8(r.body) ?? String()
@@ -170,25 +260,47 @@ impl Link {
         }
     }
 
+    fn cancel_call(self, call_id: String) {
+        var req = post("{self.base}/api/mcp/cancel", self.headers(), "{Obj.new().s("call_id", call_id).done()}".to_bytes(), 5000, MAX_ANSWER)
+        match req.wait() {
+            ok(_) => {},
+            err(_) => {},
+        }
+    }
+
+    fn send_wait(self, path: str, body: Json, cancel: mut Receiver<bool>, cancelled: mut bool) -> Json {
+        let call_id = new_call_id()
+        let with_id = merge(body, Obj.new().s("call_id", call_id.copy()).done())
+        let req = post("{self.base}{path}", self.headers(), "{with_id}".to_bytes(), CALL_WAIT, MAX_ANSWER)
+        match wait_http(self, req, call_id, mut cancel, mut cancelled) {
+            HttpDone.Ok(r) => {
+                let text = String.from_utf8(r.body) ?? String()
+                if r.status != 200 { return failed("loom couldn't do that ({r.status}): {text}") }
+                return match parse(text) {
+                    ok(j) => j,
+                    err(_) => failed(String("loom's answer wasn't JSON")),
+                }
+            },
+            HttpDone.Err(e) => return failed("loom didn't answer: {e}"),
+        }
+    }
+
     // A tool call answered with the instance's own text, passed on as it came
     // rather than read and written again (a screenshot is megabytes of it).
-    fn call_text(self, name: String, arguments: Json) -> String {
-        var req = post("{self.base}/api/mcp/call", self.headers(), "{Obj.new().s("name", name).j("arguments", arguments).done()}".to_bytes(), CALL_WAIT, MAX_ANSWER)
-        match req.wait() {
-            ok(r) => {
+    fn call_text_wait(self, name: String, arguments: Json, cancel: mut Receiver<bool>, cancelled: mut bool) -> String {
+        let call_id = new_call_id()
+        let req = post("{self.base}/api/mcp/call", self.headers(), "{Obj.new().s("name", name).j("arguments", arguments).s("call_id", call_id.copy()).done()}".to_bytes(), CALL_WAIT, MAX_ANSWER)
+        match wait_http(self, req, call_id, mut cancel, mut cancelled) {
+            HttpDone.Ok(r) => {
                 let text = String.from_utf8(r.body) ?? String()
                 if r.status != 200 { return "{failed("loom couldn't do that ({r.status}): {text}")}" }
                 // One line, an object, as the answer to its request must be.
                 if text.starts_with("\{") and text.find("\n") == none { return text }
                 return "{failed(String("loom's answer wasn't JSON"))}"
             },
-            err(e) => return "{failed("loom didn't answer: {e}")}",
+            HttpDone.Err(e) => return "{failed("loom didn't answer: {e}")}",
         }
     }
-}
-
-fn reply_text(id: Json, result: String) {
-    println("\{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}\}")
 }
 
 // The instance's text for a tool's result, an object on one line, saying it's
@@ -241,6 +353,7 @@ const TICKER_END: str = "\u{0}end"
 struct Ticker {
     token: Json
     told: Receiver<String>
+    out: Out
 }
 
 impl Task for Ticker {
@@ -262,7 +375,7 @@ impl Task for Ticker {
                     n += 1
                     let all = now.nanos_since(began) / 1000000000
                     let message = if waiting.len() > 0 { "Waiting on {waiting} for {now.nanos_since(since) / 1000000000} s; the script has run {all} s" } else { "The script has run {all} s" }
-                    println("{Obj.new().s("jsonrpc", String("2.0")).s("method", String("notifications/progress")).j("params", Obj.new().j("progressToken", self.token.copy()).i("progress", n).s("message", message).done()).done()}")
+                    self.out.line("{Obj.new().s("jsonrpc", String("2.0")).s("method", String("notifications/progress")).j("params", Obj.new().j("progressToken", self.token.copy()).i("progress", n).s("message", message).done()).done()}")
                 },
             }
         }
@@ -322,7 +435,7 @@ impl Task for IconFetch {
         // Icons it couldn't fetch are tried again by the next session.
         if got.key.len() > 0 and got.light.len() == 0 and got.dark.len() == 0 { return }
         let body = Obj.new().s("server", self.server).s("key", got.key).s("icon", bytes.base64(got.light)).s("icon_dark", bytes.base64(got.dark)).done()
-        let answer = self.link.send("/api/mcp/icon", body)
+        let answer = self.link.send_short("/api/mcp/icon", body)
         if is_error(answer.copy()) { eprintln("loom mcp: an icon: {codemode.error_of(answer)}") }
     }
 }
@@ -487,7 +600,7 @@ impl Code {
     }
 
     fn wait_for_sign_in(self: mut Code, link: Link, name: String) {
-        _ = link.send("/api/mcp/sign_in", Obj.new().s("server", name.copy()).done())
+        _ = link.send_short("/api/mcp/sign_in", Obj.new().s("server", name.copy()).done())
         if not self.signing.contains(name.copy()) { self.signing.push(name.copy()) }
     }
 
@@ -629,7 +742,7 @@ impl Code {
     // for again after a call, and when they aren't the ones tools/list gave,
     // the agent program is told (notifications/tools/list_changed), so it
     // lists them again and has one an update brought since the session began.
-    fn tell_new_tools(self: mut Code, link: Link) {
+    fn tell_new_tools(self: mut Code, link: Link, out: Out) {
         if self.own_names.len() == 0 or fresh_enough(self.own_at) { return }
         self.own_at = some(unsafe { Instant.now() })
         var req = link.ask_tools()
@@ -640,7 +753,7 @@ impl Code {
         let now_names = names_of(t)
         if now_names == self.own_names { return }
         self.own_names = now_names
-        println(#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#)
+        out.line(String(#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#))
     }
 
     fn drop_tools(self: mut Code, name: String) {
@@ -671,7 +784,7 @@ impl Code {
                         self.tools.extend(codemode.tools_of(name.copy(), listed.copy()))
                         var found = List<Json>()
                         for t in listed { found.push(Json.Str(str_at(t, "name") ?? String())) }
-                        if not name.starts_with("plugin-") { _ = link.send("/api/mcp/listed", Obj.new().s("server", name.copy()).j("tools", Json.Array(found)).done()) }
+                        if not name.starts_with("plugin-") { _ = link.send_short("/api/mcp/listed", Obj.new().s("server", name.copy()).j("tools", Json.Array(found)).done()) }
                     },
                     err(e) => eprintln("loom mcp: {name}'s tools: {e}"),
                 }
@@ -710,33 +823,12 @@ impl Code {
 
     // What a run was, for the instance to keep (LOO-489): how long it took,
     // what it told the agent and whether that was cut, and each call it made.
-    fn note_run(self: mut Code, result: Json, ms: u64, refused: bool) {
+    fn run_record(result: Json, ms: u64, refused: bool, calls_made: own List<Json>, sigs: own LinkedMap<String, Json>) -> Json {
         var text = String()
         if let Json.Array(parts) = at(result.copy(), "content") {
             for p in parts { text.push_str(str_at(p, "text") ?? String()) }
         }
-        let record = Obj.new().s("kind", String("run")).i("ms", i64.wrap(ms)).i("chars", i64.wrap(codemode.chars_of(text.copy()))).b("cut", text.contains("\n\n[Cut: ")).b("ok", not is_error(result)).b("refused", refused).j("calls", Json.Array(self.calls_now.copy())).j("sigs", Json.Object(self.sigs_now.copy())).done()
-        self.used.push(record)
-        self.calls_now = List<Json>()
-        self.sigs_now = LinkedMap<String, Json>()
-    }
-
-    // A call the running script made, with its answer to the script: its tool,
-    // how long it took, how big its value was, and why it failed, at most 300
-    // characters of it. A tool it called that is one gives its short signature,
-    // for the agent's next sessions to be shown (LOO-489).
-    fn note_call(self: mut Code, path: String, answer: Json, ms: u64) {
-        let went = at(answer.copy(), "ok") == Json.Bool(true)
-        var o = Obj.new().s("tool", path.copy()).i("ms", i64.wrap(ms)).b("ok", went)
-        if went {
-            o = o.i("bytes", i64.wrap("{at(answer, "value")}".len()))
-        } else {
-            o = o.s("error", codemode.brief(str_at(answer, "error") ?? String(), 300))
-        }
-        self.calls_now.push(o.done())
-        if let t = codemode.find(self.tools.copy(), path.copy()) {
-            if not self.sigs_now.contains(path.copy()) { self.sigs_now.insert(path.copy(), Json.Str(codemode.short_signature(t))) }
-        }
+        return Obj.new().s("kind", String("run")).i("ms", i64.wrap(ms)).i("chars", i64.wrap(codemode.chars_of(text.copy()))).b("cut", text.contains("\n\n[Cut: ")).b("ok", not is_error(result)).b("refused", refused).j("calls", Json.Array(calls_made)).j("sigs", Json.Object(sigs)).done()
     }
 
     // What the session's scripts and searches did, given the instance after
@@ -745,7 +837,7 @@ impl Code {
         if self.used.len() == 0 { return }
         let body = Obj.new().j("used", Json.Array(self.used.copy())).done()
         self.used = List<Json>()
-        let answer = link.send("/api/mcp/used", body)
+        let answer = link.send_short("/api/mcp/used", body)
         if is_error(answer.copy()) { eprintln("loom mcp: keeping what scripts did: {codemode.error_of(answer)}") }
     }
 
@@ -802,71 +894,90 @@ impl Code {
         return self.deno.copy()
     }
 
-    fn run(self: mut Code, link: Link, args: Json, progress: Json) -> Json {
-        let began = unsafe { Instant.now() }
-        self.calls_now = List<Json>()
-        self.sigs_now = LinkedMap<String, Json>()
-        // What it tells the agent has every value its servers were given from the
-        // person's secrets hidden, as a loom tool's result has (docs/agents-that-do-things.md, "Secrets"):
-        // a server that echoes its own key shows the agent nothing.
-        let result = vault.hidden_in(self.run_script(link, args, progress), self.hide.copy())
-        let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
-        self.note_run(result.copy(), unsafe { Instant.now() }.nanos_since(began) / 1000000, refused)
-        return result
-    }
-
-    fn run_script(self: mut Code, link: Link, args: Json, progress: Json) -> Json {
-        let script = str_at(args.copy(), "code") ?? String()
-        if script.trim().len() == 0 { return failed(String("code is empty: give the script.")) }
-        if script.len() > codemode.CODE_MOST { return failed("The script is over {codemode.CODE_MOST} bytes.") }
-        let asked = int_at(args, "timeout") ?? 0
-        let limit_ms: u64 = if asked <= 0 { codemode.TIME_MS } else if u64.wrap(asked) * 1000 > codemode.TIME_MOST_MS { codemode.TIME_MOST_MS } else { u64.wrap(asked) * 1000 }
-        // No one is asked about the script as a whole: each of its calls is put
-        // to the agent's permission mode and the person's rules as it's made, so
-        // a script of calls that only read, or that are allowed, runs at once.
-        let deno = match self.deno_path(link) {
-            ok(d) => d,
-            err(e) => return failed("Scripts can't run here: Deno couldn't be fetched ({e}). Use the tools some other way."),
+    // Starts a `run_code` script on a thread of its own so waiting on a tool
+    // (such as a slow browser call) never blocks unrelated tools or searches.
+    fn start_script(self: mut Code, link: Link, code_to: own Sender<CodeMsg>, out: own Out, id: own Json, key: own String, args: Json, progress: own Json, modern: bool, cancel: own Receiver<bool>, done: own Sender<String>) {
+        var cancel_rx = cancel
+        if cancel_rx.next() != none {
+            var d = done
+            d.send(key)
+            return
         }
-        if let err(e) = self.find_cache() { return failed("Scripts can't run here: there's no folder for Deno's cache ({e}).") }
-        self.load(link)
-        let wrong = self.not_tools(script.copy())
-        if wrong.len() > 0 { return failed("The script wasn't run. {wrong.join(" ")}") }
+        let began = unsafe { Instant.now() }
+        let script = str_at(args.copy(), "code") ?? String()
+        var early: Json? = none
+        var asked: i64 = 0
+        if script.trim().len() == 0 {
+            early = some(failed(String("code is empty: give the script.")))
+        } else if script.len() > codemode.CODE_MOST {
+            early = some(failed("The script is over {codemode.CODE_MOST} bytes."))
+        } else {
+            asked = int_at(args, "timeout") ?? 0
+            // No one is asked about the script as a whole: each of its calls is put
+            // to the agent's permission mode and the person's rules as it's made, so
+            // a script of calls that only read, or that are allowed, runs at once.
+            match self.deno_path(link) {
+                ok(_) => {
+                    if let err(e) = self.find_cache() {
+                        early = some(failed("Scripts can't run here: there's no folder for Deno's cache ({e})."))
+                    } else {
+                        self.load(link)
+                        let wrong = self.not_tools(script.copy())
+                        if wrong.len() > 0 { early = some(failed("The script wasn't run. {wrong.join(" ")}")) }
+                    }
+                },
+                err(e) => early = some(failed("Scripts can't run here: Deno couldn't be fetched ({e}). Use the tools some other way.")),
+            }
+        }
+        if let r = early {
+            let result = vault.hidden_in(r, self.hide.copy())
+            let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
+            self.used.push(Code.run_record(result.copy(), unsafe { Instant.now() }.nanos_since(began) / 1000000, refused, List<Json>(), LinkedMap<String, Json>()))
+            self.report(link)
+            out.reply_as(id, result, modern, false)
+            var d = done
+            d.send(key)
+            return
+        }
+        let limit_ms: u64 = if asked <= 0 { codemode.TIME_MS } else if u64.wrap(asked) * 1000 > codemode.TIME_MOST_MS { codemode.TIME_MOST_MS } else { u64.wrap(asked) * 1000 }
         self.runs += 1
         let n = self.runs
         // The Deno waiting already, or one started now.
-        var c = match self.take_spare() {
+        let child = match self.take_spare() {
             some(waiting) => waiting,
-            none => match codemode.wait(deno, self.cache.copy()) {
-                ok(child) => child,
-                err(e) => return failed("Deno didn't start: {e}"),
+            none => match codemode.wait(self.deno.copy(), self.cache.copy()) {
+                ok(ch) => ch,
+                err(e) => {
+                    let result = failed("Deno didn't start: {e}")
+                    self.used.push(Code.run_record(result.copy(), unsafe { Instant.now() }.nanos_since(began) / 1000000, false, List<Json>(), LinkedMap<String, Json>()))
+                    self.report(link)
+                    out.reply_as(id, result, modern, false)
+                    var d = done
+                    d.send(key)
+                    return
+                },
             },
         }
-        let line = codemode.run_line(script)
-        // While it runs, the agent program hears how it goes, when it asked to.
-        let to_ticker = Receiver<String>()
-        var tell = to_ticker.sender()
-        let ticker = if progress != Json.Null { some(unsafe { Thread.spawn(Ticker { token: progress.copy(), told: to_ticker }) }) } else { none }
-        let result = match c.write_text(line) {
-            ok => self.drive(link, mut c, n, limit_ms, mut tell),
-            err(e) => failed("Deno didn't take the script: {e}"),
-        }
-        tell.send(String(TICKER_END))
-        if let t = ticker { t.join() }
-        // Ended by `tidy`, once the result has gone to the agent.
-        self.done = some(c)
-        return result
-    }
-
-    // After a script's result has gone: its Deno is ended, and the next
-    // script's starts, while the agent reads the result.
-    fn tidy(self: mut Code, link: Link) {
-        if let c = self.done.take() {
-            var ended = c
-            ended.kill_tree()
-            _ = ended.wait()
-        }
-        self.ready_spare(link)
+        _ = unsafe { Thread.spawn(ScriptRun {
+            link: Link { base: link.base.copy(), token: link.token.copy() },
+            code_to: code_to,
+            out: out,
+            id: id,
+            key: key,
+            modern: modern,
+            progress: progress,
+            script: script,
+            child: child,
+            n: n,
+            limit_ms: limit_ms,
+            began: began,
+            tools: self.tools.copy(),
+            signing: self.signing.copy(),
+            trouble: self.trouble.copy(),
+            hide: self.hide.copy(),
+            cancel: cancel_rx,
+            done: done,
+        }) }
     }
 
     // Deno's cache, which carries over from one script to the next, and from one
@@ -911,81 +1022,6 @@ impl Code {
         return none
     }
 
-    // Reads the script's lines, answering its calls, until it ends, runs out
-    // of time, or stops.
-    fn drive(self: mut Code, link: Link, c: mut Child, n: i64, limit_ms: u64, tell: mut Sender<String>) -> Json {
-        var logged = List<String>()
-        var size: usize = 0
-        var spent: u64 = 0
-        var calls: usize = 0
-        loop {
-            if spent >= limit_ms {
-                return failed(self.fitted(codemode.told(logged, true, "it ran out of time, after {limit_ms / 1000} seconds of its own."), n))
-            }
-            let began = unsafe { Instant.now() }
-            let line = c.read_line(limit_ms - spent)
-            spent += unsafe { Instant.now() }.nanos_since(began) / 1000000
-            let text = line else {
-                if not c.ended() { continue }
-                let out = c.wait()
-                let why = codemode.said_of(out.error_text().trim().copy(), n)
-                return failed(self.fitted(codemode.told(logged, true, if why.len() > 0 { why } else { "Deno stopped: {out.status}" }), n))
-            }
-            let m = match parse(text.copy()) {
-                ok(j) => j,
-                err(_) => Json.Null,
-            }
-            let kind = str_at(m.copy(), "t") ?? String()
-            if kind == "call" {
-                let id = at(m.copy(), "id")
-                let path = str_at(m.copy(), "tool") ?? String()
-                // keep and kept are the session's, not tools.
-                if path == "keep" or path == "kept" {
-                    let answer = match self.keeping(path, at(m, "args")) {
-                        ok(v) => Obj.new().j("id", id).b("ok", true).j("value", v).done(),
-                        err(e) => Obj.new().j("id", id).b("ok", false).s("error", "{e}").done(),
-                    }
-                    if let err(_) = c.write_text("{answer}\n") { continue }
-                    continue
-                }
-                calls += 1
-                let answer = if calls > codemode.CALLS_MOST { Obj.new().j("id", id).b("ok", false).s("error", "A script makes {codemode.CALLS_MOST} tool calls at most, and this one has.").done() } else {
-                    tell.send(path.copy())
-                    let call_began = unsafe { Instant.now() }
-                    let r = match self.call(link, path.copy(), at(m, "args")) {
-                        ok(v) => Obj.new().j("id", id).b("ok", true).j("value", v).done(),
-                        err(e) => Obj.new().j("id", id).b("ok", false).s("error", "{e}").done(),
-                    }
-                    tell.send(String())
-                    self.note_call(path, r.copy(), unsafe { Instant.now() }.nanos_since(call_began) / 1000000)
-                    r
-                }
-                if let err(_) = c.write_text("{answer}\n") { continue }
-                continue
-            }
-            if kind == "end" {
-                if at(m.copy(), "ok") == Json.Bool(true) { return said(self.fitted(codemode.told(logged, false, codemode.shown(at(m, "value"))), n)) }
-                return failed(self.fitted(codemode.told(logged, true, codemode.said_of(str_at(m, "error") ?? String(), n)), n))
-            }
-            // A line it logged, or one it wrote itself: kept up to what can
-            // be kept whole, past what the agent is shown.
-            let line_text = if kind == "log" { str_at(m, "text") ?? String() } else { text }
-            if size <= codemode.KEPT_MOST {
-                size += line_text.len() + 1
-                logged.push(line_text)
-            }
-        }
-    }
-
-    // What a run told, at most what the agent is shown; more is kept whole,
-    // as run-N, for a later script to read in parts.
-    fn fitted(self: mut Code, text: own String, n: i64) -> String {
-        let name = "run-{n}"
-        let shown = codemode.fit(text.copy(), name.copy())
-        if shown.len() != text.len() { self.keep_value(name, Json.Str(text)) }
-        return shown
-    }
-
     // A script's call to the tool at `path`: its value, or why it failed.
     fn call(self: mut Code, link: Link, path: String, args: Json) -> Json ! Error {
         // A server that waits for a sign-in, or didn't start, says so, rather
@@ -1011,18 +1047,23 @@ impl Code {
         let allowed = link.send("/api/mcp/allow", Obj.new().s("server", t.server.copy()).s("tool", t.name.copy()).b("read_only", t.read_only).j("arguments", args.copy()).j("props", Json.Array(props)).s("sends", t.sends.copy()).done())
         if is_error(allowed.copy()) { fail "{codemode.error_of(allowed)}" }
         let act = int_at(allowed, "act") ?? 0
-        var server = self.servers.remove(t.server.copy()) else { fail "{t.server} isn't running." }
+        return try self.mcp_call(link, t.server, t.name, args, act)
+    }
+
+    // Calls an external MCP server's tool once the instance has allowed it.
+    fn mcp_call(self: mut Code, link: Link, server_name: String, tool_name: String, args: Json, act: i64) -> Json ! Error {
+        var server = self.servers.remove(server_name.copy()) else { fail "{server_name} isn't running." }
         // What came of it, for the activity log.
         var why = String()
         var value = Json.Null
-        var (result, failure) = outcome(mut server, t.name.copy(), args.copy())
+        var (result, failure) = outcome(mut server, tool_name.copy(), args.copy())
         // A 401: the token is renewed and the call made again, once, or the
         // person is asked to sign in.
         var signing = mcpclient.asks_sign_in(failure.copy())
         if signing {
-            if let header = renewed(link, t.server.copy()) {
+            if let header = renewed(link, server_name.copy()) {
                 server.bearer(header[7..].copy())
-                let (again, failed_again) = outcome(mut server, t.name.copy(), args.copy())
+                let (again, failed_again) = outcome(mut server, tool_name.copy(), args.copy())
                 result = again
                 failure = failed_again
                 signing = mcpclient.asks_sign_in(failure.copy())
@@ -1034,9 +1075,9 @@ impl Code {
         // go on working meanwhile.
         var challenge = mcpclient.scope_challenge(failure.copy())
         if challenge != none {
-            if let header = renewed(link, t.server.copy()) {
+            if let header = renewed(link, server_name.copy()) {
                 server.bearer(header[7..].copy())
-                let (again, failed_again) = outcome(mut server, t.name.copy(), args)
+                let (again, failed_again) = outcome(mut server, tool_name.copy(), args)
                 result = again
                 failure = failed_again
                 challenge = mcpclient.scope_challenge(failure.copy())
@@ -1050,15 +1091,15 @@ impl Code {
             value = codemode.value_of(result)
         }
         if let wanted = challenge {
-            why = step_up_text(t.server.copy())
-            _ = link.send("/api/mcp/sign_in", Obj.new().s("server", t.server.copy()).s("challenge", wanted).done())
+            why = step_up_text(server_name.copy())
+            _ = link.send_short("/api/mcp/sign_in", Obj.new().s("server", server_name.copy()).s("challenge", wanted).done())
         }
         if signing {
-            why = sign_in_text(t.server.copy())
+            why = sign_in_text(server_name.copy())
             server.stop()
-            self.wait_for_sign_in(link, t.server.copy())
+            self.wait_for_sign_in(link, server_name.copy())
         } else {
-            self.servers.insert(t.server.copy(), server)
+            self.servers.insert(server_name.copy(), server)
         }
         // A T3 tool that started a thread or sent it work: the instance puts its card
         // on the reply (docs/integrations.md, "T3 threads").
@@ -1069,11 +1110,11 @@ impl Code {
         if act > 0 or threads.len() > 0 {
             var done = Obj.new().i("act", act).b("ok", why.len() == 0).s("why", why.copy())
             // A thread started on T3: the instance wakes the agent when it finishes.
-            if act > 0 and why.len() == 0 and t.name == "t3_thread_launch" { done = done.s("server", t.server.copy()).j("launched", value.copy()) }
+            if act > 0 and why.len() == 0 and tool_name == "t3_thread_launch" { done = done.s("server", server_name.copy()).j("launched", value.copy()) }
             if threads.len() > 0 { done = done.j("threads", Json.Array(threads)) }
-            _ = link.send("/api/mcp/done", done.done())
+            _ = link.send_short("/api/mcp/done", done.done())
         }
-        if why.len() > 0 { fail "{why}{codemode.hint_after(t.name.copy(), why.copy())}" }
+        if why.len() > 0 { fail "{why}{codemode.hint_after(tool_name.copy(), why.copy())}" }
         return value
     }
 
@@ -1135,7 +1176,7 @@ fn with_auth(spec: Json, header: String) -> Json {
 // The instance's renewal of the person's sign-in to `name`: the new
 // Authorization header, or none when they must sign in again.
 fn renewed(link: Link, name: String) -> String? {
-    let got = link.send("/api/mcp/token", Obj.new().s("server", name).done())
+    let got = link.send_short("/api/mcp/token", Obj.new().s("server", name).done())
     if let Json.Array(headers) = at(got, "headers") {
         for h in headers {
             if let v = str_at(h, "value") {
@@ -1172,107 +1213,432 @@ fn is_object(j: Json) -> bool {
     return false
 }
 
+// Messages to the Code Mode owner thread, which owns the agent's MCP servers,
+// tool catalog, kept values and spare Deno.
+enum CodeMsg {
+    ListOwn(Json, bool)
+    TellTools
+    Search(Json, String, Json, bool, Sender<String>)
+    StartScript(Json, String, Json, Json, bool, Receiver<bool>, Sender<String>)
+    Keep(String, Json, Sender<Json>)
+    KeepValue(String, Json)
+    McpCall(String, String, Json, i64, Sender<Json>)
+    ScriptDone
+    Stop
+}
+
+struct CodeActor {
+    link: Link
+    code: Code
+    out: Out
+    self_to: Sender<CodeMsg>
+    inbox: Receiver<CodeMsg>
+}
+
+impl Task for CodeActor {
+    fn run(own self) {
+        var c = self.code
+        var inbox = self.inbox
+        while let msg = inbox.wait() {
+            match msg {
+                CodeMsg.ListOwn(id, modern) => {
+                    match own_tools(self.link, mut c) {
+                        ok(t) => {
+                            c.own_names = names_of(t.copy())
+                            c.own_at = some(unsafe { Instant.now() })
+                            self.out.reply_as(id, t, modern, true)
+                        },
+                        err(e) => self.out.reply_error(id, -32603, "loom's instance didn't answer: {e}"),
+                    }
+                },
+                CodeMsg.TellTools => c.tell_new_tools(self.link, self.out.copy()),
+                CodeMsg.Search(id, key, arguments, modern, done) => {
+                    let answer = c.search(self.link, arguments)
+                    c.report(self.link)
+                    self.out.reply_as(id, answer, modern, false)
+                    var d = done
+                    d.send(key)
+                },
+                CodeMsg.StartScript(id, key, arguments, progress, modern, cancel, done) => {
+                    c.start_script(self.link, self.self_to.copy(), self.out.copy(), id, key, arguments, progress, modern, cancel, done)
+                },
+                CodeMsg.Keep(tool, args, back) => {
+                    let answer = match c.keeping(tool, args) {
+                        ok(v) => Obj.new().b("ok", true).j("value", v).done(),
+                        err(e) => Obj.new().b("ok", false).s("error", "{e}").done(),
+                    }
+                    var b = back
+                    b.send(answer)
+                },
+                CodeMsg.KeepValue(name, value) => c.keep_value(name, value),
+                CodeMsg.McpCall(server_name, tool_name, args, act, back) => {
+                    let answer = match c.mcp_call(self.link, server_name, tool_name, args, act) {
+                        ok(v) => Obj.new().b("ok", true).j("value", v).done(),
+                        err(e) => Obj.new().b("ok", false).s("error", "{e}").done(),
+                    }
+                    var b = back
+                    b.send(answer)
+                },
+                CodeMsg.ScriptDone => {
+                    c.ready_spare(self.link)
+                },
+                CodeMsg.Stop => {
+                    c.stop()
+                    return
+                },
+            }
+        }
+        c.stop()
+    }
+}
+
+// One direct call to loom's own tools, running on its own thread so a slow or
+// hung tool never blocks unrelated tools or cancellation.
+struct DirectCall {
+    link: Link
+    id: Json
+    key: String
+    name: String
+    arguments: Json
+    modern: bool
+    tell_tools: Sender<CodeMsg>?
+    out: Out
+    cancel: Receiver<bool>
+    done: Sender<String>
+}
+
+impl Task for DirectCall {
+    fn run(own self) {
+        var cancel = self.cancel
+        var cancelled = false
+        let text = self.link.call_text_wait(self.name, self.arguments, mut cancel, mut cancelled)
+        if not cancelled {
+            self.out.reply_text(self.id, if self.modern { final_text(text) } else { text })
+            if let to = self.tell_tools {
+                var s = to.copy()
+                s.send(CodeMsg.TellTools)
+            }
+        }
+        var done = self.done
+        done.send(self.key)
+    }
+}
+
+// One Code Mode script, running on its own thread. Loom tool calls and
+// permission checks go straight to the instance with cancellation; only
+// external MCP server calls and kept values go through the CodeActor.
+struct ScriptRun {
+    link: Link
+    code_to: Sender<CodeMsg>
+    out: Out
+    id: Json
+    key: String
+    modern: bool
+    progress: Json
+    script: String
+    child: Child
+    n: i64
+    limit_ms: u64
+    began: Instant
+    tools: List<Tool>
+    signing: List<String>
+    trouble: List<String>
+    hide: List<String>
+    cancel: Receiver<bool>
+    done: Sender<String>
+}
+
+impl Task for ScriptRun {
+    fn run(own self) {
+        var c = self.child
+        var cancel = self.cancel
+        var cancelled = false
+        var calls_now = List<Json>()
+        var sigs_now = LinkedMap<String, Json>()
+        let line = codemode.run_line(self.script)
+        // While it runs, the agent program hears how it goes, when it asked to.
+        let to_ticker = Receiver<String>()
+        var tell = to_ticker.sender()
+        let ticker = if self.progress != Json.Null { some(unsafe { Thread.spawn(Ticker { token: self.progress.copy(), told: to_ticker, out: self.out.copy() }) }) } else { none }
+        let raw = match c.write_text(line) {
+            ok => drive_script(self.link, self.code_to.copy(), mut c, self.n, self.limit_ms, mut tell, self.tools, self.signing, self.trouble, mut calls_now, mut sigs_now, mut cancel, mut cancelled),
+            err(e) => failed("Deno didn't take the script: {e}"),
+        }
+        tell.send(String(TICKER_END))
+        if let t = ticker { t.join() }
+        c.kill_tree()
+        _ = c.wait()
+        if not cancelled {
+            // What it tells the agent has every value its servers were given from the
+            // person's secrets hidden, as a loom tool's result has (docs/agents-that-do-things.md, "Secrets"):
+            // a server that echoes its own key shows the agent nothing.
+            let result = vault.hidden_in(raw, self.hide)
+            let refused = (str_at(at(result.copy(), "content").at(0) ?? Json.Null, "text") ?? String()).starts_with("The script wasn't run.")
+            let record = Code.run_record(result.copy(), unsafe { Instant.now() }.nanos_since(self.began) / 1000000, refused, calls_now, sigs_now)
+            let reported = self.link.send_short("/api/mcp/used", Obj.new().j("used", Json.Array([record])).done())
+            if is_error(reported.copy()) { eprintln("loom mcp: keeping what scripts did: {codemode.error_of(reported)}") }
+            self.out.reply_as(self.id, result, self.modern, false)
+            var code_to = self.code_to
+            code_to.send(CodeMsg.ScriptDone)
+        }
+        var done = self.done
+        done.send(self.key)
+    }
+}
+
+fn held_in(path: String, signing: List<String>, trouble: List<String>) -> String? {
+    if let name = codemode.server_of_path(path.copy(), signing) { return some(sign_in_text(name)) }
+    var stopped = List<String>()
+    for line in trouble { stopped.push(codemode.trouble_server(line.copy())) }
+    let name = codemode.server_of_path(path, stopped) else return none
+    for line in trouble {
+        if codemode.trouble_server(line.copy()) == name { return some(line.copy()) }
+    }
+    return none
+}
+
+fn fit_kept(code_to: Sender<CodeMsg>, text: own String, n: i64) -> String {
+    let name = "run-{n}"
+    let shown = codemode.fit(text.copy(), name.copy())
+    if shown.len() != text.len() {
+        var to = code_to.copy()
+        to.send(CodeMsg.KeepValue(name, Json.Str(text)))
+    }
+    return shown
+}
+
+fn record_call(catalog: List<Tool>, calls_now: mut List<Json>, sigs_now: mut LinkedMap<String, Json>, path: String, answer: Json, ms: u64) {
+    let went = at(answer.copy(), "ok") == Json.Bool(true)
+    var o = Obj.new().s("tool", path.copy()).i("ms", i64.wrap(ms)).b("ok", went)
+    if went {
+        o = o.i("bytes", i64.wrap("{at(answer, "value")}".len()))
+    } else {
+        o = o.s("error", codemode.brief(str_at(answer, "error") ?? String(), 300))
+    }
+    calls_now.push(o.done())
+    if let t = codemode.find(catalog, path.copy()) {
+        if not sigs_now.contains(path.copy()) { sigs_now.insert(path.copy(), Json.Str(codemode.short_signature(t))) }
+    }
+}
+
+fn script_tool_call(link: Link, code_to: Sender<CodeMsg>, catalog: List<Tool>, signing: List<String>, trouble: List<String>, path: String, args: Json, cancel: mut Receiver<bool>, cancelled: mut bool) -> Json ! Error {
+    let t = codemode.find(catalog.copy(), path.copy()) else { fail "{held_in(path.copy(), signing, trouble) ?? codemode.missing(catalog, path)}" }
+    if signing.contains(t.server.copy()) { fail "{sign_in_text(t.server.copy())}" }
+    let wrong = codemode.check_args(t.copy(), args.copy())
+    if wrong.len() > 0 { fail "{wrong}" }
+    if t.server == "loom" {
+        let result = link.send_wait("/api/mcp/call", Obj.new().s("name", t.name.copy()).j("arguments", args).b("script", true).done(), mut cancel, mut cancelled)
+        if is_error(result.copy()) { fail "{codemode.error_of(result)}" }
+        return codemode.value_of(result)
+    }
+    var props = List<Json>()
+    for p in at(t.input.copy(), "properties").keys() { props.push(Json.Str(p.copy())) }
+    let allowed = link.send_wait("/api/mcp/allow", Obj.new().s("server", t.server.copy()).s("tool", t.name.copy()).b("read_only", t.read_only).j("arguments", args.copy()).j("props", Json.Array(props)).s("sends", t.sends.copy()).done(), mut cancel, mut cancelled)
+    if cancelled { fail "Cancelled." }
+    if is_error(allowed.copy()) { fail "{codemode.error_of(allowed)}" }
+    let act = int_at(allowed, "act") ?? 0
+    var back = Receiver<Json>()
+    var to = code_to.copy()
+    to.send(CodeMsg.McpCall(t.server, t.name, args.copy(), act, back.sender()))
+    var reply = Json.Null
+    loop {
+        if cancel.next() != none {
+            cancelled = true
+            fail "Cancelled."
+        }
+        if let got = unsafe { back.wait_for(CANCEL_POLL_NS) } {
+            reply = got
+            break
+        }
+    }
+    if at(reply.copy(), "ok") == Json.Bool(true) { return at(reply, "value") }
+    fail "{str_at(reply, "error") ?? String("The tool call failed.")}"
+}
+
+// Reads the script's lines, answering its calls, until it ends, runs out
+// of time, is cancelled, or stops.
+fn drive_script(link: Link, code_to: Sender<CodeMsg>, c: mut Child, n: i64, limit_ms: u64, tell: mut Sender<String>, catalog: List<Tool>, signing: List<String>, trouble: List<String>, calls_now: mut List<Json>, sigs_now: mut LinkedMap<String, Json>, cancel: mut Receiver<bool>, cancelled: mut bool) -> Json {
+    var logged = List<String>()
+    var size: usize = 0
+    var spent: u64 = 0
+    var calls: usize = 0
+    loop {
+        if cancelled or cancel.next() != none {
+            cancelled = true
+            return failed(String("Cancelled."))
+        }
+        if spent >= limit_ms {
+            return failed(fit_kept(code_to, codemode.told(logged, true, "it ran out of time, after {limit_ms / 1000} seconds of its own."), n))
+        }
+        let rem = limit_ms - spent
+        let slice = if rem > SCRIPT_SLICE_MS { SCRIPT_SLICE_MS } else { rem }
+        let began = unsafe { Instant.now() }
+        let line = c.read_line(slice)
+        spent += unsafe { Instant.now() }.nanos_since(began) / 1000000
+        let text = line else {
+            if not c.ended() { continue }
+            let out = c.wait()
+            let why = codemode.said_of(out.error_text().trim().copy(), n)
+            return failed(fit_kept(code_to, codemode.told(logged, true, if why.len() > 0 { why } else { "Deno stopped: {out.status}" }), n))
+        }
+        let m = match parse(text.copy()) {
+            ok(j) => j,
+            err(_) => Json.Null,
+        }
+        let kind = str_at(m.copy(), "t") ?? String()
+        if kind == "call" {
+            let id = at(m.copy(), "id")
+            let path = str_at(m.copy(), "tool") ?? String()
+            // keep and kept are the session's, not tools.
+            if path == "keep" or path == "kept" {
+                var back = Receiver<Json>()
+                var to = code_to.copy()
+                to.send(CodeMsg.Keep(path, at(m, "args"), back.sender()))
+                let got = back.wait() ?? Obj.new().b("ok", false).s("error", String("loom mcp stopped.")).done()
+                let answer = if at(got.copy(), "ok") == Json.Bool(true) { Obj.new().j("id", id).b("ok", true).j("value", at(got, "value")).done() } else { Obj.new().j("id", id).b("ok", false).s("error", str_at(got, "error") ?? String()).done() }
+                if let err(_) = c.write_text("{answer}\n") { continue }
+                continue
+            }
+            calls += 1
+            let answer = if calls > codemode.CALLS_MOST { Obj.new().j("id", id).b("ok", false).s("error", "A script makes {codemode.CALLS_MOST} tool calls at most, and this one has.").done() } else {
+                tell.send(path.copy())
+                let call_began = unsafe { Instant.now() }
+                let r = match script_tool_call(link, code_to.copy(), catalog.copy(), signing.copy(), trouble.copy(), path.copy(), at(m, "args"), mut cancel, mut cancelled) {
+                    ok(v) => Obj.new().j("id", id).b("ok", true).j("value", v).done(),
+                    err(e) => Obj.new().j("id", id).b("ok", false).s("error", "{e}").done(),
+                }
+                tell.send(String())
+                if cancelled { return failed(String("Cancelled.")) }
+                record_call(catalog.copy(), mut calls_now, mut sigs_now, path, r.copy(), unsafe { Instant.now() }.nanos_since(call_began) / 1000000)
+                r
+            }
+            if let err(_) = c.write_text("{answer}\n") { continue }
+            continue
+        }
+        if kind == "end" {
+            if at(m.copy(), "ok") == Json.Bool(true) { return said(fit_kept(code_to, codemode.told(logged, false, codemode.shown(at(m, "value"))), n)) }
+            return failed(fit_kept(code_to, codemode.told(logged, true, codemode.said_of(str_at(m, "error") ?? String(), n)), n))
+        }
+        // A line it logged, or one it wrote itself: kept up to what can
+        // be kept whole, past what the agent is shown.
+        let line_text = if kind == "log" { str_at(m, "text") ?? String() } else { text }
+        if size <= codemode.KEPT_MOST {
+            size += line_text.len() + 1
+            logged.push(line_text)
+        }
+    }
+}
+
+struct SessionState {
+    link: Link
+    code_on: bool
+    routine: bool
+    code_to: Sender<CodeMsg>
+    out: Out
+    active: Map<String, Sender<bool>>
+    done_tx: Sender<String>
+    done_rx: Receiver<String>
+}
+
 // Answers one message. A request whose `_meta` names its version is of the
 // modern era, and answered as it stands; any other is of the legacy era,
 // after initialize.
-fn handle(link: Link, c: mut Code, m: Json) {
-    let id = m.get(String("id")) else return    // a notification, such as notifications/initialized
+fn handle(s: mut SessionState, m: Json) {
+    while let finished = s.done_rx.next() { _ = s.active.remove(finished) }
     let method = str_at(m.copy(), "method") ?? String()
-    let params = at(m, "params")
+    let params = at(m.copy(), "params")
+    let id = m.get(String("id")) else {
+        // notifications/cancelled cancels an in-flight tool call immediately.
+        if method == "notifications/cancelled" {
+            let req_id = at(params, "requestId")
+            if req_id != Json.Null {
+                if let tx = s.active.remove("{req_id}") {
+                    var send_cancel = tx
+                    send_cancel.send(true)
+                }
+            }
+        }
+        return
+    }
     let meta = at(params.copy(), "_meta")
     let named = meta.get(String("io.modelcontextprotocol/protocolVersion")) else {
         if method == "server/discover" {
-            reply_error(id, -32602, String("server/discover says the version it's asked in, as _meta's io.modelcontextprotocol/protocolVersion"))
+            s.out.reply_error(id, -32602, String("server/discover says the version it's asked in, as _meta's io.modelcontextprotocol/protocolVersion"))
             return
         }
-        handle_legacy(link, mut c, id, method, params)
+        handle_legacy(mut s, id, method, params)
         return
     }
     let version = named.as_str() ?? String()
     if version != mcpclient.MODERN {
         let data = Obj.new().j("supported", versions()).s("requested", version.copy()).done()
-        println("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("error", Obj.new().i("code", -32022).s("message", "loom doesn't speak MCP {version}").j("data", data).done()).done()}")
+        s.out.line("{Obj.new().s("jsonrpc", String("2.0")).j("id", id).j("error", Obj.new().i("code", -32022).s("message", "loom doesn't speak MCP {version}").j("data", data).done()).done()}")
         return
     }
     if not is_object(at(meta, "io.modelcontextprotocol/clientCapabilities")) {
-        reply_error(id, -32602, String("A request in MCP 2026-07-28 says what its client can do, as _meta's io.modelcontextprotocol/clientCapabilities"))
+        s.out.reply_error(id, -32602, String("A request in MCP 2026-07-28 says what its client can do, as _meta's io.modelcontextprotocol/clientCapabilities"))
         return
     }
     if method == "server/discover" {
-        reply(id, modern_list(discovered()))
+        s.out.reply(id, modern_list(discovered()))
     } else if method == "tools/list" or method == "tools/call" {
-        tools_request(link, mut c, id, method, params, true)
+        tools_request(mut s, id, method, params, true)
     } else {
-        reply_error(id, -32601, "loom doesn't offer {method}")
+        s.out.reply_error(id, -32601, "loom doesn't offer {method}")
     }
 }
 
-fn handle_legacy(link: Link, c: mut Code, id: Json, method: String, params: Json) {
+fn handle_legacy(s: mut SessionState, id: own Json, method: String, params: Json) {
     if method == "initialize" {
         let asked = str_at(params, "protocolVersion") ?? String()
         let version = if mcpclient.legacy(asked.copy()) { asked } else { String(mcpclient.LEGACY[0]) }
-        reply(id, Obj.new().s("protocolVersion", version).j("capabilities", Obj.new().j("tools", Obj.new().b("listChanged", true).done()).done()).j("serverInfo", server_info()).done())
+        s.out.reply(id, Obj.new().s("protocolVersion", version).j("capabilities", Obj.new().j("tools", Obj.new().b("listChanged", true).done()).done()).j("serverInfo", server_info()).done())
     } else if method == "ping" {
-        reply(id, Obj.new().done())
+        s.out.reply(id, Obj.new().done())
     } else if method == "tools/list" or method == "tools/call" {
-        tools_request(link, mut c, id, method, params, false)
+        tools_request(mut s, id, method, params, false)
     } else {
-        reply_error(id, -32601, "loom doesn't offer {method}")
-    }
-}
-
-fn reply_as(id: Json, result: Json, modern: bool, list: bool) {
-    if not modern {
-        reply(id, result)
-    } else if list {
-        reply(id, modern_list(result))
-    } else {
-        reply(id, modern_result(result))
+        s.out.reply_error(id, -32601, "loom doesn't offer {method}")
     }
 }
 
 // tools/list and tools/call, in either era.
-fn tools_request(link: Link, c: mut Code, id: Json, method: String, params: Json, modern: bool) {
+fn tools_request(s: mut SessionState, id: own Json, method: String, params: Json, modern: bool) {
     if method == "tools/list" {
-        if c.on {
+        if s.code_on {
             // Weft's, while it's on, are direct as show_card is (docs/weft.md, "Weft").
-            var listed = tools.code_mode_tools(c.routine)
+            var listed = tools.code_mode_tools(s.routine)
             if env.variable(String("LOOM_WEFT")) == some(String("1")) {
                 listed = tools.weft_first(listed)
                 listed.extend(tools.weft_tools())
             }
-            if let s = computer_on() { listed.extend(systems.tools_on(s)) }
+            if let sys = computer_on() { listed.extend(systems.tools_on(sys)) }
             listed.extend(worker_tools_here())
-            reply_as(id, Obj.new().j("tools", Json.Array(listed)).done(), modern, true)
+            s.out.reply_as(id, Obj.new().j("tools", Json.Array(listed)).done(), modern, true)
             return
         }
-        match own_tools(link, mut c) {
-            ok(t) => {
-                c.own_names = names_of(t.copy())
-                c.own_at = some(unsafe { Instant.now() })
-                reply_as(id, t, modern, true)
-            },
-            err(e) => reply_error(id, -32603, "loom's instance didn't answer: {e}"),
-        }
+        var to = s.code_to.copy()
+        to.send(CodeMsg.ListOwn(id, modern))
         return
     }
     let name = str_at(params.copy(), "name") ?? String()
     let arguments = at(params.copy(), "arguments")
+    let key = "{id}"
+    let cancel_rx = Receiver<bool>()
+    s.active.insert(key.copy(), cancel_rx.sender())
     // In Code Mode a call by a tool's own name still goes to the instance,
     // which decides it as ever.
-    if c.on and name == "search_tools" {
-        reply_as(id, c.search(link, arguments), modern, false)
-        c.report(link)
-    } else if c.on and name == "run_code" {
+    if s.code_on and name == "search_tools" {
+        var to = s.code_to.copy()
+        to.send(CodeMsg.Search(id, key, arguments, modern, s.done_tx.copy()))
+    } else if s.code_on and name == "run_code" {
         let progress = at(at(params, "_meta"), "progressToken")
-        reply_as(id, c.run(link, arguments, progress), modern, false)
-        c.tidy(link)
-        c.report(link)
+        var to = s.code_to.copy()
+        to.send(CodeMsg.StartScript(id, key, arguments, progress, modern, cancel_rx, s.done_tx.copy()))
     } else {
-        let text = link.call_text(name, arguments)
-        reply_text(id, if modern { final_text(text) } else { text })
         // A modern client lists them again each time (ttlMs 0).
-        if not c.on and not modern { c.tell_new_tools(link) }
+        let tell = if not s.code_on and not modern { some(s.code_to.copy()) } else { none }
+        _ = unsafe { Thread.spawn(DirectCall { link: Link { base: s.link.base.copy(), token: s.link.token.copy() }, id: id, key: key, name: name, arguments: arguments, modern: modern, tell_tools: tell, out: s.out.copy(), cancel: cancel_rx, done: s.done_tx.copy() }) }
     }
 }
 
@@ -1715,16 +2081,40 @@ pub fn serve() ! Error {
     let base = env.variable(String("LOOM_URL")) else { fail "LOOM_URL isn't set: loom mcp is started by loom's instance" }
     let token = env.variable(String("LOOM_MCP_TOKEN")) else { fail "LOOM_MCP_TOKEN isn't set: loom mcp is started by loom's instance" }
     let link = Link { base: base, token: token }
-    var c = Code { on: env.variable(String("LOOM_CODE_MODE")) == some(String("1")), deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: env.variable(String("LOOM_ROUTINE")) == some(String("1")), kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+    let code_on = env.variable(String("LOOM_CODE_MODE")) == some(String("1"))
+    let routine = env.variable(String("LOOM_ROUTINE")) == some(String("1"))
+    let out_rx = Receiver<String>()
+    let out = Out { to: out_rx.sender() }
+    let writer = unsafe { Thread.spawn(Writer { lines: out_rx }) }
+    let code_rx = Receiver<CodeMsg>()
+    let code_to = code_rx.sender()
+    let c = Code { on: code_on, deno: String(), loaded: false, tools: List<Tool>(), servers: Map<String, Server>(), trouble: List<String>(), said_trouble: List<String>(), signing: List<String>(), tried: List<String>(), runs: 0, cache: String(), warm: some(link.ask_tools()), spare: none, spare_at: none, done: none, known_icons: Json.Null, own_at: none, own_names: String(), routine: routine, kept: List<(String, Json)>(), used: List<Json>(), calls_now: List<Json>(), sigs_now: LinkedMap<String, Json>(), hide: List<String>() }
+    let actor = unsafe { Thread.spawn(CodeActor { link: Link { base: link.base.copy(), token: link.token.copy() }, code: c, out: out.copy(), self_to: code_to.copy(), inbox: code_rx }) }
+    let done_rx = Receiver<String>()
+    let done_tx = done_rx.sender()
+    var state = SessionState { link: link, code_on: code_on, routine: routine, code_to: code_to.copy(), out: out.copy(), active: Map<String, Sender<bool>>(), done_tx: done_tx, done_rx: done_rx }
     var input = io.Lines()
     while let line = input.next() {
         if line.trim().len() == 0 { continue }
         match parse(line.copy()) {
-            ok(m) => handle(link, mut c, m),
-            err(_) => reply_error(Json.Null, -32700, String("that line isn't JSON")),
+            ok(m) => handle(mut state, m),
+            err(_) => state.out.reply_error(Json.Null, -32700, String("that line isn't JSON")),
         }
     }
-    c.stop()
+    var cancel_all = List<String>()
+    for (k, _) in state.active { cancel_all.push(k.copy()) }
+    for k in cancel_all {
+        if let tx = state.active.remove(k) {
+            var send_cancel = tx
+            send_cancel.send(true)
+        }
+    }
+    var stop_code = code_to
+    stop_code.send(CodeMsg.Stop)
+    actor.join()
+    state.out.to.close()
+    out.to.close()
+    writer.join()
 }
 
 @test

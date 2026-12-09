@@ -1,0 +1,191 @@
+module tests.protocol.browser_hang
+
+// A hung browser_open doesn't block unrelated tools, stopping a turn cancels
+// the browser work underneath, notifications/cancelled cancels an in-flight
+// browser call, and an uncancelled hang times out in seconds rather than an
+// hour (GitHub #720).
+//
+//     calx tests/protocol/browser_hang.calx
+//
+// ci-area: browser
+import std.fs
+import std.http.server.{Response, Server}
+import std.json.{Json}
+import std.process.{exit}
+import std.thread.{Task, sleep}
+import shared.obj.{Obj, at, str_at}
+import server.browser
+import server.store.{now}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, calx, check}
+
+const START_MS: u32 = 120000
+const LONG: u32 = 600000
+
+// A local HTTP server with /ok (answers at once) and /hang (never answers),
+// signalling each /hang arrival so the test knows Chrome is in flight.
+struct SlowSite {
+    server: Server
+    stop: Receiver<bool>
+    hung: Sender<bool>
+}
+
+impl Task for SlowSite {
+    fn run(own self) {
+        var server = self.server
+        var stop = self.stop
+        var hung = self.hung
+        loop {
+            if stop.next() != none { break }
+            match server.next(50) {
+                some(req) => {
+                    if req.path == "/ok" {
+                        server.respond(req, Response.html(String("<!doctype html><title>Fast</title><h1>Fast page</h1>")))
+                    } else if req.path == "/hang" {
+                        hung.send(true)
+                    } else {
+                        server.respond(req, Response.error(404))
+                    }
+                },
+                none => {},
+            }
+        }
+        server.shutdown(500)
+    }
+}
+
+fn reply_in(app: mut Session, conversation: String, wait_ms: u32 = 30000) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created", wait_ms)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: String, text: String, wait_ms: u32 = 30000) -> String ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", cid).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation, wait_ms)
+}
+
+fn kept_script(code: String) -> String {
+    return "/mcpkeep run_code {Obj.new().s("code", code).done()}"
+}
+
+fn start_script(code: String) -> String {
+    return "/mcpstart run_code {Obj.new().s("code", code).done()}"
+}
+
+fn see(passed: bool, what: String, got: String) ! Error {
+    if not passed { fail "failed: {what}, from:\n{got}" }
+    println("ok    {what}")
+}
+
+fn run(i: Instance) ! Error {
+    let srv = try Server.listen(0)
+    let site_url = srv.url().trim_suffix("/").copy()
+    let stop_rx = Receiver<bool>()
+    var stop_tx = stop_rx.sender()
+    var hung_rx = Receiver<bool>()
+    let site_thread = unsafe { Thread.spawn(SlowSite { server: srv, stop: stop_rx, hung: hung_rx.sender() }) }
+
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let fake_mcp = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    let fake = Obj.new().s("name", String("fake")).s("command", calx()).j("args", Json.Array([Json.Str(fake_mcp)])).done()
+    _ = try app.cmd("q_1", "mcp.put", fake)
+    let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Browser")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("permission", String("auto")).j("mcp", Json.Array([Json.Str(String("fake"))])).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_3", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    // Keep the browser open between turns so each test hits a live browser.
+    _ = try app.cmd("q_4", "browser.watch", Obj.new().s("agent", agent.copy()).b("on", true).done())
+
+    let ok_url = "{site_url}/ok"
+    let hang_url = "{site_url}/hang"
+
+    // Warm up Deno and Chrome once.
+    let warm = try say(mut app, chat.copy(), String("m_0"), kept_script("return await loom.browser_open(\{ url: \"{ok_url}\" \});"), LONG)
+    if warm.contains("Deno couldn't be fetched") or warm.contains("Deno has no build") {
+        println("skip  browser_hang: {warm}")
+        app.close()
+        stop_tx.send(true)
+        site_thread.join()
+        return
+    }
+    try see(warm.contains("Page: Fast"), "warmup opens a fast page in run_code", warm)
+
+    // --- 1. Stopping a hung browser_open from the chat cancels it and frees later tools ---
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", chat.copy()).s("text", kept_script("return await loom.browser_open(\{ url: \"{hang_url}\" \});")).done())
+    let ack1 = try app.until("ack", "", 30000)
+    let run1 = str_at(ack1, "run") ?? String()
+    let arrived1 = unsafe { hung_rx.wait_for(20000000000) }
+    try check(arrived1 != none, "Chrome reaches the hanging page")
+    let stop_began = now()
+    try app.send(Obj.new().s("t", String("cancel")).s("run", run1).done())
+    let fin1 = try app.until("event", "run.finished", 15000)
+    let stop_ms = now() - stop_began
+    try see(str_at(fin1.copy(), "status") == some(String("cancelled")) and stop_ms < 10000, "stopping from the chat cancels the hung browser_open quickly ({stop_ms} ms)", "{fin1}")
+
+    // Immediately after stopping, unrelated tools on the same kept loom mcp work.
+    let echo1 = try say(mut app, chat.copy(), String("m_2"), kept_script("return (await mcp.fake.echo(\{ text: \"after-stop\" \})).said;"), 15000)
+    try see(echo1.contains("after-stop"), "run_code calling another MCP server works immediately after stop", echo1)
+    let note1 = try say(mut app, chat.copy(), String("m_3"), String(#"/mcpkeep propose_note {"text":"note after stop"}"#), 15000)
+    try see(note1.starts_with("propose_note:"), "propose_note works immediately after stop", note1)
+    let search1 = try say(mut app, chat.copy(), String("m_4"), String(#"/mcpkeep search_tools {"query":"echo"}"#), 15000)
+    try see(search1.contains("mcp.fake.echo"), "search_tools works immediately after stop", search1)
+    let recovered1 = try say(mut app, chat.copy(), String("m_5"), kept_script("return await loom.browser_open(\{ url: \"{ok_url}\" \});"), START_MS)
+    try see(recovered1.contains("Page: Fast"), "browser_open works again after cancellation", recovered1)
+
+    // --- 2. While browser_open is still hung, unrelated tools aren't blocked, and notifications/cancelled aborts it ---
+    while hung_rx.next() != none {}
+    let started = try say(mut app, chat.copy(), String("m_6"), start_script("return await loom.browser_open(\{ url: \"{hang_url}\" \});"), 15000)
+    try see(started.starts_with("started "), "starts a hung run_code(browser_open) in the background", started.copy())
+    let hung_id = started[8..].trim().copy()
+    let arrived2 = unsafe { hung_rx.wait_for(20000000000) }
+    try check(arrived2 != none, "second hung browser_open is in flight")
+
+    // While it hangs, direct loom tools, search_tools and another run_code all answer at once.
+    let note2 = try say(mut app, chat.copy(), String("m_7"), String(#"/mcpkeep propose_note {"text":"note while hung"}"#), 15000)
+    try see(note2.starts_with("propose_note:"), "propose_note isn't blocked by a hung browser_open", note2)
+    let search2 = try say(mut app, chat.copy(), String("m_8"), String(#"/mcpkeep search_tools {"query":"echo"}"#), 15000)
+    try see(search2.contains("mcp.fake.echo"), "search_tools isn't blocked by a hung browser_open", search2)
+    let echo2 = try say(mut app, chat.copy(), String("m_9"), kept_script("return (await mcp.fake.echo(\{ text: \"while-hung\" \})).said;"), 15000)
+    try see(echo2.contains("while-hung"), "run_code calling another MCP server isn't blocked by a hung browser_open", echo2)
+
+    // notifications/cancelled cancels the hung run_code and its browser call underneath.
+    let cancelled = try say(mut app, chat.copy(), String("m_10"), "/mcpcancel {hung_id}", 15000)
+    try see(cancelled == "cancelled {hung_id}", "sends notifications/cancelled for the hung request", cancelled)
+    unsafe { sleep(500000000) }
+    let recovered2 = try say(mut app, chat.copy(), String("m_11"), kept_script("return await loom.browser_open(\{ url: \"{ok_url}\" \});"), START_MS)
+    try see(recovered2.contains("Page: Fast"), "browser_open works after notifications/cancelled", recovered2)
+
+    // --- 3. An uncancelled hung browser_open times out in ~30 s, not ~1 hour ---
+    let timeout_began = now()
+    let timed = try say(mut app, chat.copy(), String("m_12"), kept_script("try \{ await loom.browser_open(\{ url: \"{hang_url}\" \}); return \"opened\"; \} catch (e) \{ return \"err: \" + e.message; \}"), 60000)
+    let timeout_ms = now() - timeout_began
+    try see(timed.contains("in time") and timeout_ms < 50000, "an uncancelled hung browser_open times out with a clear error in {timeout_ms} ms", timed)
+    let recovered3 = try say(mut app, chat.copy(), String("m_13"), kept_script("return await loom.browser_open(\{ url: \"{ok_url}\" \});"), START_MS)
+    try see(recovered3.contains("Page: Fast"), "browser_open works again after timing out", recovered3)
+
+    app.close()
+    stop_tx.send(true)
+    site_thread.join()
+}
+
+fn main() ! Error {
+    if browser.find() == none {
+        println("browser_hang: skipped, there's no Chrome, Edge or Chromium here")
+        return
+    }
+    let i = try Instance.start()
+    match run(i.copy()) {
+        ok => {
+            i.stop()
+            println("\nbrowser_hang: all good")
+        },
+        err(e) => {
+            i.stop()
+            eprintln("\n{e}")
+            exit(1)
+        },
+    }
+}

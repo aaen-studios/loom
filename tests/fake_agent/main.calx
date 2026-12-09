@@ -9,7 +9,8 @@ module tests.fake_agent.main
 //     plain text          says that line, streamed a word at a time
 //     /say TEXT           the same, with each \n in it a line break
 //     /think TEXT         an agent_thought_chunk
-//     /plan A; B; C       a plan with those entries
+//     /plan A; B; C       a plan with those entries, pending, or done with "+ "
+//                         before one and the one it's on with "> "
 //     /tool TITLE         a tool call that runs and completes
 //     /toolout TITLE|OUT  a tool call (kind other) that completes with OUT, as
 //                         text, as what it gives back
@@ -253,6 +254,8 @@ pub enum Step {
     Context
     Mcp(String, String)
     McpKeep(String, String)
+    McpStart(String, String)
+    McpCancel(i64)
     McpQuiet(String, String)
     McpNew(String, String)
     McpStep(String, String, bool)    // /mcp, told of as a tool call first, as a real program does, and whether it says the result
@@ -356,12 +359,14 @@ pub fn script(text: String) -> List<Step> {
             steps.push(Step.Crash)
         } else if word == "/files" {
             steps.push(Step.Files)
-        } else if word == "/mcp" or word == "/mcpkeep" or word == "/mcpquiet" or word == "/mcpnew" or word == "/mcpstep" or word == "/mcpstepquiet" {
+        } else if word == "/mcp" or word == "/mcpkeep" or word == "/mcpstart" or word == "/mcpquiet" or word == "/mcpnew" or word == "/mcpstep" or word == "/mcpstepquiet" {
             let (tool, args) = match rest.find(" ") {
                 some(at) => (rest[..at].copy(), rest[at + 1..].copy()),
                 none => (rest.copy(), String(#"{}"#)),
             }
-            steps.push(if word == "/mcp" { Step.Mcp(tool, args) } else if word == "/mcpstep" { Step.McpStep(tool, args, true) } else if word == "/mcpstepquiet" { Step.McpStep(tool, args, false) } else if word == "/mcpkeep" { Step.McpKeep(tool, args) } else if word == "/mcpquiet" { Step.McpQuiet(tool, args) } else { Step.McpNew(tool, args) })
+            steps.push(if word == "/mcp" { Step.Mcp(tool, args) } else if word == "/mcpstep" { Step.McpStep(tool, args, true) } else if word == "/mcpstepquiet" { Step.McpStep(tool, args, false) } else if word == "/mcpkeep" { Step.McpKeep(tool, args) } else if word == "/mcpstart" { Step.McpStart(tool, args) } else if word == "/mcpquiet" { Step.McpQuiet(tool, args) } else { Step.McpNew(tool, args) })
+        } else if word == "/mcpcancel" {
+            steps.push(Step.McpCancel(i64.parse(rest.trim().copy()) ?? 0))
         } else if word == "/context" {
             steps.push(Step.Context)
         } else if word == "/uptime" {
@@ -1065,6 +1070,56 @@ impl Agent {
         return said
     }
 
+    fn start_kept(a: mut Agent, session: String, tool: String, args: String) -> String {
+        let child = match a.kept.remove(session.copy()) {
+            some(ch) => ch,
+            none => match a.start_loom(session.copy()) {
+                ok(ch) => ch,
+                err(e) => return "{e}",
+            },
+        }
+        a.kept_id += 1
+        let n = a.kept_id
+        let arguments = match parse(args.copy()) {
+            ok(j) => j,
+            err(_) => {
+                a.kept.insert(session.copy(), child)
+                return "the arguments aren't JSON: {args}"
+            },
+        }
+        var p = LinkedMap<String, Json>()
+        p.insert("name", js(tool))
+        p.insert("arguments", arguments)
+        var m = LinkedMap<String, Json>()
+        m.insert("jsonrpc", js(String("2.0")))
+        m.insert("id", int(n))
+        m.insert("method", js(String("tools/call")))
+        m.insert("params", Json.Object(p))
+        let out = match child.write_text("{Json.Object(m)}\n") {
+            ok => "started {n}",
+            err(e) => "loom mcp: {e}",
+        }
+        a.kept.insert(session.copy(), child)
+        return out
+    }
+
+    fn cancel_kept(a: mut Agent, session: String, id: i64) -> String {
+        let child = a.kept.remove(session.copy()) else return String("no loom mcp")
+        var p = LinkedMap<String, Json>()
+        p.insert("requestId", int(id))
+        p.insert("reason", js(String("cancelled")))
+        var m = LinkedMap<String, Json>()
+        m.insert("jsonrpc", js(String("2.0")))
+        m.insert("method", js(String("notifications/cancelled")))
+        m.insert("params", Json.Object(p))
+        let out = match child.write_text("{Json.Object(m)}\n") {
+            ok => "cancelled {id}",
+            err(e) => "loom mcp: {e}",
+        }
+        a.kept.insert(session.copy(), child)
+        return out
+    }
+
     // Calls `tool` of loom's own MCP server as a client of MCP 2026-07-28: no
     // initialize, and each request says its version in its _meta.
     fn call_modern(a: Agent, session: String, tool: String, args: String) -> String {
@@ -1271,10 +1326,20 @@ impl Agent {
                 Step.Plan(entries) => {
                     var list = List<Json>()
                     for e in entries {
+                        // "+ " before an entry says it's done, and "> " that it's the one on.
+                        var status = String("pending")
+                        var content = e.copy()
+                        if e.starts_with("+ ") {
+                            status = String("completed")
+                            content = e[2..].trim().copy()
+                        } else if e.starts_with("> ") {
+                            status = String("in_progress")
+                            content = e[2..].trim().copy()
+                        }
                         var o = LinkedMap<String, Json>()
-                        o.insert("content", js(e))
+                        o.insert("content", js(content))
                         o.insert("priority", js(String("medium")))
-                        o.insert("status", js(String("pending")))
+                        o.insert("status", js(status))
                         list.push(Json.Object(o))
                     }
                     var u = LinkedMap<String, Json>()
@@ -1552,7 +1617,15 @@ impl Agent {
                 },
                 Step.Context => chunk(session.copy(), "agent_message_chunk", if context.len() > 0 { context.copy() } else { String("no context") }),
                 Step.Mcp(tool, args) => chunk(session.copy(), "agent_message_chunk", a.call_loom(session.copy(), tool, args)),
-                Step.McpKeep(tool, args) => chunk(session.copy(), "agent_message_chunk", a.call_kept(session.copy(), tool, args)),
+                Step.McpKeep(tool, args) => {
+                    chunk(session.copy(), "agent_message_chunk", a.call_kept(session.copy(), tool, args))
+                    if a.idle(1) {
+                        reason = String("cancelled")
+                        break
+                    }
+                },
+                Step.McpStart(tool, args) => chunk(session.copy(), "agent_message_chunk", a.start_kept(session.copy(), tool, args)),
+                Step.McpCancel(req_id) => chunk(session.copy(), "agent_message_chunk", a.cancel_kept(session.copy(), req_id)),
                 Step.McpQuiet(tool, args) => {
                     _ = a.call_kept(session.copy(), tool, args)
                 },
