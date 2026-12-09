@@ -102,12 +102,18 @@ final class CalxCore: CoreLink, @unchecked Sendable {
             loom_core_start(buf.bindMemory(to: UInt8.self).baseAddress, buf.count, { json, len, ctx in
                 guard let json, let ctx else { return }
                 let inbox = Unmanaged<Inbox>.fromOpaque(UnsafeRawPointer(ctx)).takeUnretainedValue()
-                let data = Data(bytes: json, count: len)
+                let buf = UnsafeBufferPointer(start: json, count: len)
+                if let nl = buf.firstIndex(of: 0x0A), nl + 1 < len,
+                   let head = try? JSON(parsing: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: json), count: nl, deallocator: .none)),
+                   !head["t"].text.isEmpty {
+                    // A computer's screen or the browser's page, as the instance sent it.
+                    let payload = Data(bytes: json.advanced(by: nl + 1), count: len - nl - 1)
+                    inbox.push(Picture(head: head, jpeg: payload))
+                    return
+                }
+                let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: json), count: len, deallocator: .none)
                 if let frame = try? JSON(parsing: data) {
                     inbox.push(frame)
-                } else if let picture = Picture(message: data) {
-                    // A computer's screen or the browser's page, as the instance sent it.
-                    inbox.push(picture)
                 }
             }, raw)
         }

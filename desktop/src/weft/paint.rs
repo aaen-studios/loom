@@ -87,7 +87,7 @@ fn kept_picture(
     if fresh {
         let pix = make()?;
         let (w, h) = (pix.width(), pix.height());
-        let buffer = image::RgbaImage::from_raw(w, h, raster::bgra(&pix))?;
+        let buffer = image::RgbaImage::from_raw(w, h, raster::into_bgra(pix))?;
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let pic = Pic {
             key,
@@ -233,10 +233,15 @@ pub fn picture(
     (Arc::as_ptr(ops) as usize, w, h, t.p.dark).hash(&mut hash);
     // Zoomed, the part of it on show.
     vb.map(f32::to_bits).hash(&mut hash);
-    // A picture that has come since, drawn again with it.
-    let mut here: Vec<&String> = paths.keys().collect();
-    here.sort();
-    here.hash(&mut hash);
+    // A picture that has come since, drawn again with it: hash only files this drawing uses.
+    for op in ops.iter() {
+        let sha = match op {
+            Op::Image { file, .. } | Op::Tiles { file, .. } => file,
+            _ => continue,
+        };
+        sha.hash(&mut hash);
+        paths.get(sha).hash(&mut hash);
+    }
     for c in [
         rgba_of(t, &Color::Current, current),
         rgba_of(t, &Color::Token("accent".into(), 1.0), current),
@@ -309,6 +314,50 @@ fn turned<R>(
     window.with_transform(ProjectiveTransform { m }, f)
 }
 
+fn hash_color(c: &Color, h: &mut DefaultHasher) {
+    std::mem::discriminant(c).hash(h);
+    match c {
+        Color::Token(name, a) => {
+            name.hash(h);
+            a.to_bits().hash(h);
+        }
+        Color::Rgba(n) => n.hash(h),
+        Color::Shown(n, a) => {
+            n.hash(h);
+            a.to_bits().hash(h);
+        }
+        Color::Transparent | Color::Current => {}
+    }
+}
+
+fn hash_paint(p: &Paint, h: &mut DefaultHasher) {
+    std::mem::discriminant(p).hash(h);
+    match p {
+        Paint::Color(c) => hash_color(c, h),
+        Paint::Linear(angle, stops) => {
+            angle.to_bits().hash(h);
+            for (at, c) in stops {
+                at.to_bits().hash(h);
+                hash_color(c, h);
+            }
+        }
+        Paint::Radial(center, stops) => {
+            center.map(f32::to_bits).hash(h);
+            for (at, c) in stops {
+                at.to_bits().hash(h);
+                hash_color(c, h);
+            }
+        }
+        Paint::Conic(params, stops) => {
+            params.map(f32::to_bits).hash(h);
+            for (at, c) in stops {
+                at.to_bits().hash(h);
+                hash_color(c, h);
+            }
+        }
+    }
+}
+
 /// A box's rich paint (`Paint::rich`) in `b`, its corners rounded by `radii`.
 pub fn box_paint(
     p: &Paint,
@@ -328,7 +377,8 @@ pub fn box_paint(
         return;
     }
     let mut hash = DefaultHasher::new();
-    (format!("{p:?}"), w, h, t.p.dark).hash(&mut hash);
+    hash_paint(p, &mut hash);
+    (w, h, t.p.dark).hash(&mut hash);
     rgba_of(t, &Color::Token("accent".into(), 1.0), current)
         .map(f32::to_bits)
         .hash(&mut hash);

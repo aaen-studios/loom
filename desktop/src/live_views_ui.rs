@@ -232,7 +232,7 @@ impl Loom {
     /// true (`live_tick`).
     fn lives_shown(&self) -> bool {
         self.live_header.is_some()
-            || self.rows.iter().any(|r| match r {
+            || self.rows.iter().any(|r| match r.as_ref() {
                 Row::Message(m) => m.blocks.iter().any(|b| {
                     b.kind == "view"
                         && b.view

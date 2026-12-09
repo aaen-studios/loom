@@ -208,9 +208,9 @@ struct ChatView: View {
                 }
             }
             // While a view in the chat plays, a chip first: a tap mutes them all.
-            if thread == nil, WeftAudio.shared.changes >= 0, WeftAudio.shared.playing({ id in model.messages.contains { $0.id == id } }) != nil {
+            if thread == nil, WeftAudio.shared.changes >= 0, WeftAudio.shared.playing({ id in model.hasMessage(id) }) != nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    WSoundChip(tint: P.thread(agent?.color ?? "")) { id in model.messages.contains { $0.id == id } }
+                    WSoundChip(tint: P.thread(agent?.color ?? "")) { id in model.hasMessage(id) }
                 }
             }
             // How full the agent's session context is, in a group chat the member's that
@@ -1406,6 +1406,8 @@ struct Reply: View {
         #endif
         let model = session.model
         let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden)
+        let inlineLinks = model.inline(message)
+        let srcAt: Int? = message.sources.isEmpty || pin != nil ? nil : sourcesAt(laid)
         // A reply that's only the line saying its turn went on in the background is
         // loom's words across the chat, with no name or thread of the agent's.
         let onlyHanded = !laid.isEmpty && laid.allSatisfy { part in
@@ -1435,7 +1437,7 @@ struct Reply: View {
                 }
             }
             ForEach(Array(laid.enumerated()), id: \.offset) { _, part in
-                self.part(part, onTheWay: false)
+                self.part(part, onTheWay: false, links: inlineLinks, sourcesAt: srcAt)
             }
             // The pictures it names, as the chat's pictures are, opening in the viewer
             // (docs/chat.md, "Mentions").
@@ -1445,7 +1447,7 @@ struct Reply: View {
             } else if pictured.count > 1 {
                 PictureFan(files: pictured.compactMap(\.picture), named: pictured)
             }
-            if pin == nil && !message.sources.isEmpty && sourcesAt(laid) == nil {
+            if pin == nil && !message.sources.isEmpty && srcAt == nil {
                 SourcesTab(message: message)
             }
             // The T3 threads it started or names, each a card.
@@ -1477,11 +1479,6 @@ struct Reply: View {
         return out
     }
 
-    private var links: Inline { session.model.inline(message) }
-
-    /// The block whose bubble the reply's sources hang from: its last words.
-    private var sourcesAt: Int? { message.sources.isEmpty || pin != nil ? nil : sourcesAt(parts(message, tools: session.model.tools, thoughts: thoughts != Prefs.thoughtsHidden)) }
-
     private func sourcesAt(_ laid: [Part]) -> Int? {
         for part in laid.reversed() {
             if let last = part.words(message).last { return last }
@@ -1490,14 +1487,14 @@ struct Reply: View {
     }
 
     @ViewBuilder
-    private func part(_ part: Part, onTheWay: Bool) -> some View {
+    private func part(_ part: Part, onTheWay: Bool, links: Inline, sourcesAt: Int?) -> some View {
         switch part {
         case .words(let run):
-            words(run, onTheWay: onTheWay)
+            words(run, onTheWay: onTheWay, links: links, sourcesAt: sourcesAt)
         case .held(let run):
-            held(run)
+            held(run, links: links, sourcesAt: sourcesAt)
         case .beside(let item, let run):
-            beside(item, run)
+            beside(item, run, links: links, sourcesAt: sourcesAt)
         case .tools where pin != nil, .fold where pin != nil:
             EmptyView()
         case .tools(let run) where onTheWay:
@@ -1527,7 +1524,7 @@ struct Reply: View {
                     if openThoughts.contains(key) { openThoughts.remove(key) } else { openThoughts.insert(key) }
                 } steps: {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        AnyView(self.part(step, onTheWay: true))
+                        AnyView(self.part(step, onTheWay: true, links: links, sourcesAt: sourcesAt))
                     }
                 }
                 // Each message_agent call, a line of its own under the steps (docs/agents.md,
@@ -1552,19 +1549,19 @@ struct Reply: View {
 
     /// Words with pages or files placed inside them (docs/agents-that-do-things.md, "Where things go in a
     /// reply"): one bubble the reply's width, holding them in order. Its sources under it.
-    private func held(_ run: [Int]) -> some View {
-        wideBubble(run) {
-            ForEach(run, id: \.self) { i in placed(i) }
+    private func held(_ run: [Int], links: Inline, sourcesAt: Int?) -> some View {
+        wideBubble(run, sourcesAt: sourcesAt) {
+            ForEach(run, id: \.self) { i in placed(i, links: links) }
         }
     }
 
     /// A page or a file placed beside words, and those words (docs/agents-that-do-things.md, "Where things go
     /// in a reply"): one bubble the reply's width, it at the top, as it is on a desktop
     /// too narrow to have it beside them, and the words under it.
-    private func beside(_ item: Int, _ run: [Int]) -> some View {
-        wideBubble(run) {
-            placed(item).frame(maxWidth: besideWidth, alignment: .leading)
-            ForEach(run, id: \.self) { i in placed(i) }
+    private func beside(_ item: Int, _ run: [Int], links: Inline, sourcesAt: Int?) -> some View {
+        wideBubble(run, sourcesAt: sourcesAt) {
+            placed(item, links: links).frame(maxWidth: besideWidth, alignment: .leading)
+            ForEach(run, id: \.self) { i in placed(i, links: links) }
         }
     }
 
@@ -1572,7 +1569,7 @@ struct Reply: View {
     /// is where replies aren't bubbles, with the reply's sources under it when they hang
     /// from one of `run`.
     @ViewBuilder
-    private func wideBubble<Content: View>(_ run: [Int], @ViewBuilder _ content: () -> Content) -> some View {
+    private func wideBubble<Content: View>(_ run: [Int], sourcesAt: Int?, @ViewBuilder _ content: () -> Content) -> some View {
         let inside = VStack(alignment: .leading, spacing: Tokens.Space.m, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -1591,7 +1588,7 @@ struct Reply: View {
     /// Block `i` in a bubble with others: its words, or its page with a thin edge and
     /// rounded corners of its own, or its file.
     @ViewBuilder
-    private func placed(_ i: Int) -> some View {
+    private func placed(_ i: Int, links: Inline) -> some View {
         let b = message.blocks[i]
         if b.kind == "view" {
             WeftInChat(message: message.id, view: b.view, tint: P.thread(agent?.color ?? ""))
@@ -1613,17 +1610,17 @@ struct Reply: View {
     /// Words one after another, a bubble each, joined as one answer, or on the way to the
     /// answer, quieter.
     @ViewBuilder
-    private func words(_ run: [Int], onTheWay: Bool) -> some View {
+    private func words(_ run: [Int], onTheWay: Bool, links: Inline, sourcesAt: Int?) -> some View {
         if !onTheWay && replies == Prefs.bubbles {
             // Bubbles one after another join, as a messaging app's do (LOO-172): 2 pt apart,
             // with the corners where they meet small on the thread's side.
             VStack(alignment: .leading, spacing: joinedGap) {
                 ForEach(Array(run.enumerated()), id: \.element) { n, i in
-                    bubble(i, corners: Corners(mine: false, joined: .at(n, of: run.count)))
+                    bubble(i, corners: Corners(mine: false, joined: .at(n, of: run.count)), links: links, sourcesAt: sourcesAt)
                 }
             }
         } else {
-            plainWords(run, onTheWay: onTheWay)
+            plainWords(run, onTheWay: onTheWay, links: links, sourcesAt: sourcesAt)
         }
     }
 
@@ -1631,7 +1628,7 @@ struct Reply: View {
     /// person's, with its sources on a tab hanging from its bottom-left corner when they
     /// hang from it.
     @ViewBuilder
-    private func bubble(_ i: Int, corners c: Corners) -> some View {
+    private func bubble(_ i: Int, corners c: Corners, links: Inline, sourcesAt: Int?) -> some View {
         let b = message.blocks[i]
         // Only the last block grows while a reply is written.
         let live = message.live && i == message.blocks.count - 1
@@ -1652,7 +1649,7 @@ struct Reply: View {
 
     /// Words as they are where replies aren't bubbles, or on the way to the answer.
     @ViewBuilder
-    private func plainWords(_ run: [Int], onTheWay: Bool) -> some View {
+    private func plainWords(_ run: [Int], onTheWay: Bool, links: Inline, sourcesAt: Int?) -> some View {
         ForEach(run, id: \.self) { i in
             let b = message.blocks[i]
             // Only the last block grows while a reply is written.

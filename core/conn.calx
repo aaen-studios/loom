@@ -1115,7 +1115,21 @@ impl Conn {
 
     /// A frame from the instance. What changes the cache is applied before the app hears
     /// of it, so a crash between the two loses nothing.
+    fn ensure_held(mut self, batch: bool, held: mut bool) {
+        if batch and not held {
+            match self.cache.hold() {
+                ok => held = true,
+                err(e) => self.tell_error("cache", "{e}"),
+            }
+        }
+    }
+
     fn frame(mut self, text: own String) {
+        var held = false
+        self.handle_frame(text, false, mut held)
+    }
+
+    fn handle_frame(mut self, text: own String, batch: bool, held: mut bool) {
         // A view's frame (protocol.md, "Views") goes to the app as it came: the cache
         // keeps nothing of it, and it may come sixty times a second.
         if text.starts_with("\{\"t\":\"view.frame\"") {
@@ -1127,11 +1141,16 @@ impl Conn {
             err(_) => return,
         }
         let t = str_at(f, "t") ?? String()
+        if t == "delta" {
+            self.delta(f, text)
+            return
+        }
         if t == "moved" {
             self.moved(f)
             return
         }
         if t == "welcome" {
+            self.ensure_held(batch, mut held)
             // The instance's key, kept from the first welcome: a move is checked with it.
             if let key = str_at(f, "key") {
                 if self.known("instance_key") == none {
@@ -1166,6 +1185,7 @@ impl Conn {
             // The person's voice settings, which dictation and reading aloud start from.
             _ = self.put("{Obj.new().s("t", String("cmd")).s("id", String(voices.SETTINGS_ID)).s("name", String("voice.get")).j("args", Obj.new().done()).done()}")
         } else if t == "synced" {
+            self.ensure_held(batch, mut held)
             self.synced = true
             // The runs still going, as the instance has them: a run.started or
             // run.finished this cache never kept can't leave an agent shown working,
@@ -1207,6 +1227,7 @@ impl Conn {
             self.update = f.copy()
             self.tell_server()
         } else if t == "event" {
+            self.ensure_held(batch, mut held)
             // Before the cache applies it, while the run it ends is still there to read.
             // A live event with a cue and no notification to carry it sounds by itself,
             // as the prefs let it.
@@ -1288,6 +1309,7 @@ impl Conn {
                 return
             }
         } else if t == "snapshot" {
+            self.ensure_held(batch, mut held)
             match self.cache.replace(f) {
                 ok => {},
                 err(e) => {
@@ -1302,9 +1324,6 @@ impl Conn {
         } else if t == "device.call" {
             self.device_call(f)
             return
-        } else if t == "delta" {
-            self.delta(f, text)
-            return
         } else if t == "say" {
             // An agent's short update, said in live mode and never shown as a message:
             // the app hears of it only as what live mode plays.
@@ -1314,6 +1333,7 @@ impl Conn {
             }
             return
         } else if t == "ack" {
+            self.ensure_held(batch, mut held)
             match self.cache.sent(str_at(f, "cid") ?? String()) {
                 ok => {},
                 err(e) => self.tell_error("cache", "{e}"),
@@ -1332,6 +1352,7 @@ impl Conn {
             let code = str_at(f.copy(), "code") ?? String()
             if code == "unknown_conversation" or code == "bad_form" or code == "bad_answer" or code == "bad_reply" or code == "invalid" {
                 if let cid = str_at(f, "ref") {
+                    self.ensure_held(batch, mut held)
                     match self.cache.sent(cid) {
                         ok => {},
                         err(e) => self.tell_error("cache", "{e}"),
@@ -1341,6 +1362,7 @@ impl Conn {
         } else if t == "result" {
             let id = str_at(f, "id") ?? String()
             if id.starts_with(MAKING) {
+                self.ensure_held(batch, mut held)
                 self.made_conversation(f)
                 return
             }
@@ -1357,6 +1379,7 @@ impl Conn {
                 return
             }
             if id.starts_with(FILLING) {
+                self.ensure_held(batch, mut held)
                 self.filled(id[FILLING.len()..].copy(), f)
                 return
             }
@@ -1377,6 +1400,7 @@ impl Conn {
             }
             if let i = self.lists.position(|x| x == id) {
                 _ = self.lists.remove(i)
+                self.ensure_held(batch, mut held)
                 match self.cache.put_messages(at(at(f.copy(), "value"), "messages")) {
                     ok => {},
                     err(e) => self.tell_error("cache", "{e}"),
@@ -1486,19 +1510,13 @@ impl Conn {
             wait = 0
             match got {
                 Got.Text(text) => {
-                    if not held {
-                        match self.cache.hold() {
-                            ok => held = true,
-                            err(e) => self.tell_error("cache", "{e}"),
-                        }
-                    }
-                    self.frame(text)
+                    self.handle_frame(text, true, mut held)
                 },
                 // A browser's frame, to the app as it came: nothing in it is kept.
                 Got.Binary(b) => self.to_app.send(ToApp.Binary(b)),
                 Got.Nothing => break,
                 Got.Ended(e) => {
-                    _ = self.let_go()
+                    if held { _ = self.let_go() }
                     held = false
                     self.ended(e)
                     break
@@ -1507,8 +1525,10 @@ impl Conn {
         }
         // What the app heard of this burst was rolled back with it, and the cursor too:
         // the connection starts again, and the hello gets it all again.
-        if held and not self.let_go() { self.resync(String("the cache couldn't save what came")) }
-        if let err(e) = self.cache.truncate_if_big() { self.tell_error("cache", "{e}") }
+        if held {
+            if not self.let_go() { self.resync(String("the cache couldn't save what came")) }
+            if let err(e) = self.cache.truncate_if_big() { self.tell_error("cache", "{e}") }
+        }
     }
 
     // Saves what came since the hold, giving whether it was saved.

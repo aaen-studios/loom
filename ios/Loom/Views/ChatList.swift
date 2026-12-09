@@ -156,17 +156,21 @@ final class ChatListView: UICollectionView, UICollectionViewDelegate {
     /// The chat's rows now: the new ones put in, the gone ones taken out, and those that
     /// changed, or all with `context` changed, drawn again.
     func update(_ new: [ChatRow], context: ChatRowContext) {
-        let ids = new.map(\.id)
-        var byId: [String: ChatRow] = [:]
+        var ids: [String] = []
+        ids.reserveCapacity(new.count)
+        var byId: [String: ChatRow] = Dictionary(minimumCapacity: new.count)
         var changed: [String] = []
-        for r in new {
+        var sameOrder = new.count == order.count
+        for (i, r) in new.enumerated() {
+            ids.append(r.id)
+            if sameOrder && order[i] != r.id { sameOrder = false }
             byId[r.id] = r
             if let old = rows[r.id], old != r { changed.append(r.id) }
         }
         let redraw = context != self.context
         rows = byId
         self.context = context
-        if ids != order {
+        if !sameOrder {
             let stayed = Set(order)
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
@@ -186,9 +190,15 @@ final class ChatListView: UICollectionView, UICollectionViewDelegate {
     /// as older messages come in over it, or rows above it are taken out or change: what
     /// UIKit doesn't keep still by itself. Rows measured as they come near, it does.
     private func apply(_ snapshot: NSDiffableDataSourceSnapshot<Int, String>) {
-        // Laid out first, so where its rows are and where it's scrolled to agree.
-        layoutIfNeeded()
-        let before = following ? nil : anchor()
+        // Laid out first only when scrolled up so `anchor()` reads current cell frames;
+        // while following the tail, the pre-apply pass is unnecessary work.
+        let before: Anchor?
+        if following {
+            before = nil
+        } else {
+            layoutIfNeeded()
+            before = anchor()
+        }
         source.apply(snapshot, animatingDifferences: false)
         layoutIfNeeded()
         if let before, !moving { hold(before) }

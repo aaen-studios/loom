@@ -61,7 +61,7 @@ struct ListLine: Equatable, Sendable {
 extension Model {
     /// What the agents list says under `agent`'s name.
     func listLine(_ agent: Agent) -> ListLine {
-        let newest = conversation(of: agent.id).flatMap { id in conversations.first { $0.id == id }?.newest }
+        let newest = conversation(of: agent.id).flatMap { conversationRecord($0)?.newest }
         let at = newest?.at
         if let a = approvals.first(where: { a in runs.contains { $0.agent == agent.id && $0.id == a.run } }) {
             return ListLine(kind: .waiting, text: "Wants to \(a.title.prefix(1).lowercased())\(a.title.dropFirst())", at: at)
@@ -86,7 +86,7 @@ extension Model {
     /// What the agents list says under a group chat's name: its newest message, with who
     /// said it, or its members' names.
     func listLine(room: Room) -> ListLine {
-        let newest = conversations.first { $0.id == room.id }?.newest
+        let newest = conversationRecord(room.id)?.newest
         if room.members.contains(where: { m in runs.contains { $0.conversation == room.id && $0.agent == m && !$0.quiet } }) {
             return ListLine(kind: .working, text: "Answering", at: newest?.at)
         }
@@ -112,6 +112,8 @@ extension Model {
         return t.isEmpty ? nil : t
     }
 
+    nonisolated(unsafe) private static let linkRegex = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\([^)]*\)"#)
+
     /// Words as one quiet line: the first lines that have words, joined, without
     /// Markdown's marks (headings, emphasis, code, quotes, list bullets, links' targets).
     static func oneLine(_ s: String) -> String {
@@ -130,8 +132,9 @@ extension Model {
         }
         var out = lines.joined(separator: " ")
         // [words](target) to words, then the emphasis and code marks.
-        if let link = try? Regex(#"\[([^\]]*)\]\([^)]*\)"#) {
-            out = out.replacing(link) { String($0.output[1].substring ?? "") }
+        if out.contains("](") {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = linkRegex.stringByReplacingMatches(in: out, range: range, withTemplate: "$1")
         }
         for mark in ["**", "__", "`", "~~"] { out = out.replacingOccurrences(of: mark, with: "") }
         return out.trimmingCharacters(in: .whitespaces)

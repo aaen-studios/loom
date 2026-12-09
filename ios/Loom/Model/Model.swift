@@ -2164,14 +2164,23 @@ final class Model {
     var synced = false
     var loginError: String?
     var loggingIn = false
-    var agents: [Agent] = []
+    var agents: [Agent] = [] {
+        didSet { agentById = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    @ObservationIgnored private var agentById: [String: Agent] = [:]
     /// How the agent list groups them, as the core says.
     var sidebar: [SideSection] = []
     /// An agent or a group chat to put in the folder asked for last, once it's made.
     private var folderFor: String?
-    var conversations: [Conversation] = []
+    var conversations: [Conversation] = [] {
+        didSet { conversationById = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    @ObservationIgnored private var conversationById: [String: Conversation] = [:]
     var runs: [Run] = []
-    var tools: [Tool] = []
+    var tools: [Tool] = [] {
+        didSet { toolByCall = Dictionary(tools.map { ($0.call, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    @ObservationIgnored private var toolByCall: [String: Tool] = [:]
     var approvals: [Approval] = []
     /// Answers given here, by call, until the instance takes them.
     var answering: [String: Approval.Answer] = [:]
@@ -2224,7 +2233,14 @@ final class Model {
     var canPrivate = false
     private var programsWanted = false
     /// The selected agent's messages, oldest first, with the queued ones last.
-    var messages: [Message] = []
+    var messages: [Message] = [] {
+        didSet {
+            var idx: [String: Int] = Dictionary(minimumCapacity: messages.count)
+            for (i, m) in messages.enumerated() { idx[m.id] = i }
+            messageIndexById = idx
+        }
+    }
+    @ObservationIgnored private var messageIndexById: [String: Int] = [:]
     /// Whether the selected chat's messages have come since it was selected.
     var messagesCame = false
     var moreMessages = false
@@ -2527,7 +2543,9 @@ final class Model {
 
     // MARK: What the screens read
 
-    func agent(_ id: String) -> Agent? { agents.first { $0.id == id } }
+    func agent(_ id: String) -> Agent? { agentById[id] }
+    func conversationRecord(_ id: String) -> Conversation? { conversationById[id] }
+    func hasMessage(_ id: String) -> Bool { messageIndexById[id] != nil }
 
     /// The conversation an agent's chat shows: the one the instance marks `main`, however
     /// new any other is. An instance from before `main` marks none, and its chat is then
@@ -2677,8 +2695,17 @@ final class Model {
         // before cards kept them, the message after it; and a card goes quiet once the
         // chat has gone on past its reply, as desktop/src/model.rs's `shown` does.
         for i in out.indices {
+            if !out[i].blocks.contains(where: { $0.card != nil }) { continue }
             let next = i + 1 < out.count ? out[i + 1] : nil
-            let sent = next.flatMap { $0.isPerson ? $0.blocks.filter { $0.kind == "text" }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n") : nil }
+            var sentComputed = false
+            var sentCache: String?
+            func nextSent() -> String? {
+                if !sentComputed {
+                    sentComputed = true
+                    sentCache = next.flatMap { $0.isPerson ? $0.blocks.filter { $0.kind == "text" }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n") : nil }
+                }
+                return sentCache
+            }
             for j in out[i].blocks.indices {
                 guard var c = out[i].blocks[j].card else { continue }
                 if c.type == "choices" {
@@ -2690,7 +2717,7 @@ final class Model {
                             c.ownAnswer = c.chosen == nil ? text : nil
                             c.sending = true
                         } else {
-                            c.chosen = sent.flatMap { t in c.options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == t } }
+                            c.chosen = nextSent().flatMap { t in c.options.firstIndex { $0.trimmingCharacters(in: .whitespaces) == t } }
                         }
                     }
                 }
@@ -2767,10 +2794,11 @@ final class Model {
         // How each came, for whether a long one is cut (`folds`): one still being
         // written, waiting to go, or come since the chat opened, while it's open; one
         // from the first that came while the chat was shut on, unread.
-        let unread = unreadFrom.flatMap { first in messages.firstIndex { $0.id == first } }.map { Set(messages[$0...].map(\.id)) } ?? []
+        let unread: Set<String> = unreadFrom.flatMap { messageIndexById[$0] }.map { Set(messages[$0...].map(\.id)) } ?? []
         for i in out.indices {
             let m = out[i]
-            out[i].came = m.live || m.queued || cameLive.contains(m.id) ? .live : unread.contains(m.id) ? .unread : .before
+            let came: Came = m.live || m.queued || cameLive.contains(m.id) ? .live : unread.contains(m.id) ? .unread : .before
+            if out[i].came != came { out[i].came = came }
         }
         return out
     }
@@ -2782,7 +2810,7 @@ final class Model {
         return approvals.filter { a in
             // A worker's question shows in its lead's chat.
             if let w = a.worker { return w.lead == conversation }
-            return             runs.contains { $0.id == a.run && $0.conversation == conversation }
+            return runs.contains { $0.id == a.run && $0.conversation == conversation }
         }.map { a in
             var a = a
             a.answered = answering[a.call]
@@ -2792,18 +2820,22 @@ final class Model {
 
     func tool(_ call: String?) -> Tool? {
         guard let call else { return nil }
-        return tools.first { $0.call == call }
+        return toolByCall[call]
     }
 
     /// What an agent's thread shows at `now`.
     func mood(_ agent: String, at now: Date = .now) -> Mood {
-        let all = runs.filter { $0.agent == agent }
         // A question waits for the person whoever's run asked, a routine's quiet one too.
-        if all.contains(where: { r in approvals.contains { $0.run == r.id } }) { return .waiting }
+        for r in runs where r.agent == agent {
+            if approvals.contains(where: { $0.run == r.id }) { return .waiting }
+        }
         // Otherwise a routine's quiet run isn't shown as working.
-        let mine = all.filter { !$0.quiet }
-        if mine.contains(where: { r in tools.contains { $0.run == r.id && $0.status == nil } }) { return .tool }
-        if !mine.isEmpty {
+        var hasActive = false
+        for r in runs where r.agent == agent && !r.quiet {
+            hasActive = true
+            if tools.contains(where: { $0.run == r.id && $0.status == nil }) { return .tool }
+        }
+        if hasActive {
             if let at = lastDelta[agent], now.timeIntervalSince(at) < 0.7 { return .writing }
             return .thinking
         }
@@ -2841,7 +2873,7 @@ final class Model {
     /// A reply to another agent's message just before it (message_agent): that agent's
     /// name, as its answer went back to it.
     func sentBack(_ m: Message) -> String? {
-        guard m.role == "agent", !m.live, !m.deleted, let i = messages.firstIndex(where: { $0.id == m.id }), i > 0 else { return nil }
+        guard m.role == "agent", !m.live, !m.deleted, let i = messageIndexById[m.id], i > 0 else { return nil }
         let before = messages[i - 1]
         guard before.role == "person", before.fromAgent != nil else { return nil }
         return before.from
@@ -2858,7 +2890,7 @@ final class Model {
     /// or its agent's chat or one of that agent's threads. `agent` is the one that showed
     /// the view, or "" to take the conversation's.
     func openReminded(conversation: String, agent: String, message: String) {
-        let c = conversations.first { $0.id == conversation }
+        let c = conversationById[conversation]
         if c?.room != nil {
             openAgent = "room:" + conversation
             jumpTo = message
@@ -3737,19 +3769,22 @@ final class Model {
             pinsStale = false
             out.append(["t": "cmd", "id": "app.pins", "name": "messages.pinned", "args": ["conversation": JSON(chat), "limit": JSON(min(max(pins.count, Model.pinsPage), 100))]])
         }
-        var wanted = shown.flatMap(\.blocks).compactMap(\.file).filter(\.isImage).map(\.file)
+        let shownNow = self.shown
+        let shownBlocks = shownNow.flatMap(\.blocks)
+        var wanted = shownBlocks.compactMap(\.file).filter(\.isImage).map(\.file)
         // The icons of the badges on its cards and its questions.
-        let cardBadges = shown.flatMap(\.blocks).compactMap { $0.card?.badge }
+        let cardBadges = shownBlocks.compactMap { $0.card?.badge }
         let askBadges = approvals.flatMap { $0.shown.badges + $0.shown.steps.compactMap(\.badge) }
         wanted += (cardBadges + askBadges).flatMap(\.icons)
         // The icons of the sites its messages link to. A page's picture is shown only
         // under a pointer, which the iPhone hasn't, so it isn't fetched.
-        wanted += shown.flatMap { $0.links.values.compactMap(\.icon) }
+        wanted += shownNow.flatMap { $0.links.values.compactMap(\.icon) }
         // And the links pasted in the composer.
         for case .ready(let l) in linkPreviews.values { if let icon = l.icon { wanted.append(icon) } }
         // The thumbnails of the pictures its replies name.
-        wanted += shown.flatMap { $0.named.compactMap(\.thumb) }
+        wanted += shownNow.flatMap { $0.named.compactMap(\.thumb) }
         // And the pictures of its pins, which may be older than what's loaded.
+        let pinBlocks = pins.flatMap(\.message.blocks)
         wanted += pins.flatMap { $0.message.blocks.compactMap(\.file).filter(\.isImage).map(\.file) + $0.message.named.compactMap(\.thumb) }
         // And those of pictures sent before and picked to go again, which the composer
         // has no file of its own to draw.
@@ -3760,34 +3795,35 @@ final class Model {
         out += cardFetches(now: nowMs())
         out += t3Fetches()
         out += readFrames()
+        var gettingKeys = Set(getting.values.map(\.key))
         for sha in Set(wanted) {
             let key = "\(sha).thumb"
-            if files[key] != nil || getting.values.contains(where: { $0.key == key }) { continue }
+            if files[key] != nil || !gettingKeys.insert(key).inserted { continue }
             let id = id("app.get")
             getting[id] = (key, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "thumb": true])
         }
         // The pictures of the pages its agents made, whole, in the light and the dark.
-        let pages = (shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)).compactMap(\.file).filter(\.isPage)
+        let pages = (shownBlocks + pinBlocks).compactMap(\.file).filter(\.isPage)
         for sha in Set(pages.flatMap { [$0.picture?.file, $0.pictureDark?.file].compactMap { $0 } }) {
-            if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
+            if files[sha] != nil || !gettingKeys.insert(sha).inserted { continue }
             let id = id("app.get")
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": "page.jpg"])
         }
         // And each page itself, which the chat shows live over its picture (LOO-99).
         for f in Dictionary(pages.map { ($0.file, $0) }, uniquingKeysWith: { a, _ in a }).values {
-            if files[f.file] != nil || getting.values.contains(where: { $0.key == f.file }) { continue }
+            if files[f.file] != nil || !gettingKeys.insert(f.file).inserted { continue }
             let id = id("app.get")
             getting[id] = (f.file, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(f.file), "name": JSON(f.name.isEmpty ? "page.html" : f.name)])
         }
         // The pictures views show, whole, and the app open on its own; a sound's or a
         // video's file by its own name, so its player knows its kind.
-        let viewBlocks = shown.flatMap(\.blocks) + pins.flatMap(\.message.blocks)
+        let viewBlocks = shownBlocks + pinBlocks
         let names = weftMediaNames(viewBlocks.compactMap(\.view) + [apps.view].compactMap { $0 })
         for sha in weftPictures(viewBlocks).union(apps.view?.pictures ?? []) {
-            if files[sha] != nil || getting.values.contains(where: { $0.key == sha }) { continue }
+            if files[sha] != nil || !gettingKeys.insert(sha).inserted { continue }
             let id = id("app.get")
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": JSON(names[sha] ?? "picture")])

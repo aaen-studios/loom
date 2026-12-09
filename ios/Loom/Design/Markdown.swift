@@ -43,11 +43,12 @@ struct MarkdownView: View {
 
     private var blocks: some View {
         let parts = live && !keepBreaks ? MarkdownView.growing(text) : MarkdownView.parse(text, keepBreaks: keepBreaks)
+        let lastIndex = parts.count - 1
         return VStack(alignment: .leading, spacing: 10) {
             // Each part is its own view, compared before it's drawn again: as a reply is
             // written, only its last part changes.
             ForEach(parts.indices, id: \.self) { i in
-                PartView(part: parts[i], font: font, ink: ink, links: links, side: emojiSide, strongInk: strongInk, quiet: quiet).equatable()
+                PartView(part: parts[i], font: font, ink: ink, links: links, side: emojiSide, strongInk: strongInk, quiet: quiet, cache: !live || i < lastIndex).equatable()
             }
         }
         // Wide words take the column, a bubble's too (docs/chat.md, "Long messages and tables").
@@ -87,9 +88,14 @@ struct MarkdownView: View {
         if bytes.contains(13) { return parse(text) }
         var parts: [Part] = []
         var from = bytes.startIndex
-        if let g = grown, bytes.count >= g.bytes, text.hasPrefix(g.text) {
+        if let idx = grown.firstIndex(where: { bytes.count >= $0.bytes && text.hasPrefix($0.text) }) {
+            let g = grown[idx]
             parts = g.parts
             from = bytes.index(bytes.startIndex, offsetBy: g.bytes)
+            if idx != 0 {
+                grown.remove(at: idx)
+                grown.insert(g, at: 0)
+            }
         }
         // The last place in what's left that follows a blank line outside a fence.
         var split: String.Index?
@@ -116,7 +122,13 @@ struct MarkdownView: View {
             return parts + parse(String(text[from...]))
         }
         parts += parse(String(text[from..<split]))
-        grown = Grown(text: String(text[..<split]), bytes: bytes.distance(from: bytes.startIndex, to: split), parts: parts)
+        let entry = Grown(text: String(text[..<split]), bytes: bytes.distance(from: bytes.startIndex, to: split), parts: parts)
+        if let idx = grown.firstIndex(where: { entry.text.hasPrefix($0.text) }) {
+            grown[idx] = entry
+        } else {
+            grown.insert(entry, at: 0)
+            if grown.count > 4 { grown.removeLast() }
+        }
         return parts + parse(String(text[split...]))
     }
 
@@ -126,14 +138,15 @@ struct MarkdownView: View {
         var parts: [Part]
     }
 
-    /// The reply last parsed by `growing`, up to its last blank line.
-    nonisolated(unsafe) private static var grown: Grown?
+    /// The replies last parsed by `growing`, up to each one's last blank line.
+    nonisolated(unsafe) private static var grown: [Grown] = []
 
     /// Inline Markdown as the chat draws it. Kept per string, so a part that's drawn
-    /// again, or a row that scrolls back, isn't parsed again.
-    static func inline(_ s: String, strongInk: Bool = false) -> AttributedString {
-        let key = (strongInk ? "\u{1}" + s : s) as NSString
-        if let kept = inlineKept.object(forKey: key) { return kept.value }
+    /// again, or a row that scrolls back, isn't parsed again. Streaming prefixes pass
+    /// `cache: false` so throwaway partial paragraphs don't evict completed ones.
+    static func inline(_ s: String, strongInk: Bool = false, cache: Bool = true) -> AttributedString {
+        let key: NSString? = cache ? ((strongInk ? "\u{1}" + s : s) as NSString) : nil
+        if let key, let kept = inlineKept.object(forKey: key) { return kept.value }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         let feet = footnotes(s)
         let marked = smalls(feet)
@@ -156,9 +169,12 @@ struct MarkdownView: View {
             }
         }
         if marked != feet { quietSmalls(&out) }
-        inlineKept.setObject(Kept(out), forKey: key, cost: s.utf8.count)
+        if let key { inlineKept.setObject(Kept(out), forKey: key, cost: s.utf8.count) }
         return out
     }
+
+    nonisolated(unsafe) private static let footnoteRegex = try! NSRegularExpression(pattern: #"\[\^([^\]\s]+)\]"#)
+    private static let footnoteTemplate = "\(footOpen)$1\(footClose)"
 
     /// A footnote's mark, `[^1]`, between two characters of the private use area, which
     /// `inline` makes `[1]` in italics, as the desktop shows it: Markdown's own `*` can't
@@ -167,7 +183,9 @@ struct MarkdownView: View {
         guard s.contains("[^") else { return s }
         // Outside code: the even pieces between backticks.
         return s.components(separatedBy: "`").enumerated().map { i, piece in
-            i % 2 == 1 ? piece : piece.replacingOccurrences(of: #"\[\^([^\]\s]+)\]"#, with: "\(footOpen)$1\(footClose)", options: .regularExpression)
+            if i % 2 == 1 || !piece.contains("[^") { return piece }
+            let range = NSRange(piece.startIndex..<piece.endIndex, in: piece)
+            return footnoteRegex.stringByReplacingMatches(in: piece, range: range, withTemplate: footnoteTemplate)
         }.joined(separator: "`")
     }
 
@@ -227,10 +245,10 @@ struct MarkdownView: View {
     ///   tiny copy of a picture sent with it or a reply names once it's fetched;
     /// - each emoji outside code drawn with Twemoji, `side` points square, and the
     ///   person's own as their pictures once fetched (docs/chat.md, "Emoji").
-    static func text(_ s: String, links: Inline, side: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false) -> Text {
+    static func text(_ s: String, links: Inline, side: CGFloat = Emoji.side(Tokens.PhoneSize.reply), strongInk: Bool = false, cache: Bool = true) -> Text {
         let emoji = Emoji.mayHave(s)
         let s = emoji ? Emoji.linkTokens(s) : s
-        let a = inline(s, strongInk: strongInk)
+        let a = inline(s, strongInk: strongInk, cache: cache)
         guard emoji || !links.icons.isEmpty || s.contains("](loom") else { return Text(a) }
         var out = Text("")
         var last: URL?
@@ -360,14 +378,15 @@ private struct PartView: View, Equatable {
     var side: CGFloat
     var strongInk = false
     var quiet: Color?
+    var cache = true
 
     var body: some View {
         switch part {
         case .paragraph(let s):
-            MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(ink).lineSpacing(4)
+            MarkdownView.text(s, links: links, side: side, strongInk: strongInk, cache: cache).font(font).foregroundStyle(ink).lineSpacing(4)
                 .pillFrames(s.contains(cardLink))
         case .heading(let level, let s):
-            MarkdownView.text(s, links: links, side: side)
+            MarkdownView.text(s, links: links, side: side, cache: cache)
                 .font(Fonts.ui(level == 1 ? 21 : level == 2 ? 19 : 17, .semibold, relativeTo: .headline))
                 .foregroundStyle(P.ink)
                 .padding(.top, 4)
@@ -389,12 +408,12 @@ private struct PartView: View, Equatable {
                 } else {
                     Text(inner != nil && mark == "•" ? "◦" : mark).font(font).foregroundStyle(P.ink3).frame(minWidth: 14, alignment: .trailing)
                 }
-                MarkdownView.text(s, links: links, side: side, strongInk: strongInk).font(font).foregroundStyle(done ? P.ink3 : inner ?? ink).lineSpacing(4)
+                MarkdownView.text(s, links: links, side: side, strongInk: strongInk, cache: cache).font(font).foregroundStyle(done ? P.ink3 : inner ?? ink).lineSpacing(4)
                     .pillFrames(s.contains(cardLink))
             }
             .padding(.leading, CGFloat(indent) * 16)
         case .quote(let s):
-            MarkdownView.text(s, links: links, side: side)
+            MarkdownView.text(s, links: links, side: side, cache: cache)
                 .font(font).foregroundStyle(P.ink2).lineSpacing(4)
                 .pillFrames(s.contains(cardLink))
                 .padding(.leading, 12)
