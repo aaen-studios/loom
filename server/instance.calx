@@ -28131,6 +28131,8 @@ impl Instance {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("delta")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).s("kind", block.kind.copy()).i("pos", 0).s("text", block.text.copy()).maybe("parent", inside).done()}")
                 } else if block.kind == "card" {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("card")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("card", block.card.copy()).done()}")
+                } else if block.kind == "plan" {
+                    _ = i.server.send_text(s, "{Obj.new().s("t", String("plan")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("entries", block.entries.copy()).done()}")
                 } else if block.kind == "view" and weft > 0 and views.draws(block.card.copy(), weft) {
                     _ = i.server.send_text(s, "{Obj.new().s("t", String("view")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", b).j("view", block.card.copy()).done()}")
                 }
@@ -32660,18 +32662,23 @@ impl Instance {
                 try i.event(r.user.copy(), "tool.updated", fields.done())
             }
         } else if kind == "plan" {
-            var found = false
+            var place = r.blocks.len()
+            var k: usize = 0
             for b in mut r.blocks {
                 if b.kind == "plan" {
                     b.entries = at(u.copy(), "entries")
-                    found = true
+                    place = k
                 }
+                k += 1
             }
-            if not found {
+            if place == r.blocks.len() {
                 var b = new_block("plan")
-                b.entries = at(u, "entries")
+                b.entries = at(u.copy(), "entries")
                 r.blocks.push(b)
             }
+            // The apps show it while the turn runs, over the line of the step it's on
+            // (docs/design.md, "The plan on top"), as a card's frame puts a card there.
+            i.publish(r.user.copy(), Obj.new().s("t", String("plan")).s("run", r.id.copy()).s("message", r.message.copy()).i("block", i64.wrap(u64(place))).j("entries", at(u, "entries")).done())
         }
     }
 

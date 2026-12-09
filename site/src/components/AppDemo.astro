@@ -130,12 +130,11 @@ const STEP: Record<string, string> = {
 	script: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
 	device: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
 	thread: '<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>',
-	think: '<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>',
 };
 
 // Moss's steps on the way to its answer: each the agent's own line for it, as it goes and as
 // it went, its kind of step, and the call it made, which a step opens to. A step's `thought` is
-// what the line shows after it, beside the brain, while Moss thinks before the next: the heading
+// what the line shows after it while Moss thinks before the next: the heading
 // its summarised thought starts with (model.rs, thought_line). Thinking isn't a step of the list.
 // A step's `access` is the title of loom's access card its call waits on, as the tool it needs is
 // off on the person's PC, the one the app runs on, which alone can allow it (protocol.md,
@@ -715,14 +714,14 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<div class="body">
 						<div class="who">Moss</div>
 						<!-- Its steps (app.rs, fold and step_row): while it works, the step going now in
-						     the agent's own line after its kind's icon, shimmering, with its number; once
-						     it's done, how many it took, which opens to what each did after its icon, and
-						     a step opens to its call. -->
+						     the agent's own line after a dot in its colour, shimmering, with how long it
+						     has been on it; once it's done, how many it took, which opens to what each did
+						     after its icon, and a step opens to its call. -->
 						<div class="steps" data-steps>
 							<button type="button" class="steps-line" aria-expanded="false" data-steps-line>
-								<span class="steps-icon" data-steps-icon data-think={STEP.think} hidden><svg class="i step-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
+								<span class="steps-dot" style="--dot: var(--thread-mint)" aria-hidden="true"></span>
 								<span class="steps-words" data-steps-words>Took {MOSS_STEPS.length} steps</span>
-								<span class="steps-count" data-steps-count></span>
+								<span class="steps-time" data-steps-time></span>
 								<span class="steps-chev" aria-hidden="true">›</span>
 							</button>
 							<div class="steps-list" data-steps-list hidden>
@@ -1989,8 +1988,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		line-height: 1.4;
 	}
 	/* A reply's steps: one line, 22px as the app's (app.rs, STEP_ROW). While the turn works
-	   it's the step going now, a band of light running over its words, and its number; once
-	   it's done, how many it took, which opens to a line a step. */
+	   it's the step going now after a dot in the agent's colour that fades in and out, a band
+	   of light running over its words, and how long it has been on it (app.rs, PULSE_MS,
+	   step_time); once it's done, how many it took, which opens to a line a step. */
 	.steps-line,
 	.step-line {
 		display: flex;
@@ -2018,20 +2018,34 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
-	.steps-count,
+	.steps-time,
 	.steps-chev {
 		flex: none;
 		color: var(--ink-3);
 	}
-	.steps-count:empty,
-	.steps.working .steps-chev {
+	.steps-time:empty {
 		display: none;
+	}
+	.steps-dot {
+		display: none;
+		flex: none;
+		width: 7px;
+		height: 7px;
+		margin: 0 2px;
+		border-radius: 50%;
+		background: var(--dot);
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	.steps.working .steps-dot {
+		display: block;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.4;
+		}
 	}
 	.steps-line[aria-expanded='true'] .steps-chev {
 		transform: rotate(90deg);
-	}
-	.steps.working .steps-line {
-		cursor: default;
 	}
 	.steps.working .steps-words {
 		background: linear-gradient(90deg, var(--ink-2) 40%, var(--ink) 50%, var(--ink-2) 60%) 100% 0 / 250% 100%;
@@ -2046,6 +2060,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
+		.steps-dot {
+			animation: none;
+		}
 		.steps.working .steps-words {
 			animation: none;
 			background: none;
@@ -2074,13 +2091,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	/* A step's kind as its icon, quiet, before its line (app.rs, step_icon). */
 	.step-icon {
 		color: var(--ink-3);
-	}
-	.steps-icon {
-		display: flex;
-		flex: none;
-	}
-	.steps-icon[hidden] {
-		display: none;
 	}
 	.step-call {
 		display: flex;

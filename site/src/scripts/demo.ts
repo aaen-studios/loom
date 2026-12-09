@@ -1435,21 +1435,37 @@ export function play(app: HTMLElement) {
 			steps: reply.querySelector<HTMLElement>('[data-steps]'),
 		};
 	});
-	/** A reply's steps as its line shows them: the `n`th going now in the agent's own line after
-	 * its kind's icon, shimmering, with its number; after it, with `thought`, what the agent is
-	 * thinking about beside the brain (model.rs, working_line); or, with none, done, "Took N
-	 * steps", which opens. */
+	/** When the step a reply's line shows started, and the timer that counts it, by its steps. */
+	const stepTimes = new Map<HTMLElement, { step: string; since: number; tick: number }>();
+	/** A reply's steps as its line shows them: the `n`th going now in the agent's own line after a
+	 * dot in its colour, shimmering, with how long it has been on it (app.rs, step_time); after it,
+	 * with `thought`, what the agent is thinking about (model.rs, working_line), counted again
+	 * from there; or, with none, done, "Took N steps", which opens. Opened while it works, it
+	 * shows the steps so far. */
 	const stepsAt = (at: HTMLElement, n?: number, thought?: string) => {
 		const all = [...at.querySelectorAll<HTMLElement>('.step')];
 		const line = at.querySelector<HTMLElement>('[data-steps-line]')!;
 		at.classList.toggle('working', n !== undefined);
-		const icon = at.querySelector<HTMLElement>('[data-steps-icon]')!;
-		icon.querySelector('svg')!.innerHTML =
-			n === undefined ? '' : thought ? icon.dataset.think! : all[n - 1].querySelector('.step-icon')!.innerHTML;
-		icon.hidden = n === undefined;
 		at.querySelector('[data-steps-words]')!.textContent =
 			n === undefined ? `Took ${all.length} steps` : `${thought ?? all[n - 1].dataset.doing}…`;
-		at.querySelector('[data-steps-count]')!.textContent = n === undefined ? '' : `step ${n}`;
+		for (const [i, step] of all.entries()) step.hidden = n !== undefined && i >= n;
+		const time = at.querySelector<HTMLElement>('[data-steps-time]')!;
+		const had = stepTimes.get(at);
+		const step = `${n}/${thought ? 'think' : 'tool'}`;
+		if (n === undefined) {
+			if (had) clearInterval(had.tick);
+			stepTimes.delete(at);
+			time.textContent = '';
+		} else if (had?.step !== step) {
+			if (had) clearInterval(had.tick);
+			const since = performance.now();
+			const show = () => {
+				const secs = Math.floor((performance.now() - since) / 1000);
+				time.textContent = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+			};
+			show();
+			stepTimes.set(at, { step, since, tick: window.setInterval(show, 250) });
+		}
 		line.setAttribute('aria-expanded', 'false');
 		at.querySelector<HTMLElement>('[data-steps-list]')!.hidden = true;
 	};
@@ -1459,7 +1475,6 @@ export function play(app: HTMLElement) {
 		const line = at.querySelector<HTMLElement>('[data-steps-line]')!;
 		const list = at.querySelector<HTMLElement>('[data-steps-list]')!;
 		line.addEventListener('click', () => {
-			if (at.classList.contains('working')) return;
 			list.hidden = !list.hidden;
 			line.setAttribute('aria-expanded', String(!list.hidden));
 		});

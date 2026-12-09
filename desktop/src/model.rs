@@ -6362,7 +6362,13 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
             .copied()
             .filter(|&i| !stays(i) && !worded(i))
             .collect();
+        // The plan sits just over the line of the step it's on, whatever came after it,
+        // so what's done and what's next is read with it (docs/design.md, "The plan on
+        // top").
+        let (plans, kept): (Vec<usize>, Vec<usize>) =
+            kept.into_iter().partition(|&i| m.blocks[i].kind == "plan");
         let mut out = lay_out(m, &kept);
+        out.extend(lay_out(m, &plans));
         let (words, icon) = working_line(m, tools);
         out.push(Part::Fold {
             words,
@@ -9730,6 +9736,7 @@ impl Model {
             }
             "delta" => self.delta(f),
             "card" => self.card(f),
+            "plan" => self.plan(f),
             "view" => self.view_frame(f),
             "view.frame" => self.view_changed(f),
             "view.copy" => self.view_copy(f, false),
@@ -10197,6 +10204,18 @@ impl Model {
             card: Some(card),
             ..Block::text("card", String::new())
         };
+    }
+
+    /// The agent's plan while its reply is written (protocol.md, "Messages and
+    /// streaming"): its block, the whole of it each time it changes.
+    fn plan(&mut self, f: &Value) {
+        let message = s(f, "message");
+        let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let blocks = self.live.entry(message).or_default();
+        while blocks.len() <= block {
+            blocks.push(Block::text("", String::new()));
+        }
+        blocks[block] = Block::of(&json!({"kind": "plan", "entries": f["entries"]}));
     }
 
     /// A view the agent showed or changed while its reply is written (protocol.md,
@@ -16526,6 +16545,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_shows_while_its_reply_is_written() {
+        let mut m = in_chat();
+        m.runs = vec![Run {
+            id: "run_1".into(),
+            conversation: "c_1".into(),
+            agent: "a_1".into(),
+            message: "msg_1".into(),
+            quiet: false,
+        }];
+        let plan = |done: &str| {
+            json!({"t": "plan", "run": "run_1", "message": "msg_1", "block": 0, "entries": [
+                {"content": "Read the notes", "status": done},
+                {"content": "Write a summary", "status": "pending"}]})
+        };
+        m.take(&plan("in_progress"));
+        m.take(&json!({"t": "delta", "run": "run_1", "message": "msg_1", "block": 1, "kind": "text", "pos": 0, "text": "Reading"}));
+        assert_eq!(
+            m.shown()[0].blocks[0].text,
+            "doing Read the notes\ntodo Write a summary"
+        );
+        // Each change comes whole, in the same place.
+        m.take(&plan("completed"));
+        let shown = m.shown();
+        assert_eq!(
+            shown[0].blocks[0].text,
+            "done Read the notes\ntodo Write a summary"
+        );
+        assert_eq!(shown[0].blocks[1].text, "Reading");
+    }
+
+    #[test]
     fn a_form_waits_while_its_reply_is_written() {
         let mut m = in_chat();
         m.runs = vec![Run {
@@ -17398,6 +17448,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![0, 2]
         );
+    }
+
+    #[test]
+    fn a_running_turns_plan_sits_just_over_its_working_line() {
+        // A plan made early, then a card: while the turn runs, the card stays where it
+        // came and the plan moves down to sit on the line of the step it's on.
+        let m = turn(
+            &[
+                "plan:doing Read the notes",
+                "tool:tc_1",
+                "card",
+                "tool:tc_2",
+            ],
+            true,
+            "",
+        );
+        let shown = parts(&m, &tools(), EVERYTHING);
+        assert_eq!(shown[..2], [Part::Block(2), Part::Block(0)]);
+        assert!(matches!(&shown[2], Part::Fold { working: true, .. }));
+        // Once it's done, the plan is back where it came, before its steps.
+        let done = turn(
+            &["plan:done Read the notes", "tool:tc_1", "card", "tool:tc_2"],
+            false,
+            "done",
+        );
+        assert_eq!(parts(&done, &tools(), EVERYTHING)[0], Part::Block(0));
     }
 
     #[test]

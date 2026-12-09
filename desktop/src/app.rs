@@ -29330,6 +29330,52 @@ const BESIDE_LEAST: f32 = 520.0;
 /// has its middle on the thread's middle.
 const STEP_ROW: f32 = 22.0;
 
+/// How wide a plan's card is at most, and how tall each of its steps is at least.
+const PLAN_MOST: f32 = 480.0;
+const PLAN_ROW: f32 = 26.0;
+
+/// How long the dot before a running turn's line takes to fade and come back.
+const PULSE_MS: u64 = 1600;
+
+thread_local! {
+    /// When each running reply's step started, by the reply's id, with the step it was
+    /// (`step_started`).
+    static STEP_SINCE: RefCell<HashMap<String, (String, Instant)>> = RefCell::new(HashMap::new());
+}
+
+/// When the step `step` of the running reply `id` started: now, the first time it's
+/// drawn, and the same after, until the reply is on another step.
+fn step_started(id: &str, step: String) -> Instant {
+    STEP_SINCE.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.get(id) {
+            Some((at, since)) if *at == step => *since,
+            _ => {
+                let now = Instant::now();
+                s.insert(id.to_string(), (step, now));
+                now
+            }
+        }
+    })
+}
+
+/// A reply that's done forgets when its steps started.
+fn step_done(id: &str) {
+    STEP_SINCE.with(|s| {
+        s.borrow_mut().remove(id);
+    });
+}
+
+/// How long a running step has taken, as its line says it: "6s", then "1m 5s".
+fn step_time(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m {}s", s / 60, s % 60)
+    }
+}
+
 /// How tall a reply's thread is beside it (`reply`).
 const REPLY_THREAD: f32 = 10.0;
 /// How wide a reply's thread is beside it.
@@ -31508,23 +31554,48 @@ impl ReplyDraw<'_> {
             } else {
                 format!("{}…", words.trim_end_matches(['.', ':']))
             };
+            // A new step is a new block, or a call that has ended and left the agent
+            // thinking, so the time is the step's, not the words' as they stream.
+            let since = step_started(&self.m.id, format!("{}/{icon}", model::step_count(parts)));
+            let tint = self.tint;
             line = line
-                .when(!icon.is_empty(), |d| d.child(step_icon(p, icon)))
+                .child(
+                    div()
+                        .size(px(7.0))
+                        .mx(px(2.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(tint)
+                        .with_animation(
+                            SharedString::from(format!("pulse-{}", self.m.id)),
+                            Animation::new(Duration::from_millis(PULSE_MS)).repeat(),
+                            |d, k| {
+                                d.opacity(
+                                    0.4 + 0.6 * (0.5 + 0.5 * (k * std::f32::consts::TAU).cos()),
+                                )
+                            },
+                        ),
+                )
                 .child(div().min_w_0().truncate().child(shimmer(
                     format!("shine-{}", self.m.id),
                     words,
                     p.ink_2,
                     p.ink,
                 )))
+                .child(div().flex_none().text_color(p.ink_3).with_animation(
+                    SharedString::from(format!("took-{}", self.m.id)),
+                    Animation::new(Duration::from_secs(1)).repeat(),
+                    move |d, _| d.child(step_time(since.elapsed())),
+                ))
                 .when(can_open, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .text_color(p.ink_3)
-                            .child(format!("step {}", model::step_count(parts))),
-                    )
+                    d.child(div().flex_none().text_color(p.ink_3).child(if opened {
+                        "⌄"
+                    } else {
+                        "›"
+                    }))
                 });
         } else {
+            step_done(&self.m.id);
             line = line
                 .soft_ink(p.ink_2, p.ink)
                 .child(div().min_w_0().truncate().child(words.to_string()))
@@ -31892,10 +31963,20 @@ impl ReplyDraw<'_> {
                     .into_any_element()
             }
             "plan" => {
-                // Its steps, a line each, marked as the checklist card marks them: done
-                // in the agent's colour, the one it's on in ink, the rest waiting.
-                let mut steps = div().flex().flex_col().gap(px(space::XS));
-                for line in b.text.lines().filter(|l| !l.trim().is_empty()) {
+                // Its steps on a card of their own, a line each (docs/design.md, "The plan
+                // on top"): done ticked in the agent's colour, the one it's on in ink with
+                // a spinner in that colour while the turn runs, the rest a dashed ring.
+                let mut steps = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .max_w(px(PLAN_MOST))
+                    .px(px(space::M))
+                    .py(px(space::S))
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .border_color(p.line_strong);
+                for (n, line) in b.text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
                     let (state, what) = line.split_once(' ').unwrap_or(("todo", line));
                     let mark = div()
                         .size(px(14.0))
@@ -31903,30 +31984,39 @@ impl ReplyDraw<'_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
-                        .border_1();
+                        .rounded_full();
                     let mark = match state {
                         "done" => mark
-                            .border_color(tint)
                             .bg(tint)
                             .text_color(motion::ink_on(tint, p.button_ink, p.button))
-                            .child(Icon::new(Ico::Check).xsmall()),
+                            .child(Icon::new(Ico::Check).xsmall())
+                            .into_any_element(),
+                        "doing" if self.m.live => mark
+                            .text_color(tint)
+                            .child(Icon::new(Ico::LoaderCircle).small().with_animation(
+                                SharedString::from(format!("plan-{key}-{n}")),
+                                Animation::new(Duration::from_millis(1000)).repeat(),
+                                |icon, k| icon.transform(Transformation::rotate(percentage(k))),
+                            ))
+                            .into_any_element(),
                         "doing" => mark
+                            .border_1()
                             .border_color(tint)
-                            .child(div().size(px(6.0)).rounded_full().bg(tint)),
-                        _ => mark.border_color(p.line_strong),
+                            .child(div().size(px(6.0)).rounded_full().bg(tint))
+                            .into_any_element(),
+                        _ => mark
+                            .text_color(p.ink_3)
+                            .child(Icon::new(Ico::CircleDashed).small())
+                            .into_any_element(),
                     };
                     steps = steps.child(
                         div()
+                            .min_h(px(PLAN_ROW))
                             .flex()
                             .items_center()
-                            .gap(px(space::S))
+                            .gap(px(space::S + 2.0))
                             .text_size(px(size::SMALL * show.text_scale))
-                            .text_color(match state {
-                                "done" => p.ink_3,
-                                "doing" => p.ink,
-                                _ => p.ink_2,
-                            })
+                            .text_color(if state == "doing" { p.ink } else { p.ink_3 })
                             .child(mark)
                             .child(div().flex_1().min_w_0().child(what.to_string())),
                     );
