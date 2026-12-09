@@ -997,6 +997,8 @@ pub struct Listed {
     pub description: String,
     /// How it would run on the instance (`binary`, `npx` or `uvx`), or none.
     pub how: Option<String>,
+    /// The runtime (`npx` or `uvx`) it needs when `how` is none.
+    pub needs: Option<String>,
     /// The version installed, if it is.
     pub installed: Option<String>,
     /// Its icon, an SVG in currentColor, as the instance fetched it.
@@ -11572,6 +11574,7 @@ impl Model {
                             name: s(a, "name"),
                             description: s(a, "description"),
                             how: a.get("how").and_then(Value::as_str).map(str::to_string),
+                            needs: a.get("needs").and_then(Value::as_str).map(str::to_string),
                             installed: a
                                 .get("installed")
                                 .and_then(Value::as_str)
@@ -13831,6 +13834,43 @@ impl Model {
         self.registry_loading = self.registry.is_empty();
         self.registry_error = None;
         vec![self.programs(), self.registry_cmd()]
+    }
+
+    /// Reads the registry and this computer's runtimes again, then lists what's installed.
+    pub fn refresh_programs(&mut self) -> Vec<Value> {
+        self.registry_loading = true;
+        self.registry_error = None;
+        let id = self.id("app.registry");
+        vec![
+            json!({"t": "cmd", "id": id, "name": "acp.registry", "args": {"again": true}}),
+            self.programs(),
+        ]
+    }
+
+    /// Registry agents not yet installed, filtered by `query`, installable ones first
+    /// (binaries before npx/uvx), then those missing a runtime.
+    pub fn registry_available(&self, query: &str) -> Vec<Listed> {
+        let q = query.trim().to_lowercase();
+        let mut out: Vec<Listed> = self
+            .registry
+            .iter()
+            .filter(|l| l.installed.is_none() && !self.program_ids.values().any(|id| *id == l.id))
+            .filter(|l| {
+                q.is_empty()
+                    || l.name.to_lowercase().contains(&q)
+                    || l.id.to_lowercase().contains(&q)
+                    || l.description.to_lowercase().contains(&q)
+            })
+            .cloned()
+            .collect();
+        out.sort_by_key(|l| match (l.how.as_deref(), l.needs.as_deref()) {
+            (Some("binary"), _) => 0,
+            (Some(_), _) => 1,
+            (None, Some("npx")) => 2,
+            (None, Some("uvx")) => 3,
+            _ => 4,
+        });
+        out
     }
 
     /// Asks for the Brains page's lists ahead of it, once, when the settings open on
@@ -22162,6 +22202,32 @@ mod tests {
             Some("Claude Agent")
         );
         assert!(m.program_listed("codex").is_none());
+    }
+
+    #[test]
+    fn registry_available_orders_binaries_and_missing_runtimes() {
+        let mut m = Model::new();
+        let asked = m.refresh_programs();
+        assert_eq!(asked[0]["name"], "acp.registry");
+        assert_eq!(asked[0]["args"]["again"], true);
+        assert_eq!(asked[1]["name"], "acp.list");
+        m.result(&json!({"t": "result", "id": asked[0]["id"], "ok": true, "value": {
+            "agents": [
+                {"id": "claude-acp", "name": "Claude Agent", "version": "1", "description": "Anthropic", "how": null, "needs": "npx"},
+                {"id": "gemini", "name": "Gemini CLI", "version": "1", "description": "Google", "how": "npx"},
+                {"id": "opencode", "name": "OpenCode", "version": "1", "description": "Open", "how": "binary"},
+                {"id": "goose", "name": "Goose", "version": "1", "description": "Block", "how": "binary", "installed": "1"},
+                {"id": "weird", "name": "Weird", "version": "1", "description": "", "how": null}
+            ],
+            "programs": {},
+            "platform": "linux-x86_64"
+        }}));
+        let all: Vec<String> = m.registry_available("").into_iter().map(|l| l.id).collect();
+        assert_eq!(all, vec!["opencode", "gemini", "claude-acp", "weird"]);
+        assert_eq!(m.registry[0].needs.as_deref(), Some("npx"));
+        let hit = m.registry_available("anthro");
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].id, "claude-acp");
     }
 
     #[test]
