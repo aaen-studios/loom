@@ -472,17 +472,6 @@ impl Model {
         }
     }
 
-    /// Each spool card in a message the instance sent.
-    pub(super) fn spool_cards_in(&mut self, message: &Value) {
-        if let Some(blocks) = message.get("blocks").and_then(Value::as_array) {
-            for b in blocks {
-                if let Some(c) = b.get("card") {
-                    self.spool_seen(c);
-                }
-            }
-        }
-    }
-
     /// Whether Sign in on card `card` is on its way, and what the instance said to the
     /// last one it refused.
     pub(super) fn spool_sending(&self, card: &str) -> (bool, String) {

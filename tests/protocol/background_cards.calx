@@ -1,0 +1,408 @@
+module tests.protocol.background_cards
+
+// Cards and approvals raised during a background run (docs/agents.md, "Background mode"):
+// a grant card (`use_device` when a tool is off), `ask_secret`, `add_mcp_server`,
+// `spool_connect` and loom's own risky approvals (`use_device` in ask mode, `run_command`)
+// all reach the lead's chat, live on every open app and after a reload, with a
+// notification; answering them resumes the waiting call. A foreground lead turn waiting
+// on a card isn't handed on. When no app can answer, the card notifies and times out
+// with a clear message the agent can relay.
+//
+//     calx tests/protocol/background_cards.calx
+import std.fs
+import std.json.{Json, parse}
+import std.net.{Waker}
+import std.process.{exit}
+import std.random.{Random}
+import std.thread.{sleep}
+import std.time.{Instant}
+import shared.obj.{Obj, at, str_at}
+import core.cache.{Cache}
+import core.conn.{Conn, ToApp}
+import shared.client.{Session, post_json, reply_text}
+import tests.kit.{Instance, check, device}
+
+struct Core {
+    to_core: Sender<String>
+    from_core: Receiver<ToApp>
+    wakers: Receiver<Waker>
+    waker: Waker?
+    thread: Thread?
+}
+
+impl Core {
+    fn start(base: String, token: String, cache: String) -> Core ! Error {
+        let inbox = Receiver<String>()
+        let to_core = inbox.sender()
+        let from_core = Receiver<ToApp>()
+        var random = Random.system()
+        var conn = Conn.new(some("http://{base}"), some(token.copy()), "loom-test-{random.next_u32()}", try Cache.open(cache), inbox, from_core.sender())
+        let wakers = Receiver<Waker>()
+        conn.wakers_to = some(wakers.sender())
+        let t = unsafe { Thread.spawn(conn) }
+        return Core { to_core: to_core, from_core: from_core, wakers: wakers, waker: none, thread: some(t) }
+    }
+
+    fn tell(mut self, text: own String) {
+        self.to_core.send(text)
+        while let w = self.wakers.next() { self.waker = some(w) }
+        if let w = self.waker { w.wake() }
+    }
+
+    fn send(mut self, frame: Json) {
+        self.tell("{frame}")
+    }
+
+    fn until(mut self, t: str, field: str, value: str) -> Json ! Error {
+        let start = unsafe { Instant.now() }
+        loop {
+            let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+            if waited >= 30000 { fail "the core said no {t} {field}={value} in 30 s" }
+            let got = unsafe { self.from_core.wait_for((30000 - waited) * 1000000) } else { continue }
+            let m = got.text() else { continue }
+            let f = try parse(m)
+            if (str_at(f.copy(), "t") ?? String()) != t { continue }
+            if field.len() == 0 or (str_at(f.copy(), field) ?? String()) == value { return f }
+        }
+    }
+
+    fn stop(mut self) {
+        self.tell(String(#"{"t":"core.stop"}"#))
+        if let t = self.thread.take() {
+            t.join()
+        }
+    }
+}
+
+fn send(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+    loop {
+        let ack = try app.until("ack", "")
+        if str_at(ack.copy(), "cid") == some(String(cid)) { return ack }
+    }
+}
+
+// The first card of `card_type` in a persisted message in `conversation` since `mark`.
+// Returns (message_id, card).
+fn card_in_chat(app: mut Session, mark: usize, conversation: String, card_type: str, timeout_ms: u64) -> (String, Json) ! Error {
+    let start = unsafe { Instant.now() }
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            let kind = str_at(f.copy(), "kind") ?? String()
+            if kind != "message.created" and kind != "message.updated" { continue }
+            let m = at(f, "message")
+            if str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+            if let Json.Array(blocks) = at(m.copy(), "blocks") {
+                for b in blocks {
+                    let card = at(b, "card")
+                    if str_at(card.copy(), "type") == some(String(card_type)) { return (str_at(m.copy(), "id") ?? String(), card) }
+                }
+            }
+        }
+        let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+        if waited >= timeout_ms { fail "no {card_type} card reached chat {conversation} in {timeout_ms} ms" }
+        _ = try app.until("event", "message.created", u32.wrap(timeout_ms - waited))
+    }
+}
+
+// Waits for the card `card_id` in `conversation` to reach `state` via message.updated.
+fn wait_card_state(app: mut Session, mark: usize, conversation: String, card_id: String, state: str) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let m = at(f, "message")
+            if str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+            if let Json.Array(blocks) = at(m.copy(), "blocks") {
+                for b in blocks {
+                    let c = at(b, "card")
+                    if str_at(c.copy(), "id") == some(card_id.copy()) and str_at(c.copy(), "state") == some(String(state)) { return c }
+                }
+            }
+        }
+        _ = try app.until("event", "message.updated", 30000)
+    }
+}
+
+// Waits for a waiting notify event for `conversation` since `mark`.
+fn wait_notify(app: mut Session, mark: usize, conversation: String, body_has: str) -> bool ! Error {
+    let start = unsafe { Instant.now() }
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("notify")) { continue }
+            if str_at(f.copy(), "about") != some(String("waiting")) { continue }
+            if str_at(f.copy(), "conversation") != some(conversation.copy()) { continue }
+            if body_has.len() == 0 or (str_at(f, "body") ?? String()).contains(body_has) { return true }
+        }
+        let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+        if waited >= 5000 { return false }
+        _ = try app.until("event", "notify", u32.wrap(5000 - waited))
+    }
+}
+
+// The card with `card_id` in `conversation` as a freshly reconnected app sees it (via messages.list).
+fn reloaded_card(base: String, token: String, conversation: String, card_id: String) -> Json ! Error {
+    var fresh = try Session.connect(base, token, 0)
+    let res = try fresh.cmd("r_1", "messages.list", Obj.new().s("conversation", conversation).done())
+    fresh.close()
+    if let Json.Array(msgs) = at(at(res, "value"), "messages") {
+        for m in msgs {
+            if let Json.Array(blocks) = at(m, "blocks") {
+                for b in blocks {
+                    let c = at(b, "card")
+                    if str_at(c.copy(), "id") == some(card_id.copy()) { return c }
+                }
+            }
+        }
+    }
+    return Json.Null
+}
+
+fn reply_saying(app: mut Session, mark: usize, conversation: String, words: str) -> String ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+            let m = at(f, "message")
+            if str_at(m.copy(), "role") != some(String("agent")) or str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+            let said = reply_text(m)
+            if said.contains(words) { return said }
+        }
+        _ = try app.until("event", "message.created", 60000)
+    }
+}
+
+fn wait_worker(app: mut Session, mark: usize, id: String, state: str) -> Json ! Error {
+    var n = mark
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if str_at(f.copy(), "kind") != some(String("worker.updated")) { continue }
+            let w = at(f, "worker")
+            if (id.len() == 0 or str_at(w.copy(), "id") == some(id.copy())) and str_at(w.copy(), "state") == some(String(state)) { return w }
+        }
+        _ = try app.until("event", "worker.updated", 60000)
+    }
+}
+
+fn prompted(app: mut Session, mark: usize, conversation: String) -> String ! Error {
+    var n = mark
+    var started = String()
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            if started.len() == 0 and str_at(f.copy(), "kind") == some(String("run.started")) and str_at(f.copy(), "conversation") == some(conversation.copy()) { started = str_at(f.copy(), "run") ?? String() }
+            if started.len() > 0 and str_at(f.copy(), "t") == some(String("delta")) and str_at(f, "run") == some(started.copy()) { return started }
+        }
+        _ = try app.until("delta", "", 60000)
+    }
+}
+
+fn access_args(card: Json, answer: str) -> Json {
+    return Obj.new().s("call", str_at(card.copy(), "call") ?? String()).s("answer", String(answer)).s("device", str_at(card.copy(), "device") ?? String()).s("tool", str_at(card.copy(), "tool") ?? String()).s("host", str_at(card, "host") ?? String()).done()
+}
+
+fn run(i: Instance, pc: mut Core) ! Error {
+    _ = try pc.until("core.conn", "state", "live")
+    // Start with all tools on Desk PC off (default).
+    pc.send(Obj.new().s("t", String("device.tools")).j("tools", Obj.new().done()).done())
+    _ = try pc.until("core.device", "", "")
+
+    // Log in a second device ("Laptop") using the instance's owner username from welcome.
+    let probe = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    var username = String()
+    for f in probe.frames {
+        if str_at(f.copy(), "t") == some(String("welcome")) { username = str_at(f, "username") ?? String() }
+    }
+    probe.close()
+    let (_, login) = try post_json(i.base.copy(), "/api/login", Obj.new().s("username", username).s("password", String("correct horse")).j("device", device("Laptop")).done())
+    let laptop_token = str_at(login, "token") ?? String()
+    var app = try Session.connect(i.base.copy(), laptop_token.copy(), 0)
+
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Juniper")).s("acp_agent", String("fake")).s("instructions", String("Test.")).s("busy", String("background")).s("permission", String("ask")).done())
+    let lead = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", lead.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+
+    // --- 1. Turn moved to "Carried on in the background" raises use_device access card ---
+    // The turn starts slow, gets moved to a worker when a second message arrives,
+    // and the worker calls use_device run_command while run_command is off on Desk PC.
+    let run_cmd_args = Obj.new().s("device", String("Desk PC")).s("tool", String("run_command")).j("args", Obj.new().s("command", String("echo 'hi from background'")).done()).done()
+    var mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_1", "Starting work.\n/nap 1500\n/mcp use_device {run_cmd_args}")
+    _ = try prompted(mut app, mark, chat.copy())
+    // Sending another message moves the first turn into the background immediately.
+    _ = try send(mut app, chat.copy(), "m_2", String("quick check"))
+    let (_, access) = try card_in_chat(mut app, mark, chat.copy(), "access", 15000)
+    let access_id = str_at(access.copy(), "id") ?? String()
+    try check(str_at(access.copy(), "title") == some(String("Let Juniper run commands on Desk PC")) and str_at(access.copy(), "state") == some(String("asking")), "a background run's use_device grant card reaches the lead's chat live")
+    try check(try wait_notify(mut app, mark, chat.copy(), "Let Juniper run commands on Desk PC"), "and sends a waiting notification for the lead's chat")
+    let after_reload = try reloaded_card(i.base.copy(), laptop_token.copy(), chat.copy(), access_id.copy())
+    try check(str_at(after_reload.copy(), "state") == some(String("asking")) and str_at(after_reload, "title") == some(String("Let Juniper run commands on Desk PC")), "the background grant card is still in the chat after a reload")
+
+    // Answering "Ask each time" on Desk PC updates the card and raises approval.needed WITH worker!
+    let answer_mark = app.frames.len()
+    pc.send(Obj.new().s("t", String("cmd")).s("id", String("q_3")).s("name", String("access.answer")).j("args", access_args(access.copy(), "ask")).done())
+    let asked_card = try wait_card_state(mut app, answer_mark, chat.copy(), access_id.copy(), "ask")
+    try check(str_at(asked_card, "state") == some(String("ask")), "answering the background grant card updates it in the lead's chat")
+    let approval = try pc.until("event", "kind", "approval.needed")
+    try check(str_at(at(approval.copy(), "worker"), "lead") == some(chat.copy()), "follow-up approval.needed from a worker names the worker and its lead's chat")
+    pc.send(Obj.new().s("t", String("approve")).s("call", str_at(approval, "call") ?? String()).b("allow", true).done())
+    let ran = try reply_saying(mut app, answer_mark, chat.copy(), "hi from background")
+    try check(ran.contains("hi from background"), "approving resumes the background call and the worker reports its result")
+
+    // --- 2. Direct worker use_device grant card answered with Allow ---
+    let folder = (try fs.temp_dir()).replace("\\", "/")
+    try fs.write_text("{folder}/hello.txt", String("hello"))
+    let list_args = Obj.new().s("device", String("Desk PC")).s("tool", String("list_files")).j("args", Obj.new().s("path", folder).done()).done()
+    let list_worker = Obj.new().s("job", String("List files")).s("prompt", "/mcp use_device {list_args}").done()
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_3", "/mcp start_worker {list_worker}")
+    let (_, list_card) = try card_in_chat(mut app, mark, chat.copy(), "access", 15000)
+    let list_card_id = str_at(list_card.copy(), "id") ?? String()
+    try check(str_at(list_card.copy(), "title") == some(String("Let Juniper list the files on Desk PC")), "a direct worker's access card reaches the lead's chat")
+    let allow_mark = app.frames.len()
+    pc.send(Obj.new().s("t", String("cmd")).s("id", String("q_4")).s("name", String("access.answer")).j("args", access_args(list_card, "allow")).done())
+    _ = try wait_card_state(mut app, allow_mark, chat.copy(), list_card_id.copy(), "allowed")
+    let listed = try reply_saying(mut app, allow_mark, chat.copy(), "hello.txt")
+    try check(listed.contains("hello.txt"), "Allow on a background grant card runs the call and reports the listing")
+
+    // --- 3. Other waiting cards from a background worker: ask_secret, add_mcp_server, spool_connect ---
+    let secret_worker = Obj.new().s("job", String("Get token")).s("prompt", String(#"/mcp ask_secret {"name":"BG_TOKEN","kind":"key","what":"API key","why":"To finish the task"}"#)).done()
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_4", "/mcp start_worker {secret_worker}")
+    let (_, sec_card) = try card_in_chat(mut app, mark, chat.copy(), "secret_new", 15000)
+    let sec_id = str_at(sec_card.copy(), "id") ?? String()
+    try check(str_at(sec_card.copy(), "name") == some(String("BG_TOKEN")) and str_at(sec_card.copy(), "state") == some(String("asking")), "a worker's ask_secret card reaches the lead's chat")
+    try check(try wait_notify(mut app, mark, chat.copy(), ""), "ask_secret in the background notifies for the lead's chat")
+    let sec_reload = try reloaded_card(i.base.copy(), laptop_token.copy(), chat.copy(), sec_id.copy())
+    try check(str_at(sec_reload, "state") == some(String("asking")), "and survives a reload")
+    let sec_mark = app.frames.len()
+    let saved = try app.cmd("q_5", "secret.answer", Obj.new().s("call", str_at(sec_card, "call") ?? String()).s("name", String("BG_TOKEN")).s("kind", String("key")).s("value", String("secret-value-123")).done())
+    try check(at(saved, "error") == Json.Null, "answering a background ask_secret card succeeds")
+    _ = try wait_card_state(mut app, sec_mark, chat.copy(), sec_id, "saved")
+    let sec_done = try reply_saying(mut app, sec_mark, chat.copy(), "Your person added the secret")
+    try check(sec_done.contains("BG_TOKEN"), "and resumes the waiting ask_secret call")
+
+    let mcp_worker = Obj.new().s("job", String("Add server")).s("prompt", String(#"/mcp add_mcp_server {"name":"bgtool","url":"http://127.0.0.1:1/mcp"}"#)).done()
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_5", "/mcp start_worker {mcp_worker}")
+    let (_, mcp_card) = try card_in_chat(mut app, mark, chat.copy(), "mcp_add", 15000)
+    let mcp_id = str_at(mcp_card.copy(), "id") ?? String()
+    try check(str_at(mcp_card.copy(), "server") == some(String("bgtool")) and str_at(mcp_card.copy(), "state") == some(String("asking")), "a worker's add_mcp_server card reaches the lead's chat")
+    try check(try wait_notify(mut app, mark, chat.copy(), "bgtool"), "add_mcp_server notifies for the lead's chat")
+    let mcp_mark = app.frames.len()
+    let cancelled = try app.cmd("q_6", "mcp.add_answer", Obj.new().s("call", str_at(mcp_card, "call") ?? String()).s("answer", String("cancel")).done())
+    try check(at(cancelled, "error") == Json.Null, "answering a background add_mcp_server card succeeds")
+    _ = try wait_card_state(mut app, mcp_mark, chat.copy(), mcp_id, "cancelled")
+    let mcp_done = try reply_saying(mut app, mcp_mark, chat.copy(), "wasn't added")
+    try check(mcp_done.contains("bgtool"), "and resumes the waiting add_mcp_server call")
+
+    let spool_worker = Obj.new().s("job", String("Connect acta")).s("prompt", String(#"/mcp spool_connect {"entry":"acta"}"#)).done()
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_6", "/mcp start_worker {spool_worker}")
+    let (_, spool_card) = try card_in_chat(mut app, mark, chat.copy(), "spool_connect", 15000)
+    let spool_id = str_at(spool_card.copy(), "id") ?? String()
+    try check(str_at(spool_card.copy(), "entry") == some(String("acta")) and str_at(spool_card.copy(), "state") == some(String("asking")), "a worker's spool_connect card reaches the lead's chat")
+    try check(try wait_notify(mut app, mark, chat.copy(), ""), "spool_connect in a worker notifies for the lead's chat")
+    let spool_reload = try reloaded_card(i.base.copy(), laptop_token.copy(), chat.copy(), spool_id)
+    try check(str_at(spool_reload, "entry") == some(String("acta")), "and survives a reload")
+    _ = try wait_worker(mut app, mark, String(), "done")
+    _ = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+
+    // --- 4. Loom's own risky tool approval from a worker carries worker (LOO-590) ---
+    let risky_worker = Obj.new().s("job", String("Risky command")).s("prompt", String(#"/mcp run_command {"name":"agent.delete","args":{"agent":"nonexistent"}}"#)).done()
+    mark = app.frames.len()
+    // Make a dummy agent to ask about deleting so run_command asks the person.
+    let dummy = try app.cmd("q_7", "agent.create", Obj.new().s("name", String("Temp")).s("acp_agent", String("fake")).s("instructions", String("Temp.")).done())
+    let dummy_id = str_at(at(at(dummy, "value"), "agent"), "id") ?? String()
+    let del_worker = Obj.new().s("job", String("Delete temp")).s("prompt", "/mcp run_command \{\"name\":\"agent.delete\",\"args\":\{\"agent\":\"{dummy_id}\"\}\}").done()
+    _ = risky_worker
+    _ = try send(mut app, chat.copy(), "m_7", "/mcp start_worker {del_worker}")
+    let del_ask = try app.until("event", "approval.needed", 30000)
+    try check(str_at(at(del_ask.copy(), "worker"), "job") == some(String("Delete temp")) and str_at(at(del_ask.copy(), "worker"), "lead") == some(chat.copy()), "loom's own risky tool approval from a worker names the worker and its lead's chat")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(del_ask, "call") ?? String()).b("allow", false).done())
+    _ = try wait_worker(mut app, mark, String(), "done")
+    _ = try reply_saying(mut app, mark, chat.copy(), "From workers:")
+
+    // --- 5. Foreground lead turn waiting on an access card is not handed on ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_8", String(#"/mcp use_device {"device":"Desk PC","tool":"read_clipboard"}"#))
+    let fg_card = at(try app.until("card", "", 15000), "card")
+    // With minute_ms = 4000, HAND_ON_MS is 2000 ms; sleep 3 s and verify it wasn't handed on.
+    unsafe { sleep(3000000000) }
+    let fg_res = try app.cmd("q_8", "access.answer", access_args(fg_card.copy(), "not_now"))
+    try check(at(fg_res, "error") == Json.Null, "a foreground turn waiting on a card isn't handed on past HAND_ON_MS")
+    _ = try reply_saying(mut app, mark, chat.copy(), "said not now")
+
+    // --- 6. No app open: notify and time out with a clear message ---
+    let no_app_ask = String(#"/mcp ask_secret {"name":"LATE_TOKEN","kind":"key","what":"Late key","why":"Needs an app"}"#)
+    let no_app_worker = Obj.new().s("job", String("No app test")).s("prompt", "/nap 500\n{no_app_ask}").done()
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_9", "/mcp start_worker {no_app_worker}")
+    _ = try wait_worker(mut app, mark, String(), "running")
+    // Disconnect every app before the card can be answered.
+    let seq_before_close = app.seq
+    app.close()
+    pc.stop()
+    // With minute_ms = 4000 and NO_APP_ASK_MINUTES = 1, the worker starts, raises the
+    // card with no app open, and times out after 4 s (plus nap).
+    unsafe { sleep(7000000000) }
+    var back = try Session.connect(i.base.copy(), laptop_token.copy(), seq_before_close)
+    var notified_late = false
+    for f in back.frames {
+        if str_at(f.copy(), "kind") == some(String("notify")) and str_at(f.copy(), "about") == some(String("waiting")) and str_at(f.copy(), "conversation") == some(chat.copy()) { notified_late = true }
+    }
+    let list_res = try back.cmd("q_9", "messages.list", Obj.new().s("conversation", chat.copy()).done())
+    var closed_late = false
+    var relayed = false
+    if let Json.Array(msgs) = at(at(list_res, "value"), "messages") {
+        for m in msgs {
+            let txt = reply_text(m.copy())
+            if txt.contains("no loom app is open") { relayed = true }
+            if let Json.Array(blocks) = at(m, "blocks") {
+                for b in blocks {
+                    let card = at(b, "card")
+                    if str_at(card.copy(), "name") == some(String("LATE_TOKEN")) and str_at(card, "state") == some(String("closed")) { closed_late = true }
+                }
+            }
+        }
+    }
+    if not relayed {
+        let got = try reply_saying(mut back, 0, chat.copy(), "no loom app is open")
+        relayed = got.contains("no loom app is open")
+    }
+    try check(notified_late, "when no app is open, a waiting notification is still sent")
+    try check(closed_late, "when no app is open, the waiting card closes on timeout")
+    try check(relayed, "and the call times out with a clear message the agent relays")
+    back.close()
+}
+
+fn main() ! Error {
+    // 4 s minute: HAND_ON_MS = 2 s, NO_APP_ASK_MINUTES = 4 s.
+    let inst = try Instance.start_with([String("--test-minute-ms"), String("4000")])
+    var pc = try Core.start(inst.base.copy(), inst.token.copy(), "{try fs.temp_dir()}/core.db")
+    let failure: String? = match run(inst.copy(), mut pc) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    pc.stop()
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nbackground_cards: all good")
+}

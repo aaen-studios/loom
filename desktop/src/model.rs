@@ -9860,8 +9860,8 @@ impl Model {
 
     fn event(&mut self, f: &Value) {
         let kind = s(f, "kind");
-        if kind == "message.updated" {
-            self.spool_cards_in(&f["message"]);
+        if kind == "message.created" || kind == "message.updated" {
+            self.cards_in_message(&f["message"]);
         }
         let (family, _) = kind.split_once('.').unwrap_or((kind.as_str(), ""));
         match family {
@@ -10143,13 +10143,8 @@ impl Model {
         }
     }
 
-    /// A card in a reply that's still being written, new or changed: it takes its
-    /// block's place whole.
-    fn card(&mut self, f: &Value) {
-        let Some(card) = f.get("card").and_then(Card::of) else {
-            return;
-        };
-        self.spool_seen(&f["card"]);
+    fn card_seen(&mut self, card: &Card, raw: &Value) {
+        self.spool_seen(raw);
         // Whether the person signed in since, for a sign-in card, and the servers and
         // secrets as they are once one an agent proposed is added.
         if matches!(card.body, CardBody::SignIn { .. } | CardBody::McpAdd { .. }) {
@@ -10169,7 +10164,27 @@ impl Model {
                 self.mcp_stale = true;
             }
         }
-        self.vault_card(&card);
+        self.vault_card(card);
+    }
+
+    fn cards_in_message(&mut self, message: &Value) {
+        if let Some(blocks) = message.get("blocks").and_then(Value::as_array) {
+            for b in blocks {
+                let raw = &b["card"];
+                if let Some(card) = Card::of(raw) {
+                    self.card_seen(&card, raw);
+                }
+            }
+        }
+    }
+
+    /// A card in a reply that's still being written, new or changed: it takes its
+    /// block's place whole.
+    fn card(&mut self, f: &Value) {
+        let Some(card) = f.get("card").and_then(Card::of) else {
+            return;
+        };
+        self.card_seen(&card, &f["card"]);
         let message = s(f, "message");
         let block = f.get("block").and_then(Value::as_u64).unwrap_or(0) as usize;
         let blocks = self.live.entry(message).or_default();
