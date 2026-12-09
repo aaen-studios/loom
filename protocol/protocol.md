@@ -511,7 +511,7 @@ Catch-up is over. Everything after this is live.
 { "t": "synced", "seq": 1046, "runs": [ { "run": "run_77", "conversation": "c_9", "agent": "a_2", "message": "msg_311", "answering": "msg_310" } ], "groups": [ { "id": "g_1", "name": "Work", "collapsed": false, "at": 1700000000000 } ] }
 ```
 
-`runs` is every one of the person's runs still going, as `run.started` gave each (without `revision`), with `routine` for a routine's quiet run, which the apps don't show as working. The app's cache makes its runs exactly these, so a run whose `run.started` or `run.finished` it never kept (the event was pruned, came before a snapshot's, or the cache couldn't write it) shows as it is: an agent shows it's working for as long as its turn goes, and stops once it's over.
+`runs` is every one of the person's runs still going, as `run.started` gave each (without `revision`), with `routine` for a routine's quiet run, which the apps don't show as working, and `step_ms`, how many milliseconds the turn has been on its current step, so an app that joins mid-turn starts its step timer from the real elapsed time. The app's cache makes its runs exactly these, so a run whose `run.started` or `run.finished` it never kept (the event was pruned, came before a snapshot's, or the cache couldn't write it) shows as it is: an agent shows it's working for as long as its turn goes, and stops once it's over.
 
 `groups` is every one of the person's sidebar folders, in the order they were made, as `group.list` gives them ([docs/chat.md](../docs/chat.md#the-sidebar)). The cache makes its folders exactly these, so one that came while an older app was in use is there too. An instance from before folders leaves it out.
 

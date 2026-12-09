@@ -40,10 +40,19 @@ fn run(i: Instance) ! Error {
 
     var back = try Session.connect(i.base.copy(), i.token.copy(), cursor)
     var resent = Json.Null
+    var synced = Json.Null
     for f in back.frames {
-        if str_at(f.copy(), "t") == some(String("plan")) { resent = f.copy() }
+        let t = str_at(f.copy(), "t") ?? String()
+        if t == "plan" { resent = f.copy() } else if t == "synced" { synced = f.copy() }
     }
-    try check(str_at(resent.copy(), "message") == some(message) and statuses(resent) == "completed completed in_progress", "an app that joins in the middle gets the plan as it is, before synced")
+    try check(str_at(resent.copy(), "message") == some(message.copy()) and statuses(resent) == "completed completed in_progress", "an app that joins in the middle gets the plan as it is, before synced")
+    var step_ms: i64 = -1
+    if let Json.Array(runs) = at(synced, "runs") {
+        for r in runs {
+            if str_at(r.copy(), "message") == some(message.copy()) { step_ms = int_at(r, "step_ms") ?? -1 }
+        }
+    }
+    try check(step_ms >= 0, "and synced.runs carries step_ms for the running turn")
     let created = try back.until("event", "message.created")
     var kept = String()
     if let Json.Array(blocks) = at(at(created, "message"), "blocks") {

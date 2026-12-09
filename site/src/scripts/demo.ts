@@ -1456,6 +1456,8 @@ export function play(app: HTMLElement) {
 			if (had) clearInterval(had.tick);
 			stepTimes.delete(at);
 			time.textContent = '';
+			line.setAttribute('aria-expanded', 'false');
+			at.querySelector<HTMLElement>('[data-steps-list]')!.hidden = true;
 		} else if (had?.step !== step) {
 			if (had) clearInterval(had.tick);
 			const since = performance.now();
@@ -1466,8 +1468,6 @@ export function play(app: HTMLElement) {
 			show();
 			stepTimes.set(at, { step, since, tick: window.setInterval(show, 250) });
 		}
-		line.setAttribute('aria-expanded', 'false');
-		at.querySelector<HTMLElement>('[data-steps-list]')!.hidden = true;
 	};
 	for (const s of scenes) {
 		const at = s.steps;
@@ -1664,8 +1664,8 @@ export function play(app: HTMLElement) {
 	app.addEventListener(
 		'pointerdown',
 		(e) => {
-			// The visitor answering the access card the scene waits on answers it, and the scene goes on.
-			if (playing && !(e.target as Element).closest('[data-access-card] [data-answer]')) still();
+			// Answering the access card or opening the working line's steps leaves the scene playing.
+			if (playing && !(e.target as Element).closest('[data-access-card] [data-answer], [data-steps]')) still();
 		},
 		{ capture: true },
 	);
