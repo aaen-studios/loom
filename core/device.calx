@@ -17,6 +17,8 @@ import std.process.{Child, Command, Stdio}
 import std.text.utf8.{decode_lossy_unicode}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import core.cache.{Cache}
+import core.control.{Control}
+import shared.control.{START, is_control}
 import core.hosts
 import core.hosts.{Host}
 import core.install.{Install}
@@ -26,6 +28,8 @@ import shared.hosts.{install_plan}
 // What a host does beside commands: put loom on it, as a plan the person signed.
 pub const INSTALL: str = "install_loom"
 pub const TOOLS: [str; 7] = ["run_command", "read_file", "list_files", "open", "screenshot", "read_clipboard", "write_clipboard"]
+// And the mouse and keys (core/control.calx), only where the app drives them.
+pub const CONTROL: str = START
 // The ones the app does, since they need the system's screen and clipboard:
 // the core checks the call as for any tool, then asks the app.
 const APP_TOOLS: [str; 3] = ["screenshot", "read_clipboard", "write_clipboard"]
@@ -63,6 +67,8 @@ pub struct Device {
     scan_out: List<u8>    // what Tailscale said so far
     installs: List<Install>    // loom going onto the person's hosts (core/install.calx)
     pub waker: Waker?    // the core's loop's, which commands, the scan and installs wake
+    pub control: Control    // the mouse and keys, for one agent at a time (core/control.calx)
+    out: List<Json>    // what the mouse and keys said, for the conn to send on (`take`)
 }
 
 fn hex(b: List<u8>) -> String {
@@ -117,7 +123,48 @@ impl Device {
     }
 
     fn with_key(key: own Ed25519Key, id: own String) -> Device {
-        return Device { key: key, modes: Map<String, String>(), done: List<String>(), running: List<Running>(), asked: List<String>(), id: id, hosts: List<Host>(), ssh: [String("ssh")], tailscale: [hosts.tailscale_program()], ssh_config: hosts.ssh_config_path(), scan: none, scan_ssh: List<String>(), scan_out: List<u8>(), installs: List<Install>(), waker: none }
+        return Device { key: key, modes: Map<String, String>(), done: List<String>(), running: List<Running>(), asked: List<String>(), id: id, hosts: List<Host>(), ssh: [String("ssh")], tailscale: [hosts.tailscale_program()], ssh_config: hosts.ssh_config_path(), scan: none, scan_ssh: List<String>(), scan_out: List<u8>(), installs: List<Install>(), waker: none, control: Control.new(false), out: List<Json>() }
+    }
+
+    /// What the mouse and keys said since the conn last looked: frames for the
+    /// app (`core.…`) and for the instance, in order.
+    pub fn take(mut self) -> List<Json> {
+        var out = List<Json>()
+        while self.out.len() > 0 { out.push(self.out.remove(0)) }
+        return out
+    }
+
+    /// Whether who has the mouse and keys changed since the last look, which the
+    /// instance hears in the device frame.
+    pub fn control_changed(mut self) -> bool {
+        let changed = self.control.changed
+        self.control.changed = false
+        return changed
+    }
+
+    /// The app's frames about the mouse and keys: the person's own press
+    /// (`control.person`), and Resume and Stop on the ring.
+    pub fn control_frame(mut self, t: String, m: Json, now_ms: i64) {
+        if t == "control.person" {
+            let said = self.control.person(bool_at(m, "over_loom") ?? false, now_ms)
+            self.out.extend(said)
+        } else if t == "control.resume" {
+            let said = self.control.resume(now_ms)
+            self.out.extend(said)
+        } else if t == "control.stop" {
+            let said = self.control.stop(String(), String("Your person stopped you using this PC."), now_ms)
+            self.out.extend(said)
+        }
+    }
+
+    /// The instance's `device.release`: the agent's turn ended, or the person
+    /// stopped it from another device. It only ever takes away.
+    pub fn release(mut self, f: Json, now_ms: i64) {
+        let agent = str_at(f.copy(), "agent") ?? String()
+        if agent.len() == 0 { return }
+        let why = str_at(f, "why") ?? String("This PC took back the mouse and keys.")
+        let said = self.control.stop(agent, why, now_ms)
+        self.out.extend(said)
     }
 
     pub fn public_key(self) -> String {
@@ -135,7 +182,7 @@ impl Device {
         for h in self.hosts {
             listed.push(Obj.new().s("name", h.name.copy()).s("target", h.target.copy()).s("via", h.via.copy()).j("tools", Obj.new().s("run_command", h.mode.copy()).done()).done())
         }
-        return Obj.new().s("t", String("device")).s("key", self.public_key()).j("tools", self.tools()).j("hosts", Json.Array(listed)).done()
+        return Obj.new().s("t", String("device")).s("key", self.public_key()).j("tools", self.tools()).j("hosts", Json.Array(listed)).j("control", self.control.state()).done()
     }
 
     /// The person's hosts, as the app shows them: each one's name, target, via and mode.
@@ -254,20 +301,26 @@ impl Device {
         for t in TOOLS {
             o = o.s(t, self.mode(String(t)))
         }
+        if self.control.can { o = o.s(CONTROL, self.mode(String(CONTROL))) }
         return o.done()
     }
 
-    /// Sets the tools the app's `device.tools` names, and keeps them.
+    /// Sets the tools the app's `device.tools` names, and keeps them. The mouse
+    /// and keys turned off are taken back at once.
     pub fn set_modes(mut self, cache: Cache, given: Json) ! Error {
         if let Json.Object(m) = given {
             for (k, v) in m {
                 let mode = v.as_str() ?? String()
-                var known = false
+                var known = k == CONTROL and self.control.can
                 for t in TOOLS {
                     if k == t { known = true }
                 }
                 if known and (mode == "off" or mode == "ask" or mode == "allow") { self.modes.insert(k.copy(), mode) }
             }
+        }
+        if self.mode(String(CONTROL)) == "off" {
+            let said = self.control.stop(String(), String("Your person turned off the mouse and keys on this PC."), 0)
+            self.out.extend(said)
         }
         try cache.set_meta("device_tools", "{self.tools()}")
     }
@@ -301,6 +354,9 @@ impl Device {
             return some(refused(call, String("That request isn't for this device.")))
         }
         let tool = str_at(request.copy(), "tool") ?? String()
+        // The mouse and keys and what's done with them go by one mode, `control`.
+        let mouse_and_keys = is_control(tool.copy())
+        if mouse_and_keys and not self.control.can { return some(refused(call, String("This device can't lend its mouse and keys to agents."))) }
         // A command for one of the person's hosts, which this device reaches
         // with ssh, goes by what the person set for that host.
         let host_name = str_at(request.copy(), "host") ?? String()
@@ -314,11 +370,13 @@ impl Device {
         } else if tool == INSTALL {
             return some(refused(call, String("loom is installed on one of the person's hosts.")))
         }
-        let mode = if let h = host { h.mode.copy() } else { self.mode(tool.copy()) }
-        if mode == "off" { return some(refused(call, if host_name.len() > 0 { "Commands are off on {host_name}. The person can turn them on in their app." } else { "{tool} is off on this device. The person can turn it on in its app." })) }
+        let mode = if let h = host { h.mode.copy() } else if mouse_and_keys { self.mode(String(CONTROL)) } else { self.mode(tool.copy()) }
+        if mode == "off" { return some(refused(call, if host_name.len() > 0 { "Commands are off on {host_name}. The person can turn them on in their app." } else if mouse_and_keys { String("The mouse and keys are off on this device. The person can turn them on in its app.") } else { "{tool} is off on this device. The person can turn it on in its app." })) }
         // An install runs several commands on one yes, so it always needs one,
-        // even on a host that's allowed.
-        if (mode == "ask" or tool == INSTALL) and not self.trusted(text.copy(), at(f, "approval")) {
+        // even on a host that's allowed. The mouse and keys ask once, as
+        // they're taken: what's done with them then goes by that yes.
+        let needs_yes = tool == INSTALL or (mode == "ask" and (not mouse_and_keys or tool == CONTROL))
+        if needs_yes and not self.trusted(text.copy(), at(f, "approval")) {
             return some(refused(call, String("The person's yes for this didn't come from this device, so it isn't done. Approve it on this device.")))
         }
         if self.done.contains(call.copy()) { return some(refused(call, String("That request was done already."))) }
@@ -331,7 +389,12 @@ impl Device {
             ids.push(Json.Str(d.copy()))
         }
         if let err(_) = cache.set_meta("device_done", "{Json.Array(ids)}") {}
-        let args = at(request, "args")
+        let args = at(request.copy(), "args")
+        if mouse_and_keys {
+            let said = self.control.call(call, str_at(request, "agent") ?? String(), tool, args, now_ms)
+            self.out.extend(said)
+            return none
+        }
         for t in APP_TOOLS {
             if tool == t {
                 if tool == "write_clipboard" and (str_at(args.copy(), "text") ?? String()).len() == 0 { return some(refused(call, String("text is empty."))) }
@@ -393,9 +456,15 @@ impl Device {
     }
 
     /// The app's `device.answer` to a call it was asked: its `device.result`, with a
-    /// picture as `image` and `mime` when there is one. None for a call it wasn't asked.
-    pub fn answered(mut self, f: Json) -> Json? {
+    /// picture as `image` and `mime` when there is one. None for a call it wasn't asked,
+    /// and for the mouse and keys, whose answers go through `take`.
+    pub fn answered(mut self, f: Json, now_ms: i64) -> Json? {
         let call = str_at(f.copy(), "call") ?? String()
+        if call.contains("/") {
+            let answered = self.control.answered(f, now_ms)
+            if let outs = answered { self.out.extend(outs) }
+            return none
+        }
         let i = self.asked.position(|c| c == call) else return none
         _ = self.asked.remove(i)
         var r = Obj.new().s("t", String("device.result")).s("call", call).b("ok", bool_at(f.copy(), "ok") ?? false).s("output", cut(str_at(f.copy(), "output") ?? String()))
@@ -409,6 +478,8 @@ impl Device {
     /// person's hosts are going: `device.progress` and `device.result` for the
     /// instance, and `core.offer` for the app, when one is ready to sign in to.
     pub fn poll(mut self, now_ms: i64) -> List<Json> {
+        let said = self.control.poll(now_ms)
+        self.out.extend(said)
         var out = List<Json>()
         var going = List<Install>()
         while self.installs.len() > 0 {
@@ -439,7 +510,7 @@ impl Device {
     /// How long until `poll` has something to do that nothing wakes the core for, in ms:
     /// an install's next look at its new server. None when there's nothing.
     pub fn due_ms(self, now_ms: i64) -> i64? {
-        var soonest: i64? = none
+        var soonest = self.control.due_ms(now_ms)
         for i in self.installs {
             if let ms = i.due_ms(now_ms) {
                 if soonest == none or ms < (soonest ?? 0) { soonest = some(ms) }
@@ -544,6 +615,34 @@ fn installs_only_on_its_own_yes() {
 }
 
 @test
+fn the_mouse_and_keys_ask_once_on_this_devices_own_yes() {
+    let cache = Cache.open(String(":memory:"))!
+    var d = Device.with_key(Ed25519Key.generate(), String("d_1"))
+    // Offered only where the app drives them.
+    assert(not "{d.tools()}".contains("control"))
+    d.control.can = true
+    assert("{d.tools()}".contains(#""control":"off""#))
+    // A request from the instance, as it signs it.
+    let start = request_of("tc_1", "control", Obj.new().s("app", String("Excel")).done())
+    let off = d.call(cache, Obj.new().s("call", String("tc_1")).s("request", start.copy()).done(), 1000) ?? Json.Null
+    assert((str_at(off, "output") ?? String()).contains("The mouse and keys are off on this device"))
+    d.set_modes(cache, Obj.new().s("control", String("ask")).done())!
+    // Asking, taking them needs this device's own yes; with it, the app is asked for its windows.
+    let unsigned = d.call(cache, Obj.new().s("call", String("tc_1")).s("request", start.copy()).done(), 1000) ?? Json.Null
+    assert((str_at(unsigned, "output") ?? String()).contains("didn't come from this device"))
+    let yes = d.sign(request_of("tc_2", "control", Json.Null))
+    let signed = d.call(cache, Obj.new().s("call", String("tc_2")).s("request", request_of("tc_2", "control", Json.Null)).j("approval", yes).done(), 1000)
+    assert(signed == none and "{d.take()}".contains(#""tool":"control.windows""#))
+    // What's done with them then needs no yes of its own: it goes by the one given.
+    let click = d.call(cache, Obj.new().s("call", String("tc_3")).s("request", request_of("tc_3", "click", Obj.new().i("x", 1).i("y", 1).done())).done(), 1000)
+    assert(click == none and d.take().len() == 0)
+    // Turned off, nothing goes.
+    d.set_modes(cache, Obj.new().s("control", String("off")).done())!
+    let after = d.call(cache, Obj.new().s("call", String("tc_4")).s("request", request_of("tc_4", "look", Json.Null)).done(), 1000) ?? Json.Null
+    assert((str_at(after, "output") ?? String()).contains("off on this device"))
+}
+
+@test
 fn cuts_long_results() {
     var long = String()
     for _ in 0..3000 {
@@ -555,4 +654,9 @@ fn cuts_long_results() {
 
 fn text_of(b: List<u8>) -> String {
     return decode_lossy_unicode(b.copy(), 0, b.len())
+}
+
+// A request of the instance's for this device, as it's signed.
+fn request_of(call: str, tool: str, args: Json) -> String {
+    return "{Obj.new().s("call", String(call)).s("device", String("d_1")).s("tool", String(tool)).j("args", args).s("agent", String("a_1")).i("at", 1000).done()}"
 }

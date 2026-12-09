@@ -1,0 +1,68 @@
+module shared.control
+
+// A PC's mouse and keys as a device tool (LOO-858, protocol.md, "Using the PC's
+// mouse and keys"): the names the instance and the device's core both go by.
+import std.json.{Json}
+import shared.obj.{Obj, int_at, str_at}
+
+// What gives an agent the mouse and keys, in one app or on all of the PC.
+pub const START: str = "control"
+// What it does with them, each going by the one yes `control` was given.
+pub const ACTIONS: [str; 8] = ["look", "click", "move", "drag", "scroll", "type", "key", "release"]
+
+/// Whether `tool` is `control` or one of its actions, which all go by the
+/// device's one `control` mode.
+pub fn is_control(tool: String) -> bool {
+    if tool == START { return true }
+    for a in ACTIONS {
+        if tool == a { return true }
+    }
+    return false
+}
+
+/// The title of `control`'s question and step, and of its line in the activity
+/// log: what the agent takes, where.
+pub fn taking(app: String, device_name: String) -> String {
+    let named = app.trim()
+    if named.len() > 0 { return "Use the mouse and keys in {named} on {device_name}" }
+    return "Use the mouse and keys on all of {device_name}"
+}
+
+/// An action's title, in plain words: what it does on `device_name`, for its
+/// step and the activity log.
+pub fn doing(tool: String, device_name: String, args: Json) -> String {
+    if tool == "look" { return "Look at {device_name}" }
+    if tool == "click" {
+        let count = int_at(args.copy(), "count") ?? 1
+        let button = str_at(args, "button") ?? String("left")
+        let what = if count == 2 { "Double-click" } else if count >= 3 { "Triple-click" } else if button == "right" { "Right-click" } else { "Click" }
+        return "{what} on {device_name}"
+    }
+    if tool == "move" { return "Move the mouse on {device_name}" }
+    if tool == "drag" { return "Drag on {device_name}" }
+    if tool == "scroll" { return "Scroll {str_at(args, "direction") ?? String("down")} on {device_name}" }
+    if tool == "type" {
+        let text = str_at(args, "text") ?? String()
+        var shown = String()
+        var n = 0
+        for r in text.runes() {
+            if n == 60 {
+                shown.push_str("…")
+                break
+            }
+            shown.push(if r == '\n' { ' ' } else { r })
+            n += 1
+        }
+        return "Type on {device_name}: {shown}"
+    }
+    if tool == "key" { return "Press {str_at(args, "key") ?? String()} on {device_name}" }
+    if tool == "release" { return "Give back the mouse and keys on {device_name}" }
+    return taking(str_at(args, "app") ?? String(), device_name)
+}
+
+@test
+fn says_what_it_does_where() {
+    assert(is_control(String("control")) and is_control(String("click")) and not is_control(String("screenshot")))
+    assert(taking(String("Excel"), String("Desk PC")) == "Use the mouse and keys in Excel on Desk PC" and taking(String(" "), String("Desk PC")) == "Use the mouse and keys on all of Desk PC")
+    assert(doing(String("key"), String("Desk PC"), Obj.new().s("key", String("ctrl+s")).done()) == "Press ctrl+s on Desk PC")
+}

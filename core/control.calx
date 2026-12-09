@@ -1,0 +1,755 @@
+module core.control
+
+// This PC's mouse and keys, for one of the person's agents at a time (LOO-858,
+// docs/accounts.md, "The mouse and keys", protocol.md, "Using the PC's mouse
+// and keys"). The device gives them with `control`, once the person's yes is
+// signed here or the tool is allowed, in one app's windows or on all of the PC,
+// and keeps them for that agent until its turn ends (the instance's
+// `device.release`), it gives them back, the person stops it, or 10 minutes
+// pass with nothing done. Every action then goes in two steps the app does,
+// each a `core.device_ask`: `control.where`, what's under its points and what
+// has the focus, which this checks against what the agent was given, and
+// `control.act`, the events and a picture after. The person's own click or key
+// pauses it, and its actions wait for Resume. The app draws the ring round
+// what the agent has (`core.control`), and reaches the system; everything
+// decided is here.
+import std.json.{Json}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.control.{START}
+
+// The picture of the screen the agent gets, which its x and y are in: the main
+// screen, made smaller to fit, keeping its shape.
+const PICTURE_W: i64 = 1280
+const PICTURE_H: i64 = 800
+// How long an action waits for the screen to change before its picture.
+const WAIT_MS: i64 = 500
+const WAIT_MOST_MS: i64 = 5000
+// How long the agent keeps them with nothing done, and how long an action
+// waits for Resume while the person uses the PC.
+const IDLE_MS: i64 = 600000
+const HOLD_MS: i64 = 60000
+const TYPE_MOST: usize = 20000
+const KEYS_MOST: usize = 6
+
+// The agent that has the mouse and keys.
+struct Held {
+    agent: String
+    app: String    // the program, as the app names it (its path, bundle id or class); empty for all of the PC
+    app_name: String    // the program as the person reads it
+    window: String    // the window the ring is round, as the app names it
+    last_ms: i64
+    paused: bool
+}
+
+// An action, or the control that starts it all, while it's done.
+struct Step {
+    call: String
+    agent: String
+    tool: String
+    args: Json
+    stage: String    // what the app was asked last: "", "windows", "where" or "act"
+    since_ms: i64    // when it started waiting for Resume, or 0
+}
+
+pub struct Control {
+    pub can: bool    // whether the app drives this system's mouse and keys
+    held: Held?
+    steps: List<Step>    // the first is going; the rest wait their turn
+    screen_w: i64
+    screen_h: i64
+    pub changed: bool    // the device frame's `control` changed since the conn last looked
+    stopped: (String, String)    // the agent they were last taken from, and what it's told, until it takes them again
+}
+
+impl Control {
+    pub fn new(can: bool) -> Control {
+        return Control { can: can, held: none, steps: List<Step>(), screen_w: 0, screen_h: 0, changed: false, stopped: (String(), String()) }
+    }
+
+    /// Who has the mouse and keys, for the device frame: `{agent, app, paused}`,
+    /// `app` empty for all of the PC, or null.
+    pub fn state(self) -> Json {
+        let h = self.held else return Json.Null
+        return Obj.new().s("agent", h.agent.copy()).s("app", h.app_name.copy()).b("paused", h.paused).done()
+    }
+
+    /// The agent `agent`'s call `tool` (`control` or one of ACTIONS), once the
+    /// device has checked it may go: what to tell the app and the instance.
+    pub fn call(mut self, call: own String, agent: own String, tool: own String, args: own Json, now_ms: i64) -> List<Json> {
+        self.steps.push(Step { call: call, agent: agent, tool: tool, args: args, stage: String(), since_ms: 0 })
+        if self.steps.len() > 1 { return List<Json>() }
+        return self.begin(now_ms)
+    }
+
+    // Starts the first step waiting, and the next when one is done at once. One
+    // the app is doing goes on until its answer.
+    fn begin(mut self, now_ms: i64) -> List<Json> {
+        var out = List<Json>()
+        while self.steps.len() > 0 and self.steps[0].stage.len() == 0 {
+            var s = self.steps.remove(0)
+            let (asked, result) = self.first_ask(mut s, now_ms)
+            if let r = result {
+                out.push(r)
+                out.extend(self.ring())
+                continue
+            }
+            self.steps.insert(0, s)
+            if let a = asked { out.push(a) }
+            break
+        }
+        return out
+    }
+
+    // What the app is asked first for step `s`, or its result now.
+    fn first_ask(mut self, s: mut Step, now_ms: i64) -> (Json?, Json?) {
+        if s.tool == START {
+            if let h = self.held {
+                if h.agent != s.agent { return (none, some(refused(s.call.copy(), String("Another of your person's agents has the mouse and keys on this PC now. Wait until it's done.")))) }
+            }
+            s.stage = String("windows")
+            return (some(ask(s.call.copy(), "windows", Json.Null)), none)
+        }
+        var paused = false
+        if let h = self.held {
+            if h.agent != s.agent { return (none, some(refused(s.call.copy(), String("Another of your person's agents has the mouse and keys on this PC now. Wait until it's done.")))) }
+            paused = h.paused
+        } else {
+            // Taken from it: it hears why, until it takes them again.
+            if self.stopped.0 == s.agent { return (none, some(refused(s.call.copy(), self.stopped.1.copy()))) }
+            return (none, some(refused(s.call.copy(), String("You don't have the mouse and keys on this PC. Take them first: use_device with tool control, and app if you need only one."))))
+        }
+        if s.tool == "release" {
+            self.end()
+            return (none, some(answer(s.call.copy(), String("You gave back the mouse and keys."))))
+        }
+        if paused {
+            if s.since_ms == 0 { s.since_ms = now_ms }
+            return (none, none)
+        }
+        let (pw, ph) = self.picture()
+        let (plan, why) = plan_of(s.tool.copy(), s.args.copy(), pw, ph)
+        if why.len() > 0 { return (none, some(refused(s.call.copy(), why))) }
+        s.stage = String("where")
+        return (some(ask(s.call.copy(), "where", Obj.new().j("points", at(plan, "points")).b("focus", bool_at(plan, "keys") ?? false).done())), none)
+    }
+
+    /// The app's `device.answer` to one of its asks (`call` is the step's call,
+    /// then `/` and the ask's name). None for an answer it didn't ask for.
+    pub fn answered(mut self, f: Json, now_ms: i64) -> List<Json>? {
+        let id = str_at(f.copy(), "call") ?? String()
+        if self.steps.len() == 0 { return none }
+        let s = self.steps.remove(0)
+        if id != "{s.call}/{s.stage}" {
+            self.steps.insert(0, s)
+            return none
+        }
+        var out = List<Json>()
+        let next = self.step_answered(s, f, now_ms)
+        match next {
+            Next.Ask(st, a) => {
+                // Taken now: the ring shows at once, before the first picture.
+                let taken = st.stage == "act" and st.tool == START
+                self.steps.insert(0, st)
+                out.push(a)
+                if taken { out.extend(self.ring()) }
+                return some(out)
+            },
+            Next.Done(r) => {
+                out.push(r)
+                out.extend(self.ring())
+            },
+        }
+        out.extend(self.begin(now_ms))
+        return some(out)
+    }
+
+    // What follows the app's answer `f` to step `s`.
+    fn step_answered(mut self, s: own Step, f: Json, now_ms: i64) -> Next {
+        let worked = bool_at(f.copy(), "ok") ?? false
+        if not worked { return Next.Done(refused(s.call.copy(), str_at(f, "output") ?? String("This PC couldn't do it."))) }
+        self.screen_of(at(f.copy(), "screen"))
+        if s.stage == "windows" {
+            let (app, app_name, window, why) = app_of(str_at(s.args.copy(), "app") ?? String(), at(f, "windows"))
+            if why.len() > 0 { return Next.Done(refused(s.call.copy(), why)) }
+            self.held = some(Held { agent: s.agent.copy(), app: app, app_name: app_name, window: window, last_ms: now_ms, paused: false })
+            if self.stopped.0 == s.agent { self.stopped = (String(), String()) }
+            self.changed = true
+            let (pw, ph) = self.picture()
+            var st = s
+            st.stage = String("act")
+            return Next.Ask(st.copy(), ask(st.call.copy(), "act", Obj.new().j("events", Json.Array(List<Json>())).i("wait", 0).j("look", size(pw, ph)).done()))
+        }
+        var app = String()
+        var app_name = String()
+        if let h = self.held {
+            if h.agent != s.agent { return Next.Done(refused(s.call.copy(), String("Your person stopped you using this PC."))) }
+            app = h.app.copy()
+            app_name = h.app_name.copy()
+        } else {
+            return Next.Done(refused(s.call.copy(), String("Your person stopped you using this PC.")))
+        }
+        let (pw, ph) = self.picture()
+        if s.stage == "where" {
+            let (plan, why) = plan_of(s.tool.copy(), s.args.copy(), pw, ph)
+            if why.len() > 0 { return Next.Done(refused(s.call.copy(), why)) }
+            if let no = outside(app.copy(), app_name.copy(), at(f.copy(), "points"), at(f.copy(), "focus"), bool_at(plan.copy(), "keys") ?? false) { return Next.Done(refused(s.call.copy(), no)) }
+            let events = events_of(at(plan.copy(), "events"), pw, ph, self.screen_w, self.screen_h)
+            let look = bool_at(s.args.copy(), "look") != some(false) or s.tool == "look"
+            let wait: i64 = if s.tool == "look" { 0 } else { (int_at(s.args.copy(), "wait") ?? WAIT_MS).max(0).min(WAIT_MOST_MS) }
+            var st = s
+            st.stage = String("act")
+            return Next.Ask(st.copy(), ask(st.call.copy(), "act", Obj.new().j("events", events).i("wait", wait).j("look", if look { size(pw, ph) } else { Json.Null }).done()))
+        }
+        // The act's answer: what was done, and the picture after.
+        if let held = mut self.held {
+            held.last_ms = now_ms
+            let focus = at(f.copy(), "focus")
+            let window = str_at(focus.copy(), "window") ?? String()
+            if window.len() > 0 and (held.app.len() == 0 or str_at(focus, "app") == some(held.app.copy())) { held.window = window }
+        }
+        let told = if s.tool == START { started(app_name.copy(), pw, ph) } else { "{told_of(s.tool.copy(), s.args.copy())}{if str_at(f.copy(), "image") != none { " The picture is {pw} × {ph}: give x and y in it." } else { "" }}" }
+        var r = Obj.new().s("t", String("device.result")).s("call", s.call.copy()).b("ok", true).s("output", told)
+        if let image = str_at(f.copy(), "image") { r = r.s("image", image).s("mime", str_at(f, "mime") ?? String("image/jpeg")) }
+        return Next.Done(r.done())
+    }
+
+    // The main screen's size, from what the app says.
+    fn screen_of(mut self, screen: Json) {
+        let w = int_at(screen.copy(), "width") ?? 0
+        let h = int_at(screen, "height") ?? 0
+        if w > 0 and h > 0 {
+            self.screen_w = w
+            self.screen_h = h
+        }
+    }
+
+    // The agent's picture: the main screen, made smaller to fit PICTURE_W × PICTURE_H.
+    fn picture(self) -> (i64, i64) {
+        return fit(self.screen_w, self.screen_h)
+    }
+
+    /// The person pressed a key or a mouse button themselves: the agent waits
+    /// until they press Resume. Their presses on loom's own windows, its ring's
+    /// Resume and Stop among them, aren't using the PC.
+    pub fn person(mut self, over_loom: bool, now_ms: i64) -> List<Json> {
+        if over_loom { return List<Json>() }
+        if let h = mut self.held {
+            if h.paused { return List<Json>() }
+            h.paused = true
+            h.last_ms = now_ms
+        } else {
+            return List<Json>()
+        }
+        self.changed = true
+        return self.ring()
+    }
+
+    /// Resume, on the ring: the agent goes on, and an action that waited goes now.
+    pub fn resume(mut self, now_ms: i64) -> List<Json> {
+        if let h = mut self.held {
+            if not h.paused { return List<Json>() }
+            h.paused = false
+            h.last_ms = now_ms
+        } else {
+            return List<Json>()
+        }
+        self.changed = true
+        var out = self.ring()
+        if self.steps.len() > 0 and self.steps[0].stage.len() == 0 { out.extend(self.begin(now_ms)) }
+        return out
+    }
+
+    /// Stop, on the ring or from any of the person's devices (the instance's
+    /// `device.release`), or the tool turned off: the agent `agent` (or any,
+    /// when it's empty) loses the mouse and keys, and its actions waiting are
+    /// refused. `why` is what it's told.
+    pub fn stop(mut self, agent: String, why: String, now_ms: i64) -> List<Json> {
+        var out = List<Json>()
+        var who = String()
+        if let h = self.held { who = h.agent.copy() }
+        if who.len() == 0 or (agent.len() > 0 and who != agent) { return out }
+        self.end()
+        self.stopped = (who.copy(), why.copy())
+        // Its actions not yet asked of the app are refused; one the app is doing
+        // ends with its answer, and finds no one has them.
+        var kept = List<Step>()
+        while self.steps.len() > 0 {
+            let s = self.steps.remove(0)
+            if s.agent == who and s.stage.len() == 0 {
+                out.push(refused(s.call.copy(), why.copy()))
+            } else {
+                kept.push(s)
+            }
+        }
+        self.steps = kept
+        out.extend(self.ring())
+        out.extend(self.begin(now_ms))
+        return out
+    }
+
+    fn end(mut self) {
+        if self.held != none {
+            self.held = none
+            self.changed = true
+        }
+    }
+
+    /// What the ring shows, for the app: who has the mouse and keys, in what,
+    /// round which window, and whether they wait for the person.
+    pub fn ring(self) -> List<Json> {
+        let h = self.held else return [Obj.new().s("t", String("core.control")).b("on", false).done()]
+        return [Obj.new().s("t", String("core.control")).b("on", true).s("agent", h.agent.copy()).s("app", h.app_name.copy()).b("all", h.app.len() == 0).s("window", if h.app.len() == 0 { String() } else { h.window.copy() }).b("paused", h.paused).done()]
+    }
+
+    /// The agent's time with nothing done running out, and an action that waited
+    /// too long for Resume.
+    pub fn poll(mut self, now_ms: i64) -> List<Json> {
+        var out = List<Json>()
+        var idle = false
+        if let h = self.held { idle = now_ms - h.last_ms >= IDLE_MS }
+        if idle { out.extend(self.stop(String(), String("You had the mouse and keys for 10 minutes without using them, so this PC took them back. Take them again with use_device tool control."), now_ms)) }
+        if self.steps.len() > 0 {
+            let waiting = self.steps[0].since_ms
+            if waiting > 0 and now_ms - waiting >= HOLD_MS {
+                let s = self.steps.remove(0)
+                out.push(refused(s.call.copy(), String("Your person is using this PC themselves, so you're paused until they press Resume on it. Carry on with what doesn't need it, or try again in a while.")))
+                out.extend(self.begin(now_ms))
+            }
+        }
+        return out
+    }
+
+    /// How long until `poll` has something to do, in ms, or none.
+    pub fn due_ms(self, now_ms: i64) -> i64? {
+        var soonest: i64? = none
+        if let h = self.held { soonest = some((h.last_ms + IDLE_MS - now_ms).max(0)) }
+        if self.steps.len() > 0 {
+            let waiting = self.steps[0].since_ms
+            if waiting > 0 {
+                let due = (waiting + HOLD_MS - now_ms).max(0)
+                if soonest == none or due < (soonest ?? 0) { soonest = some(due) }
+            }
+        }
+        return soonest
+    }
+}
+
+// What follows an answer of the app's: another ask for the same step, or its result.
+enum Next {
+    Ask(Step, Json),
+    Done(Json),
+}
+
+fn ask(call: String, what: str, args: Json) -> Json {
+    return Obj.new().s("t", String("core.device_ask")).s("call", "{call}/{what}").s("tool", "control.{what}").j("args", args).done()
+}
+
+fn answer(call: String, output: String) -> Json {
+    return Obj.new().s("t", String("device.result")).s("call", call).b("ok", true).s("output", output).done()
+}
+
+fn refused(call: String, why: String) -> Json {
+    return Obj.new().s("t", String("device.result")).s("call", call).b("ok", false).s("output", why).done()
+}
+
+fn size(w: i64, h: i64) -> Json {
+    return Obj.new().i("width", w).i("height", h).done()
+}
+
+/// The agent's picture of a screen `w` × `h`: made smaller to fit
+/// PICTURE_W × PICTURE_H, keeping its shape, and never bigger than the screen.
+pub fn fit(w: i64, h: i64) -> (i64, i64) {
+    if w <= 0 or h <= 0 { return (PICTURE_W, PICTURE_H * 9 / 10) }
+    if w <= PICTURE_W and h <= PICTURE_H { return (w, h) }
+    if w * PICTURE_H > h * PICTURE_W { return (PICTURE_W, (h * PICTURE_W / w).max(1)) }
+    return ((w * PICTURE_H / h).max(1), PICTURE_H)
+}
+
+/// A pixel `v` of the agent's picture, `view` wide, as the screen's own, on a
+/// screen `screen` wide: the screen's pixel under the middle of the picture's.
+pub fn on_screen(v: i64, view: i64, screen: i64) -> i64 {
+    return ((2 * v + 1) * screen / (2 * view)).min(screen - 1)
+}
+
+// What the agent's told it has, as it takes the mouse and keys.
+fn started(app_name: String, pw: i64, ph: i64) -> String {
+    let what = if app_name.len() > 0 { "in {app_name} on this PC: only its windows take your clicks and keys, and a click elsewhere, a key while another app has the focus, or the taskbar or the desktop isn't sent. To use the rest of the PC, ask again with use_device tool control without app" } else { String("on all of this PC") }
+    return "You have the mouse and keys {what}. They're yours until your turn ends, you give them back (tool release), or your person stops you; they see a ring round what you use, and a click or a key of theirs pauses you until they press Resume. This is the main screen; the picture is {pw} × {ph}: give x and y in it."
+}
+
+// What an action did, in the agent's own numbers.
+fn told_of(tool: String, args: Json) -> String {
+    let at_point = "{int_at(args.copy(), "x") ?? 0}, {int_at(args.copy(), "y") ?? 0}"
+    if tool == "look" { return String("The screen as it is now.") }
+    if tool == "click" {
+        let count = (int_at(args.copy(), "count") ?? 1).max(1).min(3)
+        let button = str_at(args.copy(), "button") ?? String("left")
+        let what = if count == 2 { "Double-clicked" } else if count == 3 { "Triple-clicked" } else if button == "right" { "Right-clicked" } else if button == "middle" { "Middle-clicked" } else { "Clicked" }
+        return "{what} at {at_point}."
+    }
+    if tool == "move" { return "Moved the mouse to {at_point}." }
+    if tool == "drag" { return "Dragged from {at_point} to {int_at(args.copy(), "to_x") ?? 0}, {int_at(args.copy(), "to_y") ?? 0}." }
+    if tool == "scroll" { return "Scrolled {str_at(args.copy(), "direction") ?? String("down")} {(int_at(args.copy(), "amount") ?? 3).max(1).min(30)} at {at_point}." }
+    if tool == "type" {
+        var count = 0
+        for _ in (str_at(args, "text") ?? String()).runes() { count += 1 }
+        return "Typed {count} characters."
+    }
+    let repeat = (int_at(args.copy(), "repeat") ?? 1).max(1).min(50)
+    let key = str_at(args, "key") ?? String()
+    return if repeat > 1 { "Pressed {key} {repeat} times." } else { "Pressed {key}." }
+}
+
+/// What action `tool` with `args` does, in the agent's picture (`pw` × `ph`):
+/// `points`, the points it touches, each `{x, y}`, which are checked against
+/// what the agent was given; `keys`, whether it types or presses keys, for which
+/// the app with the focus is; and `events`, what's done, in the picture's
+/// pixels. Or why it can't be done.
+pub fn plan_of(tool: String, args: Json, pw: i64, ph: i64) -> (Json, String) {
+    var points = List<Json>()
+    var events = List<Json>()
+    var keys = false
+    let off = "x and y are a point in the picture, from 0, 0 to {pw - 1}, {ph - 1}."
+    if tool == "look" {
+        return (planned(points, events, keys), String())
+    }
+    if tool == "click" or tool == "move" or tool == "drag" or tool == "scroll" {
+        let (x, y) = point(args.copy(), "x", "y", pw, ph) else return (Json.Null, off)
+        points.push(xy(x, y))
+        let held = held_of(at(args.copy(), "keys")) else return (Json.Null, String("keys are those held with it: shift, ctrl, alt or super."))
+        if held.len() > 0 { events.push(Obj.new().s("do", String("keys_down")).j("keys", strings(held.copy())).done()) }
+        events.push(Obj.new().s("do", String("move")).i("x", x).i("y", y).done())
+        if tool == "click" {
+            let button = str_at(args.copy(), "button") ?? String("left")
+            if button != "left" and button != "right" and button != "middle" { return (Json.Null, String("button is left, right or middle.")) }
+            events.push(Obj.new().s("do", String("click")).s("button", button).i("count", (int_at(args.copy(), "count") ?? 1).max(1).min(3)).done())
+        } else if tool == "drag" {
+            let (tx, ty) = point(args.copy(), "to_x", "to_y", pw, ph) else return (Json.Null, "to_x and to_y are where it ends, a point in the picture, from 0, 0 to {pw - 1}, {ph - 1}.")
+            points.push(xy(tx, ty))
+            events.push(Obj.new().s("do", String("press")).s("button", String("left")).done())
+            events.push(Obj.new().s("do", String("move")).i("x", x + (tx - x) / 3).i("y", y + (ty - y) / 3).done())
+            events.push(Obj.new().s("do", String("move")).i("x", x + (tx - x) * 2 / 3).i("y", y + (ty - y) * 2 / 3).done())
+            events.push(Obj.new().s("do", String("move")).i("x", tx).i("y", ty).done())
+            events.push(Obj.new().s("do", String("release")).s("button", String("left")).done())
+        } else if tool == "scroll" {
+            let direction = str_at(args.copy(), "direction") ?? String("down")
+            if direction != "up" and direction != "down" and direction != "left" and direction != "right" { return (Json.Null, String("direction is up, down, left or right.")) }
+            let amount = (int_at(args.copy(), "amount") ?? 3).max(1).min(30)
+            let dx = if direction == "left" { -amount } else if direction == "right" { amount } else { 0 }
+            let dy = if direction == "up" { -amount } else if direction == "down" { amount } else { 0 }
+            events.push(Obj.new().s("do", String("scroll")).i("dx", dx).i("dy", dy).done())
+        }
+        if held.len() > 0 { events.push(Obj.new().s("do", String("keys_up")).j("keys", strings(held)).done()) }
+        return (planned(points, events, keys), String())
+    }
+    if tool == "type" {
+        let text = str_at(args, "text") ?? String()
+        if text.len() == 0 { return (Json.Null, String("text is what to type.")) }
+        if text.len() > TYPE_MOST { return (Json.Null, "That's {text.len()} bytes; type at most {TYPE_MOST} at once.") }
+        keys = true
+        events.push(Obj.new().s("do", String("text")).s("text", text).done())
+        return (planned(points, events, keys), String())
+    }
+    if tool == "key" {
+        let given = (str_at(args.copy(), "key") ?? String()).trim().copy()
+        let combo = keys_of(given) else return (Json.Null, String("key is a key or a combination: Return, Escape, Tab, ctrl+s, alt+Tab, super, F5, a letter or a digit."))
+        keys = true
+        events.push(Obj.new().s("do", String("key")).j("keys", strings(combo)).i("repeat", (int_at(args, "repeat") ?? 1).max(1).min(50)).done())
+        return (planned(points, events, keys), String())
+    }
+    return (Json.Null, "This PC has no action {tool}.")
+}
+
+fn planned(points: own List<Json>, events: own List<Json>, keys: bool) -> Json {
+    return Obj.new().j("points", Json.Array(points)).j("events", Json.Array(events)).b("keys", keys).done()
+}
+
+fn xy(x: i64, y: i64) -> Json {
+    return Obj.new().i("x", x).i("y", y).done()
+}
+
+fn strings(list: List<String>) -> Json {
+    var out = List<Json>()
+    for s in list {
+        out.push(Json.Str(s.copy()))
+    }
+    return Json.Array(out)
+}
+
+// A point the agent gives, in its picture `pw` × `ph`, or none when it's off it.
+fn point(args: Json, x: str, y: str, pw: i64, ph: i64) -> (i64, i64)? {
+    let px = int_at(args.copy(), x) else return none
+    let py = int_at(args, y) else return none
+    if px < 0 or py < 0 or px >= pw or py >= ph { return none }
+    return some((px, py))
+}
+
+/// `events`, with each point in the agent's picture `pw` × `ph` made the screen's
+/// own, `sw` × `sh`: `where` gets the screen's points too.
+pub fn events_of(events: Json, pw: i64, ph: i64, sw: i64, sh: i64) -> Json {
+    var out = List<Json>()
+    if let Json.Array(list) = events {
+        for e in list {
+            if str_at(e.copy(), "do") == some(String("move")) {
+                out.push(Obj.new().s("do", String("move")).i("x", on_screen(int_at(e.copy(), "x") ?? 0, pw, sw)).i("y", on_screen(int_at(e, "y") ?? 0, ph, sh)).done())
+            } else {
+                out.push(e.copy())
+            }
+        }
+    }
+    return Json.Array(out)
+}
+
+/// Why what's under the action's points, or the app with the focus for keys,
+/// isn't what the agent has, or none when it is. `app` empty is all of the PC.
+/// `points` and `focus` are as the app found them: each a window's `app`,
+/// `name`, and `shell` for the taskbar, the desktop, a dock or a menu bar.
+pub fn outside(app: String, app_name: String, points: Json, focus: Json, keys: bool) -> String? {
+    if app.len() == 0 { return none }
+    let more = "You have only {app_name}. To use the rest of this PC, ask again with use_device tool control without app."
+    if let Json.Array(list) = points {
+        for p in list {
+            if bool_at(p.copy(), "shell") == some(true) { return some("That's on the taskbar, a menu bar or the desktop, not in {app_name}'s windows, so it wasn't sent. {more}") }
+            if str_at(p.copy(), "app") != some(app.copy()) {
+                let other = str_at(p, "name") ?? String()
+                return some(if other.len() > 0 { "That's on {other}'s window, not {app_name}'s, so it wasn't sent. {more}" } else { "That isn't on {app_name}'s windows, so it wasn't sent. {more}" })
+            }
+        }
+    }
+    if keys and str_at(focus.copy(), "app") != some(app.copy()) {
+        let other = str_at(focus, "name") ?? String()
+        return some(if other.len() > 0 { "{other} has the focus, not {app_name}, so nothing was typed. Click in {app_name}'s window first." } else { "{app_name} doesn't have the focus, so nothing was typed. Click in its window first." })
+    }
+    return none
+}
+
+/// The program `word` names among the windows the app found (each `window`,
+/// `app`, `name` and `title`, front to back), with its name, its front window,
+/// and why not when it names none, or more than one. An empty word is all of
+/// the PC. It names a program by its file's name without its folder or
+/// extension, by its name or a word of it, or by a window's title.
+pub fn app_of(word: String, windows: Json) -> (String, String, String, String) {
+    let w = word.trim().to_lower_root().copy()
+    if w.len() == 0 { return (String(), String(), String(), String()) }
+    var found = List<(String, String, String)>()
+    var by_title = List<(String, String, String)>()
+    var names = List<String>()
+    if let Json.Array(list) = windows {
+        for win in list {
+            let app = str_at(win.copy(), "app") ?? String()
+            let name = str_at(win.copy(), "name") ?? String()
+            let title = (str_at(win.copy(), "title") ?? String()).to_lower_root().copy()
+            let id = str_at(win, "window") ?? String()
+            if app.len() == 0 { continue }
+            let shown = if name.len() > 0 { name.copy() } else { stem(app.copy()) }
+            if not names.contains(shown.copy()) { names.push(shown.copy()) }
+            let lower = name.to_lower_root().copy()
+            let named = stem(app.copy()).to_lower_root() == w or lower == w or has_word(lower.copy(), w.copy())
+            if named {
+                if found.position(|f| f.0 == app) == none { found.push((app.copy(), shown.copy(), id.copy())) }
+            } else if title.contains(w.copy()) {
+                if by_title.position(|f| f.0 == app) == none { by_title.push((app.copy(), shown.copy(), id.copy())) }
+            }
+        }
+    }
+    let picked = if found.len() > 0 { found } else { by_title }
+    if picked.len() == 1 { return (picked[0].0.copy(), picked[0].1.copy(), picked[0].2.copy(), String()) }
+    if picked.len() > 1 {
+        var which = List<String>()
+        for p in picked {
+            which.push(p.1.copy())
+        }
+        return (String(), String(), String(), "{word.trim()} could be {which.join(", ")}. Ask again with the one you mean.")
+    }
+    let open = if names.len() > 0 { " What's open: {names.join(", ")}." } else { String() }
+    return (String(), String(), String(), "Nothing open on this PC is {word.trim()}. Open it first (use_device tool open, with its file), then ask again.{open}")
+}
+
+// A program's file without its folder or extension: `EXCEL` from
+// `C:\Program Files\…\EXCEL.EXE`, `Safari` from `com.apple.Safari`.
+fn stem(app: String) -> String {
+    var s = app.copy()
+    if let k = s.find_last("/") { s = s[k + 1..].copy() }
+    if let k = s.find_last("\\") { s = s[k + 1..].copy() }
+    let lower = s.to_lower_root()
+    if lower.ends_with(".exe") or lower.ends_with(".app") { s = s[..s.len() - 4].copy() }
+    if not s.contains(" ") {
+        if let k = s.find_last(".") { s = s[k + 1..].copy() }
+    }
+    return s
+}
+
+// Whether `words` has `w` among its words, whole.
+fn has_word(words: String, w: String) -> bool {
+    let padded = " {words.replace("-", " ")} "
+    return padded.contains(" {w} ")
+}
+
+/// Keys held with a click or a scroll: shift, ctrl, alt and super, as loom
+/// names them, or none if one isn't a key held.
+pub fn held_of(keys: Json) -> List<String>? {
+    var out = List<String>()
+    if let Json.Array(list) = keys {
+        for k in list {
+            let name = (k.as_str() ?? String()).to_lower_root().copy()
+            let held = modifier(name) else return none
+            if not out.contains(held.copy()) { out.push(held) }
+        }
+    } else if keys != Json.Null {
+        return none
+    }
+    return some(out)
+}
+
+fn modifier(name: String) -> String? {
+    if name == "shift" { return some(String("shift")) }
+    if name == "ctrl" or name == "control" { return some(String("ctrl")) }
+    if name == "alt" or name == "option" or name == "opt" { return some(String("alt")) }
+    if name == "super" or name == "meta" or name == "cmd" or name == "command" or name == "win" or name == "windows" { return some(String("super")) }
+    return none
+}
+
+// Named keys, each as it may be written (as xdotool, a browser or a person
+// writes it), and as loom names it to the app.
+const NAMED: str = "return:return enter:return kp_enter:return tab:tab escape:escape esc:escape backspace:backspace back:backspace delete:delete del:delete insert:insert ins:insert home:home end:end pageup:pageup page_up:pageup prior:pageup pagedown:pagedown page_down:pagedown next:pagedown up:up arrowup:up down:down arrowdown:down left:left arrowleft:left right:right arrowright:right space:space menu:menu apps:menu capslock:capslock caps_lock:capslock print:printscreen printscreen:printscreen print_screen:printscreen"
+
+/// A key or a combination (`Return`, `ctrl+s`, `alt+Tab`, `super`, `F5`, `a`),
+/// as loom names its keys to the app: the keys held first, then the key, or
+/// none when one isn't a key loom knows.
+pub fn keys_of(given: String) -> List<String>? {
+    if given.len() == 0 or given.len() > 64 { return none }
+    var out = List<String>()
+    let parts: List<String> = if given == "+" { [String("+")] } else { given.split("+") }
+    if parts.len() > KEYS_MOST { return none }
+    for (k, part) in parts.enumerate() {
+        if part.len() == 0 { return none }
+        let lower = part.to_lower_root().copy()
+        let last = k + 1 == parts.len()
+        if let m = modifier(lower.copy()) {
+            if not out.contains(m.copy()) { out.push(m) }
+            continue
+        }
+        if not last { return none }
+        let name = key_name(part.copy(), lower) else return none
+        out.push(name)
+    }
+    return some(out)
+}
+
+// One key that isn't held, as loom names it: a named key, F1 to F24, or one
+// letter, digit or mark, a letter in lower case.
+fn key_name(part: String, lower: String) -> String? {
+    for pair in NAMED.split(" ") {
+        let bits = pair.split(":")
+        if bits[0] == lower { return some(bits[1].copy()) }
+    }
+    if lower.starts_with("f") and lower.len() >= 2 and lower.len() <= 3 {
+        let n = i64.parse(lower[1..].copy()) ?? 0
+        if n >= 1 and n <= 24 { return some("f{n}") }
+    }
+    var runes = 0
+    for _ in part.runes() { runes += 1 }
+    if runes != 1 { return none }
+    for b in part.to_bytes() {
+        if b < 33 or b == 127 { return none }
+    }
+    return some(lower.copy())
+}
+
+@test
+fn a_picture_fits_and_maps_back_to_the_screen() {
+    assert(fit(1920, 1080) == (1280, 720) and fit(2560, 1600) == (1280, 800) and fit(1280, 720) == (1280, 720) and fit(3440, 1440) == (1280, 535) and fit(1024, 768) == (1024, 768))
+    assert(on_screen(0, 1280, 1920) == 0 and on_screen(1279, 1280, 1920) == 1919 and on_screen(640, 1280, 1920) == 960)
+    let moved = "{events_of(Json.Array([Obj.new().s("do", String("move")).i("x", 640).i("y", 360).done(), Obj.new().s("do", String("click")).s("button", String("left")).i("count", 1).done()]), 1280, 720, 1920, 1080)}"
+    assert(moved == #"[{"do":"move","x":960,"y":540},{"do":"click","button":"left","count":1}]"#)
+}
+
+@test
+fn only_checked_keys_reach_the_app() {
+    assert(keys_of(String("ctrl+s")) == some([String("ctrl"), String("s")]))
+    assert(keys_of(String("Return")) == some([String("return")]) and keys_of(String("alt+Tab")) == some([String("alt"), String("tab")]) and keys_of(String("super")) == some([String("super")]))
+    assert(keys_of(String("cmd+shift+T")) == some([String("super"), String("shift"), String("t")]) and keys_of(String("F5")) == some([String("f5")]) and keys_of(String("KP_Enter")) == some([String("return")]))
+    assert(keys_of(String("+")) == some([String("+")]) and keys_of(String("ctrl+/")) == some([String("ctrl"), String("/")]))
+    assert(keys_of(String("ctrl+")) == none and keys_of(String("a b")) == none and keys_of(String("$(reboot)")) == none and keys_of(String("")) == none and keys_of(String("s+ctrl")) == none and keys_of(String("F25")) == none)
+    assert(held_of(Json.Null) == some(List<String>()) and held_of(Json.Array([Json.Str(String("Ctrl")), Json.Str(String("cmd"))])) == some([String("ctrl"), String("super")]) and held_of(Json.Array([Json.Str(String("rm -rf"))])) == none)
+}
+
+@test
+fn an_action_is_planned_in_the_agents_picture() {
+    let (click, _) = plan_of(String("click"), Obj.new().i("x", 10).i("y", 20).j("keys", Json.Array([Json.Str(String("shift"))])).done(), 1280, 720)
+    assert("{at(click.copy(), "events")}" == #"[{"do":"keys_down","keys":["shift"]},{"do":"move","x":10,"y":20},{"do":"click","button":"left","count":1},{"do":"keys_up","keys":["shift"]}]"#)
+    assert("{at(click, "points")}" == #"[{"x":10,"y":20}]"#)
+    let (_, off) = plan_of(String("click"), Obj.new().i("x", 1280).i("y", 20).done(), 1280, 720)
+    assert(off.contains("from 0, 0 to 1279, 719"))
+    let (typed, _) = plan_of(String("type"), Obj.new().s("text", String("4 250")).done(), 1280, 720)
+    assert(bool_at(typed.copy(), "keys") == some(true) and "{at(typed, "points")}" == "[]")
+    let (_, bad) = plan_of(String("scroll"), Obj.new().i("x", 1).i("y", 1).s("direction", String("sideways")).done(), 1280, 720)
+    assert(bad == "direction is up, down, left or right.")
+}
+
+@test
+fn an_app_is_found_by_its_name_and_its_windows_hold_it() {
+    let windows = Json.Array([Obj.new().s("window", String("0x1")).s("app", String("C:\\Program Files\\Microsoft Office\\EXCEL.EXE")).s("name", String("Microsoft Excel")).s("title", String("Budget 2027.xlsx - Excel")).done(), Obj.new().s("window", String("0x2")).s("app", String("C:\\Program Files\\Edge\\msedge.exe")).s("name", String("Microsoft Edge")).s("title", String("Transactions - Bank")).done()])
+    let (app, name, window, why) = app_of(String("Excel"), windows.copy())
+    assert(app.ends_with("EXCEL.EXE") and name == "Microsoft Excel" and window == "0x1" and why.len() == 0)
+    let (by_title, _, _, _) = app_of(String("transactions"), windows.copy())
+    assert(by_title.ends_with("msedge.exe"))
+    let (_, _, _, both) = app_of(String("microsoft"), windows.copy())
+    assert(both.contains("Microsoft Excel, Microsoft Edge"))
+    let (_, _, _, none_of) = app_of(String("Word"), windows.copy())
+    assert(none_of.contains("Nothing open on this PC is Word") and none_of.contains("Microsoft Excel"))
+    let (all, _, _, fine) = app_of(String(""), windows)
+    assert(all.len() == 0 and fine.len() == 0)
+    // A point on another app's window, or on the taskbar, isn't the agent's.
+    let excel = String("C:\\Program Files\\Microsoft Office\\EXCEL.EXE")
+    let on_excel = Json.Array([Obj.new().s("app", excel.copy()).s("name", String("Microsoft Excel")).done()])
+    let on_edge = Json.Array([Obj.new().s("app", String("msedge.exe")).s("name", String("Microsoft Edge")).done()])
+    let on_bar = Json.Array([Obj.new().s("app", String("explorer.exe")).b("shell", true).done()])
+    assert(outside(excel.copy(), String("Excel"), on_excel.copy(), Json.Null, false) == none)
+    assert((outside(excel.copy(), String("Excel"), on_edge, Json.Null, false) ?? String()).starts_with("That's on Microsoft Edge's window, not Excel's"))
+    assert((outside(excel.copy(), String("Excel"), on_bar, Json.Null, false) ?? String()).starts_with("That's on the taskbar"))
+    assert((outside(excel.copy(), String("Excel"), Json.Array(List<Json>()), Obj.new().s("app", String("msedge.exe")).s("name", String("Microsoft Edge")).done(), true) ?? String()).starts_with("Microsoft Edge has the focus"))
+    assert(outside(String(), String(), on_excel, Json.Null, true) == none)
+}
+
+@test
+fn an_action_waits_for_the_app_twice_and_the_person_pauses_it() {
+    var c = Control.new(true)
+    // No one has them: an action is refused at once.
+    let early = c.call(String("tc_1"), String("a_1"), String("click"), Obj.new().i("x", 1).i("y", 1).done(), 1000)
+    assert("{early[0]}".contains("You don't have the mouse and keys"))
+    // control: the windows, then a first picture.
+    let asked = c.call(String("tc_2"), String("a_1"), String(START), Obj.new().s("app", String("Excel")).done(), 1000)
+    assert(str_at(asked[0].copy(), "call") == some(String("tc_2/windows")))
+    let windows = Obj.new().s("t", String("device.answer")).s("call", String("tc_2/windows")).b("ok", true).j("screen", size(1920, 1080)).j("windows", Json.Array([Obj.new().s("window", String("w1")).s("app", String("EXCEL.EXE")).s("name", String("Microsoft Excel")).done()])).done()
+    let looked = c.answered(windows, 1001) ?? List<Json>()
+    assert(str_at(looked[0].copy(), "call") == some(String("tc_2/act")) and "{at(at(looked[0].copy(), "args"), "look")}" == #"{"width":1280,"height":720}"# and c.changed)
+    let first = c.answered(Obj.new().s("call", String("tc_2/act")).b("ok", true).s("image", String("/9j/")).done(), 1002) ?? List<Json>()
+    assert((str_at(first[0].copy(), "output") ?? String()).contains("in Microsoft Excel on this PC") and str_at(first[0].copy(), "image") == some(String("/9j/")))
+    assert("{first[1]}".contains(#""on":true"#) and "{first[1]}".contains(#""window":"w1""#))
+    // Another agent can't take them meanwhile.
+    let other = c.call(String("tc_3"), String("a_2"), String(START), Json.Null, 1003)
+    assert("{other[0]}".contains("Another of your person's agents"))
+    // A click: where, then act, with the point the screen's.
+    let where = c.call(String("tc_4"), String("a_1"), String("click"), Obj.new().i("x", 640).i("y", 360).done(), 1004)
+    assert(str_at(where[0].copy(), "tool") == some(String("control.where")))
+    let elsewhere = c.answered(Obj.new().s("call", String("tc_4/where")).b("ok", true).j("points", Json.Array([Obj.new().s("app", String("msedge.exe")).s("name", String("Microsoft Edge")).done()])).done(), 1005) ?? List<Json>()
+    assert("{elsewhere[0]}".contains("not Microsoft Excel's, so it wasn't sent"))
+    _ = c.call(String("tc_5"), String("a_1"), String("click"), Obj.new().i("x", 640).i("y", 360).done(), 1006)
+    let act = c.answered(Obj.new().s("call", String("tc_5/where")).b("ok", true).j("points", Json.Array([Obj.new().s("app", String("EXCEL.EXE")).done()])).done(), 1007) ?? List<Json>()
+    assert("{at(at(act[0].copy(), "args"), "events")}".contains(#"{"do":"move","x":960,"y":540}"#))
+    // The person clicks: the next action waits, and goes on Resume.
+    let paused = c.person(false, 1008)
+    assert("{paused[0]}".contains(#""paused":true"#) and "{c.state()}".contains(#""paused":true"#))
+    _ = c.answered(Obj.new().s("call", String("tc_5/act")).b("ok", true).done(), 1009)
+    let waiting = c.call(String("tc_6"), String("a_1"), String("key"), Obj.new().s("key", String("ctrl+s")).done(), 1010)
+    assert(waiting.len() == 0 and c.due_ms(1010) == some(HOLD_MS))
+    let resumed = c.resume(1011)
+    assert("{resumed}".contains("control.where") and "{resumed}".contains(#""paused":false"#))
+    // Stop: it's taken back, and the agent hears so.
+    _ = c.answered(Obj.new().s("call", String("tc_6/where")).b("ok", true).j("focus", Obj.new().s("app", String("EXCEL.EXE")).done()).done(), 1012)
+    let stopped = c.stop(String(), String("Your person stopped you using this PC."), 1013)
+    assert("{stopped}".contains(#""on":false"#) and c.state() == Json.Null)
+    let after = c.answered(Obj.new().s("call", String("tc_6/act")).b("ok", true).done(), 1014) ?? List<Json>()
+    assert("{after[0]}".contains("Your person stopped you"))
+}

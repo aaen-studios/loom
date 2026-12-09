@@ -1334,6 +1334,9 @@ impl Conn {
         } else if t == "device.call" {
             self.device_call(f)
             return
+        } else if t == "device.release" {
+            self.control_frame(t.copy(), f)
+            return
         } else if t == "say" {
             // An agent's short update, said in live mode and never shown as a message:
             // the app hears of it only as what live mode plays.
@@ -1674,6 +1677,10 @@ impl Conn {
         }
         if t == "device.answer" {
             self.device_answer(m)
+            return true
+        }
+        if t == "control.person" or t == "control.resume" or t == "control.stop" {
+            self.control_frame(t.copy(), m)
             return true
         }
         if t == "host.add" or t == "host.set" or t == "host.remove" or t == "hosts.scan" {
@@ -2607,15 +2614,52 @@ impl Conn {
             return
         }
         if result != Json.Null { _ = self.put("{result}") }
+        self.control_out()
     }
 
     /// The app's answer to a call it was asked, on to the instance.
     fn device_answer(mut self, m: Json) {
         var result = Json.Null
         if let d = mut self.device {
-            if let r = d.answered(m) { result = r }
+            if let r = d.answered(m, now()) { result = r }
         }
         if result != Json.Null and self.state == State.Live { _ = self.put("{result}") }
+        self.control_out()
+    }
+
+    /// Whether this app drives the system's mouse and keys, for agents to use
+    /// (core/control.calx): only then does the device offer `control`.
+    pub fn lend_control(mut self, can: bool) {
+        if let d = mut self.device { d.control.can = can }
+    }
+
+    /// The app's `control.person`, `control.resume` and `control.stop`, and the
+    /// instance's `device.release`.
+    fn control_frame(mut self, t: String, m: Json) {
+        if let d = mut self.device {
+            if t == "device.release" { d.release(m, now()) } else { d.control_frame(t, m, now()) }
+        }
+        self.control_out()
+    }
+
+    /// What the mouse and keys said: the ring's and the app's asks to the app,
+    /// results to the instance, and the device frame again when who has them
+    /// changed, which every device of the person's hears.
+    fn control_out(mut self) {
+        var said = List<Json>()
+        var changed = false
+        if let d = mut self.device {
+            said = d.take()
+            changed = d.control_changed()
+        }
+        for f in said {
+            if (str_at(f.copy(), "t") ?? String()).starts_with("core.") {
+                self.tell(f)
+            } else if self.state == State.Live {
+                _ = self.put("{f}")
+            }
+        }
+        if changed { self.device_changed(true) }
     }
 
     fn poll_device(mut self) {
@@ -2625,6 +2669,7 @@ impl Conn {
             results = d.poll(now())
             if let f = d.scan_poll() { found = f }
         }
+        self.control_out()
         for r in results {
             // A server an install on a host made, for this app to add and sign in
             // to with its link code, which goes nowhere else.

@@ -234,6 +234,8 @@ impl Task for Boot {
         // folder for every server it talks to (core/models.calx). None on an iPhone.
         conn.voice.models.root = str_at(cfg.copy(), "voice_models")
         conn.voice.models.place = str_at(cfg.copy(), "voice_models_at")
+        // An app that drives this system's mouse and keys offers them to agents (core/control.calx).
+        conn.lend_control(bool_at(cfg.copy(), "control") == some(true))
         // The first core gathers what's behind across the app, for the update icon.
         if bool_at(cfg.copy(), "hub") == some(true) {
             let hub = Hub.new(str_at(cfg.copy(), "version") ?? String())

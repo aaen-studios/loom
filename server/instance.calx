@@ -54,6 +54,7 @@ import server.files
 import server.files.{Thumb}
 import shared.files.{is_sha, safe_name, sweep}
 import shared.hosts.{good_domain, good_target, import_command, install_command, install_plan}
+import shared.control.{START, doing, is_control}
 import server.hashing
 import server.importer
 import server.learn
@@ -286,6 +287,19 @@ struct DeviceCall {
     title: String
     // When it gives up waiting on the device, once it was sent there; 0 before.
     due: i64
+    tool: String    // the device's tool it calls
+    run: String    // the run it's for, or ""
+}
+
+// Who has the mouse and keys on one of the person's PCs, as its device frame
+// says (protocol.md, "Using the PC's mouse and keys"), for every device of
+// theirs to show with Stop.
+struct PcControl {
+    user: String
+    device_name: String
+    agent: String
+    app: String    // "" for all of the PC
+    paused: bool
 }
 
 // loom going onto one of the person's hosts, for install_server (docs/architecture.md,
@@ -1057,6 +1071,8 @@ pub struct Instance {
     code_acts: Map<i64, String>    // a script's call to an MCP server, as recorded -> the token it came with
     leftovers: List<String>    // folders of removed ACP agents and plugins, removed once their programs have let go
     device_calls: Map<String, DeviceCall>    // tc_ id -> a call sent to a device
+    pc_controls: Map<String, PcControl>    // device id -> who has its mouse and keys
+    control_runs: Map<String, (String, String)>    // device id -> the agent and the run that took its mouse and keys, which give them back as it ends
     setups: Map<String, Setup>    // tc_ id -> loom going onto one of the person's hosts
     mcp_adds: LinkedMap<String, McpAdd>    // tc_ id -> an MCP server an agent proposed, while its turn goes on
     drafts_due: List<DraftDue>    // drafts the person sent, or set to send later, waiting for their time (docs/agents-that-do-things.md, "Drafts")
@@ -3008,9 +3024,23 @@ fn device_request(call: String, device: String, host: String, tool: String, args
     return "{asked.s("tool", tool).j("args", args.copy()).s("agent", agent).i("at", now()).done()}"
 }
 
+// `control.state`: who has the mouse and keys on the person's PC `device`, for
+// every app of theirs to show with Stop, or `agent` "" when no one has them
+// (protocol.md, "Using the PC's mouse and keys").
+fn control_state(device: String, c: PcControl?) -> String {
+    var f = Obj.new().s("t", String("control.state")).s("device", device)
+    if let held = c {
+        f = f.s("device_name", held.device_name.copy()).s("agent", held.agent.copy()).s("app", held.app.copy()).b("paused", held.paused)
+    } else {
+        f = f.s("device_name", String()).s("agent", String()).s("app", String()).b("paused", false)
+    }
+    return "{f.done()}"
+}
+
 // A device call's kind, as ACP names a tool's, and its title, which its
 // question, its step and the activity log show.
 fn device_title(tool: String, device_name: String, args: Json) -> (String, String) {
+    if is_control(tool.copy()) { return (String(if tool == "look" { "read" } else { "other" }), doing(tool, device_name, args)) }
     let what = str_at(args.copy(), "command") ?? str_at(args.copy(), "path") ?? str_at(args.copy(), "target") ?? cut_short(str_at(args, "text") ?? String(), 80)
     if tool == "run_command" { return (String("execute"), "Run on {device_name}: {what}") }
     if tool == "open" { return (String("other"), "Open on {device_name}: {what}") }
@@ -4748,7 +4778,7 @@ impl Instance {
         let browser_done = Receiver<browser.Back>()
         let browser_to = browser_done.sender()
         let (picture_to, picture_done) = files.start_pictures(waker)
-        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), worker_card_msgs: Map<String, WorkerCard>(), person_asks: Map<String, PersonAsk>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, hand_now: List<String>(), tell_stops: List<String>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy(), config.telegram.copy(), config.voice.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
+        var i = Instance { release: config.release.copy(), host: update.host(config.in_app), exe: current_exe(), mcp_exe: config.mcp.copy(), program_stamp: program_stamp(current_exe()), program_replaced: false, next_program_check: 0, update_to: update_to, update_back: update_back, space_back: Receiver<space.Back>(), space_waits: Map<i64, Waiter>(), next_space: 0, space_due: now() + SPACE_FIRST_MINUTES * config.minute_ms, counts_site: if config.counts.len() > 0 { config.counts.trim_suffix("/").copy() } else { String(daily.SITE) }, counts_back: Receiver<daily.Back>(), counts_due: now() + config.minute_ms, counts_sending: false, notes: notes, notes_back: notes_back, updating: no_update(), backup_back: Receiver<updater.Backed>(), next_container_look: 0, newest: String(), next_look: now() + LOOK_FIRST_MS, newest_asked: false, next_update_check: 0, last_busy: now(), restart_stops: List<String>(), restart: false, told_update: Json.Null, told_update_at: 0, picks: LinkedMap<String, Pick>(), room_waits: List<RoomWait>(), route_counts: Map<String, i64>(), handoffs: Map<String, (String, String)>(), fallback_cards: Map<String, (String, String, Json)>(), backup_cards: Map<String, (String, String, String, String)>(), computers: computer.fleet(config.version.copy()), browsers: LinkedMap<String, Browser>(), watchers: Map<u32, String>(), followers: List<u32>(), browser_pages: Map<String, String>(), browsers_to_check: List<String>(), browser_done: browser_done, browser_to: browser_to, stopped_browsers: Map<u64, Thread>(), closing_browsers: Map<String, u64>(), next_browser: 0, fills: Map<String, Fill>(), secret_runs: Map<String, SecretRun>(), secret_news: Map<String, Json>(), access_asks: Map<String, Json>(), computer_asks: Map<String, Json>(), worker_card_msgs: Map<String, WorkerCard>(), person_asks: Map<String, PersonAsk>(), files_once: Map<String, List<String>>(), clip_waits: Map<String, Waiter>(), open_forms: Map<String, List<String>>(), page_shots: Map<String, PageShot>(), turns_ended: List<(String, String, String)>(), handed: Map<String, String>(), hand_skip: List<String>(), inbox_due: Map<String, (i64, i64)>(), inbox_runs: Map<String, String>(), worker_tells: List<(String, String, String)>(), next_worker_tick: 0, hand_now: List<String>(), tell_stops: List<String>(), next_browser_sweep: 0, task_stops: Map<String, String>(), resumes: List<(String, String, String)>(), push_to: push_to, push_gone: push_gone, move_to: move_to, move_done: move_done, lan: config.lan, bridge: none, stop_bridge: none, lan_port: 0, announcer: none, stop_announcer: none, to_close: List<ServerSocket>(), boxes: none, boxes_pulled: Receiver<String>(), stale_boxes: List<String>(), gate: none, stop_gate: none, checkpointer: some(checkpointer), stop_checkpoints: stop_checkpoints, wal_big: wal_big, search_to: search_to, search_done: search_done, searches: Map<String, Waiter>(), next_search: 0, disk_used: Map<String, (i64, i64)>(), doors: LinkedMap<String, egress.Door>(), guards: LinkedMap<String, egress.Door>(), file_moves: Map<String, FileMove>(), files_moved: Receiver<sandbox.Moved>(), update_waiter: none, moving: String(), move_waiters: List<Waiter>(), moved: moved, version: config.version.copy(), store: store, server: server, waker: waker, data: config.data.copy(), sessions: Map<u32, Session>(), runs: LinkedMap<String, Run>(), procs: LinkedMap<String, Proc>(), approvals: LinkedMap<String, Approval>(), lines: lines, lines_to: to, stopped_to: stopped_to, stopped: stopped, stopping: 0, hash_to: hash_to, hash_done: hash_done, next_job: 0, auths: Map<i64, Auth>(), dummy_hash: dummy, ready_now: String(), open_secrets: Map<String, List<(String, String)>>(), failures: LinkedMap<String, List<i64>>(), link_asks: LinkedMap<String, LinkAsk>(), thumbs: files.start(), picture_to: picture_to, picture_done: picture_done, picture_thumbs: Map<String, String>(), shots: Map<String, List<Shot>>(), next_shot: 0, events: config.events, next_prune: 0, next_proc_sweep: 0, grants: Map<String, Grant>(), calls: Map<String, Request>(), asks: LinkedMap<String, AgentAsk>(), context: Map<String, (i64, i64)>(), registry_at: config.registry.copy(), registry: Json.Null, registry_time: 0, registry_fetching: false, install_to: install_to, install_done: install_done, mcp_test_to: mcp_test_to, mcp_test_done: mcp_test_done, mcp_tests: Map<i64, McpTest>(), link_to: link_to, link_done: link_done, link_pages: Map<String, Json>(), site_icons: Map<String, List<u8>>(), mark_to: mark_to, mark_done: mark_done, marks_found: Map<String, String>(), mark_waits: Map<String, List<String>>(), link_waiting: Map<String, List<(String, String)>>(), link_pictures: Map<String, List<u8>>(), link_previews: Map<String, List<(String, Waiter)>>(), acta_at: config.acta.copy(), call_to: call_to, call_done: call_done, calls_out: Map<i64, OutCall>(), acta_boards: Map<String, ActaBoards>(), acta_cards: Map<String, Json>(), card_asks: Map<String, CardAsk>(), acta_single: Map<String, i64>(), acta_waits: Map<i64, ActaWait>(), watch: new_watches(), t3: t3_state(), chat: chat_state(config.discord.copy(), config.telegram.copy(), config.voice.copy()), t3finds: t3_finds(), in_app: config.in_app, t3_home: config.t3_home.copy(), composio_at: config.composio.copy(), oauth_to: oauth_to, oauth_done: oauth_done, oauth_jobs: Map<i64, OauthJob>(), sign_ins: Map<String, SignIn>(), renewing: Map<String, i64>(), next_renewal: 0, fetching: List<Waiter>(), installs: Map<i64, Install>(), deno_job: 0, deno_waiters: List<Request>(), tools_body: String(), follows: Map<i64, (String, String)>(), next_follow: 0, brain_updates: LinkedMap<String, BrainUpdate>(), told_brains: String(), next_brain_look: 0, code_acts: Map<i64, String>(), leftovers: List<String>(), next_sweep: 0, device_calls: Map<String, DeviceCall>(), pc_controls: Map<String, PcControl>(), control_runs: Map<String, (String, String)>(), setups: Map<String, Setup>(), mcp_adds: LinkedMap<String, McpAdd>(), drafts_due: List<DraftDue>(), accounts_asks: Map<String, AccountsAsk>(), draft_said: String(), connects: LinkedMap<String, Connect>(), spool_asks: Map<String, SpoolAsk>(), composio_asks: Map<String, ComposioAsk>(), composio_apps: Map<String, Json>(), signed_waits: Map<String, SignedWait>(), sign_in_waits: Map<String, List<Json>>(), mcp_registry_at: config.mcp_registry.copy(), mcp_registry_to: mcp_registry_to, mcp_registry_done: mcp_registry_done, pool_to: pool_to, pool_done: pool_done, pool_reads: Map<String, PoolRead>(), login_said: Receiver<logins.Said>(), signing: Map<String, Signing>(), mcp_registry_kept: Map<String, RegistryAnswer>(), mcp_registry_asks: Map<String, List<RegistryAsk>>(), shop_at: (variable(String("LOOM_SHOP")) ?? String(shop.SHOP)).trim_suffix("/").copy(), shop_keys: wpkg.shop_keys(variable(String("LOOM_SHOP_KEYS")) ?? String()), shop_to: shop_to, shop_done: shop_done, shop_asks: Map<String, ShopAsk>(), shop_links: Map<String, ShopLink>(), next_shop_check: now() + 5 * 60000, minute_ms: config.minute_ms, private_unconfined: config.private_unconfined, test_panic: config.test_panic.copy(), local_gates: Map<String, (Thread, Stop)>(), next_due: 0, routine_runs: Map<String, RoutineRun>(), routine_work: RoutineWork { gates: Map<String, GateWait>(), done: Receiver<routine_gate.Done>(), closing: List<(String, String)>(), closed: List<String>(), held: List<HeldPost>() }, routine_marks: Map<String, (String, String)>(), routine_stops: List<String>(), quiet_turns: Map<String, QuietTurn>(), looking_back: Map<String, String>(), pause_turns: Map<String, (String, bool, bool)>(), compacting: List<String>(), spoken: Map<String, bool>(), live_steers: List<String>(), paused: LinkedMap<String, Paused>(), run_chains: Map<String, List<String>>(), panel_calls: Map<String, Waiter>(), script_calls: Map<String, Request>(), running_flows: LinkedMap<String, flows.Flow>(), flow_steps: Map<String, (String, usize)>(), advancing: List<String>(), flow_results: List<(String, usize, bool, String)>(), flows_due: List<String>(), slow_calls: Map<String, String>(), briefs: Map<String, (String, Json)>(), acting: 0, call_actions: Map<String, i64>(), tool_actions: Map<String, i64>(), emojis: emoji.load(), view_pictures: Map<String, Json>(), view_picture_whys: Map<String, String>(), view_fetches: Map<String, List<ViewWait>>(), preview_fetches: Map<String, List<String>>(), live_fetches: Map<String, List<String>>(), folder_reads: Map<String, FolderRead>(), folder_stamps: Map<String, String>(), views_prepared: Map<String, (i64, Prepared)>(), weft_saved_gen: 0, app_fetches: Map<String, List<(String, String)>>(), preview_waits: Map<String, PreviewWait>(), view_inlined: LinkedMap<String, String>(), view_inlining: List<String>(), page_waits: List<PageWait>(), view_shots: Map<String, ViewShot>(), view_exports: Map<String, Export>(), views_host: none, views_live: LinkedMap<String, view_host.Live>(), view_watching: Map<u32, List<String>>(), views_said: Map<u32, List<String>>(), apps_open: Map<u32, List<String>>(), app_views: Map<String, (String, String, String)>(), view_starts: Map<String, ViewStart>(), view_lines: List<String>(), view_deno: false, view_restarting: false, next_view_try: 0, next_view_event: 0, view_tick_at: 0, view_binds: Map<String, Json>(), tables_due: Map<String, i64>(), tables_read: Map<String, i64>(), data_shots: Map<String, ViewWait>(), data_shot_at: Map<String, i64>(), outside_to: outside_to, outside_done: outside_done, outside_at: config.outside.copy(), feeds: LinkedMap<String, Feed>(), outside_seen: Map<u32, List<String>>(), feeds_tick_at: 0, script_fetches: List<ScriptFetch>(), fetch_times: Map<String, List<i64>>(), tool_times: Map<String, List<i64>>(), view_tools: Map<i64, ViewTool>(), view_asks: Map<String, ViewTool>(), view_calls: Map<i64, ViewCall>(), next_view_call: 0, view_plays: List<String>(), view_played: Map<String, i64>(), file_reads: Map<String, (String, i64)>(), files_clean: Map<String, String>(), reminded: Map<String, i64>(), topic_moves: List<String>(), topic_fresh: List<String>(), topic_resends: List<(String, String, String, String)>(), places: Map<String, Json>(), place_asks: Map<String, PlaceAsk>(), tiles_at: maptiles.address(variable(String("LOOM_TILES"))), tile_gets: Map<String, TileGet>(), sealer: try secret_key(config.data.copy()) }
         if config.sandboxes.len() > 0 and not i.lan { try i.sandboxes_on(config.sandboxes.copy(), config.sandbox_image.copy()) }
         // An action the last run of the instance left started, it never finished.
         try i.store.settle_cut_short()
@@ -28009,8 +28039,10 @@ impl Instance {
                 if let a = bool_at(f.copy(), "active") { session.active = a }
                 if let front = str_at(f.copy(), "front") { session.front = front }
                 if let Json.Array(_) = at(f.copy(), "hosts") { session.hosts = hosts_given(at(f.copy(), "hosts")) }
-                desktop_in_use = session.desktop and bool_at(f, "active") == some(true)
+                desktop_in_use = session.desktop and bool_at(f.copy(), "active") == some(true)
             }
+            // Who has its mouse and keys, as it says (protocol.md, "Using the PC's mouse and keys").
+            if let said = f.get(String("control")) { try i.control_said(user.copy(), device.copy(), said) }
             // A desktop app in use counts a day of use for the star card (server/star.calx).
             if desktop_in_use { try i.star_used(user, device) }
         } else if t == "device.result" {
@@ -28144,6 +28176,10 @@ impl Instance {
         i.sessions.insert(s.id(), Session { socket: s, user: user.copy(), device: device.id, live: true, key: String(), tools: Json.Null, hosts: Json.Null, version: version, shown: (0, 0), active: in_use, front: in_front, weft: weft, here: here, frames: frames, desktop: desktop })
         // A person who opens an app is likely to write soon (LOO-223).
         i.prestart(user.copy())
+        // Who has the mouse and keys on the person's PCs, for Stop (`control.state`).
+        for (pc, c) in i.pc_controls {
+            if c.user == user { _ = i.server.send_text(s, control_state(pc.copy(), some(c.copy()))) }
+        }
         // The owner's first device after an update the instance made by itself hears of
         // it live, so it notifies.
         if i.told_update != Json.Null and try i.store.role(user) == some(String("owner")) { try i.tell_owner_update() }
@@ -32993,8 +33029,20 @@ impl Instance {
         if host.len() > 0 and tool_name != "run_command" { return some(tool_error("{host} is a host: it only runs commands (run_command).")) }
         let device = if host.len() > 0 { str_at(target.copy(), "device") ?? String() } else { str_at(target.copy(), "id") ?? String() }
         let device_name = str_at(target.copy(), "name") ?? String()
-        let mode = (at(target.copy(), "tools").get(tool_name.copy()) ?? Json.Null).as_str() ?? String("off")
+        // The mouse and keys, and what's done with them, go by the device's one
+        // `control` mode (protocol.md, "Using the PC's mouse and keys").
+        let mouse_and_keys = is_control(tool_name.copy())
+        let mode_of = if mouse_and_keys { String(START) } else { tool_name.copy() }
+        let offered = at(target.copy(), "tools").get(mode_of.copy())
+        if mouse_and_keys and offered == none { return some(tool_error("{device_name} can't lend you its mouse and keys: loom's app there doesn't drive them on its system, or is older than this server.")) }
+        let mode = (offered ?? Json.Null).as_str() ?? String("off")
         let tool_args = at(args, "args")
+        if mouse_and_keys {
+            if let held = i.pc_controls.find(device.copy()) {
+                if held.agent != g.agent { return some(rule_refusal("device-busy", "{i.agent_name(g.user.copy(), held.agent.copy())} has the mouse and keys on {device_name} now. Wait until it's done, or work without them.")) }
+            }
+            if tool_name != START and mode != "ask" and mode != "allow" { return some(tool_error("The mouse and keys are off on {device_name}. Take them with use_device tool control, which asks your person to turn them on.")) }
+        }
         let run_id = i.calling_run(g.copy())
         let call = try i.store.new_id("tc")
         let request = device_request(call.copy(), device.copy(), host.copy(), tool_name.copy(), tool_args.copy(), g.agent.copy())
@@ -33006,23 +33054,92 @@ impl Instance {
             let answers_on = if host.len() > 0 { str_at(target, "through") ?? device_name.copy() } else { device_name.copy() }
             return some(merge(access_card.needs(off, access_card.on_device(call, device, answers_on, host, tool_name)), Obj.new().s("loom_rule", String("device-tool-off")).done()))
         }
-        if mode == "ask" and run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
+        // What's done with the mouse and keys goes by the one yes that gave
+        // them, so only taking them asks.
+        let asks = mode == "ask" and (not mouse_and_keys or tool_name == START)
+        if asks and run_id.len() == 0 { return some(rule_refusal("needs-a-chat", String("That needs your person's yes, and they can only give it during a chat with you."))) }
         // A routine's run asks no one (#532).
-        if mode == "ask" {
+        if asks {
             if let said = i.no_one_to_ask(g.user.copy(), g.agent.copy(), run_id.copy(), "use {tool_name} on {device_name}", "{device_name} asks before {tool_name}: set it to allow in that device's settings for routines to use it.") { return some(rule_refusal("no-one-to-ask", said)) }
         }
         let (kind, title) = device_title(tool_name.copy(), device_name.copy(), tool_args.copy())
         try i.device_step(g.copy(), run_id.copy(), call.copy(), kind.copy(), title.copy(), device_name.copy(), tool_name.copy(), tool_args.copy())
         i.hold_call(call.copy(), req.copy())
-        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0 })
-        if mode == "ask" {
+        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0, tool: tool_name.copy(), run: run_id.copy() })
+        if asks {
             let action = Obj.new().s("name", String("device.call")).s("device", device.copy()).s("request", request.copy()).done()
             i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run_id.copy(), agent: g.agent.copy(), rpc: Json.Null, options: Json.Null, title: title.copy(), action: action, proc: String(), always: String() })
-            try i.event(g.user, "approval.needed", Obj.new().s("run", run_id).s("call", call).s("tool", kind).s("title", title).j("detail", Obj.new().s("device", device_name).s("tool", tool_name).j("args", cut_input(at(args, "args"))).done()).b("can_always", false).s("device", device).s("request", request).done())
+            var detail = Obj.new().s("device", device_name).s("tool", tool_name).j("args", cut_input(at(args, "args")))
+            // The mouse and keys are held to allow, as other risky asks are, and
+            // the yes lasts the task (docs/accounts.md, "The mouse and keys").
+            if mouse_and_keys { detail = detail.s("until", "Until {i.agent_name(g.user.copy(), g.agent.copy())}'s done, or you press Stop") }
+            try i.event(g.user, "approval.needed", Obj.new().s("run", run_id).s("call", call).s("tool", kind).s("title", title).j("detail", detail.done()).b("can_always", false).b("risky", mouse_and_keys).s("device", device).s("request", request).done())
             return none
         }
         try i.send_device_call(call, device, request, Json.Null)
         return none
+    }
+
+    // --- The mouse and keys on the person's PCs (protocol.md, "Using the PC's mouse and keys") ---
+
+    // A device frame's `control`: who has its mouse and keys now, which every
+    // device of the person's hears as `control.state`.
+    fn control_said(i: mut Instance, user: String, device: String, said: Json) ! Error {
+        let agent = str_at(said.copy(), "agent") ?? String()
+        let had = i.pc_controls.remove(device.copy())
+        if agent.len() == 0 {
+            _ = i.control_runs.remove(device.copy())
+            if had != none { i.control_state_out(user, device, none) }
+            return
+        }
+        let name = try i.store.device_name(device.copy()) ?? String()
+        let c = PcControl { user: user.copy(), device_name: name, agent: agent.copy(), app: str_at(said.copy(), "app") ?? String(), paused: bool_at(said, "paused") ?? false }
+        // Who took them, and when, is the activity log's.
+        if had == none { i.log(user.copy(), agent, "device", if c.app.len() > 0 { "Has the mouse and keys in {c.app} on {c.device_name}" } else { "Has the mouse and keys on all of {c.device_name}" }, device.copy()) }
+        i.control_state_out(user, device.copy(), some(c.copy()))
+        i.pc_controls.insert(device.copy(), c)
+    }
+
+    // `control.state` to every live session of the person's.
+    fn control_state_out(i: Instance, user: String, device: String, c: PcControl?) {
+        let frame = control_state(device, c)
+        for (_, s) in i.sessions {
+            if s.live and s.user == user { _ = i.server.send_text(s.socket, frame.copy()) }
+        }
+    }
+
+    // A turn that took the mouse and keys has ended: the PC takes them back.
+    fn control_turn_ended(i: mut Instance, run_id: String) {
+        var ending = List<(String, String)>()
+        for (device, (agent, run)) in i.control_runs {
+            if run == run_id { ending.push((device.copy(), agent.copy())) }
+        }
+        for (device, agent) in ending {
+            _ = i.control_runs.remove(device.copy())
+            let name = if let c = i.pc_controls.find(device.copy()) { c.device_name.copy() } else { String("this PC") }
+            i.release_control(device, agent, "Your turn ended, so {name} took back the mouse and keys. Take them again with use_device tool control when you need them.")
+        }
+    }
+
+    // Tells the PC `device` to take back `agent`'s mouse and keys, saying `why`
+    // to the agent. It only ever takes away, so the PC needs no yes for it.
+    fn release_control(i: Instance, device: String, agent: String, why: String) {
+        let frame = "{Obj.new().s("t", String("device.release")).s("agent", agent).s("why", why).done()}"
+        for (_, s) in i.sessions {
+            if s.live and s.device == device and s.tools != Json.Null { _ = i.server.send_text(s.socket, frame.copy()) }
+        }
+    }
+
+    // `control.stop`: Stop, on any of the person's devices, for a PC whose mouse
+    // and keys one of their agents has.
+    fn control_stop(i: Instance, user: String, args: Json) -> Answer {
+        let device = str_at(args, "device") ?? String()
+        let c = i.pc_controls.find(device.copy()) else return Answer.Refused(String("not_found"), String("No agent has the mouse and keys there."))
+        if c.user != user { return Answer.Refused(String("not_found"), String("No agent has the mouse and keys there.")) }
+        let agent = c.agent.copy()
+        let why = "Your person stopped you using {c.device_name}."
+        i.release_control(device, agent, why)
+        return Answer.Value(Obj.new().done())
     }
 
     // A device call's step in the agent's chat, while a run is on: what it does on
@@ -33038,7 +33155,7 @@ impl Instance {
             place = tool_place(r.blocks, call.copy())
             said = said_before(r.blocks, call.copy())
         }
-        let plain = if tool_name == "run_command" { "Run a command on {device_name}" } else if tool_name == "open" { "Open something on {device_name}" } else if tool_name == "screenshot" { "Take a screenshot of {device_name}" } else if tool_name == "read_clipboard" { "Read the clipboard on {device_name}" } else if tool_name == "write_clipboard" { "Copy to the clipboard on {device_name}" } else { "Read a file on {device_name}" }
+        let plain = if is_control(tool_name.copy()) { title.copy() } else if tool_name == "run_command" { "Run a command on {device_name}" } else if tool_name == "open" { "Open something on {device_name}" } else if tool_name == "screenshot" { "Take a screenshot of {device_name}" } else if tool_name == "read_clipboard" { "Read the clipboard on {device_name}" } else if tool_name == "write_clipboard" { "Copy to the clipboard on {device_name}" } else { "Read a file on {device_name}" }
         let started = Obj.new().s("run", run_id.copy()).s("call", call.copy()).i("block", place).s("tool", kind.copy()).s("title", title.copy()).j("input", Obj.new().s("device", device_name.copy()).s("tool", tool_name.copy()).j("args", cut_input(tool_args.copy())).done()).j("locations", Json.Null)
         try i.event(g.user.copy(), "tool.started", step_words(started, said, plain, tool_name.copy(), kind.copy(), Json.Null, i.test_panic.copy()).done())
     }
@@ -33064,11 +33181,14 @@ impl Instance {
         let (kind, title) = device_title(tool_name.copy(), place.copy(), tool_args.copy())
         let g = Grant { user: user.copy(), agent: agent.copy(), conversation: String(), gate: String() }
         try i.device_step(g, run_id.copy(), call.copy(), kind.copy(), title.copy(), place.copy(), tool_name.copy(), tool_args.copy())
-        i.device_calls.insert(call.copy(), DeviceCall { user: user.copy(), device: device.copy(), agent: agent.copy(), title: title.copy(), due: 0 })
+        i.device_calls.insert(call.copy(), DeviceCall { user: user.copy(), device: device.copy(), agent: agent.copy(), title: title.copy(), due: 0, tool: tool_name.copy(), run: run_id.copy() })
         if mode == "ask" {
             let action = Obj.new().s("name", String("device.call")).s("device", device.copy()).s("request", request.copy()).done()
+            let mouse_and_keys = is_control(tool_name.copy())
+            var detail = Obj.new().s("device", place).s("tool", tool_name).j("args", cut_input(tool_args))
+            if mouse_and_keys { detail = detail.s("until", "Until {i.agent_name(user.copy(), agent.copy())}'s done, or you press Stop") }
             i.approvals.insert(call.copy(), Approval { call: call.copy(), run: run_id.copy(), agent: agent, rpc: Json.Null, options: Json.Null, title: title.copy(), action: action, proc: String(), always: String() })
-            try i.event(user, "approval.needed", Obj.new().s("run", run_id).s("call", call).s("tool", kind).s("title", title).j("detail", Obj.new().s("device", place).s("tool", tool_name).j("args", cut_input(tool_args)).done()).b("can_always", false).s("device", device).s("request", request).done())
+            try i.event(user, "approval.needed", Obj.new().s("run", run_id).s("call", call).s("tool", kind).s("title", title).j("detail", detail.done()).b("can_always", false).b("risky", mouse_and_keys).s("device", device).s("request", request).done())
             return
         }
         try i.send_device_call(call, device, request, Json.Null)
@@ -33131,7 +33251,7 @@ impl Instance {
         let started = Obj.new().s("run", run_id.copy()).s("call", call.copy()).i("block", place).s("tool", String("execute")).s("title", title.copy()).j("input", detail.copy()).j("locations", Json.Null)
         try i.event(g.user.copy(), "tool.started", step_words(started, said, "Install loom on {host}", String("install_loom"), String("execute"), Json.Null, i.test_panic.copy()).done())
         i.hold_call(call.copy(), req.copy())
-        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0 })
+        i.device_calls.insert(call.copy(), DeviceCall { user: g.user.copy(), device: device.copy(), agent: g.agent.copy(), title: title.copy(), due: 0, tool: String("install_loom"), run: run_id.copy() })
         i.setups.insert(call.copy(), Setup { run: run_id.copy(), card: card, host: host.copy(), steps: steps })
         // An install always asks, even on a host that's allowed: it's several
         // commands, and the device acts on none without its own signed yes.
@@ -33231,20 +33351,28 @@ impl Instance {
         let call = str_at(f.copy(), "call") ?? String()
         var mine = false
         var agent = String()
+        var tool = String()
+        var run = String()
         if let dc = i.device_calls.find(call.copy()) {
             mine = dc.user == user and dc.device == device
             agent = dc.agent.copy()
+            tool = dc.tool.copy()
+            run = dc.run.copy()
         }
         if not mine { return }
         let worked = bool_at(f.copy(), "ok") ?? false
+        // The mouse and keys taken: they go back as the turn that took them ends.
+        if worked and tool == START { i.control_runs.insert(device.copy(), (agent.copy(), run)) }
         // A screenshot comes as a picture: the agent sees it, and the chat keeps it as a file.
+        // What the mouse and keys did comes with one too, which only the agent sees, as a
+        // picture of its computer after an action is.
         var picture = Json.Null
         if let image = str_at(f.copy(), "image") {
             let mime = str_at(f.copy(), "mime") ?? String("image/jpeg")
             if worked and (mime == "image/jpeg" or mime == "image/png") {
                 if let data = bytes.from_base64(image.copy()) {
                     let name = if mime == "image/png" { "screenshot.png" } else { "screenshot.jpg" }
-                    let file = try i.agent_file(user.copy(), String(name), mime.copy(), data.copy())
+                    let file = if is_control(tool.copy()) { Json.Null } else { try i.agent_file(user.copy(), String(name), mime.copy(), data.copy()) }
                     // And kept for attach_files.
                     let shot = i.keep_shot("{user}/{agent}", "device", mime.copy(), data)
                     picture = Obj.new().s("data", image).s("mime", mime).j("file", file).s("shot", shot).done()
@@ -33266,7 +33394,8 @@ impl Instance {
             let image = Obj.new().s("type", String("image")).s("data", str_at(picture.copy(), "data") ?? String()).s("mimeType", str_at(picture.copy(), "mime") ?? String()).done()
             let told = shot_told(str_at(picture.copy(), "shot") ?? String())
             result = Obj.new().j("content", Json.Array([image, Obj.new().s("type", String("text")).s("text", output.copy()).done(), Obj.new().s("type", String("text")).s("text", told).done()])).done()
-            shown.push(at(picture, "file"))
+            let file = at(picture, "file")
+            if file != Json.Null { shown.push(file) }
         }
         i.answer_call(call.copy(), result)
         if status != "denied" { i.log(dc.user.copy(), dc.agent.copy(), "device", if status == "done" { dc.title.copy() } else { "Failed: {dc.title}" }, dc.device.copy()) }
@@ -33280,6 +33409,9 @@ impl Instance {
         for (_, s) in i.sessions {
             if s.live and s.user == user and s.device == device { return }
         }
+        // A PC gone takes its mouse and keys with it.
+        if i.pc_controls.remove(device.copy()) != none { i.control_state_out(user.copy(), device.copy(), none) }
+        _ = i.control_runs.remove(device.copy())
         var lost = List<String>()
         for (call, dc) in i.device_calls {
             var asking = false
@@ -33829,6 +33961,8 @@ impl Instance {
         var finished = Obj.new().s("run", r.id.copy()).s("status", status.copy()).maybe("error", error)
         if r.usage != Json.Null { finished = finished.j("usage", r.usage.copy()) }
         try i.event(r.user.copy(), "run.finished", finished.done())
+        // The mouse and keys a turn took go back as it ends.
+        i.control_turn_ended(r.id.copy())
         // The message goes again, from the loop, before anything that waited for
         // this turn: in a fresh session, which proceed starts for its seat.
         if moving {
@@ -37106,6 +37240,12 @@ impl Instance {
         }
         if name.starts_with("computer.") {
             let answer = try i.computer_cmd(s, user, name, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
+            return
+        }
+        // Stop, for an agent using one of the person's PCs, from any of their devices.
+        if name == "control.stop" {
+            let answer = i.control_stop(user, args)
             i.answer_cmd(Waiter { socket: some(s), id: id }, answer)
             return
         }
