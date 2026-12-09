@@ -35,6 +35,8 @@ impl Win {
         json!({"window": self.id, "app": self.app, "name": self.name, "title": self.title, "shell": self.shell})
     }
 
+    // Windows asks the system what's at a point instead.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     fn contains(&self, x: i32, y: i32) -> bool {
         let (l, t, w, h) = self.rect;
         x >= l && y >= t && x < l + w && y < t + h
@@ -300,6 +302,7 @@ fn key(name: &str) -> Result<enigo::Key, String> {
         "escape" => Key::Escape,
         "backspace" => Key::Backspace,
         "delete" => Key::Delete,
+        #[cfg(not(target_os = "macos"))]
         "insert" => Key::Insert,
         "home" => Key::Home,
         "end" => Key::End,
@@ -311,6 +314,7 @@ fn key(name: &str) -> Result<enigo::Key, String> {
         "right" => Key::RightArrow,
         "space" => Key::Space,
         "capslock" => Key::CapsLock,
+        #[cfg(not(target_os = "macos"))]
         "printscreen" => Key::PrintScr,
         "f1" => Key::F1,
         "f2" => Key::F2,

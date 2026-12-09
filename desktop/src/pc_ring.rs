@@ -215,7 +215,6 @@ impl Loom {
             )
         };
         let (x, y, w, h) = rect;
-        let ring_rect = b(x, y, w, h);
         let to = self.device_tx.clone();
         let view = |part: Part, rect: Bounds<Pixels>| RingView {
             ring: ring.clone(),
@@ -238,7 +237,7 @@ impl Loom {
                 keyboard_interactivity: KeyboardInteractivity::None,
                 ..Default::default()
             };
-            parts.push((Part::Whole, ring_rect, WindowKind::LayerShell(layer)));
+            parts.push((Part::Whole, b(x, y, w, h), WindowKind::LayerShell(layer)));
         }
         if parts.is_empty() {
             let e = (EDGE * s).ceil() as i32;
