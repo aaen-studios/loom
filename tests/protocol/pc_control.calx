@@ -1,0 +1,254 @@
+module tests.protocol.pc_control
+
+// The mouse and keys on the person's PC (LOO-858, docs/accounts.md, "The mouse
+// and keys"): a real core runs as the device "Desk PC" and lends them, and this
+// test plays its app, answering what the core asks it to find and do. Talking
+// from another device, "Laptop", an agent takes them in Excel: off, a card turns
+// them on, on the PC alone; asking, the question is held and signed on the PC,
+// and a yes from the laptop is refused there. Once it has them, a click goes in
+// two steps, where and then what's done, at the screen's own pixels, a click
+// outside Excel isn't sent, every device hears who has them, and the turn's end
+// takes them back. Allowed, an agent takes all of the PC at once; the person's
+// own press pauses it, and Stop from the laptop takes them back.
+//
+//     calx tests/protocol/pc_control.calx
+import std.bytes
+import std.fs
+import std.image.{Color, Image, Kind}
+import std.json.{Json, parse}
+import std.net.{Waker}
+import std.process.{exit}
+import std.random.{Random}
+import std.time.{Instant}
+import shared.obj.{Obj, at, bool_at, str_at}
+import core.cache.{Cache}
+import core.conn.{Conn, ToApp}
+import shared.client.{Session, post_json, reply_text}
+import tests.kit.{Instance, check, device}
+
+// The app's side of a core: what it sends the core, and what the core says.
+struct Core {
+    to_core: Sender<String>
+    from_core: Receiver<ToApp>
+    wakers: Receiver<Waker>    // as in the app, each send wakes the core's loop
+    waker: Waker?
+    thread: Thread?
+}
+
+impl Core {
+    fn start(base: String, token: String, cache: String) -> Core ! Error {
+        let inbox = Receiver<String>()
+        let to_core = inbox.sender()
+        let from_core = Receiver<ToApp>()
+        var random = Random.system()
+        var conn = Conn.new(some("http://{base}"), some(token.copy()), "loom-test-{random.next_u32()}", try Cache.open(cache), inbox, from_core.sender())
+        // The app drives this system's mouse and keys.
+        conn.lend_control(true)
+        let wakers = Receiver<Waker>()
+        conn.wakers_to = some(wakers.sender())
+        let t = unsafe { Thread.spawn(conn) }
+        return Core { to_core: to_core, from_core: from_core, wakers: wakers, waker: none, thread: some(t) }
+    }
+
+    fn tell(mut self, text: own String) {
+        self.to_core.send(text)
+        while let w = self.wakers.next() { self.waker = some(w) }
+        if let w = self.waker { w.wake() }
+    }
+
+    fn send(mut self, frame: Json) {
+        self.tell("{frame}")
+    }
+
+    // Reads what the core says until a frame whose `t` is `t` and whose `field`
+    // is `value`, if `field` isn't empty.
+    fn until(mut self, t: str, field: str, value: str) -> Json ! Error {
+        let start = unsafe { Instant.now() }
+        loop {
+            let waited = unsafe { Instant.now() }.nanos_since(start) / 1000000
+            if waited >= 30000 { fail "the core said no {t} {field}={value} in 30 s" }
+            let got = unsafe { self.from_core.wait_for((30000 - waited) * 1000000) } else { continue }
+            let m = got.text() else { continue }
+            let f = try parse(m)
+            if (str_at(f.copy(), "t") ?? String()) != t { continue }
+            if field.len() == 0 or (str_at(f.copy(), field) ?? String()) == value { return f }
+        }
+    }
+
+    // The app's answer to the core's ask `ask`, with `extra`'s members.
+    fn answer(mut self, ask: Json, extra: Json) {
+        var f = Obj.new().s("t", String("device.answer")).s("call", str_at(ask, "call") ?? String()).b("ok", true)
+        if let Json.Object(m) = extra {
+            for (k, v) in m { f.m.insert(k.copy(), v.copy()) }
+        }
+        self.send(f.done())
+    }
+
+    fn stop(mut self) {
+        self.tell(String(#"{"t":"core.stop"}"#))
+        if let t = self.thread.take() {
+            t.join()
+        }
+    }
+}
+
+// The agent's next reply in `conversation`, as text.
+fn reply_in(app: mut Session, conversation: String) -> String ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return reply_text(m) }
+    }
+}
+
+// The fake agent's step that calls use_device on the PC with `tool` and `args`.
+fn step(tool: str, args: Json) -> String {
+    return "/mcp use_device {Obj.new().s("device", String("Desk PC")).s("tool", String(tool)).j("args", args).done()}"
+}
+
+fn post(app: Session, conversation: String, cid: str, text: String) ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation).s("text", text).done())
+}
+
+// What the app finds on the PC: its main screen, and Excel in front of Edge.
+const EXCEL: str = "C:/Program Files/Microsoft Office/root/Office16/EXCEL.EXE"
+const EDGE: str = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+
+fn screen() -> Json {
+    return Obj.new().i("width", 1920).i("height", 1080).done()
+}
+
+fn windows() -> Json {
+    return Obj.new().j("screen", screen()).j("windows", Json.Array([Obj.new().s("window", String("0x10")).s("app", String(EXCEL)).s("name", String("Microsoft Excel")).s("title", String("Budget 2027.xlsx - Excel")).done(), Obj.new().s("window", String("0x20")).s("app", String(EDGE)).s("name", String("Microsoft Edge")).s("title", String("Transactions - Bank")).done()])).done()
+}
+
+// A window of `app`'s, under a point or with the focus.
+fn on(app: str, name: str) -> Json {
+    return Obj.new().s("window", String(if app == EXCEL { "0x10" } else { "0x20" })).s("app", String(app)).s("name", String(name)).b("shell", false).done()
+}
+
+fn picture() -> Json {
+    return Obj.new().s("image", bytes.base64(Image.new(16, 9, Kind.Rgb, Color.rgb(16, 124, 65)).encode_png())).s("mime", String("image/png")).j("focus", on(EXCEL, "Microsoft Excel")).j("screen", screen()).done()
+}
+
+fn run(i: Instance, pc: mut Core) ! Error {
+    _ = try pc.until("core.conn", "state", "live")
+    pc.send(Obj.new().s("t", String("device.get")).done())
+    let offered = try pc.until("core.device", "", "")
+    try check(str_at(at(offered, "tools"), "control") == some(String("off")), "a PC whose app drives its mouse and keys offers them, off until the person turns them on")
+
+    let (_, login) = try post_json(i.base.copy(), "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", device("Laptop")).done())
+    var app = try Session.connect(i.base.copy(), str_at(login, "token") ?? String(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let conversation = str_at(at(c, "value"), "conversation") ?? String()
+
+    // Off: an action alone is refused, and taking them puts a card in the reply,
+    // which only the PC answers.
+    try post(app, conversation.copy(), "m_1", step("click", Obj.new().i("x", 1).i("y", 1).done()))
+    let early = try reply_in(mut app, conversation.copy())
+    try check(early.starts_with("use_device failed") and early.contains("The mouse and keys are off on Desk PC"), "with the mouse and keys off, an action is refused, saying how to take them")
+    let excel = Obj.new().s("app", String("Excel")).s("why", String("Fill in November's numbers in Budget 2027.xlsx")).done()
+    try post(app, conversation.copy(), "m_2", step("control", excel.copy()))
+    let card = at(try app.until("card", ""), "card")
+    try check(str_at(card.copy(), "title") == some(String("Let Main use the mouse and keys on Desk PC")) and (str_at(card.copy(), "note") ?? String()).contains("without asking"), "taking them while they're off puts an access card in the reply")
+    let access = Obj.new().s("call", str_at(card.copy(), "call") ?? String()).s("answer", String("ask")).s("device", str_at(card.copy(), "device") ?? String()).s("tool", str_at(card, "tool") ?? String()).s("host", String()).done()
+    pc.send(Obj.new().s("t", String("cmd")).s("id", String("q_3")).s("name", String("access.answer")).j("args", access).done())
+    // Ask each time: the question then, held, saying how long the yes lasts.
+    let asked = try app.until("event", "approval.needed")
+    let first = str_at(asked.copy(), "call") ?? String()
+    try check(str_at(asked.copy(), "title") == some(String("Use the mouse and keys in Excel on Desk PC")) and bool_at(asked.copy(), "risky") == some(true) and str_at(at(asked.copy(), "detail"), "until") == some(String("Until Main's done, or you press Stop")), "taking them asks, held as a risky ask is, in the app named, and says how long the yes lasts")
+    try app.send(Obj.new().s("t", String("approve")).s("call", first.copy()).b("allow", true).j("approval", Obj.new().s("key", String("00")).s("signature", String("00")).done()).done())
+    let refused = try reply_in(mut app, conversation.copy())
+    try check(refused.starts_with("use_device failed") and refused.contains("didn't come from this device"), "a yes the PC can't check is refused by the PC")
+
+    // A yes on the PC: the windows, a first picture, then a click, typing, and a
+    // click outside Excel, in one turn.
+    let steps = [step("control", excel.copy()), step("click", Obj.new().i("x", 640).i("y", 360).done()), step("type", Obj.new().s("text", String("4 250")).done()), step("click", Obj.new().i("x", 100).i("y", 100).done())].to_list()
+    try post(app, conversation.copy(), "m_3", steps.join("\n"))
+    var again = try pc.until("event", "kind", "approval.needed")
+    while str_at(again.copy(), "call") == some(first.copy()) { again = try pc.until("event", "kind", "approval.needed") }
+    pc.send(Obj.new().s("t", String("approve")).s("call", str_at(again, "call") ?? String()).b("allow", true).done())
+    let looked = try pc.until("core.device_ask", "tool", "control.windows")
+    pc.answer(looked, windows())
+    let first_look = try pc.until("core.device_ask", "tool", "control.act")
+    try check("{at(at(first_look.copy(), "args"), "look")}" == #"{"width":1280,"height":720}"#, "the agent's picture is the main screen made smaller, keeping its shape")
+    let ring = try pc.until("core.control", "", "")
+    try check(bool_at(ring.copy(), "on") == some(true) and str_at(ring.copy(), "app") == some(String("Microsoft Excel")) and str_at(ring, "window") == some(String("0x10")), "the app draws the ring round Excel's window")
+    pc.answer(first_look, picture())
+    let held = try app.until("control.state", "")
+    try check(str_at(held.copy(), "agent") == some(agent.copy()) and str_at(held.copy(), "app") == some(String("Microsoft Excel")) and str_at(held, "device_name") == some(String("Desk PC")), "every device of the person's hears who has the mouse and keys, and in what")
+    // A click: where, then what's done, at the screen's own pixels.
+    let where = try pc.until("core.device_ask", "tool", "control.where")
+    try check("{at(at(where.copy(), "args"), "points")}" == #"[{"x":640,"y":360}]"#, "the app is asked what's under the click first")
+    pc.answer(where, Obj.new().j("points", Json.Array([on(EXCEL, "Microsoft Excel")])).j("screen", screen()).done())
+    let clicking = try pc.until("core.device_ask", "tool", "control.act")
+    try check("{at(at(clicking.copy(), "args"), "events")}" == #"[{"do":"move","x":960,"y":540},{"do":"click","button":"left","count":1}]"#, "and then to click, at the screen's own pixel")
+    pc.answer(clicking, picture())
+    // Typing goes where the focus is, which is Excel.
+    let focus = try pc.until("core.device_ask", "tool", "control.where")
+    try check(bool_at(at(focus.copy(), "args"), "focus") == some(true), "typing asks what has the focus")
+    pc.answer(focus, Obj.new().j("points", Json.Array(List<Json>())).j("focus", on(EXCEL, "Microsoft Excel")).j("screen", screen()).done())
+    let typing = try pc.until("core.device_ask", "tool", "control.act")
+    try check("{at(at(typing.copy(), "args"), "events")}" == #"[{"do":"text","text":"4 250"}]"#, "and the text goes as text")
+    pc.answer(typing, picture())
+    // Outside Excel: nothing is done.
+    let outside = try pc.until("core.device_ask", "tool", "control.where")
+    pc.answer(outside, Obj.new().j("points", Json.Array([on(EDGE, "Microsoft Edge")])).j("screen", screen()).done())
+    let said = try reply_in(mut app, conversation.copy())
+    try check(said.contains("You have the mouse and keys in Microsoft Excel on this PC") and said.contains("[image image/png]") and said.contains("Clicked at 640, 360.") and said.contains("Typed 5 characters."), "the agent has them, gets a picture after each action, and hears what each did")
+    try check(said.contains("That's on Microsoft Edge's window, not Microsoft Excel's, so it wasn't sent"), "a click on another app's window isn't sent")
+    // The turn's end takes them back.
+    let gone = try app.until("control.state", "")
+    try check(str_at(gone, "agent") == some(String()), "the turn's end takes them back, and every device hears so")
+    // The ring followed each action; the last says it's gone.
+    var off_ring = try pc.until("core.control", "", "")
+    while bool_at(off_ring.copy(), "on") == some(true) { off_ring = try pc.until("core.control", "", "") }
+    try check(bool_at(off_ring, "on") == some(false), "and the ring goes")
+
+    // Allowed: all of the PC, at once. The person's own press pauses the agent,
+    // and Stop from the laptop takes them back.
+    pc.send(Obj.new().s("t", String("device.tools")).j("tools", Obj.new().s("control", String("allow")).done()).done())
+    _ = try pc.until("core.device", "", "")
+    try post(app, conversation.copy(), "m_4", [step("control", Obj.new().s("why", String("Look at what's open")).done()), step("look", Json.Null)].to_list().join("\n"))
+    let all = try pc.until("core.device_ask", "tool", "control.windows")
+    pc.answer(all, windows())
+    let all_look = try pc.until("core.device_ask", "tool", "control.act")
+    let all_ring = try pc.until("core.control", "", "")
+    try check(bool_at(all_ring.copy(), "all") == some(true) and str_at(all_ring, "window") == some(String()), "allowed, it takes all of the PC without asking, and the ring is round the whole screen")
+    pc.send(Obj.new().s("t", String("control.person")).b("over_loom", false).done())
+    let paused = try pc.until("core.control", "", "")
+    try check(bool_at(paused, "paused") == some(true), "the person's own press pauses it")
+    pc.answer(all_look, picture())
+    // First who took them, then that they wait.
+    var waits = try app.until("control.state", "")
+    while bool_at(waits.copy(), "paused") != some(true) { waits = try app.until("control.state", "") }
+    let pc_id = str_at(waits.copy(), "device") ?? String()
+    try check(str_at(waits.copy(), "app") == some(String()) and bool_at(waits, "paused") == some(true), "every device hears it's paused")
+    let stopped = try app.cmd("q_4", "control.stop", Obj.new().s("device", pc_id).done())
+    try check(at(stopped, "error") == Json.Null, "Stop from another device goes")
+    let after = try reply_in(mut app, conversation.copy())
+
+    try check(after.contains("on all of this PC") and after.contains("Your person stopped you using Desk PC."), "and the action that waited is told it was stopped")
+
+    let logged = "{at(try app.cmd("q_5", "activity.list", Obj.new().s("agent", agent).done()), "value")}"
+    try check(logged.contains("Has the mouse and keys in Microsoft Excel on Desk PC") and logged.contains("Click on Desk PC") and logged.contains("Type on Desk PC: 4 250"), "the activity log has who had them, and what was done")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    var pc = try Core.start(inst.base.copy(), inst.token.copy(), "{try fs.temp_dir()}/core.db")
+    let failure: String? = match run(inst.copy(), mut pc) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    pc.stop()
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\npc_control: all good")
+}

@@ -170,6 +170,15 @@ struct ChatView: View {
                 ContinueButton { continueChat?() }
             }
         }
+        // While the agent has the mouse and keys on one of the person's PCs: where, and
+        // Stop (LOO-858).
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if room == nil, let held = model.pcHeld(agentId) {
+                PcBar(held: held, tint: P.thread(agent?.color ?? "")) {
+                    session.send(session.model.stopPc(held.device))
+                }
+            }
+        }
         .background(P.bg)
         // Live mode with this chat's agent, in place of its header, messages and composer.
         .overlay {

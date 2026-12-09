@@ -38,6 +38,7 @@ pub fn verb_of(tool: String) -> str {
     if tool == "screenshot" { return "take screenshots of" }
     if tool == "read_clipboard" { return "read the clipboard on" }
     if tool == "write_clipboard" { return "copy to the clipboard on" }
+    if tool == "control" { return "use the mouse and keys on" }
     return "use"
 }
 
@@ -120,7 +121,7 @@ pub fn card(access: Json, agent: String, agent_name: String) -> Json {
     let host = str_at(access.copy(), "host") ?? String()
     let place = if host.len() > 0 { host.copy() } else { str_at(access.copy(), "device_name") ?? String() }
     let verb = if host.len() > 0 { "run commands on" } else { verb_of(tool.copy()) }
-    let note = if tool == "run_command" { String("With Allow, it runs any command without asking.") } else { String() }
+    let note = if tool == "run_command" { String("With Allow, it runs any command without asking.") } else if tool == "control" { String("With Allow, it uses the mouse and keys without asking.") } else { String() }
     let actions = Json.Array([Json.Str(String("allow")), Json.Str(String("ask")), Json.Str(String("not_now"))])
     return Obj.new().s("id", "access_{call}").s("type", String("access")).s("title", "Let {agent_name} {verb} {place}").s("kind", String("device")).s("call", call).s("agent", agent).s("device", str_at(access.copy(), "device") ?? String()).s("device_name", str_at(access.copy(), "device_name") ?? String()).s("host", host).s("tool", tool).s("note", note).j("actions", actions).s("state", String("asking")).done()
 }

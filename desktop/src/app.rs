@@ -87,6 +87,8 @@ mod member_backup_view;
 mod mic_ui;
 #[path = "model_fallback_view.rs"]
 mod model_fallback_view;
+#[path = "pc_ring.rs"]
+mod pc_ring;
 #[path = "picked_ui.rs"]
 mod picked_ui;
 #[path = "routine_card_view.rs"]
@@ -622,6 +624,8 @@ pub struct Loom {
     /// screenshot, sent on from the window's task.
     device_tx: std::sync::mpsc::Sender<Value>,
     device_rx: std::sync::mpsc::Receiver<Value>,
+    /// The ring on this PC's screen while an agent has its mouse and keys (pc_ring.rs).
+    rings: pc_ring::RingWindows,
     /// A sign-in page the system wouldn't open, and why, from the thread that tried.
     browse_tx: std::sync::mpsc::Sender<(String, String)>,
     browse_rx: std::sync::mpsc::Receiver<(String, String)>,
@@ -1971,6 +1975,13 @@ ACTA_KEY=secret:ACTA_KEY",
                             loom.device_ask(&v, cx);
                             continue;
                         }
+                        // What the ring on this PC shows, while an agent has its mouse and keys.
+                        if kind == Some("core.control") {
+                            loom.model.take(&v);
+                            loom.ring_changed(cx);
+                            changed = true;
+                            continue;
+                        }
                         match kind {
                             Some("core.notify") => {
                                 let s = |k: &str| {
@@ -2191,6 +2202,7 @@ ACTA_KEY=secret:ACTA_KEY",
             adding: None,
             device_tx,
             device_rx,
+            rings: pc_ring::RingWindows::default(),
             browse_tx,
             browse_rx,
             p: Palette::new(dark),
@@ -2942,6 +2954,15 @@ ACTA_KEY=secret:ACTA_KEY",
                     let _ = tx.send(frame);
                     crate::wake::wake();
                 });
+            }
+            // The mouse and keys, on a thread of their own (pc_control.rs).
+            t if t.starts_with("control.") => {
+                crate::pc_control::ask(
+                    &call,
+                    t,
+                    ask.get("args").unwrap_or(&Value::Null),
+                    self.device_tx.clone(),
+                );
             }
             _ => self.send(answer(false, "This app has no such tool.")),
         }
@@ -10658,6 +10679,43 @@ ACTA_KEY=secret:ACTA_KEY",
                     this.open_computer(id, cx);
                 }
             }));
+        // While it has the mouse and keys on one of the person's PCs: where, and Stop
+        // (pc_control.rs, LOO-858).
+        let using = self.model.pc.of_agent(&agent.id).cloned().map(|held| {
+            let device = held.device.clone();
+            div()
+                .id("pc-using")
+                .flex_none()
+                .h(px(control::CHIP))
+                .pl(px(space::S))
+                .pr(px(3.0))
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .rounded(px(radius::CHIP))
+                .border_1()
+                .border_color(p.line_strong)
+                .text_size(px(size::SMALL))
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().text_color(tint).child(Icon::new(Ico::Mouse).small()))
+                .child(crate::model::pc_control::PcControl::header_words(&held))
+                .child(
+                    div()
+                        .id("pc-stop")
+                        .h(px(control::CHIP - 6.0))
+                        .px(px(space::S))
+                        .flex()
+                        .items_center()
+                        .rounded(px(radius::ROW))
+                        .bg(p.raised_2)
+                        .cursor_pointer()
+                        .child("Stop")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(crate::model::pc_control::PcControl::stop(&device));
+                            cx.notify();
+                        })),
+                )
+        });
         let pop = self
             .pins_pop(cx)
             .and_then(|pop| self.pins_placed(pop, cx.reduce_motion()));
@@ -10802,6 +10860,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .children(sound)
                 .when(pinned > 0 || pins_open, |d| d.child(pins))
                 .when(own_chat, |d| d.child(globe))
+                .children(using)
                 .when(has_computer, |d| d.child(monitor))
                 .children(self.brain_chip(&agent, fit.brain, cut.brain, cx))
                 .children(context)
@@ -19451,6 +19510,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 "screenshot" => ("Take screenshots", "", Ico::Monitor),
                 "read_clipboard" => ("Read the clipboard", "", Ico::Copy),
                 "write_clipboard" => ("Copy to the clipboard", "", Ico::Copy),
+                "control" => ("Use the mouse and keys", "In any app, as you", Ico::Mouse),
                 _ => ("Open files and links", "", Ico::ExternalLink),
             };
             let mut choices = Vec::new();
@@ -19482,6 +19542,14 @@ ACTA_KEY=secret:ACTA_KEY",
             .any(|(t, m)| t == "run_command" && m == "allow");
         if allowed {
             rows.push(self.note_row("Agents can run any command here without asking", p.bad));
+        }
+        if self
+            .model
+            .device_tools
+            .iter()
+            .any(|(t, m)| t == "control" && m == "allow")
+        {
+            rows.push(self.note_row("Agents can use this PC without asking", p.bad));
         }
         let groups = vec![self.group(None, rows)];
         self.settings_page("device-page", "This PC", None, groups)
@@ -35145,6 +35213,8 @@ fn core_config(dir: &str, server: Option<&str>) -> String {
     }
     // The first core gathers what's behind across the app, for the update icon.
     config["hub"] = true.into();
+    // This PC lends its mouse and keys to agents where the app drives them (pc_control.rs).
+    config["control"] = crate::pc_control::available().into();
     // Releases update themselves. A build from source doesn't, unless LOOM_UPDATE names a
     // manifest to try.
     match std::env::var("LOOM_UPDATE") {

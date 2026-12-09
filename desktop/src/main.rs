@@ -28,6 +28,7 @@ mod panel_common;
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod panel_policy;
 mod panel_test;
+mod pc_control;
 mod perf;
 mod place;
 mod prefs;

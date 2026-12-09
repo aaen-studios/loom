@@ -102,12 +102,26 @@ Your PC and phone can be tools too, even when the instance runs somewhere else. 
 
 | Device | What it can offer |
 |---|---|
-| Windows PC, Mac | Running commands, files in the folders you pick, screenshots, the clipboard, opening a file or a link, notifications. Later: controlling the screen, mouse and keyboard (v0.1 had this on Windows) |
+| Windows PC, Mac, Linux PC | Running commands, files in the folders you pick, screenshots, the clipboard, opening a file or a link, notifications, and the mouse and keys ([below](#the-mouse-and-keys)) |
 | iPhone | Location, a photo or file you pick, the camera, the clipboard, opening a link. Later: the calendar, reminders, contacts, Health, running a Shortcut |
 
 Commands and files run in the core (std.process and std.fs). Screenshots (`xcap`) and the clipboard (GPUI's own, and `wl-copy` and `wl-paste` for an agent's write and read on Linux with Wayland, where GPUI reaches the clipboard only while a window of loom's has the pointer or the keys) on desktop come from the GPUI app: the core checks the call as for any tool, then asks the app. Location, the camera and photos on iPhone come from Apple's frameworks in the Swift app. The core asks the app for them and passes the answers back.
 
 In a desktop instance, the instance's machine and your PC are the same machine, so device tools are for your other devices: the phone, and other computers.
+
+### The mouse and keys
+
+An agent can use your PC as you do, from pictures of its screen, the mouse and the keys, for an app with no other way in (LOO-858, [protocol.md](../protocol/protocol.md#using-the-pcs-mouse-and-keys)). It's beside its own [computer](computers.md), not in its place: that one is the agent's, and this one is yours.
+
+- **Use the mouse and keys**, on This PC, is Off, Ask or Allow, as the other tools are, and off until you turn it on. Allow says under it, in red, "Agents can use this PC without asking". It's there only where the app can drive them: Windows, a Mac, X11, and Hyprland on Wayland. Other Wayland desktops don't give an app the windows or a way in yet.
+- **One yes for the task, not each click.** The agent asks for one app, "Use the mouse and keys in Excel on Desk PC", or for all of the PC, saying why. The card is held to allow, as other risky asks are, and says "Until Juniper's done, or you press Stop". It's signed on the PC, as every yes for a device is, so a hacked server can't give them out, and on the phone the card says to allow it on the PC.
+- **Only that app's windows.** With one app, a click on another app's window, the taskbar or the desktop, or a key while another app has the focus, isn't sent, and the agent is told to ask again for all of the PC. A dialog the app opens, such as Save As, is the app's.
+- **The ring.** While an agent has them, a ring in its colour is round the app's window it's using, or round the whole screen when it has all of the PC, with a label inside its top edge: the agent's name and Stop. On Windows it's left out of every picture of the screen, the agent's too.
+- **Your own click or key pauses it** on Windows and a Mac, which tell yours from loom's: the ring and label go grey, "Juniper waits", with Resume and Stop, and the agent's actions wait for Resume. X11 and Wayland can't tell them apart, so there only Stop takes over.
+- **Every device shows it.** The chat's header has "Using Desk PC" with Stop on the desktop, and a bar with the same on the iPhone.
+- **How long.** Until the agent's turn ends, it gives them back, you press Stop, you turn the tool off, or 10 minutes pass with nothing done. One agent at a time.
+- **On a Mac**, loom needs Accessibility and Screen Recording, in System Settings → Privacy & Security, which macOS asks for the first time.
+- **What the agent sees** is the main screen, made smaller to fit 1280 × 800. Other screens aren't its.
 
 ### Your hosts
 

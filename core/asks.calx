@@ -578,7 +578,9 @@ pub fn shown(e: Json) -> Json {
     // The server's own icons, which the instance gives with the call when it has them.
     let icon = if what == "mcp" { str_at(detail.copy(), "icon") ?? String() } else { String() }
     let icon_dark = if what == "mcp" { str_at(detail.copy(), "icon_dark") ?? String() } else { String() }
-    let place = if tool.len() > 0 and server.len() > 0 { "{server.trim_prefix("plugin-")} · {tool}" } else { String() }
+    // The mouse and keys on a PC say how long the yes lasts instead (LOO-858).
+    let until = if what == "device" { str_at(detail.copy(), "until") ?? String() } else { String() }
+    let place = if until.len() > 0 { until } else if tool.len() > 0 and server.len() > 0 { "{server.trim_prefix("plugin-")} · {tool}" } else { String() }
     // Why the agent makes it, in its own words: said once, as the reason.
     let (reason, reason_key) = reason_of(given.copy())
     if reason_key.len() > 0 { _ = given.remove(reason_key) }
@@ -674,6 +676,12 @@ fn lines_of(s: Json) -> String {
         }
     }
     return out.join("|")
+}
+
+@test
+fn the_mouse_and_keys_say_how_long_the_yes_lasts() {
+    let s = ask(#"{"tool": "other", "title": "Use the mouse and keys in Excel on Desk PC", "risky": true, "detail": {"device": "Desk PC", "tool": "control", "args": {"app": "Excel", "why": "Fill in November's numbers"}, "until": "Until Juniper's done, or you press Stop"}}"#)
+    assert(str_at(s.copy(), "place") == some(String("Until Juniper's done, or you press Stop")) and str_at(s.copy(), "reason") == some(String("Fill in November's numbers")) and lines_of(s) == "")
 }
 
 @test

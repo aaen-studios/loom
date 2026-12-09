@@ -87,7 +87,6 @@ loom can't tell how many people use it otherwise, so an instance whose owner say
 Nothing from v0.1's code carries over: the engine was Rust with its own model loop, and the UI was React. It stays reachable at a tag (`v0.1`) for reference. Some of what it had may come back later in the new stack, each decided on its own:
 
 - The real terminal, the editor and the git panel, as panels or as their own features.
-- Computer use on Windows, as a device tool (see [Your devices](accounts.md#your-devices)).
 - Image generation, as an MCP tool rather than a provider feature.
 - Semantic search over a coding workspace, if full-text search isn't enough.
 

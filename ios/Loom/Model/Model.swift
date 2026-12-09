@@ -2377,6 +2377,8 @@ final class Model {
     var t3 = T3State()
     /// Each agent's computer, and the one the computer sheet watches (Model/Computer.swift).
     var computers = ComputerState()
+    /// Who has the mouse and keys on the person's PCs (PcControl.swift).
+    var pcHeld: [PcHeld] = []
     /// Each agent's workers in Background mode, and the one peeked at (Model/Workers.swift).
     var workers = WorkersState()
     var spools = SpoolsState()
@@ -2935,7 +2937,7 @@ final class Model {
 
     /// Takes a frame from the core.
     func take(_ f: JSON) {
-        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || spaceFrame(f) || countsFrame(f) { return }
+        if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || pcFrame(f) || spaceFrame(f) || countsFrame(f) { return }
         switch f["t"].text {
         case "core.conn":
             let state = f["state"].text
