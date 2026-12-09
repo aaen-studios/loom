@@ -548,6 +548,22 @@ A call to one of this device's tools, from an agent's `use_device`. `request` is
 
 The device answers with [`device.result`](#deviceresult).
 
+### `device.release`
+
+To a PC whose mouse and keys one of the person's agents has: take them back from `agent`, and tell it `why` on its next action ([Using the PC's mouse and keys](#using-the-pcs-mouse-and-keys)). It goes when the turn that took them ends, and on `control.stop`. It only ever takes away, so it carries no yes.
+
+```json
+{ "t": "device.release", "agent": "a_1", "why": "Your turn ended, so Desk PC took back the mouse and keys. Take them again with use_device tool control when you need them." }
+```
+
+### `control.state`
+
+Who has the mouse and keys on one of the person's PCs, to every live session of theirs, as the PC's `device` frame says: `device`, `device_name`, `agent` (`""` when no one has them), `app` (the app they're in, `""` for all of the PC) and `paused` (the person is using it, so the agent waits). It isn't an event: a session gets the current ones as it's synced, and each change after.
+
+```json
+{ "t": "control.state", "device": "d_1", "device_name": "Desk PC", "agent": "a_1", "app": "Microsoft Excel", "paused": false }
+```
+
 ### `browser.state`
 
 An agent's browser opened or closed, was taken over or handed back, or is asking for the person: `agent`, `open` (whether it's running and the agent has browsed in it: one that has only drawn pictures, `html_preview`'s, `preview_view`'s, a page's or a view's, counts as closed, so no app shows it as browsing), `person` (whether the person has it), `asked` (what `browser_ask_person` said, while it waits; otherwise empty) and `secret` (what `browser_ask_secret` asks for, while its card waits; the card in the chat is where it's answered), `recording` (whether what the person does is being recorded, `browser.record`) and `steps` (how many steps the recording has). Every live session of the person's gets it, not only those watching. It isn't an event, so it isn't kept: an app that connects asks with `browser.watch`, with `on` false for a browser it doesn't watch, which answers with its state and watches nothing.
@@ -663,10 +679,25 @@ The person's devices are tools for their agents while their apps run ([docs/acco
 - **Each tool is off until the person turns it on, on that device**: `off`, `ask` each time, or `allow`. The device tells the instance (the `device` frame), so agents see it in `list_devices`, and checks it again itself before it acts on a `device.call`.
 - **A tool that asks** shows in the agent's chat as `approval.needed` with `device` (the device's id) and `request`, and `can_always: false`. A yes is signed by the device it's given on (`approve`'s `approval`). The device doing the work acts only on its own key's signature of the exact request. A yes from another device, or one the instance makes up, is refused, and the agent hears so. Approving on one device for another comes with linking devices to each other, which exchanges their keys without the instance in between.
 - **A request is done once.** The device keeps the calls it did, and refuses a request more than 15 minutes from its clock.
-- **The tools:** `run_command` (`command`, in PowerShell on Windows and zsh on a Mac, up to 2 minutes), `read_file` (`path`), `list_files` (`path`, folders with a `/`), `open` (`target`, a file or a link, with its usual program), `screenshot` (the main screen, as a JPEG up to 1568 pixels on its longest side), `read_clipboard` (its text) and `write_clipboard` (`text`, put there as plain text; on Linux with Wayland both go through `wl-paste` and `wl-copy`, so they work whatever app the person is in). Output past 20,000 bytes is cut.
+- **The tools:** `run_command` (`command`, in PowerShell on Windows and zsh on a Mac, up to 2 minutes), `read_file` (`path`), `list_files` (`path`, folders with a `/`), `open` (`target`, a file or a link, with its usual program), `screenshot` (the main screen, as a JPEG up to 1568 pixels on its longest side), `read_clipboard` (its text) and `write_clipboard` (`text`, put there as plain text; on Linux with Wayland both go through `wl-paste` and `wl-copy`, so they work whatever app the person is in), and `control`, the mouse and keys ([below](#using-the-pcs-mouse-and-keys)). Output past 20,000 bytes is cut.
 - **A screenshot** comes back in `device.result` as `image` (base64) and `mime`. The agent's tool call gets it as an MCP `image`, with a last text block naming it for `attach_files` (below, [Files in a reply](#files-in-a-reply)), and the chat keeps it as a file block in `tool.finished`'s `output`.
 - Each call goes in the activity log as kind `device`, by the device that did it.
 - **The person's hosts** ([docs/accounts.md](../docs/accounts.md#your-hosts)) are devices too, each kept with the device that reaches it, which says so in its `device` frame's `hosts`. `list_devices` gives each as `{"id": "d_1/vps", "name": "vps", "kind": "host", "via": "ssh", "target": "root@vps", "through": "Desk PC", "device": "d_1", "tools": {"run_command": "ask"}}`. `use_device` on a host takes only `run_command`. Its `device.call` goes to the device that reaches it, with `host` in the request beside `device`, so the yes signs which host as well. That device acts by the host's own `off`, `ask` or `allow`, and runs `ssh -o BatchMode=yes -o ConnectTimeout=15 <target> -- <command>`, with no input, up to 2 minutes. Its output and exit status come back as a command's do, and ssh's own failure (exit status 255) says why it couldn't connect.
+
+### Using the PC's mouse and keys
+
+An agent uses the person's own PC as they do, from pictures of its main screen, the mouse and the keys (LOO-858, [docs/accounts.md](../docs/accounts.md#the-mouse-and-keys)). It's a device tool like the others, decided on the PC.
+
+- **`control`** is the tool, `off`, `ask` or `allow` like the rest, in the `device` frame's `tools` only where the app drives the system's mouse and keys: the desktop app on Windows, a Mac, X11 and Hyprland. An older app, or one on another Wayland desktop, leaves it out, and `use_device` says it can't.
+- **Taking them.** `use_device` with `tool` `control` and `args` `{app?, why}` takes them for the agent: in one app's windows, `app` as the agent names it (by its program's name or a window's title, which the PC matches among what's open, and refuses when it's none of them or more than one), or with `app` left out, all of the PC. With `ask` it's `approval.needed` with `risky` (held to allow), titled `Use the mouse and keys in Excel on Desk PC` or `… on all of Desk PC`, and `detail.until`, `Until Juniper's done, or you press Stop`, which the card says under its title; the PC signs the yes as any device's. With `allow` it goes at once. Off, it's an access card for `control` ("Let Juniper use the mouse and keys on Desk PC").
+- **One agent at a time.** Another's `control` while one has them is refused, naming it. The same agent's again changes what it has, asking again where it asks.
+- **What it's given back.** A picture of the main screen, made smaller to fit 1280 × 800 and keeping its shape, which every action's `x` and `y` are in, and what it has, for how long, and that the person sees a ring round it.
+- **The actions,** each going by that one yes, never asking: `look`; `click` (`x`, `y`, `button`? `left`, `right` or `middle`, `count`? 1 to 3, `keys`? held: `shift`, `ctrl`, `alt`, `super`); `move` (`x`, `y`); `drag` (`x`, `y`, `to_x`, `to_y`); `scroll` (`x`, `y`, `direction`? `up`, `down`, `left` or `right`, `amount`? 1 to 30); `type` (`text`, up to 20,000 bytes); `key` (`key`, a key or a combination: `Return`, `ctrl+s`, `alt+Tab`, `super`, `F5`, a letter; `repeat`? up to 50); and `release`, which gives them back. Each waits `wait` ms (500, up to 5,000) and gives a picture after, unless `look` is false. With an app, a pointer action whose point is on another app's window or on the taskbar, a menu bar or the desktop, and a key or text while another app has the focus, isn't sent, and the result says so and how to ask for all of the PC. An action with no mouse and keys taken is refused, saying how to take them, and one after they were taken back says why.
+- **How long.** Until the turn that took them ends (`device.release`), the agent gives them back, the person presses Stop, the tool goes off, or 10 minutes pass with nothing done.
+- **The person's own presses.** A click or a key of the person's, where the system tells it from loom's (Windows, a Mac), pauses the agent: its actions wait up to 60 s for Resume, then are answered that the person is using the PC. On X11 and Wayland nothing pauses it; Stop does.
+- **Stop.** On the ring on the PC, or the `control.stop` command (`device`) from any of the person's devices, which the instance passes on as `device.release`. Agents never run it.
+- **Every device sees it**: the PC's `device` frame has `control`, `{agent, app, paused}` or null, and the instance tells every session of the person's as [`control.state`](#controlstate). The activity log has who took them, in what, and each action, as kind `device`.
+- **What the PC's core asks its app** ([core/README.md](../core/README.md)): `control.windows`, the main screen and its windows; `control.where`, what's under the action's points and what has the focus, which the core checks; and `control.act`, the events at the screen's own pixels and a picture after. And `core.control`, what the ring shows. The app reaches the system and draws; the core decides.
 
 ### Installing loom on a host
 
