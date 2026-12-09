@@ -8,6 +8,16 @@ use crate::tokens::layout;
 
 /// How long the sidebar takes to open or close, in seconds.
 pub const SLIDE: f32 = 0.2;
+/// How narrow or wide the whole sidebar may be dragged.
+pub const BAR_LEAST: f32 = 200.0;
+pub const BAR_MOST: f32 = 420.0;
+
+/// How wide the whole sidebar is in a window `window` wide with `beside` open beside
+/// the chat, given the width the person last dragged it to.
+pub fn sidebar_width(window: f32, beside: f32, dragged: Option<f32>) -> f32 {
+    let most = (window - CHAT_LEAST - beside).clamp(BAR_LEAST, BAR_MOST);
+    dragged.unwrap_or(layout::SIDEBAR).clamp(BAR_LEAST, most)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sidebar {
@@ -88,19 +98,19 @@ impl Sidebar {
         false
     }
 
-    /// How wide it is: the whole sidebar's width, or the rail's.
-    pub fn width(&self, window: f32, beside: f32) -> f32 {
+    /// How wide it is: the whole sidebar's width (given any dragged width), or the rail's.
+    pub fn width(&self, window: f32, beside: f32, dragged: Option<f32>) -> f32 {
         if self.railed(window, beside) {
             layout::RAIL
         } else {
-            layout::SIDEBAR
+            sidebar_width(window, beside, dragged)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{narrow, Sidebar};
+    use super::{narrow, sidebar_width, Sidebar, BAR_LEAST, BAR_MOST};
     use crate::app::CHAT_LEAST;
     use crate::tokens::layout;
 
@@ -118,7 +128,7 @@ mod tests {
         s.toggle(WIDE, 0.0);
         assert!(!s.railed(WIDE, 0.0));
         assert_eq!(Sidebar::from_kept(s.kept()), s);
-        assert_eq!(s.width(WIDE, 0.0), layout::SIDEBAR);
+        assert_eq!(s.width(WIDE, 0.0, None), layout::SIDEBAR);
     }
 
     #[test]
@@ -130,7 +140,7 @@ mod tests {
         assert!(narrow(least + 100.0, 320.0));
         let s = Sidebar::default();
         assert!(s.railed(NARROW, 0.0));
-        assert_eq!(s.width(NARROW, 0.0), layout::RAIL);
+        assert_eq!(s.width(NARROW, 0.0, None), layout::RAIL);
         // And it comes back once there's room again.
         assert!(!s.railed(WIDE, 0.0));
     }
@@ -160,5 +170,25 @@ mod tests {
         assert!(!s.railed(WIDE, 0.0));
         s.open(WIDE, 0.0);
         assert!(!s.railed(WIDE, 0.0));
+    }
+
+    #[test]
+    fn a_dragged_sidebar_width_stays_within_bounds_and_leaves_room_for_the_chat() {
+        assert_eq!(sidebar_width(WIDE, 0.0, None), layout::SIDEBAR);
+        assert_eq!(sidebar_width(WIDE, 0.0, Some(320.0)), 320.0);
+        assert_eq!(sidebar_width(WIDE, 0.0, Some(100.0)), BAR_LEAST);
+        assert_eq!(sidebar_width(WIDE, 0.0, Some(900.0)), BAR_MOST);
+        // A narrower window or an open right panel caps how wide the sidebar can grow.
+        let room = 720.0;
+        assert_eq!(sidebar_width(room, 0.0, Some(400.0)), room - CHAT_LEAST);
+        assert_eq!(
+            sidebar_width(1000.0, 320.0, Some(400.0)),
+            1000.0 - CHAT_LEAST - 320.0
+        );
+        // Collapsed to a rail, the rail width still wins.
+        let mut s = Sidebar::default();
+        assert_eq!(s.width(WIDE, 0.0, Some(320.0)), 320.0);
+        s.toggle(WIDE, 0.0);
+        assert_eq!(s.width(WIDE, 0.0, Some(320.0)), layout::RAIL);
     }
 }
