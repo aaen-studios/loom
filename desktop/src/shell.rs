@@ -1930,6 +1930,25 @@ pub fn hwnd(window: &gpui_kit::Window) -> isize {
     }
 }
 
+/// Keeps a window of loom's out of pictures of the screen: the ring round what an
+/// agent uses on this PC (pc_ring.rs), which the agent's own pictures would show.
+pub fn keep_out_of_pictures(window: &gpui_kit::Window) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+        };
+        let h = hwnd(window);
+        if h != 0 {
+            unsafe {
+                SetWindowDisplayAffinity(h as *mut core::ffi::c_void, WDA_EXCLUDEFROMCAPTURE)
+            };
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// An image the clipboard gave in another kind, such as a bitmap, as a PNG.
 pub fn to_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory(bytes).ok()?;

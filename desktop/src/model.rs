@@ -28,6 +28,7 @@ pub mod logins;
 pub mod member_backup;
 pub mod model_fallback;
 mod older;
+pub mod pc_control;
 pub mod pools;
 mod popover;
 pub mod popup;
@@ -847,7 +848,7 @@ fn hosts_of(v: Option<&Value>) -> Vec<Host> {
 }
 
 /// The tools a device offers agents, as the core names them.
-pub const DEVICE_TOOLS: [&str; 7] = [
+pub const DEVICE_TOOLS: [&str; 8] = [
     "run_command",
     "read_file",
     "list_files",
@@ -855,6 +856,7 @@ pub const DEVICE_TOOLS: [&str; 7] = [
     "screenshot",
     "read_clipboard",
     "write_clipboard",
+    "control",
 ];
 
 /// An agent program on the instance. Its settings' values stay there: only their names
@@ -8238,6 +8240,8 @@ pub struct Model {
     programs_stale: bool,
     /// What this device offers agents, each tool with `off`, `ask` or `allow`.
     pub device_tools: Vec<(String, String)>,
+    /// The mouse and keys on the person's PCs, and the ring on this one (LOO-858).
+    pub pc: pc_control::PcControl,
     /// The person's hosts this device reaches with ssh, as the core keeps them, and
     /// the ones it found in the ssh config and on the tailnet that aren't added yet.
     pub hosts: Vec<Host>,
@@ -9683,8 +9687,10 @@ impl Model {
             }
             "core.device" => {
                 if let Some(tools) = f.get("tools").and_then(Value::as_object) {
+                    // The mouse and keys only where the core offers them: where this app drives them.
                     self.device_tools = DEVICE_TOOLS
                         .iter()
+                        .filter(|t| **t != "control" || tools.contains_key(**t))
                         .map(|t| {
                             let mode = tools.get(*t).and_then(Value::as_str).unwrap_or("off");
                             (t.to_string(), mode.to_string())
@@ -9745,6 +9751,8 @@ impl Model {
             // An update of a live view started: its line says so (`live_views`).
             "live" => return self.live_frame(f),
             "browser.state" => self.browser_state(f),
+            "control.state" => self.pc.state(f),
+            "core.control" => self.pc.ring(f),
             "computer.state" => self.computer_state(f),
             "computer.setup" => self.computers_set_up(f),
             "computer.frame" => {
