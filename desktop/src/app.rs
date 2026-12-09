@@ -1120,6 +1120,10 @@ pub struct Loom {
     side_w: Option<f32>,
     /// While the panel's edge is dragged: where the pointer and the width started.
     side_drag: Option<(f32, f32)>,
+    /// The left sidebar's width, as the person dragged it, kept in the data folder.
+    bar_w: Option<f32>,
+    /// While the left sidebar's edge is dragged: where the pointer and the width started.
+    bar_drag: Option<(f32, f32)>,
     /// The sidebar, whole or a rail (rail.rs).
     bar: crate::rail::Sidebar,
     /// Whether Ctrl+F showed the search box while the prefs hide it, until it's cleared.
@@ -2384,6 +2388,10 @@ ACTA_KEY=secret:ACTA_KEY",
                 .ok()
                 .and_then(|w| w.trim().parse().ok()),
             side_drag: None,
+            bar_w: std::fs::read_to_string(std::path::Path::new(&data_dir()).join("sidebar-width"))
+                .ok()
+                .and_then(|w| w.trim().parse().ok()),
+            bar_drag: None,
             bar: crate::rail::Sidebar::load(&data_dir()),
             search_peek: false,
             browser_keys: cx.focus_handle(),
@@ -2652,19 +2660,25 @@ ACTA_KEY=secret:ACTA_KEY",
         self.bar.railed(window, self.beside())
     }
 
+    /// How wide the whole sidebar is in a window `window` wide.
+    fn whole_bar_width(&self, window: f32) -> f32 {
+        crate::rail::sidebar_width(window, self.beside(), self.bar_w)
+    }
+
     /// How wide the sidebar is, once it's done moving, in a window `window` wide.
     fn bar_width(&self, window: f32) -> f32 {
-        self.bar.width(window, self.beside())
+        self.bar.width(window, self.beside(), self.bar_w)
     }
 
     /// How wide the sidebar is drawn now, easing between whole and the rail.
-    fn sidebar_now(&self, railed: bool) -> f32 {
+    fn sidebar_now(&self, railed: bool, window: f32) -> f32 {
+        let whole = self.whole_bar_width(window);
         let k = motion::level(
             &SharedString::from("sidebar-rail"),
             railed,
             crate::rail::SLIDE,
         );
-        layout::SIDEBAR + (layout::RAIL - layout::SIDEBAR) * k
+        whole + (layout::RAIL - whole) * k
     }
 
     /// The person's collapse or open, from the sidebar's control or Ctrl+B.
@@ -6867,6 +6881,98 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
+    /// A handle over the left sidebar's right edge, which drags to make the sidebar wider
+    /// or narrower. Double-clicking resets it to the default width.
+    fn bar_edge(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let dragging = self.bar_drag.is_some();
+        div()
+            .id("bar-edge")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-3.0))
+            .w(px(7.0))
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .occlude()
+            .group("bar-edge")
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h_full()
+                    .when(dragging, |d| d.bg(p.line_strong))
+                    .group_hover("bar-edge", |s| s.bg(p.line_strong)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if e.click_count >= 2 {
+                        this.bar_drag = None;
+                        this.bar_w = None;
+                        let _ = std::fs::remove_file(
+                            std::path::Path::new(&data_dir()).join("sidebar-width"),
+                        );
+                    } else {
+                        this.bar_drag = Some((e.position.x.as_f32(), width));
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// While the left sidebar's edge is dragged, follows the pointer anywhere in the
+    /// window, and keeps the width where it's let go. It draws nothing.
+    fn bar_dragger(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let up = this.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        let Some((from, start)) = this.bar_drag else {
+                            return;
+                        };
+                        if !e.dragging() {
+                            this.bar_drag_end(cx);
+                            return;
+                        }
+                        let w = window.viewport_size().width.as_f32();
+                        let to = start + e.position.x.as_f32() - from;
+                        this.bar_w = Some(crate::rail::sidebar_width(w, this.beside(), Some(to)));
+                        cx.notify();
+                    });
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = up.update(cx, |this, cx| this.bar_drag_end(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn bar_drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.bar_drag.take().is_none() {
+            return;
+        }
+        if let Some(w) = self.bar_w {
+            let _ = std::fs::write(
+                std::path::Path::new(&data_dir()).join("sidebar-width"),
+                format!("{}", w.round()),
+            );
+        }
+        cx.notify();
+    }
+
     /// A click or a scroll on the page as drawn, in the page's own pixels.
     fn page_point(&self, at: Point<Pixels>) -> Option<(f32, f32)> {
         let b = self.page_bounds.get()?;
@@ -8824,7 +8930,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// its name under it. It's what the agent's row would be: the thread moves as the agent
     /// works, a dot shows a reply not seen yet, and what it's on shows under the pointer. A
     /// click opens its chat, a right-click its menu, and it drags into a new place.
-    fn pinned_tile(&self, a: &model::Agent, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn pinned_tile(&self, a: &model::Agent, tile: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let selected = self.model.selected.as_deref() == Some(a.id.as_str())
             && self.screen == Screen::Chat
@@ -8836,7 +8942,7 @@ ACTA_KEY=secret:ACTA_KEY",
         div()
             .id(SharedString::from(format!("tile-{}", a.id)))
             .relative()
-            .size(px(TILE))
+            .size(px(tile))
             .flex_none()
             .flex()
             .flex_col()
@@ -9336,8 +9442,9 @@ ACTA_KEY=secret:ACTA_KEY",
     /// the pinned agents as tiles, who's waiting on the person under a small head, a thin
     /// line, then one list of agents and group chats in the person's order with each
     /// folder under its name, + New, and the hidden ones last, shut until opened.
-    fn agent_list(&mut self, cx: &mut Context<Self>) -> Div {
+    fn agent_list(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let sections = self.model.side_sections();
+        let tile = tile_size(width);
         let mut tiles = Vec::new();
         let mut top = div().flex().flex_col().gap(px(2.0)).px(px(space::S));
         let mut waiting = false;
@@ -9351,7 +9458,7 @@ ACTA_KEY=secret:ACTA_KEY",
             match &sec.part {
                 model::SidePart::Pinned => {
                     for a in &agents {
-                        let tile = self.pinned_tile(a, cx);
+                        let tile = self.pinned_tile(a, tile, cx);
                         tiles.push(self.tile_drop(tile, &a.id, cx));
                     }
                 }
@@ -9436,19 +9543,19 @@ ACTA_KEY=secret:ACTA_KEY",
     /// The whole sidebar: the knot and the wordmark, the collapse, search when it's
     /// shown, the agents and group chats as the core groups them (`agent_list`), and at
     /// the foot the server, the update icon and the gear.
-    fn whole_sidebar(&mut self, cx: &mut Context<Self>) -> Div {
+    fn whole_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let searching = !self.model.query.trim().is_empty();
         let list = if searching {
             div()
         } else {
-            self.agent_list(cx)
+            self.agent_list(width, cx)
         };
         let server_open = self.popup.is_some_and(is_server);
         let settings_open = self.popup.is_some() && !server_open;
         let search_shown = self.prefs.search || self.search_peek || searching;
         div()
-            .w(px(layout::SIDEBAR))
+            .w(px(width))
             .h_full()
             .relative()
             .flex_none()
@@ -9556,9 +9663,16 @@ ACTA_KEY=secret:ACTA_KEY",
     /// The sidebar, whole or as a rail, its width easing between the two. What's in it is
     /// laid out at its own width and the sidebar reveals it, so nothing reflows while it
     /// moves.
-    fn sidebar(&mut self, railed: bool, listening: bool, cx: &mut Context<Self>) -> Div {
+    fn sidebar(
+        &mut self,
+        railed: bool,
+        window_w: f32,
+        listening: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = self.p;
-        let width = self.sidebar_now(railed);
+        let whole_w = self.whole_bar_width(window_w);
+        let width = self.sidebar_now(railed, window_w);
         // What's in it is a view of its own, drawn again only when what it shows changes
         // (`SidebarKey`), its threads move or a hover in it fades: a frame that only
         // changes the chat, such as a reply streaming, uses it as it was.
@@ -9568,12 +9682,16 @@ ACTA_KEY=secret:ACTA_KEY",
             self.side_drop = None;
             self.side_folder_to = None;
         }
-        let key = self.sidebar_key(railed);
+        let key = self.sidebar_key(railed, whole_w);
         let view = match &self.side_view {
             Some(v) => v.clone(),
             None => {
                 let this = cx.entity().downgrade();
-                let v = cx.new(|_| SidebarView { this, railed });
+                let v = cx.new(|_| SidebarView {
+                    this,
+                    railed,
+                    width: whole_w,
+                });
                 self.side_view = Some(v.clone());
                 v
             }
@@ -9581,6 +9699,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if self.side_key.as_ref() != Some(&key) {
             view.update(cx, |v, cx| {
                 v.railed = railed;
+                v.width = whole_w;
                 cx.notify();
             });
             self.side_key = Some(key);
@@ -9622,11 +9741,12 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// What the sidebar shows, for drawing it again only when that changes.
-    fn sidebar_key(&self, railed: bool) -> SidebarKey {
+    fn sidebar_key(&self, railed: bool, width: f32) -> SidebarKey {
         let model = &self.model;
         let behind = self.behind();
         SidebarKey {
             railed,
+            width: width.round() as i32,
             lights: self.lights,
             p: self.p,
             agents: model
@@ -10857,7 +10977,7 @@ ACTA_KEY=secret:ACTA_KEY",
     /// column beside the sidebar as it's drawn now, less the window's buttons, or on a
     /// Mac beside the rail, its traffic lights and the control after them.
     fn header_room(&self, w: f32, railed: bool, window: &Window) -> f32 {
-        let column = w - self.sidebar_now(railed);
+        let column = w - self.sidebar_now(railed, w);
         let buttons = if cfg!(target_os = "macos") {
             0.0
         } else {
@@ -34408,6 +34528,7 @@ impl Render for Loom {
         let app_big = self.app_big(window, cx);
         let viewer = self.viewer(window, cx);
         let toast = self.toast(window, cx);
+        let whole_w = self.whole_bar_width(ww);
         let out = root
             .flex()
             .child(self.wheel_catcher(cx))
@@ -34415,7 +34536,10 @@ impl Render for Loom {
             .when(self.side_drag.is_some(), |d| {
                 d.child(self.side_dragger(cx)).cursor_col_resize()
             })
-            .child(self.sidebar(railed, window.is_a11y_active(), cx))
+            .when(self.bar_drag.is_some(), |d| {
+                d.child(self.bar_dragger(cx)).cursor_col_resize()
+            })
+            .child(self.sidebar(railed, ww, window.is_a11y_active(), cx))
             .child(
                 div()
                     .flex_1()
@@ -34426,6 +34550,7 @@ impl Render for Loom {
                     .relative()
                     .child(self.title_bar(window, header, p.line))
                     .child(main)
+                    .when(!railed, |d| d.child(self.bar_edge(whole_w, cx)))
                     .when_some(menu, |d, m| d.child(m))
                     .when_some(beside, |d, c| d.child(c))
                     .when_some(unroll, |d, u| d.child(u)),
@@ -35169,6 +35294,11 @@ const TIP_WAIT: f32 = 1.2;
 const RAIL_ROW: f32 = 40.0;
 /// A pinned agent's tile: three across the sidebar, inside its sides, a little apart.
 const TILE: f32 = ((layout::SIDEBAR - 2.0 * space::S - 2.0 * space::XS) / 3.0) as i32 as f32;
+fn tile_size(sidebar_w: f32) -> f32 {
+    ((sidebar_w - 2.0 * space::S - 2.0 * space::XS) / 3.0)
+        .floor()
+        .max(48.0)
+}
 /// The box a tile draws the agent's thread in.
 const TILE_THREAD: (f32, f32) = (52.0, 36.0);
 
@@ -35772,6 +35902,7 @@ type SidebarHit = (String, String, Vec<std::ops::Range<usize>>, bool, i64);
 #[derive(PartialEq)]
 struct SidebarKey {
     railed: bool,
+    width: i32,
     lights: bool,
     p: Palette,
     agents: Vec<SidebarAgent>,
@@ -35835,12 +35966,14 @@ struct SidebarServer {
 struct SidebarView {
     this: WeakEntity<Loom>,
     railed: bool,
+    width: f32,
 }
 
 impl Render for SidebarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count("sidebar");
         let railed = self.railed;
+        let width = self.width;
         let id = cx.entity_id();
         self.this
             .update(cx, |loom, cx| {
@@ -35848,7 +35981,7 @@ impl Render for SidebarView {
                     if railed {
                         loom.rail(cx)
                     } else {
-                        loom.whole_sidebar(cx)
+                        loom.whole_sidebar(width, cx)
                     }
                 })
             })
