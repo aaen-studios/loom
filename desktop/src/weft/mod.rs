@@ -6,6 +6,8 @@
 pub mod audio;
 pub mod dates;
 pub mod draw;
+#[cfg(test)]
+mod held_tests;
 pub mod input;
 pub mod logic;
 pub mod map;

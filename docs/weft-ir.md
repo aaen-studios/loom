@@ -102,7 +102,7 @@ A table the person changes ([Tables the person changes](weft-spec.md#tables-the-
 - `{"sheet": "add"}`: the app opens the view's `sheet` named `add`, sending nothing ([Menus and sheets](#menus-and-sheets));
 - with `confirm` (words), the app asks first, in place: the row the node is in (or the node, in a column) becomes the words, then Cancel and a button named as the node is, which sends the press.
 
-A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in.
+A `box` with `form` (`{"action": "reply"}` or `{"handler": "h1"}`) holds fields: each `input`, `select` and `toggle` in it with a `name`. A `form` that replies sends its fields as lines, `Name: value`, in the order they're in. What the person puts in its fields stays in them until it's sent, also while the view isn't on screen ([chat.md, "What isn't sent yet"](chat.md#what-isnt-sent-yet)).
 
 A field's `on` is a handler: the app sends `view.event` with its new value as it changes (text at most every 50 ms).
 

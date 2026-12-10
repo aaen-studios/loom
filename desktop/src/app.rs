@@ -3422,6 +3422,7 @@ ACTA_KEY=secret:ACTA_KEY",
         std::mem::swap(&mut self.events, &mut a.events);
         std::mem::swap(&mut self.model, &mut a.model);
         std::mem::swap(&mut self.here, &mut a.dir);
+        crate::weft::draw::here(&self.here);
         // The one away isn't looked at, so it reads nothing, and the one here is.
         a.model.set_looked_at(false);
         self.model.set_looked_at(true);

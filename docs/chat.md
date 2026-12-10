@@ -50,6 +50,7 @@
 - **On the iPhone it outlasts the app** (GitHub #676): the words, their pieces and the reply are kept in the loom's folder, so they're back after the app is closed or the phone restarts. Files go with their chat while the app runs, not after it closes. Signing out forgets them.
 - **The iPhone's list shows it.** A chat with a draft says so under its name: a pencil and the draft's first words, in place of its newest message, below what it waits on, what it's doing or "Couldn't finish".
 - **The desktop app** keeps them while it runs.
+- **A view's form too** (GitHub #725): what's typed, picked and put in a form's fields in a view, and not sent, stays in it when the chat is left or scrolled far from it, until it's sent. Both apps keep it while they run, for the 32 views changed last, each on the loom it was filled in on.
 
 ## Cards in messages
 

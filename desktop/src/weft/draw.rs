@@ -311,6 +311,63 @@ thread_local! {
     /// Each view's state on the screen, by its key, so files given to it reach it at
     /// once.
     static UIS: RefCell<HashMap<String, WeakEntity<Ui>>> = RefCell::new(HashMap::new());
+    /// The state of each view the person typed, picked or put files in and hasn't sent,
+    /// by `Ui::own`, oldest first, `HELD_MOST` at most. It's kept while the app runs, as
+    /// the composer's drafts are, so leaving the chat or scrolling far from the view
+    /// doesn't empty it (GH #725).
+    static HELD: RefCell<Vec<(String, Entity<Ui>)>> = const { RefCell::new(Vec::new()) };
+    /// The server on screen's folder, which a view's `Ui::own` starts with, since two
+    /// servers' messages can have the same ids.
+    static HERE: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The most views whose unsent input `HELD` keeps.
+const HELD_MOST: usize = 32;
+
+/// The server whose folder is `dir` is on screen now: its views are drawn with the
+/// state held for them.
+pub fn here(dir: &str) {
+    HERE.with(|h| *h.borrow_mut() = dir.to_string());
+}
+
+/// The state held for the view `own`, which the person left with something unsent.
+fn held(own: &str) -> Option<Entity<Ui>> {
+    HELD.with(|h| {
+        h.borrow()
+            .iter()
+            .find(|(k, _)| k == own)
+            .map(|(_, ui)| ui.clone())
+    })
+}
+
+/// Holds on to `ui`, newest last, since the person put something in it that isn't
+/// sent; the oldest held goes past `HELD_MOST`.
+fn hold(ui: &Entity<Ui>, cx: &App) {
+    let own = ui.read(cx).own.clone();
+    if own.is_empty() {
+        return;
+    }
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|(k, _)| *k != own);
+        h.push((own, ui.clone()));
+        let over = h.len().saturating_sub(HELD_MOST);
+        h.drain(..over);
+    });
+}
+
+/// Lets go of `ui` once its form is sent: it's kept only while it's drawn.
+fn let_go(ui: &Entity<Ui>, cx: &App) {
+    let own = ui.read(cx).own.clone();
+    HELD.with(|h| h.borrow_mut().retain(|(k, _)| *k != own));
+}
+
+/// A view's state as GPUI keeps it while the view is drawn: its `Ui`, the one held
+/// from before when the person left it with something unsent, and the view drawn
+/// again as it changes.
+struct Slot {
+    ui: Entity<Ui>,
+    _watch: Subscription,
 }
 
 /// A press anywhere, before a view hears it: no view takes the next paste until one
@@ -336,6 +393,7 @@ pub fn give(key: &str, node: &str, files: Vec<Value>, local: Vec<(String, String
             u.local.extend(local);
             cx.notify();
         });
+        hold(&ui, cx);
         return;
     }
     GIVEN.with(|g| {
@@ -518,6 +576,8 @@ pub struct Ui {
     panning: Option<(String, Point<Pixels>)>,
     /// What's being dragged in it, and what's kept while it is (docs/weft-ir.md, "Dragging").
     drags: drag::State,
+    /// What `HELD` knows it by: the server, the view's key and its id.
+    own: String,
 }
 
 /// What a node's change eases (docs/weft-ir.md, "Style"): its colours as they show,
@@ -974,11 +1034,19 @@ struct Draw {
 
 impl RenderOnce for WeftView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ui = window.use_keyed_state(
-            ElementId::Name(format!("weft-{}-{}", self.key, self.view.id).into()),
-            cx,
-            |_, _| Ui::default(),
-        );
+        let own = HERE.with(|h| format!("weft-{}-{}-{}", h.borrow(), self.key, self.view.id));
+        let slot = window.use_keyed_state(ElementId::Name(own.clone().into()), cx, |_, cx| {
+            let ui = held(&own).unwrap_or_else(|| {
+                cx.new(|_| {
+                    let mut u = Ui::default();
+                    u.own = own.clone();
+                    u
+                })
+            });
+            let _watch = cx.observe(&ui, |_, _, cx| cx.notify());
+            Slot { ui, _watch }
+        });
+        let ui = slot.read(cx).ui.clone();
         // A view whose logic stopped keeps its last tree, and its handlers do nothing.
         let on_act: OnAct = if self.view.stopped.is_some() {
             let inner = self.on_act.clone();
@@ -1011,6 +1079,7 @@ impl RenderOnce for WeftView {
                 .collect()
         });
         // A new refusal's fields, until each changes.
+        let fresh_files = !given.is_empty();
         let refused = self.invalid.clone();
         let errors = ui.update(cx, |u, _| {
             u.act = Some(act);
@@ -1024,6 +1093,9 @@ impl RenderOnce for WeftView {
             }
             u.errors.clone()
         });
+        if fresh_files {
+            hold(&ui, cx);
+        }
         let width = match self.view.width {
             Width::Px(n) => n.min(self.room),
             _ => self.room,
@@ -2477,6 +2549,7 @@ impl Draw {
                 cx.notify();
             }
         });
+        hold(ui, cx);
     }
 
     #[inline(never)]
@@ -6230,6 +6303,7 @@ impl Draw {
             u.values.insert(id, v);
             cx.notify();
         });
+        hold(ui, cx);
     }
 
     /// What picking option `i` of select `n` does: it shows, its list closes, and its
@@ -7356,6 +7430,7 @@ impl Draw {
                         Press::Submit | Press::Sheet(_) => return,
                     };
                     on_act(act, cx);
+                    let_go(&ui, cx);
                     // A form sent from a sheet opened by its name closes it.
                     sheet::shut_named(&ui, cx);
                 }
