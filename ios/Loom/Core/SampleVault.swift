@@ -107,6 +107,17 @@ extension SampleCore {
         case "secret.use_off":
             change(name) { s in s["uses"] = .array((s["uses"] ?? .null).array.filter { $0["agent"] != a["use"]["agent"] || $0["how"] != a["use"]["how"] || $0["place"] != a["use"]["place"] }) }
             ok(["name": JSON(name)])
+        case "secret.give":
+            let agent = a["agent"].text
+            change(name) { s in
+                let kept = (s["uses"] ?? .null).array.filter { $0["agent"].text != agent || $0["how"].text != "any" }
+                s["uses"] = .array(kept + [["agent": JSON(agent), "how": "any", "place": "", "as": "", "agent_name": "", "words": "anywhere, without asking"]])
+            }
+            ok(["name": JSON(name)])
+        case "secret.take":
+            let agent = a["agent"].text
+            change(name) { s in s["uses"] = .array((s["uses"] ?? .null).array.filter { $0["agent"].text != agent }) }
+            ok(["name": JSON(name)])
         case "secret.delete":
             vault.secrets.removeAll { $0["name"].text == name }
             vault.values[name] = nil
@@ -188,5 +199,26 @@ extension SampleCore {
         messages[c]![i] = .object(m)
         tell(["t": "result", "id": f["id"], "ok": true, "value": ["name": JSON(name)]])
         event("message.updated", ["conversation": JSON(c), "message": .object(m)])
+    }
+}
+
+extension SampleVault {
+    /// The secrets `agent` may use without asking, each with where, and the others, as
+    /// `agent.summary` gives them (server/vault.calx, `knows_line`).
+    func knows(_ agent: String) -> (secrets: [JSON], others: [JSON]) {
+        var mine: [JSON] = []
+        var others: [JSON] = []
+        for s in secrets {
+            let uses = s["uses"].array.filter { $0["agent"].text.isEmpty || $0["agent"].text == agent }
+            guard !uses.isEmpty else {
+                others.append(["name": s["name"], "kind": s["kind"]])
+                continue
+            }
+            let anywhere = uses.contains { $0["how"].text == "any" }
+            let places = uses.map { u in u["agent"].text.isEmpty ? "\(u["words"].text), as every agent may" : u["words"].text }.joined(separator: " · ")
+            let line = anywhere ? "Anywhere" : places.prefix(1).uppercased() + places.dropFirst()
+            mine.append(["name": s["name"], "kind": s["kind"], "line": JSON(line), "own": JSON(uses.contains { $0["agent"].text == agent })])
+        }
+        return (mine, others)
     }
 }

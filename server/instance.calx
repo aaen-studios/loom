@@ -7537,6 +7537,25 @@ impl Instance {
         try i.store.put_secret_info(user, name, row.kind, row.username, row.note, sites, vault.with_use(row.uses, u))
     }
 
+    // `user`'s secrets as `agent`'s settings show them in Knows (LOO-702): each it
+    // may use without asking somewhere, with `name`, `kind`, `line` (Anywhere, or
+    // where) and `own` (whether a use of its own lets it, which Take off takes);
+    // and the rest, each `name` and `kind`, for Add. A secluded agent has none.
+    fn knows_secrets(i: Instance, user: String, agent: String) -> (List<Json>, List<Json>) ! Error {
+        var secrets = List<Json>()
+        var others = List<Json>()
+        if i.is_private(user.copy(), agent.copy()) { return (secrets, others) }
+        for s in try i.store.secret_rows(user) {
+            let o = Obj.new().s("name", s.name.copy()).s("kind", s.kind.copy())
+            if not vault.available_to(s.uses.copy(), agent.copy()) {
+                others.push(o.done())
+                continue
+            }
+            secrets.push(o.s("line", vault.knows_line(s.uses.copy(), agent.copy())).b("own", vault.has_own(s.uses.copy(), agent.copy())).done())
+        }
+        return (secrets, others)
+    }
+
     // Whether `agent` of `user` doesn't ask: its permission mode, its own or the
     // person's default, is `allow` ("Doesn't ask").
     fn doesnt_ask(i: Instance, user: String, agent: String) -> bool ! Error {
@@ -8631,7 +8650,7 @@ impl Instance {
             if try i.secret(user.copy(), s.copy()) == none { return ("{s} has no value yet: your person adds it in Settings › Secrets.", String()) }
             if not vault.available_to(row.uses.copy(), agent_id.copy()) {
                 not_yet.push(s)
-            } else if not free {
+            } else if not free and not vault.anywhere(row.uses.copy(), agent_id.copy()) {
                 var places = List<String>()
                 for u in row.uses {
                     let who = str_at(u.copy(), "agent") ?? String()
@@ -9132,6 +9151,21 @@ impl Instance {
             try i.store.put_secret_info(user.copy(), secret_name.copy(), row.kind, row.username, row.note, sites.copy(), uses.copy())
             var listed = List<Json>()
             for s in sites { listed.push(Json.Str(s.copy())) }
+            return Answer.Value(Obj.new().s("name", secret_name).j("sites", Json.Array(listed)).j("uses", Json.Array(uses)).done())
+        }
+        if name == "secret.give" or name == "secret.take" {
+            // From an agent's settings' Knows (LOO-702): the secret given to the
+            // agent anywhere, without asking, whatever its permission mode; or
+            // taken off it, every use of its own with it, so its next use asks.
+            let secret_name = str_at(args.copy(), "name") ?? String()
+            let agent = str_at(args, "agent") ?? String()
+            let row = try i.store.secret_row(user.copy(), secret_name.copy()) else return Answer.Refused(String("not_found"), "There's no secret {secret_name}.")
+            if try i.store.agent(user.copy(), agent.copy()) == none { return Answer.Refused(String("not_found"), "There's no agent {agent}.") }
+            if name == "secret.give" and i.is_private(user.copy(), agent.copy()) { return Answer.Refused(String("bad_request"), String("A secluded agent can't use your secrets: make it normal first.")) }
+            let uses = if name == "secret.give" { vault.with_use(row.uses, vault.anywhere_use(agent)) } else { vault.without_agent(row.uses, agent) }
+            try i.store.put_secret_info(user.copy(), secret_name.copy(), row.kind, row.username, row.note, row.sites.copy(), uses.copy())
+            var listed = List<Json>()
+            for s in row.sites { listed.push(Json.Str(s.copy())) }
             return Answer.Value(Obj.new().s("name", secret_name).j("sites", Json.Array(listed)).j("uses", Json.Array(uses)).done())
         }
         if name == "secret.answer" { return try i.answer_secret_new(user, device, args) }
@@ -39684,8 +39718,9 @@ impl Instance {
             let month = period_start(String("month"), moment)
             let fell = try i.store.agent_fallbacks(user.copy(), id.copy(), month)
             let models = fallbacks.models_named(try i.store.agent_models(user.copy(), id.copy(), month), at(agent, "options"), fell)
-            let (files_in, bytes_in) = i.folder_size(user, id)
-            return Answer.Value(merge(counts, Obj.new().i("files", files_in).i("bytes", bytes_in).j("models_month", models).done()))
+            let (files_in, bytes_in) = i.folder_size(user.copy(), id.copy())
+            let (secrets, others) = try i.knows_secrets(user, id)
+            return Answer.Value(merge(counts, Obj.new().i("files", files_in).i("bytes", bytes_in).j("models_month", models).j("secrets", Json.Array(secrets)).j("others", Json.Array(others)).done()))
         }
         if name == "agent.revisions" {
             let id = str_at(args, "agent") ?? String()

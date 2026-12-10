@@ -412,3 +412,49 @@ extension Model {
         return false
     }
 }
+
+/// The person's secrets as an agent's ⋯ › Secrets shows them (LOO-702), from
+/// `agent.summary`: those it may use without asking, each with where (`line`) and whether
+/// a use of its own lets it, which Take off takes; and the others, for Add.
+struct AgentSecrets: Equatable, Sendable {
+    var agent: String
+    var secrets: [Item]
+    var others: [Item]
+
+    struct Item: Equatable, Sendable, Identifiable {
+        var id: String { name }
+        var name: String
+        var kind: String
+        var line: String
+        var own: Bool
+    }
+
+    static func of(agent: String, _ v: JSON) -> AgentSecrets {
+        func items(_ j: JSON) -> [Item] {
+            j.array.map { Item(name: $0["name"].text, kind: $0["kind"].text, line: $0["line"].text, own: $0["own"].bool ?? false) }
+        }
+        return AgentSecrets(agent: agent, secrets: items(v["secrets"]), others: items(v["others"]))
+    }
+}
+
+extension Model {
+    /// Gives `agent` the person's secret `name` to use anywhere without asking, or with
+    /// `give` false takes every place of its own off (LOO-702). Its list is asked for
+    /// again once the instance answers.
+    func giveSecret(_ name: String, to agent: String, give: Bool) -> JSON {
+        ["t": "cmd", "id": JSON(id("app.secret_give:\(agent)")), "name": JSON(give ? "secret.give" : "secret.take"),
+         "args": ["name": JSON(name), "agent": JSON(agent)]]
+    }
+
+    /// `secret.give`'s or `secret.take`'s answer: the agent's list, asked for again. Whether
+    /// it was one.
+    func secretGiven(_ f: JSON) -> Bool {
+        let id = f["id"].text
+        guard id.hasPrefix("app.secret_give:") else { return false }
+        if !f["error"].isNull { notice = f["error"]["message"].string ?? f["error"]["code"].text }
+        var agent = String(id.dropFirst("app.secret_give:".count))
+        if let cut = agent.lastIndex(of: "_") { agent = String(agent[..<cut]) }
+        pending.append(askAgentUsage(agent))
+        return true
+    }
+}

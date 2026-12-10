@@ -32,6 +32,27 @@ import Testing
         #expect(secretsOfPill(m.secrets, 4).map(\.name) == ["Recovery"])
     }
 
+    @Test func anAgentsSecretsComeWithItsSummaryAndAddGivesAnother() {
+        let m = caughtUp()
+        let ask = m.askAgentUsage("a_1")
+        m.take(["t": "result", "id": ask["id"], "ok": true, "value": [
+            "tokens_today": 0, "tokens_month": 0, "models_month": [],
+            "secrets": [["name": "FIKEN_TOKEN", "kind": "key", "line": "Anywhere", "own": true]],
+            "others": [["name": "GitHub", "kind": "password"]],
+        ]])
+        #expect(m.agentSecrets?.agent == "a_1")
+        #expect(m.agentSecrets?.secrets.map(\.line) == ["Anywhere"])
+        #expect(m.agentSecrets?.secrets.first?.own == true)
+        #expect(m.agentSecrets?.others.map(\.name) == ["GitHub"])
+        let give = m.giveSecret("GitHub", to: "a_1", give: true)
+        #expect(give["name"] == "secret.give" && give["args"]["agent"] == "a_1" && give["args"]["name"] == "GitHub")
+        #expect(m.giveSecret("FIKEN_TOKEN", to: "a_1", give: false)["name"] == "secret.take")
+        // Answered, its list is asked for again.
+        _ = m.fetches()
+        m.take(["t": "result", "id": give["id"], "ok": true, "value": [:]])
+        #expect(m.fetches().contains { $0["name"] == "agent.summary" && $0["args"]["agent"] == "a_1" })
+    }
+
     @Test func aValueShowsOnlyFromRevealAndHidesAgain() {
         let m = caughtUp()
         listed(m, used: 0)

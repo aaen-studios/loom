@@ -139,7 +139,10 @@ extension Model {
         guard id.hasPrefix("app.agent_summary:") else { return false }
         var agent = String(id.dropFirst("app.agent_summary:".count))
         if let cut = agent.lastIndex(of: "_") { agent = String(agent[..<cut]) }
-        if f["error"].isNull { agentUsage = AgentUsage.of(agent: agent, f["value"]) }
+        if f["error"].isNull {
+            agentUsage = AgentUsage.of(agent: agent, f["value"])
+            agentSecrets = AgentSecrets.of(agent: agent, f["value"])
+        }
         return true
     }
 

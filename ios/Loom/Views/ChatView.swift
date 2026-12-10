@@ -51,6 +51,8 @@ struct ChatView: View {
     @State private var followingOpen = false
     /// What the agent used, open in a sheet from the menu (`-usage` at launch opens it).
     @State private var usageOpen = ProcessInfo.processInfo.arguments.contains("-usage")
+    /// The secrets the agent may use without asking, from the ⋯ menu (LOO-702).
+    @State private var secretsOpen = false
     /// The live view pinned under the header, open in a sheet, as "message view".
     @State private var liveSheet: String?
 
@@ -300,6 +302,15 @@ struct ChatView: View {
                         } label: {
                             Label("Usage", systemImage: "chart.bar")
                         }
+                        // The secrets it may use without asking, and Add (LOO-702). A
+                        // secluded agent has none of the person's.
+                        if model.agent(agentId)?.isPrivate != true {
+                            Button {
+                                secretsOpen = true
+                            } label: {
+                                Label("Secrets", systemImage: "key")
+                            }
+                        }
                         // Other agents' threads with it, and the ones agents made beside its chat,
                         // each on a screen of its own.
                         let asks = model.asks(agentId)
@@ -355,6 +366,9 @@ struct ChatView: View {
         }
         .sheet(isPresented: warming || thread != nil || roomId != nil ? .constant(false) : $usageOpen) {
             AgentUsageSheet(agentId: agentId)
+        }
+        .sheet(isPresented: warming || thread != nil || roomId != nil ? .constant(false) : $secretsOpen) {
+            AgentSecretsSheet(agentId: agentId)
         }
         // Acta beside the chat and T3's start sheet, from the chat shown: a card's preview
         // here while no board is pushed over it, which shows its own.
