@@ -2356,6 +2356,9 @@ final class Model {
     var routineRunsFor: String?
     /// The open routine's versions, newest first (`routine.revisions`, LOO-455).
     var routineVersions: [RoutineVersion] = []
+    /// Words a card's button put in the composer for the person to go on writing, such
+    /// as Change on a new routine's card, until the composer takes them.
+    var startWords: String?
     /// What the open routine's script keeps between runs, by key; and the page's last
     /// test run, and the command that asked, so a late answer to an older one is dropped.
     var routineState: [RoutineStateEntry] = []
@@ -2771,7 +2774,10 @@ final class Model {
                     c.sending = routineOnSending.contains(c.routine)
                     c.error = routineOnErrors[c.routine] ?? ""
                 }
-                if c.type == "routine" { routineCardNow(&c) }
+                if c.type == "routine" {
+                    c.message = out[i].id
+                    routineCardNow(&c)
+                }
                 if c.type == "shop_install" || c.type == "shop_publish" { shopCardNow(&c, message: out[i].id) }
                 if c.type == "draft" {
                     let key = "\(out[i].id)/\(c.id)"

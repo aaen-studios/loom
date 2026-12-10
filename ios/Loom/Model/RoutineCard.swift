@@ -17,6 +17,13 @@ struct RoutineCard: Equatable, Sendable {
     var posts = ""
     var estimate = RoutineEstimate()
     var prompt = ""
+    /// Its own script, for Details (LOO-455).
+    var script = ""
+    /// Whether it asks Keep or Change: one an agent just made, not kept yet.
+    var asks = false
+    /// The test its agent ran of its script before making it, which shows until Test the
+    /// gate runs it again.
+    var tested: RoutineTest?
     /// Whether Details is open, and how Test the gate went, once it's run.
     var details = false
     var test: RoutineTest?
@@ -26,6 +33,9 @@ struct RoutineCard: Equatable, Sendable {
         posts = c["posts"].text
         estimate = RoutineEstimate(c)
         prompt = c["prompt"].text
+        script = c["script"].text
+        asks = c["state"].text == "new"
+        if !c["tested"].isNull { tested = RoutineTest(c["tested"]) }
     }
 }
 
@@ -35,6 +45,12 @@ let routineCardTest = "app.routine_card_test:"
 /// What Add a gate sends, as the person, in the chat the card is in.
 func addGateMessage(_ title: String) -> String {
     "Add a gate to the routine \(title), so it wakes you only when there's something new, and keep it to the hours it's needed."
+}
+
+/// What Change, on a new routine's card, puts in the composer, for the person to say what
+/// to change.
+func changeRoutineWords(_ title: String) -> String {
+    "Change the routine \(title): "
 }
 
 extension Model {
@@ -49,7 +65,7 @@ extension Model {
             if !now.estimate.isEmpty { r.estimate = now.estimate }
         }
         r.details = routineCardDetails.contains(c.routine)
-        r.test = routineCardTests[c.routine]
+        r.test = routineCardTests[c.routine] ?? r.tested
         c.routineCard = r
     }
 
@@ -57,6 +73,12 @@ extension Model {
     func testRoutineCard(_ routine: String) -> JSON {
         routineCardTests[routine] = RoutineTest()
         return ["t": "cmd", "id": JSON("\(routineCardTest)\(routine)"), "name": "routine.test", "args": ["id": JSON(routine)]]
+    }
+
+    /// Keep, on a new routine's card in `message`: the card says it's kept, on every
+    /// device (`routine.keep`).
+    func keepRoutineCard(message: String, card: String) -> JSON {
+        ["t": "cmd", "id": JSON(id("app.routine_keep")), "name": "routine.keep", "args": ["message": JSON(message), "card": JSON(card)]]
     }
 
     /// Details, on routine `routine`'s card: opens it, or closes it.

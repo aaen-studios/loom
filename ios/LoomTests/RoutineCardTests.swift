@@ -44,6 +44,22 @@ import Testing
         #expect(r.estimate.gated && !r.estimate.warn && !r.details && r.test == nil)
     }
 
+    @Test func aNewCardAsksKeepOrChangeWithItsScriptAndTest() throws {
+        let m = caughtUp()
+        m.select("a_1")
+        guard case .object(var c) = card else { return }
+        c["state"] = "new"
+        c["script"] = "echo new mail"
+        c["tested"] = ["status": "wake", "said": "It would wake its agent."]
+        came(m, [reply(.object(c))])
+        let shownCard = try shown(m)
+        let r = try #require(shownCard.routineCard)
+        #expect(r.asks && r.script == "echo new mail" && r.test?.status == "wake")
+        let keep = m.keepRoutineCard(message: shownCard.message, card: shownCard.id)
+        #expect(keep["name"] == "routine.keep" && keep["args"] == ["message": "msg_9", "card": "routine_rt_1"])
+        #expect(changeRoutineWords("Sort the inbox") == "Change the routine Sort the inbox: ")
+    }
+
     @Test func itShowsTheRoutineAsItIsNow() throws {
         let m = caughtUp()
         m.select("a_1")
