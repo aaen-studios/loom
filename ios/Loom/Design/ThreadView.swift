@@ -253,6 +253,13 @@ struct ShapeLine: Shape {
     /// How far its moods bend it, in points.
     nonisolated private static let room = 1.0
 
+    /// The point halfway between `b` and `c` on the curve through `a`, `b`, `c` and `d`,
+    /// in one axis: a function of its own, as Xcode 26.3 couldn't type-check it written
+    /// out in the point.
+    nonisolated private static func between(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+        (9 * (b + c) - a - d) / 16
+    }
+
     /// The points with one more between each two, on a curve through them, so loops
     /// stay round when small.
     nonisolated private static func finer(_ p: [CGPoint]) -> [CGPoint] {
@@ -261,7 +268,7 @@ struct ShapeLine: Shape {
             out.append(p[i])
             if i + 1 < p.count {
                 let p0 = p[max(i - 1, 0)], p1 = p[i], p2 = p[i + 1], p3 = p[min(i + 2, p.count - 1)]
-                out.append(CGPoint(x: (-p0.x + 9 * p1.x + 9 * p2.x - p3.x) / 16, y: (-p0.y + 9 * p1.y + 9 * p2.y - p3.y) / 16))
+                out.append(CGPoint(x: between(p0.x, p1.x, p2.x, p3.x), y: between(p0.y, p1.y, p2.y, p3.y)))
             }
         }
         return out
