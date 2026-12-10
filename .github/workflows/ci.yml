@@ -881,12 +881,10 @@ jobs:
       - name: Build
         run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
-      # LiveTests.aPieceGoesOnFromWhereItWas fails until LOO-721 is fixed, so it's left out here.
       - name: Unit tests
         run: |
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/tests.xcresult \
-            '-skip-testing:LoomTests/LiveTests/aPieceGoesOnFromWhereItWas()'
+            -resultBundlePath build/ios/tests.xcresult
 
       # Built, not run: on this runner they take 15 minutes and three fail (LOO-751).
       - name: UI tests build
