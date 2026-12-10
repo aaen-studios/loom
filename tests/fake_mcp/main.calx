@@ -160,6 +160,17 @@ fn composio_run(args: Json) -> Json {
                 for (id, _) in all.copy() { lines.push("- \"{id}\"") }
                 results.push(object([("error", Json.Str("Multiple gmail accounts connected. Specify which to use via the 'account' field:\n{lines.join("\n")}")), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
                 failed = true
+            } else if slug == "GMAIL_FETCH_EMAILS" {
+                // The messages in FAKE_MAIL's file, as a Gmail watch reads them (LOO-455).
+                let file = env.variable(String("FAKE_MAIL")) ?? String()
+                let messages = match fs.read_text(file) {
+                    ok(some(t)) => match parse(t) {
+                        ok(j) => j,
+                        err(_) => Json.Array(List<Json>()),
+                    },
+                    _ => Json.Array(List<Json>()),
+                }
+                results.push(object([("response", object([("data", object([("messages", messages)])), ("successful", Json.Bool(true))])), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
             } else if slug == "GMAIL_GET_PROFILE" {
                 results.push(object([("response", object([("data", object([("emailAddress", Json.Str(address)), ("messagesTotal", Json.Int(3))])), ("successful", Json.Bool(true))])), ("tool_slug", Json.Str(slug)), ("index", Json.Int(k))]))
             } else if slug == "GMAIL_SEND_EMAIL" {

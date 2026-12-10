@@ -1,0 +1,95 @@
+module tests.protocol.gmail_event
+
+// New mail as a routine's event (LOO-455, docs/routines.md, "Watching outside events"):
+// the instance looks at the person's Gmail through their Composio every minute,
+// as a mail gate does, off its loop and at no cost in tokens; its first look
+// only takes note, and mail it hasn't seen wakes the routine with what came.
+// The fake MCP server over HTTP stands in for Composio, its mail in a file.
+//
+//     calx tests/protocol/gmail_event.calx
+import std.fs
+import std.json.{parse}
+import std.process.{Child, Command, Stdio, exit}
+import std.thread.{sleep}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+fn start_fake(inbox: String) -> (Child, String) ! Error {
+    let program = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    let child = try Command.new(calx()).arg(program).arg(String("--http")).env(String("FAKE_MAIL"), inbox).env(String("FAKE_ACCOUNTS"), String("gmail_me=me@example.com")).stdout(Stdio.Pipe).spawn()
+    let line = child.wait_for_line(String("fake mcp: "), 120000) else {
+        child.kill()
+        fail "the fake MCP server over HTTP didn't start"
+    }
+    return (child, line[line.find("http://") ?? 0..].trim().copy())
+}
+
+fn prompts(path: String) -> List<String> ! Error {
+    var out = List<String>()
+    let text = match fs.read_text(path) {
+        ok(t) => t ?? String(),
+        err(_) => String(),
+    }
+    for line in text.split("\n") {
+        if line.trim().len() == 0 { continue }
+        let j = try parse(line.copy())
+        if str_at(j.copy(), "closed") != none { continue }
+        out.push(str_at(j, "text") ?? String())
+    }
+    return out
+}
+
+fn run(i: Instance, address: String, inbox: String, record: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    _ = try app.cmd("q_1", "mcp.put", Obj.new().s("name", String("composio")).s("url", address).done())
+    let made = try app.cmd("q_2", "agent.create", Obj.new().s("name", String("Postmaster")).s("acp_agent", String("rec")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let event = Obj.new().s("integration", String("gmail")).s("server", String("composio")).j("target", Obj.new().done()).done()
+    let put = try app.cmd("q_3", "routine.put", Obj.new().s("name", String("Sort mail")).s("agent", agent).s("prompt", String("Sort the new mail.")).j("event", event).b("notify", false).done())
+    let r = at(at(put.copy(), "value"), "routine")
+    let id = str_at(r.copy(), "id") ?? String()
+    try check(id.len() > 0 and (str_at(r.copy(), "when") ?? String()).contains("when new mail comes in Gmail"), "a routine runs on new mail in Gmail, said so in its when")
+    let bad = try app.cmd("q_4", "routine.put", Obj.new().s("name", String("No server")).s("agent", String("Postmaster")).s("prompt", String("x")).j("event", Obj.new().s("integration", String("gmail")).j("target", Obj.new().done()).done()).done())
+    try check(str_at(at(bad, "error"), "code") == some(String("bad_request")), "one with no server to reach Gmail through is refused")
+
+    // The first looks only take note of what's there.
+    unsafe { sleep(4000000000) }
+    let before = try prompts(record.copy())
+    try check(before.len() == 0, "mail that was there before wakes nothing")
+
+    try fs.write_text(inbox.copy(), String(#"[{"messageId":"m2","subject":"Invoice 42","sender":"billing@example.com"},{"messageId":"m1","subject":"Old news","sender":"a@example.com"}]"#))
+    var waited = 0
+    var told = List<String>()
+    while waited < 60 {
+        told = try prompts(record.copy())
+        if told.len() > 0 { break }
+        unsafe { sleep(1000000000) }
+        waited += 1
+    }
+    try check(told.len() == 1 and told[0].contains("Invoice 42") and not told[0].contains("Old news"), "new mail wakes the routine with what came, and only that")
+    unsafe { sleep(3000000000) }
+    let after = try prompts(record)
+    try check(after.len() == 1, "and the same mail doesn't wake it again")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start_with([String("--test-minute-ms"), String("1000")])
+    let record = "{inst.data}/record.jsonl"
+    try inst.add_fake(String("rec"), "--record={record}")
+    let inbox = "{inst.data}/inbox.json"
+    try fs.write_text(inbox.copy(), String(#"[{"messageId":"m1","subject":"Old news","sender":"a@example.com"}]"#))
+    let (child, address) = try start_fake(inbox.copy())
+    let failure: String? = match run(inst.copy(), address, inbox, record) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    child.kill()
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\ngmail event: all good")
+}

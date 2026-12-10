@@ -540,17 +540,20 @@ struct RoutinePage: View {
         .environment(\.locale, Locale(identifier: "en_GB"))
     }
 
-    /// "On an event"'s rows: Acta or T3 when the person has both, which server when they
+    /// "On an event"'s rows: Acta, T3 or Gmail when the person has more than one, which
+    /// server when they
     /// have several, and on Acta the board and what happens on it, or on T3 the thread.
     @ViewBuilder
     private func eventRows(_ d: Binding<RoutineDraft>) -> some View {
         let model = session.model
         let e = d.wrappedValue.event
         let t3 = model.eventServers("t3")
-        if !model.acta.boards.isEmpty && !t3.isEmpty {
+        let gmail = model.eventServers("gmail")
+        let offered: [(String, String)] = (model.acta.boards.isEmpty ? [] : [("acta", "Acta")]) + (t3.isEmpty ? [] : [("t3", "T3")]) + (gmail.isEmpty ? [] : [("gmail", "Gmail")])
+        if offered.count > 1 {
             menu("On", Binding { e.integration } set: { k in
                 if d.wrappedValue.event.integration != k { d.wrappedValue.event = model.newEvent(k) }
-            }, [("acta", "Acta"), ("t3", "T3")])
+            }, offered)
         }
         let servers = model.eventServers(e.integration)
         if servers.count > 1 {
@@ -561,6 +564,16 @@ struct RoutinePage: View {
             HStack {
                 Text("Thread").font(Fonts.body).foregroundStyle(P.ink)
                 TextField("th_9", text: d.event.thread)
+                    .font(Fonts.code)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .foregroundStyle(P.ink2)
+            }
+        } else if e.integration == "gmail" {
+            HStack {
+                Text("Search").font(Fonts.body).foregroundStyle(P.ink)
+                TextField("is:unread in:inbox", text: d.event.query)
                     .font(Fonts.code)
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)

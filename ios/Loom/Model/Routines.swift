@@ -8,13 +8,15 @@ import Foundation
 /// A routine's event, as `routine.put` takes it and `routine.list` gives it: what outside
 /// loom it runs on.
 struct RoutineEvent: Equatable, Sendable {
-    /// `acta` or `t3`; empty before one is picked.
+    /// `acta`, `t3` or `gmail`; empty before one is picked.
     var integration = ""
     /// The person's MCP server it's on; empty for their Acta.
     var server = ""
     var board = ""
     var card = ""
     var thread = ""
+    /// Gmail's search, for new mail in Gmail (LOO-455).
+    var query = ""
     /// For Acta: moved, created, commented, assigned or all. For T3: finished.
     var kind = ""
     /// For a move to one status.
@@ -31,6 +33,7 @@ struct RoutineEvent: Equatable, Sendable {
         board = v["target"]["board"].text
         card = v["target"]["card"].text
         thread = v["target"]["thread"].text
+        query = v["target"]["query"].text
         kind = v["kind"].text
         to = v["to"].text
     }
@@ -55,10 +58,23 @@ struct RoutineEvent: Equatable, Sendable {
         return e
     }
 
+    /// A new event on Gmail: new mail its search finds, through the person's Composio
+    /// `server`.
+    static func newGmail(_ server: String) -> RoutineEvent {
+        var e = RoutineEvent()
+        e.integration = "gmail"
+        e.server = server
+        e.query = "is:unread in:inbox"
+        e.kind = "new"
+        return e
+    }
+
     /// As `routine.put` takes it.
     var json: JSON {
         let target: JSON
-        if integration == "t3" {
+        if integration == "gmail" {
+            target = ["query": JSON(query.trimmingCharacters(in: .whitespaces))]
+        } else if integration == "t3" {
             target = ["thread": JSON(thread.trimmingCharacters(in: .whitespaces))]
         } else if card.isEmpty {
             target = ["board": JSON(board)]
@@ -77,6 +93,8 @@ struct RoutineEvent: Equatable, Sendable {
         case "t3" where server.isEmpty: return "Pick the T3 server it's on."
         case "t3" where thread.trimmingCharacters(in: .whitespaces).isEmpty: return "Give the thread it waits on."
         case "t3": return nil
+        case "gmail" where server.isEmpty: return "Pick the Composio server that reaches Gmail."
+        case "gmail": return nil
         default: return board.isEmpty ? "Pick the board it watches." : nil
         }
     }
@@ -86,6 +104,10 @@ struct RoutineEvent: Equatable, Sendable {
     func words(_ boards: [(prefix: String, board: String)]) -> String {
         if integration == "t3" {
             return "When the thread \(thread.trimmingCharacters(in: .whitespaces)) finishes"
+        }
+        if integration == "gmail" {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            return q.isEmpty || q == "is:unread in:inbox" ? "When new mail comes in Gmail" : "When new mail in Gmail matches \(q)"
         }
         let any = boards.first { $0.board == board }.map { "a \($0.prefix) card" } ?? "a card on \(boardLabel(board))"
         let subject = card.isEmpty ? any : card
@@ -123,6 +145,7 @@ func serverIs(_ integration: String, catalog: String, name: String, url: String)
     switch integration {
     case "acta": return url.hasPrefix("https://\(actaHost)/")
     case "t3": return name.lowercased().hasPrefix("t3")
+    case "gmail": return catalog == "composio" || name.lowercased().contains("composio") || url.contains("composio")
     default: return false
     }
 }
@@ -823,19 +846,23 @@ extension Model {
         return mcpServers.filter { serverIs(integration, catalog: $0.catalog, name: $0.name, url: $0.url) }.map(\.name)
     }
 
-    /// Whether a routine can run on an event: the person has an Acta board, or a T3 server.
+    /// Whether a routine can run on an event: the person has an Acta board, a T3 server, or
+    /// a Composio server that reaches Gmail.
     var watchable: Bool {
-        !acta.boards.isEmpty || !eventServers("t3").isEmpty
+        !acta.boards.isEmpty || !eventServers("t3").isEmpty || !eventServers("gmail").isEmpty
     }
 
     /// A new event for "On an event": on Acta, a card on the person's first board moving
     /// to Done; on T3, the first T3 server's thread finishing. Acta when T3 is asked for
     /// and there's none, and T3 when Acta is and the person has no boards.
     func newEvent(_ integration: String) -> RoutineEvent {
+        let gmail = eventServers("gmail")
+        if integration == "gmail", let first = gmail.first { return .newGmail(first) }
         let t3 = eventServers("t3")
         if (integration == "t3" || acta.boards.isEmpty), let first = t3.first {
             return .newT3(first)
         }
+        if acta.boards.isEmpty, let first = gmail.first { return .newGmail(first) }
         return .newActa(acta.boards.first?.board ?? "")
     }
 

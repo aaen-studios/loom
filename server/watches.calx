@@ -16,9 +16,14 @@ import std.json.{Json, parse}
 import std.time.{Timestamp}
 import shared.obj.{Obj, at, bool_at, merge, str_at}
 import server.acta
+import server.gates
 
 /// Acta's kinds of change, which a watch follows all of unless it names some.
 pub const ACTA_EVENTS: str = "moved created commented assigned"
+/// Gmail's: new mail its search finds (LOO-455).
+pub const MAIL_EVENTS: str = "new"
+/// The search a Gmail watch makes unless it names one.
+pub const MAIL_QUERY: str = "is:unread in:inbox"
 /// T3's: one of the thread's runs ended.
 pub const T3_EVENTS: str = "finished"
 /// Acta's statuses, as a move's `to` names them.
@@ -57,6 +62,14 @@ fn ms_of(when: String) -> i64 {
 /// `{board, card?}`, the board as `workspace/board`, or a card's link alone;
 /// for T3 `{thread}`. With why it isn't one, or "".
 pub fn target_of(integration: String, given: Json) -> (Json, String) {
+    if integration == "gmail" {
+        // Gmail's search, `is:unread in:inbox` unless it says, and which account.
+        let query = (str_at(given.copy(), "query") ?? String()).trim().copy()
+        if query.len() > 500 { return (Json.Null, String("A Gmail target's query is Gmail's search, of up to 500 bytes.")) }
+        var o = Obj.new().s("query", if query.len() > 0 { query } else { String(MAIL_QUERY) })
+        if let account = str_at(given, "account") { o = o.s("account", account.trim().copy()) }
+        return (o.done(), String())
+    }
     if integration == "t3" {
         let thread = (str_at(given, "thread") ?? String()).trim().copy()
         if thread.len() == 0 or thread.len() > 400 { return (Json.Null, String("A T3 target names its thread, by its id.")) }
@@ -89,7 +102,7 @@ pub fn target_key(integration: String, server: String, target: Json) -> String {
 // The kinds of change a watch follows, from `given`: a list of them, empty or
 // with "all" for all, or null for all.
 fn events_of(integration: String, given: Json) -> (Json, String) {
-    let kinds = if integration == "t3" { T3_EVENTS } else { ACTA_EVENTS }
+    let kinds = if integration == "t3" { T3_EVENTS } else if integration == "gmail" { MAIL_EVENTS } else { ACTA_EVENTS }
     var picked = List<String>()
     var all = given == Json.Null
     if let Json.Array(list) = given.copy() {
@@ -135,11 +148,12 @@ pub fn follows(w: Json, kind: String) -> bool {
 pub fn read(args: Json, old: Json) -> (Json, String) {
     let m = merge(old.copy(), args.copy())
     let integration = str_at(m.copy(), "integration") ?? String("acta")
-    if integration != "acta" and integration != "t3" { return (Json.Null, String("integration is acta or t3.")) }
+    if integration != "acta" and integration != "t3" and integration != "gmail" { return (Json.Null, String("integration is acta, t3 or gmail.")) }
     let (target, why) = target_of(integration.copy(), at(m.copy(), "target"))
     if why.len() > 0 { return (Json.Null, why) }
     let server = (str_at(m.copy(), "server") ?? String()).trim().copy()
     if integration == "t3" and server.len() == 0 { return (Json.Null, String("A T3 watch names its server: the person's MCP server for that T3.")) }
+    if integration == "gmail" and server.len() == 0 { return (Json.Null, String("A Gmail watch names its server: the person's Composio, which reaches their Gmail.")) }
     let conversation = str_at(m.copy(), "conversation") ?? String()
     let wake = at(m.copy(), "wake")
     if wake != Json.Null {
@@ -173,7 +187,7 @@ pub fn trigger_of(event: Json) -> (Json, String) {
     let (w, why) = read(trigger_args(event.copy(), String("-")), Json.Null)
     if why.len() > 0 { return (Json.Null, why) }
     let kinds = events(w.copy())
-    let all_kinds = String(if str_at(w.copy(), "integration") == some(String("t3")) { T3_EVENTS } else { ACTA_EVENTS }).split(" ")
+    let all_kinds = String(if str_at(w.copy(), "integration") == some(String("t3")) { T3_EVENTS } else if str_at(w.copy(), "integration") == some(String("gmail")) { MAIL_EVENTS } else { ACTA_EVENTS }).split(" ")
     let kind = if kinds.len() == 1 and all_kinds.len() > 1 { kinds[0].copy() } else { String("all") }
     var o = Obj.new().s("integration", str_at(w.copy(), "integration") ?? String()).s("server", str_at(w.copy(), "server") ?? String()).j("target", at(w.copy(), "target")).s("kind", kind)
     if let to = str_at(w, "to") { o = o.s("to", to) }
@@ -193,6 +207,34 @@ fn trigger_args(event: Json, routine: String) -> Json {
     var o = Obj.new().j("integration", at(event.copy(), "integration")).j("server", at(event.copy(), "server")).j("target", at(event.copy(), "target")).s("conversation", String()).j("wake", Obj.new().s("routine", routine).done()).j("events", Json.Array([Json.Str(kind)]))
     if let t = to { o = o.s("to", t) }
     return o.done()
+}
+
+// --- Gmail (LOO-455) ---
+
+/// The tool and arguments a Gmail watch looks with, through the person's
+/// Composio, as a mail gate does: its search's newest mail.
+pub fn mail_call(w: Json) -> (String, Json) {
+    let target = at(w, "target")
+    let g = Obj.new().s("kind", String("mail")).s("mailbox", String("gmail")).s("query", str_at(target.copy(), "query") ?? String(MAIL_QUERY)).maybe("account", str_at(target, "account")).done()
+    let calls = gates.mail_calls(g)
+    let (tool, args) = calls[calls.len() - 1].copy()
+    return (tool, args)
+}
+
+/// What a Gmail watch found (`answer`, what Composio gave): the mail it hasn't
+/// seen, as the agent or routine it wakes is told of it, or "" for none, and
+/// what it has seen now, its next cursor. The first look, with no cursor or
+/// "?", only takes note.
+pub fn mail_read(w: Json, answer: Json) -> (String, String) {
+    let cursor = str_at(w.copy(), "cursor")
+    let (items, used) = gates.items_in(answer, String(), String("messageId"))
+    var found = List<(String, String)>()
+    for item in items { found.push((gates.id_of(item.copy(), used.copy()), gates.line_of(item, used.copy()))) }
+    let query = str_at(at(w, "target"), "query") ?? String(MAIL_QUERY)
+    let seen = if cursor == some(String("?")) { String() } else { cursor.copy() ?? String() }
+    let decided = gates.decide(found, seen, String("new"), false, "emails (Gmail · {query})")
+    if cursor == none or cursor == some(String("?")) { return (String(), decided.keep) }
+    return (decided.out, decided.keep)
 }
 
 // --- Acta's activity ---
@@ -507,6 +549,10 @@ pub fn backoff(failures: i64, minute_ms: i64) -> i64 {
 pub fn describe(event: Json) -> String {
     let target = at(event.copy(), "target")
     if str_at(event.copy(), "integration") == some(String("t3")) { return "when the T3 thread {str_at(target, "thread") ?? String()} finishes" }
+    if str_at(event.copy(), "integration") == some(String("gmail")) {
+        let query = str_at(target, "query") ?? String(MAIL_QUERY)
+        return if query == MAIL_QUERY { String("when new mail comes in Gmail") } else { "when new mail in Gmail matches {query}" }
+    }
     let board = str_at(target.copy(), "board") ?? String()
     let subject = if let card = str_at(target, "card") { card } else { "a card on {board}" }
     let kind = str_at(event.copy(), "kind") ?? String("all")

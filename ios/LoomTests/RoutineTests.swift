@@ -421,6 +421,19 @@ import Testing
         #expect(m.routineRuns.isEmpty)
     }
 
+    @Test func newMailInGmailIsAnEventThroughComposio() {
+        var e = RoutineEvent.newGmail("composio")
+        #expect(e.words([]) == "When new mail comes in Gmail")
+        #expect(e.json == ["integration": "gmail", "server": "composio", "target": ["query": "is:unread in:inbox"], "kind": "new"])
+        #expect(RoutineEvent(e.json) == e)
+        e.query = "from:billing@example.com"
+        #expect(e.words([]) == "When new mail in Gmail matches from:billing@example.com")
+        e.server = ""
+        #expect(e.missing != nil)
+        #expect(serverIs("gmail", catalog: "", name: "composio", url: "https://backend.composio.dev/v3/mcp/x"))
+        #expect(!serverIs("gmail", catalog: "", name: "acta", url: "https://acta.aaenz.no/api/mcp"))
+    }
+
     @Test func aRoutinesVersionsComeWithItsRunsAndRollBack() throws {
         let m = caughtUp()
         let ask = try #require(m.loadRoutineRuns("rt_1"))

@@ -17388,7 +17388,12 @@ impl Instance {
         let server = str_at(w.copy(), "server") ?? String()
         let target = at(w.copy(), "target")
         let version = "{int_at(w.copy(), "at") ?? 0}"
-        let why = if str_at(w.copy(), "integration") == some(String("t3")) {
+        let integration = str_at(w.copy(), "integration") ?? String("acta")
+        let why = if integration == "gmail" {
+            // Gmail, through the person's Composio, as a mail gate reads it (LOO-455).
+            let (_, args) = watches.mail_call(w.copy())
+            i.call_watch(user.copy(), server.copy(), "watch", id.copy(), version.copy(), "COMPOSIO_MULTI_EXECUTE_TOOL", args, false)
+        } else if integration == "t3" {
             i.call_watch(user.copy(), server, "watch", id.copy(), version, "t3_thread_wait", Obj.new().s("threadId", str_at(target, "thread") ?? String()).i("timeoutMs", watches.T3_WAIT_MS).done(), true)
         } else {
             let cursor = str_at(w.copy(), "cursor") ?? watches.start_cursor(now())
@@ -17430,7 +17435,9 @@ impl Instance {
             return
         }
         let worked = try i.watch_worked(c.user.copy(), w)
-        if str_at(worked.copy(), "integration") == some(String("t3")) {
+        if str_at(worked.copy(), "integration") == some(String("gmail")) {
+            try i.mail_looked(c.user, worked, mcpcall.json_of(d.result))
+        } else if str_at(worked.copy(), "integration") == some(String("t3")) {
             try i.thread_waited(c.user, worked, mcpcall.json_of(d.result))
         } else {
             try i.board_read(c.user, worked, mcpcall.json_of(d.result))
@@ -17466,6 +17473,17 @@ impl Instance {
         let marked = merge(w, Obj.new().s("error", why).done())
         try i.store.put_watch(user.copy(), marked.copy())
         try i.event(user, "watch.updated", Obj.new().j("watch", marked).done())
+    }
+
+    // What a Gmail watch's look found (LOO-455): mail it hasn't seen wakes what it
+    // wakes, with the mail as it came, and it looks again in a minute. Where it has
+    // read to is kept first, so a restart tells nothing twice.
+    fn mail_looked(i: mut Instance, user: String, w: Json, answer: Json) ! Error {
+        let id = str_at(w.copy(), "id") ?? String()
+        if let p = mut i.watch.polls.find(id) { p.next = now() + i.minute_ms }
+        let (came, seen) = watches.mail_read(w.copy(), answer)
+        if str_at(w.copy(), "cursor") != some(seen.copy()) { try i.store.put_watch(user.copy(), merge(w.copy(), Obj.new().s("cursor", seen).done())) }
+        if came.len() > 0 and at(w.copy(), "wake") != Json.Null { try i.watch_wake(user, w, came) }
     }
 
     // What list_activity gave for a board watch: the changes past its cursor it
@@ -17689,7 +17707,9 @@ impl Instance {
         if same {
             if let c = str_at(old, "cursor") { return c }
         }
-        if str_at(w, "integration") == some(String("t3")) { return String("?") }
+        // Nothing read yet: a T3 run that ended before it, and the mail Gmail has now, are past.
+        let integration = str_at(w, "integration") ?? String()
+        if integration == "t3" or integration == "gmail" { return String("?") }
         return watches.start_cursor(now())
     }
 
