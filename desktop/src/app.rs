@@ -15754,6 +15754,17 @@ ACTA_KEY=secret:ACTA_KEY",
                 .child(heading(format!("Which {} account?", short_title(&title))))
                 .child(list);
         }
+        // A program of many providers: a key for one of them (LOO-717).
+        if !login.providers.is_empty() {
+            let rows = self.provider_rows(&program, &login, cx);
+            return column
+                .child(lead)
+                .child(heading(format!(
+                    "Connect {} to a provider",
+                    short_title(&title)
+                )))
+                .child(div().w(px(360.0)).flex().flex_col().children(rows));
+        }
         // Not signed in: its own sign-in, or an API key.
         let name = program.clone();
         let mut col = column
@@ -20984,16 +20995,28 @@ ACTA_KEY=secret:ACTA_KEY",
             {
                 let program = prog.name.clone();
                 let again = l.failed().is_some();
+                // A program of many providers is connected by a key for one, in its row.
+                let providers = !l.providers.is_empty();
                 control = control.child(
                     self.small_button(
                         format!("sign-in-{}", prog.name),
-                        if again { "Try again" } else { "Sign in" },
+                        if providers {
+                            "Connect"
+                        } else if again {
+                            "Try again"
+                        } else {
+                            "Sign in"
+                        },
                         true,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        let f = this.model.sign_in(&program, false);
-                        this.send(f);
+                        if providers {
+                            this.program_open = Some(Some(program.clone()));
+                        } else {
+                            let f = this.model.sign_in(&program, false);
+                            this.send(f);
+                        }
                         cx.notify();
                     })),
                 );
@@ -21180,6 +21203,100 @@ ACTA_KEY=secret:ACTA_KEY",
         rows
     }
 
+    /// A program of many model providers' rows: each provider, Connected or Add key, and
+    /// Remove for a key loom keeps; Add key opens its key field (LOO-717).
+    fn provider_rows(
+        &mut self,
+        name: &str,
+        login: &model::logins::Login,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = self.p;
+        let mut rows = Vec::new();
+        for pv in login.providers.iter() {
+            let open = format!("{name}/{}", pv.id);
+            let editing = self.api_key_for.as_deref() == Some(open.as_str());
+            let mut line = div()
+                .flex()
+                .items_center()
+                .gap(px(space::M))
+                .px(px(space::L))
+                .py(px(space::S + 2.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(size::BODY))
+                        .text_color(p.ink)
+                        .child(pv.name.clone()),
+                );
+            if pv.connected {
+                line = line.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .text_size(px(size::SMALL))
+                        .text_color(p.ok)
+                        .child(Icon::new(Ico::Check).xsmall())
+                        .child("Connected"),
+                );
+            }
+            if pv.kept {
+                let (program, provider) = (name.to_string(), pv.id.clone());
+                line = line.child(
+                    self.small_button(format!("provider-off-{open}"), "Remove", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let f = this.model.set_provider_key(&program, &provider, "");
+                            this.send(f);
+                            cx.notify();
+                        })),
+                );
+            } else if !pv.connected {
+                let key_for = open.clone();
+                line = line.child(
+                    self.small_button(format!("provider-key-{open}"), "Add key", false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.api_key_for =
+                                if this.api_key_for.as_deref() == Some(key_for.as_str()) {
+                                    None
+                                } else {
+                                    Some(key_for.clone())
+                                };
+                            cx.notify();
+                        })),
+                );
+            }
+            rows.push(self.brain_inset(line));
+            if editing {
+                let (program, provider) = (name.to_string(), pv.id.clone());
+                let key = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::S))
+                    .px(px(space::L))
+                    .pb(px(space::M))
+                    .child(div().flex_1().child(Input::new(&self.api_key_in).small()))
+                    .child(
+                        self.small_button(format!("provider-save-{open}"), "Save", true)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let key = this.api_key_in.read(cx).value().to_string();
+                                if key.trim().is_empty() {
+                                    return;
+                                }
+                                let f = this.model.set_provider_key(&program, &provider, &key);
+                                this.send(f);
+                                this.api_key_in
+                                    .update(cx, |s, cx| s.set_value("", window, cx));
+                                this.api_key_for = None;
+                                cx.notify();
+                            })),
+                    );
+                rows.push(self.brain_inset(key));
+            }
+        }
+        rows
+    }
+
     /// An open brain's account rows: the accounts signed in on the instance's computer to
     /// pick from, where there are several; a sign-in under way, with its page and a field
     /// for the code the page gives, or how it failed; and the quiet ways to sign in with
@@ -21353,6 +21470,8 @@ ACTA_KEY=secret:ACTA_KEY",
                 );
             rows.push(self.brain_inset(key));
         }
+        // A program of many providers: each with its key, added or taken away (LOO-717).
+        rows.extend(self.provider_rows(&name, &login, cx));
         // The quiet ways in: another account, or an API key; or taking the key away.
         let mut links = div().flex().flex_wrap().items_center().gap(px(space::L));
         let quiet = |id: String, words: &'static str| {

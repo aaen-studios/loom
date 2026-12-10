@@ -40,6 +40,16 @@ pub struct Signing {
     pub error: String,
 }
 
+/// A model provider a program of many takes a key for: its id, its name, whether it's
+/// connected, and whether its key is one loom keeps, which Remove takes away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+    pub kept: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Login {
     pub state: State,
@@ -49,6 +59,8 @@ pub struct Login {
     pub accounts: Vec<Account>,
     /// Whether it takes an API key in loom's own field.
     pub api_key: bool,
+    /// For a program of many model providers, each with a key of its own (LOO-717).
+    pub providers: Vec<Provider>,
     pub signing: Option<Signing>,
 }
 
@@ -93,6 +105,20 @@ impl Login {
             profile: s(v, "profile"),
             accounts,
             api_key: v.get("api_key").and_then(Value::as_bool).unwrap_or(false),
+            providers: v
+                .get("providers")
+                .and_then(Value::as_array)
+                .map(|ps| {
+                    ps.iter()
+                        .map(|p| Provider {
+                            id: s(p, "id"),
+                            name: s(p, "name"),
+                            connected: p.get("connected").and_then(Value::as_bool).unwrap_or(false),
+                            kept: p.get("kept").and_then(Value::as_bool).unwrap_or(false),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             signing,
         })
     }
@@ -129,6 +155,12 @@ impl Login {
                 "Checking…".into()
             } else {
                 "Signing in…".into()
+            };
+        }
+        if !self.providers.is_empty() {
+            return match self.state {
+                State::SignedIn => format!("Connected to {}", self.account),
+                _ => "No provider connected".into(),
             };
         }
         match self.state {
@@ -224,6 +256,14 @@ impl Model {
         self.login_cmd("acp.api_key", json!({"name": program, "key": key.trim()}))
     }
 
+    /// A key for provider `provider` of program `program`, or "" to take it away.
+    pub fn set_provider_key(&mut self, program: &str, provider: &str, key: &str) -> Value {
+        self.login_cmd(
+            "acp.api_key",
+            json!({"name": program, "provider": provider, "key": key.trim()}),
+        )
+    }
+
     /// An answer to one of the above: the program's login as it is now, or why not.
     pub fn login_answered(&mut self, f: &Value) {
         if let Some(e) = f.get("error") {
@@ -241,6 +281,28 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_of_many_providers_shows_each_and_keys_one() {
+        let v = json!({"kind": "opencode", "state": "signed_in", "account": "OpenRouter", "api_key": false,
+            "providers": [{"id": "anthropic", "name": "Anthropic", "connected": false, "kept": false},
+                          {"id": "openrouter", "name": "OpenRouter", "connected": true, "kept": true}],
+            "profiles": []});
+        let l = Login::of(&v).unwrap();
+        assert_eq!(l.providers.len(), 2);
+        assert!(l.providers[1].kept && !l.providers[0].connected);
+        assert_eq!(l.words(), "Connected to OpenRouter");
+        let mut off = v.clone();
+        off["state"] = json!("signed_out");
+        assert_eq!(Login::of(&off).unwrap().words(), "No provider connected");
+        let mut m = Model::new();
+        let f = m.set_provider_key("opencode", "anthropic", " sk-ant ");
+        assert_eq!(f["name"], "acp.api_key");
+        assert_eq!(
+            f["args"],
+            json!({"name": "opencode", "provider": "anthropic", "key": "sk-ant"})
+        );
+    }
 
     #[test]
     fn a_login_says_how_it_stands() {

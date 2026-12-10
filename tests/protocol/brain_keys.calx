@@ -1,0 +1,74 @@
+module tests.protocol.brain_keys
+
+// Signing in every brain (LOO-717, docs/agents-that-do-things.md, "Signing a brain in"):
+// a program of many providers, OpenCode, lists them, each connected once its key is
+// in its settings, which acp.api_key keeps by provider and takes away; a program
+// of one key, Gemini CLI, takes it as Claude Code and Codex do; and a provider a
+// program doesn't take is refused. The programs are the fake agent, named for them.
+//
+//     calx tests/protocol/brain_keys.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, check}
+
+fn login_of(app: mut Session, q: str, name: str) -> Json ! Error {
+    let listed = try app.cmd(q, "acp.list", Obj.new().done())
+    let Json.Array(ps) = at(at(listed, "value"), "programs") else return Json.Null
+    for p in ps {
+        if str_at(p.copy(), "name") == some(String(name)) { return at(p, "login") }
+    }
+    return Json.Null
+}
+
+fn provider(login: Json, id: str) -> Json {
+    if let Json.Array(ps) = at(login, "providers") {
+        for p in ps {
+            if str_at(p.copy(), "id") == some(String(id)) { return p.copy() }
+        }
+    }
+    return Json.Null
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let before = try login_of(mut app, "q_1", "opencode")
+    try check(str_at(before.copy(), "kind") == some(String("opencode")) and provider(before.copy(), "anthropic") != Json.Null and provider(before.copy(), "openrouter") != Json.Null, "OpenCode lists the providers it takes keys for")
+    try check(at(before, "api_key") == Json.Bool(false), "and takes no one key of its own")
+
+    let kept = try app.cmd("q_2", "acp.api_key", Obj.new().s("name", String("opencode")).s("provider", String("openrouter")).s("key", String("sk-or-test")).done())
+    let login = at(at(kept, "value"), "login")
+    let openrouter = provider(login.copy(), "openrouter")
+    try check(at(openrouter.copy(), "connected") == Json.Bool(true) and at(openrouter, "kept") == Json.Bool(true), "a provider's key makes it connected, kept by loom")
+    try check(str_at(login.copy(), "state") == some(String("signed_in")) and (str_at(login, "account") ?? String()).contains("OpenRouter"), "and the program signed in, with it named")
+    let listed = try app.cmd("q_3", "acp.list", Obj.new().done())
+    try check(not "{listed}".contains("sk-or-test"), "the key is never sent back")
+
+    let off = try app.cmd("q_4", "acp.api_key", Obj.new().s("name", String("opencode")).s("provider", String("openrouter")).s("key", String()).done())
+    try check(at(provider(at(at(off, "value"), "login"), "openrouter"), "kept") == Json.Bool(false), "an empty key takes it away")
+    let wrong = try app.cmd("q_5", "acp.api_key", Obj.new().s("name", String("opencode")).s("provider", String("nope")).s("key", String("x")).done())
+    try check(str_at(at(wrong, "error"), "code") == some(String("bad_request")), "a provider it doesn't take is refused")
+
+    let gemini = try login_of(mut app, "q_6", "gemini")
+    try check(str_at(gemini.copy(), "kind") == some(String("gemini")) and at(gemini, "api_key") == Json.Bool(true), "Gemini CLI takes one key")
+    let keyed = try app.cmd("q_7", "acp.api_key", Obj.new().s("name", String("gemini")).s("key", String("AIza-test")).done())
+    try check(str_at(at(at(keyed, "value"), "login"), "state") == some(String("api_key")), "and runs on it once given")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    try inst.add_fake(String("opencode"), "--log={inst.data}/opencode.log")
+    try inst.add_fake(String("gemini"), "--log={inst.data}/gemini.log")
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nbrain keys: all good")
+}

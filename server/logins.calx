@@ -51,14 +51,19 @@ impl Profile {
     }
 }
 
-// Which kind of program a program is, for its logins: "claude", "codex", or ""
-// for one loom finds no logins of.
+// Which kind of program a program is, for its logins: "claude", "codex",
+// "gemini", "opencode", "copilot", "cursor" (LOO-717), or "" for one loom knows
+// no logins or keys of.
 pub fn kind_of(name: String, command: String, args: List<String>, source: String) -> str {
     var said = "{name} {source} {last_part(command)}"
     for a in args { said.push_str(" {last_part(a)}") }
     let s = said.to_lower_root()
     if s.contains("codex") { return "codex" }
     if s.contains("claude") { return "claude" }
+    if s.contains("opencode") { return "opencode" }
+    if s.contains("gemini") { return "gemini" }
+    if s.contains("copilot") { return "copilot" }
+    if s.contains("cursor") { return "cursor" }
     return ""
 }
 
@@ -81,6 +86,81 @@ pub fn variable_of(kind: str) -> str {
 pub fn key_variable(kind: str) -> str {
     if kind == "claude" { return "ANTHROPIC_API_KEY" }
     if kind == "codex" { return "OPENAI_API_KEY" }
+    if kind == "gemini" { return "GEMINI_API_KEY" }
+    if kind == "copilot" { return "COPILOT_GITHUB_TOKEN" }
+    if kind == "cursor" { return "CURSOR_API_KEY" }
+    return ""
+}
+
+// A model provider a program that runs many takes a key for (LOO-717): its id,
+// as the program names it, its name, and the variable the key goes in.
+pub struct Provider {
+    pub id: str
+    pub name: str
+    pub variable: str
+}
+
+// The providers `kind`'s program takes keys for, each in a variable of its own:
+// OpenCode's best known. Every other kind takes one key (key_variable).
+pub fn providers_of(kind: str) -> List<Provider> {
+    if kind != "opencode" { return List<Provider>() }
+    return [Provider { id: "anthropic", name: "Anthropic", variable: "ANTHROPIC_API_KEY" }, Provider { id: "openai", name: "OpenAI", variable: "OPENAI_API_KEY" }, Provider { id: "openrouter", name: "OpenRouter", variable: "OPENROUTER_API_KEY" }, Provider { id: "google", name: "Google", variable: "GOOGLE_GENERATIVE_AI_API_KEY" }, Provider { id: "groq", name: "Groq", variable: "GROQ_API_KEY" }, Provider { id: "xai", name: "xAI", variable: "XAI_API_KEY" }].to_list()
+}
+
+// The providers OpenCode signed in to by itself, with `opencode auth login` or
+// `/connect`: the names in its auth.json, in `data_home`/opencode
+// (XDG_DATA_HOME), or else ~/.local/share/opencode, on every system.
+pub fn opencode_signed(home: String, data_home: String) -> List<String> {
+    let base = if data_home.len() > 0 { data_home.copy() } else { "{home}/.local/share" }
+    var out = List<String>()
+    if let Json.Object(m) = read_json("{base}/opencode/auth.json") {
+        for (k, _) in m { out.push(k.copy()) }
+    }
+    return out
+}
+
+// A program with providers' login as `acp.list` gives it: `providers`, each
+// `id`, `name`, `connected` (its key is in the program's settings or the
+// instance's environment, `has` says which variables are, or the program signed
+// in to it itself, in `signed`) and `kept` (its key is a setting loom keeps,
+// which Remove takes away); `state` signed_in once one is connected, and
+// `account`, the connected ones' names.
+pub fn providers_login(kind: str, has: List<String>, settings: List<String>, signed: List<String>) -> Json {
+    var listed = List<Json>()
+    var names = List<String>()
+    for p in providers_of(kind) {
+        let kept = settings.contains(String(p.variable))
+        let connected = kept or has.contains(String(p.variable)) or signed.contains(String(p.id))
+        if connected { names.push(String(p.name)) }
+        listed.push(Obj.new().s("id", String(p.id)).s("name", String(p.name)).b("connected", connected).b("kept", kept).done())
+    }
+    let state = if names.len() > 0 { "signed_in" } else { "signed_out" }
+    return Obj.new().s("state", String(state)).s("account", names.join(", ")).j("providers", Json.Array(listed)).j("profiles", Json.Array(List<Json>())).b("picked", false).done()
+}
+
+// providers_login for `kind`'s program with its `settings`, as it is now: the
+// keys in its settings and the instance's environment, and what it signed in
+// to itself.
+pub fn providers_now(kind: str, settings: Json) -> Json {
+    var kept = List<String>()
+    var has = List<String>()
+    for p in providers_of(kind) {
+        if at(settings.copy(), p.variable) != Json.Null { kept.push(String(p.variable)) }
+        if (variable(String(p.variable)) ?? String()).len() > 0 { has.push(String(p.variable)) }
+    }
+    return providers_login(kind, has, kept, opencode_signed(home_dir(), variable(String("XDG_DATA_HOME")) ?? String()))
+}
+
+// Whether `kind`'s program keeps its logins in folders loom reads (find).
+pub fn has_folders(kind: str) -> bool {
+    return kind == "claude" or kind == "codex" or kind == "gemini"
+}
+
+// The variable provider `id` of `kind`'s program takes its key in, or "".
+pub fn provider_variable(kind: str, id: String) -> str {
+    for p in providers_of(kind) {
+        if p.id == id { return p.variable }
+    }
     return ""
 }
 
@@ -110,7 +190,9 @@ fn path_key(path: String) -> String {
 // default first.
 pub fn find(kind: str, home: String, env_dir: String, ours: List<String>) -> List<Profile> {
     var dirs = List<(String, bool)>()
-    let base = if kind == "claude" { ".claude" } else if kind == "codex" { ".codex" } else { return List<Profile>() }
+    let base = if kind == "claude" { ".claude" } else if kind == "codex" { ".codex" } else if kind == "gemini" { ".gemini" } else { return List<Profile>() }
+    // A program with no variable for its folder keeps one login, in its default.
+    let one = variable_of(kind).len() == 0
     if home.len() > 0 {
         dirs.push(("{home}/{base}", true))
         let names = match fs.list(home.copy()) {
@@ -131,7 +213,8 @@ pub fn find(kind: str, home: String, env_dir: String, ours: List<String>) -> Lis
         let key = path_key(d.copy())
         if seen.contains(key.copy()) { continue }
         seen.push(key)
-        let (signed, account) = if kind == "claude" { claude_login(d.copy(), if is_default { home.copy() } else { String() }) } else { codex_login(d.copy()) }
+        if one and not is_default { continue }
+        let (signed, account) = if kind == "claude" { claude_login(d.copy(), if is_default { home.copy() } else { String() }) } else if kind == "codex" { codex_login(d.copy()) } else { gemini_login(d.copy()) }
         out.push(Profile { dir: d.copy(), account: account, default: is_default, signed_in: signed })
     }
     return out
@@ -174,6 +257,14 @@ pub fn codex_login(dir: String) -> (bool, String) {
     }
     if (str_at(auth, "OPENAI_API_KEY") ?? String()).len() > 0 { return (true, String("API key")) }
     return (false, String())
+}
+
+// Whether Gemini CLI is signed in in folder `dir` (`~/.gemini`) with Google,
+// and as whom: its `oauth_creds.json`, and the `active` account in
+// `google_accounts.json`.
+pub fn gemini_login(dir: String) -> (bool, String) {
+    if not fs.exists("{dir}/oauth_creds.json") { return (false, String()) }
+    return (true, str_at(read_json("{dir}/google_accounts.json"), "active") ?? String())
 }
 
 // The email in a JSON Web Token's claims, or "".
@@ -566,7 +657,8 @@ pub fn pick_method(methods: Json, wanted: String) -> Json? {
 fn kinds_are_told_by_their_program() {
     assert(kind_of(String("claude"), String("npx"), [String("-y"), String("@agentclientprotocol/claude-agent-acp@0.109.1")], String()) == "claude")
     assert(kind_of(String("codex"), String("npx"), [String("-y"), String("@agentclientprotocol/codex-acp@2.9.0")], String()) == "codex")
-    assert(kind_of(String("work"), String("C:/Users/x/.claude/bin/opencode"), List<String>(), String("opencode")) == "")
+    assert(kind_of(String("work"), String("C:/Users/x/.claude/bin/opencode"), List<String>(), String("opencode")) == "opencode")
+    assert(kind_of(String("mine"), String("/usr/local/bin/my-agent"), List<String>(), String()) == "")
     assert(variable_of("claude") == "CLAUDE_CONFIG_DIR" and variable_of("codex") == "CODEX_HOME" and variable_of("") == "")
 }
 
@@ -651,4 +743,22 @@ fn put(child: Child, text: String) {
 
 fn drop_dir(dir: String) {
     if let err(e) = fs.remove_dir_all(dir) { eprintln("loom: removing a sign-in's folder: {e}") }
+}
+
+@test
+fn a_program_of_many_providers_says_which_are_connected() {
+    let none_yet = providers_login("opencode", List<String>(), List<String>(), List<String>())
+    assert(str_at(none_yet.copy(), "state") == some(String("signed_out")))
+    let some_on = providers_login("opencode", [String("OPENROUTER_API_KEY")].to_list(), [String("ANTHROPIC_API_KEY")].to_list(), [String("openai")].to_list())
+    assert(str_at(some_on.copy(), "state") == some(String("signed_in")) and str_at(some_on.copy(), "account") == some(String("Anthropic, OpenAI, OpenRouter")))
+    if let Json.Array(ps) = at(some_on, "providers") {
+        assert(ps.len() == 6 and at(ps[0].copy(), "kept") == Json.Bool(true) and at(ps[1].copy(), "kept") == Json.Bool(false) and at(ps[1].copy(), "connected") == Json.Bool(true) and at(ps[3].copy(), "connected") == Json.Bool(false))
+    } else {
+        panic("no providers")
+    }
+    assert(provider_variable("opencode", String("google")) == "GOOGLE_GENERATIVE_AI_API_KEY" and provider_variable("opencode", String("nope")) == "" and provider_variable("claude", String("anthropic")) == "")
+    let k = kind_of(String("gemini"), String("npx"), [String("@google/gemini-cli"), String("--experimental-acp")].to_list(), String("gemini"))
+    assert(k == "gemini" and key_variable(k) == "GEMINI_API_KEY" and has_folders(k))
+    assert(kind_of(String("opencode"), String("opencode"), [String("acp")].to_list(), String("opencode")) == "opencode")
+    assert(key_variable("copilot") == "COPILOT_GITHUB_TOKEN" and key_variable("cursor") == "CURSOR_API_KEY" and not has_folders("cursor"))
 }
