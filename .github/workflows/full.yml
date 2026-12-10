@@ -53,7 +53,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.matrix.result }}
+          # The ci job's word, which counts a macOS job's macos-15 stand-in (ci.yml).
+          RESULT: ${{ needs.matrix.outputs.passed == 'true' && 'success' || needs.matrix.result }}
           RUN: ${{ github.run_id }}
           SHA: ${{ github.sha }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

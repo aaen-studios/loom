@@ -26,6 +26,10 @@ on:
         description: Run every job, on every platform
         type: boolean
         default: false
+    outputs:
+      passed:
+        description: Whether the ci job passed, counting a macOS job's macos-15 stand-in where GitHub found no macos-latest runner for it, as the run's own result doesn't
+        value: ${{ jobs.ci.outputs.passed }}
 
 # Nothing here writes: the jobs that need more ask for it themselves. A pull request from
 # a fork runs with no secrets, as GitHub runs pull_request.
@@ -265,7 +269,7 @@ jobs:
     # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
     # without the object cache (#568).
     timeout-minutes: 30
-    steps:
+    steps: &calx-steps
       # With the commit a pull request merges into, HEAD^1, for what it changed.
       - uses: actions/checkout@v7
         with:
@@ -321,6 +325,21 @@ jobs:
         run: |
           CALX_CACHE_MB="$CALX_TRIM_MB" calx build "$RUNNER_TEMP/calx-trim.calx" -o "$RUNNER_TEMP/calx-trim"
           du -sm "$CALX_CACHE"
+
+  # When GitHub finds no macos-latest runner for the Mac's Calx checks, which ends them
+  # cancelled (as macOS arm64 runners run short), they run on macos-15. A cancelled
+  # Linux shard sends them there too, for nothing worse than a run more.
+  calx-macos-15:
+    name: calx (macos-15)
+    needs: [changes, calx]
+    if: ${{ !cancelled() && needs.calx.result == 'cancelled' && contains(needs.changes.outputs.calx_matrix, 'macos-latest') }}
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, shard: "", slot: "", first: true }
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps: *calx-steps
 
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the
@@ -704,8 +723,17 @@ jobs:
     if: needs.changes.outputs.desktop_mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
-    steps:
+    steps: &desktop-macos-steps
       - uses: actions/checkout@v7
+
+      # Xcode 26 or later. macos-latest's default is; macos-15's is 16.4, beside 26.3,
+      # for the macos-15 job that stands in when no macos-latest runner is found.
+      - name: Xcode
+        run: |
+          if ! xcodebuild -version | grep -qE '^Xcode (2[6-9]|[3-9][0-9])'; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
 
       - uses: ./.github/actions/calx
 
@@ -766,6 +794,16 @@ jobs:
         run: |
           calx scripts/mac.calx check build/mac/loom.app
           calx tests/setup/mac_signature.calx build/mac/loom.app
+
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # cancelled (as macOS arm64 runners run short).
+  desktop-macos-15:
+    name: desktop (macos-15)
+    needs: [changes, desktop-macos]
+    if: ${{ !cancelled() && needs.desktop-macos.result == 'cancelled' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps: *desktop-macos-steps
 
   # The Linux app, on x86_64 and on Arm: its checks on Linux, the AppImage and tarball made
   # as a release's are, started under Xvfb and sway (tests/setup/linux.calx), its pictures
@@ -856,8 +894,17 @@ jobs:
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
     timeout-minutes: 55
-    steps:
+    steps: &ios-steps
       - uses: actions/checkout@v7
+
+      # Xcode 26 or later. macos-latest's default is; macos-15's is 16.4, beside 26.3,
+      # for the macos-15 job that stands in when no macos-latest runner is found.
+      - name: Xcode
+        run: |
+          if ! xcodebuild -version | grep -qE '^Xcode (2[6-9]|[3-9][0-9])'; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
 
       - uses: ./.github/actions/calx
 
@@ -929,18 +976,40 @@ jobs:
           path: build/ios/*.xcresult
           if-no-files-found: ignore
 
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # cancelled (as macOS arm64 runners run short).
+  ios-15:
+    name: iphone (macos-15)
+    needs: [changes, ios]
+    if: ${{ !cancelled() && needs.ios.result == 'cancelled' }}
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps: *ios-steps
+
   # The one check a pull request needs: every job that ran passed, and the rest had
-  # nothing to check.
+  # nothing to check. A macOS job that ended cancelled passed if its macos-15 stand-in
+  # did.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-linux, ios]
+    needs: [changes, calx, calx-macos-15, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-macos-15, desktop-linux, ios, ios-15]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
     steps:
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+      - id: check
+        env:
+          RESULTS: >-
+            ${{ needs.changes.result }} ${{ needs.release-notes.result }} ${{ needs.credits.result }}
+            ${{ needs.computer.result }} ${{ needs.site.result }} ${{ needs.install.result }}
+            ${{ needs.docker.result }} ${{ needs.desktop.result }} ${{ needs.desktop-release.result }}
+            ${{ needs.desktop-linux.result }}
+            ${{ needs.calx.result == 'cancelled' && needs.calx-macos-15.result == 'success' && 'success' || needs.calx.result }}
+            ${{ needs.desktop-macos.result == 'cancelled' && needs.desktop-macos-15.result == 'success' && 'success' || needs.desktop-macos.result }}
+            ${{ needs.ios.result == 'cancelled' && needs.ios-15.result == 'success' && 'success' || needs.ios.result }}
         run: |
           echo "$RESULTS"
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
+          echo passed=true >> "$GITHUB_OUTPUT"
