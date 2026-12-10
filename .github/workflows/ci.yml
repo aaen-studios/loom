@@ -344,11 +344,12 @@ jobs:
     steps: *calx-steps
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short).
+  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
+  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
   calx-macos-15:
     name: calx (macos-15)
     needs: [changes, calx-macos]
-    if: ${{ !cancelled() && needs.calx-macos.result == 'cancelled' }}
+    if: ${{ always() && needs.calx-macos.result == 'cancelled' }}
     strategy:
       matrix:
         include:
@@ -812,11 +813,12 @@ jobs:
           calx tests/setup/mac_signature.calx build/mac/loom.app
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short).
+  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
+  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
   desktop-macos-15:
     name: desktop (macos-15)
     needs: [changes, desktop-macos]
-    if: ${{ !cancelled() && needs.desktop-macos.result == 'cancelled' }}
+    if: ${{ always() && needs.desktop-macos.result == 'cancelled' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps: *desktop-macos-steps
@@ -993,11 +995,12 @@ jobs:
           if-no-files-found: ignore
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short).
+  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
+  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
   ios-15:
     name: iphone (macos-15)
     needs: [changes, ios]
-    if: ${{ !cancelled() && needs.ios.result == 'cancelled' }}
+    if: ${{ always() && needs.ios.result == 'cancelled' }}
     runs-on: macos-15
     timeout-minutes: 55
     steps: *ios-steps
