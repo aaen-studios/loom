@@ -23,6 +23,9 @@ struct LoomApp: App {
                     Task { await Notifications.registerIfAllowed() }
                     #if DEBUG
                     FrameMeter.shared.start()
+                    // `-still`, for the UI tests: nothing animates, so XCUITest finds the app
+                    // idle after each tap rather than waiting a minute for it (LOO-751).
+                    if ProcessInfo.processInfo.arguments.contains("-still") { UIView.setAnimationsEnabled(false) }
                     #endif
                 }
                 .onOpenURL { looms.opened($0) }

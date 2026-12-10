@@ -195,12 +195,12 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(smiley(app).waitForExistence(timeout: 10), "the chat's composer")
         // Blank bubbles while they're on their way, and not "Nothing here yet".
         let ghosts = app.descendants(matching: .any)["Loading messages"].firstMatch
-        let coming = ghosts.waitForExistence(timeout: 3)
+        let coming = ghosts.waitForExistence(timeout: 5)
         shot(app, "\(agent) waiting")
         XCTAssertTrue(coming, "the messages show they're on their way")
         XCTAssertFalse(app.staticTexts["Nothing here yet"].exists)
         let newest = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", last)).firstMatch
-        let shown = onScreen(newest, timeout: 8)
+        let shown = onScreen(newest, timeout: 14)
         shot(app, "\(agent) came")
         XCTAssertTrue(shown, "the newest message is on screen without a scroll")
         XCTAssertFalse(ghosts.exists, "the blank bubbles went")

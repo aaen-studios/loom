@@ -30,7 +30,10 @@ final class WeftDragUITests: XCTestCase {
         let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let to = above.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.2))
         from.press(forDuration: 0.6, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 4)
-        // Its new order shows while the sample sends no tree back.
+        // Its new order shows while the sample sends no tree back, once the row has settled
+        // in its place, which a slow simulator takes a moment for (LOO-751).
+        let until = Date().addingTimeInterval(5)
+        while row.frame.minY >= above.frame.minY && Date() < until { Thread.sleep(forTimeInterval: 0.2) }
         XCTAssertLessThan(row.frame.minY, above.frame.minY, "it's above the row it was let go on")
         shot(app, name("weft drag sorted"))
     }

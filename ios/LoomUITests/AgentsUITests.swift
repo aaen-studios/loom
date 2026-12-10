@@ -9,7 +9,8 @@ final class AgentsUITests: XCTestCase {
     func testTheRowsSayWhatWasSaidAndOpenTheChat() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-many"]
+        // Nothing animating, so the waits after its long press's menu don't take a minute each.
+        app.launchArguments = ["-sample", "-many", "-still"]
         app.launch()
         let casper = app.buttons["Casper"]
         XCTAssertTrue(casper.waitForExistence(timeout: 20), "Casper's pinned card")

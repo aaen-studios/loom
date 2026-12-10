@@ -51,9 +51,10 @@ struct LivePiece: Equatable, Sendable {
         self.began = began
     }
 
-    /// How long it has played at `t`, in ms.
+    /// How long it has played at `t`, in ms, to the nearest: a `Date` keeps its time from
+    /// 2001, so 1.4 s after a time can come out as 1.39999… s.
     func elapsed(_ t: Date) -> Int {
-        max(Int(t.timeIntervalSince(began) * 1000), 0)
+        max(Int((t.timeIntervalSince(began) * 1000).rounded()), 0)
     }
 
     /// Whether it's still playing at `t`.

@@ -26,6 +26,10 @@ on:
         description: Run every job, on every platform
         type: boolean
         default: false
+    outputs:
+      passed:
+        description: Whether the ci job passed, counting a macOS job's macos-15 stand-in where GitHub found no macos-latest runner for it, as the run's own result doesn't
+        value: ${{ jobs.ci.outputs.passed }}
 
 # Nothing here writes: the jobs that need more ask for it themselves. A pull request from
 # a fork runs with no secrets, as GitHub runs pull_request.
@@ -61,6 +65,7 @@ jobs:
     outputs:
       calx: ${{ steps.pick.outputs.calx }}
       calx_matrix: ${{ steps.pick.outputs.calx_matrix }}
+      calx_macos: ${{ steps.pick.outputs.calx_macos }}
       podman: ${{ steps.pick.outputs.podman }}
       notes_step: ${{ steps.pick.outputs.notes_step }}
       site: ${{ steps.pick.outputs.site }}
@@ -207,18 +212,18 @@ jobs:
           every='{"system":["debian","ubuntu","fedora"],"runtime":["podman","docker"]}'
           debian='{"system":["debian"],"runtime":["podman","docker"]}'
           # Calx on Linux in two shards side by side, the first with the checks besides
-          # the protocol tests; Windows and macOS whole.
+          # the protocol tests; Windows whole. The Mac's run in a job of their own, calx-macos,
+          # so its macos-15 stand-in knows when it's the Mac that found no runner.
           linux='{"os":"ubuntu-latest","shard":"1/2","slot":"","first":true},{"os":"ubuntu-latest","shard":"2/2","slot":"-2","first":false}'
           windows='{"os":"windows-latest","shard":"","slot":"","first":true}'
-          macos='{"os":"macos-latest","shard":"","slot":"","first":true}'
           {
             if [ "$FULL" = true ]; then
-              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
+              printf 'calx=true\ncalx_macos=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
               echo "computer_matrix=$every"
-              echo "calx_matrix={\"include\":[$linux,$windows,$macos]}"
+              echo "calx_matrix={\"include\":[$linux,$windows]}"
             elif [ "$PR" != true ]; then
               # A push to main: the Linux checks, with every protocol test.
-              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
+              printf 'calx=true\ncalx_macos=false\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
               echo "computer_matrix=$debian"
               echo "calx_matrix={\"include\":[$linux]}"
             else
@@ -233,7 +238,7 @@ jobs:
               on install "$INSTALL"
               own docker "$DOCKER"
               own desktop "$DESKTOP"
-              printf 'desktop_release=false\ndesktop_mac=false\ndesktop_linux=false\nios=false\n'
+              printf 'calx_macos=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\nios=false\n'
               own notes "$NOTES"
               if [ "$COMPUTER" = true ]; then
                 echo computer=true
@@ -265,7 +270,7 @@ jobs:
     # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
     # without the object cache (#568).
     timeout-minutes: 30
-    steps:
+    steps: &calx-steps
       # With the commit a pull request merges into, HEAD^1, for what it changed.
       - uses: actions/checkout@v7
         with:
@@ -321,6 +326,39 @@ jobs:
         run: |
           CALX_CACHE_MB="$CALX_TRIM_MB" calx build "$RUNNER_TEMP/calx-trim.calx" -o "$RUNNER_TEMP/calx-trim"
           du -sm "$CALX_CACHE"
+
+  # The Mac's Calx checks, as the calx job runs each of its others, in a job of their own
+  # so that the stand-in below knows when it's this one GitHub found no runner for.
+  calx-macos:
+    name: calx (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.calx_macos == 'true'
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, shard: "", slot: "", first: true }
+    runs-on: macos-latest
+    # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
+    # without the object cache (#568).
+    timeout-minutes: 30
+    steps: *calx-steps
+
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
+  calx-macos-15:
+    name: calx (macos-15)
+    needs: [changes, calx-macos]
+    if: ${{ always() && (needs.calx-macos.result == 'abandoned' || needs.calx-macos.result == 'cancelled') }}
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, shard: "", slot: "", first: true }
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps: *calx-steps
 
   # The release's notes step (.github/actions/notes), as release.yml runs it, for a
   # release tagged after its code: the tag is made here, on what was checked out, and the
@@ -704,8 +742,17 @@ jobs:
     if: needs.changes.outputs.desktop_mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
-    steps:
+    steps: &desktop-macos-steps
       - uses: actions/checkout@v7
+
+      # Xcode 26 or later. macos-latest's default is; macos-15's is 16.4, beside 26.3,
+      # for the macos-15 job that stands in when no macos-latest runner is found.
+      - name: Xcode
+        run: |
+          if ! xcodebuild -version | grep -qE '^Xcode (2[6-9]|[3-9][0-9])'; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
 
       - uses: ./.github/actions/calx
 
@@ -766,6 +813,19 @@ jobs:
         run: |
           calx scripts/mac.calx check build/mac/loom.app
           calx tests/setup/mac_signature.calx build/mac/loom.app
+
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
+  desktop-macos-15:
+    name: desktop (macos-15)
+    needs: [changes, desktop-macos]
+    if: ${{ always() && (needs.desktop-macos.result == 'abandoned' || needs.desktop-macos.result == 'cancelled') }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps: *desktop-macos-steps
 
   # The Linux app, on x86_64 and on Arm: its checks on Linux, the AppImage and tarball made
   # as a release's are, started under Xvfb and sway (tests/setup/linux.calx), its pictures
@@ -855,9 +915,18 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
-    timeout-minutes: 35
-    steps:
+    timeout-minutes: 55
+    steps: &ios-steps
       - uses: actions/checkout@v7
+
+      # Xcode 26 or later. macos-latest's default is; macos-15's is 16.4, beside 26.3,
+      # for the macos-15 job that stands in when no macos-latest runner is found.
+      - name: Xcode
+        run: |
+          if ! xcodebuild -version | grep -qE '^Xcode (2[6-9]|[3-9][0-9])'; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
 
       - uses: ./.github/actions/calx
 
@@ -881,42 +950,30 @@ jobs:
       - name: Build
         run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
-      # LiveTests.aPieceGoesOnFromWhereItWas fails until LOO-721 is fixed, so it's left out here.
       - name: Unit tests
         run: |
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/tests.xcresult \
-            '-skip-testing:LoomTests/LiveTests/aPieceGoesOnFromWhereItWas()'
+            -resultBundlePath build/ios/tests.xcresult
 
-      # Built, not run: on this runner they take 15 minutes and three fail (LOO-751).
       - name: UI tests build
         run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
-      # But for how the chat scrolls (LOO-761), which take a few minutes: a long reply
-      # streaming into a long chat, read further up, a send, the keyboard and a slow drag
-      # up. The app writes each frame it draws to the meter's folder, and the tests what
-      # they measured to its samples.txt.
-      - name: Chat scroll tests
+      # Every UI test (LOO-751), how the chat scrolls among them (LOO-761): the app writes
+      # each frame it draws to the meter's folder, and those tests what they measured to
+      # its samples.txt.
+      - name: UI tests
         env:
           TEST_RUNNER_LOOM_METER: ${{ runner.temp }}/meter
         run: |
           mkdir -p "$TEST_RUNNER_LOOM_METER"
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/chat-scroll.xcresult \
-            -only-testing:LoomUITests/ChatScrollUITests
+            -resultBundlePath build/ios/ui.xcresult
 
       - name: Chat scroll measurements
         if: always()
         run: cat "${{ runner.temp }}/meter/samples.txt" 2>/dev/null || echo "no measurements"
 
-      # And whether the pinned agent card draws its thread (#585), in seconds.
-      - name: UI test of the pinned card
-        run: |
-          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/ui.xcresult \
-            '-only-testing:LoomUITests/AgentsUITests/testThePinnedCardDrawsItsThread'
-
-      - name: The UI test's screenshots
+      - name: The UI tests' screenshots
         if: always()
         run: test ! -d build/ios/ui.xcresult || xcrun xcresulttool export attachments --path build/ios/ui.xcresult --output-path build/ios/ui-shots
 
@@ -941,18 +998,44 @@ jobs:
           path: build/ios/*.xcresult
           if-no-files-found: ignore
 
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
+  ios-15:
+    name: iphone (macos-15)
+    needs: [changes, ios]
+    if: ${{ always() && (needs.ios.result == 'abandoned' || needs.ios.result == 'cancelled') }}
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps: *ios-steps
+
   # The one check a pull request needs: every job that ran passed, and the rest had
-  # nothing to check.
+  # nothing to check. A macOS job that was abandoned or cancelled passed if its macos-15
+  # stand-in did.
   ci:
     if: always()
-    needs: [changes, calx, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-linux, ios]
+    needs: [changes, calx, calx-macos, calx-macos-15, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-macos-15, desktop-linux, ios, ios-15]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
     steps:
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+      - id: check
+        env:
+          RESULTS: >-
+            ${{ needs.changes.result }} ${{ needs.release-notes.result }} ${{ needs.credits.result }}
+            ${{ needs.computer.result }} ${{ needs.site.result }} ${{ needs.install.result }}
+            ${{ needs.docker.result }} ${{ needs.desktop.result }} ${{ needs.desktop-release.result }}
+            ${{ needs.desktop-linux.result }}
+            ${{ needs.calx.result }}
+            ${{ (needs.calx-macos.result == 'abandoned' || needs.calx-macos.result == 'cancelled') && needs.calx-macos-15.result == 'success' && 'success' || needs.calx-macos.result }}
+            ${{ (needs.desktop-macos.result == 'abandoned' || needs.desktop-macos.result == 'cancelled') && needs.desktop-macos-15.result == 'success' && 'success' || needs.desktop-macos.result }}
+            ${{ (needs.ios.result == 'abandoned' || needs.ios.result == 'cancelled') && needs.ios-15.result == 'success' && 'success' || needs.ios.result }}
         run: |
           echo "$RESULTS"
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
+          echo passed=true >> "$GITHUB_OUTPUT"
