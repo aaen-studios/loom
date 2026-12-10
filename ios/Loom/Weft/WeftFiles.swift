@@ -196,6 +196,7 @@ extension WeftUi {
         guard let ui = held[key]?.ui else { return }
         ui.values[node] = .array(files)
         ui.local.merge(local) { _, b in b }
+        keepUnsent(ui)
     }
 }
 

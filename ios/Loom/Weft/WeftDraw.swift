@@ -23,7 +23,21 @@ struct WeftBlock: View {
     var invalid: WeftInvalid?
     var act: (WAct) -> Void
 
-    @State private var ui = WeftUi()
+    @State private var ui: WeftUi
+
+    /// `own`, its loom, message and view, keeps what the person put in it and didn't send
+    /// while they're away from it; "" where nothing is kept.
+    init(view: WeftView, tint: Color, files: [String: String] = [:], picked: WeftPicked? = nil, key: String = "", own: String = "", invalid: WeftInvalid? = nil, act: @escaping (WAct) -> Void) {
+        self.view = view
+        self.tint = tint
+        self.files = files
+        self.picked = picked
+        self.key = key
+        self.invalid = invalid
+        self.act = act
+        _ui = State(initialValue: WeftUi.state(own))
+    }
+
     @State private var width: Double = 0
     @FocusState private var keysOn: Bool
     @Environment(\.colorScheme) private var scheme
@@ -437,6 +451,7 @@ struct WCtx {
             guard let form else { return }
             // A form sent from a sheet opened by its name closes it.
             defer { ui.sheets.removeAll() }
+            defer { WeftUi.letGoUnsent(ui) }
             let values = form.fields.map { ($0.name, ui.values[$0.node] ?? $0.start) }
             let byName: JSON = .object(Dictionary(values, uniquingKeysWith: { _, b in b }))
             switch form.press {
@@ -2069,7 +2084,7 @@ struct WeftInChat: View {
         let key = WeftAudio.key(message, view.id)
         VStack(alignment: .leading, spacing: Tokens.Space.xs + 2) {
             VStack(alignment: .leading, spacing: 0) {
-                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key, invalid: model.weft.invalid[WeftState.key(message, view.id)]) { a in
+                WeftBlock(view: drawn, tint: tint, files: model.files, picked: picked, key: key, own: "\(session.dir)\u{1f}\(key)", invalid: model.weft.invalid[WeftState.key(message, view.id)]) { a in
                     session.viewAct(message: message, view: view.id, a)
                 }
                 // A node's context menu ends with the view's own items; a new ask of

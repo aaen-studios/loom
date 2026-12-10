@@ -1219,3 +1219,35 @@ struct WeftCopyTests {
         #expect(UIPasteboard.general.string == shown)
     }
 }
+
+// A form the person filled in part of and didn't send, in a chat they left (GH #725).
+@MainActor
+struct WeftUnsentTests {
+    @Test func aViewPickedInIsKeptUntilItsFormIsSent() {
+        let own = "servers/2\u{1f}m_1\u{1f}trip"
+        let ui = WeftUi.state(own)
+        // Nothing put in yet: drawn again, it's new.
+        #expect(WeftUi.state(own) !== ui)
+        ui.picked("ride", value: "Bike", raw: "Bike", handler: nil, filter: nil)
+        let back = WeftUi.state(own)
+        #expect(back === ui && back.values["ride"] == "Bike")
+        // Another loom's view with the same ids isn't it.
+        #expect(WeftUi.state("\u{1f}m_1\u{1f}trip") !== ui)
+        WeftUi.letGoUnsent(ui)
+        #expect(WeftUi.state(own) !== ui)
+    }
+
+    @Test func onlyTheNewestAreKept() {
+        let all = (0...WeftUi.unsentMost).map { WeftUi.state("\u{1f}m_\($0)\u{1f}v") }
+        for (k, ui) in all.enumerated() { ui.typed("n\(k)", text: "x", kind: "text", handler: nil, filter: nil) }
+        #expect(WeftUi.state("\u{1f}m_0\u{1f}v") !== all[0])
+        #expect(WeftUi.state("\u{1f}m_1\u{1f}v") === all[1])
+        for ui in all { WeftUi.letGoUnsent(ui) }
+    }
+
+    @Test func aViewOutsideAChatIsntKept() {
+        let ui = WeftUi.state("")
+        ui.typed("n1", text: "x", kind: "text", handler: nil, filter: nil)
+        #expect(WeftUi.state("") !== ui)
+    }
+}

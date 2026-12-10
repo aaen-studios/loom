@@ -373,6 +373,7 @@ final class WeftUi {
     func typed(_ id: String, text: String, kind: String, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = .string(text)
         cleared(id)
+        Self.keepUnsent(self)
         let every: TimeInterval
         let send: (JSON) -> Void
         let value: JSON
@@ -487,6 +488,7 @@ final class WeftUi {
     func picked(_ id: String, value: JSON, raw: JSON, handler: String?, filter: String?, keep: String? = nil) {
         values[id] = value
         cleared(id)
+        Self.keepUnsent(self)
         if let handler {
             sent[id] = (plain(value), .now)
             act(.event(id, handler, raw))
@@ -513,6 +515,40 @@ final class WeftUi {
 
     /// The refusals a view has taken, while the app runs.
     static var taken: Set<Int> = []
+
+    /// What `unsent` knows it by: its loom, message and view, or "" where it isn't kept.
+    @ObservationIgnored var own = ""
+
+    /// The most views whose unsent input `unsent` keeps.
+    static let unsentMost = 32
+
+    /// The state of each view the person typed, picked or put files in and hasn't sent, by
+    /// `own`, oldest first. It's kept while the app runs, as the desktop keeps it, so
+    /// leaving the chat or scrolling far from the view doesn't empty it (GH #725).
+    private static var unsent: [(own: String, ui: WeftUi)] = []
+
+    /// The state of the view `own`: the one kept since the person left it with something
+    /// unsent, or a new one.
+    static func state(_ own: String) -> WeftUi {
+        if !own.isEmpty, let kept = unsent.first(where: { $0.own == own }) { return kept.ui }
+        let ui = WeftUi()
+        ui.own = own
+        return ui
+    }
+
+    /// Keeps `ui`, newest last, since the person put something in it that isn't sent; the
+    /// oldest kept goes past `unsentMost`.
+    static func keepUnsent(_ ui: WeftUi) {
+        guard !ui.own.isEmpty else { return }
+        unsent.removeAll { $0.own == ui.own }
+        unsent.append((ui.own, ui))
+        if unsent.count > unsentMost { unsent.removeFirst(unsent.count - unsentMost) }
+    }
+
+    /// Lets go of `ui` once its form is sent: it's kept only while it's drawn.
+    static func letGoUnsent(_ ui: WeftUi) {
+        unsent.removeAll { $0.own == ui.own }
+    }
 }
 
 /// What the instance said was wrong with a form sent from here (`view.invalid`): each
