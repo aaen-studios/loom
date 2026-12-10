@@ -855,7 +855,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
 
@@ -886,35 +886,25 @@ jobs:
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme Loom -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
             -resultBundlePath build/ios/tests.xcresult
 
-      # Built, not run: on this runner they take 15 minutes and three fail (LOO-751).
       - name: UI tests build
         run: xcodebuild build-for-testing -quiet -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd
 
-      # But for how the chat scrolls (LOO-761), which take a few minutes: a long reply
-      # streaming into a long chat, read further up, a send, the keyboard and a slow drag
-      # up. The app writes each frame it draws to the meter's folder, and the tests what
-      # they measured to its samples.txt.
-      - name: Chat scroll tests
+      # Every UI test (LOO-751), how the chat scrolls among them (LOO-761): the app writes
+      # each frame it draws to the meter's folder, and those tests what they measured to
+      # its samples.txt.
+      - name: UI tests
         env:
           TEST_RUNNER_LOOM_METER: ${{ runner.temp }}/meter
         run: |
           mkdir -p "$TEST_RUNNER_LOOM_METER"
           xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/chat-scroll.xcresult \
-            -only-testing:LoomUITests/ChatScrollUITests
+            -resultBundlePath build/ios/ui.xcresult
 
       - name: Chat scroll measurements
         if: always()
         run: cat "${{ runner.temp }}/meter/samples.txt" 2>/dev/null || echo "no measurements"
 
-      # And whether the pinned agent card draws its thread (#585), in seconds.
-      - name: UI test of the pinned card
-        run: |
-          xcodebuild test-without-building -project ios/Loom.xcodeproj -scheme LoomUI -destination "$SIMULATOR" -derivedDataPath build/ios/dd \
-            -resultBundlePath build/ios/ui.xcresult \
-            '-only-testing:LoomUITests/AgentsUITests/testThePinnedCardDrawsItsThread'
-
-      - name: The UI test's screenshots
+      - name: The UI tests' screenshots
         if: always()
         run: test ! -d build/ios/ui.xcresult || xcrun xcresulttool export attachments --path build/ios/ui.xcresult --output-path build/ios/ui-shots
 

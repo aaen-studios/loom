@@ -47,7 +47,8 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private var stopped = false
     /// `-uncached` has each chat's messages come as they do for a chat the core hasn't
     /// fetched yet, the first time it's opened on a phone: none at first, then all of them
-    /// a moment later. `filled` says which are being fetched (false) and which came (true).
+    /// 6 s later, long enough for a slow simulator to have drawn the chat waiting for them
+    /// (LOO-751). `filled` says which are being fetched (false) and which came (true).
     private let uncached = ProcessInfo.processInfo.arguments.contains("-uncached")
     private var filled: [String: Bool] = [:]
 
@@ -1019,7 +1020,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 // with more to come, and `core.filled` once they've come.
                 if filled[c] == nil {
                     filled[c] = false
-                    later(3) { [self] in
+                    later(6) { [self] in
                         filled[c] = true
                         tell(["t": "core.filled", "conversation": JSON(c)])
                     }

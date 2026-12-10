@@ -49,14 +49,16 @@ final class ViewMenuUITests: XCTestCase {
         let allow = springboard.buttons["Allow"]
         let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Time for a break")).firstMatch
         // The reminder comes 2 s after the phone lets loom notify: at once when it already
-        // may, or once Allow is tapped. Where springboard's banner can't be read (with the
-        // runner launched by simctl, as ios/README.md says, XCUITest can't reach the
+        // may, or once Allow is tapped, and springboard's banner is waited on for 15 s, as a
+        // slow simulator's can take that long (LOO-751). Where it can't be read (with the
+        // runner launched by simctl, which sets LOOM_UI_SHOTS, XCUITest can't reach the
         // process that draws it), it's tapped where it shows, 5.5 s after that yes, when
         // it has slid in and before it goes.
         let start = Date()
         var yes = start
         var asked = false
-        while !banner.exists && Date().timeIntervalSince(yes) < 5.5 {
+        let readable = ProcessInfo.processInfo.environment["LOOM_UI_SHOTS"] == nil
+        while !banner.exists && Date().timeIntervalSince(yes) < (readable ? 15 : 5.5) {
             if !asked, allow.exists {
                 allow.tap()
                 asked = true

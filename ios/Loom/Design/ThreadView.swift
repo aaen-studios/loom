@@ -150,9 +150,15 @@ struct ThreadLine: Shape {
     }
 }
 
+/// `-still`, for the UI tests, draws every thread still: after each tap XCUITest waits
+/// for the app to go idle, which a thread moving in a long press's menu never lets it
+/// do, so each such wait took a minute (LOO-751).
+private let stillThreads = ProcessInfo.processInfo.arguments.contains("-still")
+
 /// Whether a thread in this state moves, so its view keeps drawing frames: while the
 /// agent works, and for the snap after it finishes, until `settled` says it's over.
 func moves(_ mood: Mood, _ snapped: Date?, settled: Date? = nil) -> Bool {
+    if stillThreads { return false }
     if mood != .idle && mood != .failed { return true }
     guard let snapped, snapped != settled else { return false }
     return Date.now.timeIntervalSince(snapped) < 1.2
