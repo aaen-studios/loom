@@ -31,9 +31,11 @@ pub(super) struct RoutineUi {
     pub run_open: Option<String>,
     /// The week the calendar shows, in weeks from this one.
     pub week: i64,
-    /// The event it runs on, for "On an event", as it's picked, and the T3 thread typed.
+    /// The event it runs on, for "On an event", as it's picked, the T3 thread typed, and
+    /// Gmail's search.
     pub event: model::watch::RoutineEvent,
     pub thread_in: Entity<InputState>,
+    pub mail_in: Entity<InputState>,
     /// Its script, a command or a Calx script (`use_calx` says which shows), and the
     /// seconds it may take, as typed, and whether it runs its script only.
     pub gate_in: Entity<InputState>,
@@ -68,6 +70,7 @@ impl RoutineUi {
         let to_in = field(window, cx, "20:00");
         let time_in = field(window, cx, "HH:MM");
         let thread_in = field(window, cx, "Thread id");
+        let mail_in = field(window, cx, "is:unread in:inbox");
         let gate_in = field(window, cx, "gh pr view 8006 --json state | ./changed.sh");
         let gate_seconds_in = field(window, cx, "60");
         let calx_in = cx.new(|cx| {
@@ -85,7 +88,7 @@ impl RoutineUi {
         let ready = [
             &query_in, &tool_in, &args_in, &path_in, &url_in, &find_in, &repo_in,
         ];
-        for state in [&thread_in, &gate_in, &gate_seconds_in]
+        for state in [&thread_in, &mail_in, &gate_in, &gate_seconds_in]
             .into_iter()
             .chain(ready)
         {
@@ -143,6 +146,7 @@ impl RoutineUi {
             week: 0,
             event: model::watch::RoutineEvent::default(),
             thread_in,
+            mail_in,
             gate_in,
             calx_in,
             use_calx: false,
@@ -896,6 +900,7 @@ impl Loom {
         // On an event, once there's something to watch: an Acta board, or a T3 server.
         let watchable = !self.model.acta_boards.is_empty()
             || !self.model.event_servers("t3").is_empty()
+            || !self.model.event_servers("gmail").is_empty()
             || repeat == "event";
         let mut kinds = Vec::new();
         for (kind, label) in [
@@ -1014,16 +1019,24 @@ impl Loom {
     /// to Done; on T3, the first T3 server's thread finishing. Acta when T3 is asked for
     /// and there's none, and T3 when Acta is and the person has no boards.
     fn new_event(&self, integration: &str) -> model::watch::RoutineEvent {
+        let gmail = self.model.event_servers("gmail");
+        if integration == "gmail" && !gmail.is_empty() {
+            return model::watch::RoutineEvent::new_gmail(&gmail[0]);
+        }
         let boards = &self.model.acta_boards;
         let t3 = self.model.event_servers("t3");
         let on_t3 = (integration == "t3" && !t3.is_empty()) || boards.is_empty();
         if on_t3 && !t3.is_empty() {
             return model::watch::RoutineEvent::new_t3(&t3[0]);
         }
+        if boards.is_empty() && !gmail.is_empty() {
+            return model::watch::RoutineEvent::new_gmail(&gmail[0]);
+        }
         model::watch::RoutineEvent::new_acta(boards.first().map_or("", |(_, b)| b.as_str()))
     }
 
-    /// "On an event"'s rows: Acta or T3 when the person has both, which server when they
+    /// "On an event"'s rows: Acta, T3 or Gmail when the person has more than one, which
+    /// server when they
     /// have several, and on Acta the board and what happens on it (a move to a status,
     /// a new card or a comment), or on T3 the thread.
     fn routine_event_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1031,9 +1044,20 @@ impl Loom {
         let mut rows = Vec::new();
         let boards = self.model.acta_boards.clone();
         let t3 = self.model.event_servers("t3");
-        if !boards.is_empty() && !t3.is_empty() {
+        let gmail = self.model.event_servers("gmail");
+        let mut offered: Vec<(&'static str, &'static str)> = Vec::new();
+        if !boards.is_empty() {
+            offered.push(("acta", "Acta"));
+        }
+        if !t3.is_empty() {
+            offered.push(("t3", "T3"));
+        }
+        if !gmail.is_empty() {
+            offered.push(("gmail", "Gmail"));
+        }
+        if offered.len() > 1 {
             let mut kinds = Vec::new();
-            for (kind, label) in [("acta", "Acta"), ("t3", "T3")] {
+            for (kind, label) in offered {
                 kinds.push(
                     self.segment(
                         format!("routine-event-{kind}"),
@@ -1084,6 +1108,11 @@ impl Loom {
         }
         if e.integration == "t3" {
             rows.push(self.field_row("Thread", Input::new(&self.routine_ui.thread_in)));
+            return rows;
+        }
+        // Gmail: new mail its search finds (LOO-455).
+        if e.integration == "gmail" {
+            rows.push(self.field_row("Search", Input::new(&self.routine_ui.mail_in)));
             return rows;
         }
         // The board, from the person's own.
@@ -1484,6 +1513,54 @@ impl Loom {
             rows.push(item.into_any_element());
         }
         self.group(Some("History"), rows)
+    }
+
+    /// The open routine's versions, newest first: when, who made it and what it changed,
+    /// and Roll back on each but the newest (LOO-455).
+    fn routine_versions_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let now = Local::now();
+        let mut rows = Vec::new();
+        for (k, v) in self.model.routine_versions.iter().enumerate() {
+            let revision = v.revision;
+            let back = (k > 0).then(|| {
+                self.small_button(format!("routine-back-{revision}"), "Roll back", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.model.roll_back_routine(revision) {
+                            this.send(f);
+                        }
+                        cx.notify();
+                    }))
+            });
+            rows.push(
+                div()
+                    .px(px(space::L))
+                    .py(px(space::S + 2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .flex_none()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(when_sent(v.at, now)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(size::SMALL))
+                            .text_color(p.ink_2)
+                            .child(v.line.clone()),
+                    )
+                    .children(back)
+                    .into_any_element(),
+            );
+        }
+        self.group(Some("Versions"), rows)
     }
 
     /// An open run: what it posted and what its agent answered, or why it failed or was
@@ -2032,6 +2109,7 @@ impl Loom {
         let event = if repeat == "event" {
             let mut e = self.routine_ui.event.clone();
             e.thread = self.routine_ui.thread_in.read(cx).value().to_string();
+            e.query = self.routine_ui.mail_in.read(cx).value().to_string();
             if let Some(why) = e.missing() {
                 self.model.notices.push(why.into());
                 cx.notify();
@@ -2318,6 +2396,10 @@ impl Loom {
         // Its runs, which leave nothing in the chat but what they post.
         if open.is_some() && !self.model.routine_runs.is_empty() {
             groups.push(self.routine_history_group(cx));
+        }
+        // Its versions, each change by the person or its agent, with Roll back (LOO-455).
+        if open.is_some() && self.model.routine_versions.len() > 1 {
+            groups.push(self.routine_versions_group(cx));
         }
         let editing = open.clone().unwrap_or_default();
         let save = self

@@ -110,6 +110,13 @@ struct Composer: View {
             if let now { replaceEmoji(now) }
         }
         .onChange(of: model.voice.heard) { _, now in dictation(now) }
+        // Words a card's button started, such as Change on a new routine's card.
+        .onChange(of: model.startWords) { _, words in
+            guard let words else { return }
+            box.view?.insertText(words)
+            box.view?.becomeFirstResponder()
+            model.startWords = nil
+        }
         // Words typed as an answer that the instance refused, back to send again.
         .onChange(of: model.answerBack) { _, now in
             guard let now else { return }

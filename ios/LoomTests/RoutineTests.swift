@@ -421,6 +421,37 @@ import Testing
         #expect(m.routineRuns.isEmpty)
     }
 
+    @Test func newMailInGmailIsAnEventThroughComposio() {
+        var e = RoutineEvent.newGmail("composio")
+        #expect(e.words([]) == "When new mail comes in Gmail")
+        #expect(e.json == ["integration": "gmail", "server": "composio", "target": ["query": "is:unread in:inbox"], "kind": "new"])
+        #expect(RoutineEvent(e.json) == e)
+        e.query = "from:billing@example.com"
+        #expect(e.words([]) == "When new mail in Gmail matches from:billing@example.com")
+        e.server = ""
+        #expect(e.missing != nil)
+        #expect(serverIs("gmail", catalog: "", name: "composio", url: "https://backend.composio.dev/v3/mcp/x"))
+        #expect(!serverIs("gmail", catalog: "", name: "acta", url: "https://acta.aaenz.no/api/mcp"))
+    }
+
+    @Test func aRoutinesVersionsComeWithItsRunsAndRollBack() throws {
+        let m = caughtUp()
+        let ask = try #require(m.loadRoutineRuns("rt_1"))
+        _ = m.fetches()
+        answer(m, ask, ["value": ["runs": []]])
+        let versions = try #require(m.fetches().first { $0["name"] == "routine.revisions" })
+        #expect(versions["args"] == ["id": "rt_1"])
+        answer(m, versions, ["value": ["revisions": [
+            ["revision": 2, "by_name": "Hermes", "at": 2000, "what": "changed its script", "line": "Hermes changed its script"],
+            ["revision": 1, "by_name": "You", "at": 1000, "what": "made it", "line": "You made it"],
+        ]]])
+        #expect(m.routineVersions.map(\.line) == ["Hermes changed its script", "You made it"])
+        let back = try #require(m.rollBackRoutine(1))
+        #expect(back["name"] == "routine.rollback" && back["args"] == ["id": "rt_1", "revision": 1])
+        _ = m.loadRoutineRuns("rt_2")
+        #expect(m.routineVersions.isEmpty)
+    }
+
     @Test func nextIsTheRoutinesOwnWhileItsScheduleIsAsSavedAndElseTheInstances() throws {
         let m = caughtUp()
         let saved = Routine(["id": "rt_1", "schedule": ["every": 30], "on": true, "upcoming": [100, 200, 300]])

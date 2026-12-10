@@ -1,0 +1,89 @@
+module tests.protocol.routine_versions
+
+// A routine's versions (LOO-455, docs/routines.md, "Routines"): each change to a
+// routine, the person's or its agent's, is a version with who made it and what
+// it changed; routine.rollback puts an old one back as a new version; and a
+// change of nothing a version keeps makes none.
+//
+//     calx tests/protocol/routine_versions.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+fn versions(app: mut Session, q: str, id: String) -> List<Json> ! Error {
+    let r = try app.cmd(q, "routine.revisions", Obj.new().s("id", id).done())
+    let Json.Array(list) = at(at(r.copy(), "value"), "revisions") else return List<Json>()
+    return list
+}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", 120000)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn gate_of(app: mut Session, q: str, id: String) -> String ! Error {
+    let listed = try app.cmd(q, "routine.list", Obj.new().done())
+    let Json.Array(rs) = at(at(listed, "value"), "routines") else return String()
+    for r in rs {
+        if str_at(r.copy(), "id") == some(id.copy()) { return str_at(at(r, "gate"), "command") ?? String() }
+    }
+    return String()
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Hermes")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let put = try app.cmd("q_3", "routine.put", Obj.new().s("name", String("Label mail")).s("agent", agent.copy()).s("prompt", String("Label the new mail.")).j("schedule", Obj.new().i("every", 60).done()).j("gate", Obj.new().s("command", String("echo a")).done()).b("notify", false).done())
+    let id = str_at(at(at(put, "value"), "routine"), "id") ?? String()
+    let first = try versions(mut app, "q_4", id.copy())
+    try check(first.len() == 1 and str_at(first[0].copy(), "what") == some(String("made it")) and str_at(first[0].copy(), "by_name") == some(String("You")) and int_at(first[0].copy(), "revision") == some(1), "a new routine has one version, made by the person")
+
+    _ = try app.cmd("q_5", "routine.put", Obj.new().s("id", id.copy()).j("gate", Obj.new().s("command", String("echo b")).done()).s("prompt", String("Label the new mail, and archive newsletters.")).done())
+    let second = try versions(mut app, "q_6", id.copy())
+    try check(second.len() == 2 and str_at(second[0].copy(), "what") == some(String("changed its script and its prompt")), "a change is a version saying what it changed")
+    _ = try app.cmd("q_7", "routine.put", Obj.new().s("id", id.copy()).s("name", String("Label mail")).done())
+    let unchanged = try versions(mut app, "q_8", id.copy())
+    try check(unchanged.len() == 2, "a change of nothing a version keeps makes none")
+
+    // Its agent teaches the script a rule, with schedule on its own routine.
+    let call = "/mcp schedule {Obj.new().s("id", id.copy()).s("name", String("Label mail")).j("gate", Obj.new().s("command", String("echo c")).done()).done()}"
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_1")).s("conversation", chat.copy()).s("text", call).done())
+    _ = reply_text(try reply_in(mut app, chat))
+    let third = try versions(mut app, "q_9", id.copy())
+    try check(third.len() == 3 and str_at(third[0].copy(), "by_name") == some(String("Hermes")) and str_at(third[0].copy(), "what") == some(String("changed its script")), "its agent's change to its own script is a version by the agent")
+
+    let back = try app.cmd("q_10", "routine.rollback", Obj.new().s("id", id.copy()).i("revision", 1).done())
+    try check(bool_at(back, "ok") != some(false), "routine.rollback goes back to a version")
+    try check(try gate_of(mut app, "q_11", id.copy()) == "echo a", "and the routine has its script as that version had it")
+    let fourth = try versions(mut app, "q_12", id.copy())
+    try check(fourth.len() == 4 and str_at(fourth[0].copy(), "what") == some(String("went back to version 1")), "going back is a version of its own")
+    let none_there = try app.cmd("q_13", "routine.rollback", Obj.new().s("id", id.copy()).i("revision", 9).done())
+    try check(str_at(at(none_there, "error"), "code") == some(String("not_found")), "a version it doesn't have is refused")
+
+    _ = try app.cmd("q_14", "routine.delete", Obj.new().s("id", id.copy()).done())
+    let gone = try app.cmd("q_15", "routine.revisions", Obj.new().s("id", id).done())
+    try check(str_at(at(gone, "error"), "code") == some(String("not_found")), "a routine deleted takes its versions with it")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nroutine versions: all good")
+}

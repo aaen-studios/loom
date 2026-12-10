@@ -4,7 +4,8 @@
 //! in the warn colour what it costs, at the head's end. Under a line: when it runs, what
 //! its gate wakes its agent for and checks, and the day in a line. Open goes to its page,
 //! Test the gate runs its gate once, or Add a gate asks the agent for one; Details shows
-//! its prompt.
+//! its prompt and its own script. One its agent just made asks Keep, which the card
+//! then says on every device, or Change, which starts the person's message about it.
 
 use super::*;
 use crate::model::gates::gate_parts;
@@ -191,9 +192,47 @@ pub(super) fn card(
                 .child(c.prompt.clone()),
         );
     }
+    // Its own script, as it runs (LOO-455).
+    if c.details && !c.script.is_empty() {
+        frame = frame.row(
+            div()
+                .p(px(space::S))
+                .rounded(px(radius::ROW))
+                .bg(p.hover)
+                .font_family(crate::prefs::mono_font())
+                .text_size(px(size::CAPTION * scale))
+                .line_height(relative(1.5))
+                .text_color(p.ink_2)
+                .child(c.script.clone()),
+        );
+    }
+    // One an agent just made asks Keep or Change: Keep says so on every device, and
+    // Change starts the person's message to its agent about it.
+    if c.asks {
+        let (keeper, message, card_id) = (this.clone(), c.message.clone(), card.id.clone());
+        frame = frame.action(
+            card_button(p, format!("routine-card-keep-{key}"), "Keep", true).on_click(
+                move |_, _, cx| {
+                    let _ = keeper.update(cx, |loom, cx| {
+                        let f = loom.model.keep_routine_card(&message, &card_id);
+                        loom.send(f);
+                        cx.notify();
+                    });
+                },
+            ),
+        );
+        let (this, words) = (this.clone(), routine_card::change_words(&card.title));
+        frame = frame.action(
+            card_button(p, format!("routine-card-change-{key}"), "Change", false).on_click(
+                move |_, window, cx| {
+                    let _ = this.update(cx, |loom, cx| loom.start_writing(&words, window, cx));
+                },
+            ),
+        );
+    }
     let open = {
         let (this, id) = (this.clone(), c.routine.clone());
-        card_button(p, format!("routine-card-open-{key}"), "Open", true).on_click(
+        card_button(p, format!("routine-card-open-{key}"), "Open", !c.asks).on_click(
             move |_, window, cx| {
                 let _ = this.update(cx, |loom, cx| loom.open_routine_card(&id, window, cx));
             },
@@ -280,6 +319,23 @@ impl Loom {
         self.model.toggle_routine_card(id);
         self.refresh_rows(cx);
         self.scroller.update(cx, |s, cx| s.remeasure(cx));
+        cx.notify();
+    }
+}
+
+impl Loom {
+    /// Puts `words` in the composer where its cursor is, and the cursor after them, for
+    /// the person to go on writing.
+    pub(super) fn start_writing(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.update(cx, |c, cx| {
+            c.insert(words, window, cx);
+            c.focus(window, cx);
+        });
         cx.notify();
     }
 }

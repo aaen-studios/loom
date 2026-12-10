@@ -4,7 +4,9 @@ import SwiftUI
 /// (RoutineCard.swift), as the desktop's routine card draws it, in the cards' frame: the
 /// repeat tile, its name with the agent's thread, where it posts, and On or Off; then when
 /// it runs, what its gate wakes its agent for and checks, and the day in a line; and Open,
-/// Test the gate or Add a gate, and Details.
+/// Test the gate or Add a gate, and Details, its prompt and its own script. One its agent
+/// just made asks Keep, which the card then says on every device, or Change, which starts
+/// the person's message about it.
 struct RoutineCardView: View {
     @Environment(Session.self) private var session
     var card: Card
@@ -67,14 +69,34 @@ struct RoutineCardView: View {
                             .background(P.cardInset, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
                             .textSelection(.enabled)
                     }
+                    if r.details && !r.script.isEmpty {
+                        Text(r.script)
+                            .font(Fonts.mono(Tokens.PhoneSize.caption, relativeTo: .caption))
+                            .foregroundStyle(P.ink2)
+                            .padding(Tokens.Space.m)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(P.cardInset, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
+                            .textSelection(.enabled)
+                    }
                 }
                 .font(Fonts.small)
                 Flow {
+                    // One its agent just made asks Keep or Change (LOO-455).
+                    if r.asks {
+                        Button("Keep") {
+                            session.send(session.model.keepRoutineCard(message: card.message, card: card.id))
+                        }
+                        .buttonStyle(CardButtonStyle(primary: true))
+                        Button("Change") {
+                            session.model.startWords = changeRoutineWords(card.title)
+                        }
+                        .buttonStyle(CardButtonStyle())
+                    }
                     Button("Open") {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         open = true
                     }
-                    .buttonStyle(CardButtonStyle(primary: true))
+                    .buttonStyle(CardButtonStyle(primary: !r.asks))
                     if e.warn {
                         Button("Add a gate") {
                             session.send(session.model.addGate(card.title))
@@ -88,7 +110,7 @@ struct RoutineCardView: View {
                         .buttonStyle(CardButtonStyle())
                         .disabled(testing)
                     }
-                    if !r.prompt.isEmpty {
+                    if !r.prompt.isEmpty || !r.script.isEmpty {
                         Button("Details") {
                             session.model.toggleRoutineCard(card.routine)
                         }

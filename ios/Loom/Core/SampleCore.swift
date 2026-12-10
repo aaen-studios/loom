@@ -466,6 +466,16 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 event("routine.deleted", ["routine": id])
             case "routine.runs":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["runs": .array(Sample.runs(of: f["args"]["id"].text))]])
+            case "routine.revisions":
+                // Sort the inbox's script, taught a sender by its agent (LOO-455).
+                let now = Sample.now()
+                let versions: [JSON] = f["args"]["id"] == "rt_7" ? [
+                    ["revision": 2, "by": "a_3", "by_name": "Postmaster", "at": JSON(now - 3_600_000), "what": "changed its script", "line": "Postmaster changed its script"],
+                    ["revision": 1, "by": "d_1", "by_name": "You", "at": JSON(now - 5 * 86_400_000), "what": "made it", "line": "You made it"],
+                ] : []
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["revisions": .array(versions)]])
+            case "routine.rollback":
+                tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
             case "routine.state":
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["state": f["args"]["id"] == "rt_7" ? Sample.labelState : [:]]])
             case "routine.test":

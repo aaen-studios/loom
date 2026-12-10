@@ -309,14 +309,17 @@ pub struct Watches {
 /// outside loom it runs on.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoutineEvent {
-    /// `acta` or `t3`; empty before one is picked.
+    /// `acta`, `t3` or `gmail`; empty before one is picked.
     pub integration: String,
     /// The person's MCP server it's on; empty for their Acta.
     pub server: String,
     pub board: String,
     pub card: String,
     pub thread: String,
-    /// For Acta: moved, created, commented, assigned or all. For T3: finished.
+    /// Gmail's search, for new mail in Gmail (LOO-455).
+    pub query: String,
+    /// For Acta: moved, created, commented, assigned or all. For T3: finished. For
+    /// Gmail: new.
     pub kind: String,
     /// For a move to one status.
     pub to: String,
@@ -355,6 +358,7 @@ impl RoutineEvent {
             board: s(target, "board"),
             card: s(target, "card"),
             thread: s(target, "thread"),
+            query: s(target, "query"),
             kind: s(v, "kind"),
             to: s(v, "to"),
             integration,
@@ -383,9 +387,23 @@ impl RoutineEvent {
         }
     }
 
+    /// A new event on Gmail: new mail that its search finds, through the person's
+    /// Composio `server`.
+    pub fn new_gmail(server: &str) -> RoutineEvent {
+        RoutineEvent {
+            integration: "gmail".into(),
+            server: server.into(),
+            query: "is:unread in:inbox".into(),
+            kind: "new".into(),
+            ..RoutineEvent::default()
+        }
+    }
+
     /// As `routine.put` takes it.
     pub fn to_json(&self) -> Value {
-        let target = if self.integration == "t3" {
+        let target = if self.integration == "gmail" {
+            json!({"query": self.query.trim()})
+        } else if self.integration == "t3" {
             json!({"thread": self.thread.trim()})
         } else if self.card.is_empty() {
             json!({"board": self.board})
@@ -408,6 +426,10 @@ impl RoutineEvent {
             "t3" if self.server.is_empty() => Some("Pick the T3 server it's on."),
             "t3" if self.thread.trim().is_empty() => Some("Give the thread it waits on."),
             "t3" => None,
+            "gmail" if self.server.is_empty() => {
+                Some("Pick the Composio server that reaches Gmail.")
+            }
+            "gmail" => None,
             _ if self.board.is_empty() => Some("Pick the board it watches."),
             _ => None,
         }
@@ -418,6 +440,13 @@ impl RoutineEvent {
     pub fn words(&self, boards: &[(String, String)]) -> String {
         if self.integration == "t3" {
             return format!("When the thread {} finishes", self.thread.trim());
+        }
+        if self.integration == "gmail" {
+            let query = self.query.trim();
+            if query.is_empty() || query == "is:unread in:inbox" {
+                return "When new mail comes in Gmail".to_string();
+            }
+            return format!("When new mail in Gmail matches {query}");
         }
         let prefix = boards
             .iter()
@@ -457,6 +486,11 @@ pub fn server_is(integration: &str, catalog: &str, name: &str, url: &str) -> boo
     match integration {
         "acta" => url.starts_with(&format!("https://{ACTA}/")),
         "t3" => name.to_lowercase().starts_with("t3"),
+        "gmail" => {
+            catalog == "composio"
+                || name.to_lowercase().contains("composio")
+                || url.contains("composio")
+        }
         _ => false,
     }
 }
@@ -930,6 +964,42 @@ mod tests {
             ("LOO".into(), "aaen-studios/loom".into()),
             ("CLX".into(), "aaen-studios/clx".into()),
         ]
+    }
+
+    #[test]
+    fn new_mail_in_gmail_is_an_event_through_composio() {
+        let mut e = RoutineEvent::new_gmail("composio");
+        assert_eq!(e.words(&[]), "When new mail comes in Gmail");
+        assert_eq!(
+            e.to_json(),
+            json!({"integration": "gmail", "server": "composio", "target": {"query": "is:unread in:inbox"}, "kind": "new"})
+        );
+        assert_eq!(RoutineEvent::of(&e.to_json()), Some(e.clone()));
+        e.query = "from:billing@example.com".into();
+        assert_eq!(
+            e.words(&[]),
+            "When new mail in Gmail matches from:billing@example.com"
+        );
+        e.server.clear();
+        assert!(e.missing().is_some());
+        assert!(server_is(
+            "gmail",
+            "composio",
+            "mail",
+            "https://mcp.example.com/x"
+        ));
+        assert!(server_is(
+            "gmail",
+            "",
+            "composio",
+            "https://backend.composio.dev/v3/mcp/x"
+        ));
+        assert!(!server_is(
+            "gmail",
+            "",
+            "acta",
+            "https://acta.aaenz.no/api/mcp"
+        ));
     }
 
     #[test]

@@ -26,7 +26,7 @@ struct Command {
     does: str
 }
 
-const COMMANDS: [Command; 117] = [
+const COMMANDS: [Command; 119] = [
     Command { name: "conversation.create", args: "agent, title?, from? (a chat on a fallback model that this one takes over from)", does: "Makes a conversation with an agent." },
     Command { name: "conversation.rename", args: "conversation, title", does: "Renames a conversation." },
     Command { name: "conversation.branch", args: "message, title?", does: "Branches a chat at a message: a new conversation that goes on from there, apart from the chat." },
@@ -74,6 +74,8 @@ const COMMANDS: [Command; 117] = [
     Command { name: "routine.next", args: "schedule, tz?, gate?, agent?, script_only?", does: "When a schedule would run next: its next three times, the schedule in words, and what it would cost with that gate." },
     Command { name: "routine.calendar", args: "from, to (Unix ms, up to 8 days apart)", does: "When each routine that is on runs between two times, for a calendar." },
     Command { name: "routine.runs", args: "id, before? (a run id), limit? (1 to 100, 20 if left out)", does: "A routine's runs, newest first: when each ran, how it ended, what its agent answered and what it posted." },
+    Command { name: "routine.revisions", args: "id", does: "A routine's versions, newest first: who made each change and what it changed." },
+    Command { name: "routine.rollback", args: "id, revision", does: "Puts a routine back as one of its versions had it, as a new version." },
     Command { name: "code.stats", args: "agent? (one agent's, by name or id), days? (1 to 30, 7 if left out)", does: "What agents' Code Mode scripts and searches did: how many, how many calls each made, which failed, were refused or cut, how long their output was, and each tool called with how often it failed and its last error." },
     Command { name: "routine.test", args: #"id? (a routine), gate? ({command} or {calx}, in place of its own), agent?, script_only?"#, does: "Runs a routine's script once as a test: what it printed, what it would post and keep, and whether it would wake its agent. It only reads, and keeps and posts nothing." },
     Command { name: "routine.state", args: #"id, set? ({key: value, or null to take one away})"#, does: "What a routine's script keeps between runs, and changes to it." },
@@ -151,6 +153,7 @@ pub fn access(name: String) -> Access {
     if name == "account.delete" or name == "password.reset" or name == "password.set" or name == "link.answer" { return Access.Never(String("That's your person's own to do, in the app.")) }
     if name == "secret.put" or name == "secret.import" { return Access.Never(String("A secret's value is never an agent's: ask your person for one with ask_secret, or browser_ask_secret on a page.")) }
     if name == "secret.sites" or name == "secret.use_off" or name == "secret.give" or name == "secret.take" { return Access.Never(String("Where a secret may be used is your person's to say: its first use by you anywhere new asks them.")) }
+    if name == "routine.keep" { return Access.Never(String("Keep, on a new routine's card, is your person's answer.")) }
     if name.starts_with("secret.") and name != "secret.list" and name != "secret.delete" { return Access.Never(String("A secret's value is never an agent's. Use it by its name with run_with_secrets, fetch_with_secrets or browser_fill_secret.")) }
     if name == "mcp.sign_in" or name == "mcp.signed_in" { return Access.Never(String("Only your person signs in to an MCP server, in the app: loom shows them Sign in when a server needs it. Don't sign in yourself, in a browser or any other way.")) }
     if name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.api_key" { return Access.Never(String("Only your person signs a brain in, in Settings → Brains: tell them to. Don't sign in yourself, in a browser or any other way.")) }
@@ -183,7 +186,7 @@ pub fn access(name: String) -> Access {
     if name == "app.open" or name == "app.close" { return Access.Never(String("Opening an app on its own is your person's, in their apps. To show one in your reply, use show_view with app.")) }
     if name == "app.save" { return Access.Never(String("Saving a view as an app from its menu is your person's. To keep one of your views as their app, use save_view.")) }
     if name.starts_with("worker.") { return Access.Never(String("Your workers are yours to look after with list_workers, read_worker, tell_worker and stop_worker, in Background mode. The worker commands are your person's apps'.")) }
-    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "message.react", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "app.list", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
+    let runs = ["conversation.create", "conversation.rename", "conversation.branch", "conversation.move", "conversation.model_back", "messages.list", "messages.search", "messages.pinned", "message.pin", "message.react", "room.create", "room.update", "agent.create", "agent.update", "agent.revisions", "agent.rollback", "activity.list", "memory.list", "memory.put", "table.list", "table.create", "table.write", "table.rows", "table.delete_rows", "profile.get", "profile.put", "voice.get", "defaults.get", "rule.list", "rule.check", "routine.list", "routine.put", "routine.run", "routine.runs", "routine.revisions", "routine.rollback", "code.stats", "routine.test", "routine.state", "routine.next", "routine.calendar", "routine.stop", "flow.list", "watch.list", "watch.put", "task.list", "task.start", "task.pause", "task.resume", "task.cancel", "task.retry", "queue.list", "queue.edit", "queue.order", "queue.drop", "skill.list", "skill.get", "skill.put", "app.list", "plugin.list", "plugin.get", "plugin.put", "plugin.revisions", "mcp.list", "mcp.test", "secret.list", "acp.list", "acp.registry", "device.list"]
     if name.starts_with("proposal.") { return Access.Never(String("Proposals are your person's to keep or drop, in the app. Use propose_skill or propose_note to make one.")) }
     for r in runs {
         if name == r { return Access.Runs }
@@ -268,7 +271,7 @@ const UNLISTED: [str; 41] = ["acta.board", "acta.boards", "acta.tasks", "agent.f
 // The commands that only read. What reads decides a rule's `effect` and what a
 // permission mode lets through at once, so it's said here, by name: a new command
 // changes something until it's added here, whatever it's called.
-const READS: [str; 34] = ["messages.list", "messages.search", "agent.revisions", "activity.list", "memory.list", "table.list", "profile.get", "voice.get", "defaults.get", "rule.list", "routine.list", "routine.next", "routine.calendar", "routine.runs", "code.stats", "flow.list", "watch.list", "task.list", "queue.list", "skill.list", "skill.get", "app.list", "plugin.list", "plugin.get", "plugin.revisions", "mcp.list", "secret.list", "acp.list", "user.list", "invite.list", "device.list", "card.get", "emoji.list", "group.list"]
+const READS: [str; 35] = ["messages.list", "messages.search", "agent.revisions", "routine.revisions", "activity.list", "memory.list", "table.list", "profile.get", "voice.get", "defaults.get", "rule.list", "routine.list", "routine.next", "routine.calendar", "routine.runs", "code.stats", "flow.list", "watch.list", "task.list", "queue.list", "skill.list", "skill.get", "app.list", "plugin.list", "plugin.get", "plugin.revisions", "mcp.list", "secret.list", "acp.list", "user.list", "invite.list", "device.list", "card.get", "emoji.list", "group.list"]
 
 // Whether the command `name` only reads.
 pub fn only_reads(name: String) -> bool {
@@ -330,13 +333,13 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "secret.give", "secret.take", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer", "agent.folder_remove"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "secret.give", "secret.take", "routine.keep", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer", "agent.folder_remove"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {
         if let Access.Never(_) = access(String(c.name)) { panic("{c.name} is listed but never runs") }
     }
-    assert(catalog().len() == 117 and access(String("message.react")) == Access.Runs and access(String("acp.update")) == Access.Asks(String("other")) and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
+    assert(catalog().len() == 119 and access(String("message.react")) == Access.Runs and access(String("acp.update")) == Access.Asks(String("other")) and access(String("instance.space")) == Access.Asks(String("other")) and access(String("app.list")) == Access.Runs and access(String("app.remove")) == Access.Asks(String("delete")) and access(String("conversation.model_back")) == Access.Runs and access(String("routine.runs")) == Access.Runs and access(String("voice.get")) == Access.Runs)
     assert(access(String("user.computers")) == Access.Asks(String("other")))
     assert(access(String("watch.put")) == Access.Runs and access(String("watch.remove")) == Access.Asks(String("delete")))
     assert(access(String("message.delete")) == Access.Asks(String("delete")))

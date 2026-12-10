@@ -1,0 +1,85 @@
+module tests.protocol.routine_card_keep
+
+// A new routine's card (LOO-455, docs/routines.md, "Its card in the chat"): made by
+// an agent with schedule, it has its script for Details, the test the agent ran
+// of that script, and asks Keep or Change; Keep says it's kept, once, and is the
+// person's alone. A change to a routine leaves a card that asks nothing.
+//
+//     calx tests/protocol/routine_card_keep.calx
+import std.json.{Json}
+import std.process.{exit}
+import shared.obj.{Obj, at, str_at}
+import shared.client.{Session, reply_text}
+import tests.kit.{Instance, check}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created", 120000)
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// The routine card in a reply, or null.
+fn routine_card(m: Json) -> Json {
+    if let Json.Array(bs) = at(m, "blocks") {
+        for b in bs {
+            let card = at(b, "card")
+            if str_at(card.copy(), "type") == some(String("routine")) { return card }
+        }
+    }
+    return Json.Null
+}
+
+fn run(i: Instance) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Hermes")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
+    let chat = str_at(at(c, "value"), "conversation") ?? String()
+    let gate = Obj.new().s("command", String("echo new mail")).done()
+
+    let tried = reply_text(try say(mut app, chat.copy(), "m_1", "/mcp run_command {Obj.new().s("name", String("routine.test")).j("args", Obj.new().j("gate", gate.copy()).done()).done()}"))
+    try check(tried.contains("wake"), "the agent tests its script first")
+    let reply = try say(mut app, chat.copy(), "m_2", "/mcp schedule {Obj.new().s("name", String("Label mail")).s("prompt", String("Label the new mail.")).j("schedule", Obj.new().i("every", 60).done()).j("gate", gate).b("notify", false).done()}")
+    let card = routine_card(reply.copy())
+    try check(str_at(card.copy(), "state") == some(String("new")), "a new routine's card asks Keep or Change")
+    try check(str_at(card.copy(), "script") == some(String("echo new mail")), "with its script, for Details")
+    try check(str_at(at(card.copy(), "tested"), "status") == some(String("wake")), "and the test its agent ran of that script")
+
+    let message = str_at(reply.copy(), "id") ?? String()
+    let card_id = str_at(card.copy(), "id") ?? String()
+    let refused = reply_text(try say(mut app, chat.copy(), "m_3", "/mcp run_command {Obj.new().s("name", String("routine.keep")).j("args", Obj.new().s("message", message.copy()).s("card", card_id.copy()).done()).done()}"))
+    try check(refused.contains("your person's answer"), "Keep is the person's alone")
+    let kept = try app.cmd("q_3", "routine.keep", Obj.new().s("message", message.copy()).s("card", card_id.copy()).done())
+    try check(str_at(at(kept, "value"), "state") == some(String("kept")), "Keep says it's kept")
+    let updated = try app.event("message.updated")
+    try check(str_at(routine_card(at(updated, "message")), "state") == some(String("kept")), "and every device hears the card is kept")
+    let again = try app.cmd("q_4", "routine.keep", Obj.new().s("message", message).s("card", card_id).done())
+    try check(str_at(at(again, "error"), "code") == some(String("not_now")), "a card kept already doesn't ask again")
+
+    let routine = str_at(card.copy(), "routine") ?? String()
+    let changed = try say(mut app, chat.copy(), "m_4", "/mcp schedule {Obj.new().s("id", routine).s("name", String("Label mail")).s("prompt", String("Label it, and archive newsletters.")).done()}")
+    let changed_card = routine_card(changed)
+    try check(changed_card != Json.Null and str_at(changed_card, "state") == none, "a change leaves a card that asks nothing")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let failure: String? = match run(inst.copy()) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nroutine card keep: all good")
+}

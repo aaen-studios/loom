@@ -24,6 +24,15 @@ pub struct Card {
     pub posts: String,
     pub estimate: Estimate,
     pub prompt: String,
+    /// Its own script, for Details: its gate's command or Calx (LOO-455).
+    pub script: String,
+    /// Whether it asks Keep or Change: one an agent just made, not kept yet.
+    pub asks: bool,
+    /// The test its agent ran of its script before making it, which shows until
+    /// Test the gate runs it again.
+    pub tested: Option<RoutineTest>,
+    /// The reply it's in, which Keep names.
+    pub message: String,
     /// Whether Details is open, and how Test the gate went, once it's run.
     pub details: bool,
     pub test: Option<RoutineTest>,
@@ -47,9 +56,19 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         posts: s(v, "posts"),
         estimate: Estimate::of(v),
         prompt: s(v, "prompt"),
+        script: s(v, "script"),
+        asks: s(v, "state") == "new",
+        tested: v.get("tested").map(RoutineTest::of),
+        message: String::new(),
         details: false,
         test: None,
     }))
+}
+
+/// What Change, on a new routine's card, puts in the composer, for the person to say
+/// what to change.
+pub fn change_words(title: &str) -> String {
+    format!("Change the routine {title}: ")
 }
 
 /// What Add a gate sends, as the person, in the chat the card is in.
@@ -70,6 +89,13 @@ impl Model {
             },
         );
         json!({"t": "cmd", "id": format!("{TEST}{routine}"), "name": "routine.test", "args": {"id": routine}})
+    }
+
+    /// Keep, on a new routine's card in `message`: the card says it's kept, on every
+    /// device (`routine.keep`).
+    pub fn keep_routine_card(&mut self, message: &str, card: &str) -> Value {
+        let id = self.id("app.routine_keep");
+        json!({"t": "cmd", "id": id, "name": "routine.keep", "args": {"message": message, "card": card}})
     }
 
     /// Details, on routine `routine`'s card: opens it, or closes it.
@@ -100,6 +126,7 @@ impl Model {
     /// routines are loaded, and its Details and test.
     pub(super) fn routine_cards(&self, shown: &mut [Message]) {
         for m in shown.iter_mut() {
+            let reply = m.id.clone();
             for b in m.blocks.iter_mut() {
                 let Some(card) = b.card.as_mut() else {
                     continue;
@@ -115,8 +142,14 @@ impl Model {
                         c.estimate = r.estimate.clone();
                     }
                 }
+                c.message = reply.clone();
                 c.details = self.routine_cards.details.contains(&c.routine);
-                c.test = self.routine_cards.tests.get(&c.routine).cloned();
+                c.test = self
+                    .routine_cards
+                    .tests
+                    .get(&c.routine)
+                    .cloned()
+                    .or_else(|| c.tested.clone());
             }
         }
     }
@@ -196,6 +229,35 @@ mod tests {
             .and_then(|c| c.badge.clone())
             .expect("its connection's badge");
         assert_eq!(badge.name, "composio");
+    }
+
+    #[test]
+    fn a_new_card_asks_keep_or_change_with_its_script_and_test() {
+        let mut m = Model::new();
+        let mut v = card();
+        v["state"] = json!("new");
+        v["script"] = json!("echo new mail");
+        v["tested"] = json!({"status": "wake", "said": "It would wake its agent."});
+        open(&mut m, v);
+        let (_, c) = shown_card(&m);
+        assert!(c.asks);
+        assert_eq!(c.script, "echo new mail");
+        assert_eq!(c.test.as_ref().map(|t| t.status.as_str()), Some("wake"));
+        assert!(!c.message.is_empty());
+        let keep = m.keep_routine_card(&c.message, "routine_rt_1");
+        assert_eq!(keep["name"], "routine.keep");
+        assert_eq!(keep["args"]["card"], "routine_rt_1");
+        assert_eq!(
+            change_words("Sort the inbox"),
+            "Change the routine Sort the inbox: "
+        );
+        // Test the gate's own run shows in place of the agent's.
+        let ask = m.test_routine_card("rt_1");
+        m.take(&json!({"t": "result", "id": ask["id"], "ok": true, "value": {"status": "quiet", "said": "Nothing new."}}));
+        assert_eq!(
+            shown_card(&m).1.test.map(|t| t.status),
+            Some("quiet".to_string())
+        );
     }
 
     #[test]

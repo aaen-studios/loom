@@ -120,6 +120,7 @@ impl Loom {
                     flow_kept: self.routine_flow_kept.clone(),
                     event: model::watch::RoutineEvent {
                         thread: text(&ui.thread_in),
+                        query: text(&ui.mail_in),
                         ..ui.event.clone()
                     },
                     gate: text(&ui.gate_in),
@@ -183,6 +184,7 @@ impl Loom {
                     window,
                     cx,
                 );
+                put(&self.routine_ui.mail_in.clone(), &d.event.query, window, cx);
                 put(&self.routine_ui.gate_in.clone(), &d.gate, window, cx);
                 put_area(&self.routine_ui.calx_in.clone(), &d.calx, window, cx);
                 put(

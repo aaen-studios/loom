@@ -304,7 +304,8 @@ pub fn sign_in_card(server: String, icon: String, dark: String) -> Json {
 // checks in `detail`, under the badge of the connection it checks through,
 // `badge`, when it has one) and the day in a line (`said`). `warn` is one that
 // runs often and wakes its agent each time, whose card offers to add a gate;
-// `prompt`, what its agent is asked, for Details.
+// `prompt`, what its agent is asked, and `script`, its own gate's command or
+// Calx, for Details.
 // `r` is the routine as routine.list gives it.
 pub fn routine_card(r: Json, icon: String, dark: String) -> Json {
     let id = str_at(r.copy(), "id") ?? String()
@@ -314,6 +315,10 @@ pub fn routine_card(r: Json, icon: String, dark: String) -> Json {
     var o = Obj.new().s("id", "routine_{id}").s("type", String("routine")).s("title", tidy(str_at(r.copy(), "name") ?? String("A routine"), TITLE_MOST)).s("routine", id).s("agent", str_at(r.copy(), "agent") ?? String()).b("on", bool_at(r.copy(), "on") ?? true).s("posts", posts)
     for key in ["when", "hours", "gate", "detail", "said"] { o = o.s(key, tidy(str_at(e.copy(), key) ?? String(), CELL_MOST)) }
     o = o.b("gated", bool_at(e.copy(), "gated") ?? false).b("warn", bool_at(e, "warn") ?? false).s("prompt", tidy(str_at(r.copy(), "prompt") ?? String(), CELL_MOST))
+    // Its own script, for Details, its lines kept (LOO-455).
+    let g = at(r.copy(), "gate")
+    let script = str_at(g.copy(), "command") ?? str_at(g, "calx") ?? String()
+    if script.trim().len() > 0 { o = o.s("script", tidy_answer(script)) }
     if server.len() > 0 { o = o.j("badge", badge.badge(server, icon, dark)) }
     return o.done()
 }
