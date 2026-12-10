@@ -9,7 +9,7 @@ final class AgentsUITests: XCTestCase {
     func testTheRowsSayWhatWasSaidAndOpenTheChat() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        // Its threads still, so the waits after a long press's menu don't take a minute each.
+        // Nothing animating, so the waits after its long press's menu don't take a minute each.
         app.launchArguments = ["-sample", "-many", "-still"]
         app.launch()
         let casper = app.buttons["Casper"]
