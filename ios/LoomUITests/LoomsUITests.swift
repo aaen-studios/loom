@@ -24,7 +24,11 @@ final class LoomsUITests: XCTestCase {
         XCTAssertTrue(work.exists, "the other loom")
         shot(app, "looms menu")
         let said = work.label + " " + (work.value as? String ?? "")
-        XCTAssertTrue(said.contains("sam · work.example.com") || app.staticTexts["sam · work.example.com"].exists, "with who's signed in and where: \(said)")
+        // iOS 26 draws the item's second line but leaves it out of the item's accessibility,
+        // which iOS 27 has (LOO-751).
+        if #available(iOS 27, *) {
+            XCTAssertTrue(said.contains("sam · work.example.com") || app.staticTexts["sam · work.example.com"].exists, "with who's signed in and where: \(said)")
+        }
         work.tap()
         XCTAssertTrue(app.staticTexts["work.example.com"].waitForExistence(timeout: 5), "the other loom on screen")
         XCTAssertTrue(app.buttons["Scribe"].waitForExistence(timeout: 10), "with its own agents")

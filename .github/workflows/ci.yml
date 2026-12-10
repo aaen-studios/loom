@@ -65,6 +65,7 @@ jobs:
     outputs:
       calx: ${{ steps.pick.outputs.calx }}
       calx_matrix: ${{ steps.pick.outputs.calx_matrix }}
+      calx_macos: ${{ steps.pick.outputs.calx_macos }}
       podman: ${{ steps.pick.outputs.podman }}
       notes_step: ${{ steps.pick.outputs.notes_step }}
       site: ${{ steps.pick.outputs.site }}
@@ -211,18 +212,18 @@ jobs:
           every='{"system":["debian","ubuntu","fedora"],"runtime":["podman","docker"]}'
           debian='{"system":["debian"],"runtime":["podman","docker"]}'
           # Calx on Linux in two shards side by side, the first with the checks besides
-          # the protocol tests; Windows and macOS whole.
+          # the protocol tests; Windows whole. The Mac's run in a job of their own, calx-macos,
+          # so its macos-15 stand-in knows when it's the Mac that found no runner.
           linux='{"os":"ubuntu-latest","shard":"1/2","slot":"","first":true},{"os":"ubuntu-latest","shard":"2/2","slot":"-2","first":false}'
           windows='{"os":"windows-latest","shard":"","slot":"","first":true}'
-          macos='{"os":"macos-latest","shard":"","slot":"","first":true}'
           {
             if [ "$FULL" = true ]; then
-              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
+              printf 'calx=true\ncalx_macos=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=true\ndesktop=true\ndesktop_release=true\ndesktop_mac=true\ndesktop_linux=true\ncomputer=true\nnotes=true\nios=true\n'
               echo "computer_matrix=$every"
-              echo "calx_matrix={\"include\":[$linux,$windows,$macos]}"
+              echo "calx_matrix={\"include\":[$linux,$windows]}"
             elif [ "$PR" != true ]; then
               # A push to main: the Linux checks, with every protocol test.
-              printf 'calx=true\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
+              printf 'calx=true\ncalx_macos=false\npodman=true\nnotes_step=true\nsite=true\ninstall=true\ndocker=false\ndesktop=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\ncomputer=false\nnotes=false\nios=false\n'
               echo "computer_matrix=$debian"
               echo "calx_matrix={\"include\":[$linux]}"
             else
@@ -237,7 +238,7 @@ jobs:
               on install "$INSTALL"
               own docker "$DOCKER"
               own desktop "$DESKTOP"
-              printf 'desktop_release=false\ndesktop_mac=false\ndesktop_linux=false\nios=false\n'
+              printf 'calx_macos=false\ndesktop_release=false\ndesktop_mac=false\ndesktop_linux=false\nios=false\n'
               own notes "$NOTES"
               if [ "$COMPUTER" = true ]; then
                 echo computer=true
@@ -326,13 +327,28 @@ jobs:
           CALX_CACHE_MB="$CALX_TRIM_MB" calx build "$RUNNER_TEMP/calx-trim.calx" -o "$RUNNER_TEMP/calx-trim"
           du -sm "$CALX_CACHE"
 
-  # When GitHub finds no macos-latest runner for the Mac's Calx checks, which ends them
-  # cancelled (as macOS arm64 runners run short), they run on macos-15. A cancelled
-  # Linux shard sends them there too, for nothing worse than a run more.
+  # The Mac's Calx checks, as the calx job runs each of its others, in a job of their own
+  # so that the stand-in below knows when it's this one GitHub found no runner for.
+  calx-macos:
+    name: calx (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.calx_macos == 'true'
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, shard: "", slot: "", first: true }
+    runs-on: macos-latest
+    # The Mac's protocol tests take 13 to 17 minutes on its 3 processors, with or
+    # without the object cache (#568).
+    timeout-minutes: 30
+    steps: *calx-steps
+
+  # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
+  # cancelled (as macOS arm64 runners run short).
   calx-macos-15:
     name: calx (macos-15)
-    needs: [changes, calx]
-    if: ${{ !cancelled() && needs.calx.result == 'cancelled' && contains(needs.changes.outputs.calx_matrix, 'macos-latest') }}
+    needs: [changes, calx-macos]
+    if: ${{ !cancelled() && needs.calx-macos.result == 'cancelled' }}
     strategy:
       matrix:
         include:
@@ -991,7 +1007,7 @@ jobs:
   # did.
   ci:
     if: always()
-    needs: [changes, calx, calx-macos-15, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-macos-15, desktop-linux, ios, ios-15]
+    needs: [changes, calx, calx-macos, calx-macos-15, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-macos-15, desktop-linux, ios, ios-15]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -1004,7 +1020,8 @@ jobs:
             ${{ needs.computer.result }} ${{ needs.site.result }} ${{ needs.install.result }}
             ${{ needs.docker.result }} ${{ needs.desktop.result }} ${{ needs.desktop-release.result }}
             ${{ needs.desktop-linux.result }}
-            ${{ needs.calx.result == 'cancelled' && needs.calx-macos-15.result == 'success' && 'success' || needs.calx.result }}
+            ${{ needs.calx.result }}
+            ${{ needs.calx-macos.result == 'cancelled' && needs.calx-macos-15.result == 'success' && 'success' || needs.calx-macos.result }}
             ${{ needs.desktop-macos.result == 'cancelled' && needs.desktop-macos-15.result == 'success' && 'success' || needs.desktop-macos.result }}
             ${{ needs.ios.result == 'cancelled' && needs.ios-15.result == 'success' && 'success' || needs.ios.result }}
         run: |
