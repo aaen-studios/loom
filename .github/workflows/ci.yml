@@ -344,12 +344,14 @@ jobs:
     steps: *calx-steps
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
-  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
   calx-macos-15:
     name: calx (macos-15)
     needs: [changes, calx-macos]
-    if: ${{ always() && needs.calx-macos.result == 'cancelled' }}
+    if: ${{ always() && (needs.calx-macos.result == 'abandoned' || needs.calx-macos.result == 'cancelled') }}
     strategy:
       matrix:
         include:
@@ -813,12 +815,14 @@ jobs:
           calx tests/setup/mac_signature.calx build/mac/loom.app
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
-  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
   desktop-macos-15:
     name: desktop (macos-15)
     needs: [changes, desktop-macos]
-    if: ${{ always() && needs.desktop-macos.result == 'cancelled' }}
+    if: ${{ always() && (needs.desktop-macos.result == 'abandoned' || needs.desktop-macos.result == 'cancelled') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps: *desktop-macos-steps
@@ -995,19 +999,21 @@ jobs:
           if-no-files-found: ignore
 
   # The same on macos-15, when GitHub finds no macos-latest runner for it, which ends it
-  # cancelled (as macOS arm64 runners run short). `always()`, as `cancelled()` is true
-  # once a job it needs was cancelled; so a run cancelled by hand starts it too.
+  # abandoned, as `needs` says, and cancelled, as the run's page does (macOS arm64
+  # runners run short); or when it's cancelled, as one past its time is. `always()`, as
+  # `cancelled()` is true once a job it needs was cancelled; so a run cancelled by hand
+  # starts it too.
   ios-15:
     name: iphone (macos-15)
     needs: [changes, ios]
-    if: ${{ always() && needs.ios.result == 'cancelled' }}
+    if: ${{ always() && (needs.ios.result == 'abandoned' || needs.ios.result == 'cancelled') }}
     runs-on: macos-15
     timeout-minutes: 55
     steps: *ios-steps
 
   # The one check a pull request needs: every job that ran passed, and the rest had
-  # nothing to check. A macOS job that ended cancelled passed if its macos-15 stand-in
-  # did.
+  # nothing to check. A macOS job that was abandoned or cancelled passed if its macos-15
+  # stand-in did.
   ci:
     if: always()
     needs: [changes, calx, calx-macos, calx-macos-15, release-notes, credits, computer, site, install, docker, desktop, desktop-release, desktop-macos, desktop-macos-15, desktop-linux, ios, ios-15]
@@ -1024,9 +1030,9 @@ jobs:
             ${{ needs.docker.result }} ${{ needs.desktop.result }} ${{ needs.desktop-release.result }}
             ${{ needs.desktop-linux.result }}
             ${{ needs.calx.result }}
-            ${{ needs.calx-macos.result == 'cancelled' && needs.calx-macos-15.result == 'success' && 'success' || needs.calx-macos.result }}
-            ${{ needs.desktop-macos.result == 'cancelled' && needs.desktop-macos-15.result == 'success' && 'success' || needs.desktop-macos.result }}
-            ${{ needs.ios.result == 'cancelled' && needs.ios-15.result == 'success' && 'success' || needs.ios.result }}
+            ${{ (needs.calx-macos.result == 'abandoned' || needs.calx-macos.result == 'cancelled') && needs.calx-macos-15.result == 'success' && 'success' || needs.calx-macos.result }}
+            ${{ (needs.desktop-macos.result == 'abandoned' || needs.desktop-macos.result == 'cancelled') && needs.desktop-macos-15.result == 'success' && 'success' || needs.desktop-macos.result }}
+            ${{ (needs.ios.result == 'abandoned' || needs.ios.result == 'cancelled') && needs.ios-15.result == 'success' && 'success' || needs.ios.result }}
         run: |
           echo "$RESULTS"
           for r in $RESULTS; do
