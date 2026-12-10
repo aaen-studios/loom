@@ -74,9 +74,9 @@ targets:
       - path: ../design/sounds/loom-dictation-off.wav
         group: Loom/Resources/Sounds
         buildPhase: resources
-      # loom's drums, which a view's sounds play (design/sounds/weft, scripts/weft_drums.calx).
+      # loom's drums, which a view's sounds play (design/sounds/weft, scripts/weft_drums.calx),
+      # in their own group: under Sounds as well, Xcode 27.2 won't read the project.
       - path: ../design/sounds/weft
-        group: Loom/Resources/Sounds
         buildPhase: resources
       - path: ../desktop/assets/fonts/Geist-Regular.ttf
         group: Loom/Resources/Fonts
