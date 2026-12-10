@@ -5619,16 +5619,23 @@ impl Instance {
         return logins.find(kind, logins.home_dir(), logins.from_env(kind), ours)
     }
 
-    // How program `a` is signed in, as acp.list gives it to the owner: `kind`, and
-    // logins.login_json's, or for a program loom finds no logins of, `state`
-    // signed_in or signed_out as its last check found, or unknown; and `signing`,
-    // a sign-in or check under way or how it ended.
+    // How program `a` is signed in, as acp.list gives it to the owner: `kind`, its
+    // providers for one of many (logins.providers_now), logins.login_json's for one
+    // with folders, `api_key` for one given a key, or else `state` signed_in or
+    // signed_out as its last check found, or unknown; and `signing`, a sign-in or
+    // check under way or how it ended.
     fn login_of(i: Instance, a: AcpAgent) -> Json ! Error {
         let kind = i.login_kind(a.copy())
-        var login = if kind.len() > 0 {
+        let key_name = logins.key_variable(kind)
+        let has_key = key_name.len() > 0 and at(a.env.copy(), key_name) != Json.Null
+        var login = if logins.providers_of(kind).len() > 0 {
+            // A program of many providers, each with a key of its own (LOO-717).
+            logins.providers_now(kind, a.env.copy())
+        } else if logins.has_folders(kind) {
             let chosen = try i.store.meta("login:{a.name}") ?? String()
-            let has_key = at(a.env.copy(), logins.key_variable(kind)) != Json.Null
             logins.login_json(i.profiles_of(a.copy()), chosen, has_key)
+        } else if has_key {
+            Obj.new().s("state", String("api_key")).s("account", String("API key")).j("profiles", Json.Array(List<Json>())).b("picked", false).done()
         } else {
             let ok_was = try i.store.meta("login_ok:{a.name}")
             let state = if ok_was == some(String("1")) { String("signed_in") } else if ok_was == some(String("0")) { String("signed_out") } else { String("unknown") }
@@ -5636,7 +5643,7 @@ impl Instance {
         }
         if let Json.Object(m) = mut login {
             m.insert(String("kind"), Json.Str(String(kind)))
-            m.insert(String("api_key"), Json.Bool(kind.len() > 0))
+            m.insert(String("api_key"), Json.Bool(key_name.len() > 0))
             if let s = i.signing.find(a.name.copy()) {
                 m.insert(String("signing"), Obj.new().s("url", s.url.copy()).b("checking", s.checking).b("check_only", s.check_only).s("error", s.error.copy()).done())
             }
@@ -40130,9 +40137,12 @@ impl Instance {
                 }
                 try i.login_changed(user.copy(), program_name.copy())
             } else {
-                // An API key, in the variable its kind of program reads, then a check.
+                // An API key, in the variable its kind of program reads, or for one of
+                // many providers that provider's (LOO-717), then a check.
                 let kind = i.login_kind(a.copy())
-                let var_name = logins.key_variable(kind)
+                let provider = str_at(args.copy(), "provider") ?? String()
+                let var_name = if provider.len() > 0 { logins.provider_variable(kind, provider.copy()) } else { logins.key_variable(kind) }
+                if var_name.len() == 0 and provider.len() > 0 { return Answer.Refused(String("bad_request"), "{program_name} takes no key for {provider}.") }
                 if var_name.len() == 0 { return Answer.Refused(String("bad_request"), "{program_name} takes its key in a setting of its own: add it under Advanced.") }
                 let key = (str_at(args, "key") ?? String()).trim().copy()
                 var env = Obj.new()

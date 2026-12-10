@@ -3843,7 +3843,8 @@ const faq = {
 		toggle();
 	});
 
-	// Brains: the first card installs and joins Your brains, as the app lists it once it's in, and
+	// Brains: the first card, OpenCode, installs and joins Your brains, as the app lists it once it's in:
+	// No provider connected, with Connect, since it takes a key for one of its providers (LOO-717); and
 	// the cards move up into its place, the next in the registry coming in last.
 	whenShown(brains?.closest('[data-reveal]') ?? null, async () => {
 		const mine = brains?.querySelector('.mine');
@@ -3866,8 +3867,10 @@ const faq = {
 		const title = row.querySelector('.row-title');
 		const sub = row.querySelector('.row-sub');
 		if (title) title.textContent = card.dataset.name ?? '';
-		if (sub) sub.textContent = `Version ${card.dataset.version}`;
-		row.querySelector('.btn-small')?.remove();
+		const words = sub?.lastChild;
+		if (words) words.textContent = 'No provider connected';
+		const connect = row.querySelector('.btn-small');
+		if (connect) connect.textContent = 'Connect';
 		row.classList.add('arrived');
 		const others = all.filter((c) => c !== card && !c.hidden);
 		card.classList.add('leaving');
