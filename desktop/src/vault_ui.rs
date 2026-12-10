@@ -1890,3 +1890,99 @@ impl Loom {
         cx.notify();
     }
 }
+
+impl Loom {
+    /// The edit page's Secrets, under Knows (LOO-702): the person's secrets the agent
+    /// may use without asking, each its kind's icon, its name and where under it, with
+    /// Take off on one a place of its own lets it; and Add, a menu of the others, the
+    /// one picked its to use anywhere. None until its summary comes, for a secluded
+    /// agent, and when the person keeps no secrets.
+    pub(super) fn knows_secrets(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let summary = self.model.summary.as_ref()?;
+        if summary.secrets.is_empty() && summary.others.is_empty() {
+            return None;
+        }
+        let p = self.p;
+        let mut list = div().flex().flex_col();
+        for (k, s) in summary.secrets.iter().enumerate() {
+            let take = s.own.then(|| {
+                let name = s.name.clone();
+                self.small_button(format!("knows-secret-{k}-off"), "Take off", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.model.give_secret(&name, false) {
+                            this.send(f);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
+            list = list.child(self.row(
+                Some(self.tile(kind_icon(&s.kind))),
+                s.name.clone(),
+                Some(s.line.clone()),
+                take,
+            ));
+        }
+        let add = (!summary.others.is_empty()).then(|| {
+            let menu = self.secret_menu.then(|| {
+                let mut items = div()
+                    .id("knows-secret-menu")
+                    .max_h(px(300.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col();
+                for (k, o) in summary.others.iter().enumerate() {
+                    let name = o.name.clone();
+                    items = items.child(
+                        self.menu_item(
+                            format!("knows-secret-add-{k}"),
+                            kind_icon(&o.kind),
+                            &o.name,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.secret_menu = false;
+                            if let Some(f) = this.model.give_secret(&name, true) {
+                                this.send(f);
+                            }
+                            cx.notify();
+                        })),
+                    );
+                }
+                menu_card(p, 240.0)
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.secret_menu = false;
+                        cx.notify();
+                    }))
+                    .child(items)
+            });
+            div().flex().child(
+                self.small_button("knows-secret-add", "Add", false)
+                    .relative()
+                    .when(self.secret_menu, |d| d.bg(p.hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.secret_menu = !this.secret_menu;
+                        cx.notify();
+                    }))
+                    .when_some(menu, |d, menu| {
+                        d.child(
+                            div().absolute().bottom_0().left_0().child(deferred(
+                                anchored()
+                                    .anchor(Anchor::TopLeft)
+                                    .snap_to_window_with_margin(px(space::S))
+                                    .child(div().pt(px(space::XS)).child(menu)),
+                            )),
+                        )
+                    }),
+            )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::S))
+                .child(list)
+                .children(add),
+        )
+    }
+}

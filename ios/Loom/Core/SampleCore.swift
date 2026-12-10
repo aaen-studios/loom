@@ -548,8 +548,10 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 tell(["t": "result", "id": f["id"], "ok": true, "value": ["programs": [["name": "claude", "title": "Claude Code", "limits": limits], ["name": "codex", "title": "Codex"]], "computers": true]])
             case "agent.summary":
                 // What an agent used (LOO-490): this month on two models, and one its chat
-                // fell back to.
+                // fell back to; and the secrets it may use, and the others (LOO-702).
+                let knows = vault.knows(f["args"]["agent"].text)
                 tell(["t": "result", "id": f["id"], "ok": true, "value": [
+                    "secrets": .array(knows.secrets), "others": .array(knows.others),
                     "memories": 12, "skills": 4, "tables": 1, "files": 38, "bytes": 1_204_000, "routines": 2,
                     "tokens_today": 412_000, "tokens_month": 18_600_000,
                     "models_month": [

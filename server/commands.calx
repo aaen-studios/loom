@@ -150,7 +150,7 @@ const COMMANDS: [Command; 117] = [
 pub fn access(name: String) -> Access {
     if name == "account.delete" or name == "password.reset" or name == "password.set" or name == "link.answer" { return Access.Never(String("That's your person's own to do, in the app.")) }
     if name == "secret.put" or name == "secret.import" { return Access.Never(String("A secret's value is never an agent's: ask your person for one with ask_secret, or browser_ask_secret on a page.")) }
-    if name == "secret.sites" or name == "secret.use_off" { return Access.Never(String("Where a secret may be used is your person's to say: its first use by you anywhere new asks them.")) }
+    if name == "secret.sites" or name == "secret.use_off" or name == "secret.give" or name == "secret.take" { return Access.Never(String("Where a secret may be used is your person's to say: its first use by you anywhere new asks them.")) }
     if name.starts_with("secret.") and name != "secret.list" and name != "secret.delete" { return Access.Never(String("A secret's value is never an agent's. Use it by its name with run_with_secrets, fetch_with_secrets or browser_fill_secret.")) }
     if name == "mcp.sign_in" or name == "mcp.signed_in" { return Access.Never(String("Only your person signs in to an MCP server, in the app: loom shows them Sign in when a server needs it. Don't sign in yourself, in a browser or any other way.")) }
     if name == "acp.sign_in" or name == "acp.sign_in_code" or name == "acp.sign_in_stop" or name == "acp.api_key" { return Access.Never(String("Only your person signs a brain in, in Settings → Brains: tell them to. Don't sign in yourself, in a browser or any other way.")) }
@@ -330,7 +330,7 @@ fn reading_runs_and_harm_asks() {
     assert(access(String("acp.install")) == Access.Asks(String("other")))
     assert(access(String("instance.move")) == Access.Asks(String("move")))
     assert(access(String("something.new")) == Access.Asks(String("other")))
-    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer", "agent.folder_remove"] {
+    for never in ["voice.put", "voice.key", "voice.start", "voice.card", "secret.put", "secret.sites", "secret.reveal", "secret.export", "secret.import", "secret.answer", "secret.use_off", "secret.give", "secret.take", "mcp.sign_in", "mcp.signed_in", "acp.sign_in", "acp.api_key", "mcp.add_answer", "draft.answer", "catalog.list", "catalog.search", "catalog.connect", "catalog.app", "mcp.agents", "spool.connect", "spool.app", "spool.tidy", "plugin.allow", "plugin.message", "account.delete", "instance.counts", "browser.open", "browser.record", "computer.setup", "computer.take", "queue.steer", "proposal.keep", "proposal.ask", "app.open", "app.close", "app.save", "star.shown", "star.answer", "access.answer", "agent.folder_remove"] {
         if let Access.Never(_) = access(String(never)) {} else { panic("an agent could run {never}") }
     }
     for c in COMMANDS {

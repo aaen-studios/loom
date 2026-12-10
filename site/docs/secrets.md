@@ -34,6 +34,10 @@ An agent set to **Doesn't ask** isn't asked again for a secret you've let it use
 
 A routine's run never waits for your answer, since you may not be there. Where it would ask, it stops, failed, and you get a notification saying what it needed. Let the agent use the secret once in a chat, and its routines use it there from then on.
 
+## Giving an agent a secret
+
+An agent's settings list the secrets it may use without asking, under **Knows**, each with where: **Anywhere**, or the places you've allowed. **Add** gives it another of your secrets to use anywhere, without asking, whatever its permission mode. **Take off** takes away every place you've allowed for that agent, so it asks again next time. A secluded agent can't use your secrets, so it has no list. On the iPhone, it's **Secrets** in the agent's ⋯ menu.
+
 ## When an agent needs one you don't keep
 
 The agent asks on a card in its reply, never in the chat: what it needs and why, the name and kind it offers, a field for the value, and where it would use it. Change the name or kind if you like, paste the value, and pick where it may use it, or **Ask each time**. **Save** keeps it; **Not now** tells the agent no. The agent hears what you kept it as, never what it is.

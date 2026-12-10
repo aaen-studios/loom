@@ -13,12 +13,13 @@ module server.vault
 //   "" for every agent), `how` (`site`: filled in on the page's host, `place`;
 //   `env`: in commands, as the variable `as`; `header`: in calls to the host
 //   `place`, as the header `as`; `computer`: typed on the agent's own computer,
-//   where its focus is). The first use anywhere else asks the person, and their
-//   Allow keeps one.
+//   where its focus is; `any`: anywhere, given in the agent's settings). The
+//   first use anywhere else asks the person, and their Allow keeps one.
 import std.bytes
 import std.json.{Json, parse}
 import std.url
 import shared.obj.{Obj, at, merge, str_at}
+import shared.text.{capitalized}
 
 pub const KINDS: str = "password key card note"
 
@@ -112,9 +113,60 @@ fn same_place(u: Json, how: String, place: String, as_name: String) -> bool {
     return named == as_name
 }
 
+// The use the person gives an agent in its settings' Knows (LOO-702): the
+// secret anywhere, without asking, whatever its permission mode.
+pub fn anywhere_use(agent: String) -> Json {
+    return use_of(agent, String("any"), String(), String())
+}
+
+// Whether `uses` let `agent` use the secret anywhere without asking: one given
+// to it, or to every agent.
+pub fn anywhere(uses: List<Json>, agent: String) -> bool {
+    for u in uses {
+        let who = str_at(u.copy(), "agent") ?? String()
+        if (who.len() == 0 or who == agent) and str_at(u, "how") == some(String("any")) { return true }
+    }
+    return false
+}
+
+// `uses` without any of `agent`'s own, so its next use of the secret anywhere
+// asks again. Those for every agent stay.
+pub fn without_agent(uses: List<Json>, agent: String) -> List<Json> {
+    var out = List<Json>()
+    for u in uses {
+        if str_at(u.copy(), "agent") != some(agent.copy()) { out.push(u.copy()) }
+    }
+    return out
+}
+
+// Whether any of `uses` is `agent`'s own, which taking the secret off it takes.
+pub fn has_own(uses: List<Json>, agent: String) -> bool {
+    for u in uses {
+        if str_at(u, "agent") == some(agent.copy()) { return true }
+    }
+    return false
+}
+
+// What an agent's settings show under a secret it may use, in Knows (LOO-702):
+// Anywhere, or each place it may use it without asking, those every agent may
+// marked so.
+pub fn knows_line(uses: List<Json>, agent: String) -> String {
+    if anywhere(uses.copy(), agent.copy()) { return String("Anywhere") }
+    var places = List<String>()
+    for u in uses {
+        let who = str_at(u.copy(), "agent") ?? String()
+        if who.len() > 0 and who != agent { continue }
+        let words = use_words(u.copy())
+        places.push(if who.len() == 0 { "{words}, as every agent may" } else { words })
+    }
+    return capitalized(places.join(" · "))
+}
+
 // Whether `uses` let `agent` use the secret `how`, at `place`, as `as_name`,
-// without asking: one of its own there, or one for every agent.
+// without asking: one of its own there, one for every agent, or one that lets
+// it anywhere.
 pub fn allowed(uses: List<Json>, agent: String, how: String, place: String, as_name: String) -> bool {
+    if anywhere(uses.copy(), agent.copy()) { return true }
     for u in uses {
         let who = str_at(u.copy(), "agent") ?? String()
         if (who == agent or who.len() == 0) and same_place(u, how.copy(), place.copy(), as_name.copy()) { return true }
@@ -185,6 +237,7 @@ pub fn use_words(u: Json) -> String {
     if how == "site" { return "fills it in on {if place.len() > 0 { place.copy() } else { String("files on this computer") }}" }
     if how == "env" { return "in commands, as {as_name}" }
     if how == "computer" { return String("types it on its computer") }
+    if how == "any" { return String("anywhere, without asking") }
     return "in calls to {place}, as {as_name}"
 }
 
@@ -597,4 +650,28 @@ fn exports_a_value_only_when_asked() {
     let with_value = exported(String("GitHub"), String("password"), String(), List<String>(), String(), some(String("pw")))
     assert(str_at(with_value, "value") == some(String("pw")))
     assert(texts(parse(String(#"["a",1,"b"]"#))!).join(",") == "a,b" and list_of(String("nope")).len() == 0)
+}
+
+@test
+fn a_secret_given_in_knows_goes_anywhere_until_its_taken_off() {
+    let given = with_use(List<Json>(), anywhere_use(String("a_1")))
+    assert(anywhere(given.copy(), String("a_1")) and not anywhere(given.copy(), String("a_2")))
+    assert(allowed(given.copy(), String("a_1"), String("header"), String("api.fiken.no"), String("Authorization")))
+    assert(allowed(given.copy(), String("a_1"), String("site"), String("github.com"), String()))
+    assert(not allowed(given.copy(), String("a_2"), String("env"), String(), String("FIKEN_TOKEN")))
+    assert(use_words(given[0].copy()) == "anywhere, without asking")
+    let every = with_use(given.copy(), use_of(String(), String("env"), String(), String("FIKEN_TOKEN")))
+    let off = without_agent(every, String("a_1"))
+    assert(off.len() == 1 and not anywhere(off.copy(), String("a_1")) and allowed(off, String("a_1"), String("env"), String(), String("FIKEN_TOKEN")))
+}
+
+@test
+fn knows_says_where_an_agent_may_use_a_secret() {
+    let env = use_of(String("a_1"), String("env"), String(), String("FIKEN_TOKEN"))
+    let every_site = use_of(String(), String("site"), String("github.com"), String())
+    let other = use_of(String("a_2"), String("computer"), String(), String())
+    let uses: List<Json> = [env.copy(), every_site.copy(), other.copy()]
+    assert(knows_line(uses.copy(), String("a_1")) == "In commands, as FIKEN_TOKEN · fills it in on github.com, as every agent may")
+    assert(has_own(uses.copy(), String("a_1")) and not has_own([every_site.copy()], String("a_1")))
+    assert(knows_line(with_use(uses, anywhere_use(String("a_1"))), String("a_1")) == "Anywhere")
 }

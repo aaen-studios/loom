@@ -2224,6 +2224,8 @@ final class Model {
     /// and what the agent last asked about used (Usage.swift).
     var limits: [String: PlanLimits] = [:]
     var agentUsage: AgentUsage?
+    /// The secrets the agent last asked about may use, and the others (Vault.swift).
+    var agentSecrets: AgentSecrets?
     /// The agent programs the person has, in the instance's order, for a new agent's brain.
     var programNames: [String] = []
     /// Whether the instance runs sandboxes, as `acp.list` says.
@@ -3305,7 +3307,7 @@ final class Model {
         if whatsNewResult(f) { return }
         if searchResult(f) { return }
         if countsResult(f) { return }
-        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || computerResult(f) || workersResult(f) || agentUsageCame(f) { return }
+        if mcpResult(f) || actaResult(f) || t3Result(f) || spoolsResult(f) || shopResult(f) || routineResult(f) || voiceResult(f) || vaultResult(f) || secretGiven(f) || computerResult(f) || workersResult(f) || agentUsageCame(f) { return }
         // What's marked read: quietly, as an instance from before it kept reads refuses it.
         if f["id"].text.hasPrefix("app.read_") { return }
         if f["id"].text == "app.acp" {

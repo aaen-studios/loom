@@ -884,6 +884,8 @@ pub struct Loom {
     menu_private: bool,
     /// Whether the edit page asks the same, under its Private switch.
     private_armed: bool,
+    /// Whether the edit page's Secrets has Add's menu of the person's other secrets open.
+    secret_menu: bool,
     /// Whether either asks to run it in a sandbox of its own as well, where it offers to.
     listing_hosts: bool,
     /// One of the person's own hosts to add, by what ssh is given, on the Hosts page.
@@ -2334,6 +2336,7 @@ ACTA_KEY=secret:ACTA_KEY",
             menu_threads: false,
             menu_private: false,
             private_armed: false,
+            secret_menu: false,
 
             listing_hosts: false,
             ssh_host_in,
@@ -17024,6 +17027,7 @@ ACTA_KEY=secret:ACTA_KEY",
         self.fresh_armed = false;
         self.computer_remove_armed = false;
         self.private_armed = false;
+        self.secret_menu = false;
         self.custom_color = false;
         self.show_side(Screen::EditAgent, cx);
         self.menu = None;
@@ -17725,6 +17729,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 this.close_side(cx);
                 cx.notify();
             }));
+        let secrets = self.knows_secrets(cx);
         let page = div()
             .id("edit-agent")
             .size_full()
@@ -17758,6 +17763,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             self.field("Folders", div().flex().flex_col().children(folder_rows)),
                         )
                     })
+                    .when_some(secrets, |d, list| d.child(self.field("Secrets", list)))
                     .child(self.field("MCP servers", self.add_from_spools(servers, cx)))
                     .child(div().mx(px(-space::L)).child(scripts))
                     .child(group("Does"))

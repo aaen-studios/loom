@@ -1062,6 +1062,36 @@ pub struct Summary {
     pub tokens_month: i64,
     /// This month's tokens on each model (`models_month`), most first.
     pub models: Vec<ModelTokens>,
+    /// The person's secrets it may use without asking, and the others, for Add
+    /// (LOO-702).
+    pub secrets: Vec<KnowsSecret>,
+    pub others: Vec<KnowsSecret>,
+}
+
+/// One of the person's secrets as an agent's settings show it under Knows, as
+/// `agent.summary` gives it: its name, its kind, where it may use it (`line`, empty
+/// for one of the others) and whether a use of its own lets it, which Take off takes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnowsSecret {
+    pub name: String,
+    pub kind: String,
+    pub line: String,
+    pub own: bool,
+}
+
+fn knows_secrets(v: Option<&Value>) -> Vec<KnowsSecret> {
+    v.and_then(Value::as_array)
+        .map(|xs| {
+            xs.iter()
+                .map(|x| KnowsSecret {
+                    name: s(x, "name"),
+                    kind: s(x, "kind"),
+                    line: s(x, "line"),
+                    own: x.get("own").and_then(Value::as_bool).unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// This month's tokens on one model, as `agent.summary` names it: `model` is its
@@ -11681,8 +11711,21 @@ impl Model {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    secrets: knows_secrets(v.get("secrets")),
+                    others: knows_secrets(v.get("others")),
                 }
             });
+        } else if id.starts_with("app.secret_give") {
+            // Given or taken off: its Knows as the instance has it now.
+            if let Some(e) = f.get("error") {
+                self.notices.push(s(e, "message"));
+            }
+            if let Some(agent) = self.editing.clone() {
+                let id = self.id("app.summary");
+                self.to_send.push(
+                    json!({"t": "cmd", "id": id, "name": "agent.summary", "args": {"agent": agent}}),
+                );
+            }
         } else if id.starts_with("app.revisions") {
             self.revisions = f
                 .pointer("/value/revisions")
@@ -13767,6 +13810,16 @@ impl Model {
             // What its workers used today, by Workers' tokens a day.
             json!({"t": "cmd", "id": format!("app.workers:{agent}"), "name": "worker.list", "args": {"agent": agent}}),
         ]
+    }
+
+    /// Gives the agent whose settings are open the person's secret `name` to use
+    /// anywhere without asking, or with `give` false takes every place of its own off
+    /// (LOO-702). Its Knows is asked for again once the instance answers.
+    pub fn give_secret(&mut self, name: &str, give: bool) -> Option<Value> {
+        let agent = self.editing.clone()?;
+        let cmd = if give { "secret.give" } else { "secret.take" };
+        let id = self.id("app.secret_give");
+        Some(json!({"t": "cmd", "id": id, "name": cmd, "args": {"name": name, "agent": agent}}))
     }
 
     /// What `agent`'s settings panel says its routines cost (LOO-391): their tokens a
@@ -22506,6 +22559,41 @@ mod tests {
         let hit = m.registry_available("anthro");
         assert_eq!(hit.len(), 1);
         assert_eq!(hit[0].id, "claude-acp");
+    }
+
+    #[test]
+    fn knows_lists_the_secrets_an_agent_may_use_and_gives_another() {
+        let mut m = Model::new();
+        m.select(Some("a_1".into()));
+        let asked = m.edit_agent();
+        m.result(
+            &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
+            "memories": 0, "secrets": [{"name": "FIKEN_TOKEN", "kind": "key", "line": "Anywhere", "own": true}],
+            "others": [{"name": "github-password", "kind": "password"}]}}),
+        );
+        let s = m.summary.clone().unwrap();
+        assert_eq!(s.secrets[0].line, "Anywhere");
+        assert!(s.secrets[0].own);
+        assert_eq!(
+            (s.others[0].name.as_str(), s.others[0].kind.as_str()),
+            ("github-password", "password")
+        );
+        let give = m.give_secret("github-password", true).unwrap();
+        assert_eq!(give["name"], "secret.give");
+        assert_eq!(
+            give["args"],
+            json!({"name": "github-password", "agent": "a_1"})
+        );
+        assert_eq!(
+            m.give_secret("FIKEN_TOKEN", false).unwrap()["name"],
+            "secret.take"
+        );
+        // Once it's given, its Knows is asked for again.
+        m.to_send.clear();
+        m.result(&json!({"t": "result", "id": give["id"], "ok": true, "value": {}}));
+        assert_eq!(m.to_send.len(), 1);
+        assert_eq!(m.to_send[0]["name"], "agent.summary");
+        assert_eq!(m.to_send[0]["args"]["agent"], "a_1");
     }
 
     #[test]
