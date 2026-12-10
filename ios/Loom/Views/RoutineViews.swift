@@ -298,6 +298,24 @@ struct RoutinePage: View {
                 }
                 .id("history")
             }
+            // Its versions, each change by the person or its agent, with Roll back (LOO-455).
+            if let saved, model.routineRunsFor == saved.id, model.routineVersions.count > 1 {
+                Section("Versions") {
+                    ForEach(Array(model.routineVersions.enumerated()), id: \.element.id) { k, v in
+                        HStack(spacing: Tokens.Space.m) {
+                            Text(When.time(v.at)).font(Fonts.caption).foregroundStyle(P.ink3).frame(width: 76, alignment: .leading)
+                            Text(v.line).font(Fonts.body).foregroundStyle(P.ink2).lineLimit(2)
+                            Spacer(minLength: 0)
+                            if k > 0 {
+                                Button("Roll back") {
+                                    if let f = model.rollBackRoutine(v.revision) { session.send(f) }
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+            }
             if saved != nil {
                 Section {
                     HStack(spacing: Tokens.Space.m) {

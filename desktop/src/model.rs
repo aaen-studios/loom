@@ -1876,6 +1876,26 @@ impl Routine {
     }
 }
 
+/// One of a routine's versions, as `routine.revisions` gives it (LOO-455): its number,
+/// when, and who made it and what it changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoutineVersion {
+    pub revision: i64,
+    pub at: i64,
+    /// Who made it and what it changed: "Hermes changed its script".
+    pub line: String,
+}
+
+impl RoutineVersion {
+    fn of(v: &Value) -> RoutineVersion {
+        RoutineVersion {
+            revision: v.get("revision").and_then(Value::as_i64).unwrap_or(0),
+            at: v.get("at").and_then(Value::as_i64).unwrap_or(0),
+            line: s(v, "line"),
+        }
+    }
+}
+
 /// One of a routine's runs, as `routine.runs` gives it: when it ran, how it ended, and
 /// what its agent posted and answered.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -8136,6 +8156,8 @@ pub struct Model {
     /// The open routine's runs, newest first, and which routine they're for.
     pub routine_runs: Vec<RoutineRun>,
     routine_runs_for: Option<String>,
+    /// The open routine's versions, newest first (`routine.revisions`, LOO-455).
+    pub routine_versions: Vec<RoutineVersion>,
     /// What the open routine's script keeps between runs, key and value, by key.
     pub routine_state: Vec<(String, String)>,
     /// The routine form's last test run, and the ask, so a late answer to an older one
@@ -8555,6 +8577,7 @@ impl Model {
             if let Some(routine) = self.routine_runs_for.clone() {
                 out.extend(self.load_routine_runs(Some(&routine)));
                 out.push(self.load_routine_state(&routine));
+                out.push(self.load_routine_versions(&routine));
             }
             let (from, to) = self.routine_week_span;
             if to > from {
@@ -11508,6 +11531,23 @@ impl Model {
                 .and_then(Value::as_array)
                 .map(|rs| rs.iter().map(RoutineRun::of).collect())
                 .unwrap_or_default();
+            // Its versions come with its runs, the first time it opens.
+            if self.routine_versions.is_empty() {
+                if let Some(routine) = self.routine_runs_for.clone() {
+                    let frame = self.load_routine_versions(&routine);
+                    self.to_send.push(frame);
+                }
+            }
+        } else if id.starts_with("app.routine_versions") {
+            self.routine_versions = f
+                .pointer("/value/revisions")
+                .and_then(Value::as_array)
+                .map(|vs| vs.iter().map(RoutineVersion::of).collect())
+                .unwrap_or_default();
+        } else if id.starts_with("app.routine_rollback") {
+            if let Some(e) = f.get("error") {
+                self.notices.push(s(e, "message"));
+            }
         } else if id.starts_with("app.routine_test") {
             if id == self.routine_test_id {
                 self.routine_test = Some(match (f.get("value"), f.get("error")) {
@@ -14744,11 +14784,28 @@ impl Model {
         json!({"t": "cmd", "id": cmd, "name": "routine.stop", "args": {"id": id}})
     }
 
+    /// Asks for routine `id`'s versions (LOO-455).
+    pub fn load_routine_versions(&mut self, id: &str) -> Value {
+        let cmd = self.id("app.routine_versions");
+        json!({"t": "cmd", "id": cmd, "name": "routine.revisions", "args": {"id": id}})
+    }
+
+    /// Roll back, on one of the open routine's versions: the routine as that version
+    /// had it, as a new version.
+    pub fn roll_back_routine(&mut self, revision: i64) -> Option<Value> {
+        let id = self.routine_runs_for.clone()?;
+        let cmd = self.id("app.routine_rollback");
+        Some(
+            json!({"t": "cmd", "id": cmd, "name": "routine.rollback", "args": {"id": id, "revision": revision}}),
+        )
+    }
+
     /// Asks for routine `id`'s runs, and keeps them fresh while it's open; `None` when
     /// no routine is open, which forgets them.
     pub fn load_routine_runs(&mut self, id: Option<&str>) -> Option<Value> {
         if self.routine_runs_for.as_deref() != id {
             self.routine_runs.clear();
+            self.routine_versions.clear();
             self.routine_state.clear();
             self.routine_test = None;
             self.routine_test_id.clear();
@@ -22594,6 +22651,27 @@ mod tests {
         assert_eq!(m.to_send.len(), 1);
         assert_eq!(m.to_send[0]["name"], "agent.summary");
         assert_eq!(m.to_send[0]["args"]["agent"], "a_1");
+    }
+
+    #[test]
+    fn a_routines_versions_come_with_its_runs_and_roll_back() {
+        let mut m = Model::new();
+        let runs = m.load_routine_runs(Some("rt_1")).unwrap();
+        m.result(&json!({"t": "result", "id": runs["id"], "ok": true, "value": {"runs": []}}));
+        let asked = m.to_send.pop().unwrap();
+        assert_eq!(asked["name"], "routine.revisions");
+        assert_eq!(asked["args"]["id"], "rt_1");
+        m.result(&json!({"t": "result", "id": asked["id"], "ok": true, "value": {"revisions": [
+            {"revision": 2, "by": "a_1", "by_name": "Hermes", "at": 2000, "what": "changed its script", "line": "Hermes changed its script"},
+            {"revision": 1, "by": "d_1", "by_name": "You", "at": 1000, "what": "made it", "line": "You made it"}]}}));
+        assert_eq!(m.routine_versions.len(), 2);
+        assert_eq!(m.routine_versions[0].line, "Hermes changed its script");
+        let back = m.roll_back_routine(1).unwrap();
+        assert_eq!(back["name"], "routine.rollback");
+        assert_eq!(back["args"], json!({"id": "rt_1", "revision": 1}));
+        // Another routine opened forgets them.
+        _ = m.load_routine_runs(Some("rt_2"));
+        assert!(m.routine_versions.is_empty());
     }
 
     #[test]

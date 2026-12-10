@@ -2354,6 +2354,8 @@ final class Model {
     /// command that asked.
     var routineRuns: [RoutineRun] = []
     var routineRunsFor: String?
+    /// The open routine's versions, newest first (`routine.revisions`, LOO-455).
+    var routineVersions: [RoutineVersion] = []
     /// What the open routine's script keeps between runs, by key; and the page's last
     /// test run, and the command that asked, so a late answer to an older one is dropped.
     var routineState: [RoutineStateEntry] = []
@@ -3767,7 +3769,10 @@ final class Model {
             out.append(["t": "cmd", "id": JSON(id("app.plus_routines")), "name": "routine.list", "args": [:]])
             // And the open routine's runs, which a run that ended changed.
             if let f = loadRoutineRuns(routineRunsFor) { out.append(f) }
-            if let r = routineRunsFor { out.append(loadRoutineState(r)) }
+            if let r = routineRunsFor {
+                out.append(loadRoutineState(r))
+                out.append(loadRoutineVersions(r))
+            }
         }
         // The shown chat's pins, for the count on its header and the Pinned sheet: as many
         // as are loaded, and at least a page. Never a thread's.

@@ -243,6 +243,44 @@ pub fn describe(s: Schedule) -> String {
 }
 
 // Whether `tz` names a time zone loom knows, as the IANA tz database has them.
+// What a routine's revision keeps that rolling back to it puts back (LOO-455):
+// what the person or an agent set, not where its runs are.
+const RESTORED: [str; 16] = ["name", "agent", "prompt", "schedule", "event", "gate", "script_only", "gate_may", "model", "effort", "on", "notify", "catch_up", "post", "flow", "tz"]
+
+// Whether `a` and `b` hold the same at `key`.
+fn same_at(a: Json, b: Json, key: str) -> bool {
+    return "{at(a, key)}" == "{at(b, key)}"
+}
+
+// What changed from `old` to `new`, a routine as routine.put keeps it, in words
+// after who changed it: "changed its script and prompt", "made it", or "" for
+// no change of what a revision keeps.
+pub fn changes(old: Json, new: Json) -> String {
+    if old == Json.Null { return String("made it") }
+    var parts = List<String>()
+    let named: List<(str, str)> = [("gate", "its script"), ("prompt", "its prompt"), ("name", "its name"), ("agent", "its agent"), ("model", "its model"), ("effort", "its effort"), ("gate_may", "what its script may choose"), ("flow", "its flow"), ("post", "where it posts"), ("notify", "whether it notifies"), ("script_only", "whether it wakes an agent")]
+    for (key, words) in named {
+        if not same_at(old.copy(), new.copy(), key) { parts.push(String(words)) }
+    }
+    if not same_at(old.copy(), new.copy(), "schedule") or not same_at(old.copy(), new.copy(), "event") or not same_at(old.copy(), new.copy(), "tz") or (str_at(old.copy(), "hook") == none) != (str_at(new.copy(), "hook") == none) { parts.push(String("when it runs")) }
+    var out = if parts.len() > 0 { "changed {and_list(parts)}" } else { String() }
+    if not same_at(old.copy(), new.copy(), "on") {
+        let turned = if (at(new.copy(), "on") == Json.Bool(false)) { "turned it off" } else { "turned it on" }
+        out = if out.len() > 0 { "{out} and {turned}" } else { String(turned) }
+    }
+    return out
+}
+
+// routine.put's arguments that make routine `id` as revision `r` had it.
+pub fn restored(id: String, r: Json) -> Json {
+    var o = Obj.new().s("id", id)
+    for key in RESTORED {
+        let v = at(r.copy(), key)
+        if v != Json.Null { o = o.j(key, v) }
+    }
+    return o.b("webhook", str_at(r, "hook") != none).done()
+}
+
 pub fn known_zone(tz: String) -> bool {
     return TimeZone.named(tz) != none
 }
@@ -404,6 +442,13 @@ pub fn quiet_note(flow: bool, code: bool) -> String {
     let on = if flow { " Your answer goes on to the routine's next steps, which the person doesn't see either." } else { "" }
     let tools = if code { #" Call routine_post, routine_quiet and routine_failed directly, as tools: not in a run_code script. Any other tool the prompt names by its own name, such as one of a connection's, is called in run_code, under `loom.` for loom's own and `mcp.<server>.` for the rest; search_tools finds it by that name."# } else { "" }
     return "[loom: Your person sees nothing of this turn: not this message, nor what you answer. It runs in a session of its own, apart from your chat with them, so none of that chat is here; search_messages finds it if you need it. When there's something worth telling them, post it with routine_post: it goes in your chat with them as your message, and they're notified. With nothing new, just finish, or end with routine_quiet. If it can't be done, say why with routine_failed, which they're told.{tools}{on}]"
+}
+
+// What a run its gate woke is told of its own routine (LOO-455): a case its
+// script could have settled by rule, it may teach the script, so fewer runs
+// wake it; each change is a version its person can roll back.
+pub fn learn_note(id: String) -> String {
+    return "[loom: If what woke you is a case this routine's script could settle by itself from now on, such as a sender it should label the same way each time, add that rule to the script: schedule with id {id} and the new gate. Each change is a version your person can roll back.]"
 }
 
 // --- What a run is given in its own session ---
@@ -1667,4 +1712,17 @@ fn a_ready_made_gate_is_a_gate() {
     assert(g.seconds == 30 and gate_words(g) == "its ready-made gate for new issues and pull requests (github.com/a/b)")
     let (_, both) = read_gate(parse(String(#"{"kind":"mail","server":"x","command":"true"}"#))!)
     assert(both.contains("only one"))
+}
+
+@test
+fn a_change_says_what_it_changed_and_rolls_back_whole() {
+    let old = parse(String(#"{"id":"rt_1","name":"Mail","prompt":"Sort it","gate":{"command":"a"},"schedule":{"every":15},"on":true,"hook":"h_1","next":5}"#))!
+    let new = parse(String(#"{"id":"rt_1","name":"Mail","prompt":"Sort it.","gate":{"command":"b"},"schedule":{"every":15},"on":false,"hook":"h_1","next":9}"#))!
+    assert(changes(Json.Null, old.copy()) == "made it")
+    assert(changes(old.copy(), new.copy()) == "changed its script and its prompt and turned it off")
+    assert(changes(old.copy(), merge(old.copy(), parse(String(#"{"next":99}"#))!)) == "")
+    let no_hook = parse(String(#"{"id":"rt_1","name":"Mail","prompt":"Sort it","gate":{"command":"a"},"schedule":{"every":15},"on":true,"next":5}"#))!
+    assert(changes(old.copy(), no_hook) == "changed when it runs")
+    let back = restored(String("rt_1"), old)
+    assert(str_at(at(back.copy(), "gate"), "command") == some(String("a")) and at(back.copy(), "webhook") == Json.Bool(true) and at(back.copy(), "next") == Json.Null and str_at(back, "id") == some(String("rt_1")))
 }

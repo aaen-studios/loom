@@ -16745,7 +16745,7 @@ impl Instance {
             note = "{note}\n\n{gated}"
         } else if gated.len() > 0 {
             let what = if let g = routines.gate_of(r.copy()) { routines.gate_words(g) } else { String("its command") }
-            note = "{note}\n\n{routines.gate_note(what, gated)}"
+            note = "{note}\n\n{routines.gate_note(what, gated)}\n\n{routines.learn_note(id.copy())}"
         }
         try i.start_run(user, conversation, run_id.copy(), String(), prompt, List<Json>(), from, note, if by == "webhook" or by == "event" { "webhook" } else { "routine" })
         try i.store.mark_run_routine(run_id, id)
@@ -17254,7 +17254,13 @@ impl Instance {
         // and says once it's on again.
         let off_card = str_at(old.copy(), "off_card")
         let r = Obj.new().s("id", id).s("name", name.copy()).s("agent", agent_id.copy()).s("prompt", prompt).j("schedule", schedule).maybe("hook", if webhook { some(hook) } else { none }).maybe("secret", if webhook { some(secret) } else { none }).s("when", when).s("tz", tz).b("on", on).b("notify", notify).b("catch_up", catch_up).s("post", post).s("conversation", conversation).i("next", next).j("last", at(old.copy(), "last")).j("flow", flow).j("event", event).j("gate", gate_kept).b("script_only", script_only).j("gate_may", may_kept).maybe("model", if model.len() > 0 { some(model) } else { none }).maybe("effort", if effort.len() > 0 { some(effort) } else { none }).maybe("off_card", if on { none } else { off_card.copy() }).s("by", by.copy()).i("at", t).done()
-        i.log(user.copy(), agent_id, "routine", if old == Json.Null { "Made the routine {name}" } else { "Changed the routine {name}" }, by)
+        // Each change is a revision, which routine.rollback goes back to (LOO-455).
+        let what = match int_at(args.copy(), "back_to") {
+            some(n) => "went back to version {n}",
+            none => routines.changes(old.copy(), r.copy()),
+        }
+        if what.len() > 0 { _ = try i.store.put_routine_revision(user.copy(), r.copy(), by.copy(), what.copy()) }
+        i.log(user.copy(), agent_id, "routine", if old == Json.Null { "Made the routine {name}" } else if what.len() > 0 { "Changed the routine {name}: {what}" } else { "Changed the routine {name}" }, by)
         try i.routine_ran(user.copy(), r.copy())
         if on and off_card != none { try i.off_card_now(user.copy(), old, "on") }
         return Answer.Value(Obj.new().j("routine", try i.routine_now(user, r)).done())
@@ -38976,6 +38982,31 @@ impl Instance {
             let put = try i.put_routine(user.copy(), device, args)
             try i.routine_watch(user, put.copy())
             return put
+        }
+        // A routine's changes, newest first (LOO-455): who made each and what it
+        // changed, which routine.rollback goes back to.
+        if name == "routine.revisions" {
+            let id = str_at(args, "id") ?? String()
+            if try i.store.routine(user.copy(), id.copy()) == none { return Answer.Refused(String("not_found"), "There's no routine {id}.") }
+            var out = List<Json>()
+            for r in try i.store.routine_revisions(user.copy(), id) {
+                let by_id = str_at(r.copy(), "by") ?? String()
+                let who = if try i.store.agent(user.copy(), by_id.copy()) != none { i.agent_name(user.copy(), by_id.copy()) } else { String("You") }
+                out.push(Obj.new().i("revision", int_at(r.copy(), "revision") ?? 0).s("by", by_id).s("by_name", who.copy()).i("at", int_at(r.copy(), "at") ?? 0).s("what", str_at(r.copy(), "what") ?? String()).s("line", "{who} {str_at(r, "what") ?? String()}").done())
+            }
+            return Answer.Value(Obj.new().j("revisions", Json.Array(out)).done())
+        }
+        // The routine as one of its revisions had it, as a new revision: what's
+        // where its runs are, its history and its state stay as they are.
+        if name == "routine.rollback" {
+            let id = str_at(args.copy(), "id") ?? String()
+            let wanted = int_at(args, "revision") ?? 0
+            for r in try i.store.routine_revisions(user.copy(), id.copy()) {
+                if int_at(r.copy(), "revision") != some(wanted) { continue }
+                let back = merge(routines.restored(id, at(r, "routine")), Obj.new().i("back_to", wanted).done())
+                return try i.command(user, device, String("routine.put"), back)
+            }
+            return Answer.Refused(String("not_found"), "Routine {id} has no version {wanted}.")
         }
         if name == "watch.list" or name == "watch.put" or name == "watch.remove" { return try i.watch_cmd(user, device, name, args) }
         // What a routine's script keeps between runs (loom state), and changes

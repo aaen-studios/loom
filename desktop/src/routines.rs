@@ -1486,6 +1486,54 @@ impl Loom {
         self.group(Some("History"), rows)
     }
 
+    /// The open routine's versions, newest first: when, who made it and what it changed,
+    /// and Roll back on each but the newest (LOO-455).
+    fn routine_versions_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let now = Local::now();
+        let mut rows = Vec::new();
+        for (k, v) in self.model.routine_versions.iter().enumerate() {
+            let revision = v.revision;
+            let back = (k > 0).then(|| {
+                self.small_button(format!("routine-back-{revision}"), "Roll back", false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.model.roll_back_routine(revision) {
+                            this.send(f);
+                        }
+                        cx.notify();
+                    }))
+            });
+            rows.push(
+                div()
+                    .px(px(space::L))
+                    .py(px(space::S + 2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::M))
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .flex_none()
+                            .text_size(px(size::CAPTION))
+                            .text_color(p.ink_3)
+                            .child(when_sent(v.at, now)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(size::SMALL))
+                            .text_color(p.ink_2)
+                            .child(v.line.clone()),
+                    )
+                    .children(back)
+                    .into_any_element(),
+            );
+        }
+        self.group(Some("Versions"), rows)
+    }
+
     /// An open run: what it posted and what its agent answered, or why it failed or was
     /// skipped, and what to do.
     fn run_detail(&self, r: &model::RoutineRun) -> AnyElement {
@@ -2318,6 +2366,10 @@ impl Loom {
         // Its runs, which leave nothing in the chat but what they post.
         if open.is_some() && !self.model.routine_runs.is_empty() {
             groups.push(self.routine_history_group(cx));
+        }
+        // Its versions, each change by the person or its agent, with Roll back (LOO-455).
+        if open.is_some() && self.model.routine_versions.len() > 1 {
+            groups.push(self.routine_versions_group(cx));
         }
         let editing = open.clone().unwrap_or_default();
         let save = self

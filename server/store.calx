@@ -245,6 +245,11 @@ CREATE TABLE IF NOT EXISTS routines (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), json TEXT NOT NULL,
     next INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS routines_by_next ON routines (next);
+-- Each change to a routine, by a device or an agent, for rolling back to (LOO-455).
+CREATE TABLE IF NOT EXISTS routine_revisions (
+    routine TEXT NOT NULL, user TEXT NOT NULL REFERENCES users(id), revision INTEGER NOT NULL,
+    json TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL, what TEXT NOT NULL,
+    PRIMARY KEY (routine, revision));
 -- Each routine's runs, which its person sees in place of the chat: the newest of each kept.
 CREATE TABLE IF NOT EXISTS routine_runs (
     id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), routine TEXT NOT NULL,
@@ -3231,6 +3236,27 @@ impl Store {
         return some(try self.routine_of(text(r[0].copy())))
     }
 
+    // Keeps a revision of one of `user`'s routines, as it is after a change
+    // `by` a device or an agent, saying `what` changed; its number is one past
+    // the newest. Sealed as the routine is.
+    pub fn put_routine_revision(self, user: String, routine: Json, by: String, what: String) -> i64 ! Error {
+        let id = (routine.get(String("id")) ?? Json.Null).as_str() ?? String()
+        let newest = try self.db.query_one(String("SELECT MAX(revision) FROM routine_revisions WHERE routine = ? AND user = ?"), [t(id.copy()), t(user.copy())])
+        let revision = (if let r = newest { int(r[0].copy()) } else { 0 }) + 1
+        _ = try self.db.execute(String("INSERT INTO routine_revisions (routine, user, revision, json, by, at, what) VALUES (?, ?, ?, ?, ?, ?, ?)"), [t(id), t(user), Value.Int(revision), t("{self.sealed_routine(routine)}"), t(by), Value.Int(now()), t(what)])
+        return revision
+    }
+
+    // A routine's revisions, newest first: `revision`, `by`, `at`, `what`, and
+    // the routine as it was.
+    pub fn routine_revisions(self, user: String, id: String) -> List<Json> ! Error {
+        var out = List<Json>()
+        for r in try self.db.query(String("SELECT revision, by, at, what, json FROM routine_revisions WHERE routine = ? AND user = ? ORDER BY revision DESC"), [t(id), t(user)]) {
+            out.push(Obj.new().i("revision", int(r[0].copy())).s("by", text(r[1].copy())).i("at", int(r[2].copy())).s("what", text(r[3].copy())).j("routine", try self.routine_of(text(r[4].copy()))).done())
+        }
+        return out
+    }
+
     // `user`'s routines, oldest first.
     pub fn routines(self, user: String) -> List<Json> ! Error {
         var out = List<Json>()
@@ -3310,6 +3336,7 @@ impl Store {
         _ = try self.db.execute(String("DELETE FROM routine_runs WHERE routine = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM routine_state WHERE routine = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         _ = try self.db.execute(String("DELETE FROM routine_days WHERE routine = ? AND user = ?"), [t(id.copy()), t(user.copy())])
+        _ = try self.db.execute(String("DELETE FROM routine_revisions WHERE routine = ? AND user = ?"), [t(id.copy()), t(user.copy())])
         return try self.db.execute(String("DELETE FROM routines WHERE id = ? AND user = ?"), [t(id), t(user)]) > 0
     }
 
@@ -3699,7 +3726,7 @@ impl Store {
 
     fn remove_rows(self, user: String) ! Error {
         _ = try self.db.execute(String("DELETE FROM sent WHERE device IN (SELECT id FROM devices WHERE user = ?)"), [t(user.copy())])
-        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routines", "flows", "watches", "chat_apps", "chat_connections", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "star", "view_reminders", "devices"] {
+        for table in ["push_tokens", "link_codes", "script_grants", "resets", "agent_revisions", "agents", "activity", "secrets", "mcp_auth", "mcp_icons", "mcp_servers", "skills", "messages", "conversations", "runs", "queue", "tasks", "sides", "branches", "deleted_untold", "posts_untold", "routine_threads", "asks", "main_chats", "made_threads", "rooms", "events", "acp_sessions", "contexts", "plan_limits", "files", "profiles", "defaults", "agent_groups", "rules", "routine_runs", "routine_revisions", "routines", "flows", "watches", "chat_apps", "chat_connections", "status_checks", "plugin_data", "plugin_revisions", "plugins", "usage", "memories", "memories_fts", "messages_fts", "shared_rows", "shared_tables", "script_tokens", "status_tokens", "imported", "recordings", "proposals", "skill_failures", "code_runs", "code_tools", "emoji", "whatsnew", "star", "view_reminders", "devices"] {
             _ = try self.db.execute("DELETE FROM {table} WHERE user = ?", [t(user.copy())])
         }
         _ = try self.db.execute(String("DELETE FROM invites WHERE by = ?"), [t(user.copy())])

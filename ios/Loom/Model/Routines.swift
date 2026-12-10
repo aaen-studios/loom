@@ -597,6 +597,21 @@ enum RunMark: Equatable, Sendable {
     case posted, quiet, failed, skipped, going
 }
 
+/// One of a routine's versions, as `routine.revisions` gives it (LOO-455): its number,
+/// when, and who made it and what it changed, "Hermes changed its script".
+struct RoutineVersion: Equatable, Sendable, Identifiable {
+    var id: Int { revision }
+    var revision: Int
+    var at: Int
+    var line: String
+
+    init(_ v: JSON) {
+        revision = v["revision"].int ?? 0
+        at = v["at"].int ?? 0
+        line = v["line"].text
+    }
+}
+
 /// One of a routine's runs, as `routine.runs` gives it: when it ran, how it ended, and
 /// what its agent posted and answered (desktop/src/model.rs's `RoutineRun`).
 struct RoutineRun: Equatable, Sendable, Identifiable {
@@ -885,6 +900,7 @@ extension Model {
     func loadRoutineRuns(_ routine: String?) -> JSON? {
         if routineRunsFor != routine {
             routineRuns = []
+            routineVersions = []
             routineState = []
             routineTest = nil
             routineTestAsk = ""
@@ -892,6 +908,18 @@ extension Model {
         routineRunsFor = routine
         guard let routine else { return nil }
         return ["t": "cmd", "id": JSON(id("app.runs_of_routine")), "name": "routine.runs", "args": ["id": JSON(routine), "limit": 100]]
+    }
+
+    /// Asks for routine `id`'s versions (`routine.revisions`, LOO-455).
+    func loadRoutineVersions(_ routine: String) -> JSON {
+        ["t": "cmd", "id": JSON(id("app.routine_versions")), "name": "routine.revisions", "args": ["id": JSON(routine)]]
+    }
+
+    /// Roll back, on one of the open routine's versions: the routine as that version had
+    /// it, as a new version.
+    func rollBackRoutine(_ revision: Int) -> JSON? {
+        guard let routine = routineRunsFor else { return nil }
+        return ["t": "cmd", "id": JSON(id("app.routine_rollback")), "name": "routine.rollback", "args": ["id": JSON(routine), "revision": JSON(revision)]]
     }
 
     /// Asks for what routine `id`'s script keeps between runs (`routine.state`).
@@ -964,7 +992,19 @@ extension Model {
         let error = f["error"].isNull ? nil : f["error"]["message"].string ?? f["error"]["code"].text
         if routineCardResult(id, f, error: error) { return true }
         if id.hasPrefix("app.runs_of_routine") {
-            if error == nil, routineRunsFor != nil { routineRuns = f["value"]["runs"].array.map(RoutineRun.init) }
+            if error == nil, let r = routineRunsFor {
+                routineRuns = f["value"]["runs"].array.map(RoutineRun.init)
+                // Its versions come with its runs, the first time it opens.
+                if routineVersions.isEmpty { pending.append(loadRoutineVersions(r)) }
+            }
+            return true
+        }
+        if id.hasPrefix("app.routine_versions") {
+            if error == nil, routineRunsFor != nil { routineVersions = f["value"]["revisions"].array.map(RoutineVersion.init) }
+            return true
+        }
+        if id.hasPrefix("app.routine_rollback") {
+            if let error { notice = error }
             return true
         }
         if id.hasPrefix("app.routine_test") {
