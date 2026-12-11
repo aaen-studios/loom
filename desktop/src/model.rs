@@ -144,8 +144,8 @@ pub struct Agent {
     pub id: String,
     pub name: String,
     pub color: String,
-    /// The shape its thread takes in the sidebar: one of the eight that come with
-    /// loom (`thread_shape::NAMES`), "drawn" for its drawing, or "" for the plain thread.
+    /// A Loop character, a strand (`thread_shape::NAMES`), "drawn" for the saved
+    /// drawing, or "" for the automatic look.
     pub shape: String,
     /// The one the person drew, as the instance smoothed it: points along one
     /// strand in a box from -1 to 1. Empty when there's none.
@@ -6000,8 +6000,7 @@ fn table_divider(line: &str) -> bool {
     })
 }
 
-/// How a message in the open chat came to be there, which says whether a long one is cut
-/// (`folds`).
+/// How a message reached this chat, for arrival motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Came {
     /// There when the chat opened, and read.
@@ -6011,16 +6010,6 @@ pub enum Came {
     Unread,
     /// Came, or was written, while the chat is open, or is still being written.
     Live,
-}
-
-/// Whether a long message is cut after about ten lines, with Show more (docs/chat.md, "Long
-/// messages and tables"). One that was there and read when its chat opened is; one that
-/// came while it's open, or that came while the person was away and isn't read yet,
-/// shows whole. `flipped` is whether the person folded or opened it by hand since, which
-/// holds while the chat stays open. While the find box is on a match in it, it shows
-/// whole.
-pub fn folds(came: Came, flipped: bool, found: bool) -> bool {
-    !found && ((came == Came::Before) != flipped)
 }
 
 /// Whether words hold something wide, a Markdown table or a fenced code block, so the
@@ -7972,9 +7961,6 @@ pub struct Model {
     pub new_line: Option<(String, usize)>,
     /// The messages that came to the open chat, or were written in it, since it opened.
     came_live: HashSet<String>,
-    /// The long messages in the open chat folded or opened by hand since it opened, by
-    /// their cut's key (`folds`).
-    fold_flips: HashSet<String>,
     /// Finding in the open chat, while the find box is open (Ctrl+F).
     pub find: Option<Find>,
     /// Replies being written, by message id: their blocks so far.
@@ -12523,7 +12509,7 @@ impl Model {
                 }
             }
         }
-        // How each came, for whether a long one is cut (`folds`): one still being
+        // How each came, for the arrival animation: one still being
         // written, waiting to go, or come since the chat opened, while it's open; one
         // from the "3 new" line on, unread.
         let unread: HashSet<&str> = self
@@ -12939,27 +12925,12 @@ impl Model {
         true
     }
 
-    /// A chat just opened shows its newest page, with nothing on its way. What it has is
-    /// all there from before, read, and folded or opened only as `folds` says.
+    /// A chat just opened shows its newest page, with nothing on its way.
     fn first_page(&mut self) {
         self.more_messages = false;
         self.messages_more = 0;
         self.reaching = false;
         self.came_live.clear();
-        self.fold_flips.clear();
-    }
-
-    /// Folds a long message in the open chat, by its cut's key, or opens it: so it stays
-    /// while the chat is open (`folds`).
-    pub fn flip_fold(&mut self, key: &str) {
-        if !self.fold_flips.remove(key) {
-            self.fold_flips.insert(key.to_string());
-        }
-    }
-
-    /// The long messages in the open chat folded or opened by hand since it opened.
-    pub fn fold_flips(&self) -> &HashSet<String> {
-        &self.fold_flips
     }
 
     /// Whether older messages asked for with `load_further_back` are still to come.
@@ -20566,24 +20537,6 @@ mod tests {
         assert_eq!(m.new_line, None);
     }
 
-    // LOO-350: a long message is cut only when it was there, and read, when its chat
-    // opened.
-    #[test]
-    fn a_long_message_is_cut_only_when_it_was_there_and_read_before() {
-        use Came::*;
-        // There when the chat opened: cut; opened by hand, whole.
-        assert!(folds(Before, false, false));
-        assert!(!folds(Before, true, false));
-        // Came while the chat is open, or unread: whole; folded by hand, cut.
-        assert!(!folds(Live, false, false));
-        assert!(!folds(Unread, false, false));
-        assert!(folds(Live, true, false));
-        assert!(folds(Unread, true, false));
-        // The find box on a match in it opens it, however it came.
-        assert!(!folds(Before, false, true));
-        assert!(!folds(Live, true, true));
-    }
-
     /// A model with agent a_1's chat c_1 and a_2's c_2, a_1's open, caught up.
     fn two_chats() -> Model {
         let mut m = Model::new();
@@ -20699,29 +20652,6 @@ mod tests {
         m.select(Some("a_1".into()));
         m.take(&page("c_1", &["msg_1", "msg_2", "msg_3", "msg_4"]));
         assert!(came(&m).iter().all(|(_, c)| *c == Before));
-    }
-
-    #[test]
-    fn a_message_folded_or_opened_by_hand_stays_so_while_the_chat_is_open() {
-        let mut m = two_chats();
-        m.take(&page("c_1", &["msg_1"]));
-        m.flip_fold("more-msg_1/0");
-        assert!(m.fold_flips().contains("more-msg_1/0"));
-        // Through what comes meanwhile, and the same chat picked again.
-        m.take(&created("c_1", "msg_2", "agent"));
-        m.select(Some("a_1".into()));
-        assert!(m.fold_flips().contains("more-msg_1/0"));
-        // Flipped back, as it was.
-        m.flip_fold("more-msg_1/0");
-        assert!(m.fold_flips().is_empty());
-        // Gone once the chat is left, for a task's, a branch's, or another agent's.
-        m.flip_fold("more-msg_1/0");
-        m.show_branch(Some("c_5".into()));
-        assert!(m.fold_flips().is_empty());
-        m.show_branch(None);
-        m.flip_fold("more-msg_2/0");
-        m.select(Some("a_2".into()));
-        assert!(m.fold_flips().is_empty());
     }
 
     #[test]

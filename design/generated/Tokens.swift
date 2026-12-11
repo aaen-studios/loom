@@ -19,15 +19,15 @@ enum Tokens {
         static let caption: CGFloat = 12
         static let small: CGFloat = 12.5
         static let body: CGFloat = 14
-        static let reply: CGFloat = 14
-        static let composer: CGFloat = 15
+        static let reply: CGFloat = 16
+        static let composer: CGFloat = 16
         static let heading: CGFloat = 22
         static let hero: CGFloat = 30
     }
 
     enum Line {
         static let body: CGFloat = 1.55
-        static let reply: CGFloat = 1.65
+        static let reply: CGFloat = 1.6
     }
 
     enum Weight {
@@ -43,33 +43,33 @@ enum Tokens {
         static let l: CGFloat = 16
         static let xl: CGFloat = 24
         static let xxl: CGFloat = 32
-        static let column: CGFloat = 740
-        static let columnWide: CGFloat = 980
+        static let column: CGFloat = 700
+        static let columnWide: CGFloat = 880
     }
 
     enum Radius {
         static let window: CGFloat = 10
-        static let input: CGFloat = 8
-        static let row: CGFloat = 6
-        static let chip: CGFloat = 6
-        static let button: CGFloat = 8
-        static let card: CGFloat = 10
-        static let bubble: CGFloat = 14
+        static let input: CGFloat = 11
+        static let row: CGFloat = 10
+        static let chip: CGFloat = 10
+        static let button: CGFloat = 12
+        static let card: CGFloat = 17
+        static let bubble: CGFloat = 18
         static let bubbleJoined: CGFloat = 5
-        static let composer: CGFloat = 16
+        static let composer: CGFloat = 24
     }
 
     enum Layout {
         static let sidebar: CGFloat = 260
-        static let rail: CGFloat = 56
-        static let titlebar: CGFloat = 48
+        static let rail: CGFloat = 88
+        static let titlebar: CGFloat = 80
         static let settings: CGFloat = 600
         static let page: CGFloat = 520
-        static let nav: CGFloat = 210
-        static let popupW: CGFloat = 1280
-        static let popupH: CGFloat = 900
-        static let popupLeastW: CGFloat = 900
-        static let popupLeastH: CGFloat = 640
+        static let nav: CGFloat = 206
+        static let popupW: CGFloat = 856
+        static let popupH: CGFloat = 624
+        static let popupLeastW: CGFloat = 700
+        static let popupLeastH: CGFloat = 480
         static let list: CGFloat = 300
         static let listLeast: CGFloat = 220
         static let detailLeast: CGFloat = 380
@@ -94,7 +94,7 @@ enum Tokens {
         static let chip: CGFloat = 28
         static let icon: CGFloat = 28
         static let iconSmall: CGFloat = 26
-        static let iconComposer: CGFloat = 32
+        static let iconComposer: CGFloat = 38
         static let contextRing: CGFloat = 14
         static let contextButton: CGFloat = 26
         static let iconLarge: CGFloat = 34

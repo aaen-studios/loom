@@ -10,7 +10,7 @@ An instance on a server can have other people. Each person's conversations, memo
 
 ## Inviting someone
 
-In the app, open **People** in the server popup (click the server's name at the bottom of the sidebar) and choose **Make an invite**, for a member or an admin. Pass the link on the way you'd send a password: it shows only once. Whoever opens it in the app picks a username and password and is in. An invite works once, for a week; open ones are listed, to delete.
+In the app, open **People** in the server popup (click the yarn ball at the top left) and choose **Make an invite**, for a member or an admin. Pass the link on the way you'd send a password: it shows only once. Whoever opens it in the app picks a username and password and is in. An invite works once, for a week; open ones are listed, to delete.
 
 ## Managing people
 

@@ -24,15 +24,14 @@
 // The composer's main button is voice mode while the composer is empty in an agent's chat, Send
 // once something's typed, and Stop while the agent answers, its icon fading and growing into the
 // next (desktop/src/live_ui.rs, composer_main). Voice mode starts live mode, only once it's clicked
-// (desktop/src/model/live.rs): its view takes the chat's place, one thread across it that waves in
-// ink by the speech's level while the agent speaks and in grey by the mic's while you talk, the
-// words under it, and Text, Mute and End. The talk is scripted: you ask, the agent thinks and
+// (desktop/src/model/live.rs): its view takes the chat's place, with the agent above the words
+// and Text, Mute and End. The talk is scripted: you ask, the agent thinks and
 // answers in two sentences, and listens again. End leaves the talk in the chat as messages.
 //
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
 import { draft } from './draft';
 import { keysIn } from './keys';
-import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
+import { characters, loopPath, threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
 
@@ -148,11 +147,6 @@ function levelIn(words: Said[], e: number) {
 	}
 	return 0;
 }
-/** A token's colour as red, green and blue, so the thread can ease from grey to ink. */
-const rgbOf = (hex: string): [number, number, number] => {
-	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
-	return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [128, 128, 128];
-};
 
 /** Lucide's crossed-out pin, as the app's Unpin has it (Ico::PinOff). */
 const UNPIN_ICON =
@@ -234,9 +228,17 @@ export function play(app: HTMLElement) {
 	// its pill's dot and preview with it; a tick ticks a subtask, and the counts follow; the tabs
 	// show Details, Comments and Activity, and Comment adds what was typed to the comments.
 	const actaSide = app.querySelector<HTMLElement>('[data-acta-side]');
-	const sidePill = app.querySelector<HTMLElement>('.acta-pill[data-card="LIFE-4"]');
+	const sidePill = lists.juniper.querySelector<HTMLElement>('.acta-pill[data-card="LIFE-4"]');
 	if (actaSide && sidePill) {
+		const focus = actaSide.querySelector<HTMLButtonElement>('[data-focus]')!;
+		const expand = (on: boolean) => {
+			actaSide.classList.toggle('focus', on);
+			focus.title = on ? 'Split' : 'Focus';
+			focus.setAttribute('aria-label', focus.title);
+		};
+		focus.onclick = () => expand(!actaSide.classList.contains('focus'));
 		const show = (open: boolean) => {
+			expand(false);
 			actaSide.hidden = !open;
 			if (open) sidePill.blur();
 		};
@@ -782,14 +784,12 @@ export function play(app: HTMLElement) {
 	// (model::header::Fit::cut). Widths are measured to the fraction of a pixel, so a name or
 	// words that fit are never cut.
 	const header = app.querySelector<HTMLElement>('[data-header]')!;
-	const steps = ['fit-effort', 'fit-members', 'fit-icon', 'fit-close', 'fit-chevrons'];
+	const steps = ['fit-members', 'fit-close', 'fit-chevrons'];
 	/** How far past its end the header may run and still fit: a rounding error, not a pixel. */
 	const SLACK = 0.01;
 	/** The least of its name a shortened head keeps while the mode's words can still give
 	 * (model::header::NAME_LEAST). */
 	const NAME_LEAST = 48;
-	const brainChip = header.querySelector<HTMLElement>('.chip.brain')!;
-	const modeChip = header.querySelector<HTMLElement>('.chip.mode')!;
 	const wordsIn = (el: Element | null) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 	const shortened = (el: Element | null) => !!el && el.scrollWidth > el.clientWidth;
 	/** How wide `el`'s words are, to the fraction of a pixel. */
@@ -807,7 +807,6 @@ export function play(app: HTMLElement) {
 		else el.removeAttribute('title');
 	};
 	const fitHeader = () => {
-		const modeWords = modeChip.querySelector<HTMLElement>('.mode-words')!;
 		const headBtn = header.querySelector<HTMLElement>(app.classList.contains('in-room') ? '.room-btn' : '.agent-btn')!;
 		const name = headBtn.querySelector<HTMLElement>('.head-name')!;
 		header.classList.remove(...steps, 'fit-mode', 'fit-thread');
@@ -831,24 +830,12 @@ export function play(app: HTMLElement) {
 				return most;
 			};
 			let most = shorten();
-			if (over() > SLACK && modeWords.offsetParent) {
-				const words = widthOf(modeWords);
-				const left = Math.max(words - over(), 0);
-				cap(modeWords, words, left);
-				if (left === 0) {
-					header.classList.add('fit-mode');
-					most = shorten();
-				}
-			}
 			if (over() > SLACK) {
 				header.classList.add('fit-thread');
 				most = shorten();
 			}
 			if (over() > SLACK) cap(name, whole, Math.max(most - over(), 0));
 		}
-		const brainWords = brainChip.querySelector('.brain-words');
-		tipIf(brainChip, header.classList.contains('fit-effort'), wordsIn(brainWords));
-		tipIf(modeChip, shortened(modeWords), wordsIn(modeWords));
 		const count = headBtn.querySelector('.room-count');
 		const cut = shortened(name) || (!!count && header.classList.contains('fit-members'));
 		tipIf(headBtn, cut, count ? `${wordsIn(name)} · ${wordsIn(count)}` : wordsIn(name));
@@ -866,6 +853,74 @@ export function play(app: HTMLElement) {
 	// session, and leaving one closes what's open over it.
 	const headName = header.querySelector<HTMLElement>('.agent-btn .head-name')!;
 	const phName = app.querySelector<HTMLElement>('[data-ph-name]')!;
+	const drafts = new Map<Chat, string>();
+	const mail = app.querySelector<HTMLElement>('.msgs.room .draft')!;
+	const desk = app.querySelector<HTMLElement>('[data-draft-desk]')!;
+	const splitDraft = app.querySelector<HTMLButtonElement>('[data-split-draft]')!;
+	const focusDraft = desk.querySelector<HTMLButtonElement>('[data-draft-focus]')!;
+	const subject = mail.querySelector<HTMLElement>('[data-field="subject"]')!;
+	const draftOpen = mail.querySelector<HTMLElement>('.draft-open')!;
+	let inline = false;
+	const focusDesk = (on: boolean) => {
+		desk.classList.toggle('focus', on);
+		focusDraft.setAttribute('aria-label',on ? 'Split' : 'Focus');
+	};
+	// Move the editor itself. Draft fields and pending Undo still belong to the same card.
+	const arrangeDraft = () => {
+		const wide = app.clientWidth >= 841 && app.clientHeight >= 481 && chat === 'flat' && !draftOpen.hidden;
+		const split = wide && !inline;
+		desk.hidden = !split;
+		splitDraft.hidden = !wide;
+		splitDraft.textContent = split ? (subject.textContent || 'Draft email') : 'Split';
+		if (!split) focusDesk(false);
+		if (split !== desk.contains(mail)) {
+			if (split) desk.querySelector('[data-draft-body]')!.append(mail);
+			else splitDraft.after(mail);
+		}
+	};
+	splitDraft.onclick = () => {
+		inline = false;
+		arrangeDraft();
+		desk.querySelector('[data-draft-body]')!.scrollTop = 0;
+	};
+	focusDraft.onclick = () => focusDesk(!desk.classList.contains('focus'));
+	desk.querySelector<HTMLButtonElement>('[data-inline-draft]')!.onclick = () => {
+		inline = true;
+		arrangeDraft();
+		splitDraft.scrollIntoView({block:'nearest'});
+	};
+	new ResizeObserver(arrangeDraft).observe(app);
+	new MutationObserver(arrangeDraft).observe(draftOpen, {attributes:true,attributeFilter:['hidden']});
+	subject.addEventListener('input',arrangeDraft);
+	const details = app.querySelector<HTMLElement>('[data-details]')!;
+	const pill = app.querySelector<HTMLButtonElement>('[data-agent-details]')!;
+	const model = app.querySelector<HTMLSelectElement>('.brain select')!;
+	const permission = app.querySelector<HTMLSelectElement>('.mode select')!;
+	const enabled = app.querySelector<HTMLInputElement>('[data-enabled]')!;
+	const preferences = new Map<Chat, [number, number, boolean]>();
+	const hideDetails = () => {
+		details.hidden = true;
+		pill.setAttribute('aria-expanded','false');
+	};
+	pill.onclick = () => {
+		if (!details.hidden) return hideDetails();
+		const box = app.getBoundingClientRect(), pos = pill.getBoundingClientRect();
+		details.hidden = false;
+		details.style.left = `${Math.max(6,Math.min(pos.left - box.left + (pos.width-details.offsetWidth)/2, box.width-details.offsetWidth-6))}px`;
+		details.style.top = `${pos.bottom-box.top+6}px`;
+		pill.setAttribute('aria-expanded','true');
+	};
+	document.addEventListener('pointerdown', e => {
+		if (!pill.contains(e.target as Node) && !details.contains(e.target as Node)) hideDetails();
+	});
+	details.addEventListener('click',hideDetails);
+	details.querySelector<HTMLButtonElement>('[data-show-pins]')!.onclick = () => showPins(true);
+	document.addEventListener('keydown', e => {
+		if (e.key !== 'Escape') return;
+		hideDetails();
+		if (desk.classList.contains('focus')) focusDesk(false);
+		else if (actaSide?.classList.contains('focus')) actaSide.querySelector<HTMLButtonElement>('[data-focus]')!.click();
+	});
 	const openChat = (to: Chat) => {
 		if (to === chat) return;
 		// Live mode ends as another chat opens, its talk left in its own.
@@ -874,7 +929,15 @@ export function play(app: HTMLElement) {
 		showCard(false);
 		openPlus(false);
 		unreply();
+		if (!recording.hidden) mic?.click();
+		drafts.set(chat, typed.textContent ?? '');
+		typed.textContent = drafts.get(to) ?? '';
+		preferences.set(chat,[model.selectedIndex,permission.selectedIndex,enabled.checked]);
 		chat = to;
+		chatPane.scrollTop = 0;
+		[model.selectedIndex,permission.selectedIndex,enabled.checked] = preferences.get(chat) ?? [0,0,true];
+		hideDetails();
+		arrangeDraft();
 		app.classList.toggle('in-room', to === 'flat');
 		app.classList.toggle('in-moss', to === 'moss');
 		if (to === 'moss') {
@@ -885,6 +948,7 @@ export function play(app: HTMLElement) {
 		headName.textContent = agent.name;
 		phName.textContent = agent.name;
 		head.tint(agent.color);
+		head.character(looks.get(agent.name) ?? agent.name);
 		app.style.setProperty('--tint', `var(--thread-${agent.color})`);
 		drawPins();
 		drawContext();
@@ -895,10 +959,22 @@ export function play(app: HTMLElement) {
 	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
 	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
+	const recording = app.querySelector<HTMLElement>('.recording')!;
+	const pause = recording.querySelector<HTMLButtonElement>('[data-pause]')!;
+	let timer = 0;
+	let seconds = 0;
+	recording.querySelector<HTMLButtonElement>('[data-keep]')!.onclick = () => mic?.click();
+	pause.onclick = () => {
+		pause.textContent = recording.classList.toggle('paused') ? 'Resume' : 'Pause';
+	};
 	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
 	/** What this dictation has put in, a span a word, and the space before the first. */
 	let heard: HTMLElement | null = null;
+	recording.querySelector<HTMLButtonElement>('[data-discard]')!.onclick = () => {
+		heard?.remove();
+		mic?.click();
+	};
 	let lead = '';
 	const keepAll = () => {
 		heard?.querySelectorAll('.heard').forEach((w) => w.classList.remove('hearing'));
@@ -921,7 +997,19 @@ export function play(app: HTMLElement) {
 		mic.classList.toggle('on', on);
 		mic.setAttribute('aria-pressed', String(on));
 		const id = ++dictation;
+		clearInterval(timer);
+		recording.hidden = !on;
 		if (!on) return keepAll();
+		recording.classList.remove('paused');
+		pause.textContent = 'Pause';
+		seconds = 0;
+		const time = recording.querySelector('time')!;
+		time.textContent = '0:00';
+		timer = window.setInterval(() => {
+			if (recording.classList.contains('paused')) return;
+			seconds++;
+			time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+		}, 1000);
 		const words = HEARD.split(' ');
 		const before = typed.textContent ?? '';
 		lead = before && !/\s$/.test(before) ? ' ' : '';
@@ -934,6 +1022,7 @@ export function play(app: HTMLElement) {
 		void (async () => {
 			for (let i = 1; i <= words.length; i++) {
 				await new Promise((done) => setTimeout(done, i === 1 ? 300 : 170 + Math.random() * 90));
+				while (id === dictation && recording.classList.contains('paused')) await new Promise((done) => setTimeout(done, 150));
 				if (id !== dictation || !heard) return;
 				if (i === 1) typed.append(heard);
 				hear(words.slice(0, i), 2);
@@ -1371,7 +1460,7 @@ export function play(app: HTMLElement) {
 	const headBar = app.querySelector<HTMLButtonElement>('[data-head-bar]')!;
 	const narrow = matchMedia('(max-width: 860px)');
 	const phone = matchMedia('(max-width: 560px)');
-	let collapsed = false;
+	let collapsed = true;
 	let overChat = false;
 	const rail = () => {
 		const railed = !overChat && (collapsed || narrow.matches);
@@ -1406,6 +1495,117 @@ export function play(app: HTMLElement) {
 	});
 	narrow.addEventListener('change', rail);
 	rail();
+
+	const panel = app.querySelector<HTMLElement>('[data-folio]')!;
+	const search = panel.querySelector<HTMLInputElement>('[data-settings-search]')!;
+	const filterSettings = () => {
+		const query = search.value.trim().toLowerCase();
+		let found = false;
+		for (const tile of panel.querySelectorAll<HTMLElement>('[data-pane="settings"] .folio-grid > div')) {
+			const names = [...tile.querySelectorAll('[title]')].map(b => b.getAttribute('title')).join(' ');
+			tile.hidden = !`${tile.textContent} ${names}`.toLowerCase().includes(query);
+			if (!tile.hidden) found = true;
+		}
+		panel.querySelector<HTMLElement>('[data-no-settings]')!.hidden = found;
+	};
+	search.oninput = filterSettings;
+	const looks = new Map<string, string>();
+	const quiet = panel.querySelector<HTMLButtonElement>('[data-quiet]')!;
+	const mark = quiet.querySelector('path')!;
+	mark.setAttribute('d', loopPath('Pip', 0, false, true));
+	quiet.onclick = () => {
+		const sleep = quiet.getAttribute('aria-pressed') !== 'true';
+		quiet.setAttribute('aria-pressed', String(sleep));
+		mark.setAttribute('d', loopPath('Pip', sleep ? -0.8 : 0, sleep, true));
+	};
+	const updateTheme = () => {
+		for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-look]')) {
+			b.setAttribute('aria-pressed', String(b.dataset.look === (document.documentElement.dataset.theme ?? 'system')));
+		}
+	};
+	const showPanel = (page: string, name = headName.textContent!) => {
+		panel.hidden = false;
+		panel.querySelector('[data-memory]')!.textContent = chat === 'moss' ? 'Use pnpm for the offline deck app.' : 'Keep Thursday afternoons free.';
+		panel.querySelector('[data-routine]')!.textContent = chat === 'moss' ? 'Check builds at 09:00' : 'Morning plan at 07:30';
+		for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-model]')) {
+			b.setAttribute('aria-pressed',String(Number(b.dataset.model) === model.selectedIndex));
+			b.onclick = () => {
+				model.selectedIndex = Number(b.dataset.model);
+				showPanel('brain');
+			};
+		}
+		panel.querySelector('.folio-dialog')!.scrollTop = 0;
+		search.value = '';
+		filterSettings();
+		for (const pane of panel.querySelectorAll<HTMLElement>('[data-pane]')) pane.hidden = pane.dataset.pane !== page;
+		updateTheme();
+		if (page !== 'agent') return;
+		const row = app.querySelector<SVGSVGElement>(`.side [data-agent="${name}"] svg[data-loop]`)!;
+		panel.querySelector('[data-profile-name]')!.textContent = name;
+		const preview = row.cloneNode(true) as SVGSVGElement;
+		const draw = (character: string) => {
+			preview.querySelector('path')!.setAttribute('d',loopPath(character,0,false,true));
+			preview.setAttribute('viewBox','-55 -50 110 100');
+		};
+		draw(row.dataset.loop!);
+		panel.querySelector('[data-portrait]')!.replaceChildren(preview);
+		const choices = panel.querySelector('[data-characters]')!;
+		choices.replaceChildren(...characters.map((character) => {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.title = character;
+			button.setAttribute('aria-label', character);
+			button.setAttribute('aria-pressed', String(row.dataset.loop === character));
+			const svg = row.cloneNode(true) as SVGSVGElement;
+			svg.setAttribute('width','38');
+			svg.setAttribute('height','34');
+			svg.querySelector('path')!.setAttribute('d', loopPath(character,0,false));
+			button.append(svg);
+			button.onclick = () => {
+				draw(character);
+				looks.set(name, character);
+				threadOf(row)?.character(character);
+				threadOf(panel.querySelector(`[data-profile="${name}"] svg`))?.character(character);
+				if (name === headName.textContent) head.character(character);
+				for (const item of choices.children) item.setAttribute('aria-pressed',String(item === button));
+			};
+			return button;
+		}));
+	};
+	for (const b of app.querySelectorAll<HTMLButtonElement>('[data-panel]')) b.onclick = () => showPanel(b.dataset.panel!);
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-spool]')) {
+		const access = new Set([b.dataset.spool === 'Gmail' ? 'Biscuit' : b.dataset.spool === 'Acta' ? 'Juniper' : 'Moss']);
+		b.onclick = () => {
+			showPanel('spool');
+			panel.querySelector('[data-spool-title]')!.textContent = b.dataset.spool!;
+			for (const input of panel.querySelectorAll<HTMLInputElement>('[data-access]')) {
+				const name = input.dataset.access!;
+				input.checked = access.has(name);
+				input.onchange = () => input.checked ? access.add(name) : access.delete(name);
+			}
+		};
+	}
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-profile]')) b.onclick = () => showPanel('agent', b.dataset.profile);
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-look]')) b.onclick = () => {
+		document.querySelector<HTMLButtonElement>(`[data-theme-pick="${b.dataset.look}"]`)?.click();
+		updateTheme();
+	};
+	const styles = panel.querySelectorAll<HTMLButtonElement>('[data-bubbles]');
+	for (const b of styles) b.onclick = () => {
+		app.classList.toggle('bubbles',b.dataset.bubbles === 'true');
+		for (const other of styles) other.setAttribute('aria-pressed', String(b === other));
+	};
+	panel.querySelector<HTMLButtonElement>('[data-try]')!.onclick = () => {
+		panel.hidden = true;
+		drawer(false);
+		if (!mic?.classList.contains('on')) mic?.click();
+	};
+	panel.addEventListener('click', (event) => {
+		if (event.target === panel || (event.target as Element).closest('[data-dismiss]')) panel.hidden = true;
+	});
+	document.addEventListener('keydown', (e) => {
+		if (e.key === 'Escape') panel.hidden = true;
+	});
 
 	// The scenes: in each chat, the person's message and the reply, who answers it, and the
 	// sidebar's thread that works while it does; in Moss's, its T3 thread's card.
@@ -1672,16 +1872,10 @@ export function play(app: HTMLElement) {
 
 	// Live mode (docs/voice.md, "Live mode"; desktop/src/model/live.rs), from the composer's voice mode, in an
 	// agent's chat: its view in the chat's place, its head in the header's, and a talk on a clock
-	// of its own, which stops off screen and in a hidden tab. You ask, a word at a time, the thread
-	// moving lightly in grey by a mic's level; quiet for 0.8 s sends it, and the agent thinks for a
-	// second, nearly still; then it answers, its words lit in ink as they're said and the thread
-	// waving in ink by the speech's level, each syllable its own; then it listens again. With
-	// reduced motion the thread lies still and the words come whole. End brings the chat back
-	// with the talk in it.
+	// of its own, which stops off screen and in a hidden tab. End leaves the talk in the chat.
 	const liveView = app.querySelector<HTMLElement>('[data-live]')!;
 	const liveHead = app.querySelector<HTMLElement>('[data-live-head]')!;
-	const canvas = liveView.querySelector<HTMLCanvasElement>('[data-live-wave]')!;
-	const pen = canvas.getContext('2d');
+	const portrait = liveView.querySelector<SVGPathElement>('[data-live-loop] path')!;
 	const liveWords = liveView.querySelector<HTMLElement>('[data-live-words]')!;
 	const liveState = liveHead.querySelector<HTMLElement>('[data-live-state]')!;
 	const liveTime = liveHead.querySelector<HTMLElement>('[data-live-time]')!;
@@ -1695,18 +1889,10 @@ export function play(app: HTMLElement) {
 	let last = 0;
 	let raf = 0;
 	let level = 0;
-	let inked = 0;
 	let muted = false;
 	let liveSeen = false;
 	let drawnWords = '';
 	let drawnState = '';
-	let ink: [number, number, number] = [0, 0, 0];
-	let quiet: [number, number, number] = [128, 128, 128];
-	const readInk = () => {
-		const css = getComputedStyle(app);
-		ink = rgbOf(css.getPropertyValue('--ink'));
-		quiet = rgbOf(css.getPropertyValue('--ink-3'));
-	};
 	const talkOf = (c: 'juniper' | 'moss'): Talk => {
 		const t = LIVE_TALKS[c];
 		const you = spoken(t.ask.split(' '), 900, 1.15);
@@ -1748,37 +1934,10 @@ export function play(app: HTMLElement) {
 			}),
 		);
 	};
-	/** The thread across the view, held at both ends between its insets: y(u, t) = A · H · sin(πu) ·
-	 * (0.6 sin 2π(1.5u − 0.9t) + 0.4 sin 2π(2.5u + 0.6t)), H about 18% of the view's height. */
-	const drawWave = (t: number) => {
-		if (!pen) return;
-		const ratio = devicePixelRatio || 1;
-		const w = canvas.clientWidth;
-		const h = canvas.clientHeight;
-		if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
-			canvas.width = Math.round(w * ratio);
-			canvas.height = Math.round(h * ratio);
-		}
-		pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-		pen.clearRect(0, 0, w, h);
-		const inset = w < 480 ? 20 : 48;
-		const span = w - 2 * inset;
-		if (span <= 0) return;
-		const amp = Math.min(stillLive.matches ? 0 : level * 0.18 * liveView.clientHeight, h / 2 - 2);
-		const steps = Math.max(64, Math.round(span / 3));
-		pen.beginPath();
-		for (let i = 0; i <= steps; i++) {
-			const u = i / steps;
-			const y = amp * Math.sin(Math.PI * u) * (0.6 * Math.sin(2 * Math.PI * (1.5 * u - 0.9 * t)) + 0.4 * Math.sin(2 * Math.PI * (2.5 * u + 0.6 * t)));
-			if (i) pen.lineTo(inset + u * span, h / 2 - y);
-			else pen.moveTo(inset, h / 2);
-		}
-		const [r, g, b] = quiet.map((q, i) => Math.round(q + (ink[i] - q) * inked));
-		pen.strokeStyle = `rgb(${r} ${g} ${b})`;
-		pen.lineWidth = 1.5;
-		pen.lineCap = 'round';
-		pen.lineJoin = 'round';
-		pen.stroke();
+	const drawPortrait = (t: number) => {
+		const beat = stillLive.matches || muted ? 0 : Math.sin(t * (drawnState === 'Speaking' ? 7 : 2.9)) * (0.28 + level);
+		portrait.setAttribute('d',loopPath(head.svg.dataset.loop!,beat,!stillLive.matches && t % 5.1 > 4.97,true));
+		portrait.style.stroke = muted ? 'var(--ink-3)' : 'var(--tint)';
 	};
 	/** What the thread follows at `e`: the speech's level while the agent speaks, half the mic's
 	 * while you talk, nearly nothing while it thinks or listens to a quiet room, and nothing muted. */
@@ -1803,15 +1962,12 @@ export function play(app: HTMLElement) {
 		const state = stateAt(talk, clock);
 		const target = targetAt(talk, clock, state);
 		level += (target - level) * (1 - Math.exp(-dt / (target > level ? LIVE_RISE : LIVE_FALL)));
-		const toInk = state === 'Speaking' ? 1 : 0;
-		inked = stillLive.matches ? toInk : inked + (toInk - inked) * (1 - Math.exp(-dt / 0.2));
 		if (state !== drawnState) {
 			drawnState = state;
 			liveState.textContent = state;
-			if (stillLive.matches) drawWave(0);
 		}
 		drawWords(talk, clock);
-		if (!stillLive.matches) drawWave(clock / 1000);
+		drawPortrait(clock / 1000);
 		const run = Math.floor((Date.now() - living.began) / 1000);
 		liveTime.textContent = `${Math.floor(run / 60)}:${String(run % 60).padStart(2, '0')}`;
 		raf = requestAnimationFrame(frame);
@@ -1824,19 +1980,8 @@ export function play(app: HTMLElement) {
 		kickLive();
 	}).observe(app);
 	document.addEventListener('visibilitychange', kickLive);
-	new ResizeObserver(() => {
-		if (living) drawWave(clock / 1000);
-	}).observe(canvas);
-	// The theme changes the ink, and the thread with it.
-	const redraw = () => {
-		readInk();
-		if (living) drawWave(clock / 1000);
-	};
-	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redraw);
-	new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	stillLive.addEventListener('change', () => {
 		drawnWords = '';
-		redraw();
 	});
 
 	mainBtn.addEventListener('click', () => {
@@ -1851,7 +1996,6 @@ export function play(app: HTMLElement) {
 		clock = 0;
 		last = 0;
 		level = 0;
-		inked = 0;
 		muted = false;
 		drawnWords = '';
 		drawnState = '';
@@ -1861,8 +2005,7 @@ export function play(app: HTMLElement) {
 		liveState.textContent = 'Listening';
 		liveTime.textContent = '0:00';
 		app.classList.add('living');
-		readInk();
-		drawWave(0);
+		drawPortrait(0);
 		kickLive();
 	});
 	textBtn.addEventListener('click', () => {

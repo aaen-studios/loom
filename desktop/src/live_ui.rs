@@ -1,8 +1,6 @@
 //! Live mode in the window (docs/voice.md, "Live mode"): talking with an agent, in place of the
-//! chat's header, messages and composer while it runs, with the sidebar beside it. One
-//! thread is held at both ends across the view, waving in ink by the level of what
-//! plays while the agent speaks, moving lightly in grey by the mic's while it listens,
-//! and lying nearly still while it thinks; under it the words being said, and Text,
+//! chat's header, sidebar, messages and composer while it runs.
+//! The active profile responds to speech above the caption and Text,
 //! Mute and End. The core does the listening, the turn-taking and the speaking
 //! (core/live.calx); this records, plays and draws (`crate::voice`, `model::live`).
 
@@ -10,23 +8,16 @@ use super::*;
 use crate::model::live::{self as live_model, Live, Main, State as LiveState};
 use crate::model::voice::{self as voice_model, Tab};
 
-/// Voice mode's icon on the composer's main button: one wave, as the thread live mode
-/// draws, on Lucide's 24 grid with its stroke (LOO-443).
+/// Voice mode's thread icon, on Lucide's 24 grid with its stroke (LOO-443).
 const THREAD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.5 0 3-5 6-5s3.5 10 7 10 3.5-5 7-5"/></svg>"#;
 /// The main button's icons, as big as `Icon::small`, and how long one takes to swap.
 const ICON: f32 = 14.0;
 const ICON_SWAP: f32 = 0.13;
 
-/// The room the thread has to swing in, and its share of the view's height.
-const THREAD_ROOM: f32 = 220.0;
-const SWING: f32 = 0.36;
-/// The points along it, and its stroke.
-const POINTS: usize = 120;
-const STROKE: f32 = 1.6;
 /// The round buttons at the bottom, and the words' size.
-const ROUND: f32 = 46.0;
-const WORDS: f32 = 15.0;
-const WORDS_MOST: f32 = 560.0;
+const ROUND: f32 = 51.0;
+const WORDS: f32 = 23.0;
+const WORDS_MOST: f32 = 680.0;
 
 impl Loom {
     /// Whether live mode takes the chat's place now: it's on, in the chat open.
@@ -82,7 +73,7 @@ impl Loom {
             .relative()
             .size(px(control::ICON_COMPOSER))
             .flex_none()
-            .rounded(px(radius::BUTTON))
+            .rounded_full()
             .soft_hover(p.button, motion::mix(p.button, p.bg, 0.18), None)
             .text_color(p.button_ink)
             .cursor_pointer()
@@ -270,43 +261,44 @@ impl Loom {
             .h_full()
             .flex()
             .items_center()
-            .justify_between()
+            .justify_center()
             .overflow_hidden()
-            .px(px(space::L))
-            .gap(px(space::M))
+            .pl(px(if cfg!(target_os = "macos") {
+                0.
+            } else {
+                3. * WINDOW_BUTTON + 2. * WINDOW_BUTTON_GAP + 2. * space::S
+            }))
             .child(
                 div()
                     .min_w_0()
                     .flex()
-                    .items_baseline()
-                    .gap(px(space::S))
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(size::BODY))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(l.name.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(size::SMALL))
+                            .text_size(px(14.))
                             .text_color(p.ink_3)
-                            .child(if l.muted && l.state == LiveState::Listening {
-                                "Muted"
-                            } else {
-                                l.state.word()
-                            }),
+                            .child(format!(
+                                "{} \u{b7} {}",
+                                if l.muted && l.state == LiveState::Listening {
+                                    "Muted"
+                                } else {
+                                    l.state.word()
+                                },
+                                l.clock(now)
+                            )),
                     ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(size::SMALL))
-                    .text_color(p.ink_3)
-                    .child(l.clock(now)),
             )
     }
 
@@ -324,7 +316,7 @@ impl Loom {
             .id(id)
             .role(Role::Button)
             .aria_label(name)
-            .size(px(ROUND))
+            .size(px(if inked { 62. } else { ROUND }))
             .flex_none()
             .flex()
             .items_center()
@@ -333,23 +325,25 @@ impl Loom {
             .cursor_pointer()
             .tooltip(tip(name))
             .when(inked, |d| {
-                d.text_color(p.button_ink).soft_hover(
-                    p.button,
-                    motion::mix(p.button, p.bg, 0.18),
+                d.text_color(gpui::white()).soft_hover(
+                    rgb(0xe45048).into(),
+                    rgb(0xd23e38).into(),
                     None,
                 )
             })
             .when(!inked, |d| {
-                d.border_1()
-                    .border_color(p.line_strong)
-                    .text_color(if lit { p.ink } else { p.ink_2 })
+                d.text_color(if lit { p.button_ink } else { p.ink })
                     .soft_hover(
-                        if lit { p.active } else { transparent_black() },
-                        p.hover,
+                        if lit { p.button } else { p.raised_2 },
+                        if lit {
+                            motion::mix(p.button, p.bg, 0.16)
+                        } else {
+                            p.active
+                        },
                         None,
                     )
             })
-            .child(Icon::new(icon).small())
+            .child(Icon::new(icon).size(px(if inked { 23. } else { 19. })))
     }
 
     /// The live view, in the place of the chat's messages and composer.
@@ -361,56 +355,34 @@ impl Loom {
         let (words, said) = self.model.talk.caption(now);
         let show_words = self.model.talk.show_words;
         let muted = self.model.talk.muted;
-        let reduce = cx.reduce_motion();
-        // Each frame draws again while it runs: the thread, the words and the clock.
+        // The clock and captions keep running with motion reduced.
         let me = cx.entity_id();
-        let ink = if inked { p.ink } else { p.ink_3 };
-        let started = self.live_t0;
-        let thread = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                if !reduce {
-                    window.request_animation_frame();
-                }
-                window.on_next_frame(move |_, cx| cx.notify(me));
-                let (x0, w) = (bounds.origin.x.as_f32(), bounds.size.width.as_f32());
-                let (y0, h) = (bounds.origin.y.as_f32(), bounds.size.height.as_f32());
-                let cy = y0 + h / 2.0;
-                let reach = h * SWING;
-                let t = if reduce {
-                    0.0
-                } else {
-                    started.elapsed().as_secs_f32()
-                };
-                let mut pb = PathBuilder::stroke(px(STROKE));
-                for i in 0..=POINTS {
-                    let u = i as f32 / POINTS as f32;
-                    let y = cy + swing * reach * live_model::wave(u, t);
-                    let pt = point(px(x0 + u * w), px(y));
-                    if i == 0 {
-                        pb.move_to(pt)
-                    } else {
-                        pb.line_to(pt)
-                    }
-                }
-                if let Ok(path) = pb.build() {
-                    window.paint_path(path, ink);
-                }
-            },
-        )
-        .w_full()
-        .h(px(THREAD_ROOM));
+        let portrait = self.model.agent(&self.model.talk.agent).map(|a| {
+            let mood = match self.model.talk.state {
+                LiveState::Thinking => Mood::Thinking,
+                LiveState::Speaking if inked => Mood::Writing,
+                LiveState::Listening if !muted && swing > 0.12 => Mood::Waiting,
+                _ => Mood::Idle,
+            };
+            let tint = if muted {
+                p.ink_3
+            } else {
+                thread::color(&a.color, p.dark)
+            };
+            let w = (self.window_h * 0.29).clamp(88., 224.);
+            crate::loops::agent(a, mood, tint, (w, w * 0.92), None)
+        });
         let caption = div()
             .w_full()
             .max_w(px(WORDS_MOST))
-            .min_h(px(WORDS * 1.6 * 3.0))
+            .min_h(px(WORDS * 1.42 * 3.0))
             .flex()
             .flex_wrap()
             .justify_center()
             .content_start()
             .gap_x(px(WORDS * 0.28))
             .text_size(px(WORDS))
-            .line_height(relative(1.6))
+            .line_height(relative(1.42))
             .when(show_words, |d| {
                 d.children(words.into_iter().enumerate().map(|(i, w)| {
                     div()
@@ -427,7 +399,7 @@ impl Loom {
         let mute = self
             .live_button(
                 "live-mute",
-                Ico::MicOff,
+                if muted { Ico::MicOff } else { Ico::Mic },
                 if muted { "Unmute" } else { "Mute" },
                 muted,
                 false,
@@ -451,15 +423,24 @@ impl Loom {
             .px(px(space::XXL))
             .bg(p.bg)
             .child(div().flex_1())
-            .child(thread)
-            .child(caption)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_next_frame(move |_, cx| cx.notify(me));
+                    },
+                )
+                .size(px(0.)),
+            )
+            .children(portrait)
             .child(div().flex_1())
+            .child(caption)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(space::L))
-                    .pb(px(space::XXL))
+                    .pb(px((self.window_h * 0.1).clamp(24., 92.)))
                     .child(text)
                     .child(mute)
                     .child(end),

@@ -7,6 +7,25 @@
 // moving and the tab is visible. With reduced motion, each keeps its shape and holds still.
 
 import shapes from '../../../design/generated/shapes.json';
+import contours from '../../../design/loops.json';
+
+export const characters = Object.keys(contours);
+
+export function loopPath(name: string, beat: number, shut: boolean, large = false) {
+	const body = contours[name as keyof typeof contours] ?? contours.Juniper;
+	const path = body.map(([kind, ...v]) => {
+		for (let i = 0; i < v.length; i += 2) v[i] += Math.max(0, -v[i + 1] - 20) * beat * 0.15;
+		return 'MLQC'[kind] + v.join(' ');
+	}).join('');
+	const tail = large
+		? `C-29 34 -50 31 -47 10Q-47 ${4 + beat * 4} -48 ${-2 + beat * 11}`
+		: `C-31 26 -33 39 -9 39Q7 40 ${17 + beat * 9} ${37 + beat * 3}`;
+	const eyes = [-10.5, 10.5].map((side) => {
+		const x = side + beat * 4;
+		return shut ? `M${x - 4.5} 0q4.5 5.5 9 0` : `M${x} -4.1v8.2`;
+	}).join('');
+	return `${path}M-30 8${tail}${eyes}`;
+}
 
 export type Mood = 'idle' | 'thinking' | 'writing' | 'tool' | 'waiting' | 'failed';
 
@@ -164,6 +183,11 @@ export class Thread {
 		svg.setAttribute('fill', 'none');
 		this.path = document.createElementNS(NS, 'path');
 		this.path.setAttribute('stroke-linejoin', 'round');
+		if (svg.dataset.loop) {
+			svg.setAttribute('viewBox', '-50 -50 100 100');
+			this.path.setAttribute('stroke-linecap', 'round');
+			this.path.setAttribute('stroke-width', '6.8');
+		}
 		svg.append(this.path);
 		// The colour is the token's variable, so it follows the theme by itself.
 		this.path.style.stroke = `var(--thread-${o.color})`;
@@ -172,6 +196,11 @@ export class Thread {
 
 	get mood() {
 		return this.to;
+	}
+
+	character(name: string) {
+		this.svg.dataset.loop = name;
+		this.draw(now());
 	}
 
 	/** A new mood, eased into. A run that ends snaps taut once on its way back to idle. */
@@ -214,6 +243,14 @@ export class Thread {
 	draw(clock: number) {
 		const still = reduced?.matches ?? false;
 		const t = still ? 1.7 : clock;
+		if (this.svg.dataset.loop) {
+			const speed = this.to === 'thinking' ? 2.9 : 7;
+			const active = this.to !== 'idle' || clock - this.pluckAt < 1;
+			const beat = still || !active ? 0 : Math.sin(speed * t);
+			const shut = this.to === 'failed' || (!still && (clock - this.snapAt < 0.45 || (active && t % 5.1 < 0.13)));
+			this.path.setAttribute('d', loopPath(this.svg.dataset.loop, beat, shut));
+			return;
+		}
 		const { w, h } = this;
 		const width = h > 12 ? stroke.large : stroke.small;
 		const k = still ? 1 : ease((clock - this.at) / EASE);
@@ -523,44 +560,23 @@ export function yarnsIn(root: ParentNode = document) {
 		if (svg.dataset.ready) continue;
 		svg.dataset.ready = '1';
 		const name = svg.dataset.yarn ?? '';
-		const seed = seedOf(name);
-		const color = YARN_COLORS[Number(seed % 7n)];
-		const s = Number(svg.getAttribute('width')) || 32;
-		svg.setAttribute('viewBox', `0 0 ${s} ${s}`);
-		const c = s / 2;
-		const r = s * 0.39;
-		const line = Math.max(s * 0.06, 1.2);
-		// The strands: the front half of a turn round the ball, tilted and squashed.
-		let rng = seed | 1n;
-		const next = () => {
-			rng ^= (rng << 13n) & MASK;
-			rng ^= rng >> 7n;
-			rng ^= (rng << 17n) & MASK;
-			return Number(rng >> 40n) / 2 ** 24;
-		};
-		let strands = '';
-		for (let n = 0; n < 4; n++) {
-			const tilt = next() * TAU;
-			const squash = 0.2 + next() * 0.6;
-			const [co, sn] = [Math.cos(tilt), Math.sin(tilt)];
-			for (let i = 0; i <= 24; i++) {
-				const u = (PI * i) / 24;
-				const lx = r * 0.92 * Math.cos(u);
-				const ly = r * 0.92 * squash * Math.sin(u);
-				strands += `${i ? 'L' : 'M'}${(c + lx * co - ly * sn).toFixed(2)} ${(c + lx * sn + ly * co).toFixed(2)}`;
-			}
-		}
-		const ball = document.createElementNS(NS, 'circle');
-		ball.setAttribute('cx', String(c));
-		ball.setAttribute('cy', String(c));
-		ball.setAttribute('r', String(r * 1.04));
-		const wound = document.createElementNS(NS, 'path');
-		wound.setAttribute('d', strands);
-		wound.setAttribute('fill', 'none');
-		wound.setAttribute('stroke-width', String(line));
-		// Pale tint on the sidebar's colour, as thread.rs's mix(tint, side, 0.78).
-		ball.style.fill = `color-mix(in srgb, var(--thread-${color}) 22%, var(--side))`;
-		wound.style.stroke = `var(--thread-${color})`;
-		svg.append(ball, wound);
+		const seed = name === 'This computer' ? 0n : seedOf(name);
+		const color = seed === 0n ? 'apricot' : YARN_COLORS[Number(seed % 7n)];
+		svg.setAttribute('viewBox', '0 0 32 32');
+		svg.style.color = `var(--thread-${color})`;
+		svg.setAttribute('stroke', 'currentColor');
+		svg.setAttribute('stroke-width', '2.35');
+		svg.setAttribute('stroke-linecap', 'round');
+		svg.setAttribute('fill', 'none');
+		const ball = document.createElementNS(NS, 'path');
+		ball.setAttribute('transform', `rotate(${seed % 180n} 14 14)`);
+		ball.setAttribute('d','M4 10C9-2 26 2 25 15C24 28 5 29 3 16Q2.5 13 4 10Z');
+		const wound = ball.cloneNode() as SVGPathElement;
+		ball.setAttribute('fill','currentColor');
+		ball.setAttribute('fill-opacity','.11');
+		wound.setAttribute('d','M4 17Q12 8 21 6M7 22Q14 13 25 11M12 24Q17 18 24 17M6 8Q10 8 13 10M16 15Q20 17 21 22');
+		const end = document.createElementNS(NS, 'path');
+		end.setAttribute('d','M12 25C20 25 18 19 24 25Q27 29 30 26');
+		svg.append(ball, wound, end);
 	}
 }

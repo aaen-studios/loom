@@ -34,13 +34,14 @@ Loom keeps them sealed with the instance's `secret.key`, never shows their value
 
 Choose **+ New** at the end of the sidebar's list, then **New agent**. An agent has a name, the program it runs on, its instructions, its permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and every change is a revision you can go back to.
 
-**Edit agent**, in the agent's menu, opens its settings beside the chat. At the top are its colour, under its thread, its name, its instructions, and **What it's for**, one line that group chats read to pick it ([In the chat](chat.md#group-chats)), filled from its instructions to start with. **Save** keeps the name, instructions and what it's for; everything else changes as you pick it. Under them, in groups:
+Click the agent's name above the chat, then **Edit agent**. Choose a colour and a shape. **Automatic** picks a Loop from the name. Pick one of the 15 characters to keep it through a rename, choose a strand or draw one. Switching shapes keeps your drawing.
 
-- **Brain**: its model and effort, permission mode, what a message while it answers does, and its backup program.
-- **Knows**: its memories, skills, tables and files, each counted, the secrets it may use without asking ([Secrets](secrets.md#giving-an-agent-a-secret)), its MCP servers, and Code Mode ([In the chat](chat.md#how-an-agent-uses-its-tools)).
-- **Does**: its activity, its routines with what they cost a day together, a line under them for each that spends a lot for nothing ("Inbox watch  5.4M tokens a day, mostly quiet"), which opens it, and the tokens it used today and this month. **Following**, under them, has the Acta boards, cards and T3 threads it follows ([In the chat](chat.md#following-acta-and-t3)).
-- **Runs**: whether it's isolated, and its network ([Permissions](permissions.md#isolated-agents)), then the versions of its instructions, to go back to one.
-- **This chat**: the program the chat runs on ([Moving a chat to another program](chat.md#moving-a-chat-to-another-program)), and **Start fresh**.
+- **Profile**: name, instructions, versions and **Role**, the line group chats use to pick an agent. **Save** keeps the three fields together. The other tabs apply changes as you make them.
+- **Brain**: model and effort, permissions, what happens when you write while it answers, backup program and **This chat**, including **Start fresh**.
+- **Permissions**: Code Mode, seclusion, isolation, computer and network.
+- **Memories**, **Skills** and **Files**: what the agent knows, including tables and folders under Files.
+- **Connections**: secrets and MCP servers.
+- **Routines** and **Activity**: scheduled work, usage and what the agent follows.
 
 ## Agent defaults
 

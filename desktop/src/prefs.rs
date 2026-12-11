@@ -275,7 +275,7 @@ impl Default for Prefs {
             system_mono: false,
             tools: Tools::Hidden,
             thoughts: Thoughts::Hidden,
-            bubbles: true,
+            bubbles: false,
             vibrant: None,
             ctrl_enter: false,
             tray: true,
@@ -860,16 +860,14 @@ mod tests {
     }
 
     #[test]
-    fn replies_are_grey_bubbles_until_the_person_picks_plain() {
-        assert!(Prefs::default().bubbles);
-        // Every file kept while replies were plain by default has `reply_bubbles` off,
-        // and every one before that `bubbles` on: both come to the grey bubble.
+    fn replies_are_plain_unless_the_person_picks_bubbles() {
+        assert!(!Prefs::default().bubbles);
         let plain_then = Prefs::from_json(&serde_json::json!({"reply_bubbles": false}));
-        assert!(plain_then.bubbles);
+        assert!(!plain_then.bubbles);
         let older = Prefs::from_json(&serde_json::json!({"bubbles": false}));
-        assert!(older.bubbles);
+        assert!(!older.bubbles);
         let picked = Prefs {
-            bubbles: false,
+            bubbles: true,
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&picked.to_json()), picked);

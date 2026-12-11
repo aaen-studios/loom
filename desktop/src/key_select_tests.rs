@@ -18,7 +18,7 @@ struct Chat {
     messages: Vec<Entity<TextViewState>>,
     /// Where each message's words were drawn.
     drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    /// The first message cut at this height, as Show more cuts one (`app::cut_long`).
+    /// The first message clipped at this height, as in a pinned preview.
     cut_first: Option<f32>,
     /// The chat scrolled in a view this tall.
     scroll: Option<(ScrollHandle, f32)>,

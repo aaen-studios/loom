@@ -78,6 +78,8 @@ The person's answer to a card or a view shows in that card, not as a message of 
 
 ## Drafts
 
+On desktop, open drafts share a panel beside the chat when there is room. The panel shows the latest draft unless the person picked another. The links in the chat and the arrows in the panel pick a draft. Focus hides the conversation and rail. Closing the panel returns the same fields to the chat. This choice belongs to the server and conversation for the life of the window. Narrowing the window or docking settings returns drafts inline without changing that choice. Sent, scheduled and rejected drafts stay inline with their status and any Undo.
+
 An email or a message an agent wants to send as the person goes on a draft card at the end of its reply, and the person sends it, edits it or rejects it there. Loom sends it as them, through their MCP server, and the agent is woken with what came of it.
 
 - **How one is made.** An agent calls `draft_message` with the server, the send tool and its arguments, and the thread it replies in and the message it answers if there are any.

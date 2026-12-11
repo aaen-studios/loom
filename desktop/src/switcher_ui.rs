@@ -114,6 +114,8 @@ impl Loom {
                 )));
             }
             "server" => self.open(Screen::Server, cx),
+            "settings" => self.open(Screen::QuickSettings, cx),
+            "edit-agent" => self.open_edit_agent(window, cx),
             "counts" => {
                 self.open(Screen::Server, cx);
                 self.show_counts(cx);
@@ -189,8 +191,7 @@ impl Loom {
             }
             this.shut_keys_popups(window, cx);
             if this.popup.is_some_and(|s| !is_server(s)) {
-                this.popup = None;
-                cx.notify();
+                this.dismiss_settings(cx);
             } else {
                 let last = this.settings_last;
                 this.open(last, cx);
@@ -874,15 +875,7 @@ impl Loom {
             )
             .into_any_element(),
             (Jump::Room(_), _) | (_, None) => icon(Ico::Users),
-            (Jump::Agent(_), Some(a)) => thread::strand(
-                format!("switch-{i}"),
-                Mood::Idle,
-                tint,
-                a.outline(),
-                20.0,
-                8.0,
-                None,
-            ),
+            (Jump::Agent(_), Some(a)) => crate::loops::agent(a, Mood::Idle, tint, (20., 20.), None),
             _ => {
                 thread(format!("switch-{i}"), Mood::Idle, tint, 14.0, 8.0, None).into_any_element()
             }

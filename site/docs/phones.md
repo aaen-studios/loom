@@ -4,7 +4,7 @@
 
 Add a phone or a computer from a device that's already signed in:
 
-1. Open **Add a device**: on the desktop, it's in the server popup (click the server's name at the bottom of the sidebar). On the iPhone, it's in **Settings**.
+1. Open **Add a device**: on the desktop, it's in the server popup (click the yarn ball at the top left). On the iPhone, it's in **Settings**.
 2. It shows a QR code and a short code, such as `K7QF-M2XD@loom.example.com`, which holds the server's address too. On the new device, scan the QR code with loom on a phone, or paste the code into loom on a computer. **Copy link** gives a `loom://add?…` link instead, which opens loom on that code.
 3. Both devices show the same four digits. On the device that's signed in, loom asks **Add "MacBook"?**. Choose **Add** if the digits match, or **Not me** if they don't.
 

@@ -39,7 +39,7 @@ pub fn narrow(window: f32, beside: f32) -> bool {
 }
 
 impl Sidebar {
-    /// As the person left it in `dir`, or whole if they never collapsed it.
+    /// As the person left it in `dir`, or the floating rail on first launch.
     pub fn load(dir: &str) -> Sidebar {
         Sidebar::from_kept(&std::fs::read_to_string(file(dir)).unwrap_or_default())
     }
@@ -50,7 +50,7 @@ impl Sidebar {
 
     fn from_kept(text: &str) -> Sidebar {
         Sidebar {
-            collapsed: text.trim() == "rail",
+            collapsed: text.trim() != "whole",
             opened_narrow: false,
         }
     }
@@ -118,8 +118,8 @@ mod tests {
     const NARROW: f32 = 560.0;
 
     #[test]
-    fn it_is_whole_until_the_person_collapses_it_and_that_is_kept() {
-        assert_eq!(Sidebar::from_kept(""), Sidebar::default());
+    fn it_starts_compact_and_keeps_an_explicit_choice() {
+        assert!(Sidebar::from_kept("").railed(WIDE, 0.0));
         assert!(!Sidebar::default().railed(WIDE, 0.0));
         let mut s = Sidebar::default();
         s.toggle(WIDE, 0.0);

@@ -288,13 +288,18 @@ impl Loom {
     pub(super) fn acta_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let w = window.viewport_size().width.as_f32();
-        let width = side_width(self.acta_wide(), w, self.bar_width(w), self.side_w);
+        let width = if self.desk_focus {
+            w
+        } else {
+            side_width(self.acta_wide(), w, self.bar_width(w), self.side_w)
+        };
         let (head, body, foot) = match self.model.acta.panel.clone() {
             Some(Panel::Card(c)) => self.card_side(*c, window, cx),
             Some(Panel::Make(f)) => self.make_side(f, window, cx),
             Some(Panel::Board(b)) => self.board_side(b, window, cx),
             // The card was made, and its form went: the side closes with the next frame.
             None => {
+                self.desk_focus = false;
                 self.side = None;
                 cx.notify();
                 (div(), div().flex_1(), None)
@@ -307,9 +312,11 @@ impl Loom {
             .flex()
             .flex_col()
             .relative()
-            .border_l_1()
+            .rounded(px(27.))
+            .border_1()
             .border_color(p.line)
-            .child(self.side_edge(width, cx))
+            .bg(motion::mix(p.bg, self.accent(), 0.055))
+            .when(!self.desk_focus, |d| d.child(self.side_edge(width, cx)))
             .child(
                 div()
                     .h(px(SIDE_HEAD))
@@ -319,6 +326,7 @@ impl Loom {
                     .gap(px(space::S))
                     .px(px(space::L))
                     .child(head.flex_1().min_w_0())
+                    .child(self.desk_toggle(cx))
                     .child(
                         self.close_button("acta-close")
                             .on_click(cx.listener(|this, _, _, cx| this.close_acta(cx))),

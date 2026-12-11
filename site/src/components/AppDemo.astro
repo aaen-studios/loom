@@ -18,13 +18,13 @@ import fiveK from '../weft/5k.json';
 import Knot from './Knot.astro';
 
 const agents = [
-	{ name: 'Biscuit', color: 'apricot', shape: 'star', pinned: true, for: 'Mail' },
+	{ name: 'Biscuit', color: 'apricot', pinned: true, for: 'Mail' },
 	{ name: 'Pip', color: 'lavender', pinned: true, for: "The flat's chores" },
 	// Open.
-	{ name: 'Juniper', color: 'sky', shape: 'yarn', on: true, for: 'Plans, running and the week' },
-	{ name: 'Moss', color: 'mint', shape: 'heart', for: 'Code' },
+	{ name: 'Juniper', color: 'sky', on: true, for: 'Plans, running and the week' },
+	{ name: 'Moss', color: 'mint', for: 'Code' },
 	// Secluded: cut off from what the other agents share, with a lock after its name (docs/agents.md, "Secluded agents").
-	{ name: 'Otto', color: 'coral', shape: 'snail', folder: 'Private', private: true, for: 'Bank and taxes' },
+	{ name: 'Otto', color: 'coral', folder: 'Private', private: true, for: 'Bank and taxes' },
 ];
 const pinned = agents.filter((a) => a.pinned);
 const rest = agents.filter((a) => !a.pinned && !a.folder);
@@ -154,25 +154,15 @@ const ACTA = actaMark.replace('role="img"', 'aria-hidden="true"');
 // Gmail's mark on the draft card, in the quiet ink, and as its site's icon on the reply's link to
 // Gmail, in ink (server/catalog/gmail.svg).
 const GMAIL = gmailMark.replace('<svg ', '<svg aria-hidden="true" ');
+const BOBBIN = '<path d="M36 37Q46 47 66 33"/><g transform="rotate(-9 23 25)"><path d="M10 13Q7 8 13 7Q26 5 37 7Q43 8 39 13L35 15Q34 26 36 36Q44 38 40 43Q28 46 10 44Q4 43 9 38L13 36L12 15Z" fill="currentColor" fill-opacity=".09"/><path d="M12 15L35 15M13 36Q24 37 36 36M20 23v4M28 23v4"/></g><path d="M45 13L51 6M49 19L58 17M49 25L54 28"/>';
 // The email Biscuit drafted, line by line as it goes out.
 const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in to let the plumber in.\nAlex';
 ---
 
-<div class="app" data-demo role="region" aria-label="loom's desktop app, with an agent at work">
+<div class="app railed" data-demo role="region" aria-label="loom's desktop app, with an agent at work">
 	<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
 	<aside class="side">
 		<div class="side-top">
-			<span class="brand" aria-hidden="true">
-				<svg width="16.67" height="16.67" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.12" stroke-linecap="round" stroke-linejoin="round">
-					<mask id="demo-knot" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
-						<rect width="32" height="32" fill="white"></rect>
-						<path d="M11.3 21.46 C 13.31 24.25, 16.51 26.25, 20.8 26.25 H23.6" stroke="black" stroke-width="6.72"></path>
-					</mask>
-					<path d="M5.8 26.25 H11.2 C 19.6 26.25, 23.2 19.05, 23.2 13.65 C 23.2 8.25, 19.6 5.25, 16 5.25 C 12.4 5.25, 8.8 8.25, 8.8 13.65" mask="url(#demo-knot)"></path>
-					<path d="M8.8 13.65 C 8.8 19.65, 13 26.25, 20.8 26.25 H26.2"></path>
-				</svg>
-				loom
-			</span>
 			<span class="side-tools">
 				<button type="button" class="icon-btn small bar" data-bar aria-label="Collapse the sidebar">
 					<svg class="i shut" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18m7 12-3-3 3-3"></path></svg>
@@ -185,7 +175,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				{
 					pinned.map((a) => (
 						<div class:list={['tile', { on: a.on }]} data-agent={a.name} data-for={a.for} title={a.name}>
-							<svg data-thread data-color={a.color} data-shape={a.shape} width="52" height="36" />
+							<svg data-thread data-color={a.color} data-loop={a.name} width="52" height="36" />
 							<span class="tile-name">{a.name}</span>
 						</div>
 					))
@@ -208,7 +198,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					) : (
 						a && (
 							<div class:list={['agent', { on: a.on }]} data-agent={a.name} data-for={a.for}>
-								<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
+								<svg data-thread data-color={a.color} data-loop={a.name} width="26" height="22" />
 								<span class="agent-text">
 									<span class="agent-name">{a.name}</span>
 									{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
@@ -227,7 +217,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			{
 				inFolder.map((a) => (
 					<div class="agent" data-agent={a.name} data-for={a.for} data-folder>
-						<svg data-thread data-color={a.color} data-shape={a.shape} width="26" height={a.shape ? 22 : 10} />
+						<svg data-thread data-color={a.color} data-loop={a.name} width="26" height="22" />
 						<span class="agent-text">
 							<span class="agent-name">{a.name}</span>
 							{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
@@ -242,23 +232,54 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				New
 			</div>
 		</div>
-		<div class="side-foot" aria-hidden="true">
-			<span class="server">
+		<div class="side-foot">
+			<button type="button" class="server" data-panel="server" aria-label="This computer">
 				<svg data-yarn="This computer" width="32" height="32"></svg>
 				<span class="server-text">
 					<span class="server-name">This computer</span>
 					<span class="server-state">Connected</span>
 				</span>
-			</span>
-			<span class="icon-btn gear">
-				<svg class="i" viewBox="0 0 24 24"
-					><path
-						d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-					></path><circle cx="12" cy="12" r="3"></circle></svg
-				>
-			</span>
+			</button>
+			<button type="button" class="icon-btn gear" data-panel="settings" aria-label="Settings">
+				<svg class="i" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+			</button>
 		</div>
 	</aside>
+	<div class="folio-shade" data-folio hidden>
+		<section class="folio-dialog" role="dialog" aria-label="Settings">
+			<button type="button" class="icon-btn" data-dismiss aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></svg></button>
+			<div data-pane="settings">
+				<h3>Settings</h3><input type="search" placeholder="Search settings" aria-label="Search settings" data-settings-search />
+				<div class="folio-grid">
+					<div><b>Appearance</b><div class="samples">{['Light','Dark','System'].map(t => <button type="button" data-look={t.toLowerCase()}>
+						<svg viewBox="0 0 100 65" aria-hidden="true">
+							{[false,true].map(dark => <g style={`display:${(dark && t==='Light')||(!dark && t==='Dark')?'none':'block'};clip-path:${dark && t==='System'?'polygon(65% 0,100% 0,100% 100%,35% 100%)':'none'}`} fill={dark?'#36373e':'#e8e9ed'}>
+								<rect width="100" height="65" fill={dark?'#17171a':'white'}/><rect x="7" y="12" width="11" height="41" rx="5.5"/><rect x="45" y="8" width="24" height="6" rx="3"/>
+								<rect x="24" y="47" width="67" height="10" rx="5"/><rect x="55" y="20" width="35" height="9" rx="4.5"/>
+								<path stroke={dark?'#a3a4b0':'#91929e'} stroke-linecap="round" stroke-width="2.5" d="M26 35H65M26 40H50"/>
+								<circle cx="12" cy="23" r="2.5" fill="#cc6327"/><circle cx="12" cy="32" r="2.5" fill="#1483bf"/><circle cx="12" cy="41" r="2.5" fill="#8058dd"/><circle cx="85" cy="52" r="3.5" fill={dark?'#fff':'#24242a'}/>
+							</g>)}
+						</svg>{t}</button>)}</div></div>
+					<div class="quiet-block"><b>Quiet hours</b><button type="button" data-quiet aria-pressed="false" aria-label="Quiet hours">
+						22:00 - 07:30 <svg width="66" height="66" viewBox="-55 -50 110 100" aria-hidden="true"><path fill="none" stroke="var(--thread-lavender)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg><span></span>
+					</button></div>
+					<div><b>Chat style</b><div class="track"><button type="button" data-bubbles="false" aria-pressed="true">Plain</button><button type="button" data-bubbles="true" aria-pressed="false">Bubbles</button></div></div>
+					<div class="voice-block"><b>Voice</b><button type="button" data-try>Try dictation</button><svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/></div>
+					<div class="roster"><b>Agents</b><div>{agents.map(a => <button type="button" data-profile={a.name} title={a.name} aria-label={a.name}><svg data-thread data-loop={a.name} data-color={a.color} width="29" height="29"/></button>)}</div></div>
+					<div class="roster"><b>Spools</b><div>{[['Acta',ACTA],['Gmail',GMAIL],['T3 Code',t3Mark]].map(([name,icon]) => <button type="button" data-spool={name} aria-label={name} title={name} set:html={icon}/>)}</div></div>
+				</div>
+				<span data-no-settings hidden>Nothing found</span>
+			</div>
+			<div data-pane="spool" hidden><button type="button" data-panel="settings">Back to settings</button><h3 data-spool-title></h3><div class="folio-grid"><div><b>Agent access</b>{agents.map(a=><label><input type="checkbox" data-access={a.name}/> {a.name}</label>)}</div></div></div>
+			<div data-pane="server" hidden><h3>This server</h3><div class="folio-grid"><div><b>This computer</b><span>Connected</span></div></div></div>
+			<div data-pane="brain" hidden><h3>Brain</h3><div class="folio-grid"><div><b>Model</b><div class="track"><button type="button" data-model="0">Opus 5.5</button><button type="button" data-model="1">Sonnet</button></div></div></div></div>
+			<div data-pane="memory" hidden><h3>Memories</h3><div class="folio-grid"><div><b data-memory></b></div></div></div>
+			<div data-pane="routines" hidden><h3>Routines</h3><div class="folio-grid"><div><b data-routine></b><label><input type="checkbox" data-enabled checked/> Enabled</label></div></div></div>
+			<div data-pane="agent" hidden>
+				<h3 data-profile-name></h3><div class="profile-look"><div data-portrait></div><div data-characters></div></div>
+			</div>
+		</section>
+	</div>
 	<!-- Over the chat while the sidebar is open over it; a tap on it closes the sidebar. -->
 	<div class="shade" data-shade aria-hidden="true"></div>
 
@@ -271,11 +292,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<button type="button" class="icon-btn small head-bar" data-head-bar aria-label="Open the sidebar"
 					><svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18m5-12 3 3-3 3"></path></svg></button
 				>
-				<span class="agent-btn" aria-hidden="true">
-					<svg data-thread data-color="sky" data-head width="26" height="10"></svg>
+				<button type="button" class="agent-btn" data-agent-details aria-expanded="false">
+					<svg data-thread data-loop="Juniper" data-color="sky" data-head width="26" height="26" aria-hidden="true"></svg>
 					<span class="head-name">Juniper</span>
 					<svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
-				</span>
+				</button>
 				<!-- A group chat's head: its members' threads woven, its name and how many are in
 				     it, which opens its settings (room_view.rs, room_head). -->
 				<span class="room-btn" aria-hidden="true">
@@ -307,11 +328,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							</div>
 						</div>
 						<span class="pp-nub" aria-hidden="true"></span>
-					</span>
-					<span class="chip brain" aria-hidden="true">
-						{claude?.icon && <span class="brain-icon" style={`--icon: url(${claude.icon})`} />}
-						<span class="brain-words">Opus 5.5<span class="brain-effort">&nbsp;· Medium</span></span>
-						<svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
 					</span>
 					<!-- How full Juniper's session context is, after its model, with its card under it
 					     on hover, kept open by a click (app.rs, context_ring, context_card_view). Its
@@ -369,10 +385,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 								}
 							</div>
 						</div>
-					</span>
-					<span class="chip mode" aria-hidden="true">
-						<span class="mode-words">Asks when it's risky</span>
-						<svg class="i chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>
 					</span>
 				</span>
 			</div>
@@ -539,6 +551,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						     its head with Gmail's mark and the thread it replies in, From, To and Subject as
 						     rows, the body, the message it answers folded, and Reject, Edit, Send and Send
 						     later. Sent, it's one line with Undo while the five seconds last (draft.ts). -->
+						<button type="button" class="draft-link" data-split-draft hidden>Split</button>
 						<div class="draft" data-draft>
 							<div class="draft-open">
 								<div class="draft-head">
@@ -805,7 +818,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 		</div>
 
-		<div class="composer-wrap" aria-hidden="true">
+		<div class="composer-wrap">
 			<div class="composer">
 				<!-- What the message replies to, while it's written (app.rs, reply_bar). -->
 				<div class="reply-bar" data-reply-bar hidden>
@@ -881,14 +894,21 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						<svg class="i wave" viewBox="0 0 24 24"><path d="M2 12c2.5 0 3-5 6-5s3.5 10 7 10 3.5-5 7-5"></path></svg>
 					</button>
 				</div>
+				<div class="recording" hidden>
+					<svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/>
+					<time>0:00</time><button type="button" data-discard>Discard</button><button type="button" data-pause>Pause</button><button type="button" data-keep>Keep text</button>
+				</div>
+			</div>
+			<div class="composer-tools">
+				<label class="chip brain">
+					{claude?.icon && <span class="brain-icon" style={`--icon: url(${claude.icon})`} />}
+					<select aria-label="Model"><option>Opus 5.5</option><option>Sonnet</option></select>
+				</label>
+				<label class="chip mode"><select aria-label="Permissions"><option>Asks when it's risky</option><option>Asks first</option><option>Doesn't ask</option></select></label>
 			</div>
 		</div>
-		<!-- Live mode (docs/voice.md, "Live mode"; desktop/src/model/live.rs), in place of the chat and its
-		     composer while it runs: one thread held at both ends across the view, waving in ink by
-		     the speech's level while the agent speaks and lightly in grey by the mic's while you talk,
-		     the words being said under it, and Text, Mute and End (demo.ts). -->
 		<div class="live" data-live>
-			<div class="live-wave"><canvas data-live-wave aria-hidden="true"></canvas></div>
+			<div class="live-portrait"><svg data-live-loop aria-hidden="true" viewBox="-54 -50 108 100"><path stroke-width="5.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></div>
 			<div class="live-words" data-live-words></div>
 			<div class="live-buttons">
 				<button type="button" class="live-btn" data-live-text aria-pressed="true" aria-label="Text" title="Text"
@@ -906,6 +926,21 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 		</div>
 	</div>
+	<div class="details" data-details hidden>
+		<button type="button" data-panel="agent">Edit agent</button>
+		<button type="button" data-panel="brain">Brain</button>
+		<button type="button" data-panel="memory">Memories</button>
+		<button type="button" data-panel="routines">Routines</button>
+		<button type="button" data-show-pins>Pinned messages</button>
+	</div>
+	<aside class="draft-desk" data-draft-desk hidden>
+		<div class="as-head">
+			<span class="draft-mark" set:html={GMAIL}/><b>Draft email</b>
+			<button type="button" class="icon-btn" data-draft-focus aria-label="Focus"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M4 14v6h6M4 20l7-7"/></svg></button>
+			<button type="button" class="icon-btn" data-inline-draft aria-label="Show in chat"><svg class="i" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+		</div>
+		<div data-draft-body></div>
+	</aside>
 	<!-- A card's side preview beside the chat, from its pill or Open in its preview (docs/integrations.md,
 	     "Acta beside the chat"; acta_ui.rs, card_side): its head with Open in Acta and ⋯, its
 	     title, its properties as chips, and the tabs Details, Comments and Activity. The status
@@ -934,6 +969,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					>
 				</span>
 			</span>
+			<button type="button" class="icon-btn as-icon" data-focus aria-label="Focus" title="Focus"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg></button>
 			<button type="button" class="icon-btn as-icon" data-acta-close aria-label="Close" title="Close"
 				><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"></path></svg></button
 			>
@@ -1209,13 +1245,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		padding: 0 12px 0 16px;
 		flex: none;
 	}
-	.brand {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-weight: var(--weight-semibold);
-		white-space: nowrap;
-	}
 	.side-tools {
 		display: flex;
 		gap: 2px;
@@ -1272,7 +1301,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		width: 26px;
 		height: 10px;
 	}
-	.agent svg[data-thread][data-shape] {
+	.agent svg[data-loop] {
 		height: 22px;
 	}
 	/* One line whatever the agent is doing, as in the app: what it's on sits quietly
@@ -1565,6 +1594,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink);
 	}
 	.side-foot {
+		order: -1;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -1615,21 +1645,42 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		height: 16px;
 	}
 
-	/* The rail: the control that opens the sidebar, each agent as its thread, and at the foot
-	   the gear over the server's yarn. */
+	.side .gear, .side .server { cursor: pointer; }
+	.side .server { color: var(--ink); text-align: left; }
+	.side .gear { width: 32px; height: 32px; }
+	/* The active server and settings stay put as the roster folds. */
 	.app.railed .side {
 		width: var(--layout-rail);
+		background: var(--bg);
+		border: none;
+		align-items: center;
 	}
 	.app.railed .side-top {
 		justify-content: center;
 		padding: 0;
+		margin-top: auto;
+		border: 1px solid var(--line);
+		border-bottom: none;
+		border-radius: 24px 24px 0 0;
+		width: 56px;
+		background: var(--bg);
 	}
-	.app.railed :is(.brand, .new-row, .side-line, .agent-text, .tile-name, .server-text) {
+	.app.railed :is(.new-row, .side-line, .agent-text, .tile-name, .server-text) {
 		display: none;
 	}
 	.app.railed .list {
 		justify-items: center;
-		padding: 4px 0 0;
+		width: 56px;
+		flex: 0 1 auto;
+		overflow: auto;
+		scrollbar-width: none;
+		padding: 0 0 6px;
+		margin-bottom: auto;
+		border-radius: 0 0 24px 24px;
+		border: 1px solid var(--line);
+		border-top: none;
+		background: var(--bg);
+		box-shadow: 0 5px 7px -5px rgb(0 0 0 / 0.16);
 	}
 	/* On the rail a pinned agent is its thread, as every agent is, first, with a short line
 	   under them, then the list, a group chat its woven threads, and a short line before a
@@ -1660,6 +1711,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		height: 40px;
 		padding: 0;
 		justify-content: center;
+		border-radius: 50%;
 	}
 	.app.railed .tile:not(.on) {
 		background: none;
@@ -1667,20 +1719,18 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.app.railed .tile:not(.on):hover {
 		background: var(--hover);
 	}
-	.app.railed .tile {
-		border-radius: var(--radius-row);
-	}
 	.app.railed .tile svg {
 		width: 26px;
-		height: 18px;
+		height: 22px;
 	}
 	.app.railed .side-foot {
-		flex-direction: column-reverse;
-		padding: 0 0 8px;
+		height: var(--layout-titlebar);
+		gap: 3px;
+		padding: 0;
 	}
 	.app.railed .server {
 		flex: none;
-		width: var(--control-server);
+		width: 35px;
 		padding: 0;
 		justify-content: center;
 	}
@@ -1696,7 +1746,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: flex;
 		align-items: center;
 		height: var(--layout-titlebar);
-		border-bottom: 1px solid var(--line);
 		flex: none;
 	}
 	/* What's in it never reaches past it, into the window's buttons. Its popovers hang from the
@@ -1723,7 +1772,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.header.fit-icon .chip.brain :is(.brain-words, .chev),
 	.header.fit-chevrons :is(.agent-btn, .chip.mode) .chev,
 	.header.fit-mode .chip.mode,
-	.header.fit-thread :is(.agent-btn > svg[data-thread], .room-btn > .weave) {
+	.header.fit-thread .room-btn > .weave {
 		display: none;
 	}
 	.header.fit-close,
@@ -1762,12 +1811,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--hover);
 	}
 	.agent-btn {
-		gap: 8px;
-		font-weight: var(--weight-medium);
+		gap: 10px;
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--ink);
+		cursor: pointer;
+		height: 38px;
+		padding: 0 14px;
+		border-radius: 30px;
+		border: 1px solid var(--line);
+		box-shadow: 0 2px 5px rgb(0 0 0 / 0.06);
 	}
 	.agent-btn svg[data-thread] {
 		width: 26px;
-		height: 10px;
+		height: 26px;
+		display: block;
+	}
+	@media (min-width: 561px) {
+		.header::before, .header .chips { content: ''; flex: 1; justify-content: flex-end; }
 	}
 	.chips {
 		display: flex;
@@ -1857,18 +1918,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: none;
 		border-right: 0;
 	}
-	:global(html[data-os='mac']) .app.railed .side-top {
-		border-bottom: 1px solid var(--line);
-	}
-	:global(html[data-os='mac']) .app.railed :is(.list, .side-foot) {
-		background: var(--side);
-		border-right: 1px solid var(--line);
-	}
-	:global(html[data-os='mac']) .app.railed .bar {
-		position: absolute;
-		top: 11px;
-		left: 86px;
-	}
+	:global(html[data-os='mac']) .side-foot { padding-top: 36px; }
 	:global(html[data-os='mac']) .app.railed .header {
 		padding-left: 60px;
 	}
@@ -1878,15 +1928,17 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		position: relative;
 		flex: 1;
 		min-height: 0;
-		overflow: hidden;
+		overflow: hidden auto;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
 		display: flex;
-		flex-direction: column;
-		justify-content: flex-end;
+		flex-direction: column-reverse;
 		padding: 0 24px;
 	}
 	/* The column leaves each row's hover strip beside it, where its time and buttons are,
 	   inside the chat (app.rs, ROW_SIDE: 70 from the chat's edge). */
 	.msgs {
+		flex: none;
 		width: 100%;
 		max-width: min(var(--space-column), calc(100% - 92px));
 		margin: 0 auto;
@@ -1957,24 +2009,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: flex;
 		gap: 12px;
 	}
-	/* Its thread hangs out left of the column, so its bubble starts on the column's edge as
-	   the person's ends on the other (app.rs, REPLY_HANG). */
-	@media (min-width: 641px) {
-		.row.reply {
-			margin-left: -26px;
-		}
-	}
-	/* Beside the agent's name over the first reply after a time line, and level with the
-	   bubble's first line beside the rest. */
 	.reply-thread {
-		width: 14px;
-		height: 10px;
-		flex: none;
-		margin-top: 16px;
+		display: none;
 	}
-	.reply-thread.head {
-		margin-top: 4px;
-	}
+	.app:not(.bubbles) .msgs .said { padding: 0; background: none; }
 	.body {
 		display: flex;
 		flex-direction: column;
@@ -2395,12 +2433,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		min-width: 300px;
 		max-width: 400px;
 		flex: none;
-		border-left: 1px solid var(--line);
-		background: var(--bg);
+		border: 1px solid var(--line);
+		border-radius: 27px;
+		background: color-mix(in srgb,var(--bg) 94%,var(--tint));
 	}
 	.acta-side[hidden] {
 		display: none;
 	}
+	.acta-side.focus:not([hidden]) { position:absolute; inset:0; z-index:9; width:100%; max-width:none; }
+	.details:not([hidden]) {
+		position:absolute; z-index:11; width:204px; display:flex; flex-direction:column;
+		padding:6px; background:var(--bg); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow);
+	}
+	.details button { padding:8px 12px; border-radius:10px; text-align:left; cursor:pointer; font-size:14px; }
+	.details button:hover, .details button:focus-visible { background:var(--hover); }
+	.draft-desk:not([hidden]) {
+		display:flex; flex-direction:column; margin:12px 12px 12px 0; border-radius:27px;
+		background:color-mix(in srgb,var(--bg) 93%,var(--tint)); width:45%; min-width:340px;
+	}
+	.draft-desk.focus:not([hidden]) { position:absolute; inset:0; margin:12px; width:auto; z-index:9; background:var(--side); }
+	.draft-desk .as-head { height:58px; padding:0 18px; }
+	.draft-desk .as-head b { flex:1; font-size:14px; font-weight:550; }
+	.draft-desk [data-draft-body] { flex:1; overflow:auto; padding:0 20px 20px; }
+	.draft-desk .draft { margin:auto; max-width:720px; }
+	.draft-desk .draft-head { display:none; }
+	.draft-link { margin-top:12px; align-self:flex-start; width:fit-content; max-width:100%; padding:8px 12px; border-radius:12px; box-shadow:var(--shadow); cursor:pointer; color:var(--ink); background:var(--bg); font-size:14px; }
+	.draft-desk .icon-btn { cursor:pointer; }
+	.app.in-room .acta-side, .app.in-moss .acta-side { display:none; }
 	.as-head {
 		display: flex;
 		align-items: center;
@@ -2945,6 +3004,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.msgs .row:has(.reacts) {
 		padding-bottom: 20px;
 	}
+	.app:not(.bubbles) .msgs .said > .reacts { left: 0; bottom: -23px; }
 	.reacts {
 		position: absolute;
 		left: 10px;
@@ -4451,9 +4511,70 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		max-width: var(--space-column);
 		margin: 0 auto;
 		padding: 8px 12px;
-		background: var(--raised);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-composer);
+		background: var(--bg);
+		border: 1px solid var(--line-strong);
+		border-radius: 22px;
+		box-shadow: 0 2px 6px rgb(0 0 0 / 0.06);
+	}
+	.composer-tools, .recording:not([hidden]) {
+		display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+		margin: 4px auto 0; max-width: var(--space-column); color: var(--ink-2); font-size: 12px;
+	}
+	.composer-tools select { font: inherit; cursor: pointer; color: inherit; background: var(--bg); border: none; }
+	.composer .send { border-radius: 50%; }
+	.recording:not([hidden]) { width:100%; border-top:1px solid var(--line); padding-top: 6px; }
+	.recording time { margin-right:auto; }
+	.recording .i { width:26px; height:20px; }
+	.recording button, .folio-dialog button { cursor:pointer; color:var(--ink); padding:6px 10px; border-radius:10px; background:var(--bg); }
+	.folio-shade:not([hidden]) {
+		position:absolute; inset:0; display:grid; place-items:center; z-index:12;
+		background:color-mix(in srgb,var(--bg) 36%,transparent); backdrop-filter:blur(5px);
+	}
+	.folio-dialog {
+		position:relative; padding:24px; width:min(92%, 744px); max-height:90%; overflow:auto;
+		border:1px solid var(--line); background:var(--bg); border-radius:20px; box-shadow:var(--shadow);
+	}
+	.folio-dialog h3 { font-size:20px; margin:0 0 18px; }
+	.folio-dialog [data-dismiss] { position:absolute; right:12px; top:14px; }
+	.folio-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(226px,100%),1fr)); gap:12px; }
+	.folio-grid > div { display:flex; flex-direction:column; gap:12px; justify-content:space-between; padding:16px; background:var(--side); border:1px solid var(--line); border-radius:16px; }
+	.folio-grid b { font-weight:550; }
+	.folio-grid > div[hidden] { display:none; }
+	.folio-grid > div { min-height:110px; }
+	.folio-dialog [data-settings-search] { position:absolute; top:18px; right:56px; width:min(42%,186px); height:34px; background:var(--side); color:var(--ink); border:none; padding:0 10px; border-radius:10px; font:inherit; font-size:13px; }
+	.folio-grid .samples { display:flex; gap:9px; }
+	.folio-grid .samples button { background:none; padding:2px; flex:1; color:var(--ink-2); font-size:12px; }
+	.folio-grid .samples svg { display:block; border-radius:9px; margin-bottom:7px; width:100%; }
+	.folio-grid .samples button[aria-pressed=true] svg { outline:2px solid var(--tint); outline-offset:2px; }
+	.folio-grid .roster button { display:grid; place-items:center; width:39px; height:39px; padding:0; box-shadow:0 1px 4px #1112; }
+	.folio-grid [data-spool] :global(svg) { width:23px; height:23px; }
+	.profile-look { display:grid; grid-template-columns:36% 1fr; gap:18px; }
+	.profile-look [data-portrait] { display:grid; place-items:center; background:color-mix(in srgb,var(--tint) 11%,var(--bg)); border-radius:18px; }
+	.profile-look [data-portrait] :global(svg) { width:75%; height:148px; }
+	.profile-look [data-characters] { display:grid; gap:4px; grid-template-columns:repeat(5,1fr); }
+	.profile-look [data-characters] :global(button) { padding:4px 0; }
+	.profile-look [data-characters] :global(button[aria-pressed=true]) { background:color-mix(in srgb,var(--tint) 11%,var(--bg)); }
+	@media(max-width:680px){.profile-look { grid-template-columns:1fr; }}
+	.voice-block, .quiet-block { position:relative; }
+	.folio-grid .quiet-block { background:color-mix(in srgb,var(--thread-lavender) 9%,var(--side)); }
+	.folio-dialog [data-try] { align-self:flex-start; box-shadow:0 1px 4px #1112; font-size:13px; }
+	.bobbin { width:42px; fill:none; stroke:var(--tint); stroke-linecap:round; stroke-linejoin:round; stroke-width:3.2; }
+	.voice-block .bobbin { position:absolute; width:28%; right:12px; bottom:12px; max-width:90px; }
+	.folio-grid .track { padding:3px; background:var(--active); border-radius:11px; }
+	.roster > div, .track, .folio-dialog [data-quiet] { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+	.folio-grid .track button { flex:1; color:var(--ink-2); background:transparent; padding-inline:5px; }
+	.folio-grid .track [aria-pressed=true], .folio-grid .roster button:hover { background:var(--bg); color:var(--ink); box-shadow:0 1px 4px rgb(0 0 0 / .15); }
+	.folio-grid .roster button[aria-pressed=true] { outline:2px solid var(--ink-2); }
+	.folio-dialog [data-quiet] { padding:0; background:none; font-size:21px; font-weight:600; justify-content:space-between; }
+	[data-quiet] span { position:absolute; right:16px; top:16px; width:34px; height:20px; background:var(--line-strong); border-radius:12px; padding:3px; }
+	[data-quiet] span::before { content:''; display:block; width:14px; height:14px; background:var(--bg); border-radius:50%; }
+	[data-quiet][aria-pressed=true] span { background:var(--ink); }
+	[data-quiet][aria-pressed=true] span::before { transform:translateX(14px); }
+	@media (prefers-reduced-motion:no-preference) {
+		.recording:not(.paused) path:last-child { animation:wind .42s ease-in-out infinite alternate; }
+		@keyframes wind { to { transform:translateY(2px); } }
+		[data-quiet] svg, [data-quiet] span::before { transition:transform .5s; }
+		[data-quiet][aria-pressed=true] svg { transform:translateY(3px) rotate(9deg); }
 	}
 	.composer-row {
 		display: flex;
@@ -5007,18 +5128,22 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 
 	/* Live mode (desktop/src/model/live.rs), from the composer's main button while the composer is
 	   empty in an agent's chat: its head in the header's place and its view in the chat's and the
-	   composer's, the sidebar still beside them. */
+	   composer's. */
 	.live-head,
 	.live {
 		display: none;
 	}
-	.app.living :is(.header, .chat, .composer-wrap) {
+	.app.living :is(.header, .chat, .composer-wrap, .side, .acta-side) {
 		display: none;
 	}
 	.app.living .live-head,
 	.app.living .live {
 		display: flex;
 	}
+	.app.living .live-head { justify-content:center; flex-wrap:wrap; align-content:center; gap:4px; padding:0; }
+	.app.living .live-time { margin-left:0; }
+	.app.living .live-time::before { content:'\00b7  '; }
+	.app.living .live-name { width:100%; text-align:center; font-size:20px; }
 	.live-head {
 		align-items: center;
 		gap: 8px;
@@ -5052,31 +5177,25 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		min-height: 0;
 		flex-direction: column;
 	}
-	/* The thread across the view, between its insets, drawn on a canvas (demo.ts). */
-	.live-wave {
-		position: relative;
+	.live-portrait {
+		display: grid;
+		place-items: center;
 		flex: 1;
 		min-height: 0;
 	}
-	.live-wave canvas {
-		position: absolute;
-		inset: 0;
-		display: block;
-		width: 100%;
-		height: 100%;
-	}
+	.live-portrait svg { width: min(224px,60%); height: 100%; max-height: 206px; stroke: var(--tint); }
 	/* The words being said: those said already in ink, the rest of the sentence faint. Text
 	   hides them and keeps their room. */
 	.live-words {
 		flex: none;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: 560px;
+		max-width: 680px;
 		min-height: calc(3 * 1.5em);
 		margin: 0 auto;
 		padding: 0 24px;
 		text-align: center;
-		font-size: 15px;
+		font-size: clamp(17px,2vw,23px);
 		line-height: 1.5;
 		color: var(--ink-3);
 		overflow-wrap: anywhere;
@@ -5116,14 +5235,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--hover);
 		color: var(--ink);
 	}
-	/* End, filled in ink, its cross in the background's colour. */
 	.live-btn.end {
-		border-color: var(--button);
-		background: var(--button);
-		color: var(--bg);
+		border: none;
+		background: #e45048;
+		color: white;
 	}
 	.live-btn.end:hover {
-		background: color-mix(in srgb, var(--button) 86%, var(--bg));
+		background: #d23e38;
 	}
 
 	/* A narrower window: the sidebar is a rail beside the chat (demo.ts), as the app's is. */
@@ -5153,6 +5271,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	   the chat, with a shade over the rest, and a row, the sidebar's own control or the shade
 	   closes it (demo.ts). */
 	@media (max-width: 560px) {
+		.composer-tools { gap:0; }
+		.composer-tools .chip { padding-inline:2px; }
 		.side {
 			display: none;
 		}

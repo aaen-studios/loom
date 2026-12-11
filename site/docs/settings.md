@@ -1,6 +1,8 @@
 # Settings
 
-The gear at the bottom of the sidebar opens Settings, as a popup over the chat. Its pages are down the left, under three headings:
+Click the sliders beside the server to open Settings. Choose a theme or chat style, change quiet hours or notifications, try dictation, edit an agent or open a connected Spool. On wide windows, the button next to Close moves Settings beside the chat.
+
+Search for a setting or open a page to see the other sections:
 
 - **You**: About you, Appearance, Chat, App & notifications, and Voice.
 - **Agents**: Defaults, Brains, Skills, Spools, Chat apps, Secrets and Plugins.
@@ -22,7 +24,7 @@ Brains, Skills, Spools' Installed, Chat apps and Routines list theirs down the l
 
 The search at the top finds a page by its name or by what's on it: "dark" finds Appearance, and "steer", "group chats" or "bugs" finds Defaults. The names of pages that moved find where they went: "rules" finds Defaults, "emoji" Appearance, "import" About you, "proposals" Skills and About you, and "mcp" Spools.
 
-What's about the server rather than you (Add a device, People, Move, Add a server) is in the server popup instead. Click the server's name at the bottom of the sidebar to open it.
+For Add a device, People, Move or Add a server, click the yarn ball at the top left.
 
 For the server's owner or an admin, its **This server** page has **Storage**: how much of the server's disk is free, and **Free up space**, which first lists what it would remove, old loom images on the server and old app updates on this computer, each with its size, then **Cancel** and **Remove**. Loom also removes these itself after an update, and once a day.
 
@@ -56,7 +58,7 @@ The rest belong to this device:
 Under **Messages**:
 
 - **Chat width**: Normal, Comfortable or Full width, how wide the chat's column grows. Normal is the default.
-- **Agent replies**: **Bubbles**, where an agent's answer sits in a grey bubble, or **Plain**, as text in the column. Bubbles are the default.
+- **Agent replies**: **Plain**, as text in the column, or **Bubbles**, where an agent's answer sits in a grey bubble. Plain is the default on desktop.
 - **Vibrant bubbles**: your messages sit in the agent's own colour, light in the light theme and deep in the dark, rather than a touch of it. Off by default.
 - **Tool calls**: how much of an agent's work a reply shows. **Hidden** shows none, not even one that failed: the agent tells you itself when a failure matters. **Folded** puts each run of calls on one line, which opens to show each. **Every call** shows each on its own line. Hidden is the default.
 - **Thoughts**: whether a reply shows an agent's thinking. **Hidden** shows none, **Folded** puts each under Thought, to open, and **Open** shows each open. Hidden is the default.
@@ -68,7 +70,9 @@ Under **Composer**:
 
 - **Send with Ctrl+Enter**: Enter makes a new line, and Ctrl+Enter sends. Off by default, so Enter sends and Shift+Enter makes a new line.
 
-Under **Sidebar**:
+**Shortcuts** lists the keys for this computer. Ctrl+/ (⌘/ on a Mac) opens the searchable list.
+
+Also under **Messages**:
 
 - **Search in the sidebar**: a search box over the agents that finds words in every chat. Off by default; Ctrl+Shift+F (⌘⇧F on a Mac) opens it either way.
 
@@ -134,7 +138,7 @@ Under **Live**, for live mode, which the black button at the end of the message 
 - **Shortcut**: Ctrl+Shift+Space starts and ends live mode, or Off. Ctrl+Shift+Space to start with; picking it here sets Dictation's Shortcut to Off.
 - **Talk over a reply to stop it**: speaking while the agent speaks stops its reply and starts your turn. On.
 - **Send when I stop talking**: after 0.5 s, 0.8 s or 1.2 s of quiet, what you said goes to the agent. 0.8 s to start with.
-- **Show what's said**: the words show under the thread as they're said. On.
+- **Show what's said**: the words show as they're said. On.
 
 An agent can set these up for you: its card in the reply has the same tile and rows, and asks for a key there when the service needs one it doesn't have. Agents never see a key.
 

@@ -1544,6 +1544,7 @@ mod tests {
         PICKER_H, TILE,
     };
     use crate::emoji::{Group, Item};
+    use crate::tokens::layout::TITLEBAR;
 
     #[test]
     fn the_picker_opens_on_the_side_of_the_composer_with_more_room() {
@@ -1557,7 +1558,7 @@ mod tests {
         // And in a short window, as tall as fits under the title bar.
         assert_eq!(
             picker_place(Some((410.0, 460.0)), 472.0),
-            (Side::Above, 410.0 - 48.0 - 16.0)
+            (Side::Above, 410.0 - TITLEBAR - 16.0)
         );
         // A new chat's composer in the middle of the window, as it is at the default
         // height: below it, with four lines of its grid.
@@ -1602,16 +1603,16 @@ mod tests {
         // A shorter window, the same.
         let (lift, place) = lifted(294.0, 344.0, 600.0);
         assert_eq!((lift, place), (164.0, (Side::Below, PICKER_H)));
-        assert!(294.0 - lift > 48.0 + 12.0);
+        assert!(294.0 - lift > TITLEBAR + 12.0);
         // The window's least height: up to 12 px under the title bar, and the picker
         // takes what's below it and its grid scrolls.
         let (lift, place) = lifted(234.0, 284.0, 480.0);
-        assert_eq!(234.0 - lift, 48.0 + 12.0);
+        assert_eq!(234.0 - lift, TITLEBAR + 12.0);
         assert_eq!(place, (Side::Below, 480.0 - (284.0 - lift) - 20.0));
         assert!(place.1 < PICKER_H);
         // A tall composer there, the same.
         let (lift, place) = lifted(150.0, 330.0, 480.0);
-        assert_eq!(150.0 - lift, 48.0 + 12.0);
+        assert_eq!(150.0 - lift, TITLEBAR + 12.0);
         assert_eq!(place, (Side::Below, 480.0 - (330.0 - lift) - 20.0));
         // Already up against the title bar: it stays.
         assert_eq!(picker_lift(55.0, 300.0, 400.0), 0.0);
@@ -1624,11 +1625,11 @@ mod tests {
         assert_eq!(picker_fade(120.0, 0.0, 0.0), 1.0);
         // A piece that stays under the title bar all the way up shows all the way.
         assert_eq!(picker_fade(200.0, 100.0, 100.0), 1.0);
-        assert_eq!(picker_fade(200.0, 152.0, 152.0), 1.0);
+        assert_eq!(picker_fade(TITLEBAR + 152.0, 152.0, 152.0), 1.0);
         // One that would pass under it fades as it rises, gone as it reaches it, and
         // stays gone the rest of the way.
-        assert_eq!(picker_fade(120.0, 36.0, 174.0), 0.5);
-        assert_eq!(picker_fade(120.0, 72.0, 174.0), 0.0);
+        assert_eq!(picker_fade(TITLEBAR + 72.0, 36.0, 174.0), 0.5);
+        assert_eq!(picker_fade(TITLEBAR + 72.0, 72.0, 174.0), 0.0);
         assert_eq!(picker_fade(120.0, 174.0, 174.0), 0.0);
     }
 

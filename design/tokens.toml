@@ -15,14 +15,14 @@ mono = "Geist Mono"
 caption = 12
 small = 12.5
 body = 14
-reply = 14
-composer = 15
+reply = 16
+composer = 16
 heading = 22
 hero = 30
 
 [line]
 body = 1.55
-reply = 1.65
+reply = 1.6
 
 [weight]
 regular = 400
@@ -36,31 +36,31 @@ m = 12
 l = 16
 xl = 24
 xxl = 32
-column = 740        # the chat column's widest
-column-wide = 980   # the chat column's widest when it's set to comfortable
+column = 700        # the chat column's widest
+column-wide = 880   # the chat column's widest when it's set to comfortable
 
 [radius]
 window = 10
-input = 8
-row = 6
-chip = 6
-button = 8
-card = 10
-bubble = 14
+input = 11
+row = 10
+chip = 10
+button = 12
+card = 17
+bubble = 18
 bubble-joined = 5    # a bubble's corners where it joins the next from the same sender, and an agent's by its thread
-composer = 16
+composer = 24
 
 [layout]
 sidebar = 260
-rail = 56            # the sidebar, collapsed
-titlebar = 48
+rail = 88            # the floating sidebar, including its margins
+titlebar = 80
 settings = 600       # the settings page's column
 page = 520           # a narrow page's column, such as an agent's edit page
-nav = 210            # a popup's nav down its left
-popup-w = 1280       # the settings popup's largest, as it opens at nine tenths of the window
-popup-h = 900
-popup-least-w = 900  # the settings popup's least, which a small window gets
-popup-least-h = 640
+nav = 206            # a popup's nav down its left
+popup-w = 856        # the settings popup's initial size
+popup-h = 624
+popup-least-w = 700
+popup-least-h = 480
 list = 300           # a list page's list, beside the one picked from it
 list-least = 220
 detail-least = 380   # the one picked beside a list, at the least
@@ -85,7 +85,7 @@ segment = 26         # one choice of a segmented control
 chip = 28            # a chip, such as an agent to pick
 icon = 28            # an icon button, such as close or back
 icon-small = 26      # an icon button in a row, such as the queue's tools
-icon-composer = 32   # the composer's plus, mic and send
+icon-composer = 38   # the composer's plus, mic and send
 context-ring = 14    # the ring after the header's model that fills with the agent's context
 context-button = 26  # the button that ring sits in
 icon-large = 34      # the settings gear, or a colour to pick

@@ -11,6 +11,15 @@ pub(super) type Page = (&'static str, Ico, &'static str, Screen);
 pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
     vec![
         (
+            None,
+            vec![(
+                "pop-quick",
+                Ico::SlidersHorizontal,
+                "Quick settings",
+                Screen::QuickSettings,
+            )],
+        ),
+        (
             Some("You"),
             vec![
                 (
@@ -38,6 +47,7 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
         (
             Some("Agents"),
             vec![
+                ("pop-agents", Ico::Users, "Agents", Screen::Agents),
                 (
                     "pop-defaults",
                     Ico::SlidersHorizontal,
@@ -290,7 +300,426 @@ impl Loom {
         .into_any_element()
     }
 
-    /// Appearance: the theme, how big the chat's words are, the fonts, and emoji.
+    /// Common actions stay in the popup, without a trip through the page list.
+    pub(super) fn quick_settings(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let stacked = width < 650.;
+        let header = div()
+            .h(px(80.))
+            .px(px(29.))
+            .pr(px(102.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(23.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Settings"),
+            )
+            .child(
+                div().w(px(187.)).min_w_0().text_size(px(13.)).child(
+                    Input::new(&self.settings_in)
+                        .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
+                        .cleanable(true),
+                ),
+            );
+        let frame = div().flex_1().min_h_0().flex().flex_col().child(header);
+        let body = div()
+            .id("quick-settings")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(24.))
+            .pb(px(18.));
+        let query = self.settings_in.read(cx).value().trim().to_owned();
+        if !query.is_empty() {
+            let mut list = div().flex().flex_col().gap(px(4.));
+            let found = settings_found(&query);
+            if found.is_empty() {
+                list = list.child("Nothing found");
+            }
+            for (id, icon, name, screen) in found {
+                list = list.child(self.menu_item(id, icon, name, false).h(px(37.)).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.settings_in
+                            .update(cx, |v, cx| v.set_value("", window, cx));
+                        this.open(screen, cx);
+                    }),
+                ));
+            }
+            return frame.child(body.child(list));
+        }
+        let quiet = self.prefs.sounds.quiet;
+        let sleep = if cx.reduce_motion() {
+            f32::from(quiet)
+        } else {
+            motion::level(&"quiet-loop".into(), quiet, 1.15)
+        };
+        let theme = self.theme_samples(cx);
+        let mut style = div()
+            .w_full()
+            .flex()
+            .gap(px(3.))
+            .bg(p.active)
+            .p(px(3.))
+            .rounded(px(12.));
+        for (label, icon, on) in [
+            ("Plain", Ico::TextAlignStart, false),
+            ("Bubbles", Ico::MessagesSquare, true),
+        ] {
+            let selected = self.prefs.bubbles == on;
+            style = style.child(
+                div()
+                    .id(SharedString::from(format!("quick-{label}")))
+                    .h(px(30.))
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .gap(px(7.))
+                    .cursor_pointer()
+                    .rounded(px(9.))
+                    .text_size(px(13.))
+                    .text_color(if selected { p.ink } else { p.ink_2 })
+                    .when(selected, |d| {
+                        d.bg(if p.dark { p.line_strong } else { p.bg }).shadow_sm()
+                    })
+                    .child(Icon::new(icon).small())
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_prefs(|v| v.bubbles = on, window, cx)
+                    })),
+            );
+        }
+        let toggle =
+            self.switch("quick-quiet", quiet)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_prefs(|p| p.sounds.quiet = !quiet, window, cx);
+                }));
+        let violet = thread::color("lavender", p.dark);
+        let notify = self.prefs.notify;
+        let hours = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.))
+                    .child(
+                        div()
+                            .id("hours")
+                            .cursor_pointer()
+                            .text_size(px(23.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!(
+                                "{} - {}",
+                                self.prefs.sounds.from, self.prefs.sounds.to
+                            ))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.open(Screen::AppPrefs, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("quick-notify")
+                            .flex()
+                            .gap(px(5.))
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .text_color(p.ink_2)
+                            .child(Icon::new(if notify { Ico::Bell } else { Ico::BellOff }).small())
+                            .child(if notify {
+                                "Notifications on"
+                            } else {
+                                "Notifications off"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_prefs(|v| v.notify = !notify, window, cx)
+                            })),
+                    ),
+            )
+            .child(crate::loops::bedtime(violet, sleep));
+        let slots = if stacked {
+            ((width - 82.) / 43.) as usize
+        } else {
+            ((width - 128.) / 86.) as usize
+        };
+        let mut people = div().flex().flex_wrap().gap(px(4.));
+        for a in self.model.agents.iter().filter(|a| !a.hidden).take(slots) {
+            let id = a.id.clone();
+            let tint = thread::color(&a.color, p.dark);
+            people = people.child(
+                div()
+                    .id(SharedString::from(format!("quick-agent-{id}")))
+                    .role(Role::Button)
+                    .aria_label(format!("Edit {}", a.name))
+                    .tooltip(tip_text(a.name.clone()))
+                    .rounded(px(12.))
+                    .size(px(39.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .shadow_sm()
+                    .cursor_pointer()
+                    .soft_hover(p.bg, motion::mix(p.bg, tint, 0.14), None)
+                    .child(crate::loops::agent(
+                        a,
+                        self.model.mood(&id),
+                        tint,
+                        (29., 29.),
+                        self.model.finished_at(&id),
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select(id.clone(), cx);
+                        this.open_edit_agent(window, cx);
+                    })),
+            );
+        }
+        let add = |id: &'static str, label: &'static str, screen: Screen| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .tooltip(tip(label))
+                .cursor_pointer()
+                .size(px(39.))
+                .border_1()
+                .border_color(p.line_strong)
+                .rounded(px(12.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(p.ink_2)
+                .soft_hover(transparent_black(), p.hover, None)
+                .child(Icon::new(Ico::Plus).small())
+                .on_click(cx.listener(move |this, _, _, cx| this.open(screen, cx)))
+        };
+        if self.model.agents.iter().filter(|a| !a.hidden).count() < slots {
+            people = people.child(add("quick-new", "New agent", Screen::NewAgent));
+        }
+        let mut spools = div().flex().flex_wrap().gap(px(4.));
+        for row in self
+            .model
+            .installed_rows()
+            .iter()
+            .take(slots.saturating_sub(1))
+        {
+            let name = self.model.mcp_servers[row.server].name.clone();
+            spools = spools.child(
+                div()
+                    .id(SharedString::from(format!("quick-installed-{name}")))
+                    .size(px(39.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .rounded(px(12.))
+                    .shadow_sm()
+                    .tooltip(tip_text(row.title.clone()))
+                    .soft_hover(p.bg, p.hover, None)
+                    .child(self.spool_logo(row.mark.as_deref(), &row.title, 23., row.filled))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_installed_server(&name, cx)),
+                    ),
+            );
+        }
+        spools = spools.child(add("quick-spool-add", "Add Spool", Screen::Spools));
+        let tile = |id: &'static str,
+                    label: &'static str,
+                    screen: Screen,
+                    control: AnyElement,
+                    extra: Option<AnyElement>| {
+            div()
+                .when(!stacked, |d| d.flex_1())
+                .min_w_0()
+                .min_h(px(
+                    if matches!(screen, Screen::Appearance | Screen::AppPrefs) && !stacked {
+                        161.
+                    } else {
+                        112.
+                    },
+                ))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap(px(10.))
+                .p(px(16.))
+                .rounded(px(19.))
+                .bg(if screen == Screen::AppPrefs {
+                    motion::mix(self.card_fill(), violet, 0.08)
+                } else {
+                    self.card_fill()
+                })
+                .border_1()
+                .border_color(p.line)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .id(id)
+                                .role(Role::Button)
+                                .aria_label(label)
+                                .flex()
+                                .items_center()
+                                .gap(px(space::S))
+                                .cursor_pointer()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(15.))
+                                .soft_ink(p.ink, p.ink_2)
+                                .child(label)
+                                .child(Icon::new(IconName::ChevronRight).xsmall())
+                                .on_click(cx.listener(move |this, _, _, cx| this.open(screen, cx))),
+                        )
+                        .children(extra),
+                )
+                .child(div().flex().child(control))
+        };
+        let pair = |left: Div, right: Div| {
+            div()
+                .flex()
+                .when(stacked, |d| d.flex_col())
+                .gap(px(space::M))
+                .child(left)
+                .child(right)
+                .into_any_element()
+        };
+        let mut sections = vec![pair(
+            tile(
+                "quick-look",
+                "Appearance",
+                Screen::Appearance,
+                theme.into_any_element(),
+                None,
+            ),
+            tile(
+                "quick-sound",
+                "Quiet hours",
+                Screen::AppPrefs,
+                hours.into_any_element(),
+                Some(toggle.into_any_element()),
+            ),
+        )];
+        let voice = div()
+            .w_full()
+            .flex()
+            .relative()
+            .child(
+                self.small_button("quick-voice", "Try dictation", false)
+                    .h(px(35.))
+                    .gap(px(7.))
+                    .child(Icon::new(Ico::Mic).small())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.model.conversation().is_some()
+                            && !this.recording()
+                            && !this.model.talk.on
+                        {
+                            this.dismiss_settings(cx);
+                            this.start_dictation(window, cx);
+                        } else {
+                            this.open_voice(model::voice::Tab::Dictation, cx);
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(3.))
+                    .right_0()
+                    .child(folio::bobbin(self.accent(), 91.)),
+            );
+        sections.push(pair(
+            tile(
+                "quick-chat",
+                "Chat style",
+                Screen::ChatPrefs,
+                style.into_any_element(),
+                None,
+            ),
+            tile(
+                "quick-talk",
+                "Voice",
+                Screen::Voice,
+                voice.into_any_element(),
+                None,
+            ),
+        ));
+        sections.push(pair(
+            tile(
+                "quick-agents",
+                "Agents",
+                Screen::Agents,
+                people.into_any_element(),
+                None,
+            ),
+            tile(
+                "quick-spools",
+                "Spools",
+                Screen::Spools,
+                spools.into_any_element(),
+                None,
+            ),
+        ));
+        let mut shortcuts = div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap(px(4.))
+            .mt(px(6.));
+        for (label, icon, screen) in [
+            ("About you", Ico::CircleUserRound, Screen::Profile),
+            ("Brains", Ico::Brain, Screen::Programs),
+            ("Routines", Ico::Clock, Screen::Routines),
+            ("Chat apps", Ico::MessagesSquare, Screen::ChatApps),
+            ("System", Ico::Settings, Screen::AppPrefs),
+            ("This server", Ico::Settings, Screen::Server),
+        ] {
+            shortcuts = shortcuts.child(
+                div()
+                    .id(SharedString::from(format!("quick-{label}")))
+                    .cursor_pointer()
+                    .p(px(6.))
+                    .flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .text_size(px(13.))
+                    .soft_ink(p.ink_2, p.ink)
+                    .when(screen == Screen::Server, |d| {
+                        d.child(self.server_yarn(
+                            self.spool_state(),
+                            &server_name(&self.model, &self.here),
+                            21.,
+                        ))
+                    })
+                    .when(screen != Screen::Server, |d| {
+                        d.child(Icon::new(icon).small())
+                    })
+                    .child(if screen == Screen::Server {
+                        self.label(&self.model, &self.here)
+                    } else {
+                        label.to_string()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open(screen, cx);
+                        if screen == Screen::AppPrefs {
+                            this.alerts_section = 2;
+                        }
+                    })),
+            );
+        }
+        sections.push(shortcuts.into_any_element());
+        frame.child(body.child(div().flex().flex_col().gap(px(12.)).children(sections)))
+    }
+
     pub(super) fn appearance_page(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = self.pref_choice(
             "theme",
@@ -329,6 +758,7 @@ impl Loom {
             cx,
         );
         let mut groups = vec![
+            self.chat_preview().into_any_element(),
             self.group(
                 None,
                 vec![
@@ -353,7 +783,60 @@ impl Loom {
     }
 
     /// Chat: how much of an agent's work its replies show, and how the composer sends.
+    fn sections(
+        &self,
+        labels: &[&str],
+        selected: usize,
+        change: fn(&mut Self, usize),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let items = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                self.segment(format!("section-{label}"), label, i == selected)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        change(this, i);
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        self.segments(items).into_any_element()
+    }
+
     pub(super) fn chat_prefs_page(&mut self, cx: &mut Context<Self>) -> Div {
+        let sections = self.sections(
+            &["Messages", "Composer", "Shortcuts"],
+            self.chat_section,
+            |s, i| s.chat_section = i,
+            cx,
+        );
+        if self.chat_section == 2 {
+            let keys = model::shortcuts::all(cfg!(target_os = "macos"))
+                .into_iter()
+                .map(|k| {
+                    self.row(
+                        None,
+                        k.what,
+                        None,
+                        Some(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(self.p.ink_2)
+                                .child(k.keys)
+                                .into_any_element(),
+                        ),
+                    )
+                    .into_any_element()
+                })
+                .collect();
+            return self.settings_page(
+                "chat-shortcuts",
+                "Chat",
+                None,
+                vec![sections, self.group(None, keys)],
+            );
+        }
         let tools = self.pref_choice(
             "tools",
             self.prefs.tools,
@@ -395,11 +878,11 @@ impl Loom {
         let style = self.pref_choice(
             "style",
             self.prefs.bubbles,
-            &[(true, "Bubbles"), (false, "Plain")],
+            &[(false, "Plain"), (true, "Bubbles")],
             |p, v| p.bubbles = v,
             cx,
         );
-        let messages = vec![
+        let mut messages = vec![
             self.row(None, "Chat width", None, Some(width))
                 .into_any_element(),
             self.row(None, "Agent replies", None, Some(style))
@@ -459,18 +942,24 @@ impl Loom {
             )
             .into_any_element(),
         ];
-        let sidebar = vec![self.pref_switch(
+        messages.push(self.pref_switch(
             "pref-search",
             "Search in the sidebar",
             "",
             self.prefs.search,
             |p, v| p.search = v,
             cx,
-        )];
+        ));
         let groups = vec![
-            self.group(Some("Messages"), messages),
-            self.group(Some("Composer"), composer),
-            self.group(Some("Sidebar"), sidebar),
+            sections,
+            self.group(
+                None,
+                if self.chat_section == 0 {
+                    messages
+                } else {
+                    composer
+                },
+            ),
         ];
         self.settings_page("chat-prefs-page", "Chat", None, groups)
     }
@@ -616,13 +1105,22 @@ impl Loom {
             )
             .into_any_element(),
         ];
-        let groups = vec![
-            self.group(Some("This computer"), computer),
-            self.group(Some("Notifications"), notify),
-            self.group(Some("Sounds"), sounds),
-            self.group(Some("Updates"), updates),
-            self.group(Some("About"), about),
-        ];
+        let tabs = self.sections(
+            &["Notifications", "Sounds", "System"],
+            self.alerts_section,
+            |s, i| s.alerts_section = i,
+            cx,
+        );
+        let groups = match self.alerts_section {
+            0 => vec![tabs, self.group(None, notify)],
+            1 => vec![tabs, self.group(None, sounds)],
+            _ => vec![
+                tabs,
+                self.group(Some("This computer"), computer),
+                self.group(Some("Updates"), updates),
+                self.group(Some("About"), about),
+            ],
+        };
         self.settings_page("app-prefs-page", "App & notifications", None, groups)
     }
 
@@ -1109,6 +1607,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                vec!["Quick settings"],
                 vec![
                     "About you",
                     "Appearance",
@@ -1117,6 +1616,7 @@ mod tests {
                     "Voice"
                 ],
                 vec![
+                    "Agents",
                     "Defaults",
                     "Brains",
                     "Skills",

@@ -21,6 +21,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # gpui-component, so this one pin keeps them all in step. Pinned exactly:
 # GPUI is pre-1.0, so take each new version on purpose, at the latest.
 gpui-kit = "=0.10.0"
+lyon = "1.0.19"
 png = "0.18.1"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 # Every JPEG the app shows: Chrome on Linux writes them as a scan per color, which

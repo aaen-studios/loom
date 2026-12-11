@@ -2856,7 +2856,7 @@ pub fn shape_arg(args: Json, old: Json) -> (String?, Json, String) {
         if at(old, "drawing") == Json.Null { return (none, Json.Null, String("The agent has no drawing yet: send one as drawing.")) }
         return (some(s), Json.Null, String())
     }
-    return (none, Json.Null, "shape is one of {shape.NAMES.join(", ")}, drawn, or \"\" for the plain thread, not {s}.")
+    return (none, Json.Null, "shape is one of {shape.LOOPS.join(", ")}, {shape.NAMES.join(", ")}, drawn, or \"\" for automatic, not {s}.")
 }
 
 // An agent with the shape and drawing shape_arg gave.

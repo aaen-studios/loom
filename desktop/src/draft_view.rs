@@ -33,6 +33,223 @@ fn inputs_of(key: &str) -> Option<DraftInputs> {
 const LABEL_W: f32 = 64.0;
 const MARK: f32 = 14.0;
 
+#[derive(Default, Clone, Copy, PartialEq)]
+pub(super) enum Layout {
+    #[default]
+    Inline,
+    CanSplit,
+    Split,
+}
+
+#[derive(Default)]
+pub(super) struct Desk {
+    // Row and block indices point into the same snapshot used to draw chat.
+    cards: Vec<(usize, usize, String)>,
+    chat: (String, String),
+    // Missing: show the latest draft. None: explicitly keep drafts inline.
+    picked: HashMap<(String, String), Option<String>>,
+    available: bool,
+    pub(super) shown: bool,
+}
+
+impl Desk {
+    pub(super) fn collect(&mut self, messages: &[Option<&Message>]) {
+        self.cards.clear();
+        for (row, message) in messages.iter().enumerate() {
+            let Some(m) = message else { continue };
+            for (block, b) in m.blocks.iter().enumerate() {
+                let Some(card) = &b.card else { continue };
+                if let model::CardBody::Draft(d) = &card.body {
+                    if matches!(d.shown(model::now_ms()), Shown::Open) {
+                        self.cards
+                            .push((row, block, draft_card::key(&m.id, &card.id)));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn update(&mut self, server: &str, chat: Option<String>, available: bool) {
+        self.available = available && chat.is_some() && !self.cards.is_empty();
+        if self.available {
+            self.chat = (server.to_string(), chat.unwrap_or_default());
+        }
+        self.shown = self.available && !matches!(self.picked.get(&self.chat), Some(None));
+    }
+
+    pub(super) fn layout(&self) -> Layout {
+        if self.shown {
+            Layout::Split
+        } else if self.available {
+            Layout::CanSplit
+        } else {
+            Layout::Inline
+        }
+    }
+
+    fn pick(&mut self, key: String) {
+        self.picked.insert(self.chat.clone(), Some(key));
+    }
+
+    pub(super) fn inline(&mut self) {
+        self.picked.insert(self.chat.clone(), None);
+    }
+}
+
+impl Loom {
+    pub(super) fn desk_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (icon, name) = if self.desk_focus {
+            (Ico::Minimize2, "Split")
+        } else {
+            (Ico::Maximize2, "Focus")
+        };
+        div()
+            .id("desk-focus")
+            .role(Role::Button)
+            .aria_label(name)
+            .size(px(32.))
+            .rounded(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .soft_hover(transparent_black(), self.p.hover, None)
+            .tooltip(tip(name))
+            .child(Icon::new(icon).small())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.desk_focus = !this.desk_focus;
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn draft_desk(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.p;
+        let deck = &self.desk;
+        let active = deck.picked.get(&deck.chat).and_then(Option::as_ref);
+        let at = deck
+            .cards
+            .iter()
+            .position(|(_, _, key)| Some(key) == active)
+            .unwrap_or(deck.cards.len().checked_sub(1)?);
+        let (row, block, key) = &deck.cards[at];
+        let Row::Message(m) = self.rows.get(*row)?.as_ref() else {
+            return None;
+        };
+        let card = m.blocks.get(*block)?.card.as_ref()?;
+        let model::CardBody::Draft(d) = &card.body else {
+            return None;
+        };
+        let w = window.viewport_size().width.as_f32();
+        let width = if self.desk_focus {
+            w
+        } else {
+            side_width(true, w, self.bar_width(w), self.side_w)
+        };
+        let step = |id: &'static str, icon, label, i: usize, cx: &Context<Self>| {
+            let selected = deck.cards[i].2.clone();
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .tooltip(tip(label))
+                .p(px(7.))
+                .rounded_full()
+                .child(Icon::new(icon).small())
+                .when(at == i, |b| b.opacity(0.35))
+                .when(at != i, |b| {
+                    b.cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.desk.pick(selected.clone());
+                            cx.notify();
+                        }))
+                })
+        };
+        Some(
+            div()
+                .w(px(width))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .relative()
+                .rounded(px(27.))
+                .bg(motion::mix(p.bg, self.accent(), 0.065))
+                .when(!self.desk_focus, |v| v.child(self.side_edge(width, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(58.))
+                        .px(px(18.))
+                        .child(mark(p, d, card.badge.as_ref()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(card.title.clone()),
+                        )
+                        .child(self.desk_toggle(cx))
+                        .child(self.close_button("desk-inline").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.desk.inline();
+                                this.desk_focus = false;
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("desk-body-{key}")))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(20.))
+                        .pb(px(16.))
+                        .child(div().w_full().flex().justify_center().child(
+                            div().w_full().max_w(px(720.)).child(open(
+                                p,
+                                card,
+                                d,
+                                key,
+                                self.prefs.text_scale(),
+                                cx.entity().downgrade(),
+                            )),
+                        )),
+                )
+                .when(deck.cards.len() > 1, |v| {
+                    v.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(6.))
+                            .pb(px(12.))
+                            .text_size(px(13.))
+                            .text_color(p.ink_2)
+                            .child(step(
+                                "earlier",
+                                Ico::ChevronLeft,
+                                "Previous draft",
+                                at.saturating_sub(1),
+                                cx,
+                            ))
+                            .child(format!("{} / {}", at + 1, deck.cards.len()))
+                            .child(step(
+                                "later",
+                                Ico::ChevronRight,
+                                "Next draft",
+                                (at + 1).min(deck.cards.len() - 1),
+                                cx,
+                            )),
+                    )
+                }),
+        )
+    }
+}
+
 /// The service's name as the From row says it after the account: "(Gmail)".
 fn service_name(service: &str) -> &str {
     match service {
@@ -93,6 +310,7 @@ pub(super) fn card(
     card: &model::Card,
     key: &str,
     scale: f32,
+    layout: Layout,
     this: WeakEntity<Loom>,
 ) -> Div {
     let model::CardBody::Draft(d) = &card.body else {
@@ -100,6 +318,46 @@ pub(super) fn card(
     };
     let wrap = |inner: Div| div().w_full().max_w(px(CARD_MOST)).child(inner);
     match d.shown(model::now_ms()) {
+        Shown::Open if layout != Layout::Inline => {
+            let target = draft_card::key(&d.message, &card.id);
+            let link = ghost(
+                p,
+                format!("split-{key}"),
+                if layout == Layout::Split {
+                    &card.title
+                } else {
+                    "Split"
+                },
+            )
+            .gap(px(8.))
+            .bg(p.raised)
+            .shadow_sm()
+            .child(Icon::new(Ico::PanelRight).small())
+            .on_click({
+                let this = this.clone();
+                move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| {
+                        loom.desk.pick(target.clone());
+                        cx.notify();
+                    });
+                }
+            });
+            if layout == Layout::Split {
+                let (subject, _) = d.line();
+                div().flex().child(link.when(!subject.is_empty(), |b| {
+                    b.child(div().min_w_0().truncate().child(subject))
+                }))
+            } else {
+                wrap(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(div().flex().justify_end().child(link))
+                        .child(open(p, card, d, key, scale, this)),
+                )
+            }
+        }
         Shown::Open => wrap(open(p, card, d, key, scale, this)),
         Shown::Going { what, to, at, left } => {
             let undo = answer_button(
