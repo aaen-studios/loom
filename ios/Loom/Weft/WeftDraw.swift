@@ -1823,9 +1823,11 @@ struct WToggleView: View {
             // Its words beside it, wrapping under themselves, the switch in the middle of
             // their first line.
             HStack(alignment: .top, spacing: 10) {
-                WSwitch(on: on) { flip.wrappedValue = $0 }
+                let trailing = ctx.style(node).dir == "row-rev"
+                let control = WSwitch(on: on) { flip.wrappedValue = $0 }
                     .fixedSize()
                     .padding(.top, max(0, (line - WSwitch.height) / 2))
+                if !trailing { control }
                 if !runs.isEmpty {
                     WWords(runs: runs, s: WStyle(), t: ctx.text, theme: ctx.theme)
                         .padding(.top, max(0, (WSwitch.height - line) / 2))
@@ -1833,6 +1835,7 @@ struct WToggleView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { flip.wrappedValue.toggle() }
                 }
+                if trailing { control }
             }
             .allowsHitTesting(!node.disabled)
         }
@@ -2079,6 +2082,7 @@ struct WeftInChat: View {
     private func drawn(_ view: WeftView) -> some View {
         let model = session.model
         let (drawn, picked, until) = model.weftShown(message, view)
+        let card = drawn.replyCard
         let badge = model.liveBadge(view)
         let _ = lapsed
         let key = WeftAudio.key(message, view.id)
@@ -2091,6 +2095,9 @@ struct WeftInChat: View {
                 // loom's own closes its sheets.
                 .environment(\.weftViewMenu, messageMenu == nil ? nil : WeftViewMenu { AnyView(viewItems(view, badge: badge, key: key)) })
                 .environment(\.weftAsks, (model.approvals.map(\.call) + model.openAsks.map(\.id)).joined(separator: " "))
+                .padding(card ? 14 : 0)
+                .background(card ? tint.opacity(scheme == .dark ? 0.12 : 0.06) : .clear,
+                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 // What its data from outside waits on hangs from its bottom edge, one at a time.
                 if let ask = view.asks.first {
                     WeftAskTab(ask: ask) { allow in

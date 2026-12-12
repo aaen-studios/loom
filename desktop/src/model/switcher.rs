@@ -97,7 +97,7 @@ impl AgentPage {
     fn words(self) -> &'static str {
         match self {
             AgentPage::Edit => {
-                "settings edit name colour color what it's for instructions brain model effort permission code mode backup program network hosts isolated secluded runs on mcp servers skills tables memories routines files tokens versions start fresh"
+                "settings edit profile name role colour color what it's for instructions brain model effort permissions approval code mode backup program network hosts isolated secluded runs on connections mcp servers skills tables memories routines files tokens versions start fresh"
             }
             AgentPage::Memory => "memory memories remembers notes knows",
             AgentPage::Activity => "activity did done runs log history tools",
@@ -1017,28 +1017,18 @@ impl Model {
                 .switch
                 .hits
                 .iter()
-                .map(|h| {
-                    let name = self
-                        .agent(&h.agent)
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
-                    Row {
-                        marks: h.marks.clone(),
-                        at: h.at,
-                        agent: Some(h.agent.clone()),
-                        ..Row::new(
-                            Jump::Message {
-                                conversation: h.conversation.clone(),
-                                message: h.message.clone(),
-                            },
-                            h.snippet.clone(),
-                            if h.person {
-                                format!("You, to {name}")
-                            } else {
-                                name
-                            },
-                        )
-                    }
+                .map(|h| Row {
+                    marks: h.marks.clone(),
+                    at: h.at,
+                    agent: (!h.agent.is_empty()).then(|| h.agent.clone()),
+                    ..Row::new(
+                        Jump::Message {
+                            conversation: h.conversation.clone(),
+                            message: h.message.clone(),
+                        },
+                        h.snippet.clone(),
+                        self.hit_author(h),
+                    )
                 })
                 .collect();
             push(Group::Messages, (messages, u16::MAX), MESSAGES_MAX);
@@ -1295,6 +1285,29 @@ mod tests {
             })
         );
         assert_eq!(m.jump_for("c_404"), None);
+    }
+
+    #[test]
+    fn both_sides_of_a_room_match_open_the_room_not_the_responding_agent() {
+        let mut m = Model::new();
+        with_chats(&mut m);
+        let results = json!({"results":[
+            {"message":{"id":"first","conversation":"c_9","role":"person"},"snippet":"July"},
+            {"message":{"id":"second","conversation":"c_9","role":"agent","agent":"a_3"},"snippet":"July"}
+        ]});
+        for cmd in [m.search("July").unwrap(), m.switch_search("July").unwrap()] {
+            m.take(&json!({"t":"result","id":cmd["id"],"ok":true,"value":results}));
+        }
+        assert_eq!(m.hits, m.switch.hits);
+        assert_eq!(m.hits.len(), 2);
+        assert_eq!(m.hit_author(&m.hits[0]), "You, to Money");
+        assert_eq!(m.hit_author(&m.hits[1]), "Juniper in Money");
+        for hit in &m.hits {
+            assert_eq!(
+                m.jump_for(&hit.conversation),
+                Some(Jump::Room("c_9".into()))
+            );
+        }
     }
 
     #[test]

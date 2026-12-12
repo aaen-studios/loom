@@ -3,7 +3,7 @@
 use super::*;
 use crate::loops;
 
-pub(super) const HOME: (f32, f32) = (774., 580.);
+pub(super) const POPUP_RADIUS: f32 = 25.;
 
 #[derive(Clone, Copy)]
 pub(super) enum Mark {
@@ -210,106 +210,6 @@ impl Loom {
             )
     }
 
-    pub(super) fn profile_nav(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let p = self.p;
-        let mut nav = div()
-            .id("profile-nav")
-            .w(px(layout::NAV))
-            .h_full()
-            .flex_none()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .bg(p.side)
-            .border_r_1()
-            .border_color(p.line)
-            .p(px(14.))
-            .gap(px(3.))
-            .child(
-                self.menu_item("all-agents", Ico::ArrowLeft, "All agents", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::Agents, cx))),
-            );
-        if let Some(a) = self
-            .model
-            .editing
-            .as_ref()
-            .and_then(|id| self.model.agent(id))
-        {
-            nav = nav.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .p(px(9.))
-                    .mb(px(8.))
-                    .gap(px(10.))
-                    .child(loops::agent(
-                        a,
-                        Mood::Idle,
-                        thread::color(&a.color, p.dark),
-                        (30., 30.),
-                        None,
-                    ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(a.name.clone()),
-                    ),
-            );
-        }
-        for (i, icon) in [
-            Ico::CircleUserRound,
-            Ico::Brain,
-            Ico::ShieldCheck,
-            Ico::BookOpen,
-            Ico::Spool,
-            Ico::Folder,
-            Ico::Puzzle,
-            Ico::Clock,
-            Ico::Activity,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let name = TABS[i];
-            if i == 3 || i == 6 {
-                nav = nav.child(div().h(px(1.)).flex_none().bg(p.line).my(px(9.)));
-            }
-            nav = nav.child(
-                div()
-                    .id(("profile-page", i))
-                    .flex()
-                    .items_center()
-                    .h(px(37.))
-                    .flex_none()
-                    .rounded(px(10.))
-                    .cursor_pointer()
-                    .gap(px(11.))
-                    .px(px(11.))
-                    .text_size(px(14.))
-                    .text_color(p.ink_2)
-                    .soft_hover(transparent_black(), p.hover, None)
-                    .when(self.edit_tab == i, |d| {
-                        d.bg(p.bg)
-                            .shadow_sm()
-                            .text_color(p.ink)
-                            .font_weight(FontWeight::MEDIUM)
-                    })
-                    .child(
-                        Icon::new(icon).when(self.edit_tab == i, |d| d.text_color(self.accent())),
-                    )
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_tab = i;
-                        cx.notify()
-                    })),
-            );
-        }
-        nav
-    }
-
     pub(super) fn roster(&self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut grid = div().flex().flex_wrap().gap(px(12.));
@@ -369,8 +269,7 @@ impl Loom {
                             .text_color(p.ink_3),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select(id.clone(), cx);
-                        this.open_edit_agent(window, cx);
+                        this.edit_profile(id.clone(), window, cx);
                     })),
             );
         }

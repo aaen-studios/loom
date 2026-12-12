@@ -11,6 +11,11 @@ import contours from '../../../design/loops.json';
 
 export const characters = Object.keys(contours);
 
+export function automaticFace(name: string) {
+	return characters.find(c => c.toLowerCase() === name.toLowerCase()) ??
+		characters[Number(seedOf(name) % BigInt(characters.length))];
+}
+
 export function loopPath(name: string, beat: number, shut: boolean, large = false) {
 	const body = contours[name as keyof typeof contours] ?? contours.Juniper;
 	const path = body.map(([kind, ...v]) => {

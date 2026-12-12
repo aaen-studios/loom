@@ -20,138 +20,101 @@
   },
   "c": [
    {
-    "t": "box",
+    "t": "text",
     "id": "n1",
     "s": {
-     "display": "flex",
-     "dir": "col",
-     "gap": [
-      16,
-      16
-     ]
+     "size": 14,
+     "weight": 600,
+     "lh": 1.55
     },
+    "runs": [
+     {
+      "text": "Fastest 5 km each month"
+     }
+    ],
+    "heading": 3
+   },
+   {
+    "t": "tabs",
+    "id": "n2",
+    "titles": [
+     "3 mo",
+     "6 mo",
+     "8 mo"
+    ],
+    "picked": 2,
     "c": [
      {
       "t": "box",
-      "id": "n2",
+      "id": "n3",
       "s": {
-       "display": "grid",
-       "cols": [
-        "1fr",
-        "1fr",
-        "1fr"
-       ],
+       "display": "flex",
+       "dir": "col",
        "gap": [
         12,
         12
+       ],
+       "p": [
+        12,
+        0,
+        0,
+        0
        ]
       },
       "c": [
        {
         "t": "box",
-        "id": "n3",
+        "id": "n4",
         "s": {
-         "display": "flex",
-         "dir": "col",
-         "minw": 0,
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
          "gap": [
-          4,
-          4
-         ],
-         "p": [
-          16,
-          16,
-          16,
-          16
-         ],
-         "r": [
-          10,
-          10,
-          10,
-          10
-         ],
-         "bg": "@raised"
+          8,
+          8
+         ]
         },
         "c": [
          {
           "t": "box",
-          "id": "n4",
+          "id": "n5",
           "s": {
            "display": "flex",
-           "dir": "row",
-           "align": "center",
-           "fg": "@ink-3",
-           "size": 13,
-           "lh": 1.45,
-           "gap": [
-            6,
-            6
-           ]
+           "dir": "col",
+           "minw": 0
           },
           "c": [
            {
             "t": "text",
-            "id": "n5",
+            "id": "n6",
             "s": {
-             "overflow": "hidden",
-             "clamp": 1,
-             "ws": "nowrap"
-            },
-            "v": {
-             "sm": {
-              "display": "none"
-             }
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
             },
             "runs": [
              {
-              "text": "Now"
+              "text": "Best time"
              }
             ]
            },
            {
             "t": "text",
-            "id": "n6",
+            "id": "n7",
             "s": {
-             "display": "none",
-             "overflow": "hidden",
-             "clamp": 1,
-             "ws": "nowrap"
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
             },
             "v": {
              "sm": {
-              "display": "block"
+              "size": 22,
+              "lh": 1.3
              }
-            },
-            "runs": [
-             {
-              "text": "Best now"
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "t": "box",
-          "id": "n7",
-          "s": {
-           "display": "flex",
-           "dir": "row",
-           "align": "end",
-           "justify": "between",
-           "gap": [
-            12,
-            12
-           ]
-          },
-          "c": [
-           {
-            "t": "text",
-            "id": "n8",
-            "s": {
-             "size": 22,
-             "weight": 600,
-             "lh": 1.25,
-             "num": "tabular"
             },
             "runs": [
              {
@@ -162,71 +125,44 @@
           ]
          },
          {
-          "t": "text",
-          "id": "n9",
-          "s": {
-           "fg": "@ok",
-           "size": 13,
-           "weight": 500,
-           "lh": 1.45
-          },
-          "runs": [
-           {
-            "text": "-3:35"
-           }
-          ]
-         }
-        ]
-       },
-       {
-        "t": "box",
-        "id": "n10",
-        "s": {
-         "display": "flex",
-         "dir": "col",
-         "minw": 0,
-         "gap": [
-          4,
-          4
-         ],
-         "p": [
-          16,
-          16,
-          16,
-          16
-         ],
-         "r": [
-          10,
-          10,
-          10,
-          10
-         ],
-         "bg": "@raised"
-        },
-        "c": [
-         {
           "t": "box",
-          "id": "n11",
+          "id": "n8",
           "s": {
            "display": "flex",
-           "dir": "row",
-           "align": "center",
-           "fg": "@ink-3",
-           "size": 13,
-           "lh": 1.45,
-           "gap": [
-            6,
-            6
-           ]
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
+          },
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
+            ]
+           }
           },
           "c": [
            {
             "t": "text",
-            "id": "n12",
+            "id": "n9",
             "s": {
-             "overflow": "hidden",
-             "clamp": 1,
-             "ws": "nowrap"
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
             },
             "v": {
              "sm": {
@@ -235,18 +171,18 @@
             },
             "runs": [
              {
-              "text": "April"
+              "text": "Faster"
              }
             ]
            },
            {
             "t": "text",
-            "id": "n13",
+            "id": "n10",
             "s": {
              "display": "none",
-             "overflow": "hidden",
-             "clamp": 1,
-             "ws": "nowrap"
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
             },
             "v": {
              "sm": {
@@ -255,7 +191,29 @@
             },
             "runs": [
              {
-              "text": "In April"
+              "text": "Improvement"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n11",
+            "s": {
+             "fg": "@accent",
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "0:55"
              }
             ]
            }
@@ -263,455 +221,1010 @@
          },
          {
           "t": "box",
-          "id": "n14",
+          "id": "n12",
           "s": {
            "display": "flex",
-           "dir": "row",
-           "align": "end",
-           "justify": "between",
-           "gap": [
-            12,
-            12
-           ]
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
           },
-          "c": [
-           {
-            "t": "text",
-            "id": "n15",
-            "s": {
-             "size": 22,
-             "weight": 600,
-             "lh": 1.25,
-             "num": "tabular"
-            },
-            "runs": [
-             {
-              "text": "29:40"
-             }
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
             ]
            }
-          ]
-         }
-        ]
-       },
-       {
-        "t": "box",
-        "id": "n16",
-        "s": {
-         "display": "flex",
-         "dir": "col",
-         "minw": 0,
-         "gap": [
-          4,
-          4
-         ],
-         "p": [
-          16,
-          16,
-          16,
-          16
-         ],
-         "r": [
-          10,
-          10,
-          10,
-          10
-         ],
-         "bg": "@raised"
-        },
-        "c": [
-         {
-          "t": "box",
-          "id": "n17",
-          "s": {
-           "display": "flex",
-           "dir": "row",
-           "align": "center",
-           "fg": "@ink-3",
-           "size": 13,
-           "lh": 1.45,
-           "gap": [
-            6,
-            6
-           ]
           },
           "c": [
            {
             "t": "text",
-            "id": "n18",
+            "id": "n13",
             "s": {
-             "overflow": "hidden",
-             "clamp": 1,
-             "ws": "nowrap"
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
             },
             "runs": [
              {
               "text": "Runs"
              }
             ]
-           }
-          ]
-         },
-         {
-          "t": "box",
-          "id": "n19",
-          "s": {
-           "display": "flex",
-           "dir": "row",
-           "align": "end",
-           "justify": "between",
-           "gap": [
-            12,
-            12
-           ]
-          },
-          "c": [
-           {
-            "t": "text",
-            "id": "n20",
-            "s": {
-             "size": 22,
-             "weight": 600,
-             "lh": 1.25,
-             "num": "tabular"
-            },
-            "runs": [
-             {
-              "text": "83"
-             }
-            ]
            },
            {
-            "t": "box",
-            "id": "n21",
+            "t": "text",
+            "id": "n14",
             "s": {
-             "display": "none",
-             "dir": "row",
-             "align": "center",
-             "grow": 1,
-             "shrink": 1,
-             "basis": 0,
-             "minw": 0,
-             "maxw": 80
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
             },
             "v": {
              "sm": {
-              "display": "flex"
+              "size": 22,
+              "lh": 1.3
              }
             },
-            "c": [
+            "runs": [
              {
-              "t": "chart",
-              "id": "n22",
-              "kind": "sparkline",
-              "series": [
-               {
-                "name": "y",
-                "color": "@accent",
-                "mark": "line",
-                "points": [
-                 [
-                  0,
-                  0.3
-                 ],
-                 [
-                  0.1429,
-                  0.4
-                 ],
-                 [
-                  0.2857,
-                  0.45
-                 ],
-                 [
-                  0.4286,
-                  0.55
-                 ],
-                 [
-                  0.5714,
-                  0.5
-                 ],
-                 [
-                  0.7143,
-                  0.6
-                 ],
-                 [
-                  0.8571,
-                  0.65
-                 ],
-                 [
-                  1,
-                  0.7
-                 ]
-                ]
-               }
-              ],
-              "x": {
-               "labels": false,
-               "ticks": []
-              },
-              "y": {
-               "labels": false,
-               "ticks": []
-              },
-              "legend": "none",
-              "legend_items": [
-               {
-                "name": "y",
-                "color": "@accent"
-               }
-              ],
-              "grid": "none",
-              "tips": [
-               {
-                "at": 0,
-                "title": "0",
-                "values": [
-                 "6"
-                ]
-               },
-               {
-                "at": 0.1429,
-                "title": "1",
-                "values": [
-                 "8"
-                ]
-               },
-               {
-                "at": 0.2857,
-                "title": "2",
-                "values": [
-                 "9"
-                ]
-               },
-               {
-                "at": 0.4286,
-                "title": "3",
-                "values": [
-                 "11"
-                ]
-               },
-               {
-                "at": 0.5714,
-                "title": "4",
-                "values": [
-                 "10"
-                ]
-               },
-               {
-                "at": 0.7143,
-                "title": "5",
-                "values": [
-                 "12"
-                ]
-               },
-               {
-                "at": 0.8571,
-                "title": "6",
-                "values": [
-                 "13"
-                ]
-               },
-               {
-                "at": 1,
-                "title": "7",
-                "values": [
-                 "14"
-                ]
-               }
-              ],
-              "s": {
-               "w": "full",
-               "h": 32
-              }
+              "text": "39"
              }
             ]
            }
           ]
          }
         ]
+       },
+       {
+        "t": "chart",
+        "id": "n15",
+        "kind": "area",
+        "series": [
+         {
+          "name": "best",
+          "color": "@accent",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.4
+           ],
+           [
+            0.5,
+            0.3
+           ],
+           [
+            1,
+            0.2167
+           ]
+          ],
+          "dots": true
+         }
+        ],
+        "x": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "Sep"
+          },
+          {
+           "at": 0.5,
+           "label": "Oct"
+          },
+          {
+           "at": 1,
+           "label": "Nov"
+          }
+         ]
+        },
+        "y": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "25:00"
+          },
+          {
+           "at": 0.2,
+           "label": "26:00"
+          },
+          {
+           "at": 0.4,
+           "label": "27:00"
+          },
+          {
+           "at": 0.6,
+           "label": "28:00"
+          },
+          {
+           "at": 0.8,
+           "label": "29:00"
+          },
+          {
+           "at": 1,
+           "label": "30:00"
+          }
+         ]
+        },
+        "legend": "none",
+        "legend_items": [
+         {
+          "name": "best",
+          "color": "@accent"
+         }
+        ],
+        "grid": "y",
+        "tips": [
+         {
+          "at": 0,
+          "title": "Sep",
+          "values": [
+           "27:00"
+          ]
+         },
+         {
+          "at": 0.5,
+          "title": "Oct",
+          "values": [
+           "26:30"
+          ]
+         },
+         {
+          "at": 1,
+          "title": "Nov",
+          "values": [
+           "26:05"
+          ]
+         }
+        ],
+        "s": {
+         "h": 160,
+         "w": "full"
+        }
        }
       ]
      },
      {
-      "t": "chart",
-      "id": "n23",
-      "kind": "area",
-      "series": [
-       {
-        "name": "best",
-        "color": "@chart-1",
-        "mark": "area",
-        "points": [
-         [
-          0,
-          0.9333
-         ],
-         [
-          0.1429,
-          0.8167
-         ],
-         [
-          0.2857,
-          0.6667
-         ],
-         [
-          0.4286,
-          0.5667
-         ],
-         [
-          0.5714,
-          0.5167
-         ],
-         [
-          0.7143,
-          0.4
-         ],
-         [
-          0.8571,
-          0.3
-         ],
-         [
-          1,
-          0.2167
-         ]
-        ],
-        "curve": "smooth"
-       }
-      ],
-      "x": {
-       "ticks": [
-        {
-         "at": 0,
-         "label": "Apr"
-        },
-        {
-         "at": 0.1429,
-         "label": "May"
-        },
-        {
-         "at": 0.2857,
-         "label": "Jun"
-        },
-        {
-         "at": 0.4286,
-         "label": "Jul"
-        },
-        {
-         "at": 0.5714,
-         "label": "Aug"
-        },
-        {
-         "at": 0.7143,
-         "label": "Sep"
-        },
-        {
-         "at": 0.8571,
-         "label": "Oct"
-        },
-        {
-         "at": 1,
-         "label": "Nov"
-        }
-       ]
-      },
-      "y": {
-       "ticks": [
-        {
-         "at": 0,
-         "label": "25:00"
-        },
-        {
-         "at": 0.2,
-         "label": "26:00"
-        },
-        {
-         "at": 0.4,
-         "label": "27:00"
-        },
-        {
-         "at": 0.6,
-         "label": "28:00"
-        },
-        {
-         "at": 0.8,
-         "label": "29:00"
-        },
-        {
-         "at": 1,
-         "label": "30:00"
-        }
-       ]
-      },
-      "legend": "none",
-      "legend_items": [
-       {
-        "name": "best",
-        "color": "@chart-1"
-       }
-      ],
-      "grid": "y",
-      "tips": [
-       {
-        "at": 0,
-        "title": "Apr",
-        "values": [
-         "29:40"
-        ]
-       },
-       {
-        "at": 0.1429,
-        "title": "May",
-        "values": [
-         "29:05"
-        ]
-       },
-       {
-        "at": 0.2857,
-        "title": "Jun",
-        "values": [
-         "28:20"
-        ]
-       },
-       {
-        "at": 0.4286,
-        "title": "Jul",
-        "values": [
-         "27:50"
-        ]
-       },
-       {
-        "at": 0.5714,
-        "title": "Aug",
-        "values": [
-         "27:35"
-        ]
-       },
-       {
-        "at": 0.7143,
-        "title": "Sep",
-        "values": [
-         "27:00"
-        ]
-       },
-       {
-        "at": 0.8571,
-        "title": "Oct",
-        "values": [
-         "26:30"
-        ]
-       },
-       {
-        "at": 1,
-        "title": "Nov",
-        "values": [
-         "26:05"
-        ]
-       }
-      ],
+      "t": "box",
+      "id": "n16",
       "s": {
-       "h": 160,
-       "w": "full"
-      }
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        12,
+        0,
+        0,
+        0
+       ]
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n17",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n18",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n19",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "Best time"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n20",
+            "s": {
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "26:05"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n21",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
+          },
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
+            ]
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n22",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "v": {
+             "sm": {
+              "display": "none"
+             }
+            },
+            "runs": [
+             {
+              "text": "Faster"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n23",
+            "s": {
+             "display": "none",
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "v": {
+             "sm": {
+              "display": "block"
+             }
+            },
+            "runs": [
+             {
+              "text": "Improvement"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n24",
+            "s": {
+             "fg": "@accent",
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "2:15"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n25",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
+          },
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
+            ]
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n26",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "Runs"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n27",
+            "s": {
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "69"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "chart",
+        "id": "n28",
+        "kind": "area",
+        "series": [
+         {
+          "name": "best",
+          "color": "@accent",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.6667
+           ],
+           [
+            0.2,
+            0.5667
+           ],
+           [
+            0.4,
+            0.5167
+           ],
+           [
+            0.6,
+            0.4
+           ],
+           [
+            0.8,
+            0.3
+           ],
+           [
+            1,
+            0.2167
+           ]
+          ],
+          "dots": true
+         }
+        ],
+        "x": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "Jun"
+          },
+          {
+           "at": 0.2,
+           "label": "Jul"
+          },
+          {
+           "at": 0.4,
+           "label": "Aug"
+          },
+          {
+           "at": 0.6,
+           "label": "Sep"
+          },
+          {
+           "at": 0.8,
+           "label": "Oct"
+          },
+          {
+           "at": 1,
+           "label": "Nov"
+          }
+         ]
+        },
+        "y": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "25:00"
+          },
+          {
+           "at": 0.2,
+           "label": "26:00"
+          },
+          {
+           "at": 0.4,
+           "label": "27:00"
+          },
+          {
+           "at": 0.6,
+           "label": "28:00"
+          },
+          {
+           "at": 0.8,
+           "label": "29:00"
+          },
+          {
+           "at": 1,
+           "label": "30:00"
+          }
+         ]
+        },
+        "legend": "none",
+        "legend_items": [
+         {
+          "name": "best",
+          "color": "@accent"
+         }
+        ],
+        "grid": "y",
+        "tips": [
+         {
+          "at": 0,
+          "title": "Jun",
+          "values": [
+           "28:20"
+          ]
+         },
+         {
+          "at": 0.2,
+          "title": "Jul",
+          "values": [
+           "27:50"
+          ]
+         },
+         {
+          "at": 0.4,
+          "title": "Aug",
+          "values": [
+           "27:35"
+          ]
+         },
+         {
+          "at": 0.6,
+          "title": "Sep",
+          "values": [
+           "27:00"
+          ]
+         },
+         {
+          "at": 0.8,
+          "title": "Oct",
+          "values": [
+           "26:30"
+          ]
+         },
+         {
+          "at": 1,
+          "title": "Nov",
+          "values": [
+           "26:05"
+          ]
+         }
+        ],
+        "s": {
+         "h": 160,
+         "w": "full"
+        }
+       }
+      ]
+     },
+     {
+      "t": "box",
+      "id": "n29",
+      "s": {
+       "display": "flex",
+       "dir": "col",
+       "gap": [
+        12,
+        12
+       ],
+       "p": [
+        12,
+        0,
+        0,
+        0
+       ]
+      },
+      "c": [
+       {
+        "t": "box",
+        "id": "n30",
+        "s": {
+         "display": "grid",
+         "cols": [
+          "1fr",
+          "1fr",
+          "1fr"
+         ],
+         "gap": [
+          8,
+          8
+         ]
+        },
+        "c": [
+         {
+          "t": "box",
+          "id": "n31",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n32",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "Best time"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n33",
+            "s": {
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "26:05"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n34",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
+          },
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
+            ]
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n35",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "v": {
+             "sm": {
+              "display": "none"
+             }
+            },
+            "runs": [
+             {
+              "text": "Faster"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n36",
+            "s": {
+             "display": "none",
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "v": {
+             "sm": {
+              "display": "block"
+             }
+            },
+            "runs": [
+             {
+              "text": "Improvement"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n37",
+            "s": {
+             "fg": "@accent",
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "3:35"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "t": "box",
+          "id": "n38",
+          "s": {
+           "display": "flex",
+           "dir": "col",
+           "minw": 0,
+           "p": [
+            0,
+            0,
+            0,
+            8
+           ],
+           "bw": [
+            0,
+            0,
+            0,
+            1
+           ],
+           "bc": "@line"
+          },
+          "v": {
+           "sm": {
+            "p": [
+             0,
+             0,
+             0,
+             16
+            ]
+           }
+          },
+          "c": [
+           {
+            "t": "text",
+            "id": "n39",
+            "s": {
+             "fg": "@ink-2",
+             "size": 13,
+             "lh": 1.45
+            },
+            "runs": [
+             {
+              "text": "Runs"
+             }
+            ]
+           },
+           {
+            "t": "text",
+            "id": "n40",
+            "s": {
+             "size": 18,
+             "weight": 600,
+             "lh": 1.4,
+             "num": "tabular"
+            },
+            "v": {
+             "sm": {
+              "size": 22,
+              "lh": 1.3
+             }
+            },
+            "runs": [
+             {
+              "text": "83"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "t": "chart",
+        "id": "n41",
+        "kind": "area",
+        "series": [
+         {
+          "name": "best",
+          "color": "@accent",
+          "mark": "area",
+          "points": [
+           [
+            0,
+            0.9333
+           ],
+           [
+            0.1429,
+            0.8167
+           ],
+           [
+            0.2857,
+            0.6667
+           ],
+           [
+            0.4286,
+            0.5667
+           ],
+           [
+            0.5714,
+            0.5167
+           ],
+           [
+            0.7143,
+            0.4
+           ],
+           [
+            0.8571,
+            0.3
+           ],
+           [
+            1,
+            0.2167
+           ]
+          ],
+          "dots": true
+         }
+        ],
+        "x": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "Apr"
+          },
+          {
+           "at": 0.1429,
+           "label": "May"
+          },
+          {
+           "at": 0.2857,
+           "label": "Jun"
+          },
+          {
+           "at": 0.4286,
+           "label": "Jul"
+          },
+          {
+           "at": 0.5714,
+           "label": "Aug"
+          },
+          {
+           "at": 0.7143,
+           "label": "Sep"
+          },
+          {
+           "at": 0.8571,
+           "label": "Oct"
+          },
+          {
+           "at": 1,
+           "label": "Nov"
+          }
+         ]
+        },
+        "y": {
+         "ticks": [
+          {
+           "at": 0,
+           "label": "25:00"
+          },
+          {
+           "at": 0.2,
+           "label": "26:00"
+          },
+          {
+           "at": 0.4,
+           "label": "27:00"
+          },
+          {
+           "at": 0.6,
+           "label": "28:00"
+          },
+          {
+           "at": 0.8,
+           "label": "29:00"
+          },
+          {
+           "at": 1,
+           "label": "30:00"
+          }
+         ]
+        },
+        "legend": "none",
+        "legend_items": [
+         {
+          "name": "best",
+          "color": "@accent"
+         }
+        ],
+        "grid": "y",
+        "tips": [
+         {
+          "at": 0,
+          "title": "Apr",
+          "values": [
+           "29:40"
+          ]
+         },
+         {
+          "at": 0.1429,
+          "title": "May",
+          "values": [
+           "29:05"
+          ]
+         },
+         {
+          "at": 0.2857,
+          "title": "Jun",
+          "values": [
+           "28:20"
+          ]
+         },
+         {
+          "at": 0.4286,
+          "title": "Jul",
+          "values": [
+           "27:50"
+          ]
+         },
+         {
+          "at": 0.5714,
+          "title": "Aug",
+          "values": [
+           "27:35"
+          ]
+         },
+         {
+          "at": 0.7143,
+          "title": "Sep",
+          "values": [
+           "27:00"
+          ]
+         },
+         {
+          "at": 0.8571,
+          "title": "Oct",
+          "values": [
+           "26:30"
+          ]
+         },
+         {
+          "at": 1,
+          "title": "Nov",
+          "values": [
+           "26:05"
+          ]
+         }
+        ],
+        "s": {
+         "h": 160,
+         "w": "full"
+        }
+       }
+      ]
      }
     ]
    }

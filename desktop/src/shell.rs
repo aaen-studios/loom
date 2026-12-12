@@ -809,7 +809,7 @@ fn app_id() -> &'static str {
     }
 }
 
-/// The app icon, dark or light (`Prefs::dark_icon`), only when it changes. `by_system`
+/// The app icon follows the window theme, only when it changes. `by_system`
 /// leaves it to the system where the system can follow its own appearance, as macOS 26
 /// does from the app's Assets.car (scripts/mac.calx).
 pub fn follow_theme(hwnd: isize, dark: bool, by_system: bool) {

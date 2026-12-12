@@ -571,6 +571,21 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                         ["model": "", "name": "Earlier", "tokens": 1_200_000, "fallback": false],
                     ],
                 ]])
+            case "agent.update":
+                let args = f["args"]
+                guard let i = agents.firstIndex(where: { $0["id"] == args["agent"] }),
+                      case .object(var next) = agents[i] else { return }
+                for key in ["name", "for", "instructions", "color", "shape", "permission", "private"] where !args[key].isNull {
+                    next[key] = args[key]
+                }
+                if case .object(let changes) = args["config"] {
+                    var config = stringsOf(agents[i]["config"])
+                    for (key, value) in changes { config[key] = value.string }
+                    next["config"] = .object(config.mapValues { JSON($0) })
+                }
+                agents[i] = .object(next)
+                tell(["t": "result", "id": f["id"], "ok": true, "value": ["agent": agents[i]]])
+                event("agent.updated", ["agent": agents[i]])
             case "agent.create":
                 // Made as the instance makes it, its thread idle at first.
                 let a = f["args"]
@@ -1263,7 +1278,7 @@ enum Sample {
     """
 
     static let agents: [JSON] = [
-        ["id": "a_1", "name": "Builder", "color": "periwinkle", "shape": "yarn", "acp_agent": "claude", "permission": "ask", "pinned": 1795187000000,
+        ["id": "a_1", "name": "Builder", "color": "periwinkle", "shape": "Bun", "acp_agent": "claude", "permission": "ask", "pinned": 1795187000000,
          "instructions": "Builds loom, runs its tests and writes the release notes.",
          // What its program offers to pick, as the instance gives it.
          "options": [
@@ -1273,11 +1288,11 @@ enum Sample {
              "options": [["value": "low", "name": "Low"], ["value": "medium", "name": "Medium"], ["value": "high", "name": "High"]]],
          ],
          "config": ["model": "sonnet"]],
-        ["id": "a_2", "name": "Scribe", "color": "mint", "shape": "heart", "acp_agent": "claude", "permission": "auto",
+        ["id": "a_2", "name": "Scribe", "color": "mint", "shape": "Pip", "acp_agent": "claude", "permission": "auto",
          "instructions": "Keeps the notes: plans, meetings and the week's log."],
         ["id": "a_3", "name": "Postmaster", "color": "apricot", "acp_agent": "codex", "permission": "ask", "pinned": 1795187000001,
          "instructions": "Reads the mail in every inbox and says what needs me."],
-        ["id": "a_4", "name": "Gardener", "color": "pink", "shape": "star", "acp_agent": "gemini", "permission": "allow", "group": "g_1",
+        ["id": "a_4", "name": "Gardener", "color": "pink", "shape": "Sprout", "acp_agent": "gemini", "permission": "allow", "group": "g_1",
          "instructions": "Looks after the balcony garden."],
     ]
 

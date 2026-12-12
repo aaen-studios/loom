@@ -6,6 +6,33 @@ import XCTest
 /// toolbar. Each step keeps a screenshot, as `shot` does, in light and dark.
 @MainActor
 final class AgentsUITests: XCTestCase {
+    func testEditFromTheListKeepsDraftAndReturnsToList() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-sample", "-many", "-still"]
+        app.launch()
+        let row = app.buttons["Builder"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.press(forDuration: 1)
+        app.buttons["Edit agent"].tap()
+        XCTAssertTrue(app.buttons["Bun character"].waitForExistence(timeout: 5))
+        shot(app, "agent profile")
+        app.buttons["Moss character"].tap()
+        app.segmentedControls.buttons["Brain"].tap()
+        shot(app, "agent brain")
+        app.segmentedControls.buttons["Permissions"].tap()
+        shot(app, "agent permissions")
+        app.navigationBars["Builder"].swipeDown()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        app.buttons["Edit agent"].tap()
+        XCTAssertTrue(app.buttons["Moss character"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Moss character"].isSelected)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["Message"].exists)
+    }
+
     func testTheRowsSayWhatWasSaidAndOpenTheChat() {
         continueAfterFailure = false
         let app = XCUIApplication()

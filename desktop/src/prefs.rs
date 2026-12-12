@@ -16,14 +16,6 @@ pub enum Theme {
     Dark,
 }
 
-/// The app icon: the one in loom's theme, or always the light or the dark one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AppIcon {
-    Automatic,
-    Light,
-    Dark,
-}
-
 /// How much of an agent's tool calls a reply shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tools {
@@ -187,10 +179,19 @@ impl Sounds {
     }
 }
 
+/// An explicit choice, never inferred from the messages in a chat.
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum ChatPanel {
+    Draft(String),
+    App(String),
+    Browser,
+    Computer,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Prefs {
+    pub panels: BTreeMap<String, ChatPanel>,
     pub theme: Theme,
-    pub app_icon: AppIcon,
     pub chat_px: u16,
     pub ui_percent: u16,
     /// Whether the words are in the system's font, rather than loom's own (Geist), and
@@ -265,7 +266,6 @@ impl Default for Prefs {
     fn default() -> Prefs {
         Prefs {
             theme: Theme::System,
-            app_icon: AppIcon::Automatic,
             chat_px: crate::tokens::size::REPLY as u16,
             ui_percent: 100,
             system_font: false,
@@ -288,6 +288,7 @@ impl Default for Prefs {
             skin_tone: 0,
             emoticons: false,
             width: Width::Normal,
+            panels: BTreeMap::new(),
             server_names: BTreeMap::new(),
             popup_size: None,
             card_boards: Vec::new(),
@@ -335,11 +336,6 @@ impl Prefs {
                 "light" => Theme::Light,
                 "dark" => Theme::Dark,
                 _ => d.theme,
-            },
-            app_icon: match s("app_icon") {
-                "light" => AppIcon::Light,
-                "dark" => AppIcon::Dark,
-                _ => d.app_icon,
             },
             chat_px: size(
                 "chat_px",
@@ -409,6 +405,13 @@ impl Prefs {
                 "full" => Width::Full,
                 _ => d.width,
             },
+            panels: v
+                .get("panels")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), serde_json::from_value(v.clone()).ok()?)))
+                .collect(),
             server_names: v
                 .get("server_names")
                 .and_then(Value::as_object)
@@ -472,14 +475,6 @@ impl Prefs {
                 Theme::Dark => "dark",
             }),
         );
-        m.insert(
-            "app_icon".into(),
-            json!(match self.app_icon {
-                AppIcon::Automatic => "automatic",
-                AppIcon::Light => "light",
-                AppIcon::Dark => "dark",
-            }),
-        );
         m.insert("chat_px".into(), json!(self.chat_px));
         m.insert("ui_percent".into(), json!(self.ui_percent));
         m.insert(
@@ -532,6 +527,9 @@ impl Prefs {
             }),
         );
         m.insert("server_names".into(), json!(self.server_names));
+        if !self.panels.is_empty() {
+            m.insert("panels".into(), json!(self.panels));
+        }
         if let Some((w, h)) = self.popup_size {
             m.insert("popup_size".into(), json!([w.round(), h.round()]));
         }
@@ -587,20 +585,9 @@ impl Prefs {
         }
     }
 
-    /// Whether the app icon is the dark one, for a window that's `dark`.
-    pub fn dark_icon(&self, dark: bool) -> bool {
-        match self.app_icon {
-            AppIcon::Automatic => dark,
-            AppIcon::Light => false,
-            AppIcon::Dark => true,
-        }
-    }
-
-    /// Whether the app icon is left to the system, which shows the one in its own
-    /// appearance: Automatic, with loom's theme the system's too.
+    /// The system may pick the icon only when it also picks the window theme.
     pub fn icon_by_system(&self) -> bool {
-        self.app_icon == AppIcon::Automatic
-            && self.theme == Theme::System
+        self.theme == Theme::System
             && !matches!(std::env::var("LOOM_THEME").as_deref(), Ok("dark" | "light"))
     }
 
@@ -658,7 +645,7 @@ pub fn mono_font() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppIcon, Prefs, SoundMode, Sounds, Theme, Thoughts, Tools, Width};
+    use super::{Prefs, SoundMode, Sounds, Theme, Thoughts, Tools, Width};
     use serde_json::json;
 
     #[test]
@@ -685,14 +672,12 @@ mod tests {
     }
 
     #[test]
-    fn the_app_icon_follows_the_theme_until_the_person_picks_one() {
-        let p = Prefs::default();
-        assert_eq!(p.app_icon, AppIcon::Automatic);
-        assert!(p.dark_icon(true) && !p.dark_icon(false));
-        let light = Prefs::from_json(&json!({"app_icon": "light"}));
-        assert!(!light.dark_icon(true));
-        let dark = Prefs::from_json(&json!({"app_icon": "dark"}));
-        assert!(dark.dark_icon(false));
+    fn old_icon_overrides_do_not_change_the_saved_theme() {
+        let p = Prefs::from_json(&json!({"app_icon":"dark","theme":"light","chat_px":15}));
+        assert_eq!((p.theme, p.chat_px), (Theme::Light, 15));
+        assert!(!p.icon_by_system());
+        assert!(p.to_json().get("app_icon").is_none());
+        assert_eq!(Prefs::from_json(&p.to_json()), p);
     }
 
     #[test]
@@ -708,7 +693,6 @@ mod tests {
     fn prefs_come_back_as_they_were_kept() {
         let p = Prefs {
             theme: Theme::Dark,
-            app_icon: AppIcon::Light,
             tools: Tools::Folded,
             ctrl_enter: true,
             sounds: Sounds {

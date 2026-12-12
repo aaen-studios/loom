@@ -1,6 +1,6 @@
 # Settings
 
-Click the sliders beside the server to open Settings. Change the interface size, chat text, theme or quiet hours here. On wide windows, the button next to Close moves Settings beside the chat.
+Click the sliders beside the server to open **Main settings**. Next time, Settings opens on the page you left. The common pages stay on the left. In a narrow window, use **Settings** to go back to the page list. On wide windows, the button next to Close moves Settings beside the chat.
 
 Search for a setting or choose **All settings** to see the other pages:
 
@@ -38,7 +38,8 @@ Everything else in Settings is kept on the instance, so every device you sign in
 
 ## Appearance
 
-- **Theme**: System (it follows Windows or macOS), Light or Dark.
+- **Theme**: choose System, Light or Dark. The icon and name are one button. The window and its icon change together on Windows and macOS. Linux launchers use the installed icon.
+- **Interface size**: 80% to 150%, the same as in Main settings.
 - **Chat text**: 12 to 24 px, the same as in Main settings.
 - **Fonts**: the words in loom's own font, Geist, or the system's, and code in Geist Mono or the system's monospace font.
 

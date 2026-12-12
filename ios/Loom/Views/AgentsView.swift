@@ -20,6 +20,7 @@ struct AgentsView: View {
     @State private var newRoom = false
     /// The sheet that makes the first agent.
     @State private var newAgent = false
+    @State private var editing: Agent?
     /// The agent Make secluded asks about, saying what it loses, in the system's dialog.
     @State private var makingPrivate: Agent?
     /// What's typed in the search, which finds apps and agents.
@@ -127,8 +128,7 @@ struct AgentsView: View {
                 if model.agents.isEmpty && model.synced {
                     ContentUnavailableView {
                         VStack(spacing: Tokens.Space.m) {
-                            ThreadView(mood: .idle, color: P.ink3)
-                                .frame(width: 64, height: 22)
+                            LoopFace(name: "Casper", color: "teal", side: 76)
                             Text("No agents yet").font(Fonts.ui(Tokens.PhoneSize.body + 2, .semibold)).foregroundStyle(P.ink)
                         }
                     } description: {
@@ -222,6 +222,7 @@ struct AgentsView: View {
         .sheet(isPresented: $newAgent) {
             NewAgentSheet()
         }
+        .sheet(item: $editing) { AgentEditor(agent: $0) }
         .sheet(isPresented: $countsOpen) {
             NavigationStack { CountsView() }
         }
@@ -324,7 +325,7 @@ struct AgentsView: View {
                         PinCard(agent: agent)
                     }
                     .buttonStyle(.plain)
-                    .containerRelativeFrame(.horizontal, count: more ? 5 : 2, span: more ? 2 : 1, spacing: Self.pinGap)
+                    .containerRelativeFrame(.horizontal, count: more ? 5 : min(2, agents.count), span: more ? 2 : 1, spacing: Self.pinGap)
                     .contextMenu { agentMenu(agent) }
                     .draggable(agent.id) {
                         PinCard(agent: agent).frame(width: 170)
@@ -456,6 +457,7 @@ struct AgentsView: View {
     @ViewBuilder
     private func agentMenu(_ agent: Agent) -> some View {
         let model = session.model
+        Button("Edit agent", systemImage: "pencil") { editing = agent }
         folderMenu(agent.id)
         if agent.isPrivate {
             Button("Make normal", systemImage: "lock.open") {

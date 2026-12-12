@@ -6,7 +6,7 @@ The agent reads a page as its outline and clicks, types, scrolls and goes back o
 
 ## Watching it
 
-While an agent browses, its page shows as a small window at the chat's bottom right, live. Click it to open the browser in the panel beside the chat, bigger. Its × puts it back in the small window. The full screen button beside the × opens it over the whole window, and the same button or Esc puts it back.
+While an agent browses, its page shows as a small window at the chat's bottom right. Click it to open the browser beside the chat. **Focus** hides the chat. **Split** or Esc brings it back. Close the panel to return to the small window. Revisiting a chat doesn't start a closed browser.
 
 Click the agent's name above the chat and choose **Open browser** or **Hide browser**. You can also right-click the agent in the sidebar. Loom sends the page's picture only while someone watches.
 

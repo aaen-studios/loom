@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use gpui_kit::*;
 use lyon::tessellation::{LineCap, LineJoin};
+use serde::{Deserialize, Serialize};
 
 use crate::model::{Agent, Mood};
 use crate::thread;
@@ -27,7 +28,17 @@ static CAST: LazyLock<BTreeMap<String, Contour>> = LazyLock::new(|| {
 #[derive(Default)]
 pub struct LegacyLooks {
     file: Option<PathBuf>,
-    presets: Option<BTreeMap<String, String>>,
+    presets: Option<BTreeMap<String, Look>>,
+    pending: BTreeMap<String, (String, String)>,
+    pub errors: BTreeMap<String, String>,
+}
+
+// Keep reading the original string-only migration file.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Look {
+    Automatic(String),
+    Local { original: String, face: String },
 }
 
 impl LegacyLooks {
@@ -48,13 +59,18 @@ impl LegacyLooks {
         Self {
             file: Some(file),
             presets,
+            ..Self::default()
         }
     }
 
-    fn save(&self) {
+    fn save(&self) -> bool {
         if let Some(file) = &self.file {
-            let _ = std::fs::write(file, serde_json::to_vec(&self.presets).unwrap());
+            let temp = file.with_extension("tmp");
+            return std::fs::write(&temp, serde_json::to_vec(&self.presets).unwrap())
+                .and_then(|_| std::fs::rename(temp, file))
+                .is_ok();
         }
+        false
     }
 
     pub fn apply(&mut self, agents: &mut [Agent]) {
@@ -66,7 +82,7 @@ impl LegacyLooks {
                 agents
                     .iter()
                     .filter(|a| a.outline().is_some())
-                    .map(|a| (a.id.clone(), Self::key(a)))
+                    .map(|a| (a.id.clone(), Look::Automatic(Self::key(a))))
                     .collect(),
             );
             self.save();
@@ -74,13 +90,17 @@ impl LegacyLooks {
         let presets = self.presets.as_mut().unwrap();
         let before = presets.len();
         for a in agents {
-            let Some(original) = presets.get(&a.id) else {
-                continue;
-            };
-            if original == &Self::key(a) {
-                a.shape.clear();
-            } else {
-                presets.remove(&a.id);
+            match presets.get(&a.id) {
+                None => {}
+                Some(Look::Automatic(original)) if original == &Self::key(a) => a.shape.clear(),
+                Some(Look::Local { original, face })
+                    if original == &Self::key(a) && NAMES.contains(&face.as_str()) =>
+                {
+                    a.shape.clone_from(face);
+                }
+                _ => {
+                    presets.remove(&a.id);
+                }
             }
         }
         if presets.len() != before {
@@ -88,13 +108,82 @@ impl LegacyLooks {
         }
     }
 
-    pub fn picked(&mut self, id: &str) {
-        if self
-            .presets
-            .as_mut()
-            .is_some_and(|map| map.remove(id).is_some())
-        {
-            self.save();
+    pub fn local(&self, agent: &str) -> Option<&str> {
+        match self.presets.as_ref()?.get(agent)? {
+            Look::Local { face, .. } => Some(face),
+            _ => None,
+        }
+    }
+
+    pub fn picking(&mut self, agent: &str, command: &str, shape: &str) {
+        self.errors.remove(agent);
+        self.pending
+            .insert(agent.into(), (command.into(), shape.into()));
+    }
+
+    pub fn disconnected(&mut self) {
+        self.pending.clear();
+    }
+
+    pub fn answered(
+        &mut self,
+        id: &str,
+        agents: &mut [Agent],
+        error: Option<String>,
+        legacy: bool,
+    ) {
+        // Only the latest pick for this agent can change its local override.
+        let Some(key) = self
+            .pending
+            .iter()
+            .find_map(|(a, (cmd, _))| (cmd == id).then(|| a.clone()))
+        else {
+            return;
+        };
+        let (_, shape) = self.pending.remove(&key).unwrap();
+        let Some(a) = agents.iter_mut().find(|a| a.id == key) else {
+            return;
+        };
+        let looks = self.presets.get_or_insert_default();
+        let previous = if let Some(message) = error {
+            if !legacy || !NAMES.contains(&shape.as_str()) {
+                self.errors.insert(key, message);
+                return;
+            }
+            let original = match looks.get(&key) {
+                Some(Look::Automatic(s) | Look::Local { original: s, .. }) => s.clone(),
+                None => Self::key(a),
+            };
+            looks.insert(
+                key.clone(),
+                Look::Local {
+                    original,
+                    face: shape.clone(),
+                },
+            )
+        } else {
+            // A server may not echo an unchanged strand or drawing. Clear
+            // the local face immediately on acknowledgement in that case.
+            a.shape.clone_from(&shape);
+            if looks.remove(&key).is_none() {
+                return;
+            }
+            None
+        };
+        if !self.save() {
+            if legacy {
+                let looks = self.presets.as_mut().unwrap();
+                looks.remove(&key);
+                if let Some(old) = previous {
+                    looks.insert(key.clone(), old);
+                }
+            }
+            self.errors.insert(
+                key,
+                "Could not save the preference on this computer.".into(),
+            );
+        } else if legacy {
+            a.shape = shape;
         }
     }
 }
@@ -184,7 +273,9 @@ fn draw(
             let point_at = |x: f32, y: f32| point(px(x0 + x * scale), px(y0 + y * scale));
             let moving = !cx.reduce_motion();
             let t = if moving { thread::now() + phase } else { 0. };
-            if moving && sleep < 1. && (thread::moves(mood, finished) || h > 50.) {
+            // The shared thread tick already advances small faces in the rail
+            // and header. Only a large portrait needs its own frame request.
+            if moving && sleep < 1. && h > 50. && thread::moves(mood, finished) {
                 window.request_animation_frame();
             }
             let beat = match mood {

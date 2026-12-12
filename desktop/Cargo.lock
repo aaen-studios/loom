@@ -4607,6 +4607,7 @@ dependencies = [
  "png 0.18.1",
  "qrcode",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "symphonia",
  "sys-locale",

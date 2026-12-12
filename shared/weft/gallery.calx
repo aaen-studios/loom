@@ -2,7 +2,7 @@
 module shared.weft.gallery
 
 // The gallery's examples, by name.
-pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp sales-explorer services snow stat stats-row support-dashboard theme ticket tilt timeline todo-sort trip-dates trip-map video-clip weather-live weather week-report wheel"
+pub const NAMES: str = "assemble aurora budget calculator calendar canvas clock collage compare confetti countdown cube dashboard diagram dictionary drum-machine exchange-rates form-card form-rows form gallery game groceries heatmap html kanban life line-chart live logo music-box noughts-agents orbit packing-list pipeline pixel-art platformer pomodoro receipt recipe recipes report rsvp sales-explorer services snow stat stats-row support-dashboard theme ticket tilt timeline todo-sort trip-dates trip-map video-clip weather-live weather week-report wheel"
 
 // An example's source, by its name.
 pub fn source(name: String) -> str? {
@@ -525,7 +525,7 @@ pub fn source(name: String) -> str? {
           <text class="text-lg font-semibold tracking-tight">drum machine</text>
           <box class="flex-1" />
           <text class="font-mono text-[13px] text-ink-2 mr-3">102 bpm</text>
-          <box class="size-8 rounded-full bg-button items-center justify-center" label={state.playing ? "Pause" : "Play"} onClick={() => (state.playing = !state.playing)}>
+          <box class="size-8 rounded-full bg-button items-center justify-center" aria-label={state.playing ? "Pause" : "Play"} onClick={() => (state.playing = !state.playing)}>
             <icon name={state.playing ? "pause" : "play"} class="size-3 text-button-ink" />
           </box>
         </row>
@@ -533,7 +533,7 @@ pub fn source(name: String) -> str? {
           <row class="items-center">
             <text class="w-10 sm:w-[52px] font-mono text-xs text-ink-2">{name}</text>
             {state.grid[r].map((on, i) => (
-              <box step={`beat ${i}`} label={`${name} ${i + 1}`} onClick={() => (state.grid[r][i] = !on)}
+              <box step={`beat ${i}`} aria-label={`${name} ${i + 1}`} onClick={() => (state.grid[r][i] = !on)}
                 class={`size-3.5 sm:size-[26px] rounded-[4px] sm:rounded-md transition ${i === 0 ? "" : i % 4 === 0 ? "ml-1.5 sm:ml-3" : "ml-0.5 sm:ml-1.5"} ${on ? `bg-${color} current:scale-110 ${state.playing ? "opacity-60 current:opacity-100" : ""}` : "bg-raised-2 current:bg-active current:ring-1 current:ring-line-strong"}`} />
             ))}
           </row>
@@ -567,32 +567,49 @@ pub fn source(name: String) -> str? {
     if name == "form-card" {
         return some(#"
 <view title="Book a table">
-  <FormCard title="Book a table" note="Bryggeloftet, Bergen" send="Ask for the table" fields={[
-    {"label": "Name", "value": "Ingrid"},
-    {"label": "Date", "kind": "date", "value": "2026-12-12"},
-    {"label": "Time", "kind": "select", "options": ["18:00", "18:30", "19:00", "19:30"], "value": "19:00"},
-    {"label": "People", "kind": "segmented", "options": ["2", "3", "4", "5+"], "value": "4"},
-    {"label": "Window seat", "kind": "toggle", "value": true},
-    {"label": "Anything else", "kind": "textarea", "placeholder": "Allergies, a birthday"}
-  ]} />
+  <FormCard title="Book a table" icon="utensils" note="Bryggeloftet, Bergen" send="Request table" fields={[
+    {"label": "Date", "kind": "date", "value": "2026-12-12", "required": true},
+    {"label": "Time", "icon": "clock", "kind": "select", "options": ["18:00", "18:30", "19:00", "19:30"], "value": "19:00"},
+    {"label": "People", "icon": "users", "kind": "select", "options": ["2", "3", "4", "5+"], "value": "4"},
+    {"label": "Name", "value": "Ingrid", "required": true},
+    {"label": "Window seat", "kind": "toggle", "value": true}
+  ]}>
+    <FormNote slot="footer" name="Anything else" placeholder="Allergies, a birthday" />
+  </FormCard>
+</view>
+"#)
+    }
+    if name == "form-rows" {
+        return some(#"
+<view title="Delivery details">
+  <FormCard title="Delivery details" layout="rows" send="Use these details" fields={[
+    {"label":"Name","icon":"user","value":"Ingrid","required":true},
+    {"label":"Day","icon":"calendar-days","kind":"date","value":"2026-12-12"},
+    {"label":"Time","icon":"clock","kind":"select","options":["Morning","Afternoon"]},
+    {"label":"Ring the bell","kind":"toggle","value":true}
+  ]}>
+    <FormRow label="Floor" icon="building"><input type="number" name="Floor" min="0" value="2" class="border-0 px-0 text-base" /></FormRow>
+    <FormNote slot="footer" placeholder="Directions" />
+  </FormCard>
 </view>
 "#)
     }
     if name == "form" {
         return some(#"
 <view title="Trip details">
-  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
-    <h3>Where to?</h3>
-    <label>From<input name="From" value="Oslo" /></label>
-    <label>To<input name="To" placeholder="City or station" /></label>
-    <row class="gap-3">
-      <label class="flex-1">Leaving<input type="date" name="Leaving" /></label>
-      <label class="flex-1">Back<input type="date" name="Back" /></label>
-    </row>
+  <FormCard title="Where to?" icon="train-front" send="Find trains">
+    <FormGroup fields={[
+      {"label":"From","value":"Oslo"},
+      {"label":"To","placeholder":"City or station","required":true}
+    ]} />
+    <FormGroup title="Travel dates" fields={[
+      {"label":"Leaving","kind":"date","required":true},
+      {"label":"Back","kind":"date"}
+    ]} />
     <segmented name="Class" value="Standard"><option>Standard</option><option>Plus</option></segmented>
-    <toggle name="Bike">Bringing a bike</toggle>
-    <button type="submit" variant="primary" class="self-end">Find trains</button>
-  </form>
+    <FormField field={{"name":"Bike","label":"Bringing a bike","kind":"toggle"}} />
+    <FormNote slot="footer" placeholder="Seat preferences" />
+  </FormCard>
 </view>
 "#)
     }

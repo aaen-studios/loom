@@ -94,6 +94,8 @@ A table the person changes ([Tables the person changes](weft-spec.md#tables-the-
 
 ### Pressing
 
+FormCard, its grouped fields and editable rows expand to ordinary nodes. The form collects named fields in tree order, including any inside a folded `details`. A FormNote is an `input` of kind `area`, not a separate action.
+
 `press` is one of:
 
 - `{"action": "reply", "value": "Book Fjellro"}`, and so for `agent`, `open`, `copy`, `routine` and `rows` (its value `{table, set, where}`): the app sends `view.action` with them;
@@ -310,6 +312,7 @@ The instance works out everything but the pixels:
 - `x` and `y` are the axes, each with `ticks` at fractions of the plot from its start (the left, or the bottom), and `labels: false` when they're not drawn; a `sparkline` has neither.
 - Each series has `mark`: `line` and `area` have `points`, `[x, y]` from 0 to 1, `area` filled down to `base` (0 unless it's stacked, when each point is `[x, y, y0]`); `bar` has `bars`, each `[x0, x1, y0, y1]`, its place as fractions; `dot` has `points` with a radius, `[x, y, r]`. A `pie` or `donut` has one series with `mark` `slices`: its `slices`, each `[from, to]` as fractions of the turn, starting at the top and going clockwise, with their `colors` and `labels`; a donut has `hole` on the chart, a fraction of its radius. A `heatmap` has one series with `mark` `cells`: its `cells`, each `[x0, x1, y0, y1, t]`, `t` from 0 to 1 between its two `colors`.
 - `legend` is `top`, `bottom`, `right` or `none`, and `legend_items` what it lists: each `{name, color}`, a series or a slice. `goal` is a line across at a fraction, with its words (down, at a fraction across, for an `hbar`).
+- `dots: true` on a line or area series draws a marker at each point on desktop and the web (`points={true}` in the source).
 - `tips` are what hovering near each x shows (each row, for an `hbar`): its title and each series' value, as words, in the series' order.
 - A chart that picks or brushes has `keys`, each tip's x as the data has it (a pie's, each slice's label, and null for Other), which is what its filters and handlers hear.
 - `pick` is what pressing a tip does: `{"filter": "sales.region"}` sends `view.filter` with that key at the tip's key, or with null when it's the tip `picked` (an index into `tips`); `{"on": handler}` sends `view.event` to the handler with `{x, series}`, the tip's key and the series' name the press was nearest (or null), which the Worker fills out to `{x, series, value, row}`. An app draws a chart with `picked` with every mark at the other tips at 0.28 of its alpha and the picked x's word in ink and bold, and a line or area chart with a line down at it and its points marked.

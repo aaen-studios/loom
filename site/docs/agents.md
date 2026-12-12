@@ -32,15 +32,17 @@ Loom keeps them sealed with the instance's `secret.key`, never shows their value
 
 ## Making an agent
 
-Choose the **+** above the sidebar's list or below the rail's agents, then **New agent**. An agent has a name, the program it runs on, its instructions, its permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and every change is a revision you can go back to.
+Choose the **+** above the sidebar's list or below the rail's agents, then **New agent**. **Pick a brain** lists installed programs and their sign-in status. Pick one, sign in or choose an account if needed, then name the agent. The owner can also install another program from **More brains**.
 
-Click the agent's name above the chat, then **Edit agent**. Choose a colour and a shape. **Automatic** picks a Loop from the name. Pick one of the 15 characters to keep it through a rename, choose a strand or draw one. Switching shapes keeps your drawing. If your agent now has an automatic face, click its saved drawing to use it again.
+An agent has instructions, a permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and you can go back to an earlier version.
 
-- **Profile**: name, instructions, versions and **Role**, the line group chats use to pick an agent. **Save** keeps the three fields together. The other tabs apply changes as you make them.
-- **Brain**: model and effort, permissions, what happens when you write while it answers, backup program and **This chat**, including **Start fresh**.
-- **Permissions**: Code Mode, seclusion, isolation, computer and network.
+Click the agent's name above the chat, then **Edit agent**. Choose a colour and a shape. **Automatic** picks a Loop from the name. Pick one of the 15 characters to keep it through a rename, choose a strand or draw one. Switching shapes keeps your drawing. If your agent now has an automatic face, click its saved drawing to use it again. If an older server cannot save a character, **Profile** shows which face is saved on this computer only.
+
+- **Profile**: name, instructions, versions and **Role**, the line group chats use to pick an agent. Close the editor and your changes stay in a draft until you quit Loom, even if you edit another agent. **Save** applies your edits. **Cancel** drops them. The other tabs apply changes as you make them.
+- **Brain**: model, effort, backup program, what happens when you write while it answers, worker limits, suggestions and **This chat**, including **Start fresh**.
+- **Permissions**: when to ask before acting, Code Mode, seclusion, isolation, computer and network. Open **Manage computer** to reset or remove it.
 - **Memories**, **Skills** and **Files**: what the agent knows, including tables and folders under Files.
-- **Connections**: secrets and MCP servers.
+- **Connections**: secrets and MCP servers. Find this and the remaining tabs under **More** or, in a narrow window, the current tab's menu.
 - **Routines** and **Activity**: scheduled work, usage and what the agent follows.
 
 ## Agent defaults
@@ -57,7 +59,7 @@ The **Defaults** page, under Agents in Settings, sets what every agent of yours 
 - **Computer**: the system new agents' computers are made on, and **Screen**, the size of every agent's computer screen and browser page: 1280 × 720, 1600 × 900, or 1920 × 1080 to begin with. A new size remakes each computer the next time it's used, with its files kept.
 - **Instructions**: what every agent follows, told to each beside About you, under their own heading. Choose **Save** to keep them.
 
-The defaults are live: change one and every agent that follows it changes too. On an agent's edit page, each choice that follows the default says **Default:** and what that is. Pick it again to set the agent back to following.
+The defaults are live: change one and every agent that follows it changes too. To follow a default again, pick the option marked **default** or click **Use default**. For the daily token limit, clear the field and click **Set**.
 
 Agents made before the defaults keep the permission mode they were made with until you set them to follow. They're kept on the instance, so all your devices have them. An agent can read them, but changing them asks you first.
 

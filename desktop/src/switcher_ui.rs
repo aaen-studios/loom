@@ -399,13 +399,25 @@ impl Loom {
                     self.open(screen, cx);
                 }
             }
-            Jump::AgentPage { agent, page } => {
+            Jump::AgentPage {
+                agent,
+                page: model::switcher::AgentPage::Edit,
+            } => {
+                self.edit_profile(agent, window, cx);
+            }
+            Jump::AgentPage {
+                agent,
+                page: model::switcher::AgentPage::Memory,
+            } => {
                 self.select(agent, cx);
-                match page {
-                    model::switcher::AgentPage::Edit => self.open_edit_agent(window, cx),
-                    model::switcher::AgentPage::Memory => self.open_memory(cx),
-                    model::switcher::AgentPage::Activity => self.open_activity(cx),
-                }
+                self.open_memory(cx);
+            }
+            Jump::AgentPage {
+                agent,
+                page: model::switcher::AgentPage::Activity,
+            } => {
+                self.select(agent, cx);
+                self.open_activity(cx);
             }
             // Each on its page, picked, as a click in the page's list picks it.
             Jump::Skill(name) => {
@@ -443,17 +455,7 @@ impl Loom {
             Jump::Message {
                 conversation,
                 message,
-            } => {
-                let Some(to) = self.model.jump_for(&conversation) else {
-                    return;
-                };
-                if self.model.conversation().as_deref() != Some(conversation.as_str()) {
-                    self.take_jump(to, window, cx);
-                }
-                // Once the chat's messages are here, it scrolls to the message.
-                self.jumping = Some(message);
-                self.jump_on(cx);
-            }
+            } => self.open_search_hit(&conversation, &message, window, cx),
             Jump::SearchAll => {
                 self.search_in
                     .update(cx, |s, cx| s.set_value(query.clone(), window, cx));
@@ -463,6 +465,24 @@ impl Loom {
                 self.search_all(window, cx);
             }
         }
+    }
+
+    pub(super) fn open_search_hit(
+        &mut self,
+        conversation: &str,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(to) = self.model.jump_for(conversation) else {
+            return;
+        };
+        self.bar.opened_narrow = false;
+        if self.model.conversation().as_deref() != Some(conversation) {
+            self.take_jump(to, window, cx);
+        }
+        self.jumping = Some(message.to_owned());
+        self.jump_on(cx);
     }
 
     /// Does one of the switcher's actions, as its shortcut or its button does it.
@@ -875,10 +895,7 @@ impl Loom {
             )
             .into_any_element(),
             (Jump::Room(_), _) | (_, None) => icon(Ico::Users),
-            (Jump::Agent(_), Some(a)) => crate::loops::agent(a, Mood::Idle, tint, (20., 20.), None),
-            _ => {
-                thread(format!("switch-{i}"), Mood::Idle, tint, 14.0, 8.0, None).into_any_element()
-            }
+            (_, Some(a)) => crate::loops::agent(a, Mood::Idle, tint, (20., 20.), None),
         };
         let when = (row.at > 0).then(|| model::ago(now - row.at));
         let jump = row.jump.clone();

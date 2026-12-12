@@ -53,7 +53,7 @@ Each answer is the agent's own, with its memory, tools and permissions. It sees 
 
 Click the group chat's name over the chat to change its name, members, colour, and who answers when loom can't tell, the agent you pick or the one that answered last. Its **Corrections** are the examples you made, newest first; the × by one forgets it. **Following** has what the group chat follows ([Following Acta and T3](#following-acta-and-t3)). **Usage** says how many tokens its agents' answers there used today and this month, and on its own line, how many loom's picking used. Right-click a group chat in the sidebar to delete it. On the iPhone, the people icon at the chat's top opens these, and swiping a correction left forgets it.
 
-The picking is done by a small, fast model: Claude Haiku 5.5, unless you pick another in [Agent defaults](agents.md#agent-defaults). It's ready when you open the app or a group chat, so a message is picked for in about a second. What it reads to pick an agent is the agent's **What it's for** line ([Making an agent](agents.md#making-an-agent)), its skills and its MCP servers.
+The picking is done by a small, fast model: Claude Haiku 5.5, unless you pick another in [Agent defaults](agents.md#agent-defaults). It's ready when you open the app or a group chat, so a message is picked for in about a second. What it reads to pick an agent is the agent's **Role** ([Making an agent](agents.md#making-an-agent)), its skills and its MCP servers.
 
 ## Replying to a message
 
@@ -67,7 +67,7 @@ What you reply to shows over the message box, "Replying to Juniper" with its fir
 
 Press Ctrl+F (⌘F on a Mac) to find words in the open chat. A small box opens at the top right of the chat, and every match is marked in yellow, the one you're on brighter, with where it is ("3 of 7"). It finds in the whole chat, however far back, and starts on the newest match. Enter goes back to the one before, Shift+Enter on to the next, and so do the arrows in the box. Esc or × closes it and the marks go.
 
-To search every chat at once, press Ctrl+Shift+F (⌘⇧F) for the search in the sidebar.
+To search every chat at once, press Ctrl+Shift+F (⌘⇧F) for the search in the sidebar. Choose a result to jump to that message in its chat, group or thread.
 
 ## Pinned messages
 
@@ -118,9 +118,9 @@ A view can have sounds and videos with players of their own: a video with a bar 
 
 ## Live views
 
-Ask an agent to keep a view up to date ("keep an eye on the build until 22:00") and it shows a live view: a script, or the agent itself, updates it every few minutes for as long as you asked, two hours unless you say, without the agent staying awake. A line under it says so: a short thread in the agent's colour, then **Live**, when it last updated and until when, with **Renew**, **Pause** and **Stop** on the right. Right-click the view for the same, with **Update now**; on the iPhone, tap ⋯ at the line's end or long-press the view.
+Ask an agent to keep a view up to date ("keep an eye on the build until 22:00") and it shows a live view. A script or the agent updates it every few minutes for as long as you asked, two hours unless you say. Under the view, **Live** shows when it last updated and until when, with **Renew**, **Pause** and **Stop**. Right-click the view for the same, with **Update now**; on the iPhone, tap ⋯ at the line's end or long-press the view.
 
-- While it updates, its thread waves and the line says "updating…".
+- While it updates, the line says "updating…".
 - An update that fails keeps what the view showed last, and the line says when it couldn't update and how old what it shows is. Point at it to see why. Three failures in a row pause it, and its agent is told, to fix it.
 - **Renew** gives it as long again, from now. **Stop** ends it, and the view stays as it last was; you can still renew it for a week.
 
@@ -154,11 +154,13 @@ Desktop chats show messages in full, even when you reopen a chat. On the iPhone,
 
 A message with a table or a block of code takes the chat's width, yours as well as an agent's, and a table's words wrap only between them. A table too wide for the chat scrolls sideways.
 
+Under a table in an agent's reply, a quiet line says how many rows it has, with **Copy**, which copies it as CSV for a spreadsheet. Its arrow has **Copy as CSV**, **Copy as Markdown** and **Copy as text**.
+
 ## Drafts beside the chat
 
-On a wide window an open draft appears beside the chat. Pick its subject in the conversation or use the arrows to switch drafts. **Focus** gives the draft the whole window. **Split** or Esc brings the chat back. Close the panel to edit inline. Each chat remembers that choice. Sending, rejecting and undoing work the same in either place.
+In an email draft, click the arrow beside the recipient to check who it's from and which thread it replies to. If you have a choice of accounts, **From** stays visible. Click **⋯** to read the original message, or **Edit** to change the draft.
 
-Under a table in an agent's reply, a quiet line says how many rows it has, with **Copy**, which copies it as CSV for a spreadsheet. Its arrow has **Copy as CSV**, **Copy as Markdown** and **Copy as text**.
+Drafts stay in the conversation unless you choose **Split** in a wide window. **Focus** gives the draft the whole window. **Split** or Esc brings the chat back. Close the panel to keep drafts inline. Loom remembers the choice for this chat on this device, even after a restart. A different draft never opens in its place. Sending, rejecting and undoing work the same in either place.
 
 ## Files in the message box
 
@@ -229,7 +231,7 @@ The first script waits a moment, while the instance downloads Deno, which runs t
 
 The tools that reach your app and devices are given to the agent directly as well: adding a server, the command that installs one, your devices, cards in replies, and searching your chats. An agent setting loom up for you doesn't have to look them up first.
 
-Code Mode is on for every agent. To give an agent each tool plainly instead, turn off **Code Mode** on its edit page, under **Knows**. The change starts with the agent's next message, in a fresh session, so its tools never change in the middle of one.
+Code Mode is on for every agent. To give an agent each tool plainly instead, turn off **Code Mode** under **Edit agent** > **Permissions**. The change starts with the agent's next message, in a fresh session, so its tools never change in the middle of one.
 
 ## A message while it answers
 
@@ -267,7 +269,7 @@ The chat stays on the backup from then on, since usage limits last hours and onl
 
 ## Moving a chat to another program
 
-**Runs on**, under **This chat** on the agent's edit page, lists the programs on the instance, with the one the chat runs on picked. Pick another, and the next reply says the chat moved, in one line.
+**Runs on**, under **Brain** > **This chat** on the agent's edit page, lists the programs on the instance, with the one the chat runs on picked. Pick another, and the next reply says the chat moved, in one line.
 
 The new program starts with loom's own summary of the chat: what you asked, oldest first, then the newest of the chat word for word. It's made from the chat itself, not by a model, so it costs nothing and works even when the old program can't answer. The agent can search the chat for anything older.
 

@@ -2382,6 +2382,33 @@ fn id_named(view: Json, t: str, name: str) -> String {
 }
 
 @test
+fn form_layouts_keep_field_order_validation_and_folded_notes() {
+    for layout in ["grouped", "rows"] {
+        let src = #"
+<view><FormCard title="Visit" layout="LAYOUT" fields={[
+  {"label":"Day","kind":"date","required":true},
+  {"label":"Time","kind":"select","options":["10","11"]},
+  {"label":"Name","name":"guest","required":true},
+  {"label":"Bike","kind":"toggle"}
+]}>
+  <FormGroup title="Contact" fields={[{"label":"Email","kind":"email"}]} />
+  <FormNote slot="footer" name="Extra" />
+</FormCard></view>
+"#
+        let m = made(Obj.new().s("source", String(src).replace("LAYOUT", layout)).done(), String("v"), 0, Json.Null)
+        assert(m.problems.len() == 0, "{m.problems}")
+        let (form, values) = answered_by_words(m.view.copy(), String("Day: 2026-12-12\nTime: 11\nguest: Ingrid\nBike: no\nEmail: ingrid@example.com\nExtra: Birthday"))!
+        assert(bool_at(values.copy(), "Bike") == some(false) and str_at(values.copy(), "Extra") == some(String("Birthday")))
+        let tree = at(m.view.copy(), "tree")
+        let empty = form_errors(tree.copy(), form.copy(), Obj.new().done())
+        assert(empty.get(id_named(m.view.copy(), "input", "guest")) != none and empty.get(id_named(m.view.copy(), "input", "Day")) != none, "{empty}")
+        assert(form_errors(tree, form.copy(), values.copy()) == Obj.new().done())
+        let sent = answered(m.view, form, values, 1000, String("14:02"))
+        assert(ids_where(at(sent.copy(), "tree"), submits).len() == 0 and "{at(sent, "tree")}".contains("Birthday"))
+    }
+}
+
+@test
 fn a_form_is_checked_before_its_sent() {
     let src = String(#"<view><form action="agent"><input type="email" name="email" required /><input type="number" name="guests" min="1" max="8" /><radio name="room" required error="Pick a room"><option>Single</option><option>Double</option></radio><select name="diet" multiple><option>Vegetarian</option><option>Nut allergy</option></select><button type="submit">Book</button></form></view>"#)
     let m = made(Obj.new().s("source", src).done(), String("v"), 0, Json.Null)

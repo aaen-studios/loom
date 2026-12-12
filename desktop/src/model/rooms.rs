@@ -576,12 +576,6 @@ impl Model {
         let open = self.open_room.as_deref()?;
         self.room_usage.as_ref().filter(|u| u.room == open)
     }
-
-    /// Changes what an agent is for, the line the router reads.
-    pub fn save_for(&mut self, agent: &str, line: &str) -> Value {
-        let id = self.id("app.agent_for");
-        json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "for": line.trim()}})
-    }
 }
 
 #[cfg(test)]

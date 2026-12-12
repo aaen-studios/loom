@@ -1,7 +1,7 @@
 // The app's keyboard shortcuts in the live copy (docs/chat.md, "Keyboard shortcuts"; the app's
 // desktop/src/switcher_ui.rs, model/switcher.rs and model/shortcuts.rs): Ctrl+K opens the quick
 // switcher, a wide palette over a scrim that finds the agents, the chats, the apps, the settings
-// pages and each skill, routine and secret, the actions and the messages, and Ctrl+/ the list of every
+// pages, actions and messages in the demo, and Ctrl+/ the list of every
 // shortcut. ⌘ on a Mac.
 
 const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -153,29 +153,16 @@ const PAGES: [string, string, string, string][] = [
 	['Main settings', 'You', 'sliders', 'interface size scale zoom chat text display theme start login tray updates whats new release notes about star'],
 	['Devices', 'You', 'monitor', 'add your phone pair iphone qr code'],
 	['About you', 'You', 'user', 'profile name instructions notes import'],
-	['Appearance', 'You', 'palette', 'theme dark light text size font emoji'],
+	['Appearance', 'You', 'palette', 'theme app icon system dark light interface text size font emoji'],
 	['Chat', 'You', 'chat', 'tool calls thoughts context send enter suggest next message bubbles width'],
 	['Notifications and sounds', 'You', 'bell', 'notifications sounds views can play sound quiet hours'],
 	['Voice', 'You', 'mic', 'dictation dictate microphone speech read aloud'],
-	['Defaults', 'Agents', 'sliders', 'every agent brain backup effort permission rules'],
+	['Agents', 'Agents', 'users', 'profiles names roles instructions'],
 	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],
 	['Skills', 'Agents', 'book', 'how to proposals suggestions'],
 	['Spools', 'Agents', 'plus', 'integrations catalog mcp servers tools connectors shop components weft packages publish install'],
-	['Chat apps', 'Agents', 'chats', 'discord telegram botfather bot token server group groups channels direct messages invite link account people asks tokens a day commands'],
-	['Secrets', 'Agents', 'key', 'keys passwords sites sealed'],
 	['Routines', 'Work', 'clock', 'schedule every day cron webhook history'],
-	['Tasks', 'Work', 'list', 'jobs long work'],
-];
-
-// The person's skills, routines and secrets, each found on its own (model/switcher.rs, items): its
-// name, its page, the page's icon, what the page's list says of it, and what else it's found by.
-const ITEMS: [string, string, string, string, string][] = [
-	['spanish-drill', 'Skills', 'book', '20 words a day, the hard ones again', ''],
-	['release-app', 'Skills', 'book', 'Builds the flashcards app and ships it', ''],
-	['Morning brief', 'Routines', 'clock', 'Juniper · Ran 08:00 ✓', 'every day at 08:00 weather calendar'],
-	['Weekly run plan', 'Routines', 'clock', 'Juniper · Ran yesterday 18:00 ✓', 'every sunday at 18:00 running'],
-	['Strava', 'Secrets', 'key', 'juniper.runs · strava.com', 'password'],
-	['OpenAI', 'Secrets', 'key', 'Key or token · used 2 h ago', 'api key token'],
+	['This server', 'Devices', 'monitor', 'this computer'],
 ];
 
 // The person's apps (docs/weft-spec.md, "Apps"; model/switcher.rs, app_rows): each one's name, its
@@ -185,9 +172,6 @@ const APPS: [string, string, string, string][] = [['5k tracker', 'footprints', '
 // The actions, as model/switcher.rs lists them: their name, icon, shortcut's name and other words.
 const ACTS: [string, string, string, string][] = [
 	['New agent', 'plus', 'New agent', 'make create add'],
-	['New group chat', 'users', '', 'room make create add members'],
-	['Write a message', 'pencil', 'Write a message', 'composer type focus'],
-	['Stop the reply', 'stop', 'Stop the reply', 'cancel halt interrupt'],
 	['Settings', 'gear', 'Settings', 'preferences options prefs config'],
 	['Keyboard shortcuts', 'keyboard', 'Keyboard shortcuts', 'keys hotkeys list'],
 	['Search every chat', 'search', 'Search every chat', 'find messages'],
@@ -220,7 +204,7 @@ const bolded = (cls: string, text: string, marks: Marks = []) => {
 	return e;
 };
 
-/** A row: its group and kind, words, and what's drawn at its start (an agent's thread colour, a group chat's weave, or an icon). */
+/** A row with an agent face, a group chat's weave, or an icon. */
 type Row = {
 	group: string;
 	kind: 'agent' | 'chat' | 'app' | 'page' | 'act' | 'message' | 'all';
@@ -231,19 +215,29 @@ type Row = {
 	when?: string;
 	keys?: string;
 	color?: string;
-	weave?: Element;
+	glyph?: Element;
 	icon?: string;
 	go: () => void;
 	el?: HTMLElement;
 };
 
 /** What the demo knows of its messages: their words, who said them, and opening one's chat at it. */
-type Chats = { words: (row: HTMLElement) => string; who: (row: HTMLElement) => string; open: (row: HTMLElement) => void };
+type Chats = {
+	words: (row: HTMLElement) => string;
+	who: (row: HTMLElement) => string;
+	open: (row: HTMLElement) => void;
+	current: (row: HTMLElement) => boolean;
+	panel: (page: string, agent?: string) => void;
+	savedApp: () => void;
+	pause: () => void;
+};
 
 export function keysIn(app: HTMLElement, chat: Chats) {
 	const mac = document.documentElement.dataset.os === 'mac';
 	const sw = app.querySelector<HTMLElement>('[data-switcher]')!;
 	const swIn = sw.querySelector<HTMLInputElement>('input')!;
+	const placeholder = swIn.placeholder;
+	let scope: 'all' | 'current' | undefined;
 	const swList = sw.querySelector<HTMLElement>('[data-switch-list]')!;
 	const hints = [...sw.querySelectorAll<HTMLElement>('.sw-hint')];
 	const ks = app.querySelector<HTMLElement>('[data-shortcuts]')!;
@@ -254,17 +248,22 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	// What was opened from it lately, the last first, by title.
 	const recent: string[] = [];
 
-	const colorOf = (name: string) =>
-		app.querySelector<SVGElement>(`.side [data-agent="${name}"] svg[data-thread]`)?.dataset.color;
+	const face = (id: string) =>
+		app.querySelector<SVGElement>(`.side [data-agent="${CSS.escape(id)}"] svg[data-loop]`) ?? undefined;
+	const roster = () => [...app.querySelectorAll<HTMLElement>('.side [data-agent]')];
 	// The agents as the sidebar shows them, with what each is for.
 	const agents = (): Row[] =>
-		[...app.querySelectorAll<HTMLElement>('.side .tile[data-agent], .side .agent[data-agent]')].map((a) => ({
+		roster().map((a) => ({
 			group: 'Agents',
 			kind: 'agent',
-			title: a.dataset.agent!,
+			title: a.dataset.displayName ?? a.dataset.agent!,
 			line: a.dataset.for ?? '',
-			color: colorOf(a.dataset.agent!),
-			go: () => a.click(),
+			glyph: face(a.dataset.agent!),
+			go: () => {
+				const agent = a.dataset.agent!;
+				if (agent === 'Moss' || agent === 'Juniper') a.click();
+				else chat.panel('agent', agent);
+			},
 		}));
 	const chats = (): Row[] =>
 		[...app.querySelectorAll<HTMLElement>('.side [data-room]')].map((r) => ({
@@ -273,10 +272,9 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			title: r.dataset.room!,
 			line: 'Group chat',
 			when: 'just now',
-			weave: r.querySelector('.weave') ?? undefined,
+			glyph: r.querySelector('.weave') ?? undefined,
 			go: () => r.click(),
 		}));
-	// The panel beside the chat isn't in the demo: apps are found, and open nothing here.
 	const apps = (): Row[] =>
 		APPS.map(([title, icon, agent, words]) => ({
 			group: 'Apps',
@@ -284,17 +282,29 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			title,
 			line: agent,
 			words,
-			color: colorOf(agent),
+			color: face(agent)?.dataset.color,
 			icon,
-			go: () => {},
+			go: chat.savedApp,
 		}));
 	const panes: Record<string, string> = {
-		'Main settings': 'main', 'About you': 'about', Appearance: 'main', Chat: 'chat',
+		'Main settings': 'main', 'About you': 'about', Appearance: 'appearance', Chat: 'chat',
 		'Notifications and sounds': 'alerts', Devices: 'phone', Voice: 'voice',
-		Brains: 'brain', Spools: 'spools', Routines: 'routines',
+		Agents: 'agents', Brains: 'brain', Spools: 'spools', Routines: 'routines', Skills: 'skills', 'This server': 'server',
 	};
-	const settings = (page = 'settings') => app.querySelector<HTMLButtonElement>(`[data-panel="${page}"]`)?.click();
+	const settings = (page = 'settings') => chat.panel(page);
 	const pages = (): Row[] => [
+		...roster().flatMap((row) => {
+			const id = row.dataset.agent!;
+			const name = row.dataset.displayName ?? id;
+			return [
+				['agent', `Edit ${name}`, 'Settings', 'profile role instructions brain model permissions connections'],
+				['memory', `What ${name} remembers`, 'Memory', 'memories notes'],
+				['activity', `What ${name} did`, 'Activity', 'history tools'],
+			].map(([page, title, line, words]): Row => ({
+				group: 'Settings', kind: 'page', title, line, words, glyph: face(id),
+				go: () => chat.panel(page, id),
+			}));
+		}),
 		...PAGES.map(([title, head, icon, words]): Row => ({
 			group: 'Settings',
 			kind: 'page',
@@ -303,15 +313,6 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			words: `settings ${head.toLowerCase()} ${words}`,
 			icon,
 			go: () => settings(panes[title] ?? 'all'),
-		})),
-		...ITEMS.map(([title, page, icon, line, words]): Row => ({
-			group: 'Settings',
-			kind: 'page',
-			title,
-			line: `${page} · ${line}`,
-			words: `${line} ${words}`,
-			icon,
-			go: () => {},
 		})),
 	];
 	const keysOf = (what: string) => shortcuts(mac).find(([w]) => w === what)?.[1] ?? '';
@@ -326,9 +327,20 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			keys: shortcut ? keysOf(shortcut) : '',
 			go: () => {
 				if (title === 'Keyboard shortcuts') show(ks, true);
+				else if (title === 'New agent') app.querySelector<HTMLButtonElement>('[data-new-agent]')!.click();
 				else if (title === 'Settings') settings();
-				else if (title === 'Dark theme') document.documentElement.dataset.theme = 'dark';
-				else if (title === 'Light theme') document.documentElement.dataset.theme = 'light';
+				else if (title === 'Search every chat') search('all');
+				else if (title === 'Find in the chat') search('current');
+				else if (title === 'Pinned messages') app.querySelector<HTMLButtonElement>('[data-pins]')?.click();
+				else if (title === 'Show or hide the sidebar') {
+					const button = app.querySelector<HTMLButtonElement>('[data-bar]')!;
+					if (button.getClientRects().length) button.click();
+					else app.querySelector<HTMLButtonElement>('[data-head-bar]')?.click();
+				}
+				else if (title === 'Dark theme' || title === 'Light theme' || title === 'Theme as the system has it') {
+					const mode = title === 'Dark theme' ? 'dark' : title === 'Light theme' ? 'light' : 'system';
+					document.querySelector<HTMLButtonElement>(`[data-theme-pick="${mode}"]`)?.click();
+				}
 				// The app shows the notes in a popup; here, the changelog has them.
 				else if (title === "What's new") window.location.href = '/changelog/';
 			},
@@ -339,7 +351,8 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		const words = q.toLowerCase().split(/\s+/).filter(Boolean);
 		if (q.trim().length < 2) return [];
 		const out: Row[] = [];
-		for (const m of app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]:not(.unsent)')) {
+		for (const m of app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]:not(.unsent, .deleted)')) {
+			if (scope === 'current' && !chat.current(m)) continue;
 			const text = chat.words(m);
 			const low = text.toLowerCase();
 			if (!text || !words.every((w) => low.includes(w))) continue;
@@ -353,10 +366,10 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				marks: i >= 0 ? [[i, i + words[0].length]] : [],
 				line: chat.who(m),
 				when: m.dataset.when,
-				color: colorOf(chat.who(m)),
+				glyph: face(m.dataset.by ?? (m.closest('.mine') ? 'Juniper' : m.closest('.moss') ? 'Moss' : '')),
+				icon: 'users',
 				go: () => chat.open(m),
 			});
-			if (out.length === 5) break;
 		}
 		return out;
 	};
@@ -383,7 +396,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	};
 	const draw = () => {
 		const raw = swIn.value.trim();
-		const only = raw.startsWith('>') ? 'act' : raw.startsWith('@') ? 'agent' : '';
+		const only = scope ? '' : raw.startsWith('>') ? 'act' : raw.startsWith('@') ? 'agent' : '';
 		const q = only ? raw.slice(1).trim() : raw;
 		// Each group with its best match, by which the groups typed for are in order.
 		const sections: [string, Row[], number, number][] = [];
@@ -407,7 +420,9 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				.sort((a, b) => a![0] - b![0] || a![1] - b![1] || a![2] - b![2])
 				.map((x) => x![3]);
 		const best = (list: Row[], by: (r: Row) => [number, Marks, string?] | null) => (list.length ? (by(list[0])?.[0] ?? 0) : 0);
-		if (!q && !only) {
+		if (scope) {
+			push('Messages', messages(q), 30);
+		} else if (!q && !only) {
 			const all = [...agents(), ...chats(), ...apps(), ...pages(), ...acts()];
 			const first = recent.map((t) => all.find((r) => r.title === t)).filter((r): r is Row => !!r);
 			const fill = [...first, ...agents().slice(0, 5), ...chats()].filter((r, i, a) => a.findIndex((x) => x.title === r.title) === i);
@@ -443,8 +458,8 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			sections.sort((a, b) => a[3] - b[3]);
 		}
 		const found = sections.flatMap(([, list]) => list);
-		if (q && !only) found.push({ group: '', kind: 'all', title: `Search every chat for “${q}”`, line: '', keys: keysOf('Search every chat'), go: () => {} });
-		for (const h of hints) h.hidden = !!raw;
+		if (q && !only && !scope) found.push({ group: '', kind: 'all', title: `Search every chat for “${q}”`, line: '', keys: keysOf('Search every chat'), go: () => search('all', q) });
+		for (const h of hints) h.hidden = !!raw || !!scope;
 		swList.replaceChildren();
 		const counted = new Map(sections.map(([g, list, n]) => [g, list.length < n ? `${list.length} of ${n}` : `${n}`]));
 		let group = '';
@@ -457,16 +472,13 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			const row = el('button', `sw-row${r.kind === 'all' ? ' sw-all' : ''}`);
 			row.setAttribute('type', 'button');
 			const mark = el('span', 'sw-mark');
-			if (r.weave) mark.append(r.weave.cloneNode(true));
+			if (r.glyph) mark.append(r.glyph.cloneNode(true));
 			else if (r.kind === 'app') {
 				// Its icon on a tile of its agent's colour (apps_ui.rs, app_tile).
 				const tile = el('span', 'sw-app');
 				tile.style.setProperty('--c', `var(--thread-${r.color})`);
 				tile.append(icon(r.icon ?? 'gear'));
 				mark.append(tile);
-			} else if (r.color) {
-				mark.append(el('span', 'sw-thread'));
-				mark.style.setProperty('--c', `var(--thread-${r.color})`);
 			} else mark.append(icon(r.kind === 'all' ? 'search' : (r.icon ?? 'gear')));
 			row.append(mark);
 			if (r.kind === 'message') {
@@ -525,12 +537,16 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 		show(sw, false);
 		r.go();
 	};
-	const show = (pop: HTMLElement, open: boolean) => {
+	const search = (where: 'current' | 'all', query = '') => show(sw, true, where, query);
+	const show = (pop: HTMLElement, open: boolean, where?: 'current' | 'all', query = '') => {
 		pop.hidden = !open;
 		if (!open) return;
+		chat.pause();
 		const input = pop === sw ? swIn : ksIn;
-		input.value = '';
+		input.value = query;
 		if (pop === sw) {
+			scope = where;
+			input.placeholder = where === 'current' ? 'Find in the chat' : where === 'all' ? 'Search every chat' : placeholder;
 			show(ks, false);
 			draw();
 		} else {
@@ -548,6 +564,11 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	}
 	document.addEventListener('keydown', (e) => {
 		const key = e.key.toLowerCase();
+		if (key === 'f' && (e.ctrlKey || e.metaKey) && !e.altKey && app.matches(':focus-within')) {
+			e.preventDefault();
+			search(e.shiftKey ? 'all' : 'current', sw.hidden ? '' : swIn.value);
+			return;
+		}
 		const held = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
 		if (held && ['k', '/', ','].includes(key) && app.matches(':hover, :focus-within')) {
 			e.preventDefault();

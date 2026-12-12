@@ -3658,7 +3658,7 @@ pub fn unmark_stacked(text: &str, stacked: &[FileRef]) -> String {
 }
 
 /// A message search found.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub agent: String,
     /// Where it is: its conversation and the message.
@@ -6222,6 +6222,7 @@ pub fn tool_title(call: Option<&String>, tools: &Tools) -> String {
 /// an instance before it did.
 pub fn tool_doing(call: Option<&String>, tools: &Tools) -> String {
     match call.and_then(|c| tools.get(c)) {
+        Some(t) if t.awaiting_approval => "Waiting for approval".to_string(),
         Some(t) if !t.doing.is_empty() => t.doing.clone(),
         _ => tool_title(call, tools),
     }
@@ -6231,6 +6232,10 @@ pub fn tool_doing(call: Option<&String>, tools: &Tools) -> String {
 /// instance before it did.
 pub fn tool_did(call: Option<&String>, tools: &Tools) -> String {
     match call.and_then(|c| tools.get(c)) {
+        // The instance writes `did` before the call runs. Only use it for a success.
+        Some(t) if matches!(t.status.as_deref(), Some("denied" | "failed" | "cancelled")) => {
+            t.title.clone()
+        }
         Some(t) if !t.did.is_empty() => t.did.clone(),
         _ => tool_title(call, tools),
     }
@@ -6332,6 +6337,9 @@ pub fn parts(m: &Message, tools: &Tools, shows: Shows) -> Vec<Part> {
                     .and_then(|(_, b)| b.call.as_ref());
                 // What it did, in plain words, or its title from an instance before them.
                 let words = match call.and_then(|c| tools.get(c)) {
+                    Some(t) if t.status.as_deref() == Some("denied") => "Denied".into(),
+                    Some(t) if t.status.as_deref() == Some("failed") => "Failed".into(),
+                    Some(t) if t.status.as_deref() == Some("cancelled") => "Stopped".into(),
                     Some(t) if !t.did.is_empty() => t.did.clone(),
                     _ => format!("Used {}", tool_title(call, tools)),
                 };
@@ -6974,6 +6982,7 @@ pub struct Tool {
     pub run: String,
     pub title: String,
     pub status: Option<String>,
+    pub awaiting_approval: bool,
     /// Its block in the reply, as tool.started says: where a reply still being written
     /// draws it among its words.
     pub block: Option<usize>,
@@ -7027,7 +7036,7 @@ impl Asked {
 
 /// The tool calls, in order, and found by call: a reply's tool blocks look theirs up
 /// each frame, and a heavy user has thousands.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Tools {
     list: Vec<Tool>,
     by_call: HashMap<String, usize>,
@@ -7060,6 +7069,8 @@ impl std::ops::Deref for Tools {
 pub struct Approval {
     pub call: String,
     pub run: String,
+    /// Resolved when shown: in a group this can differ from the selected agent.
+    pub requester: Option<String>,
     /// The kind of tool it is, as `tool.started` says: `execute`, `delete`, `other`…
     pub kind: String,
     pub title: String,
@@ -7870,7 +7881,7 @@ pub struct Model {
     pub login_error: Option<String>,
     pub logging_in: bool,
     pub agents: Rc<Vec<Agent>>,
-    legacy_looks: crate::loops::LegacyLooks,
+    pub legacy_looks: crate::loops::LegacyLooks,
     /// How the sidebar groups them, as the core says.
     pub sidebar: Rc<Vec<Section>>,
     /// An agent to put in the folder the app asked the instance to make, once it's made.
@@ -8066,8 +8077,10 @@ pub struct Model {
     pub editing: Option<String>,
     pub revisions: Vec<Revision>,
     revisions_stale: bool,
+    revisions_request: String,
     /// What the agent the edit page shows has, counted.
     pub summary: Option<Summary>,
+    summary_request: String,
     /// The activity page's entries, newest first.
     pub activity: Vec<Activity>,
     /// The person's skills, by name, for the skills page.
@@ -9569,6 +9582,7 @@ impl Model {
                     self.apps.lost();
                     // What was sent on the connection that went is never answered.
                     self.room_create_lost(None);
+                    self.legacy_looks.disconnected();
                 }
                 if state == "signed_out" {
                     self.logging_in = false;
@@ -10599,6 +10613,16 @@ impl Model {
 
     fn result(&mut self, f: &Value) {
         let id = s(f, "id");
+        if id.starts_with("app.shape_") || id.starts_with("app.drawing_") {
+            self.legacy_looks.answered(
+                &id,
+                Rc::make_mut(&mut self.agents).as_mut_slice(),
+                f.get("error").map(|e| s(e, "message")),
+                f["local_shape"] == true,
+            );
+            self.dirty.insert(List::Agents);
+            return;
+        }
         if self.whatsnew_result(&id, f) {
             return;
         }
@@ -11682,6 +11706,9 @@ impl Model {
                 self.exported = Some(csv.to_string());
             }
         } else if id.starts_with("app.summary") {
+            if id != self.summary_request {
+                return;
+            }
             self.summary = f.get("value").map(|v| {
                 let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
                 Summary {
@@ -11733,12 +11760,13 @@ impl Model {
                 self.notices.push(s(e, "message"));
             }
             if let Some(agent) = self.editing.clone() {
-                let id = self.id("app.summary");
-                self.to_send.push(
-                    json!({"t": "cmd", "id": id, "name": "agent.summary", "args": {"agent": agent}}),
-                );
+                let cmd = self.summary_cmd(&agent);
+                self.to_send.push(cmd);
             }
         } else if id.starts_with("app.revisions") {
+            if id != self.revisions_request {
+                return;
+            }
             self.revisions = f
                 .pointer("/value/revisions")
                 .and_then(Value::as_array)
@@ -12100,9 +12128,14 @@ impl Model {
                 self.sync_step_times(false);
             }
             List::Tools => {
+                let waiting: HashSet<&str> =
+                    self.approvals.iter().map(|a| a.call.as_str()).collect();
                 let list: Vec<Tool> = items
                     .iter()
                     .map(|t| Tool {
+                        awaiting_approval: t["call"]
+                            .as_str()
+                            .is_some_and(|id| waiting.contains(id)),
                         call: s(t, "call"),
                         run: s(t, "run"),
                         title: s(t, "title"),
@@ -12125,11 +12158,13 @@ impl Model {
                 self.sync_step_times(true);
             }
             List::Approvals => {
+                let previous = std::mem::take(&mut self.approvals);
                 self.approvals = items
                     .iter()
                     .map(|a| Approval {
                         call: s(a, "call"),
                         run: s(a, "run"),
+                        requester: None,
                         kind: s(a, "tool"),
                         title: s(a, "title"),
                         shown: Shown::of(a),
@@ -12156,6 +12191,16 @@ impl Model {
                     .collect();
                 // An answer given here is for a question that's still open.
                 let open: HashSet<&str> = self.approvals.iter().map(|a| a.call.as_str()).collect();
+                // Tool and approval snapshots arrive separately, in either order.
+                // Touch only the affected rows, not every tool in the history.
+                for a in previous.iter().chain(&self.approvals) {
+                    if let Some(&i) = self.tools.by_call.get(&a.call) {
+                        let waiting = open.contains(a.call.as_str());
+                        if self.tools.list[i].awaiting_approval != waiting {
+                            Rc::make_mut(&mut self.tools).list[i].awaiting_approval = waiting;
+                        }
+                    }
+                }
                 self.answering
                     .retain(|call, _| open.contains(call.as_str()));
             }
@@ -12590,6 +12635,12 @@ impl Model {
                     .any(|r| r.id == a.run && Some(&r.conversation) == conversation.as_ref())
             })
             .map(|a| Approval {
+                requester: self
+                    .runs
+                    .iter()
+                    .find(|r| r.id == a.run)
+                    .and_then(|r| self.agent(&r.agent))
+                    .map(|agent| agent.name.clone()),
                 answered: self.answering.get(&a.call).copied(),
                 ..a.clone()
             })
@@ -13444,8 +13495,26 @@ impl Model {
         }
     }
 
-    /// What `messages.search` found, as hits: each with its agent, a person's message
-    /// being its conversation's agent's, and only those of agents the person has.
+    pub fn hit_author(&self, h: &Hit) -> String {
+        let agent = self
+            .agent(&h.agent)
+            .map(|a| a.name.as_str())
+            .unwrap_or_default();
+        if let Some(room) = self.room(&h.conversation) {
+            return if h.person {
+                format!("You, to {}", room.name)
+            } else {
+                format!("{agent} in {}", room.name)
+            };
+        }
+        if h.person {
+            format!("You, to {agent}")
+        } else {
+            agent.to_owned()
+        }
+    }
+
+    /// A person's message in a group belongs to the room, not to one of its agents.
     fn hits_of(&self, results: &[Value]) -> Vec<Hit> {
         results
             .iter()
@@ -13454,15 +13523,18 @@ impl Model {
                 let conversation = s(m, "conversation");
                 let person = s(m, "role") == "person";
                 let agent = if person {
-                    self.conversations
+                    let id = &self
+                        .conversations
                         .iter()
                         .find(|c| c.id == conversation)?
-                        .agent
-                        .clone()
+                        .agent;
+                    if self.room(&conversation).is_none() {
+                        self.agent(id)?;
+                    }
+                    id.clone()
                 } else {
-                    s(m, "agent")
+                    self.agent(&s(m, "agent"))?.id.clone()
                 };
-                self.agent(&agent)?;
                 let (snippet, marks) = unmark(&s(r, "snippet"));
                 Some(Hit {
                     agent,
@@ -13659,7 +13731,7 @@ impl Model {
     }
 
     pub fn start_fresh(&mut self) -> Option<Value> {
-        let agent = self.selected.clone()?;
+        let agent = self.editing.clone()?;
         let id = self.id("app.fresh");
         Some(json!({"t": "cmd", "id": id, "name": "conversation.create", "args": {"agent": agent}}))
     }
@@ -13763,14 +13835,8 @@ impl Model {
     /// Choose a Loop, strand, saved drawing or the automatic face.
     pub fn set_shape(&mut self, shape: &str) -> Option<Value> {
         let agent = self.editing.clone()?;
-        self.legacy_looks.picked(&agent);
-        if let Some(a) = Rc::make_mut(&mut self.agents)
-            .iter_mut()
-            .find(|a| a.id == agent)
-        {
-            a.shape = shape.to_string();
-        }
         let id = self.id("app.shape");
+        self.legacy_looks.picking(&agent, &id, shape);
         Some(
             json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "shape": shape}}),
         )
@@ -13783,26 +13849,23 @@ impl Model {
         if stroke.len() < 8 {
             return None;
         }
-        self.legacy_looks.picked(&agent);
         let points: Vec<Value> = stroke.iter().map(|(x, y)| json!([x, y])).collect();
         let id = self.id("app.drawing");
+        self.legacy_looks.picking(&agent, &id, "drawn");
         Some(
             json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "drawing": points}}),
         )
     }
 
     /// Opens the agent's settings: its revisions, and what it has, counted.
-    pub fn edit_agent(&mut self) -> Vec<Value> {
-        let Some(agent) = self.selected.clone() else {
-            return Vec::new();
-        };
+    pub fn edit_agent(&mut self, agent: String) -> Vec<Value> {
         self.editing = Some(agent.clone());
         self.revisions.clear();
+        self.revisions_stale = false;
         self.summary = None;
-        let id = self.id("app.summary");
         vec![
             self.revisions_cmd(),
-            json!({"t": "cmd", "id": id, "name": "agent.summary", "args": {"agent": agent}}),
+            self.summary_cmd(&agent),
             // Whether it can be isolated here, and whether it's the owner's.
             self.programs(),
             // What its routines cost, as their page has it.
@@ -13842,18 +13905,38 @@ impl Model {
         (words, wasted)
     }
 
-    fn revisions_cmd(&mut self) -> Value {
-        let id = self.id("app.revisions");
-        json!({"t": "cmd", "id": id, "name": "agent.revisions", "args": {"agent": self.editing}})
+    fn summary_cmd(&mut self, agent: &str) -> Value {
+        self.summary_request = self.id("app.summary");
+        json!({"t":"cmd","id":self.summary_request,"name":"agent.summary","args":{"agent":agent}})
     }
 
-    /// Saves the edit page's name and instructions, as a new revision.
-    pub fn save_agent(&mut self, name: &str, instructions: &str) -> Option<Value> {
+    fn revisions_cmd(&mut self) -> Value {
+        self.revisions_request = self.id("app.revisions");
+        json!({"t": "cmd", "id": self.revisions_request, "name": "agent.revisions", "args": {"agent": self.editing}})
+    }
+
+    /// A role alone is not a revision. Never send untouched instructions
+    /// back over a newer version from the agent or another device.
+    pub fn save_agent(&mut self) -> Option<Value> {
         let agent = self.editing.clone()?;
+        let draft = self.drafts.profile(&agent)?.clone();
+        let mut args = json!({"agent": agent});
+        if let Some(name) = &draft.name {
+            args["name"] = name.trim().into();
+        }
+        if let Some(role) = &draft.role {
+            args["for"] = role.trim().into();
+        }
+        if let Some(instructions) = &draft.instructions {
+            args["instructions"] = instructions.clone().into();
+        }
         let id = self.id("app.save");
-        Some(
-            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "name": name.trim(), "instructions": instructions}}),
-        )
+        self.drafts.saving(
+            id.clone(),
+            (drafts::Page::Agents, Some(agent)),
+            drafts::Form::Profile(draft),
+        );
+        Some(json!({"t":"cmd","id":id,"name":"agent.update","args":args}))
     }
 
     /// Goes back to `revision`, as a new revision.
@@ -15328,18 +15411,35 @@ impl Model {
 
     /// The program the open chat runs on: the one it was moved to, or its agent's own.
     pub fn chat_program(&self) -> Option<String> {
-        let agent = self.agent(self.selected.as_ref()?)?;
-        let moved = self
-            .conversation()
+        self.program_for(self.selected.as_deref()?, self.conversation())
+    }
+
+    fn program_for(&self, agent: &str, conversation: Option<String>) -> Option<String> {
+        let agent = self.agent(agent)?;
+        let moved = conversation
             .and_then(|id| self.conversations.iter().find(|c| c.id == id))
             .and_then(|c| c.program.clone());
         Some(moved.unwrap_or_else(|| agent.program.clone()))
     }
 
-    /// Moves the open chat to another program, which starts with loom's summary of it.
+    /// An editor opened from the roster must not retarget the chat behind it.
+    fn editor_chat(&self) -> Option<String> {
+        let agent = self.editing.as_deref()?;
+        if self.selected == self.editing && self.open_room.is_none() {
+            self.conversation()
+        } else {
+            self.chat_of(agent)
+        }
+    }
+
+    pub fn editor_program(&self) -> Option<String> {
+        self.program_for(self.editing.as_deref()?, self.editor_chat())
+    }
+
+    /// Moves the edited agent's chat to another program.
     pub fn move_chat(&mut self, program: &str) -> Option<Value> {
-        let conversation = self.conversation()?;
-        if self.chat_program().as_deref() == Some(program) {
+        let conversation = self.editor_chat()?;
+        if self.editor_program().as_deref() == Some(program) {
             return None;
         }
         let id = self.id("app.move");
@@ -17957,6 +18057,42 @@ mod tests {
         assert_eq!(
             parts(&two, &tools(), EVERYTHING),
             vec![fold("Took 2 steps", false, vec![Part::Tools(vec![0, 1])])]
+        );
+    }
+
+    #[test]
+    fn waiting_for_permission_is_not_running_the_command() {
+        let mut m = Model::new();
+        let call = "tc_1".to_string();
+        let tools = json!({"t":"core.data","what":"tools","items":[
+            {"call":"tc_1","title":"cargo test","doing":"Running a command"}
+        ]});
+        let asks = json!({"t":"core.data","what":"approvals","items":[{"call":"tc_1"}]});
+        let cleared = json!({"t":"core.data","what":"approvals","items":[]});
+        for snapshots in [[&tools, &asks], [&asks, &tools]] {
+            for snapshot in snapshots {
+                m.take(snapshot);
+            }
+            assert_eq!(tool_doing(Some(&call), &m.tools), "Waiting for approval");
+            m.take(&cleared);
+            assert_eq!(tool_doing(Some(&call), &m.tools), "Running a command");
+        }
+    }
+
+    #[test]
+    fn a_refused_step_does_not_say_the_action_happened() {
+        let turn = turn(&["tool:tc_1"], false, "done");
+        let denied = Tools::new(vec![Tool {
+            call: "tc_1".into(),
+            title: "cargo test".into(),
+            did: "Ran a command".into(),
+            status: Some("denied".into()),
+            ..Tool::default()
+        }]);
+        assert_eq!(tool_did(Some(&"tc_1".into()), &denied), "cargo test");
+        assert_eq!(
+            parts(&turn, &denied, QUIET),
+            vec![Part::Quiet("Denied".into())]
         );
     }
 
@@ -20945,6 +21081,7 @@ mod tests {
         let f = m.set_backup("a_1", Some("opencode")).unwrap();
         assert_eq!(f["args"]["backup"], "opencode");
         // The chat runs on its agent's program until it's moved.
+        m.edit_agent("a_1".into());
         assert_eq!(m.chat_program().as_deref(), Some("claude"));
         assert!(m.move_chat("claude").is_none(), "it's there already");
         let f = m.move_chat("codex").unwrap();
@@ -22166,6 +22303,7 @@ mod tests {
         m.approvals = vec![Approval {
             call: "tc_7".into(),
             run: "run_7".into(),
+            requester: None,
             kind: "execute".into(),
             title: "Run rm".into(),
             shown: Shown::default(),
@@ -22534,10 +22672,70 @@ mod tests {
     }
 
     #[test]
+    fn roster_edits_beside_a_different_chat_never_target_that_chat() {
+        let mut m = Model::new();
+        m.take(&json!({"t":"core.data","what":"agents","items":[
+            {"id":"a","name":"June","acp_agent":"claude"},
+            {"id":"b","name":"Moss","acp_agent":"codex"}
+        ]}));
+        m.take(&json!({"t":"core.data","what":"conversations","items":[
+            {"id":"first","agent":"a"},{"id":"second","agent":"b","program":"devin"}
+        ]}));
+        m.select(Some("a".into()));
+        let old = m.edit_agent("a".into());
+        let new = m.edit_agent("b".into());
+        assert_eq!(m.conversation().as_deref(), Some("first"));
+        assert_eq!(m.editor_program().as_deref(), Some("devin"));
+        assert_eq!(
+            m.move_chat("claude").unwrap()["args"]["conversation"],
+            "second"
+        );
+        assert_eq!(m.start_fresh().unwrap()["args"]["agent"], "b");
+        for (requests, n) in [(new, 2), (old, 1)] {
+            m.result(&json!({"id":requests[0]["id"],"value":{"revisions":[{"revision":n}]}}));
+            m.result(&json!({"id":requests[1]["id"],"value":{"memories":n}}));
+        }
+        assert_eq!(m.revisions[0].revision, 2);
+        assert_eq!(m.summary.unwrap().memories, 2);
+    }
+
+    #[test]
+    fn profile_drafts_are_per_agent_and_save_only_the_fields_edited() {
+        use super::drafts::{Form, Page, ProfileDraft};
+        let mut m = Model::new();
+        let own = Form::Profile(ProfileDraft::default());
+        let key = |agent: &str| (Page::Agents, Some(agent.to_string()));
+        let role = Form::Profile(ProfileDraft {
+            role: Some("Plan the week".into()),
+            ..Default::default()
+        });
+        m.edit_agent("a".into());
+        m.drafts.open(key("a"), own.clone());
+        m.drafts.edit(role.clone());
+        m.drafts.leave();
+        m.edit_agent("b".into());
+        assert_eq!(m.drafts.open(key("b"), own.clone()), own);
+        assert!(m.save_agent().is_none());
+        m.edit_agent("a".into());
+        assert_eq!(m.drafts.open(key("a"), own.clone()), role);
+        let save = m.save_agent().unwrap();
+        assert_eq!(save["args"], json!({"agent":"a","for":"Plan the week"}));
+        m.drafts.leave();
+        m.result(&json!({"id":save["id"],"error":{"message":"busy"}}));
+        assert_eq!(m.drafts.open(key("a"), own.clone()), role);
+        let save = m.save_agent().unwrap();
+        m.result(&json!({"id":save["id"],"ok":true}));
+        assert_eq!(m.drafts.open(key("a"), own.clone()), own);
+        m.drafts.edit(role);
+        m.drafts.discard();
+        assert!(!m.drafts.has(Page::Agents, Some("a")));
+    }
+
+    #[test]
     fn knows_lists_the_secrets_an_agent_may_use_and_gives_another() {
         let mut m = Model::new();
         m.select(Some("a_1".into()));
-        let asked = m.edit_agent();
+        let asked = m.edit_agent("a_1".into());
         m.result(
             &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
             "memories": 0, "secrets": [{"name": "FIKEN_TOKEN", "kind": "key", "line": "Anywhere", "own": true}],
@@ -22593,7 +22791,7 @@ mod tests {
     fn the_settings_panel_counts_what_an_agent_has() {
         let mut m = Model::new();
         m.select(Some("a_1".into()));
-        let asked = m.edit_agent();
+        let asked = m.edit_agent("a_1".into());
         assert_eq!(asked.len(), 5);
         assert_eq!(asked[1]["name"], "agent.summary");
         assert_eq!(asked[2]["name"], "acp.list");
@@ -22623,7 +22821,7 @@ mod tests {
     fn the_tokens_bar_splits_the_month_by_model() {
         let mut m = Model::new();
         m.select(Some("a_1".into()));
-        let asked = m.edit_agent();
+        let asked = m.edit_agent("a_1".into());
         m.result(
             &json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": {
             "tokens_today": 12400, "tokens_month": 1_860_000, "models_month": [
@@ -22649,7 +22847,7 @@ mod tests {
         let old = |v: Value| {
             let mut m = Model::new();
             m.select(Some("a_1".into()));
-            let asked = m.edit_agent();
+            let asked = m.edit_agent("a_1".into());
             m.result(&json!({"t": "result", "id": asked[1]["id"], "ok": true, "value": v}));
             m.summary.unwrap().models
         };
@@ -22687,7 +22885,9 @@ mod tests {
         assert!(m.agent("b").unwrap().outline().is_none());
         assert_eq!(m.agent("b").unwrap().drawing, [(0., 0.), (1., 1.)]);
         m.editing = Some("a".into());
-        m.set_shape("star").unwrap();
+        let request = m.set_shape("star").unwrap();
+        m.take(&json!({"t":"result","id":request["id"],"ok":true}));
+        assert_eq!(m.agent("a").unwrap().shape, "star");
         let mut again = Model::for_server(dir.clone());
         again.take(&roster);
         assert!(again.agent("a").unwrap().outline().is_some());
@@ -22695,6 +22895,44 @@ mod tests {
         roster["items"][1]["drawing"] = json!([[0, 0], [1, -1]]);
         again.take(&roster);
         assert!(again.agent("b").unwrap().outline().is_some());
+        std::fs::remove_file(dir.join("loop-defaults.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn old_server_keeps_only_the_latest_loop_here_until_the_server_look_changes() {
+        let dir = std::env::temp_dir().join(format!("loom-local-face-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut roster = json!({"t":"core.data","what":"agents","items":[
+            {"id":"a","name":"June","shape":"drawn","drawing":[[0,0],[1,1]]}
+        ]});
+        let mut m = Model::for_server(dir.clone());
+        m.take(&roster);
+        m.editing = Some("a".into());
+        let old = m.set_shape("Moss").unwrap();
+        let new = m.set_shape("Bun").unwrap();
+        let refused = |req: Value| {
+            json!({"t":"result","id":req["id"],"ok":false,
+            "local_shape":true,"error":{"code":"bad_request","message":"old server"}})
+        };
+        m.editing = None;
+        m.take(&refused(new));
+        m.take(&refused(old));
+        assert!(m.notices.is_empty());
+        assert_eq!(m.agent("a").unwrap().shape, "Bun");
+        let mut again = Model::for_server(dir.clone());
+        again.take(&roster);
+        assert_eq!(again.agent("a").unwrap().shape, "Bun");
+        assert_eq!(again.agent("a").unwrap().drawing.len(), 2);
+        again.editing = Some("a".into());
+        let denied = again.set_shape("Pip").unwrap();
+        again.take(&json!({"t":"result","id":denied["id"],"error":{"message":"No access"}}));
+        assert_eq!(again.legacy_looks.errors["a"], "No access");
+        assert_eq!(again.legacy_looks.local("a"), Some("Bun"));
+        roster["items"][0]["shape"] = json!("Clover");
+        again.take(&roster);
+        assert_eq!(again.agent("a").unwrap().shape, "Clover");
+        assert_eq!(again.legacy_looks.local("a"), None);
         std::fs::remove_file(dir.join("loop-defaults.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
@@ -22722,7 +22960,7 @@ mod tests {
         assert_eq!(m.agents[0].network, Some(vec!["github.com".to_string()]));
         assert!(!m.agents[1].isolated && m.agents[1].network.is_none());
         m.select(Some("a_1".into()));
-        let asked = m.edit_agent();
+        let asked = m.edit_agent("a_1".into());
         m.result(&json!({"t": "result", "id": asked[2]["id"], "ok": true, "value": {"programs": [], "owner": true, "sandboxes": true}}));
         assert!(m.sandboxes);
         let f = m.add_host(" https://Registry.NPMJS.org/x ").unwrap();

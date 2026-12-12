@@ -1,6 +1,6 @@
 import UIKit
 
-/// Settings › App icon. Automatic is the app's own icon, whose light and dark looks iOS
+/// Settings › Appearance. System is the app's own icon, whose light and dark looks iOS
 /// switches between with the phone's appearance; Light and Dark are the alternate icons
 /// (design/logo/ios, ios/project.yml), which stay as they are.
 enum AppIcon: String, CaseIterable, Identifiable {

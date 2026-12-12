@@ -55,13 +55,13 @@ struct SignInView: View {
                 } else {
                     VStack(spacing: Tokens.Space.l) {
                         HStack(spacing: 0) {
-                            WelcomeLoop(name: "Biscuit", color: "apricot")
-                            WelcomeLoop(name: "Casper", color: "teal")
-                            WelcomeLoop(name: "Bun", color: "periwinkle")
+                            LoopFace(name: "Biscuit", color: "apricot", side: 64)
+                            LoopFace(name: "Casper", color: "teal", side: 78)
+                            LoopFace(name: "Bun", color: "periwinkle", side: 64)
                         }
                         .accessibilityHidden(true)
                         Text("Connect this iPhone").font(Fonts.heading).foregroundStyle(P.ink)
-                        Text("On your computer, open Loom and choose **Settings > Add your phone**.")
+                        Text("On your computer, open **Settings > Devices > Add your phone**.")
                             .font(Fonts.body).foregroundStyle(P.ink2)
                         if let error = model.loginError {
                             Text(error).font(Fonts.small).foregroundStyle(P.bad)
@@ -145,7 +145,7 @@ struct SignInView: View {
 
     private var passwordButton: some View {
         Button("Sign in with a password") {
-            model.loginError = nil
+            session.model.loginError = nil
             withPassword = true
         }
         .font(Fonts.small)
@@ -299,43 +299,6 @@ private struct Field_<Content: View>: View {
 }
 
 /// Use the same contours as desktop and the demo, with the compact tucked tail.
-private struct WelcomeLoop: View {
-    let name: String
-    let color: String
-    private static let contours: [String: [[CGFloat]]] = {
-        guard let url = Bundle.main.url(forResource: "loops", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode([String: [[CGFloat]]].self, from: data)) ?? [:]
-    }()
-
-    var body: some View {
-        let side: CGFloat = name == "Casper" ? 78 : 64
-        Canvas { ctx, size in
-            ctx.translateBy(x: size.width / 2, y: size.height / 2)
-            ctx.scaleBy(x: side / 100, y: side / 100)
-            var path = Path()
-            for segment in Self.contours[name] ?? [] {
-                func point(_ index: Int) -> CGPoint { CGPoint(x: segment[index], y: segment[index + 1]) }
-                switch segment.count {
-                case 3 where segment[0] == 0: path.move(to: point(1))
-                case 3: path.addLine(to: point(1))
-                case 5: path.addQuadCurve(to: point(3), control: point(1))
-                case 7: path.addCurve(to: point(5), control1: point(1), control2: point(3))
-                default: break
-                }
-            }
-            path.addCurve(to: CGPoint(x: -9, y: 39), control1: CGPoint(x: -31, y: 26), control2: CGPoint(x: -33, y: 39))
-            path.addQuadCurve(to: CGPoint(x: 17, y: 37), control: CGPoint(x: 7, y: 40))
-            for x: CGFloat in [-10.5, 10.5] {
-                path.move(to: CGPoint(x: x, y: -5))
-                path.addLine(to: CGPoint(x: x, y: 4))
-            }
-            ctx.stroke(path, with: .color(P.thread(color)), style: StrokeStyle(lineWidth: 5.6, lineCap: .round, lineJoin: .round))
-        }
-        .frame(width: side, height: side)
-    }
-}
-
 private struct ScanSheet: View {
     let manual: () -> Void
     var found: (String) -> Void
@@ -383,7 +346,7 @@ private struct ScanSheet: View {
                         .allowsHitTesting(false)
                 }
                 Spacer(minLength: 0)
-                Text("Loom > Settings > Add your phone").font(Fonts.body)
+                Text("Settings > Devices > Add your phone").font(Fonts.body)
                 Button(action: manual) {
                     Label("Enter a code instead", systemImage: "keyboard")
                         .padding().background(.ultraThinMaterial, in: Capsule())

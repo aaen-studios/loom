@@ -1,14 +1,15 @@
 <view title="Trip details">
-  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
-    <h3>Where to?</h3>
-    <label>From<input name="From" value="Oslo" /></label>
-    <label>To<input name="To" placeholder="City or station" /></label>
-    <row class="gap-3">
-      <label class="flex-1">Leaving<input type="date" name="Leaving" /></label>
-      <label class="flex-1">Back<input type="date" name="Back" /></label>
-    </row>
+  <FormCard title="Where to?" icon="train-front" send="Find trains">
+    <FormGroup fields={[
+      {"label":"From","value":"Oslo"},
+      {"label":"To","placeholder":"City or station","required":true}
+    ]} />
+    <FormGroup title="Travel dates" fields={[
+      {"label":"Leaving","kind":"date","required":true},
+      {"label":"Back","kind":"date"}
+    ]} />
     <segmented name="Class" value="Standard"><option>Standard</option><option>Plus</option></segmented>
-    <toggle name="Bike">Bringing a bike</toggle>
-    <button type="submit" variant="primary" class="self-end">Find trains</button>
-  </form>
+    <FormField field={{"name":"Bike","label":"Bringing a bike","kind":"toggle"}} />
+    <FormNote slot="footer" placeholder="Seat preferences" />
+  </FormCard>
 </view>

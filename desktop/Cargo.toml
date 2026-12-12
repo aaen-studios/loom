@@ -28,6 +28,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 # image's JPEG decoder, zune-jpeg 0.5.15, and so GPUI's, draws as green stripes.
 jpeg-decoder = { version = "0.3.2", default-features = false }
 raw-window-handle = "0.6"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 xcap = "0.9.10"
 async-channel = "2.5.0"

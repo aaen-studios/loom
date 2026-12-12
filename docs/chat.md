@@ -99,7 +99,7 @@ Emoji work as they do in Discord: typed by name, `:sob:`, picked from a picker, 
 
 ## Search
 
-Full-text search over every conversation, with FTS5 as memory uses, filtered by agent and date. On the desktop, Ctrl+Shift+F (⌘⇧F) opens it in the sidebar.
+Full-text search over every conversation, with FTS5 as memory uses, filtered by agent and date. On the desktop, Ctrl+Shift+F (⌘⇧F) opens it in the sidebar. As in the quick switcher, choosing a result opens the conversation it came from and lights the message. This includes both sides of a group chat, tasks and branches. Choosing **Edit** in the switcher opens the profile without changing the open chat.
 
 ## Keyboard shortcuts
 

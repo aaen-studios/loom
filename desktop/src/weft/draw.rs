@@ -11,7 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{
+    AnyInputState, Input, InputEvent, InputState, Textarea, TextareaState,
+};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
@@ -449,7 +451,7 @@ pub struct Ui {
     picked: HashMap<String, usize>,
     open: HashMap<String, bool>,
     values: HashMap<String, Value>,
-    inputs: HashMap<String, Entity<InputState>>,
+    inputs: HashMap<String, AnyInputState>,
     texts: HashMap<String, Entity<TextViewState>>,
     hover: HashMap<String, usize>,
     /// The select whose list is open: one at a time, opening another closes it.
@@ -3484,7 +3486,7 @@ impl Draw {
                 return;
             }
             let typed = match u.inputs.get(id) {
-                Some(s) => s.read(cx).value().to_string(),
+                Some(s) => s.value(cx).to_string(),
                 None => u.values.get(id).map(logic::plain).unwrap_or_default(),
             };
             let info = u.cells.get(id).cloned();
@@ -3540,6 +3542,7 @@ impl Draw {
             kind,
             value,
             placeholder,
+            rows,
             range,
             ..
         } = &n.kind
@@ -3601,11 +3604,23 @@ impl Draw {
         if kind == "color" {
             return self.colour_input(n, l, value, window, cx);
         }
-        let state = self.input(&n.id, kind, value, placeholder, window, cx);
-        self.input_follows(n, kind, value, &state, window, cx);
-        let field = Input::new(&state)
-            .appearance(false)
-            .with_size(gpui_kit::component::Size::Small);
+        let field = if kind == "area" {
+            let state = self.area(&n.id, value, placeholder, *rows, window, cx);
+            self.input_follows(n, kind, value, &state.clone().into(), window, cx);
+            Textarea::new(&state)
+                .appearance(false)
+                .text_size(px(l.inner.size))
+                .into_any_element()
+        } else {
+            let state = self.input(&n.id, kind, value, placeholder, window, cx);
+            self.input_follows(n, kind, value, &state.clone().into(), window, cx);
+            Input::new(&state)
+                .appearance(false)
+                .with_size(gpui_kit::component::Size::Small)
+                .px_0()
+                .text_size(px(l.inner.size))
+                .into_any_element()
+        };
         let d = self.start(&l).flex().items_center().child(
             div()
                 .flex_1()
@@ -3751,7 +3766,9 @@ impl Draw {
                     .child(
                         Input::new(&state)
                             .appearance(false)
-                            .with_size(gpui_kit::component::Size::Small),
+                            .with_size(gpui_kit::component::Size::Small)
+                            .px_0()
+                            .text_size(px(l.inner.size)),
                     ),
             )
             .child(mark)
@@ -4301,8 +4318,7 @@ impl Draw {
     /// What was typed in a date's field, read once the person leaves it or presses
     /// Enter: the value it says, or, when it says none, the words as they are, which
     /// the instance says what's wrong with.
-    fn typed_date(ui: &Entity<Ui>, id: &str, state: &Entity<InputState>, cx: &mut App) {
-        let typed = state.read(cx).value().to_string();
+    fn typed_date(ui: &Entity<Ui>, id: &str, typed: String, cx: &mut App) {
         let Some((kind, span)) = ui.read(cx).dates.get(id).cloned() else {
             return;
         };
@@ -5384,7 +5400,7 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<InputState> {
-        if let Some(s) = self.ui.read(cx).inputs.get(id) {
+        if let Some(AnyInputState::Input(s)) = self.ui.read(cx).inputs.get(id) {
             return s.clone();
         }
         let hint = if !placeholder.is_empty() {
@@ -5405,11 +5421,40 @@ impl Draw {
         });
         let (weak, key) = (self.ui.downgrade(), id.to_string());
         let sub = cx.subscribe(&state, move |state, e: &InputEvent, cx| {
-            Draw::heard(&weak, &key, &state, e, cx)
+            Draw::heard(&weak, &key, state.into(), e, cx)
         });
         let id = id.to_string();
         self.ui.update(cx, |u, _| {
-            u.inputs.insert(id, state.clone());
+            u.inputs.insert(id, state.clone().into());
+            u.subs.push(sub);
+        });
+        state
+    }
+
+    fn area(
+        &self,
+        id: &str,
+        value: &str,
+        placeholder: &str,
+        rows: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<TextareaState> {
+        if let Some(AnyInputState::Textarea(s)) = self.ui.read(cx).inputs.get(id) {
+            return s.clone();
+        }
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(rows, rows.max(10))
+                .placeholder(placeholder.to_string())
+                .default_value(value.to_string())
+        });
+        let (weak, key) = (self.ui.downgrade(), id.to_string());
+        let sub = cx.subscribe(&state, move |state, e: &InputEvent, cx| {
+            Draw::heard(&weak, &key, state.into(), e, cx)
+        });
+        self.ui.update(cx, |u, _| {
+            u.inputs.insert(id.to_string(), state.clone().into());
             u.subs.push(sub);
         });
         state
@@ -5424,17 +5469,21 @@ impl Draw {
         n: &Node,
         kind: &str,
         value: &str,
-        state: &Entity<InputState>,
+        state: &AnyInputState,
         window: &mut Window,
         cx: &mut App,
     ) {
         self.hears(n, kind, cx);
         let focused = state.focus_handle(cx).is_focused(window);
         if self.follow(&n.id, value, focused, cx) == Follow::Take
-            && state.read(cx).value().as_ref() != value
+            && state.value(cx).as_ref() != value
         {
             let v = value.to_string();
-            state.update(cx, |s, cx| s.set_value(v, window, cx));
+            match state {
+                AnyInputState::Input(s) => s.update(cx, |s, cx| s.set_value(v, window, cx)),
+                AnyInputState::Textarea(s) => s.update(cx, |s, cx| s.set_value(v, window, cx)),
+                _ => {}
+            }
         }
     }
 
@@ -5686,13 +5735,7 @@ impl Draw {
     /// `logic::EVERY` and the last value always, or, for a search field that filters,
     /// the view's data is filtered by it, at most every `picks::EVERY`; left, a value
     /// held from the tree shows.
-    fn heard(
-        ui: &WeakEntity<Ui>,
-        id: &str,
-        state: &Entity<InputState>,
-        e: &InputEvent,
-        cx: &mut App,
-    ) {
+    fn heard(ui: &WeakEntity<Ui>, id: &str, state: AnyInputState, e: &InputEvent, cx: &mut App) {
         let Some(ui) = ui.upgrade() else {
             return;
         };
@@ -5701,7 +5744,7 @@ impl Draw {
             match e {
                 InputEvent::Change => Self::field_changed(&ui, node, cx),
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    Self::typed_date(&ui, node, state, cx)
+                    Self::typed_date(&ui, node, state.value(cx).to_string(), cx)
                 }
                 _ => {}
             }
@@ -5719,7 +5762,7 @@ impl Draw {
             }
             _ => return,
         }
-        let text = state.read(cx).value().to_string();
+        let text = state.value(cx).to_string();
         let (value, every) = {
             let u = ui.read(cx);
             let kind = u.handlers.get(id).or(u.keeps.get(id)).map(|h| h.1.clone());
@@ -6777,7 +6820,7 @@ impl Draw {
         // Its words beside it, wrapping under themselves, the switch on their first
         // line, unless its classes line them up otherwise.
         d.flex()
-            .flex_row()
+            .when(base.dir.is_none(), |d| d.flex_row())
             .when(base.align.is_none(), |d| d.items_start())
             .gap(px(10.0))
             .child(first_line(knob.into_any_element()))
@@ -6831,30 +6874,19 @@ impl Draw {
         let mut bar = div()
             .flex()
             .flex_row()
-            .gap(px(16.0))
-            .border_b_1()
-            .border_color(p.line);
+            .flex_wrap()
+            .self_start()
+            .max_w_full()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(12.))
+            .bg(p.raised_2);
         for (i, title) in titles.iter().enumerate() {
             let (ui, id) = (self.ui.clone(), n.id.clone());
             bar = bar.child(
-                div()
-                    .id(ElementId::Name(
-                        format!("{}-{}-tab{i}", self.key, n.id).into(),
-                    ))
-                    .pb(px(6.0))
-                    .mb(px(-1.0))
-                    .cursor_pointer()
+                crate::app::segment(p, format!("{}-{}-tab{i}", self.key, n.id), title, i == now)
+                    .px(px(10.))
                     .text_size(px(13.0 * self.scale))
-                    .when(i == now, |d| {
-                        d.text_color(p.ink)
-                            .font_weight(FontWeight(500.0))
-                            .border_b_2()
-                            .border_color(p.ink)
-                    })
-                    .when(i != now, |d| {
-                        d.text_color(p.ink_3).hover(|s| s.text_color(p.ink_2))
-                    })
-                    .child(title.clone())
                     .on_click(move |_, _, cx| {
                         let id = id.clone();
                         ui.update(cx, |u, cx| {
@@ -7926,7 +7958,7 @@ fn form_values(form: &Form, ui: &Entity<Ui>, cx: &App) -> Vec<(String, Value)> {
         .iter()
         .map(|f| {
             let v = match u.inputs.get(&f.node) {
-                Some(input) => Value::String(input.read(cx).value().to_string()),
+                Some(input) => Value::String(input.value(cx).to_string()),
                 None => u
                     .values
                     .get(&f.node)

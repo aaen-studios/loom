@@ -110,7 +110,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "profile you name instructions what agents know proposals proposed notes memory remember keep drop import openbot grok bring over"
         }
         Screen::Appearance => {
-            "theme dark light mode system colours colors font fonts geist code monospace emoji emojis custom upload skin tone animated gif emoticons smiley twemoji"
+            "theme app icon dark light mode system colours colors interface size zoom chat text font fonts geist code monospace emoji emojis custom upload skin tone animated gif emoticons smiley twemoji"
         }
         Screen::ChatPrefs => {
             "tool calls tools hidden folded thoughts thinking context ring compacted compaction fresh session send enter ctrl composer replies messages bubbles plain style vibrant colour color search sidebar find width wide narrow comfortable full column suggest suggestion next message tab"
@@ -137,7 +137,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
         }
         Screen::Routines => "routines schedule every day hours times weekdays cron webhook history runs calendar week",
         Screen::Tasks => "tasks jobs long work",
-        Screen::AddDevice => "add device pair iphone link qr code scanner",
+        Screen::AddDevice => "add devices pair phone iphone link qr code scanner",
         _ => "",
     }
 }
@@ -148,12 +148,10 @@ pub(super) fn settings_found(query: &str) -> Vec<Page> {
     settings_groups()
         .into_iter()
         .flat_map(|(_, pages)| pages)
-        .chain([(
-            "find-phone",
-            Ico::Smartphone,
-            "Add your phone",
-            Screen::AddDevice,
-        )])
+        .chain([
+            ("find-phone", Ico::Monitor, "Devices", Screen::AddDevice),
+            ("find-server", Ico::Server, "This server", Screen::Server),
+        ])
         .filter(|(_, _, label, screen)| {
             q.split_whitespace().all(|word| {
                 label.to_lowercase().contains(word) || page_words(*screen).contains(word)
@@ -212,11 +210,7 @@ impl Loom {
             crate::theme(cx, dark);
             cx.notify();
         }
-        shell::follow_theme(
-            self.hwnd,
-            self.prefs.dark_icon(dark),
-            self.prefs.icon_by_system(),
-        );
+        shell::follow_theme(self.hwnd, dark, self.prefs.icon_by_system());
     }
 
     /// What the prefs ask of the system while loom runs: keeping the computer awake
@@ -411,17 +405,25 @@ impl Loom {
     }
 
     fn theme_choice(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.pref_choice(
-            "theme",
-            self.prefs.theme,
-            &[
-                (Theme::System, "System"),
-                (Theme::Light, "Light"),
-                (Theme::Dark, "Dark"),
-            ],
-            |p, v| p.theme = v,
-            cx,
+        self.segments(
+            THEMES
+                .iter()
+                .map(|&(value, label, ref icon)| {
+                    self.segment(format!("theme-{label}"), "", self.prefs.theme == value)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .h(px(32.))
+                        .px(px(8.))
+                        .gap(px(5.))
+                        .child(img(icon.clone()).size(px(20.)).rounded(px(5.)))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_prefs(|p| p.theme = value, window, cx);
+                        }))
+                })
+                .collect(),
         )
+        .into_any_element()
     }
 
     fn display_controls(&self, cx: &mut Context<Self>) -> Div {
@@ -486,7 +488,7 @@ impl Loom {
     }
 
     /// Common actions stay in the popup, without a trip through the page list.
-    pub(super) fn quick_settings(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn quick_settings(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let stacked = width < 710.;
         let all = self.popup == Some(Screen::AllSettings);
@@ -499,22 +501,30 @@ impl Loom {
             .items_center()
             .justify_between()
             .gap(px(10.))
-            .when(all, |d| d.child(self.settings_back(cx)))
-            .when(!all, |d| {
+            .when(all && compact, |d| d.child(self.settings_back(cx)))
+            .when(!all || !compact, |d| {
                 d.child(
                     div()
                         .text_size(px(23.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Settings"),
+                        .child(if all {
+                            "All settings"
+                        } else if compact {
+                            "Settings"
+                        } else {
+                            "Quick settings"
+                        }),
                 )
             })
-            .child(
-                div().w(px(187.)).min_w_0().text_size(px(13.)).child(
-                    Input::new(&self.settings_in)
-                        .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
-                        .cleanable(true),
-                ),
-            );
+            .when(compact, |d| {
+                d.child(
+                    div().w(px(187.)).min_w_0().text_size(px(13.)).child(
+                        Input::new(&self.settings_in)
+                            .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
+                            .cleanable(true),
+                    ),
+                )
+            });
         let frame = div().flex_1().min_h_0().flex().flex_col().child(header);
         let body = div()
             .id("quick-settings")
@@ -524,9 +534,9 @@ impl Loom {
             .px(px(24.))
             .pb(px(18.));
         let query = self.settings_in.read(cx).value().trim().to_owned();
-        if all || !query.is_empty() {
+        if all || (compact && !query.is_empty()) {
             let mut list = div().flex().flex_col().gap(px(4.));
-            let found = settings_found(&query);
+            let found = settings_found(if compact { &query } else { "" });
             if found.is_empty() {
                 list = list.child("Nothing found");
             }
@@ -816,7 +826,7 @@ impl Loom {
         )
     }
 
-    pub(super) fn appearance_page(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn appearance_page(&self, cx: &mut Context<Self>) -> Div {
         let font = self.pref_choice(
             "font",
             self.prefs.system_font,
@@ -831,28 +841,64 @@ impl Loom {
             |p, v| p.system_mono = v,
             cx,
         );
-        let mut groups = vec![
+        let emoji = div()
+            .id("appearance-emoji")
+            .role(Role::Button)
+            .aria_label("Emoji")
+            .cursor_pointer()
+            .rounded(px(10.))
+            .hover(|d| d.bg(self.p.hover))
+            .child(
+                self.row(
+                    None,
+                    "Emoji",
+                    None,
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(["👋", "🌱", "🍉"].map(|e| emoji_ui::picture(e, None, 20.)))
+                            .child(
+                                Icon::new(Ico::ChevronRight)
+                                    .small()
+                                    .text_color(self.p.ink_3),
+                            )
+                            .into_any_element(),
+                    ),
+                ),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open(Screen::Emoji, cx)));
+        let groups = vec![
             self.chat_preview().into_any_element(),
             self.group(
                 None,
                 vec![
-                    self.row(None, "Theme", None, Some(self.theme_choice(cx)))
+                    self.wrapping_row("Theme", self.theme_choice(cx))
                         .into_any_element(),
-                    self.row(None, "App icon", None, Some(self.app_icon_choice(cx)))
-                        .into_any_element(),
+                    self.row(
+                        None,
+                        "Interface size",
+                        None,
+                        Some(self.size_control(false, cx)),
+                    )
+                    .into_any_element(),
                     self.row(None, "Chat text", None, Some(self.size_control(true, cx)))
                         .into_any_element(),
-                ],
-            ),
-            self.group(
-                Some("Fonts"),
-                vec![
-                    self.row(None, "Words", None, Some(font)).into_any_element(),
-                    self.row(None, "Code", None, Some(mono)).into_any_element(),
+                    self.wrapping_row("Text font", font).into_any_element(),
+                    self.wrapping_row("Code font", mono).into_any_element(),
+                    emoji.into_any_element(),
+                    self.pref_switch(
+                        "pref-emoji-button",
+                        "Emoji button in composer",
+                        "",
+                        self.prefs.emoji_button,
+                        |p, v| p.emoji_button = v,
+                        cx,
+                    ),
                 ],
             ),
         ];
-        groups.extend(self.emoji_groups(cx));
         self.settings_page("appearance-page", "Appearance", None, groups)
     }
 
@@ -1038,7 +1084,7 @@ impl Loom {
         self.settings_page("chat-prefs-page", "Chat", None, groups)
     }
 
-    pub(super) fn main_settings(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn main_settings(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let login = self.starts_at_login;
         let login_toggle =
@@ -1214,10 +1260,12 @@ impl Loom {
                     .gap(px(8.))
                     .flex_none()
                     .h(px(78.))
-                    .pl(px(17.))
+                    .pl(px(26.))
                     .pr(px(88.))
-                    .child(self.settings_back(cx))
-                    .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
+                    .when(compact, |d| {
+                        d.child(self.settings_back(cx))
+                            .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
+                    })
                     .child(
                         div()
                             .text_size(px(22.))
@@ -1673,9 +1721,8 @@ pub(super) fn play(frame: &serde_json::Value) {
     crate::sound::play(file, volume);
 }
 
-/// The pictures App icon picks from (design/logo/png): Automatic's, the light and the
-/// dark icon cut corner to corner, then the light and the dark.
-static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
+/// Each theme has one hit target for its icon and its name.
+static THEMES: std::sync::LazyLock<[(Theme, &str, Arc<gpui::Image>); 3]> =
     std::sync::LazyLock::new(|| {
         let png = |bytes: &[u8]| {
             Arc::new(gpui::Image::from_bytes(
@@ -1685,65 +1732,22 @@ static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
         };
         [
             (
-                AppIcon::Automatic,
-                "Automatic",
+                Theme::System,
+                "System",
                 png(include_bytes!("../../design/logo/png/app-auto-128.png")),
             ),
             (
-                AppIcon::Light,
+                Theme::Light,
                 "Light",
                 png(include_bytes!("../../design/logo/png/app-light-128.png")),
             ),
             (
-                AppIcon::Dark,
+                Theme::Dark,
                 "Dark",
                 png(include_bytes!("../../design/logo/png/app-128.png")),
             ),
         ]
     });
-
-impl Loom {
-    /// App icon's choice: each icon as a picture with its name under it, the one in use
-    /// ringed in ink.
-    fn app_icon_choice(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
-        let now = self.prefs.app_icon;
-        let mut tiles = Vec::new();
-        for (value, label, image) in APP_ICONS.iter() {
-            let (value, on) = (*value, now == *value);
-            tiles.push(
-                div()
-                    .id(SharedString::from(format!("app-icon-{label}")))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .text_size(px(size::CAPTION))
-                    .when(on, |d| d.text_color(p.ink).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
-                    .child(
-                        div()
-                            .p(px(3.0))
-                            .rounded(px(12.0))
-                            .border_2()
-                            .border_color(if on { p.ink } else { gpui::transparent_black() })
-                            .child(img(image.clone()).size(px(44.0))),
-                    )
-                    .child(label.to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_prefs(|p| p.app_icon = value, window, cx);
-                    })),
-            );
-        }
-        div()
-            .flex()
-            .gap(px(14.0))
-            .py(px(4.0))
-            .children(tiles)
-            .into_any_element()
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1810,7 +1814,9 @@ mod tests {
                 .collect()
         };
         assert!(screens("dark") == vec![Screen::Appearance]);
-        assert!(screens("interface size") == [Screen::MainSettings]);
+        assert!(screens("interface size") == [Screen::MainSettings, Screen::Appearance]);
+        assert!(screens("app icon") == [Screen::Appearance]);
+        assert!(screens("devices") == [Screen::AddDevice]);
         assert!(screens("updates") == [Screen::MainSettings]);
         assert!(screens("quiet hours") == [Screen::AppPrefs]);
         assert!(screens("Tool calls") == vec![Screen::ChatPrefs]);

@@ -1152,14 +1152,6 @@ impl Loom {
                         ),
                     )
                     .into_any_element(),
-                    self.pref_switch(
-                        "pref-emoji-button",
-                        "Show the emoji button in the composer",
-                        "",
-                        self.prefs.emoji_button,
-                        |p, v| p.emoji_button = v,
-                        cx,
-                    ),
                 ],
             ),
         ]
@@ -1392,7 +1384,7 @@ fn grid_line(p: Palette, line: &Line, i: usize, this: WeakEntity<Loom>) -> AnyEl
                         .on_click(move |_, _, cx| {
                             let _ = open.update(cx, |loom, cx| {
                                 loom.close_emoji_picker(cx);
-                                loom.open(Screen::Appearance, cx);
+                                loom.open(Screen::Emoji, cx);
                             });
                         }),
                 );

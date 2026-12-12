@@ -15,8 +15,7 @@ struct MemberBackupRow: View {
             HStack(spacing: Tokens.Space.s + 2) {
                 Group {
                     if let agent {
-                        ThreadView(mood: .idle, color: P.thread(agent.color))
-                            .frame(width: 18, height: 10)
+                        AgentThread(agent: agent, width: 22)
                     } else {
                         Image(systemName: "arrow.left.arrow.right")
                             .font(.system(size: 10, weight: .semibold))
@@ -39,8 +38,7 @@ struct MemberBackupRow: View {
             VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs + 2) {
                     if let agent {
-                        ThreadView(mood: .idle, color: P.thread(agent.color))
-                            .frame(width: 18, height: 10)
+                        AgentThread(agent: agent, width: 22)
                     }
                     (Text(name).foregroundStyle(agent.map { P.thread($0.color) } ?? P.ink) + Text(" \(rest)").foregroundStyle(P.ink))
                         .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))

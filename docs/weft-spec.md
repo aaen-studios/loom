@@ -37,7 +37,8 @@ Contents:
 - **A view is one piece of UI in a reply**: a card of numbers, a chart, a table, a form, a dashboard, a game. The agent writes it as markup that reads like HTML or JSX with Tailwind classes, which agents already know. It isn't HTML: it's parsed into a tree, checked, and drawn by each app with its own widgets.
 - **The instance owns it.** The agent gives the source to `show_view`. The instance parses it, checks it, expands its components, works out its charts and resolves its classes into plain styles, and keeps the result in the reply as a `view` block. The apps get that resolved tree and only draw it. A view the instance refused never reaches an app, and the agent is told why, with the line and what to write instead.
 - **Only agents make and change views.** The person uses them (presses buttons, picks tabs, fills fields) but can't edit them. An agent changes a view it made by its id, in a later turn too.
-- **It looks like loom.** Colours, fonts, radii and spacing default to loom's tokens, in light and dark, and a view is laid in the reply like a page is ([Where things go in a reply](agents-that-do-things.md#where-things-go-in-a-reply)): across the column, inside the bubble, or beside a paragraph. Any colour is allowed, but tokens follow the theme and plain colours don't.
+- **It looks like loom.** Colours, fonts, radii and spacing default to loom's tokens, in light and dark. A view sits across the column, inside the reply or beside a paragraph ([Where things go in a reply](agents-that-do-things.md#where-things-go-in-a-reply)). Any colour is allowed, but tokens follow the theme and plain colours don't.
+- **In desktop replies and on loom.rip**, a plain chart, table or report sits between the words without a frame. An unframed, full-width live view, form or set of controls gets one rounded background in the agent's colour. Hover tips alone don't count as controls. A view with its own surface, theme, fixed or fitted width keeps it. The reply background doesn't travel with a saved app or export.
 - **It can be live.** A view can carry TypeScript that runs sandboxed on the instance, bind to the person's shared tables so it changes without waking the agent, and call a few actions the person can see.
 
 Prior art it learns from: React Native and Lynx (markup and flexbox drawn natively, logic off the drawing thread), Tailwind (the class vocabulary), SwiftUI (stacks and modifiers). It avoids the fixed component lists of Slack's Block Kit and Adaptive Cards: Weft has boxes, text, drawing and layout, so anything can be built, and templates on top for the common things.
@@ -578,7 +579,7 @@ A view the person wants to keep becomes one of their apps: the drum machine Bisc
 - **The chip.** The reply that saved it gets an `app` block, placed as a card is, at the end unless `place` says: the app's icon in the agent's colour and its name, which opens it.
 - **One state, wherever it's open**: in the reply it was saved in, in any agent's reply that opens it, a reply still being written too, on its own, and on every device. One Worker runs an app with logic, kept by the app and not by a message, so a press anywhere changes it everywhere; an app without logic changes everywhere with its tables' rows and kept fields. Each reply it's open in keeps it as it is now, the newest 50 of them, and a chat opened later shows it so. Its pictures by address are fetched once for the app and shown in every place it's open.
 - **Other agents** open it with `show_view({app: "drum machine"})` (its name or id), which puts it in their reply with its state, live; `list_apps` gives each app's id, name, icon, the view's title, the agent that made it, when and whether it has logic. `update_view` with the id of a view open from an app changes the app, wherever it's open. `remove_app` (`app`) takes one away once the person says yes, and the views it was open in stay as they were, no longer the app.
-- **The person opens it from anywhere.** On the desktop, Ctrl+K finds the person's apps under Apps, and an app opens in the panel beside the chat, as the browser does, with the chat as it was; from there it goes to a small window at the chat's corner or big over the window. On the iPhone, the agents list's search finds apps first, by their name or their view's title, then agents by name, and an app opens in a sheet sized to it, over the chat or the list, with its icon and name over it, the agent that made it and Full height in its menu, and Close; a tap on its chip opens the same sheet.
+- **The person opens it from anywhere.** On the desktop, Ctrl+K finds the person's apps under Apps, and an app opens in the panel beside the chat, as the browser does, with the chat as it was; from there it goes to a small window at the chat's corner or big over the window. The desktop remembers the app left beside each conversation on this device. Closing the panel clears that choice. If the saved app is gone, no other app takes its place. On the iPhone, the agents list's search finds apps first, by their name or their view's title, then agents by name, and an app opens in a sheet sized to it, over the chat or the list, with its icon and name over it, the agent that made it and Full height in its menu, and Close; a tap on its chip opens the same sheet.
 - **On its own, it works as in a reply.** Its filters and sorts are that device's, kept by the app, apart from each reply it's open in. A reply button sends its words as the person's message in the chat the app was saved in, which opens: beside the app on the desktop, under the sheet on the iPhone.
 - **Listed in Settings.** On the desktop, Settings › Skills has tabs, Skills and Apps with how many, as Spools has; Apps is a grid of cards, each the app drawn small over its icon, its name and who made it, with Open and Remove when the pointer's on it, and Remove asks in the card first. On the iPhone, Settings › Apps lists them, each with its icon, its name and who made it; a tap opens its sheet, and a swipe's Remove asks first with the system's confirmation. A removed app's views stay as they were where it was open.
 - IR: a view open from an app has `app` ([weft-ir.md](weft-ir.md#the-view)). Protocol: the `app` block, `app.save`, `app.list`, `app.open`, `app.close`, `app.remove`, `app.changed` and `app.removed` ([protocol.md, "Apps"](../protocol/protocol.md#apps)).
@@ -838,7 +839,14 @@ Loom ships templates, each a component written in Weft (`shared/weft/templates.c
 | `Timeline` | Events down a line, each with its time, title, words and state | `items`: each `{time, title, text, state}`, the state `done`, `going`, `failed` or `waiting` |
 | `Steps` | Steps of a process, each done, going or waiting | `items`: each `{title, state, meta}`, a meta of more than 24 characters going under its title; or `data`, a `<data>`'s name |
 | `Kanban` | Columns of cards from a table, moved by `rows` | `data` (a `<data>` bound to a table with `write`), `status` (the field naming a card's column), `columns` (the columns' values, by spaces), `title` (the field a card shows), `meta` (a field under it), `table` (the data's own table when left out) |
-| `FormCard` | A form with a title, fields and Send | `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`, `kind` being `text`, `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` or `toggle`, and `name` its label when left out), `send` (`Send`), `action` (`reply` or `agent`) |
+| `FormCard` | Grouped form, with children after its fields and a `footer` slot beside submit | `title`, `icon`, `note`, `fields` as FormGroup, `send` (`Send`), `action` (`reply` or `agent`), `layout` (`grouped` or `rows`) |
+| `FormHeader` | Heading with room for controls | `title`, `icon`, `note` |
+| `FormGroup` | A section with related picks together or separate editable rows, then any children | `title`, `layout`, `fields` (each `{label, name, kind, value, placeholder, options, required, icon, group}`, see [FormGroup](weft-reference.md#formgroup)) |
+| `FormStrip` | A wrapping line of related picks | `fields` as FormGroup |
+| `FormRow` | An editable row with a control in its slot | `label`, `icon` |
+| `FormField` | One control in a custom layout | `field` as in FormGroup |
+| `FormNote` | A foldable optional text area | `name`, `label`, `placeholder`, `value` |
+| `FormActions` | Submit beside any children | `send` |
 | `Calendar` | A month or a week, with events on their days | `month` (`2026-12`) or `week` (a date in it), `events` (each `{date, title, time, tone}`), `today` (a date, marked), `title` (the month's name otherwise) |
 | `Gallery` | Pictures in a grid that open big | `items` (each `{src, alt, caption, href}`; one with `href` opens it in the person's browser when pressed), `cols` (3 across from `sm:`, 2 on a phone) |
 | `Receipt` | Lines, a total and who paid | `lines` (each `{qty, label, amount}`), `total`, `title`, `date`, `extras` (lines under the rest, as VAT or a tip: each `{label, amount}`), `paid` |
@@ -1139,18 +1147,19 @@ Or by hand, which is what `Timeline` expands to:
 
 ```html
 <view title="Trip details">
-  <form action="reply" class="gap-3 p-4 rounded-card bg-raised">
-    <h3>Where to?</h3>
-    <label>From<input name="From" value="Oslo" /></label>
-    <label>To<input name="To" placeholder="City or station" /></label>
-    <row class="gap-3">
-      <label class="flex-1">Leaving<input type="date" name="Leaving" /></label>
-      <label class="flex-1">Back<input type="date" name="Back" /></label>
-    </row>
+  <FormCard title="Where to?" icon="train-front" send="Find trains">
+    <FormGroup fields={[
+      {"label":"From","value":"Oslo"},
+      {"label":"To","placeholder":"City or station","required":true}
+    ]} />
+    <FormGroup title="Travel dates" fields={[
+      {"label":"Leaving","kind":"date","required":true},
+      {"label":"Back","kind":"date"}
+    ]} />
     <segmented name="Class" value="Standard"><option>Standard</option><option>Plus</option></segmented>
-    <toggle name="Bike">Bringing a bike</toggle>
-    <button type="submit" variant="primary" class="self-end">Find trains</button>
-  </form>
+    <FormField field={{"name":"Bike","label":"Bringing a bike","kind":"toggle"}} />
+    <FormNote slot="footer" placeholder="Seat preferences" />
+  </FormCard>
 </view>
 ```
 
