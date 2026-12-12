@@ -10181,6 +10181,10 @@ ACTA_KEY=secret:ACTA_KEY",
             .id("settings")
             .role(Role::Button)
             .aria_label("Settings")
+            // It sits on the title bar's drag area. On Windows the system takes a press
+            // anywhere the drag area is under the pointer to move the window, and the
+            // click never comes, unless the button occludes what's under it.
+            .occlude()
             .size(px(control::ICON_LARGE))
             .flex_none()
             .flex()
@@ -10917,6 +10921,9 @@ ACTA_KEY=secret:ACTA_KEY",
             let device = held.device.clone();
             div()
                 .id("pc-using")
+                // On the title bar's drag area: occluded, as the gear is, so Stop takes
+                // its click on Windows.
+                .occlude()
                 .flex_none()
                 .h(px(control::CHIP))
                 .pl(px(space::S))
