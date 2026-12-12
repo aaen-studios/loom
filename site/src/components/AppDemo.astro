@@ -6,9 +6,10 @@
 // the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
-// card's pill, the context ring, the pins, a message's bar and its reactions, the + and the sidebar's
+// card's pill, the context ring, the pins, a message's bar and its reactions, the paperclip and the sidebar's
 // control open what they open in the app, and the composer's main button, while the composer is
 // empty, starts live mode in the chat's place.
+import qrcode from 'qrcode-generator';
 import { brains } from '../lib/registry.mjs';
 import shapes from '../../../design/generated/shapes.json';
 import actaMark from '../../../server/catalog/acta.svg?raw';
@@ -33,6 +34,9 @@ const FOLDER = 'Private';
 const inFolder = agents.filter((a) => a.folder === FOLDER);
 // The brain chip: the program's icon from the ACP Registry, and what the agent is set to on it.
 const [claude] = await brains(['claude-acp']);
+const sampleCode = qrcode(0, 'M');
+sampleCode.addData('https://loom.rip/');
+sampleCode.make();
 // Its plan and limits, as Claude reports them, in the context card under the ring: orange from
 // 75% and red from 90% (desktop/src/meter.rs, Level::of).
 const PLAN = {
@@ -100,9 +104,21 @@ const PLUS_LISTS = {
 };
 // Lucide's icons, as the app draws them (gpui-kit-assets).
 const ICON: Record<string, string> = {
+	sliders: '<path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+	person: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3"/><path d="M6 19q6-9 12 0"/>',
+	chat: '<path d="M3 7q0-4 4-4h10q4 0 4 4v8q0 4-4 4H9l-6 3zM8 9h8m-8 4h5"/>',
+	bell: '<path d="M3 17q3-4 3-8a6 6 0 0 1 12 0q0 4 3 8ZM10 20q2 3 4 0"/>',
+	voice: '<path d="M9 6a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4"/>',
+	agents: '<circle cx="9" cy="8" r="4"/><path d="M2 20q0-6 7-6t7 6M16 5q6 3 0 6m2 4q4 1 4 5"/>',
+	moon: '<path d="M21 14a9 9 0 1 1-11-11 9 9 0 0 0 11 11Z"/>',
+	pin: '<path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/>',
+	screen: '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8m-4-4v4"/>',
+	folderIn: '<path d="M3 9V5q0-1 1-1h6l3 3h7q1 0 1 1v11H3v-2M2 13h10m-3-3 3 3-3 3"/>',
+	muted: '<path d="M3 3l18 18M9 4q9-3 9 7v3M6 7q-1 6-3 10h14m-7 3q2 3 4 0"/>',
+	more: '<path stroke-width="3" d="M5 12h.1M12 12h.1M19 12h.1"/>',
 	paperclip: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
 	fileClock: '<path d="M16 22h2a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v2.85"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M8 14v2.2l1.6 1"/><circle cx="8" cy="16" r="6"/>',
-	smile: '<path d="M15 10V9"/><path d="M16.472 15a6 6 0 0 1-8.943 0"/><path d="M9 10V9"/><circle cx="12" cy="12" r="10"/>',
+	smile: '<circle cx="12" cy="12" r="9.5"/><path d="M8.5 10v.5m7-.5v.5M8 15q4 4 8 0"/>',
 	book: '<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/>',
 	clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
 	spool: '<path d="M17 13.44 4.442 17.082A2 2 0 0 0 4.982 21H19a2 2 0 0 0 .558-3.921l-1.115-.32A2 2 0 0 1 17 14.837V7.66"/><path d="m7 10.56 12.558-3.642A2 2 0 0 0 19.018 3H5a2 2 0 0 0-.558 3.921l1.115.32A2 2 0 0 1 7 9.163v7.178"/>',
@@ -165,8 +181,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		<div class="side-top">
 			<span class="side-tools">
 				<button type="button" class="icon-btn small bar" data-bar aria-label="Collapse the sidebar">
-					<svg class="i shut" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18m7 12-3-3 3-3"></path></svg>
-					<svg class="i open" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18m5-12 3 3-3 3"></path></svg>
+					<svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg>
 				</button>
 			</span>
 		</div>
@@ -241,34 +256,106 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				</span>
 			</button>
 			<button type="button" class="icon-btn gear" data-panel="settings" aria-label="Settings">
-				<svg class="i" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+				<svg class="i" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 			</button>
 		</div>
 	</aside>
 	<div class="folio-shade" data-folio hidden>
 		<section class="folio-dialog" role="dialog" aria-label="Settings">
 			<button type="button" class="icon-btn" data-dismiss aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></svg></button>
-			<div data-pane="settings">
-				<h3>Settings</h3><input type="search" placeholder="Search settings" aria-label="Search settings" data-settings-search />
-				<div class="folio-grid">
-					<div><b>Appearance</b><div class="samples">{['Light','Dark','System'].map(t => <button type="button" data-look={t.toLowerCase()}>
-						<svg viewBox="0 0 100 65" aria-hidden="true">
-							{[false,true].map(dark => <g style={`display:${(dark && t==='Light')||(!dark && t==='Dark')?'none':'block'};clip-path:${dark && t==='System'?'polygon(65% 0,100% 0,100% 100%,35% 100%)':'none'}`} fill={dark?'#36373e':'#e8e9ed'}>
-								<rect width="100" height="65" fill={dark?'#17171a':'white'}/><rect x="7" y="12" width="11" height="41" rx="5.5"/><rect x="45" y="8" width="24" height="6" rx="3"/>
-								<rect x="24" y="47" width="67" height="10" rx="5"/><rect x="55" y="20" width="35" height="9" rx="4.5"/>
-								<path stroke={dark?'#a3a4b0':'#91929e'} stroke-linecap="round" stroke-width="2.5" d="M26 35H65M26 40H50"/>
-								<circle cx="12" cy="23" r="2.5" fill="#cc6327"/><circle cx="12" cy="32" r="2.5" fill="#1483bf"/><circle cx="12" cy="41" r="2.5" fill="#8058dd"/><circle cx="85" cy="52" r="3.5" fill={dark?'#fff':'#24242a'}/>
-							</g>)}
-						</svg>{t}</button>)}</div></div>
-					<div class="quiet-block"><b>Quiet hours</b><button type="button" data-quiet aria-pressed="false" aria-label="Quiet hours">
-						22:00 - 07:30 <svg width="66" height="66" viewBox="-55 -50 110 100" aria-hidden="true"><path fill="none" stroke="var(--thread-lavender)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg><span></span>
-					</button></div>
+			{['settings','main'].map(page => <div data-pane={page} hidden={page !== 'settings'}>
+				{page === 'settings' ? <>
+					<h3>Settings</h3><input type="search" placeholder="Search settings" aria-label="Search settings" data-settings-search />
+				</> : <h3><button type="button" data-panel="settings">&larr; Settings</button> Main settings</h3>}
+				<div class="pref-columns">
+					<div class="display-options" data-find="theme chat text size zoom scale display startup updates">
+						{page === 'settings' ? <button class="pref-link" type="button" data-panel="main">
+							<svg class="i" viewBox="0 0 24 24" set:html={ICON.sliders}/><b>Main settings</b><svg class="i" viewBox="0 0 24 24" set:html={ICON.right}/>
+						</button> : <>
+							<b>Display</b><div class="sample-chat"><span>How about Thursday?</span><span>You're free after 11.</span></div>
+						</>}
+						{[['ui','Interface size','100%'],['text','Chat text','16 px']].map(([id,label,value]) =>
+							<div class="pref-line">{label}<div class="stepper">
+								<button type="button" data-size={id} data-step="-1" aria-label={`Decrease ${label}`}>&minus;</button>
+								<output data-value={id}>{value}</output>
+								<button type="button" data-size={id} data-step="1" aria-label={`Increase ${label}`}>+</button>
+							</div></div>)}
+						<div class="pref-line">Theme<div class="track">{['System','Light','Dark'].map(t => <button type="button" data-look={t.toLowerCase()}>{t}</button>)}</div></div>
+						{page === 'main' && <div class="pref-links">
+							<button class="pref-link" type="button" data-panel="chat">Chat <small data-chat-style>Plain replies</small></button>
+						</div>}
+					</div>
+					{page === 'settings' ? <div class="pref-side">
+						<div class="quiet-block" data-find="quiet hours notifications">
+							<b><svg class="i" viewBox="0 0 24 24" set:html={ICON.moon}/> Quiet hours</b>
+							<button type="button" data-quiet aria-pressed="false" aria-label="Quiet hours">
+								22:00 - 07:30 <svg width="62" height="62" viewBox="-55 -50 110 100" aria-hidden="true"><path fill="none" stroke="var(--thread-lavender)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg><span></span>
+							</button><small data-notify>Notifications on</small>
+						</div>
+						<div class="devices" data-find="pair iphone qr code">
+							<div><b>Devices</b><small>This computer</small></div>
+							<button type="button" data-panel="phone"><svg class="i" viewBox="0 0 24 24" set:html={STEP.device}/>Add your phone</button>
+						</div>
+					</div> : <div class="pref-system">
+						<b>This computer</b>
+						{['Start at login','Keep running when closed','Stay awake while agents work','Automatic updates'].map((t,i) => <>
+							{i===3 && <b class="pref-links">Updates</b>}
+							<label class="pref-line">{t}<input type="checkbox" checked={i===1}/></label>
+						</>)}
+						<div class="pref-line"><small>loom.rip</small><a href="https://github.com/aaen-studios/loom/releases" target="_blank" rel="noopener">Check for updates</a></div>
+						<div class="pref-links">
+							<button class="pref-link" type="button" data-panel="alerts">Notifications and sounds</button>
+							<button class="pref-link" type="button" data-panel="phone">Devices</button>
+						</div>
+					</div>}
+				</div>
+				{page==='settings' && <>
+					<div class="pref-columns pref-links">
+						{[
+							[['person','About you','about',''],['chat','Chat','chat','Plain replies'],['bell','Notifications and sounds','alerts',''],['voice','Voice','voice','']],
+							[['agents','Agents','agents',String(agents.length)],['spool','Spools','spools','3'],['clock','Routines','routines',''],['yarn','This server','server','']],
+						].map(group => <div>{group.map(([icon,label,id,value]) =>
+							<button type="button" class="pref-link" data-panel={id} data-find={id==='spools'?'Acta Gmail T3 Code':id==='agents'?agents.map(a=>a.name).join(' '):id}>
+								{icon==='yarn'?<svg data-yarn="This computer" width="20" height="20"/>:<svg class="i" viewBox="0 0 24 24" set:html={ICON[icon]}/>}
+								<span>{label}</span><small data-chat-style={id==='chat'?true:undefined}>{value}</small><svg class="i" viewBox="0 0 24 24" set:html={ICON.right}/>
+							</button>)}</div>)}
+					</div>
+					<span data-no-settings hidden>Nothing found</span>
+					<div class="pref-footer pref-links"><small>loom.rip</small><button type="button" data-panel="all">All settings &rsaquo;</button></div>
+				</>}
+			</div>)}
+			<div data-pane="all" hidden>
+				<button type="button" data-panel="settings">&larr; Settings</button>
+				{Object.entries({main:'Main settings',about:'About you',chat:'Chat',alerts:'Notifications and sounds',voice:'Voice',agents:'Agents',brain:'Brain',spools:'Spools',routines:'Routines',server:'This server',phone:'Add your phone'}).map(([id,label])=>
+					<button type="button" class="pref-link" data-panel={id}>{label}</button>)}
+			</div>
+			<div data-pane="about" hidden><button type="button" data-panel="settings">&larr; Settings</button><h3>About you</h3><button type="button" data-panel="memory">Memories</button></div>
+			<div data-pane="alerts" hidden><button type="button" data-panel="settings">&larr; Settings</button><h3>Notifications and sounds</h3>
+				<label class="pref-line">Notifications <input type="checkbox" data-notifications checked/></label>
+				<label class="pref-line">Sounds <input type="checkbox" checked/></label>
+			</div>
+			<div data-pane="chat" hidden><button type="button" data-panel="settings">&larr; Settings</button><div class="folio-grid">
 					<div><b>Chat style</b><div class="track"><button type="button" data-bubbles="false" aria-pressed="true">Plain</button><button type="button" data-bubbles="true" aria-pressed="false">Bubbles</button></div></div>
+			</div></div>
+			<div data-pane="voice" hidden><button type="button" data-panel="settings">&larr; Settings</button><div class="folio-grid">
 					<div class="voice-block"><b>Voice</b><button type="button" data-try>Try dictation</button><svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/></div>
+			</div></div>
+			<div data-pane="agents" hidden><button type="button" data-panel="settings">&larr; Settings</button><div class="folio-grid">
 					<div class="roster"><b>Agents</b><div>{agents.map(a => <button type="button" data-profile={a.name} title={a.name} aria-label={a.name}><svg data-thread data-loop={a.name} data-color={a.color} width="29" height="29"/></button>)}</div></div>
+			</div></div>
+			<div data-pane="spools" hidden><button type="button" data-panel="settings">&larr; Settings</button><div class="folio-grid">
 					<div class="roster"><b>Spools</b><div>{[['Acta',ACTA],['Gmail',GMAIL],['T3 Code',t3Mark]].map(([name,icon]) => <button type="button" data-spool={name} aria-label={name} title={name} set:html={icon}/>)}</div></div>
 				</div>
-				<span data-no-settings hidden>Nothing found</span>
+			</div>
+			<div data-pane="phone" hidden>
+				<button type="button" data-panel="settings">Back to settings</button>
+				<h3>Devices</h3>
+				<div class="phone-code">
+					<b>Add your phone</b>
+					Open Loom on your iPhone and tap Scan a code.
+					<span set:html={sampleCode.createSvgTag(6,24)} />
+					Demo code, opens loom.rip
+				</div>
 			</div>
 			<div data-pane="spool" hidden><button type="button" data-panel="settings">Back to settings</button><h3 data-spool-title></h3><div class="folio-grid"><div><b>Agent access</b>{agents.map(a=><label><input type="checkbox" data-access={a.name}/> {a.name}</label>)}</div></div></div>
 			<div data-pane="server" hidden><h3>This server</h3><div class="folio-grid"><div><b>This computer</b><span>Connected</span></div></div></div>
@@ -312,7 +399,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					     pins_placed, pin_row). -->
 					<span class="pins-at">
 						<button type="button" class="chip pins-btn" data-pins aria-expanded="false" aria-label="Pinned" title="Pinned  Ctrl+Shift+P"
-							><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg
+							><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg
 							><span data-pins-count>2</span></button
 						>
 						<div class="pins-pop" data-pins-pop role="dialog" aria-label="Pinned" hidden>
@@ -320,7 +407,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							<div class="pp-wrap">
 								<div class="pp-list" data-pins-list tabindex="-1"></div>
 								<div class="pp-empty" hidden>
-									<span class="pp-ring"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></span>
+									<span class="pp-ring"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></span>
 									<b>Nothing pinned yet</b>
 									<span>Hover a message and pick Pin</span>
 								</div>
@@ -400,7 +487,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			</div>
 			<div class="winctl" aria-hidden="true">
 				<span><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"></path></svg></span>
-				<span><svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect></svg></span>
+				<span><svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"></rect></svg></span>
 				<span class="close"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"></path></svg></span>
 			</div>
 		</div>
@@ -415,28 +502,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Yesterday 17:20</div>
 				<div class="row you" data-msg data-when="Yesterday 17:20">
 					<div class="bubble">How has my 5 km time come along since spring?</div>
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 				</div>
 				<div class="row reply" data-msg data-by="Juniper" data-when="Yesterday 17:20">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
@@ -456,28 +525,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Today 09:02</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-pin="2" data-when="Today 09:02">
 					<div class="bubble">What's on my plate today?</div>
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Juniper" data-pin="1" data-when="Today 09:02">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="sky" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Juniper</div>
@@ -517,28 +568,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<!-- Biscuit's ✅ on it, the agent's reaction to the message it answers (docs/chat.md,
 					     "Reactions"). -->
 					<div class="bubble">Has the landlord written back about the boiler?<span class="reacts"><button type="button" class="react" data-emoji="✅" data-by="Biscuit" aria-label="✅"></button></span></div>
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 				</div>
 				<div class="row reply" data-msg data-by="Biscuit" data-when="Today 08:40">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="apricot" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="routed" role="button" aria-label="Answered by Biscuit, mail"
@@ -602,28 +635,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Today 10:40</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 10:40">
 					<div class="bubble">Whose turn is it to buy coffee?</div>
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Pip" data-when="Today 10:40">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="lavender" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="routed" role="button" aria-label="Answered by Pip, the flat's chores"
@@ -653,16 +668,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				     pulls taut in ink and it says Connected · 12 tools, with Change…. -->
 				<div class="time-line">Today 10:52</div>
 				<div class="row reply" data-msg data-by="Moss" data-when="Today 10:52">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="mint" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Moss</div>
@@ -701,28 +707,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<div class="time-line">Today 11:15</div>
 				<div class="row you unsent" data-msg data-scene="ask" data-when="Today 11:15">
 					<div class="bubble">The flashcards app breaks on the train. Can you make it work offline?</div>
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 				</div>
 				<div class="row reply unsent" data-msg data-scene="reply" data-by="Moss" data-when="Today 11:15">
-					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-					<div class="msg-bar" role="toolbar" aria-label="Message">
-						<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-						<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-						<span class="bar-line" aria-hidden="true"></span>
-						<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-						<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-					</div>
+					<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 					<svg data-thread data-color="mint" width="14" height="10" class="reply-thread head"></svg>
 					<div class="body">
 						<div class="who">Moss</div>
@@ -819,6 +807,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		</div>
 
 		<div class="composer-wrap">
+			<div class="composer-tools">
+				<label class="chip brain">
+					{claude?.icon && <span class="brain-icon" title={claude.name} style={`--icon: url(${claude.icon})`} />}
+					<select aria-label="Model"><option>Opus 5.5</option><option>Sonnet</option></select>
+				</label>
+				<label class="chip mode">
+					<svg class="i" viewBox="0 0 24 24"><path d="M12 2C9 4 6 5 4 5v7q0 6 8 10 8-4 8-10V5q-4 0-8-3ZM9 12l2 2 4-4"/></svg>
+					<select aria-label="Permissions"><option>Asks when it's risky</option><option>Asks first</option><option>Doesn't ask</option></select>
+				</label>
+			</div>
 			<div class="composer">
 				<!-- What the message replies to, while it's written (app.rs, reply_bar). -->
 				<div class="reply-bar" data-reply-bar hidden>
@@ -867,18 +865,14 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					))
 				}
 				<div class="composer-row">
-					<button type="button" class="icon-btn c plus-btn" data-plus-btn aria-label="Add" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"></path></svg></button>
+					<button type="button" class="icon-btn c plus-btn" data-plus-btn aria-label="Attach, skills and routines" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></button>
 					<span class="field"
 						><span class="typed"></span><span class="placeholder agent-ph">Reply to <span data-ph-name>Juniper</span></span><span class="placeholder room-ph"
 							>Message {flat.name}</span
 						></span
 					>
 					<!-- The smiley, which opens the emoji picker (app.rs, emoji_button). -->
-					<span class="icon-btn c"
-						><svg class="i" viewBox="0 0 24 24"
-							><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg
-						></span
-					>
+					<span class="icon-btn c"><svg class="i" viewBox="0 0 24 24" set:html={ICON.smile}/></span>
 					<!-- The mic, loom's own dictation: the words come in as they're said. -->
 					<span class="icon-btn c" data-mic role="button" aria-label="Dictation" aria-pressed="false"
 						><svg class="i" viewBox="0 0 24 24"
@@ -891,20 +885,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<button type="button" class="send" data-main="live" data-main-btn aria-label="Start voice mode" title="Start voice mode">
 						<svg class="i up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"></path></svg>
 						<svg class="i stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"></rect></svg>
-						<svg class="i wave" viewBox="0 0 24 24"><path d="M2 12c2.5 0 3-5 6-5s3.5 10 7 10 3.5-5 7-5"></path></svg>
+						<svg class="i audio" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></svg>
 					</button>
 				</div>
 				<div class="recording" hidden>
 					<svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/>
 					<time>0:00</time><button type="button" data-discard>Discard</button><button type="button" data-pause>Pause</button><button type="button" data-keep>Keep text</button>
 				</div>
-			</div>
-			<div class="composer-tools">
-				<label class="chip brain">
-					{claude?.icon && <span class="brain-icon" style={`--icon: url(${claude.icon})`} />}
-					<select aria-label="Model"><option>Opus 5.5</option><option>Sonnet</option></select>
-				</label>
-				<label class="chip mode"><select aria-label="Permissions"><option>Asks when it's risky</option><option>Asks first</option><option>Doesn't ask</option></select></label>
 			</div>
 		</div>
 		<div class="live" data-live>
@@ -1083,10 +1070,31 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		<button type="button" role="menuitem" data-pick="ask"><svg class="i" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"></path></svg>Ask about this</button>
 	</div>
 </template>
-<!-- A message's menu, from the ⋯ on its bar (app.rs, ctx_menu): its quick reactions on top
-     (react_strip), then a line, Reply, Copy, Pin or Unpin, Branch from here, Make a card…, as Acta
-     is connected, and Delete in red, after a line, which goes at once and leaves a quiet mark
-     where it was (deleted_mark). -->
+<template id="demo-agent-menu">
+	<div class="msg-menu" role="menu">
+		{[
+			['edit','pencil','Edit'],['pins','pin','Pinned messages'],['browser','screen','Open browser'],
+			['pin','pin','Pin to top'],['folder','folderIn','Move to folder'],['mute','muted','Mute sounds'],
+			['more','more','More'],
+		].map(([action, icon, label]) => <>
+			{['pin','more'].includes(action) && <div class="menu-line" role="separator"/>}
+			<button type="button" role="menuitem" data-agent-act={action}>
+				<svg class="i" viewBox="0 0 24 24" set:html={ICON[icon]}/><span>{label}</span>
+				{['more','folder'].includes(action) && <svg class="i" viewBox="0 0 24 24" set:html={ICON.right}/>}
+				{action === 'pins' && <small/>}
+			</button>
+		</>)}
+	</div>
+</template>
+<template id="demo-message-bar">
+	<div class="msg-bar" role="toolbar" aria-label="Message">
+		<button type="button" class="bar-pick" aria-label="React" title="React"><svg class="i" viewBox="0 0 24 24" set:html={ICON.smile}/></button>
+		<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5M20 18v-2a4 4 0 0 0-4-4H4"/></svg></button>
+		<button type="button" data-copy-reply aria-label="Copy" title="Copy"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg></button>
+		<button type="button" data-pin-reply aria-label="Pin" title="Pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5M7 3h10M8.5 3v9L5 15v2h14v-2l-3.5-3V3"/></svg></button>
+		<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+	</div>
+</template>
 <template id="demo-more">
 	<div class="msg-menu" role="menu">
 		<div class="menu-reacts">
@@ -1096,13 +1104,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			<button type="button" data-react="🎉" aria-label="React 🎉" title="React">🎉</button>
 			<button type="button" data-react="👎" aria-label="React 👎" title="React">👎</button>
 			<button type="button" data-react="❓" aria-label="React ❓" title="React">❓</button>
-			<span class="menu-reacts-line" aria-hidden="true"></span>
-			<button type="button" data-react-pick aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
+			<button type="button" data-react-pick aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24" set:html={ICON.smile}/></button>
 		</div>
 		<div class="menu-line" role="separator"></div>
 		<button type="button" role="menuitem" data-act="reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>Reply</button>
 		<button type="button" role="menuitem" data-act="copy"><svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button>
-		<button type="button" role="menuitem" data-act="pin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg><span>Pin</span></button>
+		<button type="button" role="menuitem" data-act="pin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg><span>Pin</span></button>
 		<button type="button" role="menuitem" data-act="branch"><svg class="i" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"></path><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle></svg>Branch from here</button>
 		<button type="button" role="menuitem" data-act="card"><svg class="i" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 .83.18 2 2 0 0 0 .83-.18l8.58-3.9a1 1 0 0 0 0-1.831z"></path><path d="M16 17h6"></path><path d="M19 14v6"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 .825.178"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l2.116-.962"></path></svg>Make a card…</button>
 		<div class="menu-line" role="separator"></div>
@@ -1132,30 +1139,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 <template id="demo-live-you">
 	<div class="row you" data-msg data-when="Today 11:32">
 		<div class="bubble"></div>
-		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-		<div class="msg-bar" role="toolbar" aria-label="Message">
-			<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-			<span class="bar-line" aria-hidden="true"></span>
-			<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-			<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-		</div>
+		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 	</div>
 </template>
 <template id="demo-live-reply">
 	<div class="row reply" data-msg data-when="Today 11:32">
-		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg></button>
-		<div class="msg-bar" role="toolbar" aria-label="Message">
-			<button type="button" class="bar-react" data-emoji="👍" aria-label="React 👍" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-react" data-emoji="❤️" aria-label="React ❤️" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-react" data-emoji="😂" aria-label="React 😂" title="React" aria-pressed="false"></button>
-			<button type="button" class="bar-pick" aria-label="More emoji" title="More emoji"><svg class="i" viewBox="0 0 24 24"><path d="M15 10V9M16.472 15a6 6 0 0 1-8.943 0M9 10V9"></path><circle cx="12" cy="12" r="10"></circle></svg></button>
-			<span class="bar-line" aria-hidden="true"></span>
-			<button type="button" class="reply-btn" aria-label="Reply" title="Reply"><svg class="i" viewBox="0 0 24 24"><path d="m9 17-5-5 5-5"></path><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg></button>
-			<button type="button" class="more-btn" aria-label="More" title="More" aria-haspopup="menu"><svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
-		</div>
+		<button type="button" class="pin-btn" aria-label="Unpin" title="Unpin"><svg class="i" viewBox="0 0 24 24"><path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/></svg></button>
 		<svg data-thread width="14" height="10" class="reply-thread head"></svg>
 		<div class="body">
 			<div class="who"></div>
@@ -1168,10 +1157,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	/* The window, as the app is: 1120 wide by default, every size from the tokens. */
 	.app {
 		--tint: var(--thread-sky);
+		--ui-scale: 1;
+		zoom: var(--ui-scale);
 		position: relative;
 		display: flex;
-		height: 640px;
-		max-width: 1120px;
+		height: calc(640px / var(--ui-scale));
+		max-width: calc(1120px / var(--ui-scale));
 		margin: 0 auto;
 		overflow: hidden;
 		text-align: left;
@@ -1233,15 +1224,14 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		width: var(--layout-sidebar);
 		flex: none;
 		overflow: hidden;
-		background: var(--side);
-		border-right: 1px solid var(--line);
+		background: var(--bg);
 		transition: width 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
 	}
 	.side-top {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		height: var(--layout-titlebar);
+		height: 56px;
 		padding: 0 12px 0 16px;
 		flex: none;
 	}
@@ -1249,6 +1239,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: flex;
 		gap: 2px;
 	}
+	.app:not(.railed) .side-top, .app:not(.railed) .list {
+		margin-inline: 10px;
+		background: var(--bg);
+		border: 1px solid var(--line);
+	}
+	.app:not(.railed) .side-top { border-bottom: 0; border-radius: 23px 23px 0 0; }
+	.app:not(.railed) .list { border-top: 0; border-radius: 0 0 23px 23px; margin-bottom: 14px; }
 	.icon-btn.small {
 		width: var(--control-icon-small);
 		height: var(--control-icon-small);
@@ -1259,14 +1256,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.bar:hover {
 		color: var(--ink);
-	}
-	/* On the rail it's always the control that opens the sidebar. */
-	.bar .open,
-	.app.railed .bar .shut {
-		display: none;
-	}
-	.app.railed .bar .open {
-		display: block;
 	}
 	/* One column the sidebar's width: a long status after a name cuts off with an
 	   ellipsis instead of widening the list and pushing the tiles right. */
@@ -1641,8 +1630,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		color: var(--ink-3);
 	}
 	.gear .i {
-		width: 16px;
-		height: 16px;
+		width: 19px;
+		height: 19px;
 	}
 
 	.side .gear, .side .server { cursor: pointer; }
@@ -1661,22 +1650,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		margin-top: auto;
 		border: 1px solid var(--line);
 		border-bottom: none;
-		border-radius: 24px 24px 0 0;
-		width: 56px;
+		border-radius: 22px 22px 0 0;
+		width: 58px;
 		background: var(--bg);
 	}
+	.side-top .bar .i { width: 19px; height: 19px; }
 	.app.railed :is(.new-row, .side-line, .agent-text, .tile-name, .server-text) {
 		display: none;
 	}
 	.app.railed .list {
 		justify-items: center;
-		width: 56px;
+		width: 58px;
 		flex: 0 1 auto;
 		overflow: auto;
 		scrollbar-width: none;
-		padding: 0 0 6px;
+		padding: 0 0 10px;
+		gap: 5px;
 		margin-bottom: auto;
-		border-radius: 0 0 24px 24px;
+		border-radius: 0 0 22px 22px;
 		border: 1px solid var(--line);
 		border-top: none;
 		background: var(--bg);
@@ -1707,8 +1698,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: none;
 	}
 	.app.railed :is(.agent, .tile) {
-		width: 40px;
-		height: 40px;
+		width: 42px;
+		height: 42px;
 		padding: 0;
 		justify-content: center;
 		border-radius: 50%;
@@ -1719,16 +1710,22 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.app.railed .tile:not(.on):hover {
 		background: var(--hover);
 	}
-	.app.railed .tile svg {
-		width: 26px;
-		height: 22px;
+	.app.railed :is(.agent, .tile) svg[data-loop] {
+		width: 31px;
+		height: 31px;
 	}
-	.app.railed .side-foot {
-		height: var(--layout-titlebar);
+	.app.railed:not(.in-room):not(.in-moss) .agent.on,
+	.app.railed.in-moss .agent[data-agent='Moss'] {
+		background: color-mix(in srgb, var(--tint) 13%, var(--bg));
+	}
+	.app .side-foot {
+		height: 72px;
 		gap: 3px;
-		padding: 0;
+		padding: 0 7px 24px;
+		justify-content: flex-start;
 	}
-	.app.railed .server {
+	.app .side-foot .server-text { display:none; }
+	.app .side-foot .server {
 		flex: none;
 		width: 35px;
 		padding: 0;
@@ -1758,7 +1755,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		flex: 1;
 		min-width: 0;
 		align-self: stretch;
-		padding: 0 16px;
+		padding: 0 4px 0 16px;
 		overflow: hidden;
 	}
 	/* In a narrow window it gives way as the app's does (desktop/src/model/header.rs): demo.ts
@@ -1775,12 +1772,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.header.fit-thread .room-btn > .weave {
 		display: none;
 	}
-	.header.fit-close,
-	.header.fit-close .chips {
+	.header.fit-close {
 		gap: 8px;
-	}
-	.header.fit-close .context-at {
-		margin-left: -4px;
 	}
 	/* Nothing in it shrinks by itself: demo.ts gives the name and the mode's words their
 	   widths once every step is taken (model::header::fit). */
@@ -1813,18 +1806,18 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.agent-btn {
 		gap: 10px;
 		font-size: 15px;
-		font-weight: 600;
+		font-weight: 500;
 		color: var(--ink);
 		cursor: pointer;
-		height: 38px;
+		height: 42px;
 		padding: 0 14px;
 		border-radius: 30px;
 		border: 1px solid var(--line);
 		box-shadow: 0 2px 5px rgb(0 0 0 / 0.06);
 	}
 	.agent-btn svg[data-thread] {
-		width: 26px;
-		height: 26px;
+		width: 28px;
+		height: 28px;
 		display: block;
 	}
 	@media (min-width: 561px) {
@@ -1833,7 +1826,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.chips {
 		display: flex;
 		align-items: center;
-		gap: 16px;
+		align-self: flex-start;
+		height: 48px;
+		gap: 1px;
 		min-width: 0;
 	}
 	.chip {
@@ -1846,8 +1841,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	/* The program's icon from the ACP Registry, drawn in the chip's ink, as the app draws it. */
 	.brain-icon {
-		width: 12px;
-		height: 12px;
+		width: 16px;
+		height: 16px;
 		flex: none;
 		background: currentColor;
 		-webkit-mask: var(--icon) center / contain no-repeat;
@@ -1855,13 +1850,18 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.winctl {
 		display: flex;
-		gap: 2px;
-		padding: 0 8px;
+		align-self: flex-start;
+		align-items: center;
+		height: 48px;
+		padding-right: 8px;
 	}
+	.winctl::before { content:''; margin:0 6px; width:1px; height:15px; background:var(--line-strong); }
+	.winctl .i { width:16px; height:16px; }
+	.pins-btn .i, .gear .i { width:18px; height:18px; }
 	.winctl span {
 		display: grid;
 		place-items: center;
-		width: 34px;
+		width: 28px;
 		height: 28px;
 		border-radius: var(--radius-row);
 		color: var(--ink-3);
@@ -1976,14 +1976,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: flex;
 		justify-content: flex-end;
 	}
-	/* What the person wrote: the bubble grey with a breath of the agent's colour, a little more
-	   in the dark, as the app draws it by default (Vibrant bubbles, the colour itself, is a
-	   choice in its settings). */
+	/* The agent's colour over the chat background, as in person_bubble. */
+	.msgs .bubble, .msgs .said {
+		font-size: var(--size-reply);
+		line-height: var(--line-reply);
+	}
 	.bubble {
 		max-width: 520px;
 		padding: 10px 16px;
 		border-radius: var(--radius-bubble);
-		background: color-mix(in srgb, var(--tint) 7%, var(--bubble));
+		background: color-mix(in srgb, var(--tint) 10%, var(--bg));
 		overflow-wrap: anywhere;
 	}
 	/* A table or a code block takes the column's width, as the app's does, its words
@@ -1999,11 +2001,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	@media (prefers-color-scheme: dark) {
 		:root:not([data-theme='light']) .bubble {
-			background: color-mix(in srgb, var(--tint) 12%, var(--bubble));
+			background: color-mix(in srgb, var(--tint) 16%, var(--bg));
 		}
 	}
 	:root[data-theme='dark'] .bubble {
-		background: color-mix(in srgb, var(--tint) 12%, var(--bubble));
+		background: color-mix(in srgb, var(--tint) 16%, var(--bg));
 	}
 	.reply {
 		display: flex;
@@ -2013,6 +2015,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: none;
 	}
 	.app:not(.bubbles) .msgs .said { padding: 0; background: none; }
+	.app:not(.bubbles) .msgs:not(.room) .who { display: none; }
 	.body {
 		display: flex;
 		flex-direction: column;
@@ -2863,45 +2866,25 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.55);
 	}
 
-	/* A message's bar (docs/design.md, "A message's bar"; app.rs, message_bar): on hover, one
-	   raised bar on its bubble's top right corner, the person's or a reply's first, or on the
-	   message's own box when it starts with something else (demo.ts puts it there), with
-	   👍 ❤️ 😂, each the person's own on or off, the smiley for more emoji, a line, Reply and
-	   the ⋯ that opens its menu, which has Pin and Branch from here. */
+	/* Reserve one strip under the last block regardless of sender or bubble style. */
 	.msgs .row[data-msg] {
 		position: relative;
 		border-radius: var(--radius-bubble);
 		transition: background-color 0.3s;
 	}
-	.bubble:has(> .msg-bar),
-	.said:has(> .msg-bar) {
-		position: relative;
-	}
 	.msg-bar {
 		position: absolute;
 		z-index: 2;
-		top: -26px;
-		right: -8px;
+		bottom: 8px;
+		left: -7px;
 		display: flex;
 		align-items: center;
 		gap: 1px;
-		padding: 2px;
-		background: var(--card-fill);
-		border: 1px solid var(--line-strong);
-		border-radius: var(--radius-card);
-		box-shadow: var(--card-shadow);
 		opacity: 0;
 		pointer-events: none;
 		transition: opacity 0.12s;
 	}
-	@media (prefers-color-scheme: light) {
-		:root:not([data-theme='dark']) .msg-bar {
-			border-color: var(--line);
-		}
-	}
-	:root[data-theme='light'] .msg-bar {
-		border-color: var(--line);
-	}
+	.you > .msg-bar { left: auto; right: 0; }
 	.row:hover .msg-bar,
 	.msg-bar:focus-within,
 	.row.menu-open .msg-bar {
@@ -2912,8 +2895,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: grid;
 		place-items: center;
 		flex: none;
-		width: 24px;
-		height: 24px;
+		width: 30px;
+		height: 30px;
 		padding: 0;
 		border: 0;
 		border-radius: 6px;
@@ -2934,24 +2917,19 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--active);
 		color: var(--ink);
 	}
-	/* Drawn from data-emoji, so the bubble that holds the bar keeps its words as they are. */
-	.bar-react::before {
-		content: attr(data-emoji);
-	}
-	/* A quick reaction the person has on it. */
-	.msg-bar .bar-react[aria-pressed='true'] {
-		background: var(--active);
-	}
 	.msg-bar .i {
-		width: 14px;
-		height: 14px;
+		width: 17px;
+		height: 17px;
 	}
-	.bar-line {
-		flex: none;
-		width: 1px;
-		height: 14px;
-		margin: 0 2px;
-		background: var(--line);
+	@media (min-width: 641px) {
+		.msgs .row[data-msg]:not(.deleted) { padding-bottom: 42px; }
+		.msgs .row[data-msg]:not(.deleted):has(.reacts) { padding-bottom: 64px; }
+		.msg-bar::after {
+			content: attr(data-time);
+			margin-left: 4px;
+			font-size: var(--size-caption);
+			color: var(--ink-3);
+		}
 	}
 	/* A pinned message keeps its pin by its corner, which unpins it, and gives way to the bar
 	   on hover. */
@@ -3549,11 +3527,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	/* Drawn as a message's bar is (app.rs, menu_card): its card, line and shadow. */
 	.msg-menu {
 		position: absolute;
-		z-index: 5;
+		z-index: 12;
 		display: flex;
 		flex-direction: column;
-		width: 200px;
-		padding: 3px;
+		width: min(245px, calc(100% - 16px));
+		max-height: calc(100% - 16px);
+		overflow-y: auto;
+		padding: 6px;
 		background: var(--card-fill);
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius-card);
@@ -3569,27 +3549,31 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.msg-menu button {
 		display: flex;
+		flex: none;
 		align-items: center;
-		gap: 9px;
-		height: 28px;
-		padding: 0 9px 0 7px;
+		gap: 12px;
+		height: 36px;
+		padding: 0 11px;
 		border: 0;
 		border-radius: var(--radius-row);
 		background: transparent;
 		color: var(--ink);
 		font: inherit;
-		font-size: var(--size-small);
+		font-size: var(--size-body);
 		text-align: left;
 		cursor: pointer;
 	}
+	.msg-menu [data-agent-act] span { flex: 1; }
+	.msg-menu small { color: var(--ink-3); }
+	.msg-menu button:disabled { opacity: .5; cursor: default; }
 	.msg-menu button:hover,
 	.msg-menu button.lit {
 		background: var(--hover);
 	}
 	.msg-menu .i {
-		width: 14px;
-		height: 14px;
-		color: var(--ink-3);
+		width: 17px;
+		height: 17px;
+		color: var(--ink-2);
 	}
 	.msg-menu .danger,
 	.msg-menu .danger .i {
@@ -3598,11 +3582,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.menu-line {
 		flex: none;
 		height: 1px;
-		margin: 3px 4px;
+		margin: 6px 7px;
 		background: var(--line);
 	}
-	/* The menu's quick reactions on top (app.rs, react_strip): six emoji, each the person's own
-	   on or off, a short line and the smiley for the rest, then the menu's line. */
+	/* Quick reactions sit between the actions and Delete. */
 	.menu-reacts {
 		display: flex;
 		align-items: center;
@@ -3613,34 +3596,25 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.msg-menu .menu-reacts button {
 		display: grid;
 		place-items: center;
-		flex: none;
-		width: 24px;
-		height: 24px;
+		flex: 0 1 auto;
+		min-width: 0;
+		width: 29px;
+		height: 29px;
 		padding: 0;
 		border-radius: 6px;
-		font-size: 15px;
+		font-size: 17px;
 		line-height: 1;
 	}
 	.msg-menu .menu-reacts button.on {
 		background: var(--active);
 	}
 	.msg-menu .menu-reacts .i {
-		width: 14px;
-		height: 14px;
-		color: var(--ink-3);
+		width: 19px;
+		height: 19px;
+		color: var(--ink-2);
 	}
 	.msg-menu .menu-reacts button:hover .i {
 		color: var(--ink);
-	}
-	.menu-reacts-line {
-		flex: none;
-		width: 1px;
-		height: 14px;
-		margin: 0 2px;
-		background: var(--line);
-	}
-	.menu-reacts + .menu-line {
-		margin-top: 0;
 	}
 	/* Every other menu, dropdown, picker and small popover is drawn as the message menu is
 	   (app.rs, MenuLook): the card's fill, a hairline edge, its corners and the menu's shadow. */
@@ -4500,7 +4474,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 
 	/* The composer: the reply bar over the words, then the + , the words and the buttons. */
 	.composer-wrap {
-		padding: 4px 24px 16px;
+		padding: 4px 24px 14px;
 		flex: none;
 	}
 	.composer {
@@ -4510,7 +4484,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		gap: 8px;
 		max-width: var(--space-column);
 		margin: 0 auto;
-		padding: 8px 12px;
+		padding: 6px 10px;
 		background: var(--bg);
 		border: 1px solid var(--line-strong);
 		border-radius: 22px;
@@ -4518,9 +4492,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.composer-tools, .recording:not([hidden]) {
 		display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-		margin: 4px auto 0; max-width: var(--space-column); color: var(--ink-2); font-size: 12px;
+		margin: 0 auto 4px; max-width: var(--space-column); color: var(--ink-2); font-size: 12px;
 	}
-	.composer-tools select { font: inherit; cursor: pointer; color: inherit; background: var(--bg); border: none; }
+	.composer-tools .i { width: 16px; height: 16px; }
+	.composer-tools select { font: inherit; cursor: pointer; color: inherit; background: transparent; border: none; }
+	.composer-row .icon-btn .i, .send .i:not(.stop) { width: 20px; height: 20px; }
+	.composer-row .i, .composer-tools .i, .msg-bar .i, .side-tools .i, .gear .i { stroke-width: 1.8; }
 	.composer .send { border-radius: 50%; }
 	.recording:not([hidden]) { width:100%; border-top:1px solid var(--line); padding-top: 6px; }
 	.recording time { margin-right:auto; }
@@ -4531,21 +4508,69 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background:color-mix(in srgb,var(--bg) 36%,transparent); backdrop-filter:blur(5px);
 	}
 	.folio-dialog {
-		position:relative; padding:24px; width:min(92%, 744px); max-height:90%; overflow:auto;
+		position:relative; padding:clamp(12px,3%,24px); width:min(94%,774px); max-height:94%; overflow:auto;
+		container-type:inline-size;
 		border:1px solid var(--line); background:var(--bg); border-radius:20px; box-shadow:var(--shadow);
 	}
-	.folio-dialog h3 { font-size:20px; margin:0 0 18px; }
+	.folio-dialog h3 { display:flex; align-items:center; gap:10px; font-size:22px; margin:0 32px 20px 0; line-height:1.4; }
+	.folio-dialog h3 button { color:var(--ink-2); font-size:14px; padding:0; }
+	.pref-columns { display:grid; grid-template-columns:1fr 1fr; gap:16px; font-size:14px; }
+	.pref-columns b { display:flex; align-items:center; gap:10px; font-weight:600; font-size:17px; }
+	.pref-columns .i { width:18px; height:18px; color:var(--ink-2); }
+	.folio-dialog small { display:block; font-size:13px; color:var(--ink-2); }
+	.pref-side { display:grid; gap:12px; }
+	[data-pane=settings] .display-options, .devices, .quiet-block { padding:15px 18px; border-radius:18px; }
+	[data-pane=settings] .display-options { background:var(--side); }
+	.devices, .pref-line, .pref-footer { display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; }
+	.devices { border:1px solid var(--line); }
+	.devices button { display:flex; gap:6px; font-weight:500; font-size:13px; align-items:center; background:color-mix(in srgb,var(--ok) 12%,var(--bg)); color:var(--ink); }
+	.devices button .i { width:16px; color:var(--ok); }
+	.pref-line { min-height:46px; font-weight:400; }
+	.pref-line a { color:var(--ink); font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:10px; }
+	.pref-line input { appearance:none; width:36px; height:21px; border-radius:15px; background:var(--line-strong); padding:3px; cursor:pointer; }
+	.pref-line input::before { content:''; display:block; border-radius:50%; background:var(--bg); width:15px; height:15px; }
+	.pref-line input:checked { background:var(--ink); }
+	.pref-line input:checked::before { transform:translateX(15px); }
+	.pref-line .track { gap:2px; padding:3px; border-radius:11px; background:var(--active); }
+	.pref-line .track button { font-size:13px; padding:4px 10px; background:none; }
+	.pref-line .track [aria-pressed=true] { box-shadow:0 1px 4px #0002; background:var(--bg); }
+	.stepper { display:flex; align-items:center; justify-content:space-between; width:136px; border:1px solid var(--line); background:var(--bg); border-radius:10px; font-size:13px; }
+	.stepper button { width:30px; height:30px; padding:0; font-size:16px; }
+	.stepper button:disabled { opacity:.3; cursor:default; }
+	.pref-links { border-top:1px solid var(--line); margin-top:14px; padding-top:9px; }
+	.pref-footer button { font-size:13px; }
+	.folio-dialog .pref-link { width:100%; display:flex; align-items:center; text-align:left; background:transparent; font-size:14px; min-height:43px; gap:11px; }
+	.pref-link span, .pref-link b { flex:1; }
+	.pref-link .i:last-child { width:15px; }
+	.display-options .pref-link[data-panel=main] { padding:0; min-height:31px; margin-bottom:8px; }
+	.folio-dialog .pref-link:hover, .stepper button:enabled:hover { background:var(--hover); }
+	.pref-system { border-left:1px solid var(--line); padding-left:22px; }
+	.sample-chat { background:var(--side); border-radius:16px; padding:16px; margin:9px 0; display:grid; gap:10px; font-size:var(--size-reply); line-height:1.4; }
+	.sample-chat span:first-child, .bubbles .sample-chat span:last-child { justify-self:end; background:color-mix(in srgb,var(--tint) 10%,var(--bg)); padding:8px 14px; border-radius:15px; }
+	.bubbles .sample-chat span:last-child { justify-self:start; background:var(--bg); }
+	.folio-dialog [hidden], .folio-dialog .pref-link[hidden] { display:none; }
+	@container (max-width:665px) {
+		.pref-columns { grid-template-columns:1fr; gap:10px; }
+		.pref-system { padding:0; border:none; }
+	}
+	@container (max-width:330px) {
+		.folio-dialog h3 { font-size:18px; flex-wrap:wrap; }
+		.folio-dialog [data-pane=settings] [data-settings-search] { position:static; width:100%; margin-bottom:10px; }
+		[data-pane=settings] .display-options, .devices, .quiet-block { padding:12px; }
+		.pref-link { gap:5px; padding-inline:4px; }
+		.pref-line .track button { padding-inline:6px; }
+		.stepper { width:116px; }
+	}
 	.folio-dialog [data-dismiss] { position:absolute; right:12px; top:14px; }
+	.phone-code { display: grid; justify-items: center; gap: 14px; text-align: center; padding: 24px; }
+	.phone-code span { border-radius: 14px; overflow: hidden; background: white; }
+	.phone-code :global(svg) { display: block; }
 	.folio-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(226px,100%),1fr)); gap:12px; }
 	.folio-grid > div { display:flex; flex-direction:column; gap:12px; justify-content:space-between; padding:16px; background:var(--side); border:1px solid var(--line); border-radius:16px; }
 	.folio-grid b { font-weight:550; }
 	.folio-grid > div[hidden] { display:none; }
 	.folio-grid > div { min-height:110px; }
 	.folio-dialog [data-settings-search] { position:absolute; top:18px; right:56px; width:min(42%,186px); height:34px; background:var(--side); color:var(--ink); border:none; padding:0 10px; border-radius:10px; font:inherit; font-size:13px; }
-	.folio-grid .samples { display:flex; gap:9px; }
-	.folio-grid .samples button { background:none; padding:2px; flex:1; color:var(--ink-2); font-size:12px; }
-	.folio-grid .samples svg { display:block; border-radius:9px; margin-bottom:7px; width:100%; }
-	.folio-grid .samples button[aria-pressed=true] svg { outline:2px solid var(--tint); outline-offset:2px; }
 	.folio-grid .roster button { display:grid; place-items:center; width:39px; height:39px; padding:0; box-shadow:0 1px 4px #1112; }
 	.folio-grid [data-spool] :global(svg) { width:23px; height:23px; }
 	.profile-look { display:grid; grid-template-columns:36% 1fr; gap:18px; }
@@ -4556,7 +4581,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.profile-look [data-characters] :global(button[aria-pressed=true]) { background:color-mix(in srgb,var(--tint) 11%,var(--bg)); }
 	@media(max-width:680px){.profile-look { grid-template-columns:1fr; }}
 	.voice-block, .quiet-block { position:relative; }
-	.folio-grid .quiet-block { background:color-mix(in srgb,var(--thread-lavender) 9%,var(--side)); }
+	.quiet-block { background:color-mix(in srgb,var(--thread-lavender) 9%,var(--side)); }
+	.quiet-block [data-quiet] { width:100%; height:55px; }
+	.quiet-block [data-quiet] svg { position:absolute; right:16px; bottom:9px; }
 	.folio-dialog [data-try] { align-self:flex-start; box-shadow:0 1px 4px #1112; font-size:13px; }
 	.bobbin { width:42px; fill:none; stroke:var(--tint); stroke-linecap:round; stroke-linejoin:round; stroke-width:3.2; }
 	.voice-block .bobbin { position:absolute; width:28%; right:12px; bottom:12px; max-width:90px; }
@@ -4651,7 +4678,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	   clockwise from the top as the session fills, warm from 70% and red from 90%. */
 	.context-at {
 		display: flex;
-		margin-left: -8px;
 	}
 	.context-at[hidden] {
 		display: none;
@@ -4970,7 +4996,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.send[data-main='send'] .up,
 	.send[data-main='stop'] .stop,
-	.send[data-main='live'] .wave {
+	.send[data-main='live'] .audio {
 		opacity: 1;
 		transform: none;
 	}
@@ -5249,7 +5275,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	   them (demo.ts, fitHeader). */
 	@media (max-width: 860px) {
 		.app {
-			height: 600px;
+			height: calc(600px / var(--ui-scale));
 		}
 	}
 	@keyframes side-in {
@@ -5267,6 +5293,16 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.shade {
 		display: none;
 	}
+	.app.drawer .side {
+		display:flex; position:absolute; inset:0 auto 0 0; z-index:9;
+		width:min(var(--layout-sidebar),82%); background:transparent;
+		animation:side-in .22s cubic-bezier(.2,.7,.3,1) both;
+	}
+	.app.drawer .shade {
+		display:block; position:absolute; inset:0; z-index:8;
+		background:rgb(0 0 0 / .16); animation:shade-in .22s ease both;
+	}
+	@media (min-width:561px) { .app.drawer .main { margin-left:var(--layout-rail); } }
 	/* No room for the rail, as on a phone: the header's control opens the whole sidebar over
 	   the chat, with a shade over the rest, and a row, the sidebar's own control or the shade
 	   closes it (demo.ts). */
@@ -5275,27 +5311,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		.composer-tools .chip { padding-inline:2px; }
 		.side {
 			display: none;
-		}
-		.app.drawer .side {
-			display: flex;
-			position: absolute;
-			top: 0;
-			bottom: 0;
-			left: 0;
-			z-index: 9;
-			width: min(var(--layout-sidebar), 82%);
-			box-shadow: var(--shadow);
-		}
-		.app.drawer .shade {
-			display: block;
-			position: absolute;
-			inset: 0;
-			z-index: 8;
-			background: rgb(0 0 0 / 0.16);
-			animation: shade-in 0.22s ease both;
-		}
-		.app.drawer .side {
-			animation: side-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 		}
 		.app.drawer .lights {
 			z-index: 10;
@@ -5334,7 +5349,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			padding: 0 16px;
 		}
 		.app {
-			height: 560px;
+			height: calc(560px / var(--ui-scale));
 			border-radius: 12px;
 		}
 		.chat,

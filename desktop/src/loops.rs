@@ -2,6 +2,7 @@
 //! Each segment starts with its degree (0 moves the pen), then control points
 //! and the endpoint. The moving tail starts at the common join (-30, 8).
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -20,6 +21,83 @@ type Contour = Vec<Vec<f32>>;
 static CAST: LazyLock<BTreeMap<String, Contour>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../design/loops.json")).expect("Loop contours")
 });
+
+/// Only strands present on this desktop's first Folio launch get automatic
+/// faces. The server keeps the originals, including all the drawing points.
+#[derive(Default)]
+pub struct LegacyLooks {
+    file: Option<PathBuf>,
+    presets: Option<BTreeMap<String, String>>,
+}
+
+impl LegacyLooks {
+    fn key(a: &Agent) -> String {
+        if a.shape == "drawn" {
+            // A drawing edited on another device is a new choice too.
+            format!("drawn:{}", thread::seed_of(&format!("{:?}", a.drawing)))
+        } else {
+            a.shape.clone()
+        }
+    }
+
+    pub fn load(folder: PathBuf) -> Self {
+        let file = folder.join("loop-defaults.json");
+        let presets = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        Self {
+            file: Some(file),
+            presets,
+        }
+    }
+
+    fn save(&self) {
+        if let Some(file) = &self.file {
+            let _ = std::fs::write(file, serde_json::to_vec(&self.presets).unwrap());
+        }
+    }
+
+    pub fn apply(&mut self, agents: &mut [Agent]) {
+        if self.file.is_none() || agents.is_empty() {
+            return;
+        }
+        if self.presets.is_none() {
+            self.presets = Some(
+                agents
+                    .iter()
+                    .filter(|a| a.outline().is_some())
+                    .map(|a| (a.id.clone(), Self::key(a)))
+                    .collect(),
+            );
+            self.save();
+        }
+        let presets = self.presets.as_mut().unwrap();
+        let before = presets.len();
+        for a in agents {
+            let Some(original) = presets.get(&a.id) else {
+                continue;
+            };
+            if original == &Self::key(a) {
+                a.shape.clear();
+            } else {
+                presets.remove(&a.id);
+            }
+        }
+        if presets.len() != before {
+            self.save();
+        }
+    }
+
+    pub fn picked(&mut self, id: &str) {
+        if self
+            .presets
+            .as_mut()
+            .is_some_and(|map| map.remove(id).is_some())
+        {
+            self.save();
+        }
+    }
+}
 
 pub fn character(a: &Agent) -> Option<&'static str> {
     if a.outline().is_some() {

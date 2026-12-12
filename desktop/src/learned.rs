@@ -1,7 +1,4 @@
-//! What an agent kept or proposed from a reply, under it (docs/agents-that-do-things.md, "Sharing and
-//! learning"): a quiet line for what was kept, which opens to list it with Forget or
-//! Undo, and a card for a fix that waits for the person. The model says which goes where
-//! (`Message::learned_view`); this only draws it.
+//! Notes opened from a reply's menu, skill fixes and proposals.
 
 use super::*;
 use crate::model::{ChangeLine, Learned};
@@ -9,6 +6,10 @@ use crate::model::{ChangeLine, Learned};
 /// The key that opens a quiet line's list.
 fn open_key(m: &Message, what: &str) -> String {
     format!("learned/{}/{what}", m.id)
+}
+
+pub(super) fn notes_key(m: &Message) -> String {
+    open_key(m, "notes")
 }
 
 /// What reply `m` has under it, if anything.
@@ -27,25 +28,13 @@ pub(super) fn learned_under(
     let v = m.learned_view();
     let mut out = div().flex().flex_col().gap(px(space::S));
     let mut any = false;
-    if !v.notes.is_empty() {
+    if !v.notes.is_empty() && open.contains(&notes_key(m)) {
         any = true;
-        let key = open_key(m, "notes");
-        let opened = open.contains(&key);
-        out = out.child(quiet_line(
-            p,
-            &key,
-            Ico::Brain,
-            &v.notes_line,
-            opened,
-            this.clone(),
-        ));
-        if opened {
-            let mut list = div().flex().flex_col().gap(px(space::XS)).pl(px(space::XL));
-            for l in &v.notes {
-                list = list.child(note_row(p, l, name, scale, this.clone()));
-            }
-            out = out.child(list);
+        let mut list = div().flex().flex_col().gap(px(space::XS)).pl(px(space::XL));
+        for l in &v.notes {
+            list = list.child(note_row(p, l, name, scale, this.clone()));
         }
+        out = out.child(list);
     }
     for (l, line) in &v.fixes {
         any = true;

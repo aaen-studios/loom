@@ -12,7 +12,7 @@
 // side preview on a click (acta_ui.rs, card_side); the ring in the header opens the context card,
 // with the plan's limits under it (app.rs, context_ring); the header's pin opens the chat's pins
 // (pins_pop); a message's bar puts the person's reactions on it (message_bar), and its Reply and ⋯, or words selected in it, put a reply bar
-// over the composer or open its menu (reply_bar, ctx_menu); the + opens its menu (plus_menu,
+// over the composer or open its menu (reply_bar, ctx_menu); the paperclip opens its menu (plus_menu,
 // plus_sub); a row drags to a new place (droppable); and the sidebar collapses to the rail, as
 // it is anyway in a narrow window (rail.rs), or with no room for the rail, as on a phone, opens
 // over the chat from the header. The header gives way in a narrow window as the app's does (model/header.rs).
@@ -194,6 +194,13 @@ function writing(said: HTMLElement) {
 }
 
 export function play(app: HTMLElement) {
+	let scale = 1;
+	// DOM rectangles and pointer events are in viewport pixels, but a positioned
+	// child uses the demo's zoomed coordinates.
+	const rect = (el: Element | Range) => {
+		const r = el.getBoundingClientRect();
+		return new DOMRect(r.x / scale, r.y / scale, r.width / scale, r.height / scale);
+	};
 	threadsIn(app);
 	yarnsIn(app);
 	const head = threadOf(app.querySelector('svg[data-head]'))!;
@@ -463,8 +470,8 @@ export function play(app: HTMLElement) {
 	/** Where the card hangs: under the ring, centred on it, and kept 8px inside the window
 	 * (app.rs, context_ring, snap_to_window_with_margin). */
 	const placeCard = () => {
-		const frame = app.getBoundingClientRect();
-		const at = ring.getBoundingClientRect();
+		const frame = rect(app);
+		const at = rect(ring);
 		const room = app.clientWidth;
 		const width = Math.min(300, room - 16);
 		const middle = (at.left + at.right) / 2 - frame.left - app.clientLeft;
@@ -543,9 +550,6 @@ export function play(app: HTMLElement) {
 	};
 	const unreply = () => (replyBar.hidden = true);
 	app.querySelector('[data-reply-x]')!.addEventListener('click', unreply);
-	for (const b of app.querySelectorAll<HTMLButtonElement>('.msgs .reply-btn')) {
-		b.addEventListener('click', () => replyTo(b.closest<HTMLElement>('.row')!));
-	}
 	/** A message lit for a moment, as Jump in the pins leaves it. */
 	const flash = (row: HTMLElement) => {
 		row.classList.add('lit');
@@ -569,9 +573,9 @@ export function play(app: HTMLElement) {
 			picked = tpl('demo-picked');
 			if (!row.classList.contains('reply')) picked.querySelector('[data-pick="ask"]')!.remove();
 			app.append(picked);
-			const at = app.getBoundingClientRect();
-			const column = chatPane.getBoundingClientRect();
-			const r = sel!.getRangeAt(0).getBoundingClientRect();
+			const at = rect(app);
+			const column = rect(chatPane);
+			const r = rect(sel!.getRangeAt(0));
 			const [w, h, gap] = [picked.offsetWidth, picked.offsetHeight, 8];
 			const left = column.left + gap;
 			const x = Math.min(Math.max(r.left + r.width / 2 - w / 2, left), Math.max(column.right - gap - w, left));
@@ -623,44 +627,30 @@ export function play(app: HTMLElement) {
 			if (!on && !mark.dataset.by) mark.remove();
 		}
 		if (marks && !marks.children.length) marks.remove();
-		mineOn(row);
 	};
 	/** The person's own reactions on a message. */
 	const mineOf = (row: HTMLElement) => new Set([...row.querySelectorAll<HTMLElement>('.reacts > .react[data-mine]')].map((m) => m.dataset.emoji!));
-	/** The bar's quick reactions, lit where they're the person's. */
-	const mineOn = (row: HTMLElement) => {
-		const mine = mineOf(row);
-		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) b.setAttribute('aria-pressed', String(mine.has(b.dataset.emoji!)));
-	};
-	/** Where a message's bar sits (docs/design.md, "A message's bar"): on its bubble's top right
-	 * corner, the person's or a reply's first, or, with none or a reply that starts with
-	 * something else, on the message's own box, the row. */
-	const barHome = (row: HTMLElement) => {
-		if (!row.classList.contains('reply')) return row.querySelector<HTMLElement>(':scope > .bubble');
-		const first = [...(row.querySelector('.body')?.children ?? [])].find((c) => !c.matches('.who, .routed'));
-		return first?.matches('.said') ? (first as HTMLElement) : null;
-	};
-	/** A message's bar and its reactions: the bar put on its bubble, each quick emoji on or off,
-	 * and the smiley, which here puts 👀 on or off where the app opens the whole picker. */
+	/** Both senders use one toolbar. The demo toggles eyes where the app opens the picker. */
 	const reactsOf = (row: HTMLElement) => {
-		const bar = row.querySelector<HTMLElement>(':scope > .msg-bar');
-		const home = barHome(row);
-		if (bar && home) home.append(bar);
-		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) {
-			b.addEventListener('click', () => react(row, b.dataset.emoji!, !mineOf(row).has(b.dataset.emoji!)));
-		}
+		const bar = tpl('demo-message-bar');
+		bar.querySelector('.reply-btn')!.addEventListener('click', () => replyTo(row));
+		bar.dataset.time = row.dataset.when?.split(' ').at(-1) ?? '';
+		bar.querySelector('[data-copy-reply]')!.addEventListener('click', () => {
+			navigator.clipboard?.writeText(wordsOf(row)).catch(() => {});
+		});
+		bar.querySelector('[data-pin-reply]')!.addEventListener('click', () => pin(row, !pinned.has(row)));
+		row.append(bar);
 		row.querySelector('.msg-bar .bar-pick')?.addEventListener('click', () => react(row, '👀', !mineOf(row).has('👀')));
 		for (const m of row.querySelectorAll<HTMLElement>('.reacts > .react')) {
 			m.addEventListener('click', () => react(row, m.dataset.emoji!, !('mine' in m.dataset)));
 		}
-		mineOn(row);
 	};
 	app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]').forEach(reactsOf);
 	// A message's ⋯ on its bar opens its menu under the bar, the bar kept and ⋯ lit while it's
 	// open: what the bar doesn't have, Copy, Pin or Unpin, Branch from here, Make a card… and,
 	// after a line, Delete, which goes at once and leaves a quiet mark where it was (docs/chat.md,
 	// "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view in it opens
-	// the whole menu: its quick reactions on top, then a line, the view's own items, Copy as picture, Save as picture… and Save as app…, then a
+	// the whole menu: the view's own items, Copy as picture, Save as picture… and Save as app…, then a
 	// line (view_menu.rs), and a live view's controls before those, then a line. Branch from
 	// here, Make a card… and the view's picture and app items only close it here.
 	let menu: HTMLElement | null = null;
@@ -706,11 +696,11 @@ export function play(app: HTMLElement) {
 			line.setAttribute('role', 'separator');
 			menu.prepend(...items, line);
 		}
-		// Its quick reactions over everything, each the person's own on or off, and the smiley,
+		// Its quick reactions before Delete, each the person's own on or off, and the smiley,
 		// which puts 👀 on or off here (app.rs, react_strip). A pick shuts the menu.
 		const strip = menu.querySelector<HTMLElement>('.menu-reacts');
 		if (strip) {
-			menu.prepend(strip, strip.nextElementSibling!);
+			menu.querySelector('[data-act="delete"]')!.before(strip, strip.nextElementSibling!);
 			const mine = mineOf(row);
 			for (const b of strip.querySelectorAll<HTMLButtonElement>('[data-react]')) {
 				b.classList.toggle('on', mine.has(b.dataset.react!));
@@ -724,17 +714,17 @@ export function play(app: HTMLElement) {
 				unmenu();
 			});
 		}
-		const at = app.getBoundingClientRect();
-		let top = e.clientY - at.top + 6;
+		const at = rect(app);
+		let top = e.clientY / scale - at.top + 6;
 		if (more) {
 			// Its right end under the bar's, a little below it.
-			const bar = more.closest('.msg-bar')!.getBoundingClientRect();
-			menu.style.left = `${Math.max(8, bar.right - at.left - 200)}px`;
+			const bar = rect(more.closest('.msg-bar')!);
+			menu.style.left = `${Math.max(8, bar.right - at.left - 245)}px`;
 			top = bar.bottom - at.top + 4;
 			barRow = row;
 			row.classList.add('menu-open');
 			more.setAttribute('aria-expanded', 'true');
-		} else menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
+		} else menu.style.left = `${Math.max(8, Math.min(e.clientX / scale - at.left, at.width - 253))}px`;
 		menu.style.top = `${top}px`;
 		// Pin, or Unpin with its crossed-out pin while it's pinned.
 		if (pinned.has(row)) {
@@ -764,12 +754,13 @@ export function play(app: HTMLElement) {
 			else msgMenu(b.closest<HTMLElement>('.row')!, e, null, b);
 		});
 	app.querySelectorAll<HTMLElement>('.msgs .more-btn').forEach(moreOf);
-	app.querySelectorAll<HTMLElement>('.msgs .placed-view').forEach((v) =>
-		v.addEventListener('contextmenu', (e) => {
-			e.preventDefault();
-			msgMenu(v.closest<HTMLElement>('.row')!, e, v);
-		}),
-	);
+	app.addEventListener('contextmenu', (e) => {
+		const target = e.target as Element;
+		const row = target.closest<HTMLElement>('.msgs .row[data-msg]:not(.deleted)');
+		if (!row || target.closest('input, textarea, [contenteditable], a')) return;
+		e.preventDefault();
+		msgMenu(row, e, target.closest<HTMLElement>('.placed-view'));
+	});
 	document.addEventListener('pointerdown', (e) => {
 		const on = e.target as Element;
 		if (menu && !menu.contains(on) && !on.closest?.('.more-btn')) unmenu();
@@ -796,7 +787,7 @@ export function play(app: HTMLElement) {
 	const widthOf = (el: HTMLElement) => {
 		const r = document.createRange();
 		r.selectNodeContents(el);
-		return r.getBoundingClientRect().width;
+		return rect(r).width;
 	};
 	/** At most `most` of words `whole` wide, or all of them when that's room enough. */
 	const cap = (el: HTMLElement, whole: number, most: number) => {
@@ -813,8 +804,8 @@ export function play(app: HTMLElement) {
 		for (const el of header.querySelectorAll<HTMLElement>('.head-name, .mode-words')) el.style.maxWidth = '';
 		// How far the chips run past the header's end, inside its padding.
 		const over = () => {
-			const end = header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
-			return header.lastElementChild!.getBoundingClientRect().right - end;
+			const end = rect(header).right - parseFloat(getComputedStyle(header).paddingRight);
+			return rect(header.lastElementChild!).right - end;
 		};
 		for (const step of steps) {
 			if (over() <= SLACK) break;
@@ -904,7 +895,7 @@ export function play(app: HTMLElement) {
 	};
 	pill.onclick = () => {
 		if (!details.hidden) return hideDetails();
-		const box = app.getBoundingClientRect(), pos = pill.getBoundingClientRect();
+		const box = rect(app), pos = rect(pill);
 		details.hidden = false;
 		details.style.left = `${Math.max(6,Math.min(pos.left - box.left + (pos.width-details.offsetWidth)/2, box.width-details.offsetWidth-6))}px`;
 		details.style.top = `${pos.bottom-box.top+6}px`;
@@ -1174,7 +1165,16 @@ export function play(app: HTMLElement) {
 	/** The popover's list, with how many there are on it and on the header's pin, and each
 	 * message's own pin by its corner, there while it's pinned. A message not sent yet has none. */
 	const drawPins = () => {
-		for (const r of pinRows) r.classList.toggle('pinned', pinned.has(r));
+		for (const r of pinRows) {
+			const on = pinned.has(r);
+			r.classList.toggle('pinned', on);
+			const action = r.querySelector<HTMLButtonElement>('[data-pin-reply]');
+			if (action) {
+				action.title = on ? 'Unpin' : 'Pin';
+				action.setAttribute('aria-label', action.title);
+				action.querySelector('svg')!.innerHTML = on ? UNPIN_ICON : r.querySelector('.pin-btn svg')!.innerHTML;
+			}
+		}
 		const shown = pinRows
 			.filter((r) => pinned.has(r) && chatOf(r) === chat && !r.classList.contains('unsent'))
 			.sort((a, b) => pinAt.get(a)! - pinAt.get(b)!);
@@ -1223,8 +1223,8 @@ export function play(app: HTMLElement) {
 	 * centred under the pin, 12px inside the window's edges and no wider than the window less
 	 * those, with its nub on the pin but clear of its rounded corners. */
 	const placePins = () => {
-		const frame = app.getBoundingClientRect();
-		const pin = pinsBtn.getBoundingClientRect();
+		const frame = rect(app);
+		const pin = rect(pinsBtn);
 		const room = app.clientWidth;
 		const margin = 12;
 		const inset = 12 + 11 / Math.SQRT2;
@@ -1274,11 +1274,10 @@ export function play(app: HTMLElement) {
 	 * while it's pinned, and its bar with the reactions, Reply and ⋯, as every other message has. */
 	const wire = (row: HTMLElement) => {
 		pinRows.push(row);
+		reactsOf(row);
 		row.querySelector(':scope > .pin-btn')?.addEventListener('click', () => pin(row, false));
-		row.querySelector('.msg-bar .reply-btn')?.addEventListener('click', () => replyTo(row));
 		const more = row.querySelector<HTMLElement>('.msg-bar .more-btn');
 		if (more) moreOf(more);
-		reactsOf(row);
 	};
 	drawPins();
 	pinsBtn.addEventListener('click', () => showPins(pop.hidden === true));
@@ -1317,10 +1316,10 @@ export function play(app: HTMLElement) {
 	/** Where the list beside the menu goes: beside its row, growing up from the row's foot,
 	 * or down from its head where there's no room above, kept inside the window. */
 	const placeSub = (sub: HTMLElement, row: HTMLElement) => {
-		const box = composer.getBoundingClientRect();
-		const frame = app.getBoundingClientRect();
-		const at = row.getBoundingClientRect();
-		const menu = plus.getBoundingClientRect();
+		const box = rect(composer);
+		const frame = rect(app);
+		const at = rect(row);
+		const menu = rect(plus);
 		const w = sub.offsetWidth;
 		const h = sub.offsetHeight;
 		let left = at.right + 4;
@@ -1458,7 +1457,7 @@ export function play(app: HTMLElement) {
 	// that opens a chat, its own control, the shade over the chat or Esc closes it again.
 	const bar = app.querySelector<HTMLButtonElement>('[data-bar]')!;
 	const headBar = app.querySelector<HTMLButtonElement>('[data-head-bar]')!;
-	const narrow = matchMedia('(max-width: 860px)');
+	const narrow = matchMedia('(max-width: 1189px)');
 	const phone = matchMedia('(max-width: 560px)');
 	let collapsed = true;
 	let overChat = false;
@@ -1468,7 +1467,7 @@ export function play(app: HTMLElement) {
 		bar.setAttribute('aria-label', railed ? 'Open the sidebar' : 'Collapse the sidebar');
 	};
 	const drawer = (on: boolean) => {
-		overChat = on && phone.matches;
+		overChat = on && narrow.matches;
 		app.classList.toggle('drawer', overChat);
 		headBar.setAttribute('aria-expanded', String(overChat));
 		rail();
@@ -1479,21 +1478,18 @@ export function play(app: HTMLElement) {
 		row.addEventListener('click', () => drawer(false));
 	}
 	document.addEventListener('keydown', (e) => {
-		if (overChat && e.key === 'Escape') drawer(false);
+		if (e.key !== 'Escape') return;
+		if (menu) unmenu();
+		else if (overChat) drawer(false);
 	});
 	phone.addEventListener('change', () => drawer(false));
 	bar.addEventListener('click', () => {
 		if (overChat) return drawer(false);
 		collapsed = !app.classList.contains('railed');
-		// Opened in a narrow window, it stays open until it's collapsed again.
-		if (!collapsed && narrow.matches) {
-			app.classList.remove('railed');
-			bar.setAttribute('aria-label', 'Collapse the sidebar');
-			return;
-		}
+		if (!collapsed && narrow.matches) return drawer(true);
 		rail();
 	});
-	narrow.addEventListener('change', rail);
+	narrow.addEventListener('change', () => drawer(false));
 	rail();
 
 	const panel = app.querySelector<HTMLElement>('[data-folio]')!;
@@ -1501,14 +1497,39 @@ export function play(app: HTMLElement) {
 	const filterSettings = () => {
 		const query = search.value.trim().toLowerCase();
 		let found = false;
-		for (const tile of panel.querySelectorAll<HTMLElement>('[data-pane="settings"] .folio-grid > div')) {
-			const names = [...tile.querySelectorAll('[title]')].map(b => b.getAttribute('title')).join(' ');
-			tile.hidden = !`${tile.textContent} ${names}`.toLowerCase().includes(query);
+		for (const tile of panel.querySelectorAll<HTMLElement>('[data-find]')) {
+			const words = `${tile.textContent} ${tile.dataset.find}`.toLowerCase();
+			tile.hidden = !query.split(/\s+/).every(word => words.includes(word));
 			if (!tile.hidden) found = true;
 		}
 		panel.querySelector<HTMLElement>('[data-no-settings]')!.hidden = found;
 	};
 	search.oninput = filterSettings;
+	const sizes = {ui: 100, text: 16};
+	const renderSizes = () => {
+		scale = sizes.ui / 100;
+		app.style.setProperty('--ui-scale', String(scale));
+		app.style.setProperty('--size-reply', `${sizes.text}px`);
+		for (const id of ['ui', 'text'] as const) {
+			for (const value of panel.querySelectorAll<HTMLOutputElement>(`[data-value="${id}"]`)) {
+				value.value = `${sizes[id]}${id==='ui'?'%':' px'}`;
+			}
+			for (const btn of panel.querySelectorAll<HTMLButtonElement>(`[data-size="${id}"]`)) {
+				const next = sizes[id] + Number(btn.dataset.step) * (id==='ui'?5:1);
+				btn.disabled = id==='ui' ? next < 80 || next > 150 : next < 12 || next > 24;
+				btn.onclick = () => {
+					sizes[id] = next;
+					renderSizes();
+				};
+			}
+		}
+		fitHeader();
+	};
+	renderSizes();
+	const notifications = panel.querySelector<HTMLInputElement>('[data-notifications]')!;
+	notifications.onchange = () => {
+		panel.querySelector('[data-notify]')!.textContent = notifications.checked ? 'Notifications on' : 'Notifications off';
+	};
 	const looks = new Map<string, string>();
 	const quiet = panel.querySelector<HTMLButtonElement>('[data-quiet]')!;
 	const mark = quiet.querySelector('path')!;
@@ -1586,6 +1607,56 @@ export function play(app: HTMLElement) {
 		};
 	}
 	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-profile]')) b.onclick = () => showPanel('agent', b.dataset.profile);
+	sideList.addEventListener('contextmenu', (e) => {
+		const row = (e.target as Element).closest<HTMLElement>('[data-agent]');
+		if (!row) return;
+		e.preventDefault();
+		unmenu();
+		const name = row.dataset.agent!;
+		const scene = name === 'Juniper' || name === 'Moss';
+		if (scene) openChat(name === 'Moss' ? 'moss' : 'juniper');
+		const card = tpl('demo-agent-menu');
+		menu = card;
+		const action = (key: string) => card.querySelector<HTMLButtonElement>(`[data-agent-act="${key}"]`)!;
+		const title = (key: string, label: string) => (action(key).querySelector('span')!.textContent = label);
+		title('edit', `Edit ${name}`);
+		action('pins').disabled = !scene;
+		card.querySelector('small')!.textContent = scene ? String(pinRows.filter(r => chatOf(r) === chat && pinned.has(r)).length) : '';
+		// The site has no remote browser. Don't pretend to open a live session.
+		action('browser').disabled = true;
+		action('browser').title = 'Available in the desktop app';
+		if (row.hasAttribute('data-muted')) title('mute','Unmute sounds');
+		const tiles = sideList.querySelector('.pins')!;
+		const top = tiles.contains(row);
+		if (top) title('pin','Unpin');
+		action('folder').disabled = top;
+		card.addEventListener('click', ev => {
+			const key = (ev.target as Element).closest<HTMLElement>('[data-agent-act]')?.dataset.agentAct;
+			if (!key) return;
+			unmenu();
+			if (key === 'edit') showPanel('agent', name);
+			if (key === 'pins') { drawer(false); showPins(true); }
+			if (key === 'mute') row.toggleAttribute('data-muted');
+			if (key === 'pin') {
+				if (top) sideList.querySelector('.side-line')!.after(row);
+				else tiles.append(row);
+				row.removeAttribute('data-folder');
+				row.classList.toggle('tile', !top);
+				row.classList.toggle('agent', top);
+				const text = row.querySelector('.tile-name, .agent-text')!;
+				text.className = top ? 'agent-text' : 'tile-name';
+			}
+			if (key === 'folder') {
+				if (row.toggleAttribute('data-folder')) folderHead.after(row);
+				else folderHead.before(row);
+			}
+			if (key === 'more') showPanel('agent',name);
+		});
+		const box = rect(app);
+		app.append(card);
+		card.style.left = `${Math.max(8, Math.min(rect(sideList).right - box.left - 2, box.width - card.offsetWidth - 8))}px`;
+		card.style.top = `${Math.max(8, Math.min(e.clientY / scale - box.top - 21, box.height - card.offsetHeight - 8))}px`;
+	});
 	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-look]')) b.onclick = () => {
 		document.querySelector<HTMLButtonElement>(`[data-theme-pick="${b.dataset.look}"]`)?.click();
 		updateTheme();
@@ -1593,6 +1664,7 @@ export function play(app: HTMLElement) {
 	const styles = panel.querySelectorAll<HTMLButtonElement>('[data-bubbles]');
 	for (const b of styles) b.onclick = () => {
 		app.classList.toggle('bubbles',b.dataset.bubbles === 'true');
+		for (const label of panel.querySelectorAll('[data-chat-style]')) label.textContent = b.dataset.bubbles === 'true' ? 'Bubbles' : 'Plain replies';
 		for (const other of styles) other.setAttribute('aria-pressed', String(b === other));
 	};
 	panel.querySelector<HTMLButtonElement>('[data-try]')!.onclick = () => {

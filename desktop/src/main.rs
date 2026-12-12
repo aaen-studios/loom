@@ -393,6 +393,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Paperclip,
+        PanelLeft,
         FileText,
         Settings,
         ArrowLeft,

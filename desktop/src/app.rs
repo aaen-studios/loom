@@ -31,7 +31,7 @@ use crate::model::{
     ServerUpdate,
 };
 use crate::motion::{self, SoftHover};
-use crate::prefs::{AppIcon, Prefs, Text, Theme, Thoughts, Tools, Width};
+use crate::prefs::{AppIcon, Prefs, Theme, Thoughts, Tools, Width};
 use crate::shell;
 use crate::thread::{self, thread, Spool};
 use crate::tokens::*;
@@ -439,6 +439,9 @@ enum Screen {
     Files,
     /// About you, with the notes agents propose, and Import.
     QuickSettings,
+    MainSettings,
+    AllSettings,
+    AboutLoom,
     Agents,
     Profile,
     /// Agent defaults, with the rules every agent follows.
@@ -482,6 +485,7 @@ enum Screen {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Agent,
+    AgentMore,
     AgentDetails,
     /// The agent's brain: its program's settings, such as its model and effort.
     Model,
@@ -745,7 +749,6 @@ pub struct Loom {
     popup: Option<Screen>,
     settings_docked: bool,
     chat_section: usize,
-    alerts_section: usize,
     desk: draft_view::Desk,
     desk_focus: bool,
     /// The panel beside the chat on the right: an agent's page, or a plugin's panel.
@@ -1246,7 +1249,7 @@ impl Away {
     fn start(dir: String, server: Option<&str>) -> Away {
         let (core, events) = Core::start(&core_config(&dir, server));
         // A server away isn't looked at, so it reads nothing until it's on screen.
-        let mut model = Model::new();
+        let mut model = Model::for_server(server_folder(&dir));
         model.set_looked_at(false);
         Away {
             dir,
@@ -1359,6 +1362,7 @@ fn server_name(model: &Model, dir: &str) -> String {
 impl Loom {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = Prefs::load(&data_dir());
+        window.set_ui_zoom(prefs.ui_percent as f32 / 100.);
         let dark = prefs.dark(system_dark(window));
         let (core, events) = FIRST_CORE
             .lock()
@@ -2234,7 +2238,7 @@ ACTA_KEY=secret:ACTA_KEY",
         })
         .detach();
         let mut loom = Loom {
-            model: Model::new(),
+            model: Model::for_server(server_folder("")),
             prefs,
             awake: false,
             starts_at_login: shell::starts_at_login(),
@@ -2306,7 +2310,6 @@ ACTA_KEY=secret:ACTA_KEY",
             popup: None,
             settings_docked: false,
             chat_section: 0,
-            alerts_section: 0,
             desk: draft_view::Desk::default(),
             desk_focus: false,
             side: None,
@@ -2604,6 +2607,8 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.publish_close();
         } else if self.popup.is_some() {
             self.dismiss_settings(cx);
+        } else if self.bar.opened_narrow {
+            self.toggle_bar(window, cx);
         } else if self.side == Some(Screen::Acta) && self.model.shut_acta_menu() {
             // A menu in Acta's panel shuts first.
         } else if self.desk_focus {
@@ -2739,6 +2744,9 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// How wide the whole sidebar is in a window `window` wide.
     fn whole_bar_width(&self, window: f32) -> f32 {
+        if crate::rail::narrow(window, self.beside()) {
+            return layout::SIDEBAR.min(window);
+        }
         crate::rail::sidebar_width(window, self.beside(), self.bar_w)
     }
 
@@ -2749,6 +2757,9 @@ ACTA_KEY=secret:ACTA_KEY",
 
     /// How wide the sidebar is drawn now, easing between whole and the rail.
     fn sidebar_now(&self, railed: bool, window: f32) -> f32 {
+        if crate::rail::narrow(window, self.beside()) {
+            return layout::RAIL;
+        }
         let whole = self.whole_bar_width(window);
         let k = motion::level(
             &SharedString::from("sidebar-rail"),
@@ -3036,8 +3047,6 @@ ACTA_KEY=secret:ACTA_KEY",
     fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
         if screen == Screen::ChatPrefs {
             self.chat_section = 0;
-        } else if screen == Screen::AppPrefs {
-            self.alerts_section = 0;
         }
         // The Brains page's lists are slow to come the first time, so any settings
         // page asks for them behind it.
@@ -3312,7 +3321,7 @@ ACTA_KEY=secret:ACTA_KEY",
         );
         // The choice is the first server's.
         self.show_server("", cx);
-        self.model = Model::new();
+        self.model = Model::for_server(server_folder(""));
         self.model.keep_boards(&self.prefs.card_boards);
         self.make = Making::default();
         self.asked_programs = false;
@@ -4388,10 +4397,18 @@ ACTA_KEY=secret:ACTA_KEY",
             .any(|r| matches!(r.as_ref(), Row::Message(m) if m.live))
     }
 
-    /// While a running turn shows, redraw once a second so its step timer keeps
-    /// ticking even when Reduce Motion pauses animations.
+    fn showing_countdown(&self) -> bool {
+        self.popup == Some(Screen::AddDevice)
+            && self
+                .model
+                .link
+                .as_ref()
+                .is_some_and(|(_, until)| *until > model::now_ms())
+    }
+
+    /// Step timers and pairing codes tick even with Reduce Motion.
     fn step_tick(&mut self, cx: &mut Context<Self>) {
-        if self.step_ticking || !self.has_live_row() {
+        if self.step_ticking || !(self.showing_countdown() || self.has_live_row()) {
             return;
         }
         self.step_ticking = true;
@@ -4399,10 +4416,8 @@ ACTA_KEY=secret:ACTA_KEY",
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let _ = this.update(cx, |loom, cx| {
                 loom.step_ticking = false;
-                if loom.has_live_row() {
-                    cx.notify();
-                    loom.step_tick(cx);
-                }
+                cx.notify();
+                loom.step_tick(cx);
             });
         })
         .detach();
@@ -4778,16 +4793,29 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    /// A right-click on an agent in the sidebar: its chat, with its menu open at the
-    /// pointer, the same menu as the header's.
-    fn agent_menu_at(&mut self, agent: String, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Leave the agent visible beside its menu, including in the floating drawer.
+    fn agent_menu_at(
+        &mut self,
+        agent: String,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let width = window.viewport_size().width.as_f32();
+        let edge = if self.railed(width) {
+            layout::RAIL - 7.
+        } else {
+            self.whole_bar_width(width) - 2.
+        };
+        let drawer = self.bar.opened_narrow;
         self.select(agent, cx);
+        self.bar.opened_narrow = drawer;
         self.ctx = None;
         self.menu = Some(Menu::Agent);
         self.menu_folders = false;
         self.menu_threads = false;
         self.menu_private = false;
-        self.menu_at = Some(at);
+        self.menu_at = Some(point(px(edge), at.y - px(21.)));
         cx.notify();
     }
 
@@ -4817,6 +4845,7 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     fn select(&mut self, agent: String, cx: &mut Context<Self>) {
+        self.bar.opened_narrow = false;
         self.desk_focus = false;
         self.screen = Screen::Chat;
         self.popup = None;
@@ -5111,12 +5140,19 @@ ACTA_KEY=secret:ACTA_KEY",
             (size.width.as_f32(), size.height.as_f32()),
             self.prefs.popup_size,
         );
-        let quick = open == Screen::QuickSettings;
+        let quick = matches!(
+            open,
+            Screen::QuickSettings | Screen::AllSettings | Screen::MainSettings
+        );
         let editor = open == Screen::EditAgent;
         let dock = self.dock_width(size.width.as_f32());
         if quick && self.prefs.popup_size.is_none() {
             w = w.min(folio::HOME.0);
-            h = h.min(folio::HOME.1);
+            h = h.min(if open == Screen::MainSettings {
+                594.
+            } else {
+                folio::HOME.1
+            });
         }
         if let Some(width) = dock {
             w = width - 24.;
@@ -5124,7 +5160,8 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         let compact = w < 680.;
         let home = quick;
-        let show_nav = !home && (!compact || server);
+        let devices = open == Screen::AddDevice;
+        let show_nav = !home && !devices && (!compact || server);
         let content_w = if show_nav { w - layout::NAV } else { w };
         self.list_ui.shape = Some(self.popup_shape(open, content_w + layout::NAV));
         // A secret's value stays shown only while its page is open.
@@ -5333,7 +5370,9 @@ ACTA_KEY=secret:ACTA_KEY",
         // A grid page's column takes the page's whole width (`settings_page`).
         self.list_ui.wide = settings::page_kind(open) == crate::model::popup::Kind::Grid;
         let page = match open {
-            Screen::QuickSettings => self.quick_settings(content_w, cx),
+            Screen::QuickSettings | Screen::AllSettings => self.quick_settings(content_w, cx),
+            Screen::MainSettings => self.main_settings(content_w, cx),
+            Screen::AboutLoom => self.about_loom(cx),
             Screen::Agents => self.roster(cx),
             Screen::EditAgent => self.edit_agent(content_w, compact, cx),
             Screen::Server => self.server_page(cx),
@@ -5404,7 +5443,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex()
                     .flex_col()
                     .pt(px(if home || editor { 0. } else { 8. }))
-                    .when(compact && !quick && !editor, |d| {
+                    .when((devices || compact) && !quick && !editor, |d| {
                         d.child(
                             div().flex().pl(px(12.)).child(
                                 self.menu_item("compact-back", Ico::ArrowLeft, "Settings", false)
@@ -8599,53 +8638,38 @@ ACTA_KEY=secret:ACTA_KEY",
         let swapped = self.form_at.elapsed().as_secs_f32();
         let swap = (swapped / 0.3).clamp(0.0, 1.0);
         let swap = swap * swap * (3.0 - 2.0 * swap);
-        let choice = |id: &'static str, icon: Ico, title: &'static str| {
+        let choice = |id: &'static str, icon: Icon, title: &'static str, primary: bool| {
             div()
                 .id(id)
                 .role(Role::Button)
                 .aria_label(title)
-                .flex_1()
-                .p(px(space::L + 2.0))
+                .w_full()
+                .h(px(50.))
+                .px(px(space::L))
                 .flex()
-                .flex_col()
-                .gap(px(space::L))
-                .rounded(px(radius::CARD))
+                .items_center()
+                .gap(px(12.))
+                .rounded(px(13.))
                 .border_1()
-                .border_color(p.line)
+                .border_color(if primary { p.button } else { p.line_strong })
                 .cursor_pointer()
-                .soft_hover(p.raised, p.raised_2, None)
-                .hover(move |s| s.border_color(p.line_strong))
+                .text_color(if primary { p.button_ink } else { p.ink })
+                .when(primary, |d| {
+                    d.soft_hover(p.button, motion::mix(p.button, p.bg, 0.15), None)
+                })
+                .when(!primary, |d| d.soft_hover(p.bg, p.hover, None))
+                .child(icon.size(px(20.)))
                 .child(
                     div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .size(px(38.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(radius::BUTTON))
-                                .border_1()
-                                .border_color(p.line_strong)
-                                .bg(p.bg)
-                                .text_color(p.ink)
-                                .child(Icon::new(icon).small()),
-                        )
-                        .child(Icon::new(Ico::ArrowRight).small().text_color(p.ink_3)),
-                )
-                .child(
-                    div()
-                        .text_size(px(size::BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.ink)
+                        .flex_1()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::MEDIUM)
                         .child(title),
                 )
+                .child(Icon::new(Ico::ChevronRight).size(px(17.)))
         };
         let choices = div()
-            .w(px(460.0))
+            .w(px(310.))
             .flex()
             .flex_col()
             .items_center()
@@ -8655,22 +8679,55 @@ ACTA_KEY=secret:ACTA_KEY",
                     div()
                         .w_full()
                         .flex()
-                        .gap(px(space::M))
+                        .flex_col()
+                        .gap(px(10.))
                         .child(
-                            choice("local", Ico::Monitor, "This computer")
-                                .on_click(cx.listener(|this, _, _, cx| this.set_local(true, cx))),
+                            choice(
+                                "local",
+                                folio::Mark::Monitor.draw(20.),
+                                "This computer",
+                                true,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.set_local(true, cx))),
                         )
                         .child(
-                            choice("use-server", Ico::Server, "Connect to a server").on_click(
-                                cx.listener(|this, _, _, cx| {
+                            choice(
+                                "use-server",
+                                Icon::new(Ico::Server),
+                                "Connect to a server",
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.server_form = true;
+                                this.password_form = true;
+                                this.show_code = false;
+                                this.form_at = Instant::now();
+                                this.model.login_error = None;
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            div()
+                                .id("use-code")
+                                .role(Role::Button)
+                                .aria_label("I have a code")
+                                .h(px(36.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(size::BODY))
+                                .cursor_pointer()
+                                .soft_ink(p.ink_2, p.ink)
+                                .child("I have a code")
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.server_form = true;
-                                    this.password_form = true;
+                                    this.password_form = false;
                                     this.show_code = false;
                                     this.form_at = Instant::now();
                                     this.model.login_error = None;
+                                    this.add_code_in.update(cx, |s, cx| s.focus(window, cx));
                                     cx.notify();
-                                }),
-                            ),
+                                })),
                         ),
                     buttons.min(swap),
                 )
@@ -8688,7 +8745,32 @@ ACTA_KEY=secret:ACTA_KEY",
             .gap(px(space::XL))
             .pb(px(40.0))
             .bg(p.bg)
-            .child(appear(wordmark(p, 72.), word))
+            .child(appear(wordmark(p, 29.), word))
+            .child(
+                div().flex().items_center().children(
+                    [
+                        ("Biscuit", "apricot", 58.),
+                        ("Casper", "teal", 74.),
+                        ("Bun", "periwinkle", 58.),
+                    ]
+                    .map(|(name, color, n)| {
+                        crate::loops::face(
+                            name,
+                            Mood::Idle,
+                            thread::color(color, p.dark),
+                            (n, n),
+                            None,
+                        )
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(25.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.ink)
+                    .child("Where should Loom run?"),
+            )
             .child(choices)
     }
 
@@ -9107,9 +9189,9 @@ ACTA_KEY=secret:ACTA_KEY",
             }))
             .on_mouse_down(MouseButton::Right, {
                 let id = id.clone();
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.agent_menu_at(id.clone(), e.position, cx);
+                    this.agent_menu_at(id.clone(), e.position, window, cx);
                 })
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
@@ -9184,9 +9266,9 @@ ACTA_KEY=secret:ACTA_KEY",
             })
             .on_mouse_down(MouseButton::Right, {
                 let id = id.clone();
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.agent_menu_at(id.clone(), e.position, cx);
+                    this.agent_menu_at(id.clone(), e.position, window, cx);
                 })
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
@@ -9273,18 +9355,20 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .gap(px(space::M))
             .px(px(space::M))
-            .py(px(space::S))
-            .rounded(px(radius::ROW))
+            .h(px(44.))
+            .rounded(px(14.))
             .cursor_pointer()
-            .when(selected && ask_open.is_none(), |d| d.bg(p.active))
+            .when(selected && ask_open.is_none(), |d| {
+                d.bg(motion::mix(p.bg, thread::color(&a.color, p.dark), 0.13))
+            })
             .when(!selected || ask_open.is_some(), move |d| {
                 d.soft_hover(transparent_black(), p.hover, None)
             })
             .on_mouse_down(MouseButton::Right, {
                 let id = id.clone();
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.agent_menu_at(id.clone(), e.position, cx);
+                    this.agent_menu_at(id.clone(), e.position, window, cx);
                 })
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
@@ -9538,8 +9622,7 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
-    /// The quiet row that ends the list: + New, which opens New group chat, New agent and
-    /// New folder.
+    /// The plus at the top of the open sidebar.
     fn new_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         div()
@@ -9548,22 +9631,15 @@ ACTA_KEY=secret:ACTA_KEY",
             .aria_label("New")
             .flex()
             .items_center()
-            .gap(px(space::M))
-            .px(px(space::M))
-            .py(px(space::S))
+            .justify_center()
+            .size(px(32.))
+            .tooltip(tip("New"))
             .rounded(px(radius::ROW))
             .text_size(px(size::BODY))
             .text_color(p.ink_3)
             .cursor_pointer()
             .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
-            .child(
-                div()
-                    .w(px(26.0))
-                    .flex()
-                    .justify_center()
-                    .child(Icon::new(Ico::Plus).small()),
-            )
-            .child("New")
+            .child(Icon::new(Ico::Plus).size(px(19.)))
             .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                 this.open_ctx(e.position(), Ctx::Agents, cx)
             }))
@@ -9636,7 +9712,6 @@ ACTA_KEY=secret:ACTA_KEY",
                 model::SidePart::Hidden => hidden = agents,
             }
         }
-        list = list.child(self.new_row(cx));
         if !hidden.is_empty() {
             let open = self.hidden_open;
             list = list.child(
@@ -9680,9 +9755,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(list)
     }
 
-    /// The whole sidebar: the knot and the wordmark, the collapse, search when it's
-    /// shown, the agents and group chats as the core groups them (`agent_list`), and at
-    /// the foot the server, the update icon and the gear.
+    /// Server controls stay in the title bar. Only the roster expands.
     fn whole_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let searching = !self.model.query.trim().is_empty();
@@ -9695,7 +9768,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let settings_open = self.popup.is_some() && !server_open;
         let search_shown = self.prefs.search || self.search_peek || searching;
         div()
-            .w(px(width))
+            .w_full()
             .h_full()
             .relative()
             .flex_none()
@@ -9706,65 +9779,118 @@ ACTA_KEY=secret:ACTA_KEY",
                     .id("side-top")
                     .window_control_area(WindowControlArea::Drag)
                     .h(px(layout::TITLEBAR))
+                    .pb(px(CORNER_INSET))
                     .flex()
                     .items_center()
                     .justify_between()
                     // On a Mac, after the traffic lights.
-                    .pl(px(if self.lights { LIGHTS_END } else { space::L }))
+                    .pl(px(if self.lights { LIGHTS_END } else { space::S }))
                     .pr(px(space::M))
                     .child(self.active_server(server_open, cx))
                     .child(self.gear(settings_open, cx))
-                    .child(div().flex_1())
-                    .child(self.bar_button(false, cx)),
-            )
-            .when(search_shown, |d| {
-                d.child(
-                    div()
-                        .px(px(space::M))
-                        .pb(px(space::S))
-                        .text_size(px(size::SMALL))
-                        .child(
-                            Input::new(&self.search_in)
-                                .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
-                                .cleanable(true),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .px(px(space::L + space::XS))
-                    .pt(px(space::S))
-                    .pb(px(space::XS))
-                    .text_size(px(size::CAPTION))
-                    .text_color(p.ink_3)
-                    .when(searching && !self.model.hits.is_empty(), |d| {
-                        d.child("Found")
-                    }),
+                    .children(self.update_icon(width < 230. || self.lights, cx))
+                    .child(div().flex_1()),
             )
             .child(
                 div()
-                    .id("side-list")
-                    .flex_1()
+                    .mx(px(10.))
+                    .mt(px(-8.))
+                    .mb(px(14.))
                     .min_h_0()
-                    .overflow_y_scroll()
-                    // The middle button scrolls it, as it does the chat.
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                            this.auto_press(e.position, false, window, cx);
-                        }),
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.line)
+                    .rounded(px(23.))
+                    .shadow(menu_shadow(p))
+                    .pb(px(10.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .h(px(56.))
+                            .flex_none()
+                            .px(px(14.))
+                            .child(self.bar_button(false, cx))
+                            .when(!search_shown, |d| {
+                                d.child(
+                                    div().flex_1().flex().justify_end().child(
+                                        div()
+                                            .id("side-search")
+                                            .role(Role::Button)
+                                            .aria_label("Search")
+                                            .tooltip(tip("Search"))
+                                            .size(px(32.))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(radius::ROW))
+                                            .text_color(p.ink_2)
+                                            .soft_hover(transparent_black(), p.hover, None)
+                                            .child(Icon::new(IconName::Search).size(px(17.)))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.search_all(window, cx)
+                                            })),
+                                    ),
+                                )
+                            })
+                            .child(self.new_row(cx)),
                     )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                            this.open_ctx(e.position, Ctx::Agents, cx)
-                        }),
+                    .when(search_shown, |d| {
+                        d.child(
+                            div()
+                                .px(px(space::M))
+                                .pb(px(space::S))
+                                .text_size(px(size::SMALL))
+                                .child(
+                                    Input::new(&self.search_in)
+                                        .prefix(
+                                            Icon::new(IconName::Search).small().text_color(p.ink_3),
+                                        )
+                                        .cleanable(true),
+                                ),
+                        )
+                    })
+                    .when(searching && !self.model.hits.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px(px(space::L + space::XS))
+                                .pt(px(space::S))
+                                .pb(px(space::XS))
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child("Found"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("side-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            // The middle button scrolls it, as it does the chat.
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                    this.auto_press(e.position, false, window, cx);
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                    this.open_ctx(e.position, Ctx::Agents, cx)
+                                }),
+                            )
+                            .child(if searching { self.hits(cx) } else { list }),
                     )
-                    .child(if searching { self.hits(cx) } else { list }),
+                    .when_some(self.counts_card(cx), |d, card| d.child(card)),
             )
-            .when_some(self.counts_card(cx), |d, card| d.child(card))
             .when_some(self.update_pop(false, cx), |d, pop| d.child(pop))
-            .children(self.update_icon(cx))
     }
 
     /// The sidebar, whole or as a rail, its width easing between the two. What's in it is
@@ -9777,9 +9903,12 @@ ACTA_KEY=secret:ACTA_KEY",
         listening: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let p = self.p;
         let whole_w = self.whole_bar_width(window_w);
-        let width = self.sidebar_now(railed, window_w);
+        let width = if self.bar.opened_narrow {
+            whole_w
+        } else {
+            self.sidebar_now(railed, window_w)
+        };
         // What's in it is a view of its own, drawn again only when what it shows changes
         // (`SidebarKey`), its threads move or a hover in it fades: a frame that only
         // changes the chat, such as a reply streaming, uses it as it was.
@@ -9811,18 +9940,12 @@ ACTA_KEY=secret:ACTA_KEY",
             });
             self.side_key = Some(key);
         }
-        // Beside a Mac's traffic lights the rail draws its own colour, under the title
-        // bar, which crosses the window over it (`rail`).
-        let own = !(railed && self.lights);
         div()
             .w(px(width))
             .h_full()
             .flex_none()
             .relative()
             .overflow_hidden()
-            .when(own && !railed, |d| {
-                d.bg(p.side).border_r_1().border_color(p.line)
-            })
             // Its top drags the window. The view has this too, but what a view drawn from
             // its cache had in its window's title bar isn't kept, so it's here as well,
             // under the view, whose buttons keep the pointer from it.
@@ -9940,12 +10063,7 @@ ACTA_KEY=secret:ACTA_KEY",
     fn bar_button(&self, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let id = if rail { "bar-open" } else { "bar-collapse" };
-        let icon = Icon::new(if rail {
-            Ico::PanelLeftOpen
-        } else {
-            Ico::PanelLeftClose
-        })
-        .small();
+        let icon = Icon::new(Ico::PanelLeft).size(px(19.));
         div()
             .id(id)
             .role(Role::Button)
@@ -10000,7 +10118,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 Some((if settings_open { p.ink } else { p.ink_3 }, p.ink)),
             )
-            .child(Icon::new(Ico::SlidersHorizontal))
+            .child(folio::Mark::Settings.draw(18.))
             .on_click(cx.listener(|this, _, _, cx| this.open(Screen::QuickSettings, cx)))
     }
 
@@ -10048,9 +10166,9 @@ ACTA_KEY=secret:ACTA_KEY",
                     ))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            this.agent_menu_at(menu.clone(), e.position, cx);
+                            this.agent_menu_at(menu.clone(), e.position, window, cx);
                         }),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.select(open.clone(), cx)))
@@ -10058,7 +10176,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         &a,
                         self.model.mood(&a.id),
                         thread::color(&a.color, p.dark),
-                        (28., 27.),
+                        (31., 31.),
                         self.model.finished_at(&a.id),
                     ))
                     .when(waiting, |d| d.child(rail_dot(p).bg(p.warn)))
@@ -10138,15 +10256,15 @@ ACTA_KEY=secret:ACTA_KEY",
     /// The sidebar collapsed: the control that opens it (beside a Mac's traffic lights,
     /// in the title bar), then as the sidebar has them, without the hidden ones, the
     /// pinned agents, who's waiting, the agents and group chats, and each folder's, a
-    /// short line between each part (`rail_item`), and at the foot the update icon over
-    /// the gear over the server's yarn.
+    /// short line between each part (`rail_item`).
     fn rail(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut list = div()
             .flex()
             .flex_col()
+            .flex_none()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .py(px(space::XS));
         for (n, sec) in self.model.rail_parts().iter().enumerate() {
             if n > 0 {
@@ -10192,6 +10310,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(
                 div()
                     .h(px(layout::TITLEBAR))
+                    .pb(px(CORNER_INSET))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -10210,7 +10329,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .items_center()
                     .child(
                         div()
-                            .w(px(56.))
+                            .w(px(58.))
                             .max_h_full()
                             .flex()
                             .flex_col()
@@ -10219,7 +10338,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .border_1()
                             .border_color(p.line)
                             .shadow_sm()
-                            .rounded(px(27.))
+                            .rounded(px(22.))
                             .bg(p.bg)
                             .when(!lights, |d| d.child(self.bar_button(true, cx)))
                             .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
@@ -10245,7 +10364,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .rounded_full()
                                     .text_color(p.ink_2)
                                     .soft_hover(transparent_black(), p.hover, None)
-                                    .child(Icon::new(Ico::Plus).small())
+                                    .child(Icon::new(Ico::Plus).size(px(19.)))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -10255,7 +10374,6 @@ ACTA_KEY=secret:ACTA_KEY",
                             ),
                     ),
             )
-            .children(self.update_icon(cx))
             .pb(px(layout::TITLEBAR));
         if !lights {
             return div().h_full().child(body);
@@ -10347,9 +10465,9 @@ ACTA_KEY=secret:ACTA_KEY",
         cx.notify();
     }
 
-    /// The icon just left of the gear, while anything loom runs is behind: a click updates
+    /// Beside settings while anything loom runs is behind: a click updates
     /// everything this person may update, and hovering shows each device.
-    fn update_icon(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn update_icon(&self, compact: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let behind = self.behind();
         if behind.is_empty() {
             return None;
@@ -10369,23 +10487,35 @@ ACTA_KEY=secret:ACTA_KEY",
             div()
                 .id("update-hover")
                 .flex_none()
+                .occlude()
                 .on_hover(cx.listener(|this, over: &bool, _, cx| this.update_hovered(0, *over, cx)))
                 .child(
                     div()
                         .id("update")
-                        .size(px(control::ICON_LARGE))
+                        .role(Role::Button)
+                        .aria_label("Updates")
+                        .w(px(if compact {
+                            control::ICON_LARGE
+                        } else {
+                            UPDATE_WIDTH
+                        }))
+                        .h(px(30.))
                         .flex()
+                        .gap(px(5.))
+                        .text_size(px(size::CAPTION))
+                        .font_weight(FontWeight::MEDIUM)
                         .items_center()
                         .justify_center()
                         .rounded(px(radius::ROW))
                         .cursor_pointer()
                         .when(open, |d| d.bg(p.hover))
                         .soft_hover(
-                            if open { p.hover } else { transparent_black() },
+                            if open { p.hover } else { p.bubble },
                             p.hover,
                             Some((if busy { p.ink_3 } else { p.ink_2 }, p.ink)),
                         )
-                        .child(Icon::new(Ico::CircleFadingArrowUp))
+                        .child(folio::Mark::Update.draw(15.))
+                        .when(!compact, |d| d.child("Updates"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if all {
                                 this.run_updates(None, None);
@@ -10396,10 +10526,9 @@ ACTA_KEY=secret:ACTA_KEY",
         )
     }
 
-    /// The popup over the sidebar's foot: each device that's behind, with its versions and
+    /// The popup under Updates: each device that's behind, with its versions and
     /// its own Update, or how its update stands, or plainly why it can't be updated here.
-    /// From the rail (`rail`), it's beside the rail instead, level with the icon, and
-    /// placed in the window rather than the sidebar.
+    /// Beside the rail it's placed in the window rather than the sidebar.
     fn update_pop(&self, rail: bool, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let behind = self.behind().to_vec();
         if behind.is_empty() || !self.update_pop_open() {
@@ -10533,15 +10662,15 @@ ACTA_KEY=secret:ACTA_KEY",
                         })),
                 )
             });
-        let pop = div().id("update-pop").absolute();
+        let pop = div()
+            .id("update-pop")
+            .absolute()
+            .top(px(CORNER_CENTER + 21.));
         let pop = if rail {
             pop.left(px(layout::RAIL + space::XS))
                 .w(px(layout::SIDEBAR - 2.0 * space::S))
-                .bottom(px(space::S))
         } else {
-            pop.left(px(space::S))
-                .right(px(space::S))
-                .bottom(px(control::SERVER + space::S * 2.0 - space::XS))
+            pop.left(px(space::S)).right(px(space::S))
         };
         Some(
             pop.p(px(space::XS))
@@ -10551,15 +10680,32 @@ ACTA_KEY=secret:ACTA_KEY",
                 .occlude()
                 .on_hover(cx.listener(|this, over: &bool, _, cx| this.update_hovered(1, *over, cx)))
                 .child(head)
-                .child(list),
+                .child(
+                    div()
+                        .id("update-list")
+                        .max_h(px((self.window_h - layout::TITLEBAR - 60.).max(64.)))
+                        .overflow_y_scroll()
+                        .child(list),
+                ),
         )
     }
 
     /// The chat's header, `room` wide inside its padding (`header_room`). As the window
     /// narrows, its chips give up what they can in a fixed order (`model::header`), so
     /// nothing in it runs under the window's buttons.
-    fn header(&mut self, room: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, room: f32, railed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.p;
+        // The floating rail is only wide enough for the server and settings.
+        let compact = room < 360.;
+        let update = railed.then(|| self.update_icon(compact, cx)).flatten();
+        let leading = if update.is_none() {
+            0.
+        } else if compact {
+            control::ICON_LARGE + space::S
+        } else {
+            UPDATE_WIDTH + space::S
+        };
+        let room = (room - leading).max(0.);
         // The window's own title bar: it drags the window, and the system's buttons sit at its end.
         // What's in it never reaches past it, whatever it measured.
         let bar = div()
@@ -10570,7 +10716,18 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .justify_between()
             .overflow_hidden()
-            .px(px(space::L));
+            .pl(px(space::L + leading))
+            .pr(px(space::XS))
+            .relative()
+            .when_some(update, |d, update| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(CORNER_CENTER - 15.))
+                        .left_0()
+                        .child(update),
+                )
+            });
         let Some(agent) = self
             .model
             .selected
@@ -10635,8 +10792,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .relative()
             .flex()
             .items_center()
-            .px(px(space::S))
-            .py(px(space::XS))
+            .size(px(30.))
+            .justify_center()
             .rounded(px(radius::ROW))
             .text_color(if computer_shown { tint } else { p.ink_2 })
             .when(computer_shown, |d| d.bg(p.hover))
@@ -10650,7 +10807,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 None,
             )
-            .child(Icon::new(Ico::Monitor).small())
+            .child(folio::Mark::Monitor.draw(18.))
             .when(computer_awake, |d| {
                 d.child(
                     div()
@@ -10721,8 +10878,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .items_center()
             .gap(px(space::XS))
-            .px(px(space::S))
-            .py(px(space::XS))
+            .px(px(6.))
+            .h(px(30.))
             .rounded(px(radius::ROW))
             .text_size(px(size::CAPTION))
             .text_color(if pins_open { p.ink } else { p.ink_2 })
@@ -10742,7 +10899,7 @@ ACTA_KEY=secret:ACTA_KEY",
             } else {
                 "Pinned  Ctrl+Shift+P"
             }))
-            .child(Icon::new(Ico::Pin).small())
+            .child(folio::Mark::Pin.draw(18.))
             .when(pinned > 0, |d| d.child(pinned.to_string()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.toggle_pins(window, cx);
@@ -10769,8 +10926,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .size_full(),
             )
             .children(pop);
-        // How full the agent's session context is, after its model, half a gap closer to it.
-        let context = self.context_ring(cx).map(|c| c.ml(px(-fit.gap / 2.0)));
+        let context = self.context_ring(cx);
         // A group chat: its mark and name, which open its settings, its pins, and the
         // context of the member that answered last.
         if let Some(room) = group {
@@ -10779,7 +10935,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(fit.gap))
+                    .pb(px(CORNER_INSET))
+                    .gap(px(1.))
                     .children(sound)
                     .when(pinned > 0 || pins_open, |d| d.child(pins))
                     .children(context),
@@ -10791,7 +10948,8 @@ ACTA_KEY=secret:ACTA_KEY",
         let pill =
             sizes.head - sizes.name + name_width - if fit.chevrons { 0. } else { sizes.chevrons };
         let spare = (room - fit.width(&sizes) - fit.gap).max(0.);
-        let start = ((self.chat_width(window) - pill) * 0.5 - space::L - fit.gap).clamp(0., spare);
+        let start = ((self.chat_width(window) - pill) * 0.5 - space::L - leading - fit.gap)
+            .clamp(0., spare);
         bar.child(div().w(px(start)).flex_none())
             .child(
                 div()
@@ -10804,7 +10962,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .items_center()
                     .gap(px(10.))
                     .px(px(14.))
-                    .h(px(38.))
+                    .h(px(42.))
                     .rounded_full()
                     .border_1()
                     .border_color(p.line)
@@ -10861,7 +11019,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     .justify_end()
                     .flex()
                     .items_center()
-                    .gap(px(fit.gap))
+                    .pb(px(CORNER_INSET))
+                    .gap(px(1.))
                     .children(sound)
                     .when(pinned > 0 || pins_open, |d| d.child(pins))
                     .children(using)
@@ -10883,6 +11042,7 @@ ACTA_KEY=secret:ACTA_KEY",
         sizes.head = 0.;
         sizes.name = 0.;
         sizes.context = 0.;
+        sizes.permission += BRAIN_ICON + space::XS;
         sizes.chevrons = sizes.permission_chevron;
         let fit = model::header::fit(&sizes);
         let cut = fit.cut(&sizes);
@@ -10890,6 +11050,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .w_full()
             .flex()
             .items_center()
+            .px(px(space::XS))
             .gap(px(space::S))
             .children(self.brain_chip(agent, fit.brain, cut.brain, cx))
             .when(fit.permission_shown(), |d| {
@@ -10911,6 +11072,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .flex()
                         .items_center()
                         .gap(px(space::XS))
+                        .child(Icon::new(Ico::ShieldCheck).size(px(BRAIN_ICON)))
                         .child(
                             div()
                                 .when_some(fit.permission, |d, most| d.max_w(px(most)))
@@ -11126,19 +11288,23 @@ ACTA_KEY=secret:ACTA_KEY",
             .h(px(MENU_ROW))
             .flex()
             .items_center()
-            .gap(px(space::S + 1.0))
-            .pl(px(space::S - 1.0))
-            .pr(px(space::S + 1.0))
-            .rounded(px(radius::ROW))
+            .gap(px(12.))
+            .px(px(11.))
+            .rounded(px(10.))
             .cursor_pointer()
-            .text_size(px(size::SMALL))
+            .text_size(px(size::BODY))
             .text_color(if danger { p.bad } else { p.ink })
             .soft_hover(transparent_black(), p.hover, None)
             .child(
                 div()
                     .flex_none()
-                    .text_color(if danger { p.bad } else { p.ink_3 })
-                    .child(Icon::new(icon).small()),
+                    .text_color(if danger { p.bad } else { p.ink_2 })
+                    .child(match icon {
+                        Ico::Pin => folio::Mark::Pin.draw(17.),
+                        Ico::SlidersHorizontal => folio::Mark::Settings.draw(17.),
+                        Ico::Monitor => folio::Mark::Monitor.draw(17.),
+                        _ => Icon::new(icon).size(px(17.)),
+                    }),
             )
             .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
     }
@@ -12371,12 +12537,10 @@ ACTA_KEY=secret:ACTA_KEY",
             .text_size(px(size::SMALL))
             .text_color(p.ink)
             .when(lit, |d| d.bg(self.plus_tint()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(p.ink_3)
-                    .child(Icon::new(icon).small()),
-            )
+            .child(div().flex_none().text_color(p.ink_3).child(match icon {
+                Ico::FaceSlightlySmiling => folio::Mark::Smile.draw(17.),
+                _ => Icon::new(icon).small(),
+            }))
             .child(
                 div()
                     .flex_1()
@@ -12773,7 +12937,7 @@ ACTA_KEY=secret:ACTA_KEY",
         })
     }
 
-    /// The header's brain chip: the program's icon and what the agent is set to on it,
+    /// The composer's brain chip: what the agent is set to,
     /// such as "Opus 5.5 · Medium", or as a narrow header shows it (`model::header`):
     /// "Opus 5.5", or the icon alone, with its words whole under the pointer then (`cut`).
     /// It opens one menu just under it, with each setting the program offers (its model,
@@ -12796,22 +12960,17 @@ ACTA_KEY=secret:ACTA_KEY",
         // A chat on a fallback model shows that model, in the warn colour, never the
         // agent's pick (model/model_fallback.rs).
         let fallback = self.model.model_now().is_some();
-        let listed = self.model.program_listed(&agent.program).cloned();
-        let icon = if fallback {
-            Icon::new(Ico::ArrowRightLeft)
-                .size(px(BRAIN_ICON))
-                .text_color(p.warn)
-                .into_any_element()
-        } else {
-            self.brain_icon(listed.as_ref(), BRAIN_ICON)
-        };
+        let icon = self.brain_icon(self.model.program_listed(&agent.program), BRAIN_ICON);
         let open = self.menu == Some(Menu::Model);
         let menu = open.then(|| self.brain_menu(agent, cx));
         Some(
             div()
                 .id("brain-chip")
                 .role(Role::Button)
-                .aria_label(format!("Brain: {picked}"))
+                .aria_label(format!(
+                    "{}: {picked}",
+                    self.model.program_title(&agent.program)
+                ))
                 .relative()
                 .occlude()
                 .flex_none()
@@ -12823,7 +12982,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 .cursor_pointer()
                 .soft_hover(transparent_black(), p.hover, None)
                 .when(open, |d| d.bg(p.hover))
-                .when(cut, |d| d.tooltip(tip_text(picked.clone())))
+                .tooltip(tip_text(if cut || fallback {
+                    format!("{}: {picked}", self.model.program_title(&agent.program))
+                } else {
+                    self.model.program_title(&agent.program)
+                }))
                 .flex()
                 .items_center()
                 .gap(px(BRAIN_GAP))
@@ -13023,7 +13186,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         p.hover,
                         None,
                     )
-                    .child(emoji_ui::picture(&e, None, 15.0))
+                    .child(emoji_ui::picture(&e, None, 17.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let f = this.model.react(&id, &e, !on);
                         this.send(f);
@@ -13033,35 +13196,28 @@ ACTA_KEY=secret:ACTA_KEY",
             );
         }
         let more = id.to_string();
-        strip
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(14.0))
-                    .mx(px(2.0))
-                    .bg(p.line),
-            )
-            .child(
-                div()
-                    .id("react-more")
-                    .size(px(side))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius::ROW))
-                    .cursor_pointer()
-                    .text_color(p.ink_3)
-                    .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
-                    .tooltip(tip("More emoji"))
-                    .child(Icon::new(Ico::FaceSlightlySmiling).xsmall())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ctx = None;
-                        this.emoji_ui.react_to = Some(more.clone());
-                        this.open_emoji_picker(window, cx);
-                    })),
-            )
+        strip.child(
+            div()
+                .id("react-more")
+                .role(Role::MenuItem)
+                .aria_label("More emoji")
+                .size(px(side))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::ROW))
+                .cursor_pointer()
+                .text_color(p.ink_2)
+                .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                .tooltip(tip("More emoji"))
+                .child(folio::Mark::Smile.draw(19.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ctx = None;
+                    this.emoji_ui.react_to = Some(more.clone());
+                    this.open_emoji_picker(window, cx);
+                })),
+        )
     }
 
     /// Keeps the bar of the message whose More menu is open shown, and lets the last one
@@ -13159,18 +13315,6 @@ ACTA_KEY=secret:ACTA_KEY",
                         _ => None,
                     })
                     .filter(|m| !m.deleted)?;
-                // Its quick reactions first, then a line; from the bar's More, which has
-                // them, not.
-                if !m.live && !m.queued && !from_bar {
-                    panel = panel
-                        .child(
-                            div()
-                                .px(px(1.0))
-                                .pt(px(1.0))
-                                .child(self.react_strip(&m.id, BAR_BUTTON, cx)),
-                        )
-                        .child(menu_line(p));
-                }
                 // The view the right click was on: its own items first, then a line.
                 let v = view.and_then(|view| {
                     m.blocks
@@ -13278,6 +13422,21 @@ ACTA_KEY=secret:ACTA_KEY",
                         .child(menu_line(p));
                 }
                 let reply_id = m.id.clone();
+                if !m.learned.is_empty() && !m.learned_view().notes.is_empty() {
+                    let key = learned::notes_key(&m);
+                    let label = if self.open_thoughts.contains(&key) {
+                        "Hide memories"
+                    } else {
+                        "Show memories"
+                    };
+                    panel = panel.child(
+                        self.menu_item("ctx-memories", Ico::BookOpen, label, false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                close(this, cx);
+                                this.toggle_thought(key.clone(), cx);
+                            })),
+                    );
+                }
                 if !from_bar {
                     panel = panel.child(
                         self.menu_item("ctx-reply", Ico::Reply, "Reply", false)
@@ -13337,6 +13496,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 }
                 // Delete, in red after a line: at once, leaving a mark (LOO-208).
                 if can_delete {
+                    if !from_bar {
+                        panel = panel
+                            .child(menu_line(p))
+                            .child(self.react_strip(&gone_id, BAR_BUTTON, cx));
+                    }
                     panel = panel.child(menu_line(p)).child(
                         self.menu_item("ctx-delete", Ico::Trash, "Delete", true)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -13498,7 +13662,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     // From the bar's More, its right end under the bar's.
                     .when(from_bar, |a| a.anchor(gpui::Anchor::TopRight))
                     .snap_to_window_with_margin(px(space::S))
-                    .child(panel),
+                    .child(
+                        panel
+                            .id("context-scroll")
+                            .max_h(px(self.window_h - 2. * space::S))
+                            .overflow_y_scroll(),
+                    ),
             )
             .with_priority(1)
             .into_any_element(),
@@ -13884,11 +14053,11 @@ ACTA_KEY=secret:ACTA_KEY",
         let p = self.p;
         if !matches!(
             self.menu,
-            Some(Menu::Agent | Menu::AgentDetails | Menu::Permission)
+            Some(Menu::Agent | Menu::AgentMore | Menu::AgentDetails | Menu::Permission)
         ) {
             self.menu_at = None;
         }
-        if self.menu != Some(Menu::Agent) {
+        if !matches!(self.menu, Some(Menu::Agent | Menu::AgentMore)) {
             self.armed = None;
             self.menu_folders = false;
             self.menu_threads = false;
@@ -13936,7 +14105,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .and_then(|id| self.model.agent(id))
             .is_some_and(|a| a.private);
         // Make secluded asks first, in the menu's place, saying what it loses.
-        if menu == Menu::Agent && self.menu_private {
+        if menu == Menu::AgentMore && self.menu_private {
             let name = self
                 .model
                 .selected
@@ -13971,7 +14140,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 cx,
             ));
         }
-        if menu == Menu::Agent && self.menu_threads {
+        if menu == Menu::AgentMore && self.menu_threads {
             let mut panel = panel.when(under_header, |d| d.left(px(space::S)));
             if let Some(agent) = self.model.selected.clone() {
                 for (n, k) in self.model.asks(&agent).iter().enumerate() {
@@ -13987,10 +14156,20 @@ ACTA_KEY=secret:ACTA_KEY",
             .map(|id| self.model.asks(id))
             .unwrap_or_default();
         let threads_unread = threads.iter().any(|k| k.unread);
+        let edit = self
+            .model
+            .selected
+            .as_deref()
+            .and_then(|id| self.model.agent(id))
+            .map_or_else(|| "Edit agent".to_string(), |a| format!("Edit {}", a.name));
+        let count = self
+            .model
+            .pins_count
+            .max(self.model.messages.iter().filter(|m| m.pinned).count());
         let browser = || {
             self.menu_item(
                 "agent-browser",
-                Ico::Globe,
+                Ico::Monitor,
                 if self.browser_docked {
                     "Hide browser"
                 } else {
@@ -14000,6 +14179,7 @@ ACTA_KEY=secret:ACTA_KEY",
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.menu = None;
+                this.bar.opened_narrow = false;
                 if this.browser_docked && this.model.watching == this.model.selected {
                     this.browser_docked = false;
                     cx.notify();
@@ -14045,7 +14225,29 @@ ACTA_KEY=secret:ACTA_KEY",
             }
             Menu::Agent => panel
                 .when(under_header, |d| d.left(px(space::S)))
+                .child(
+                    self.menu_item("edit", Ico::Pencil, &edit, false)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.menu = None;
+                            this.bar.opened_narrow = false;
+                            this.open_edit_agent(window, cx)
+                        })),
+                )
+                .child(
+                    self.menu_item("agent-pins", Ico::Pin, "Pinned messages", false)
+                        .child(
+                            div()
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child(count.to_string()),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.bar.opened_narrow = false;
+                            this.toggle_pins(window, cx)
+                        })),
+                )
                 .child(browser())
+                .child(menu_line(p))
                 .child(
                     self.menu_item(
                         "pin-agent",
@@ -14063,29 +14265,12 @@ ACTA_KEY=secret:ACTA_KEY",
                 )
                 .child(
                     self.menu_item("move-agent", Ico::FolderInput, "Move to folder", false)
+                        .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.menu_folders = true;
                             cx.notify();
                         })),
                 )
-                .when(!threads.is_empty(), |d| {
-                    d.child(
-                        self.menu_item(
-                            "agent-threads",
-                            Ico::GitBranch,
-                            &format!("Threads · {}", threads.len()),
-                            false,
-                        )
-                        .when(threads_unread, |d| {
-                            d.child(div().size(px(6.0)).flex_none().rounded_full().bg(p.ink))
-                        })
-                        .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.menu_threads = true;
-                            cx.notify();
-                        })),
-                    )
-                })
                 .child(
                     self.menu_item(
                         "mute-agent",
@@ -14106,6 +14291,46 @@ ACTA_KEY=secret:ACTA_KEY",
                         cx.notify();
                     })),
                 )
+                .child(menu_line(p))
+                .child(
+                    self.menu_item("agent-more", Ico::Ellipsis, "More", false)
+                        .when(threads_unread, |d| {
+                            d.child(div().size(px(6.)).rounded_full().bg(p.ink))
+                        })
+                        .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.menu = Some(Menu::AgentMore);
+                            cx.notify();
+                        })),
+                ),
+            Menu::AgentMore => panel
+                .child(
+                    self.menu_item("agent-back", Ico::ChevronLeft, "Back", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.armed = None;
+                            this.menu = Some(Menu::Agent);
+                            cx.notify();
+                        })),
+                )
+                .child(menu_line(p))
+                .when(!threads.is_empty(), |d| {
+                    d.child(
+                        self.menu_item(
+                            "agent-threads",
+                            Ico::GitBranch,
+                            &format!("Threads · {}", threads.len()),
+                            false,
+                        )
+                        .when(threads_unread, |d| {
+                            d.child(div().size(px(6.)).rounded_full().bg(p.ink))
+                        })
+                        .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.menu_threads = true;
+                            cx.notify();
+                        })),
+                    )
+                })
                 .child(
                     self.menu_item(
                         "private-agent",
@@ -14154,12 +14379,6 @@ ACTA_KEY=secret:ACTA_KEY",
                     })),
                 )
                 .child(
-                    self.menu_item("edit", Ico::Pencil, "Edit agent", false)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_edit_agent(window, cx)),
-                        ),
-                )
-                .child(
                     self.menu_item(
                         "aside",
                         Ico::MessageCircleQuestionMark,
@@ -14168,10 +14387,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_side(Screen::Aside, cx);
+                        this.bar.opened_narrow = false;
                         this.menu = None;
                         cx.notify();
                     })),
                 )
+                .child(menu_line(p))
                 // Deleting can't be undone: the first click asks for a second.
                 .child(
                     self.menu_item(
@@ -14731,19 +14952,19 @@ ACTA_KEY=secret:ACTA_KEY",
         let mut composer = Some(
             div()
                 .w_full()
-                .max_w(px(self.prefs.column() + 8.))
+                .max_w(px(self.prefs.column()))
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
+                .children(tools)
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(self.prefs.column() + 8.))
                         .flex()
                         .flex_col()
                         .gap(px(space::S))
-                        .px(px(space::M))
-                        .py(px(space::S))
+                        .px(px(10.))
+                        .py(px(6.))
                         .bg(p.bg)
                         .border_1()
                         .border_color(p.line_strong)
@@ -14820,7 +15041,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                             .when(!plus_open, |d| {
                                                 d.tooltip(tip("Attach, skills and routines"))
                                             })
-                                            .child(Icon::new(Ico::Plus).small())
+                                            .child(Icon::new(Ico::Paperclip).size(px(20.)))
                                             // A click on it shuts the menu, which the click
                                             // outside it did a moment before.
                                             .on_click(cx.listener(|this, _, window, cx| {
@@ -14842,7 +15063,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                         // For the suggested next message over the textarea.
                                         .relative()
                                         // The textarea pads its words itself: back over the
-                                        // gap, the plus sits as far from them as from the edge.
+                                        // gap, the clip sits as far from them as from the edge.
                                         .ml(px(-space::S))
                                         .text_size(px(size::COMPOSER))
                                         // Before the textarea's own Paste, which would
@@ -15014,8 +15235,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                 .child(self.composer_main(main, cx)),
                         )
                         .when(self.recording(), |d| d.child(self.recording_strip(cx))),
-                )
-                .children(tools),
+                ),
         );
         let continue_button = match agent.as_ref() {
             Some(a) if theirs => {
@@ -15131,7 +15351,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .flex()
                         .justify_center()
                         .px(px(space::XL))
-                        .pb(px((self.window_h * 0.047).clamp(16., 58.)))
+                        .pb(px(14.))
                         .pt(px(space::XS))
                         .child(c),
                 )
@@ -16431,6 +16651,12 @@ ACTA_KEY=secret:ACTA_KEY",
                     })),
                 x * x * (3.0 - 2.0 * x),
             ));
+        }
+        if self.model.agents.len() == 1 && !typing {
+            chips = chips.child(
+                self.small_button("first-phone", "Add your phone", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::AddDevice, cx))),
+            );
         }
         div()
             .flex_1()
@@ -19401,7 +19627,7 @@ ACTA_KEY=secret:ACTA_KEY",
             pair.push(
                 self.row(
                     Some(self.tile(Ico::Smartphone)),
-                    "Other devices can reach this computer",
+                    "Allow other devices to connect",
                     None,
                     Some(
                         self.switch("phones-switch", phones_on)
@@ -19443,22 +19669,40 @@ ACTA_KEY=secret:ACTA_KEY",
                         .text_color(p.ink)
                         .child(format!("{name} joined")),
                 );
-            } else if let Some((text, expires)) = self.model.link.clone() {
+            } else if let Some((text, expires)) = self
+                .model
+                .link
+                .clone()
+                .filter(|(_, until)| *until > model::now_ms())
+            {
+                self.step_tick(cx);
+                let left = ((expires - model::now_ms() + 999) / 1000).max(0);
                 code = code
                     .child(
                         div()
-                            .p(px(space::S))
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Add your phone"),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(size::BODY))
+                            .child("Open Loom on your iPhone and tap Scan a code."),
+                    )
+                    .child(
+                        div()
+                            .border_1()
+                            .border_color(p.line)
                             .rounded(px(radius::ROW))
                             .bg(gpui::white())
                             .child(qr_view(&text)),
                     )
-                    .child(
-                        div()
-                            .text_size(px(size::BODY))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.ink)
-                            .child("Scan it with your phone, or paste the code on a computer"),
-                    );
+                    .child(caption(format!(
+                        "Expires in {}:{:02}",
+                        left / 60,
+                        left % 60
+                    )));
                 if let Some(pasted) = self.model.link_text.clone() {
                     let (copy_code, copy_link) = (pasted.clone(), text.clone());
                     code = code
@@ -19496,7 +19740,8 @@ ACTA_KEY=secret:ACTA_KEY",
                                 ),
                         );
                 }
-                code = code.child(caption(format!("Works once, until {}", time_of(expires))));
+            } else if self.model.link.is_some() {
+                code = code.child(caption("Code expired".into()));
             } else {
                 code = code.child(caption("Making a code…".into()));
             }
@@ -19661,7 +19906,7 @@ ACTA_KEY=secret:ACTA_KEY",
             );
             groups.push(self.group(Some("Your account"), account));
         }
-        self.settings_page("add-device-page", "Add a device", None, groups)
+        self.settings_page("add-device-page", "Devices", None, groups)
     }
 
     /// The This PC page: what agents may do on this computer, tool by tool. The core keeps
@@ -20321,34 +20566,35 @@ ACTA_KEY=secret:ACTA_KEY",
                 .child(content)
                 .into_any_element();
         }
-        let control = |id: &'static str, icon: Ico, area: WindowControlArea, close: bool| {
-            div()
-                .id(id)
-                .w(px(WINDOW_BUTTON))
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(radius::ROW))
-                .soft_hover(
-                    if close {
-                        p.bad.opacity(0.0)
-                    } else {
-                        transparent_black()
-                    },
-                    if close { p.bad } else { p.hover },
-                    Some((p.ink_3, if close { gpui::white() } else { p.ink })),
-                )
-                .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
-                .when(!cfg!(target_os = "windows"), |d| {
-                    d.on_click(move |_, window, _| match area {
-                        WindowControlArea::Min => window.minimize_window(),
-                        WindowControlArea::Max => window.zoom_window(),
-                        _ => window.remove_window(),
+        let control =
+            |id: &'static str, icon: folio::Mark, area: WindowControlArea, close: bool| {
+                div()
+                    .id(id)
+                    .w(px(WINDOW_BUTTON))
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius::ROW))
+                    .soft_hover(
+                        if close {
+                            p.bad.opacity(0.0)
+                        } else {
+                            transparent_black()
+                        },
+                        if close { p.bad } else { p.hover },
+                        Some((p.ink_2, if close { gpui::white() } else { p.ink })),
+                    )
+                    .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
+                    .when(!cfg!(target_os = "windows"), |d| {
+                        d.on_click(move |_, window, _| match area {
+                            WindowControlArea::Min => window.minimize_window(),
+                            WindowControlArea::Max => window.zoom_window(),
+                            _ => window.remove_window(),
+                        })
                     })
-                })
-                .child(Icon::new(icon).small())
-        };
+                    .child(icon.draw(16.))
+            };
         let maximized = window.is_maximized();
         div()
             .h(px(layout::TITLEBAR))
@@ -20378,21 +20624,31 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(WINDOW_BUTTON_GAP))
-                    .px(px(space::S))
+                    .pb(px(CORNER_INSET))
+                    .pr(px(space::S))
+                    .child(div().w(px(1.)).h(px(15.)).bg(p.line_strong).mx(px(6.)))
                     .child(control(
                         "win-min",
-                        Ico::Minus,
+                        folio::Mark::Minimize,
                         WindowControlArea::Min,
                         false,
                     ))
                     .child(control(
                         "win-max",
-                        if maximized { Ico::Copy } else { Ico::Square },
+                        if maximized {
+                            folio::Mark::Restore
+                        } else {
+                            folio::Mark::Maximize
+                        },
                         WindowControlArea::Max,
                         false,
                     ))
-                    .child(control("win-close", Ico::X, WindowControlArea::Close, true)),
+                    .child(control(
+                        "win-close",
+                        folio::Mark::Close,
+                        WindowControlArea::Close,
+                        true,
+                    )),
             )
             .into_any_element()
     }
@@ -23893,7 +24149,6 @@ ACTA_KEY=secret:ACTA_KEY",
                 None,
                 this.clone(),
                 show.pin,
-                None,
             )
         } else {
             reply(
@@ -23911,7 +24166,6 @@ ACTA_KEY=secret:ACTA_KEY",
                 this.clone(),
                 None,
                 &[],
-                None,
                 None,
                 None,
             )
@@ -25451,7 +25705,7 @@ fn person_bubble(p: Palette, tint: Hsla, vibrant: bool) -> Hsla {
             ..tint
         };
     }
-    p.bubble
+    motion::mix(p.bg, tint, if p.dark { 0.16 } else { 0.10 })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -25467,7 +25721,6 @@ fn person(
     beside: Option<Div>,
     this: WeakEntity<Loom>,
     pin: Option<bool>,
-    bar: Option<AnyElement>,
 ) -> Div {
     let marks = if pin.is_none() {
         reaction_marks(p, m, REACT_HANG, this.clone())
@@ -25588,7 +25841,7 @@ fn person(
             &model::link_files(&model::literal_html(&text), &attached),
             m,
         ),
-        size::BODY * scale,
+        size::REPLY * scale,
     );
     let opener = this.clone();
     let on_link = move |url: &SharedString, _: &ClickEvent, _: &mut Window, cx: &mut App| match url
@@ -25645,61 +25898,53 @@ fn person(
     )
     .found_in(&m.id, 0);
     let said = if pin.is_some() {
-        pin_cut(kept, &m.id, pin, size::BODY * scale, fill)
+        pin_cut(kept, &m.id, pin, size::REPLY * scale, fill)
     } else {
         kept.into_any_element()
     };
     // A table or a code block takes the column's width, as a reply's does, rather than
     // squeezing into the bubble's narrowest (LOO-534).
     let wide = model::wide_words(&text);
-    // Its bar goes on its bubble, or on the message where it has no words.
-    let (bar_on, bar_off) = if text.trim().is_empty() {
-        (None, bar)
-    } else {
-        (bar, None)
-    };
-    out.when_some(bar_off, |d, b| d.relative().child(b))
-        .when(!text.trim().is_empty(), |d| {
-            d.child(
-                div()
-                    // In a pin, as wide as the popover lets it be.
-                    .map(|d| {
-                        if pin.is_some() {
-                            d.max_w_full()
-                        } else if wide {
-                            d.w(relative(0.94)).max_w(relative(0.94))
-                        } else {
-                            d.max_w(px(520.0))
-                        }
-                    })
-                    .px(px(space::L))
-                    .py(px(space::S + 2.0))
-                    .rounded_tl(px(c.tl))
-                    .rounded_tr(px(c.tr))
-                    .rounded_br(px(c.br))
-                    .rounded_bl(px(c.bl))
-                    .bg(bg)
-                    .when(theirs, |d| d.border_1().border_color(p.line))
-                    .text_size(px(size::BODY * scale))
-                    .text_color(ink)
-                    .when(m.queued, |d| d.opacity(0.6))
-                    .child(said)
-                    // Its time on hover, just left of it.
-                    .when_some(beside, |d, t| d.relative().child(t))
-                    // Its reactions, on its bottom edge.
-                    .when_some(marks, |d, r| d.relative().mb(px(REACT_HANG)).child(r))
-                    // Its bar on hover, over its top right corner.
-                    .when_some(bar_on, |d, b| d.relative().child(b)),
-            )
-        })
-        .when(m.queued, |d| {
-            d.child(
-                div()
-                    .text_size(px(size::CAPTION))
-                    .text_color(p.ink_3)
-                    .child("Waiting to send"),
-            )
-        })
+    out.when(!text.trim().is_empty(), |d| {
+        d.child(
+            div()
+                // In a pin, as wide as the popover lets it be.
+                .map(|d| {
+                    if pin.is_some() {
+                        d.max_w_full()
+                    } else if wide {
+                        d.w(relative(0.94)).max_w(relative(0.94))
+                    } else {
+                        d.max_w(px(520.0))
+                    }
+                })
+                .px(px(space::L))
+                .py(px(space::S + 2.0))
+                .rounded_tl(px(c.tl))
+                .rounded_tr(px(c.tr))
+                .rounded_br(px(c.br))
+                .rounded_bl(px(c.bl))
+                .bg(bg)
+                .when(theirs, |d| d.border_1().border_color(p.line))
+                .text_size(px(size::REPLY * scale))
+                .line_height(relative(line::REPLY))
+                .text_color(ink)
+                .when(m.queued, |d| d.opacity(0.6))
+                .child(said)
+                // Its time on hover, just left of it.
+                .when_some(beside, |d, t| d.relative().child(t))
+                // Its reactions, on its bottom edge.
+                .when_some(marks, |d, r| d.relative().mb(px(REACT_HANG)).child(r)),
+        )
+    })
+    .when(m.queued, |d| {
+        d.child(
+            div()
+                .text_size(px(size::CAPTION))
+                .text_color(p.ink_3)
+                .child("Waiting to send"),
+        )
+    })
 }
 
 /// A file in a message: a picture for an image, its name and size for anything else.
@@ -31084,9 +31329,6 @@ struct ReplyDraw<'a> {
     handed: &'a [(String, model::Handed)],
     /// When the step this live reply is on started (`Model::step_started`).
     step_since: Option<Instant>,
-    /// The message's bar, for its first part's first bubble to hold over its top right
-    /// corner (docs/design.md, "A message's bar").
-    bar: RefCell<Option<AnyElement>>,
 }
 
 impl ReplyDraw<'_> {
@@ -31186,12 +31428,7 @@ impl ReplyDraw<'_> {
                     .rounded_tr(px(c.tr))
                     .rounded_br(px(c.br))
                     .rounded_bl(px(c.bl))
-                    .bg(p.bubble)
-                    // The message's bar over the first one's top right corner.
-                    .when(k == 0, |d| {
-                        let bar = self.bar.borrow_mut().take();
-                        d.when_some(bar, |d, b| d.relative().child(b))
-                    });
+                    .bg(p.bubble);
                 // Its sources on a tab hanging from its bottom-left corner, tucked
                 // under it: drawn first, so the bubble lies over its top.
                 div().flex().child(match sources {
@@ -31207,10 +31444,7 @@ impl ReplyDraw<'_> {
                         .when(wide, |d| d.w(relative(0.94))),
                 })
             } else {
-                let words = words.when(wide, |d| d.w_full()).when(k == 0, |d| {
-                    let bar = self.bar.borrow_mut().take();
-                    d.when_some(bar, |d, b| d.relative().child(b))
-                });
+                let words = words.when(wide, |d| d.w_full());
                 match sources {
                     Some(tab) => div()
                         .flex()
@@ -32454,7 +32688,6 @@ fn reply(
     handed: &[(String, model::Handed)],
     step_since: Option<Instant>,
     time: Option<Div>,
-    bar: Option<AnyElement>,
 ) -> Div {
     let mut body = div().flex().flex_col().gap(px(space::S)).flex_1().min_w_0();
     // What shows in the reply, and how it reads: its words, and each run of steps between
@@ -32471,11 +32704,11 @@ fn reply(
     // A reply that's only the line saying its turn went on in the background is loom's
     // words across the chat, with no name or thread of the agent's.
     let only_handed = model::only_handed(m, &parts);
-    // Its agent's name, over the first reply after a time line (`model::flow`).
+    // In plain chat the pill already names the agent.
     // In a group chat, the line that says how it came to its agent takes its place, over
     // every reply.
     let routed = room_view::route_line(p, m, this.clone());
-    let head = (head && !only_handed) || routed.is_some();
+    let head = (show.bubbles && head && !only_handed) || routed.is_some();
     if let Some(line) = routed {
         body = body.child(line);
     } else if head {
@@ -32520,7 +32753,6 @@ fn reply(
         sources_at,
         handed,
         step_since,
-        bar: RefCell::new(bar),
     };
     // A message_agent call is its own line under the steps (`fold`). With the steps
     // hidden, or none folded, it still shows, before the answer: the answer it brought
@@ -32539,14 +32771,8 @@ fn reply(
     // such as a bare chart, is as tall as it draws.
     let anchor = thread_part(m, &parts, head);
     let mut time = time;
-    // Its bar goes on its first part's first bubble; with something else first, such
-    // as its steps, over the reply's top right corner instead.
-    let mut bar = None;
     for (k, part) in parts.iter().enumerate() {
         let drawn = drawing.part(part);
-        if k == 0 {
-            bar = drawing.bar.borrow_mut().take();
-        }
         if anchor != Some(k) || k == 0 {
             body = body.child(drawn);
             continue;
@@ -32680,7 +32906,7 @@ fn reply(
         // Room under it for its reactions, drawn over its body, on its bottom edge.
         .when(marks.is_some(), |d| d.pb(px(REACT_HANG)));
     if anchor.is_some_and(|k| k > 0) {
-        return reply.child(body).children(marks).children(bar);
+        return reply.child(body).children(marks);
     }
     // Its thread beside the name, or else on its first part, as `thread_offset` says.
     let thread_at = match (head, parts.first()) {
@@ -32695,7 +32921,6 @@ fn reply(
         }))
         .child(body)
         .children(marks)
-        .children(bar)
 }
 
 /// Which of a reply's `parts` its thread, and its time on hover, hang beside: none when
@@ -34697,6 +34922,7 @@ impl Render for Loom {
             cx.notify();
         }
         let railed = self.railed(ww);
+        let drawer = !railed && self.bar.opened_narrow && !live && !self.desk_focus;
         // The star card comes up at the whole sidebar's foot, not beside the rail.
         self.star_room = !railed;
         self.lights = cfg!(target_os = "macos") && !lights_gone(window);
@@ -34710,7 +34936,7 @@ impl Render for Loom {
         } else if live {
             self.live_header()
         } else {
-            self.header(room, window, cx)
+            self.header(room, railed, window, cx)
         };
         let header = if railed && self.lights {
             div()
@@ -34737,7 +34963,11 @@ impl Render for Loom {
                     })
                     .position(at)
                     .snap_to_window_with_margin(px(space::S))
-                    .child(m),
+                    .child(
+                        m.id("agent-menu-scroll")
+                            .max_h(px(self.window_h - 2. * space::S))
+                            .overflow_y_scroll(),
+                    ),
             )
             .into_any_element(),
             None => deferred(m).into_any_element(),
@@ -34769,7 +34999,8 @@ impl Render for Loom {
             .when(self.bar_drag.is_some(), |d| {
                 d.child(self.bar_dragger(cx)).cursor_col_resize()
             })
-            .when(!live && !focused, |d| {
+            .when(drawer, |d| d.child(div().w(px(layout::RAIL)).flex_none()))
+            .when(!drawer && !live && !focused, |d| {
                 d.child(self.sidebar(railed, ww, window.is_a11y_active(), cx))
             })
             .child(
@@ -34782,12 +35013,35 @@ impl Render for Loom {
                     .relative()
                     .child(self.title_bar(window, header, transparent_black()))
                     .child(main)
-                    .when(!railed && !live && !focused, |d| {
+                    .when(!railed && !drawer && !live && !focused, |d| {
                         d.child(self.bar_edge(whole_w, cx))
                     })
                     .when_some(menu, |d, m| d.child(m))
                     .when_some(beside, |d, c| d.child(c)),
             )
+            .when(drawer, |d| {
+                d.child(
+                    div()
+                        .id("roster-shade")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(black().opacity(if p.dark { 0.32 } else { 0.16 }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_bar(window, cx);
+                            }),
+                        ),
+                )
+                .child(
+                    self.sidebar(false, ww, window.is_a11y_active(), cx)
+                        .absolute()
+                        .left_0()
+                        .top_0(),
+                )
+            })
             // From the rail, the update popup comes out beside it, past the rail's edge.
             .when_some(
                 railed.then(|| self.update_pop(true, cx)).flatten(),
@@ -35443,15 +35697,16 @@ const SOUND_BAR_HIGH: f32 = 12.0;
 const SOUND_BAR_GAP: f32 = 2.0;
 const SOUND_BARS: f32 = 4.0 * SOUND_BAR + 3.0 * SOUND_BAR_GAP;
 /// Width of the group chat's weave.
-const HEAD_MARK: f32 = 26.0;
+const HEAD_MARK: f32 = 28.0;
 /// The brain chip's program icon, and the gap between the chip's things.
-const BRAIN_ICON: f32 = 12.0;
+const BRAIN_ICON: f32 = 16.0;
 const BRAIN_GAP: f32 = space::XS + 2.0;
 /// Loom's own minimise, maximise and close, where it draws them (not on a Mac): each
 /// this wide, 2 apart, with `space::S` either side of the three.
-const WINDOW_BUTTON: f32 = 34.0;
-const WINDOW_BUTTON_GAP: f32 = 2.0;
-const WINDOW_BUTTONS: f32 = 3.0 * WINDOW_BUTTON + 2.0 * WINDOW_BUTTON_GAP + 2.0 * space::S;
+const CORNER_CENTER: f32 = 24.;
+const CORNER_INSET: f32 = layout::TITLEBAR - 2. * CORNER_CENTER;
+const WINDOW_BUTTON: f32 = 28.;
+const WINDOW_BUTTONS: f32 = 3. * WINDOW_BUTTON + 13. + space::S;
 
 /// Whether a Mac's traffic lights are gone from the window's corner: full screen, where
 /// they leave with the title bar.
@@ -35519,7 +35774,8 @@ fn tip_beside(
 const TIP_WAIT: f32 = 1.2;
 
 /// An agent's square on the rail.
-const RAIL_ROW: f32 = 40.0;
+const RAIL_ROW: f32 = 42.0;
+const UPDATE_WIDTH: f32 = 90.;
 /// A pinned agent's tile: three across the sidebar, inside its sides, a little apart.
 const TILE: f32 = ((layout::SIDEBAR - 2.0 * space::S - 2.0 * space::XS) / 3.0) as i32 as f32;
 fn tile_size(sidebar_w: f32) -> f32 {
@@ -37005,7 +37261,7 @@ fn chat_list(
                     .flatten()
                     .filter(|_| lines().any(|l| !l.trim().is_empty()))
                     .map(|longest| {
-                        let words = text_width(longest, size::BODY * show.text_scale, window);
+                        let words = text_width(longest, size::REPLY * show.text_scale, window);
                         (words + 2.0 * space::L).min(520.0).min(content)
                     });
                 when_at(gutter, time, person, bubble, content)
@@ -37312,7 +37568,15 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
     // Its time, while the pointer is over it: just outside its left edge, or in a narrow
     // chat beside the person's bubble or in the row's corner (`WhenAt`).
     let when_at = i.when_at;
-    let time = i.when.clone().map(|when| {
+    let actions = match row {
+        Row::Message(m)
+            if !m.live && !m.queued && !m.deleted && !model::live_views::is_follow(&m.id) =>
+        {
+            Some(m)
+        }
+        _ => None,
+    };
+    let time = i.when.clone().filter(|_| actions.is_none()).map(|when| {
         div()
             .absolute()
             .whitespace_nowrap()
@@ -37363,44 +37627,32 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             }),
         ),
     };
-    // On hover, its bar over its top right corner, held by the message itself so it sits
-    // on its bubble (docs/design.md, "A message's bar"): its quick reactions, the
-    // person's own on, and the picker, then Reply and More.
-    let bar = match row {
-        Row::Message(m)
-            if !m.live && !m.queued && !m.deleted && !model::live_views::is_follow(&m.id) =>
-        {
-            let mine: Vec<String> = m
-                .reactions
-                .iter()
-                .filter(|r| r.mine())
-                .map(|r| r.emoji.clone())
-                .collect();
-            // Shown while the message or the bar itself is under the pointer, so moving
-            // on to the bar, which hangs over the message's top edge, keeps it; fading
-            // in and out as the row's other things do. One fade for both, so crossing from
-            // the message to the bar doesn't dip while one fades out and the other in;
-            // the keys are still asked, so a change to any draws the row again. Its More
-            // menu open keeps it too (`bar_held_key`).
-            let row_key = motion::hover_key(SharedString::from(format!("msg-{}", m.id)));
-            let bar_key = motion::hover_key(SharedString::from(format!("bar-{}", m.id)));
-            let held_key = bar_held_key(&m.id);
-            let on_row = motion::hovered(&row_key);
-            let on_bar = motion::hovered(&bar_key);
-            let held = motion::hovered(&held_key);
-            motion::level(&row_key, on_row, motion::HOVER);
-            motion::level(&bar_key, on_bar, motion::HOVER);
-            motion::level(&held_key, held, motion::HOVER);
-            let shown_key = SharedString::from(format!("bar-shown-{}", m.id));
-            let shown = motion::level(&shown_key, on_row || on_bar || held, motion::HOVER);
-            (shown > 0.0).then(|| {
-                motion::tracks_hover(message_bar(p, &m.id, &mine, held, this.clone()), bar_key)
-                    .opacity(shown)
-                    .into_any_element()
-            })
-        }
-        _ => None,
-    };
+    // Reserve the same space under either sender, so hover cannot reflow a cached row.
+    let footer = actions.map(|m| {
+        let row_key = motion::hover_key(SharedString::from(format!("msg-{}", m.id)));
+        let bar_key = motion::hover_key(SharedString::from(format!("bar-{}", m.id)));
+        let held_key = bar_held_key(&m.id);
+        let on_row = motion::hovered(&row_key);
+        let on_bar = motion::hovered(&bar_key);
+        let held = motion::hovered(&held_key);
+        motion::level(&row_key, on_row, motion::HOVER);
+        motion::level(&bar_key, on_bar, motion::HOVER);
+        motion::level(&held_key, held, motion::HOVER);
+        let shown_key = SharedString::from(format!("bar-shown-{}", m.id));
+        let shown = motion::level(&shown_key, on_row || on_bar || held, motion::HOVER);
+        let bar = (shown > 0.0).then(|| {
+            motion::tracks_hover(message_bar(p, m, tools, held, this.clone()), bar_key)
+                .opacity(shown)
+                .into_any_element()
+        });
+        div()
+            .w_full()
+            .h(px(34.))
+            .flex()
+            .items_end()
+            .when(person_row, |d| d.justify_end())
+            .children(bar)
+    });
     let inner = match row {
         Row::Message(m) if m.deleted => deleted_mark(p, m, name, show.text_scale),
         Row::Message(m) if m.role == "person" => person(
@@ -37415,7 +37667,6 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             beside,
             this.clone(),
             None,
-            bar,
         )
         .children(t3_view::thread_cards(p, m, show.text_scale, false, &this))
         // Someone else's on a chat app: their avatar left of it, and their name over
@@ -37441,7 +37692,6 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             &i.handed,
             i.step_since,
             reply_time,
-            bar,
         ),
         Row::Approval(a) => approval(
             p,
@@ -37503,7 +37753,8 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
             let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
             let _ = this.update(cx, |loom, cx| {
                 loom.picked = None;
-                loom.open_ctx(e.position, Ctx::Message(id.clone(), words, None), cx)
+                let at = point(e.position.x, e.position.y + px(24.));
+                loom.open_ctx(at, Ctx::Message(id.clone(), words, None), cx)
             });
         }
     });
@@ -37566,6 +37817,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                 .child(inner)
                 .children(chat_app)
                 .children(made)
+                .children(footer)
                 .child(links)
                 // Over the message, where it's in the corner.
                 .children(when)
@@ -37589,7 +37841,7 @@ fn chat_row(i: &RowInputs, this: WeakEntity<Loom>) -> Stateful<Div> {
                             .group_hover("row", |s| s.opacity(0.0))
                             .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
                             .tooltip(tip("Unpin"))
-                            .child(Icon::new(Ico::Pin).xsmall())
+                            .child(folio::Mark::Pin.draw(16.))
                             .on_click(move |_, _, cx| {
                                 let _ = this.update(cx, |loom, _| {
                                     let f = loom.model.pin(&id, false);
@@ -38109,32 +38361,27 @@ fn menu_line(p: Palette) -> Div {
 }
 
 /// A right-click menu's width, its padding and its rows' height.
-const MENU_W: f32 = 200.0;
-const MENU_PAD: f32 = 3.0;
-const MENU_ROW: f32 = 28.0;
+const MENU_W: f32 = 245.0;
+const MENU_PAD: f32 = 6.0;
+const MENU_ROW: f32 = 36.0;
 
-/// The quick reactions a message's bar has, before the picker.
-const BAR_QUICK: [&str; 3] = ["👍", "❤️", "😂"];
+/// Quick reactions in the right-click menu.
+const BAR_BUTTON: f32 = 29.0;
 
-/// A message bar's buttons, square, and the room round them.
-const BAR_BUTTON: f32 = 24.0;
-const BAR_PAD: f32 = 2.0;
-
-/// A message's bar, on hover over its bubble's top right corner (docs/design.md, "A message's
-/// bar"): its quick reactions, each the person's own on or off (`mine`), and the whole
-/// picker, then Reply and More, whose menu under it has Copy, Pin, Branch and Delete, More
-/// lit while it's open (`held`).
 fn message_bar(
     p: Palette,
-    id: &str,
-    mine: &[String],
+    m: &Message,
+    tools: &model::Tools,
     held: bool,
     this: WeakEntity<Loom>,
 ) -> Stateful<Div> {
+    let id = &m.id;
     let button = |key: String, tip_words: &'static str| {
         div()
             .id(SharedString::from(key))
-            .size(px(BAR_BUTTON))
+            .role(Role::Button)
+            .aria_label(tip_words)
+            .size(px(30.))
             .flex_none()
             .flex()
             .items_center()
@@ -38144,48 +38391,20 @@ fn message_bar(
             .text_color(p.ink_2)
             .tooltip(tip(tip_words))
     };
-    let mut bar = div()
+    let bar = div()
         .id(SharedString::from(format!("bar-{id}")))
-        .absolute()
-        .top(px(-(BAR_BUTTON + 2.0 * BAR_PAD + 2.0 - space::XS)))
-        .right(px(-space::S))
         .flex()
         .items_center()
         .gap(px(1.0))
-        .p(px(BAR_PAD))
-        .rounded(px(radius::CARD))
-        .bg(card_fill(p))
-        .border_1()
-        .border_color(if p.dark { p.line_strong } else { p.line })
-        .shadow(card_shadow(p))
+        .ml(px(-space::S))
         .occlude();
-    for (k, e) in BAR_QUICK.iter().enumerate() {
-        let on = mine.iter().any(|m| m == e);
-        let (this, id, e) = (this.clone(), id.to_string(), e.to_string());
-        bar = bar.child(
-            button(format!("bar-{id}-react-{k}"), "React")
-                .when(on, |d| d.bg(p.active))
-                .soft_hover(
-                    if on { p.active } else { transparent_black() },
-                    p.hover,
-                    None,
-                )
-                .child(emoji_ui::picture(&e, None, 15.0))
-                .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |loom, cx| {
-                        let f = loom.model.react(&id, &e, !on);
-                        loom.send(f);
-                        cx.notify();
-                    });
-                }),
-        );
-    }
-    let (to_pick, to_reply, to_more) = (this.clone(), this.clone(), this);
+    let (to_pick, to_reply, to_more) = (this.clone(), this.clone(), this.clone());
     let (pick, reply, more) = (id.to_string(), id.to_string(), id.to_string());
+    let glyph = px(17.);
     bar.child(
-        button(format!("bar-{id}-pick"), "More emoji")
+        button(format!("bar-{id}-pick"), "React")
             .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-            .child(Icon::new(Ico::FaceSlightlySmiling).xsmall())
+            .child(folio::Mark::Smile.draw(17.))
             .on_click(move |_, window, cx| {
                 let _ = to_pick.update(cx, |loom, cx| {
                     loom.emoji_ui.react_to = Some(pick.clone());
@@ -38194,23 +38413,53 @@ fn message_bar(
             }),
     )
     .child(
-        div()
-            .flex_none()
-            .mx(px(2.0))
-            .w(px(1.0))
-            .h(px(14.0))
-            .bg(p.line),
-    )
-    .child(
         button(format!("bar-{id}-reply"), "Reply")
             .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-            .child(Icon::new(Ico::Reply).xsmall())
+            .child(Icon::new(Ico::Reply).size(glyph))
             .on_click(move |_, window, cx| {
                 let _ = to_reply.update(cx, |loom, cx| {
                     loom.start_reply(&reply, None, false, window, cx)
                 });
             }),
     )
+    .map(|d| {
+        let pinned = m.pinned;
+        let pin = id.clone();
+        let to_copy = this.clone();
+        let text = model::copy_text(m, tools);
+        d.when(!text.is_empty(), |d| {
+            d.child(
+                button(format!("bar-{id}-copy"), "Copy")
+                    .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+                    .child(Icon::new(Ico::Copy).size(glyph))
+                    .on_click(move |_, _, cx| {
+                        let _ = to_copy.update(cx, |loom, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            loom.notice = Some(("Copied.".into(), Instant::now(), true));
+                            cx.notify();
+                        });
+                    }),
+            )
+        })
+        .child(
+            button(
+                format!("bar-{id}-pin"),
+                if pinned { "Unpin" } else { "Pin" },
+            )
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
+            .child(if pinned {
+                Icon::new(Ico::PinOff).size(glyph).into_any_element()
+            } else {
+                folio::Mark::Pin.draw(17.).into_any_element()
+            })
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |loom, _| {
+                    let f = loom.model.pin(&pin, !pinned);
+                    loom.send(f);
+                });
+            }),
+        )
+    })
     .child({
         // Where it is, so its menu opens under the bar's right end.
         let at = Rc::new(Cell::new(None::<Bounds<Pixels>>));
@@ -38222,7 +38471,7 @@ fn message_bar(
                 p.hover,
                 Some((if held { p.ink } else { p.ink_2 }, p.ink)),
             )
-            .child(Icon::new(Ico::Ellipsis).xsmall())
+            .child(Icon::new(Ico::Ellipsis).size(glyph))
             .child(
                 canvas(move |b, _, _| seen.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -38240,15 +38489,19 @@ fn message_bar(
                         return;
                     }
                     loom.picked = None;
-                    let under = at.get().map_or(e.position, |b| {
-                        point(
-                            b.right() + px(BAR_PAD + 1.0),
-                            b.bottom() + px(BAR_PAD + 1.0 + space::XS),
-                        )
-                    });
+                    let under = at
+                        .get()
+                        .map_or(e.position, |b| point(b.right(), b.bottom() + px(space::XS)));
                     loom.open_ctx(under, Ctx::Message(more.clone(), None, None), cx);
                     loom.ctx_bar = true;
                 });
             })
     })
+    .child(
+        div()
+            .ml(px(space::XS))
+            .text_size(px(size::CAPTION))
+            .text_color(p.ink_3)
+            .child(time_of(m.at)),
+    )
 }

@@ -693,7 +693,7 @@ A view can make sound: loom's drums, a person's sound files and voices the app m
 - **Only after the person's press** in that view, on that device. Until then a sequencer keeps its clock and lights its playhead silently, and `play` does nothing.
 - **It stops** while the view is off screen, the app is hidden or in the background, the person mutes it, or Views can play sound is off.
 - **The chat's header** has a chip while a view in the chat plays: a speaker and level bars in the agent's colour that move with the sound. Pressing it mutes every view playing in the chat, and again lets them sound.
-- **Settings › App & notifications › Sounds** (the iPhone's Settings › Sounds) has **Views can play sound**, on, under Volume. The app's volume applies.
+- **Settings › Notifications and sounds › Sounds** (the iPhone's Settings › Sounds) has **Views can play sound**, on, under Volume. The app's volume applies.
 - **The iPhone** plays through an ambient audio session, so the ring switch silences it and it mixes with other audio.
 
 ### Audio and video

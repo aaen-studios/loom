@@ -46,13 +46,8 @@ pub enum Thoughts {
     Open,
 }
 
-/// How big the words of the chat are.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Text {
-    Small,
-    Normal,
-    Large,
-}
+pub const CHAT_PX: std::ops::RangeInclusive<u16> = 12..=24;
+pub const UI_PERCENT: std::ops::RangeInclusive<u16> = 80..=150;
 
 /// How wide the chat's column is at most.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,7 +77,7 @@ pub const CUES: [(&str, &str); 7] = [
     ("dictation", "Dictation on and off"),
 ];
 
-/// The sounds, as Settings → App & notifications sets them (docs/notifications.md, "Sounds"). The app
+/// The sounds, as Settings → Notifications and sounds sets them (docs/notifications.md, "Sounds"). The app
 /// keeps them and hands them to its cores (`app.sounds`); the core decides every sound by
 /// them (shared/sounds.calx), and says them back whole (`core.sounds`).
 #[derive(Clone, PartialEq, Debug)]
@@ -196,7 +191,8 @@ impl Sounds {
 pub struct Prefs {
     pub theme: Theme,
     pub app_icon: AppIcon,
-    pub text: Text,
+    pub chat_px: u16,
+    pub ui_percent: u16,
     /// Whether the words are in the system's font, rather than loom's own (Geist), and
     /// code in the system's monospace one, rather than Geist Mono.
     pub system_font: bool,
@@ -270,7 +266,8 @@ impl Default for Prefs {
         Prefs {
             theme: Theme::System,
             app_icon: AppIcon::Automatic,
-            text: Text::Normal,
+            chat_px: crate::tokens::size::REPLY as u16,
+            ui_percent: 100,
             system_font: false,
             system_mono: false,
             tools: Tools::Hidden,
@@ -326,6 +323,13 @@ impl Prefs {
         let d = Prefs::default();
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
         let b = |k: &str, or: bool| v.get(k).and_then(Value::as_bool).unwrap_or(or);
+        let size = |key: &str, range: std::ops::RangeInclusive<u16>, fallback| {
+            v.get(key)
+                .and_then(Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|n| range.contains(n))
+                .unwrap_or(fallback)
+        };
         Prefs {
             theme: match s("theme") {
                 "light" => Theme::Light,
@@ -337,11 +341,16 @@ impl Prefs {
                 "dark" => AppIcon::Dark,
                 _ => d.app_icon,
             },
-            text: match s("text") {
-                "small" => Text::Small,
-                "large" => Text::Large,
-                _ => d.text,
-            },
+            chat_px: size(
+                "chat_px",
+                CHAT_PX,
+                match s("text") {
+                    "small" => 14,
+                    "large" => 18,
+                    _ => d.chat_px,
+                },
+            ),
+            ui_percent: size("ui_percent", UI_PERCENT, d.ui_percent),
             system_font: b("system_font", d.system_font),
             system_mono: b("system_mono", d.system_mono),
             tools: match s("tools") {
@@ -471,14 +480,8 @@ impl Prefs {
                 AppIcon::Dark => "dark",
             }),
         );
-        m.insert(
-            "text".into(),
-            json!(match self.text {
-                Text::Small => "small",
-                Text::Normal => "normal",
-                Text::Large => "large",
-            }),
-        );
+        m.insert("chat_px".into(), json!(self.chat_px));
+        m.insert("ui_percent".into(), json!(self.ui_percent));
         m.insert(
             "tools".into(),
             json!(match self.tools {
@@ -612,11 +615,7 @@ impl Prefs {
 
     /// How much bigger or smaller than the design's sizes the chat's words are.
     pub fn text_scale(&self) -> f32 {
-        match self.text {
-            Text::Small => 0.9,
-            Text::Normal => 1.0,
-            Text::Large => 1.15,
-        }
+        self.chat_px as f32 / crate::tokens::size::REPLY
     }
 }
 
@@ -694,6 +693,15 @@ mod tests {
         assert!(!light.dark_icon(true));
         let dark = Prefs::from_json(&json!({"app_icon": "dark"}));
         assert!(dark.dark_icon(false));
+    }
+
+    #[test]
+    fn chat_and_interface_sizes_are_independent_and_old_presets_still_load() {
+        let p = Prefs::from_json(&json!({"text":"large","ui_percent":125}));
+        assert_eq!((p.chat_px, p.ui_percent), (18, 125));
+        assert_eq!(Prefs::from_json(&p.to_json()), p);
+        let p = Prefs::from_json(&json!({"chat_px":0,"ui_percent":65536}));
+        assert_eq!((p.text_scale(), p.ui_percent), (1., 100));
     }
 
     #[test]

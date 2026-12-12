@@ -80,30 +80,3 @@ struct NewAgentSheet: View {
         }
     }
 }
-
-/// The welcome's threads (LOO-71): loom's thread colours woven across the screen, each
-/// its own slow wave, crossing over and under, as the desktop's first start has them.
-struct WelcomeWeave: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-            Canvas { ctx, size in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let colors = NewAgent.colors.prefix(7)
-                let mid = size.height / 2
-                for (k, name) in colors.enumerated() {
-                    var path = Path()
-                    let steps = max(Int(size.width / 2), 24)
-                    let phase = Double(k) * 0.9
-                    for i in 0...steps {
-                        let u = Double(i) / Double(steps)
-                        let y = mid + sin(u * .pi * 3 + phase + t * 0.6) * size.height * 0.32
-                        let p = CGPoint(x: u * size.width, y: y)
-                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                    }
-                    ctx.stroke(path, with: .color(P.thread(name)), style: StrokeStyle(lineWidth: Tokens.ThreadStroke.large, lineCap: .round))
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}

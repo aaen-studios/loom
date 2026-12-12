@@ -8,10 +8,8 @@ use super::*;
 use crate::model::live::{self as live_model, Live, Main, State as LiveState};
 use crate::model::voice::{self as voice_model, Tab};
 
-/// Voice mode's thread icon, on Lucide's 24 grid with its stroke (LOO-443).
-const THREAD_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.5 0 3-5 6-5s3.5 10 7 10 3.5-5 7-5"/></svg>"#;
-/// The main button's icons, as big as `Icon::small`, and how long one takes to swap.
-const ICON: f32 = 14.0;
+/// The main button's icons and how long one takes to swap.
+const ICON: f32 = 19.0;
 const ICON_SWAP: f32 = 0.13;
 
 /// The round buttons at the bottom, and the words' size.
@@ -91,7 +89,7 @@ impl Loom {
                 d.child(layer(
                     send,
                     Icon::new(IconName::ArrowUp)
-                        .small()
+                        .size(px(ICON))
                         .transform(grow(send))
                         .into_any_element(),
                 ))
@@ -99,12 +97,9 @@ impl Loom {
             .when(live > 0.0, |d| {
                 d.child(layer(
                     live,
-                    svg()
-                        .path(crate::runtime_svg("loom/thread.svg", THREAD_ICON))
-                        .flex_none()
+                    Icon::new(Ico::AudioLines)
                         .size(px(ICON))
-                        .text_color(p.button_ink)
-                        .with_transformation(grow(live))
+                        .transform(grow(live))
                         .into_any_element(),
                 ))
             })
@@ -266,7 +261,7 @@ impl Loom {
             .pl(px(if cfg!(target_os = "macos") {
                 0.
             } else {
-                3. * WINDOW_BUTTON + 2. * WINDOW_BUTTON_GAP + 2. * space::S
+                WINDOW_BUTTONS
             }))
             .child(
                 div()

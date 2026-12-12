@@ -4000,15 +4000,11 @@ pub struct ChangeLine {
     pub text: String,
 }
 
-/// What a reply shows under it of what its agent kept or proposed: a quiet line for the
-/// notes kept, one for each fix kept, a card for each fix waiting, and a line for those
-/// put off (`Message::learned_view`).
+/// What the agent kept or proposed from a reply (`Message::learned_view`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LearnedView {
-    /// The notes kept, or undone since, under one line that opens to list them.
+    /// Notes available from the message menu, including ones since forgotten.
     pub notes: Vec<Learned>,
-    /// "Remembered 2 things", or "Forgot 2 things" once all are undone.
-    pub notes_line: String,
     /// Each fix kept, or undone since, with its line: "Fixed the skill …".
     pub fixes: Vec<(Learned, String)>,
     /// Each fix that waits for the person, on a card of its own.
@@ -4094,15 +4090,6 @@ fn learned_of(m: &Value) -> Vec<Learned> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// "1 thing" or "2 things".
-fn things(n: usize) -> String {
-    if n == 1 {
-        "1 thing".into()
-    } else {
-        format!("{n} things")
-    }
 }
 
 /// What a person's message replies to (docs/chat.md, "Replying to a message"), as the
@@ -4446,14 +4433,6 @@ impl Message {
                 _ => {}
             }
         }
-        let kept = v.notes.iter().filter(|l| l.status == "kept").count();
-        v.notes_line = if kept > 0 {
-            format!("Remembered {}", things(kept))
-        } else if !v.notes.is_empty() {
-            format!("Forgot {}", things(v.notes.len()))
-        } else {
-            String::new()
-        };
         v
     }
 
@@ -7891,6 +7870,7 @@ pub struct Model {
     pub login_error: Option<String>,
     pub logging_in: bool,
     pub agents: Rc<Vec<Agent>>,
+    legacy_looks: crate::loops::LegacyLooks,
     /// How the sidebar groups them, as the core says.
     pub sidebar: Rc<Vec<Section>>,
     /// An agent to put in the folder the app asked the instance to make, once it's made.
@@ -8501,6 +8481,12 @@ fn blocks_of(v: &Value) -> Vec<Block> {
 }
 
 impl Model {
+    pub fn for_server(folder: std::path::PathBuf) -> Model {
+        let mut model = Self::new();
+        model.legacy_looks = crate::loops::LegacyLooks::load(folder);
+        model
+    }
+
     pub fn new() -> Model {
         let mut m = Model::default();
         for l in [
@@ -12012,7 +11998,9 @@ impl Model {
                     })
                     .collect::<Vec<_>>()
                     .into();
-                sort_agents(Rc::<Vec<Agent>>::make_mut(&mut self.agents));
+                let agents = Rc::<Vec<Agent>>::make_mut(&mut self.agents);
+                self.legacy_looks.apply(agents);
+                sort_agents(agents);
                 if let Some(made) = self.made_agent.take() {
                     if self.agent(&made).is_some() {
                         self.select(Some(made));
@@ -13772,10 +13760,10 @@ impl Model {
         )
     }
 
-    /// Gives the agent being edited one of the eight shapes, "drawn" for its drawing,
-    /// or "" for the plain thread.
+    /// Choose a Loop, strand, saved drawing or the automatic face.
     pub fn set_shape(&mut self, shape: &str) -> Option<Value> {
         let agent = self.editing.clone()?;
+        self.legacy_looks.picked(&agent);
         if let Some(a) = Rc::make_mut(&mut self.agents)
             .iter_mut()
             .find(|a| a.id == agent)
@@ -13795,6 +13783,7 @@ impl Model {
         if stroke.len() < 8 {
             return None;
         }
+        self.legacy_looks.picked(&agent);
         let points: Vec<Value> = stroke.iter().map(|(x, y)| json!([x, y])).collect();
         let id = self.id("app.drawing");
         Some(
@@ -20135,11 +20124,10 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_shows_what_was_kept_on_a_line_and_what_waits_on_a_card() {
+    fn a_reply_keeps_its_notes_separate_from_skill_fixes_and_proposals() {
         let m = Model::new();
         let msg = m.message_of(&learned_reply());
         let v = msg.learned_view();
-        assert_eq!(v.notes_line, "Remembered 1 thing");
         assert_eq!(v.notes.len(), 2);
         assert_eq!(v.fixes.len(), 1);
         assert_eq!(v.fixes[0].1, "Fixed the skill post-release-notes");
@@ -20154,13 +20142,10 @@ mod tests {
         assert_eq!(v.notes[0].for_whom("Juniper"), "For Juniper");
         assert_eq!(v.fix_asks.len(), 1);
         assert_eq!(v.later, 1);
-        // All of them undone, the line says so.
+        // Forgotten notes still belong to this reply.
         let mut all_undone = learned_reply();
         all_undone["learned"][0]["status"] = json!("undone");
-        assert_eq!(
-            m.message_of(&all_undone).learned_view().notes_line,
-            "Forgot 2 things"
-        );
+        assert_eq!(m.message_of(&all_undone).learned_view().notes.len(), 2);
     }
 
     #[test]
@@ -22680,6 +22665,38 @@ mod tests {
             json!({"models_month": [{"model": "a", "tokens": 900}, {"model": "b", "tokens": 0}]}),
         );
         assert!(model_split(&unused).is_empty());
+    }
+
+    #[test]
+    fn folio_keeps_saved_drawings_and_respects_later_choices_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("loom-looks-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut roster = json!({"t":"core.data", "what":"agents", "items":[
+            {"id":"a", "name":"Casper", "shape":"star", "color":"teal"},
+            {"id":"b", "name":"June", "shape":"drawn", "drawing":[[0,0],[1,1]]},
+            {"id":"c", "name":"Moss", "shape":"Pip"}
+        ]});
+        let mut m = Model::for_server(dir.clone());
+        m.take(&roster);
+        assert_eq!(
+            crate::loops::character(m.agent("a").unwrap()),
+            Some("Casper")
+        );
+        assert_eq!(m.agent("a").unwrap().color, "teal");
+        assert_eq!(crate::loops::character(m.agent("c").unwrap()), Some("Pip"));
+        assert!(m.agent("b").unwrap().outline().is_none());
+        assert_eq!(m.agent("b").unwrap().drawing, [(0., 0.), (1., 1.)]);
+        m.editing = Some("a".into());
+        m.set_shape("star").unwrap();
+        let mut again = Model::for_server(dir.clone());
+        again.take(&roster);
+        assert!(again.agent("a").unwrap().outline().is_some());
+        assert!(again.agent("b").unwrap().outline().is_none());
+        roster["items"][1]["drawing"] = json!([[0, 0], [1, -1]]);
+        again.take(&roster);
+        assert!(again.agent("b").unwrap().outline().is_some());
+        std::fs::remove_file(dir.join("loop-defaults.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

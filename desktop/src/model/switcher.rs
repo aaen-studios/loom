@@ -1390,9 +1390,9 @@ mod tests {
             ),
             page(
                 "pop-app",
-                "App & notifications",
+                "Notifications and sounds",
                 "Settings · You",
-                "start login tray dictation preview about star",
+                "notifications sounds volume cues quiet hours dictation preview",
             ),
             page(
                 "pop-voice",
@@ -1465,7 +1465,7 @@ mod tests {
         // Before a page that has the word further down what's on it.
         assert_eq!(
             titles(&m, "dictation", Group::Settings),
-            ["Voice", "App & notifications"]
+            ["Voice", "Notifications and sounds"]
         );
         // "settings" finds every page of the popup, then the agents' own, and the action.
         let s = m.switcher("settings");

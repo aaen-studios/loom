@@ -913,7 +913,7 @@ impl Loom {
                     .soft_hover(transparent_black(), p.hover, None)
             })
             .tooltip(tip_text(self.mic_tip(hold)))
-            .child(Icon::new(Ico::Mic).small())
+            .child(Icon::new(Ico::Mic).size(px(20.)))
             .when(hold, |d| {
                 d.on_mouse_down(
                     MouseButton::Left,

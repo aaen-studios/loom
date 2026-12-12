@@ -150,10 +150,12 @@ const PATHS: Record<string, string> = {
 
 // The settings popup's pages, as settings.rs lists them, with some of what's on each.
 const PAGES: [string, string, string, string][] = [
+	['Main settings', 'You', 'sliders', 'interface size scale zoom chat text display theme start login tray updates whats new release notes about star'],
+	['Devices', 'You', 'monitor', 'add your phone pair iphone qr code'],
 	['About you', 'You', 'user', 'profile name instructions notes import'],
 	['Appearance', 'You', 'palette', 'theme dark light text size font emoji'],
 	['Chat', 'You', 'chat', 'tool calls thoughts context send enter suggest next message bubbles width'],
-	['App & notifications', 'You', 'bell', 'start login tray notifications sounds views can play sound quiet hours updates whats new release notes about star'],
+	['Notifications and sounds', 'You', 'bell', 'notifications sounds views can play sound quiet hours'],
 	['Voice', 'You', 'mic', 'dictation dictate microphone speech read aloud'],
 	['Defaults', 'Agents', 'sliders', 'every agent brain backup effort permission rules'],
 	['Brains', 'Agents', 'brain', 'models programs claude codex gemini tokens limits'],
@@ -286,7 +288,12 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			icon,
 			go: () => {},
 		}));
-	// The settings popup isn't in the demo: its pages are found, and open nothing here.
+	const panes: Record<string, string> = {
+		'Main settings': 'main', 'About you': 'about', Appearance: 'main', Chat: 'chat',
+		'Notifications and sounds': 'alerts', Devices: 'phone', Voice: 'voice',
+		Brains: 'brain', Spools: 'spools', Routines: 'routines',
+	};
+	const settings = (page = 'settings') => app.querySelector<HTMLButtonElement>(`[data-panel="${page}"]`)?.click();
 	const pages = (): Row[] => [
 		...PAGES.map(([title, head, icon, words]): Row => ({
 			group: 'Settings',
@@ -295,7 +302,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			line: `Settings · ${head}`,
 			words: `settings ${head.toLowerCase()} ${words}`,
 			icon,
-			go: () => {},
+			go: () => settings(panes[title] ?? 'all'),
 		})),
 		...ITEMS.map(([title, page, icon, line, words]): Row => ({
 			group: 'Settings',
@@ -319,6 +326,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			keys: shortcut ? keysOf(shortcut) : '',
 			go: () => {
 				if (title === 'Keyboard shortcuts') show(ks, true);
+				else if (title === 'Settings') settings();
 				else if (title === 'Dark theme') document.documentElement.dataset.theme = 'dark';
 				else if (title === 'Light theme') document.documentElement.dataset.theme = 'light';
 				// The app shows the notes in a popup; here, the changelog has them.
@@ -541,8 +549,12 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	document.addEventListener('keydown', (e) => {
 		const key = e.key.toLowerCase();
 		const held = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
-		if (held && (key === 'k' || key === '/') && app.matches(':hover, :focus-within')) {
+		if (held && ['k', '/', ','].includes(key) && app.matches(':hover, :focus-within')) {
 			e.preventDefault();
+			if (key === ',') {
+				settings();
+				return;
+			}
 			const pop = key === 'k' ? sw : ks;
 			show(pop, pop.hidden === true);
 			return;

@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import VisionKit
 
@@ -14,6 +15,7 @@ struct SignInView: View {
     @State private var password = ""
     @State private var pasted = ""
     @State private var scanning = false
+    @State private var manual = false
     @State private var withPassword = false
     @FocusState private var field: Field?
 
@@ -30,15 +32,13 @@ struct SignInView: View {
         let model = session.model
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-                if !adding {
-                    VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                        // The welcome: loom's thread colours woven across the screen (LOO-71).
-                        WelcomeWeave()
-                            .frame(height: 96)
-                            .padding(.horizontal, -(Tokens.PhoneSpace.gutter + 4))
-                        Text("loom").font(Fonts.hero).foregroundStyle(P.ink)
+                if !adding && !manual && !withPassword {
+                    HStack(spacing: 4) {
+                        Knot().frame(width: 32, height: 32)
+                        Text("loom").font(Fonts.ui(28, .semibold)).foregroundStyle(P.ink)
                     }
-                    .padding(.top, 40)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
                 }
 
                 if let check = model.adding {
@@ -50,8 +50,32 @@ struct SignInView: View {
                     }
                 } else if withPassword {
                     passwordForm(model)
-                } else {
+                } else if manual {
                     codeForm(model)
+                } else {
+                    VStack(spacing: Tokens.Space.l) {
+                        HStack(spacing: 0) {
+                            WelcomeLoop(name: "Biscuit", color: "apricot")
+                            WelcomeLoop(name: "Casper", color: "teal")
+                            WelcomeLoop(name: "Bun", color: "periwinkle")
+                        }
+                        .accessibilityHidden(true)
+                        Text("Connect this iPhone").font(Fonts.heading).foregroundStyle(P.ink)
+                        Text("On your computer, open Loom and choose **Settings > Add your phone**.")
+                            .font(Fonts.body).foregroundStyle(P.ink2)
+                        if let error = model.loginError {
+                            Text(error).font(Fonts.small).foregroundStyle(P.bad)
+                        }
+                        Button { scanning = true } label: {
+                            Label("Scan a code", systemImage: "qrcode.viewfinder")
+                        }
+                        .buttonStyle(.loomWide)
+                        Button("Enter a code") { manual = true }
+                            .buttonStyle(LoomButtonStyle(primary: false, wide: true))
+                        passwordButton
+                    }
+                    .multilineTextAlignment(.center)
+                    .disabled(model.loggingIn)
                 }
             }
             .padding(.horizontal, Tokens.PhoneSpace.gutter + 4)
@@ -69,35 +93,35 @@ struct SignInView: View {
             }
             withPassword = true
         }
-        .sheet(isPresented: $scanning) {
-            ScanSheet { text in
+        .fullScreenCover(isPresented: $scanning) {
+            ScanSheet(manual: {
                 scanning = false
-                session.send(session.model.link(qr: text, device: Session.device))
+                manual = true
+            }) { text in
+                scanning = false
+                pasted = text
+                useCode()
             }
+        }
+        .onChange(of: model.adding) { _, check in
+            if check != nil { scanning = false }
         }
     }
 
-    /// Scan the QR code, or paste the code, that a device signed in shows.
     @ViewBuilder private func codeForm(_ model: Model) -> some View {
         Button {
-            scanning = true
+            manual = false
+            field = nil
         } label: {
-            Label("Scan a code", systemImage: "qrcode.viewfinder")
+            Label("Back", systemImage: "chevron.left")
         }
-        .buttonStyle(.loomWide)
         .disabled(model.loggingIn)
-
-        HStack(spacing: Tokens.Space.m) {
-            Rectangle().fill(P.line).frame(height: 1)
-            Text("or").font(Fonts.caption).foregroundStyle(P.ink3)
-            Rectangle().fill(P.line).frame(height: 1)
-        }
-
         Field_(label: "Code") {
             TextField("K7QF-M2XD@loom.example.com", text: $pasted)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($field, equals: .code)
+                .onAppear { field = .code }
                 .submitLabel(.go)
                 .onSubmit(useCode)
         }
@@ -116,6 +140,10 @@ struct SignInView: View {
         .buttonStyle(LoomButtonStyle(primary: false, wide: true))
         .disabled(model.loggingIn || pasted.trimmingCharacters(in: .whitespaces).isEmpty)
 
+        passwordButton
+    }
+
+    private var passwordButton: some View {
         Button("Sign in with a password") {
             model.loginError = nil
             withPassword = true
@@ -123,6 +151,7 @@ struct SignInView: View {
         .font(Fonts.small)
         .foregroundStyle(P.ink3)
         .frame(maxWidth: .infinity)
+        .disabled(session.model.loggingIn)
     }
 
     private func useCode() {
@@ -269,46 +298,122 @@ private struct Field_<Content: View>: View {
     }
 }
 
-/// The camera, reading the QR code. VisionKit's scanner where the phone has it; the
-/// simulator has no camera, so there the code's text can be pasted.
-struct ScanSheet: View {
-    var found: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var pasted = ""
+/// Use the same contours as desktop and the demo, with the compact tucked tail.
+private struct WelcomeLoop: View {
+    let name: String
+    let color: String
+    private static let contours: [String: [[CGFloat]]] = {
+        guard let url = Bundle.main.url(forResource: "loops", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: [[CGFloat]]].self, from: data)) ?? [:]
+    }()
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Scanner(found: found)
-                        .ignoresSafeArea()
-                } else {
-                    VStack(alignment: .leading, spacing: Tokens.Space.l) {
-                        Text("No camera here: paste the code's text")
-                            .font(Fonts.body)
-                            .foregroundStyle(P.ink2)
-                        TextField("loom://add?…", text: $pasted, axis: .vertical)
-                            .font(Fonts.code)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(Tokens.Space.m)
-                            .background(P.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.input))
-                        Button("Join") { found(pasted.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                            .buttonStyle(.loomWide)
-                            .disabled(!(pasted.hasPrefix("loom://add") || pasted.hasPrefix("loom://link")))
-                        Spacer()
+        let side: CGFloat = name == "Casper" ? 78 : 64
+        Canvas { ctx, size in
+            ctx.translateBy(x: size.width / 2, y: size.height / 2)
+            ctx.scaleBy(x: side / 100, y: side / 100)
+            var path = Path()
+            for segment in Self.contours[name] ?? [] {
+                func point(_ index: Int) -> CGPoint { CGPoint(x: segment[index], y: segment[index + 1]) }
+                switch segment.count {
+                case 3 where segment[0] == 0: path.move(to: point(1))
+                case 3: path.addLine(to: point(1))
+                case 5: path.addQuadCurve(to: point(3), control: point(1))
+                case 7: path.addCurve(to: point(5), control1: point(1), control2: point(3))
+                default: break
+                }
+            }
+            path.addCurve(to: CGPoint(x: -9, y: 39), control1: CGPoint(x: -31, y: 26), control2: CGPoint(x: -33, y: 39))
+            path.addQuadCurve(to: CGPoint(x: 17, y: 37), control: CGPoint(x: 7, y: 40))
+            for x: CGFloat in [-10.5, 10.5] {
+                path.move(to: CGPoint(x: x, y: -5))
+                path.addLine(to: CGPoint(x: x, y: 4))
+            }
+            ctx.stroke(path, with: .color(P.thread(color)), style: StrokeStyle(lineWidth: 5.6, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+private struct ScanSheet: View {
+    let manual: () -> Void
+    var found: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var camera = false
+    @State private var torch = false
+    @State private var unavailable = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if camera && !unavailable {
+                Scanner(found: found, unavailable: { unavailable = true })
+                    .ignoresSafeArea()
+                LinearGradient(colors: [.black.opacity(0.75), .clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea().allowsHitTesting(false)
+            }
+            VStack(spacing: 16) {
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Cancel")
+                    Text("Scan a code").font(Fonts.heading).frame(maxWidth: .infinity)
+                    Button { light(!torch) } label: {
+                        Image(systemName: torch ? "bolt.fill" : "bolt").frame(width: 44, height: 44)
                     }
-                    .padding(Tokens.PhoneSpace.gutter)
-                    .background(P.bg)
+                    .accessibilityLabel(torch ? "Turn off flashlight" : "Turn on flashlight")
+                    .disabled(!camera || unavailable || AVCaptureDevice.default(for: .video)?.hasTorch != true)
+                }
+                Spacer(minLength: 0)
+                if unavailable {
+                    Text("Camera unavailable. Enter the code from your computer.").font(Fonts.body)
+                } else {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(Color.mint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .mask(Rectangle().fill(.white).overlay {
+                            Group {
+                                Rectangle().scaleEffect(x: 0.58, y: 1)
+                                Rectangle().scaleEffect(x: 1, y: 0.58)
+                            }
+                                .blendMode(.destinationOut)
+                        }.compositingGroup())
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 276)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+                Spacer(minLength: 0)
+                Text("Loom > Settings > Add your phone").font(Fonts.body)
+                Button(action: manual) {
+                    Label("Enter a code instead", systemImage: "keyboard")
+                        .padding().background(.ultraThinMaterial, in: Capsule())
                 }
             }
-            .navigationTitle("Scan a code")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+            .padding()
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.white)
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video),
+                  DataScannerViewController.isAvailable else {
+                unavailable = true
+                return
             }
+            camera = true
+        }
+        .onDisappear { if torch { light(false) } }
+    }
+
+    private func light(_ on: Bool) {
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if on { try device.setTorchModeOn(level: 0.5) } else { device.torchMode = .off }
+            torch = on
+        } catch {
+            torch = device.isTorchActive
         }
     }
 }
@@ -317,6 +422,7 @@ struct ScanSheet: View {
 /// loom's.
 private struct Scanner: UIViewControllerRepresentable {
     var found: (String) -> Void
+    var unavailable: () -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
@@ -324,10 +430,13 @@ private struct Scanner: UIViewControllerRepresentable {
             qualityLevel: .balanced,
             recognizesMultipleItems: false,
             isHighFrameRateTrackingEnabled: false,
-            isHighlightingEnabled: true
+            isGuidanceEnabled: false,
+            isHighlightingEnabled: false
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
+        do { try scanner.startScanning() } catch {
+            Task { @MainActor in unavailable() }
+        }
         return scanner
     }
 
@@ -337,14 +446,22 @@ private struct Scanner: UIViewControllerRepresentable {
         controller.stopScanning()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found: found, unavailable: unavailable) }
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let found: (String) -> Void
+        let unavailable: () -> Void
         var done = false
 
-        init(found: @escaping (String) -> Void) { self.found = found }
+        init(found: @escaping (String) -> Void, unavailable: @escaping () -> Void) {
+            self.found = found
+            self.unavailable = unavailable
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            unavailable()
+        }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             for item in items {

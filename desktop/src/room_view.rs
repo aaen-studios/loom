@@ -98,6 +98,7 @@ pub(super) fn route_line(p: Palette, m: &Message, this: WeakEntity<Loom>) -> Opt
 impl Loom {
     /// Shows a group chat in the chat's place.
     pub(super) fn open_room(&mut self, id: String, cx: &mut Context<Self>) {
+        self.bar.opened_narrow = false;
         self.screen = Screen::Chat;
         self.popup = None;
         self.jumping = None;

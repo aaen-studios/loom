@@ -559,7 +559,7 @@ impl Loom {
             })
     }
 
-    /// The smiley between + and the mic, which opens the picker and shuts it again. A
+    /// The smiley before the mic, which opens the picker and shuts it again. A
     /// right-click has Hide emoji button.
     pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
@@ -579,7 +579,7 @@ impl Loom {
             .soft_hover(transparent_black(), p.hover, None)
             .when(open, |d| d.bg(p.hover))
             .when(!open, |d| d.tooltip(tip("Emoji")))
-            .child(Icon::new(Ico::FaceSlightlySmiling).small())
+            .child(folio::Mark::Smile.draw(20.))
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.emoji_ui.picker.is_some() {
                     this.shut_emoji_picker(window, cx);
@@ -811,7 +811,10 @@ impl Loom {
                         .when(on, |d| d.bg(p.hover))
                         .soft_hover(transparent_black(), p.hover, None)
                         .tooltip(tip_text(g.name.clone()))
-                        .child(Icon::new(group_icon(&g.id)).small())
+                        .child(match group_icon(&g.id) {
+                            Ico::FaceSlightlySmiling => folio::Mark::Smile.draw(17.),
+                            icon => Icon::new(icon).small(),
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(p) = &this.emoji_ui.picker {
                                 p.scroll.scroll_to_item(at, ScrollStrategy::Top);

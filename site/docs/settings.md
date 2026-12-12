@@ -1,10 +1,10 @@
 # Settings
 
-Click the sliders beside the server to open Settings. Choose a theme or chat style, change quiet hours or notifications, try dictation, edit an agent or open a connected Spool. On wide windows, the button next to Close moves Settings beside the chat.
+Click the sliders beside the server to open Settings. Change the interface size, chat text, theme or quiet hours here. On wide windows, the button next to Close moves Settings beside the chat.
 
-Search for a setting or open a page to see the other sections:
+Search for a setting or choose **All settings** to see the other pages:
 
-- **You**: About you, Appearance, Chat, App & notifications, and Voice.
+- **You**: About you, Appearance, Chat, Notifications and sounds, and Voice.
 - **Agents**: Defaults, Brains, Skills, Spools, Chat apps, Secrets and Plugins.
 - **Work**: Routines and Tasks.
 
@@ -24,7 +24,7 @@ Brains, Skills, Spools' Installed, Chat apps and Routines list theirs down the l
 
 The search at the top finds a page by its name or by what's on it: "dark" finds Appearance, and "steer", "group chats" or "bugs" finds Defaults. The names of pages that moved find where they went: "rules" finds Defaults, "emoji" Appearance, "import" About you, "proposals" Skills and About you, and "mcp" Spools.
 
-For Add a device, People, Move or Add a server, click the yarn ball at the top left.
+Choose **Add your phone** in Devices to [pair a device](phones.md). The yarn ball at the top left also has **Add a device**, People, Move and Add a server.
 
 For the server's owner or an admin, its **This server** page has **Storage**: how much of the server's disk is free, and **Free up space**, which first lists what it would remove, old loom images on the server and old app updates on this computer, each with its size, then **Cancel** and **Remove**. Loom also removes these itself after an update, and once a day.
 
@@ -32,14 +32,14 @@ This server also has **Usage counts**: whether your server sends loom.rip a few 
 
 ## This device's settings
 
-Appearance (but your emoji), Chat, App & notifications, and Voice's two Shortcuts and Hold to talk belong to the device you set them on, not to your account. They're kept in `prefs.json` in the app's data folder, so your laptop and your desktop can each be set their own way.
+Main settings, Appearance (except your emoji), Chat, Notifications and sounds, and Voice's Shortcuts and Hold to talk belong to this device. They're kept in `prefs.json` in the app's data folder.
 
 Everything else in Settings is kept on the instance, so every device you sign in on has it.
 
 ## Appearance
 
 - **Theme**: System (it follows Windows or macOS), Light or Dark.
-- **Chat text**: Small, Default or Large.
+- **Chat text**: 12 to 24 px, the same as in Main settings.
 - **Fonts**: the words in loom's own font, Geist, or the system's, and code in Geist Mono or the system's monospace font.
 
 ### Emoji
@@ -76,13 +76,26 @@ Also under **Messages**:
 
 - **Search in the sidebar**: a search box over the agents that finds words in every chat. Off by default; Ctrl+Shift+F (⌘⇧F on a Mac) opens it either way.
 
-## App & notifications
+## Main settings
+
+- **Interface size** scales the whole window's contents from 80% to 150%, in steps of 5%.
+- **Chat text** changes both sides of the conversation from 12 to 24 px, before interface scaling. The default is 16 px.
+- **Theme** follows the system or stays light or dark.
 
 Under **This computer**:
 
 - **Start at login**: loom starts when you log in, in the tray.
 - **Keep running when closed**: closing the window keeps loom in the tray, so routines and replies go on. On by default. Turn it off and closing the window quits loom. On Linux the tray needs a bar that shows tray icons, as Omarchy's, KDE's and waybar do, and without one closing the window quits loom.
-- **Keep the computer awake while an agent works**: the computer doesn't sleep while one is working.
+- **Stay awake while agents work**: the computer doesn't sleep while one is working.
+
+Under **Updates**:
+
+- **Check for updates** looks for a new version now. Loom also checks every few hours.
+- **Automatic updates** installs new versions while loom is in the tray and no agent is working. If a version failed to start, the update icon offers it with the reason, but loom waits for a newer version before trying again automatically.
+
+**What's new** opens the release notes. **About loom** has the credits for [Twemoji](https://github.com/jdecked/twemoji), © Twitter, Jason Sofonia and Justine De Caires, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Notifications and sounds
 
 Under **Notifications**:
 
@@ -105,13 +118,6 @@ Under **Sounds**:
 - **Quiet hours**: from and to, 22:00 to 07:30 to start with, and their switch. In quiet hours only your own Message sent and dictation sound. Off.
 
 On Windows, loom's sounds stay silent while Focus Assist or Do Not Disturb is on. On a Mac and an iPhone, Focus silences them as it does any app's. To quiet one agent everywhere, its ⋯ menu has **Mute sounds**; a muted agent has a bell with a line through it in the sidebar, and its notifications still come.
-
-Under **Updates**:
-
-- Loom's version, and **Check now**. Loom also looks for a new version every few hours.
-- **Update on its own**: a new version goes in by itself, while loom is in the tray and no agent is working. Otherwise the sidebar offers it, to restart into. A version that didn't start when it went in isn't put in again by itself: the update icon still offers it, saying why it didn't start, and a newer version goes in by itself as usual.
-
-Under **Credits**: the emoji are [Twemoji](https://github.com/jdecked/twemoji), © Twitter, Jason Sofonia and Justine De Caires, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Voice
 

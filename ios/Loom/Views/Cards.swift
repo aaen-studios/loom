@@ -776,25 +776,24 @@ struct Knot: View {
         Canvas { ctx, size in
             let k = min(size.width, size.height) / 32
             ctx.scaleBy(x: k, y: k)
-            let style = StrokeStyle(lineWidth: 3.12, lineCap: .round, lineJoin: .round)
+            let style = StrokeStyle(lineWidth: 3.95, lineCap: .round, lineJoin: .round)
             var rising = Path()
-            rising.move(to: CGPoint(x: 5.8, y: 26.25))
-            rising.addLine(to: CGPoint(x: 11.2, y: 26.25))
-            rising.addCurve(to: CGPoint(x: 23.2, y: 13.65), control1: CGPoint(x: 19.6, y: 26.25), control2: CGPoint(x: 23.2, y: 19.05))
-            rising.addCurve(to: CGPoint(x: 16, y: 5.25), control1: CGPoint(x: 23.2, y: 8.25), control2: CGPoint(x: 19.6, y: 5.25))
-            rising.addCurve(to: CGPoint(x: 8.8, y: 13.65), control1: CGPoint(x: 12.4, y: 5.25), control2: CGPoint(x: 8.8, y: 8.25))
-            var gap = Path()
-            gap.move(to: CGPoint(x: 11.3, y: 21.46))
-            gap.addCurve(to: CGPoint(x: 20.8, y: 26.25), control1: CGPoint(x: 13.31, y: 24.25), control2: CGPoint(x: 16.51, y: 26.25))
-            gap.addLine(to: CGPoint(x: 23.6, y: 26.25))
+            rising.move(to: CGPoint(x: 5.4, y: 25.55))
+            rising.addLine(to: CGPoint(x: 8, y: 25.55))
+            rising.addCurve(to: CGPoint(x: 23.6, y: 13), control1: CGPoint(x: 14.4, y: 25.55), control2: CGPoint(x: 23.6, y: 19.7))
             var falling = Path()
-            falling.move(to: CGPoint(x: 8.8, y: 13.65))
-            falling.addCurve(to: CGPoint(x: 20.8, y: 26.25), control1: CGPoint(x: 8.8, y: 19.65), control2: CGPoint(x: 13, y: 26.25))
-            falling.addLine(to: CGPoint(x: 26.2, y: 26.25))
+            falling.move(to: CGPoint(x: 23.6, y: 13))
+            falling.addCurve(to: CGPoint(x: 16, y: 5.5), control1: CGPoint(x: 23.6, y: 8.6), control2: CGPoint(x: 20.55, y: 5.5))
+            falling.addCurve(to: CGPoint(x: 8.4, y: 13), control1: CGPoint(x: 11.45, y: 5.5), control2: CGPoint(x: 8.4, y: 8.6))
+            var gap = Path()
+            gap.move(to: CGPoint(x: 8.4, y: 13))
+            gap.addCurve(to: CGPoint(x: 24, y: 25.55), control1: CGPoint(x: 8.4, y: 19.7), control2: CGPoint(x: 17.6, y: 25.55))
+            gap.addLine(to: CGPoint(x: 26.6, y: 25.55))
+            falling.addPath(gap)
             ctx.drawLayer { layer in
                 layer.stroke(rising, with: .color(P.ink), style: style)
                 layer.blendMode = .destinationOut
-                layer.stroke(gap, with: .color(.black), style: StrokeStyle(lineWidth: 6.72, lineCap: .round))
+                layer.stroke(gap, with: .color(.black), style: StrokeStyle(lineWidth: 7.25, lineCap: .round))
             }
             ctx.stroke(falling, with: .color(P.ink), style: style)
         }

@@ -39,7 +39,7 @@ When you stop, the agent gets a task, beside its chat, to write the steps up as 
 
 Four minutes after your last message gets its answer, the chat has paused, and the agent looks back over it for what's worth remembering. You don't see it working. A message from you stops it. A skill the agent said failed partway is fixed in the same look back.
 
-The agent keeps its notes on its own, its own and those for all your agents, whatever its mode. A line under its reply says so, such as "Remembered 2 things". Open it to see each one, with who it's for, and **Forget** to take it back; a note for all your agents is forgotten by all of them.
+The agent keeps its notes on its own, its own and those for all your agents, whatever its mode. On desktop, open **⋯** under the reply and choose **Show memories** to see each one, with who it's for, and **Forget** to take it back; a note for all your agents is forgotten by all of them.
 
 A fix follows the agent's [permission mode](permissions.md#permission-modes):
 

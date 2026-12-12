@@ -3,7 +3,63 @@
 use super::*;
 use crate::loops;
 
-pub(super) const HOME: (f32, f32) = (744., 558.);
+pub(super) const HOME: (f32, f32) = (774., 580.);
+
+#[derive(Clone, Copy)]
+pub(super) enum Mark {
+    Smile,
+    Pin,
+    Monitor,
+    Settings,
+    Update,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+impl Mark {
+    pub(super) fn draw(self, size: f32) -> Icon {
+        let (name, path) = match self {
+            Self::Smile => (
+                "smile",
+                r#"<circle cx="12" cy="12" r="9.5"/><path d="M8.5 10v.5m7-.5v.5M8 15q4 4 8 0"/>"#,
+            ),
+            Self::Pin => (
+                "pin",
+                r#"<path transform="rotate(39 12 12)" d="M8 3h8m-7 0v7l-3.5 4v1.5h13V14L15 10V3M12 15.5V22"/>"#,
+            ),
+            Self::Monitor => (
+                "monitor",
+                r#"<rect x="2" y="4" width="20" height="13.5" rx="3"/><path d="M12 17.5V21M8 21h8"/>"#,
+            ),
+            Self::Settings => (
+                "settings",
+                r#"<path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>"#,
+            ),
+            Self::Update => (
+                "update",
+                r#"<path d="M4 11a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 13a8 8 0 0 1-14 4l-2-2m0 5v-5h5"/>"#,
+            ),
+            Self::Minimize => ("minimize", r#"<path d="M5 12h14"/>"#),
+            Self::Maximize => (
+                "maximize",
+                r#"<rect x="5" y="5" width="14" height="14" rx="2"/>"#,
+            ),
+            Self::Restore => (
+                "restore",
+                r#"<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 5q0-1 2-1h8q2 0 2 2v8q0 2-1 2"/>"#,
+            ),
+            Self::Close => ("close", r#"<path d="M6 6l12 12M6 18 18 6"/>"#),
+        };
+        let mark = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">{path}</svg>"#
+        );
+        Icon::empty()
+            .path(crate::runtime_svg(&format!("folio/{name}.svg"), &mark))
+            .size(px(size))
+    }
+}
 pub(super) const TABS: [&str; 9] = [
     "Profile",
     "Brain",
@@ -15,89 +71,6 @@ pub(super) const TABS: [&str; 9] = [
     "Routines",
     "Activity",
 ];
-
-pub(super) fn bobbin(color: Hsla, width: f32) -> impl IntoElement {
-    const MARK: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 74 52" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M36 37Q46 47 66 33"/>
-        <g transform="rotate(-9 23 25)">
-        <path d="M10 13Q7 8 13 7Q26 5 37 7Q43 8 39 13L35 15Q34 26 36 36Q44 38 40 43Q28 46 10 44Q4 43 9 38L13 36L12 15Z" fill="currentColor" fill-opacity=".09"/>
-        <path d="M12 15L35 15M13 36Q24 37 36 36M20 23v4M28 23v4"/></g>
-        <path d="M45 13L51 6M49 19L58 17M49 25L54 28"/></svg>"#;
-    svg()
-        .path(crate::runtime_svg("loom/bobbin.svg", MARK))
-        .w(px(width))
-        .h(px(width * 52. / 74.))
-        .text_color(color)
-}
-
-// The System thumbnail cuts the same miniature chat diagonally, light over dark.
-fn miniature(theme: Theme) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let sx = bounds.size.width.as_f32() / 100.;
-            let sy = bounds.size.height.as_f32() / 65.;
-            let at = |x: f32, y: f32| point(bounds.left() + px(x * sx), bounds.top() + px(y * sy));
-            let rect = |x, y, w: f32, h: f32| Bounds::new(at(x, y), size(px(w * sx), px(h * sy)));
-            let shade = |dark, light| if theme == Theme::Dark { dark } else { light };
-            let dark = 0x17171a;
-            window.paint_quad(fill(bounds, rgb(shade(dark, 0xffffff))));
-            if theme == Theme::System {
-                let mut path = PathBuilder::fill();
-                path.move_to(at(65., 0.));
-                path.line_to(at(100., 0.));
-                path.line_to(at(100., 65.));
-                path.line_to(at(35., 65.));
-                path.close();
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(dark));
-                }
-            }
-            for (x, y, w, h) in [
-                (7., 12., 11., 41.),
-                (45., 8., 24., 6.),
-                (24., 47., 67., 10.),
-                (55., 20., 35., 9.),
-                (26., 34., 39., 2.5),
-                (26., 39., 24., 2.5),
-            ] {
-                let (dark, light) = if y == 34. || y == 39. {
-                    (0xa3a4b0, 0x91929e)
-                } else {
-                    (0x36373e, 0xe8e9ed)
-                };
-                let quad = rect(x, y, w, h);
-                let r = px(h.min(w) * sx * 0.5);
-                window.paint_quad(fill(quad, rgb(shade(dark, light))).corner_radii(r));
-                if theme == Theme::System {
-                    let mask = ContentMask {
-                        bounds: rect(65. - (y + h / 2.) * 30. / 65., 0., 90., 65.),
-                    };
-                    window.with_content_mask(Some(mask), |window| {
-                        window.paint_quad(fill(quad, rgb(dark)).corner_radii(r));
-                    });
-                }
-            }
-            for (i, c) in [0xcc6327, 0x1483bf, 0x8058dd].into_iter().enumerate() {
-                window.paint_quad(
-                    fill(rect(10., 20.5 + 9. * i as f32, 5., 5.), rgb(c)).corner_radii(px(4.)),
-                );
-            }
-            window.paint_quad(
-                fill(
-                    rect(81.5, 48.5, 7., 7.),
-                    rgb(if theme == Theme::Light {
-                        0x24242a
-                    } else {
-                        0xffffff
-                    }),
-                )
-                .corner_radii(px(4.)),
-            );
-        },
-    )
-    .size_full()
-}
 
 impl Loom {
     pub(super) fn accent(&self) -> Hsla {
@@ -147,134 +120,6 @@ impl Loom {
                 this.settings_docked = !docked;
                 cx.notify()
             }))
-    }
-
-    pub(super) fn theme_samples(&self, cx: &mut Context<Self>) -> Div {
-        let p = self.p;
-        let mut row = div().flex().gap(px(8.)).w_full();
-        for (theme, label) in [
-            (Theme::Light, "Light"),
-            (Theme::Dark, "Dark"),
-            (Theme::System, "System"),
-        ] {
-            let on = theme == self.prefs.theme;
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("theme-preview-{label}")))
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(5.))
-                    .text_size(px(12.5))
-                    .text_color(if on { p.ink } else { p.ink_2 })
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(66.))
-                            .p(px(3.))
-                            .rounded(px(12.))
-                            .border_2()
-                            .border_color(if on {
-                                self.accent()
-                            } else {
-                                transparent_black()
-                            })
-                            .child(
-                                div()
-                                    .size_full()
-                                    .overflow_hidden()
-                                    .rounded(px(9.))
-                                    .child(miniature(theme)),
-                            ),
-                    )
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_prefs(|p| p.theme = theme, window, cx);
-                    })),
-            );
-        }
-        row
-    }
-
-    pub(super) fn chat_preview(&self) -> Div {
-        let p = self.p;
-        let accent = self.accent();
-        let agent = self
-            .model
-            .selected
-            .as_ref()
-            .and_then(|id| self.model.agent(id));
-        let mine = person_bubble(p, accent, self.prefs.vibrant());
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .py(px(24.))
-            .px(px(20.))
-            .bg(motion::mix(p.bg, accent, 0.11))
-            .rounded(px(18.))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(380.))
-                    .rounded(px(16.))
-                    .shadow_md()
-                    .bg(p.bg)
-                    .p(px(17.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .text_size(px(14. * self.prefs.text_scale()))
-                    .child(
-                        div().flex().justify_end().child(
-                            div()
-                                .bg(mine)
-                                .rounded(px(14.))
-                                .rounded_br(px(3.))
-                                .px(px(12.))
-                                .py(px(8.))
-                                .child("When's my next meeting?"),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(9.))
-                            .when_some(agent, |d, a| {
-                                d.child(loops::agent(a, Mood::Idle, accent, (24., 24.), None))
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(
-                                                agent.map_or("Juniper", |a| &a.name).to_string(),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .when(self.prefs.bubbles, |d| {
-                                                d.rounded(px(14.))
-                                                    .rounded_tl(px(3.))
-                                                    .bg(p.side)
-                                                    .px(px(11.))
-                                                    .py(px(7.))
-                                            })
-                                            .child("Design review at 13:30."),
-                                    ),
-                            ),
-                    ),
-            )
     }
 
     pub(super) fn profile_look(&self, room: f32, cx: &mut Context<Self>) -> Div {
